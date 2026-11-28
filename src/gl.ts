@@ -39,7 +39,7 @@ const FS_CLIP_SCREEN = `{ vec3 g = u_screen * vec3(gl_FragCoord.xy, 1.0); vec2 p
 // here (yet)", and the ground is then taken to be level at `u_level`. The texture has a border of 2 pixels from the
 // neighbor tiles (see `padDem`), as in MapLibre GL JS, so the heights near an edge and up to 1.5 pixels past it (the
 // centroid of a building in the buffer of a tile) are those of the neighbor (#2319).
-const TERRAIN_GLSL = `uniform highp sampler2D u_dem; uniform vec4 u_demRect; uniform vec4 u_unpack; uniform float u_exag; uniform float u_level;
+export const TERRAIN_GLSL = `uniform highp sampler2D u_dem; uniform vec4 u_demRect; uniform vec4 u_unpack; uniform float u_exag; uniform float u_level;
 float demAt(ivec2 p) { vec4 c = texelFetch(u_dem, clamp(p, ivec2(0), ivec2(int(u_demRect.w) + 3)), 0) * 255.0; return dot(c.rgb, u_unpack.rgb) - u_unpack.a; }
 float ground(vec2 uv) {
   if (u_exag == 0.0) return u_level;
@@ -1219,7 +1219,8 @@ export class GLRenderer {
 
     /**
      * Draws the style's layers (not labels) for one view: the whole map, or with 3D terrain either the flat layers
-     * of one ground tile ('ground') or just the buildings standing on it ('buildings').
+     * of one ground tile ('ground') or the layers that are drawn on the screen over the terrain: buildings, circles and
+     * heatmaps ('buildings').
      */
     private layerTarget?: {fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number};
     private belowTex?: WebGLTexture;
@@ -1303,7 +1304,9 @@ export class GLRenderer {
             // terrain tiles. On the globe it gets the matrices of the globe, #1431.)
             if (L.type === 'custom') { if (pass !== 'ground') { this.custom?.(L.id, s); this.current = null; } continue; }
             // (The code of the layer types heatmap, hillshade and color-relief loads on demand: until it is there, they are not drawn.)
-            if (L.type === 'heatmap') { if (pass !== 'buildings') s.layerCode?.drawHeatmap.call(this, L, tr, bySource.get(L.source!) ?? [], target); continue; }
+            // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
+            // MapLibre GL JS: see drawHeatmap.)
+            if (L.type === 'heatmap') { if (pass !== 'ground') s.layerCode?.drawHeatmap.call(this, L, tr, bySource.get(L.source!) ?? [], target, s); continue; }
             if (!only && (L.type === 'fill' || L.type === 'line' || L.type === 'raster') && pass !== 'buildings') {
                 // Layer-wide opacity and blending: the layer is drawn on its own first, so that overlapping features
                 // form one surface, and that surface is then put onto the map once.

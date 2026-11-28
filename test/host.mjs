@@ -3989,6 +3989,35 @@ for (const renderer of ['worker', 'main']) {
                 }, renderer);
                 await rare.goto(origin + '/bench');
                 const drawn = await run(), drawnAsked = asked.splice(0);
+                // With 3D terrain a heatmap is drawn on the screen, with the radius of the map's zoom, as in MapLibre GL JS
+                // (#2590). It was drawn into the pictures of the ground at the zoom of the pictures (the level + 0.75),
+                // where a bump was 0.6 times as wide, and on the globe its program did not compile in the worker.
+                // `wide`: the pixels of the middle row that the heatmap colors, on flat ground of height 0.
+                const wide = (terrain, globe) => rare.evaluate(async ({renderer, terrain, globe}) => {
+                    const lib = await import('/dist/map-jr-gl.js'), errors = [];
+                    const dem = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), d = dem.getContext('2d');
+                    d.fillStyle = 'rgb(128,0,0)'; d.fillRect(0, 0, 256, 256); // 0 m in the terrarium encoding
+                    const style = {version: 8, sources: {pt: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}},
+                        dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'heat', type: 'heatmap', source: 'pt', paint: {'heatmap-radius': 40, 'heatmap-intensity': 3}}],
+                    ...terrain ? {terrain: {source: 'dem'}} : {}, ...globe ? {projection: {type: 'globe'}} : {}};
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+                    const host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 3}, renderer, attribution: false, onError: e => errors.push(e.message)});
+                    const until = async (f, ms) => { for (let t = 0; t < ms && !f(); t += 50) await new Promise(r => setTimeout(r, 50)); return f(); };
+                    const idle = await until(() => host.state.get().idle, 15000);
+                    const bmp = await createImageBitmap(await host.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                    g.drawImage(bmp, 0, 0);
+                    const row = g.getImageData(0, bmp.height >> 1, bmp.width, 1).data;
+                    let n = 0;
+                    for (let i = 0; i < row.length; i += 4) if (Math.min(row[i], row[i + 1], row[i + 2]) < 225) n++;
+                    host.destroy(); el.remove();
+                    return {idle, n, errors};
+                }, {renderer, terrain, globe});
+                for (const globe of [false, true]) {
+                    const flat = await wide(false, globe), raised = await wide(true, globe);
+                    check(`[${renderer}] a heatmap on 3D terrain${globe ? ' on the globe' : ''} has the width that it has without terrain (#2590)`,
+                        flat.idle && raised.idle && !flat.errors.length && !raised.errors.length && flat.n > 20 && Math.abs(raised.n / flat.n - 1) < 0.15, JSON.stringify({flat, raised}));
+                }
                 await rare.context().route(file, route => route.fulfill({status: 404, body: ''}));
                 // (A new page: it has not loaded the part.)
                 await rare.goto(origin + '/bench');
