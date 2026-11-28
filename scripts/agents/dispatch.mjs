@@ -14,7 +14,7 @@
 // 3. The single issues that are ready, after the clusters: an issue with a priority label and a field `**Fault:**`
 //    that is not a cluster, not named in the Symptoms of an open cluster, has none of the labels of HOLD, names no device in its
 //    title (a worker cannot check those), is not named by an open pull request, and shares no file of `**Where:**`
-//    with an open pull request, a ready cluster or a ready issue before it. They are ranked by priority, then oldest
+//    with an open pull request, a ready cluster, a cluster or an issue with the label `in progress`, or a ready issue before it. They are ranked by priority, then oldest
 //    first, each with a branch name and the model of its worker.
 // 4. The claims: an issue with the label `in progress` (CLAIM) that no open pull request names, labeled more than
 //    3 hours ago. Its worker has ended, so the round removes the label.
@@ -122,7 +122,9 @@ export const workerModel = item => item.symptoms || item.files.some(f => DRAWING
  */
 export function readyIssues(issues, clusters, prs) {
     const symptoms = new Set(clusters.flatMap(c => c.related ?? c.symptoms));
-    const taken = new Set(clusters.filter(c => c.ready).flatMap(c => c.files));
+    // The files of a ready cluster, and of a cluster or an issue that a worker has (label CLAIM), are taken.
+    const taken = new Set(clusters.filter(c => c.ready || (c.labels ?? []).includes(CLAIM)).flatMap(c => c.files));
+    for (const i of issues) if (i.labels.includes(CLAIM)) for (const f of whereFiles(i.body)) taken.add(f);
     for (const p of prs) for (const f of p.files) taken.add(f);
     const ready = [];
     const ranked = issues.filter(i => priority(i.labels) >= 0 && /\*\*Fault:\*\*/.test(i.body ?? '') && !parseCluster(i.body)
