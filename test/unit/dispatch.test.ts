@@ -131,3 +131,9 @@ test('a claim is stale when no open pull request names it and it is older than 3
     const claimed = [{number: 1, labeledAt: '2026-11-28T18:00:00Z'}, {number: 2, labeledAt: '2026-11-28T21:00:00Z'}, {number: 3, labeledAt: '2026-11-28T17:00:00Z'}];
     assert.deepEqual(staleClaims(claimed, [{number: 9, title: 'x', body: 'Fixes #3', files: []}], now).map(c => c.number), [1]);
 });
+
+test('single issues: the files of a cluster or an issue that a worker has are taken', () => {
+    const clusters = readyClusters([{number: 90, title: 'c', created: '2026-11-01', files: ['src/terrain.ts'], symptoms: [], labels: [CLAIM]}], []);
+    const issues = [issue(1, 'terrain jump', '`src/terrain.ts:5`', ['P2']), issue(2, 'claimed', '`src/tiles.ts:1`', ['P2', CLAIM]), issue(3, 'tiles', '`src/tiles.ts:9`'), issue(4, 'free', '`src/free.ts:1`')];
+    assert.deepEqual(readyIssues(issues, clusters, []).map(i => i.number), [4]);
+});
