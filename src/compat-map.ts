@@ -1197,8 +1197,9 @@ export class Map extends CoreMap {
      *
      * The tile data is in a worker, so the complete result is a promise: `await map.queryRenderedFeatures(...)`.
      * The value is also an array, for code that uses the result at once as MapLibre permits. As an array it has the
-     * features of the GeoJSON sources whose data is in the style (which the page can read itself), and not those of
-     * tile sources. Plugins that draw and edit on the map query their own GeoJSON sources in this way.
+     * answer of the engine to the same question before, if there is one. The features of the GeoJSON sources whose data
+     * the page has are read from that data, except those of symbol layers: placement decides which labels are shown,
+     * and only the engine has it. Plugins that draw and edit on the map query their own GeoJSON sources in this way.
      */
     queryRenderedFeatures(geometry?: PointLike | [PointLike, PointLike] | RenderedQueryOptions, options?: RenderedQueryOptions): MapGeoJSONFeature[] & PromiseLike<MapGeoJSONFeature[]> {
         const {box, sets, features} = this.rendered(geometry, options);
@@ -1207,12 +1208,14 @@ export class Map extends CoreMap {
         const wide = !kept && sets.every(s => !s.also) ? this.answers.get(all) : undefined, wanted = new Set(sets.map(s => s.layer));
         let now: QueriedFeature[] = kept?.found ?? wide?.found.filter(f => wanted.has(f.layer!)) ?? [];
         // The GeoJSON sources that the page has the data of are read here, also when an answer was kept: that answer can
-        // be from before a `setData`.
-        const sync = this.syncQuery, own = new Set<string>();
+        // be from before a `setData`. A symbol layer is not: placement, which only the engine has, decides which of its
+        // labels are shown and where each icon is drawn, so its features come from the answer of the engine (#2587).
+        // (`setData` drops a kept answer that has the source: see `forget`.)
+        const sync = this.syncQuery, symbols = new Set((this.rawStyle?.layers ?? []).filter((l: any) => l?.type === 'symbol').map((l: any) => l.id));
         if (sync) for (const [id, spec] of Object.entries<any>(this.rawStyle?.sources ?? {})) {
-            const mine = sets.filter(s => s.source === id);
+            const mine = sets.filter(s => s.source === id && !symbols.has(s.layer));
             const data = mine.length && spec.type === 'geojson' && this.geoData(id);
-            if (data) try { const found = sync.queryGeoJSON(id, {...spec, data}, this.tr, box, mine, this.featureStates[id]); now = now.filter(f => f.source !== id || own.has(id)); own.add(id); now.push(...found); } catch { /* the promise has the complete result or the error */ }
+            if (data) try { const found = sync.queryGeoJSON(id, {...spec, data}, this.tr, box, mine, this.featureStates[id]); now = now.filter(f => f.source !== id || symbols.has(f.layer!)); now.push(...found); } catch { /* the promise has the complete result or the error */ }
         }
         const result = features([...now]), given = this.summary(now);
         // Later: all the sources, from the engine.

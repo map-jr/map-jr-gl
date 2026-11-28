@@ -261,7 +261,7 @@ library" names a member that MapLibre GL JS does not have.
 
 `queryRenderedFeatures` and `querySourceFeatures` take the arguments of MapLibre GL JS and return an array that is
 also a promise. Await it: the promise resolves to the complete result. The array without `await` can lack the
-features of tile sources. `await` also works with MapLibre GL JS, so the same code runs with both libraries.
+features of tile sources and of symbol layers. `await` also works with MapLibre GL JS, so the same code runs with both libraries.
 
 ```js
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
