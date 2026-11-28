@@ -73,9 +73,11 @@ subagent that still runs when the session ends is lost, with its report.
 
 ## The hourly dispatcher
 
-A scheduled task opens a fresh coordinator session each hour (#2580, approved by the owner on 2026-11-28). The
-session does one round and stops. It keeps no state of its own: the pull requests, the issues and the coordination
-issue (#2255) carry it from one round to the next. The lanes coordinators of "Several coordinators" stay until the
+A scheduled task wakes the coordinator's session each hour (#2580, approved by the owner on 2026-11-28), and the
+session does one round and ends its turn. The round reads its state from the pull requests, the issues and the
+coordination issue (#2255), not from the conversation, so that a successor can take over. The task must wake a
+session that already has the repository and `create_session`. A session that a scheduled task starts fresh has
+neither: on 2026-11-28 it got 403 from GitHub, because the environment lists no repositories. The lanes coordinators of "Several coordinators" stay until the
 dispatcher has run for one day.
 
 Each round does these steps in order:
@@ -92,15 +94,15 @@ Each round does these steps in order:
    the same session to run `node scripts/agents/merge-main.mjs`.
 4. Start one worker for each ready cluster, up to the count that may start now, as a cloud session
    (`create_session`, model Opus for a cluster). Its prompt is the prompt of "The prompt of a worker" with one more
-   line: "Write your report into the body of your pull request, and stop." Do not start a subagent: the round stops
-   after its round, and a subagent does not outlive the session that started it (see "Handoff"). The worker writes
+   line: "Write your report into the body of your pull request, and stop." Do not start a subagent: the round ends
+   its turn, and a subagent does not outlive the session that started it (see "Handoff"). The worker writes
    its session id into the body of its pull request as a line `Session: <id>`, and its report under "Found" and the
    other lines of the brief.
 5. File each "Found" line that the script lists, after a search of its own (see "Issues" in `CLAUDE.md`).
 6. Update the row "Dispatcher" of #2255: the time of the round, the session id of each worker that it started next to its cluster issue, and the pull requests
    that it put into the queue. A round that changed nothing does not write to #2255.
 
-The session then stops. It does not wait for CI or for a worker: the next round reads their results.
+The session then ends its turn. It does not wait for CI or for a worker: the next round reads their results.
 A cluster is ready when no open pull request names it, no open pull request changes a file of its `**Where:**`, and
 no older ready cluster has one of its files;
 the share of CI is the number of pull requests in CI that #2255 gives (eight when it gives none), minus the open pull
