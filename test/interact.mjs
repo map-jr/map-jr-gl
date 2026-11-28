@@ -3803,6 +3803,46 @@ for (const mode of renderers) {
         });
         check('[compat] with text-pitch-alignment map the query box of an icon on the ground has the edges of MapLibre GL JS within 1 pixel, on the globe and on Mercator, with both renderers (#2336)',
             Object.keys(groundQuery).filter(k => k.startsWith('ml ')).every(k => groundQuery[k].every(v => v > 5) && ['main', 'worker'].every(r => groundQuery[k.replace('ml main', 'mjr ' + r)].every((v, i) => Math.abs(v - groundQuery[k][i]) <= 1))), JSON.stringify(groundQuery));
+        // The array that the compat queryRenderedFeatures returns at once has the features of a symbol layer of a GeoJSON
+        // source from the answer of the engine, which knows placement: of 384 labels with text-padding 20 it has the 75 or
+        // so that are shown and not the others, and a map-aligned icon of 60 pixels on the globe at pitch 30 is found at
+        // the points where the awaited result finds it. Before, it tested the geometry: it had every label in the view, and
+        // it found the icon at 17 of 225 points (#2587, #2277, #2345).
+        const symbolsAtOnce = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            const names = fs => fs.map(f => f.properties.n).sort().join();
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'}));
+                const point = i => ({type: 'Feature', properties: {n: String(i)}, geometry: {type: 'Point', coordinates: [(i % 24 - 12) * 0.0007, (Math.floor(i / 24) - 8) * 0.0005]}});
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 16, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: Array.from({length: 384}, (_, i) => point(i))}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'n'], 'text-size': 14, 'text-padding': 20}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const first = m.queryRenderedFeatures({layers: ['t']}), awaited = await m.queryRenderedFeatures({layers: ['t']}), again = m.queryRenderedFeatures({layers: ['t']});
+                out[renderer] = {first: first.length, awaited: awaited.length, again: again.length, same: names(again) === names(awaited), extra: first.filter(f => !awaited.some(a => a.properties.n === f.properties.n)).length};
+                m.remove(); el.remove();
+            }
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:1024px;height:768px'}));
+                const at = [-20, 10], m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 1, pitch: 30, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'globe'},
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: at}}}},
+                    layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'red', 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map'}}]}});
+                m.addImage('red', {width: 60, height: 60, data: new Uint8Array(60 * 60 * 4).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const p = m.project(at), counts = {first: 0, awaited: 0, again: 0, differ: 0};
+                for (let dx = -40; dx <= 40; dx += 8) for (let dy = -40; dy <= 40; dy += 8) {
+                    const q = [p.x + dx, p.y + dy], first = m.queryRenderedFeatures(q, {layers: ['s']}).length > 0, awaited = (await m.queryRenderedFeatures(q, {layers: ['s']})).length > 0, again = m.queryRenderedFeatures(q, {layers: ['s']}).length > 0;
+                    counts.first += first; counts.awaited += awaited; counts.again += again; counts.differ += again !== awaited || (first && !awaited);
+                }
+                out['globe ' + renderer] = counts;
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] queryRenderedFeatures at once has the shown labels of a GeoJSON symbol layer and finds a map-aligned icon on the globe where the awaited result does, with both renderers (#2587)',
+            ['main', 'worker'].every(r => symbolsAtOnce[r].awaited > 20 && symbolsAtOnce[r].awaited < 200 && symbolsAtOnce[r].same && symbolsAtOnce[r].extra === 0
+                && symbolsAtOnce['globe ' + r].awaited > 20 && symbolsAtOnce['globe ' + r].differ === 0), JSON.stringify(symbolsAtOnce));
         // A label with an icon and text on a curved line draws both, as MapLibre GL JS does: the icon at the anchor and
         // the text bent along the line (#1732). The line is an arc of about 180 pixels radius with the label at its top
         // (`line-center`), inside one tile so that no tile cuts it, and the ends of the text are lower on the screen than its middle.

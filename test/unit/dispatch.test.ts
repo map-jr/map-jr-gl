@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error (a plain module of the agent tools, without types)
-import {parseCluster, foundLines, foundTitle, readyClusters, ciShare, prAction, sessionId} from '../../scripts/agents/dispatch.mjs';
+import {parseCluster, foundLines, foundTitle, readyClusters, ciShare, prAction, sessionId, readyIssues, staleClaims, branchName, workerModel, CLAIM} from '../../scripts/agents/dispatch.mjs';
 
 const cluster = `**Fault:** queries test symbols on rebuilt boxes.
 **Where:** \`src/engine-query.ts:159-265\` (\`textBoxes\`); \`src/engine.ts:2070-2078\`; MapLibre GL JS: \`maplibre-gl-dev.mjs:40719\`.
@@ -16,7 +16,7 @@ const cluster = `**Fault:** queries test symbols on rebuilt boxes.
 **Moved (2026-11-28):** #2330 stays an issue of its own.`;
 
 test('a cluster body gives its symptoms and the files of its Where', () => {
-    assert.deepEqual(parseCluster(cluster), {symptoms: [2070, 2098], files: ['src/engine-query.ts', 'src/engine.ts']});
+    assert.deepEqual(parseCluster(cluster), {symptoms: [2070, 2098], related: [2070, 2098], files: ['src/engine-query.ts', 'src/engine.ts']});
 });
 
 test('an issue without Symptoms is not a cluster', () => {
@@ -82,4 +82,52 @@ test('the session id of the worker comes from the line "Session:" of the pull re
     assert.equal(sessionId('## What\ntext\nSession: session_013dg4LGjCYxHp27GK9RMvpq\n## How'), 'session_013dg4LGjCYxHp27GK9RMvpq');
     assert.equal(sessionId('- Session: `abc-123`'), 'abc-123');
     assert.equal(sessionId('The session of the owner ended.'), null);
+});
+
+const issue = (number, title, where, labels = ['P3'], created = '2026-11-01') => ({number, title, body: `**Fault:** x.\n**Where:** ${where}\n**Evidence:** ran.`, labels, created});
+
+test('a cluster with the label "in progress" is held: a worker has it', () => {
+    const [c] = readyClusters([{number: 7, title: 'a', created: '2026-11-01', files: ['src/a.ts'], symptoms: [], labels: [CLAIM]}], []);
+    assert.equal(c.ready, false);
+    assert.match(c.why, /a worker has it/);
+});
+
+test('every issue that the Symptoms of a cluster name waits for it, also on a line "Possibly a part of"', () => {
+    assert.deepEqual(parseCluster('**Fault:** x\n**Symptoms:**\n- #5 y\n- Possibly a part of #661 and #1771').related, [5, 661, 1771]);
+});
+
+test('single issues: priority first, then oldest; held labels, devices, clusters and their symptoms are left out', () => {
+    const clusters = readyClusters([{number: 90, title: 'c', created: '2026-11-01', files: ['src/c.ts'], symptoms: [10], related: [10, 11]}], []);
+    const issues = [
+        issue(1, 'P3 old', '`src/one.ts:1`', ['P3'], '2026-10-01'),
+        issue(2, 'P2 new', '`src/two.ts:1`', ['P2'], '2026-11-20'),
+        issue(3, 'parked', '`src/three.ts:1`', ['P2', 'parked']),
+        issue(4, 'iPhone pans slowly', '`src/four.ts:1`', ['P2']),
+        issue(5, 'claimed', '`src/five.ts:1`', ['P2', CLAIM]),
+        issue(10, 'a symptom', '`src/ten.ts:1`', ['P2']),
+        issue(11, 'possibly a symptom', '`src/eleven.ts:1`', ['P2']),
+        issue(12, 'same file as the cluster', '`src/c.ts:4`', ['P2']),
+        {number: 13, title: 'a proposal', body: '**Proposal:** y', labels: ['P2'], created: '2026-11-01'},
+        {number: 14, title: 'no priority', body: '**Fault:** y', labels: [], created: '2026-11-01'},
+    ];
+    assert.deepEqual(readyIssues(issues, clusters, []).map(i => i.number), [2, 1]);
+});
+
+test('single issues: one named by an open pull request, or sharing a file with one or with a better issue, waits', () => {
+    const issues = [issue(1, 'a', '`src/a.ts:1`', ['P2']), issue(2, 'b', '`src/a.ts:9`'), issue(3, 'c', '`src/b.ts:1`'), issue(4, 'd', '`src/d.ts:1`')];
+    const prs = [{number: 50, title: 'fix', body: 'Fixes #4', files: []}, {number: 51, title: 'x', body: '', files: ['src/b.ts']}];
+    assert.deepEqual(readyIssues(issues, [], prs).map(i => i.number), [1]);
+});
+
+test('a branch name and a model for each worker', () => {
+    assert.equal(branchName(1868, 'Parcel 2 build: the worker parts do not run (E31846)'), 'fix/1868-parcel-build-the-worker-parts');
+    assert.equal(workerModel({files: ['src/placement.ts']}), 'opus');
+    assert.equal(workerModel({files: ['src/tiles.ts']}), 'sonnet');
+    assert.equal(workerModel({files: [], symptoms: [1]}), 'opus');
+});
+
+test('a claim is stale when no open pull request names it and it is older than 3 hours', () => {
+    const now = Date.parse('2026-11-28T22:00:00Z');
+    const claimed = [{number: 1, labeledAt: '2026-11-28T18:00:00Z'}, {number: 2, labeledAt: '2026-11-28T21:00:00Z'}, {number: 3, labeledAt: '2026-11-28T17:00:00Z'}];
+    assert.deepEqual(staleClaims(claimed, [{number: 9, title: 'x', body: 'Fixes #3', files: []}], now).map(c => c.number), [1]);
 });

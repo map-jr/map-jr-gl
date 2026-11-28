@@ -73,38 +73,49 @@ subagent that still runs when the session ends is lost, with its report.
 
 ## The hourly dispatcher
 
-A scheduled task opens a fresh coordinator session each hour (#2580, approved by the owner on 2026-11-28). The
-session does one round and stops. It keeps no state of its own: the pull requests, the issues and the coordination
-issue (#2255) carry it from one round to the next. The lanes coordinators of "Several coordinators" stay until the
-dispatcher has run for one day.
+The scheduled task "Map Jr Dispatcher" starts a fresh session each hour (#2580, approved by the owner on 2026-11-28).
+The owner created it on claude.ai with the repository and the GitHub connector, because a scheduled task that a
+session creates gets neither: on 2026-11-28 such a session got 403 from GitHub and had no `add_repo`,
+`create_session` or `send_message`. A coordinator therefore cannot change or start that task; its prompt is in the
+task, and this section is the rule that the prompt follows. The round reads its state from the pull requests, the
+issues and the coordination issue (#2255), not from a conversation. The lanes coordinators of "Several coordinators"
+stay until the dispatcher has run for one day.
 
 Each round does these steps in order:
 
-1. Run `node scripts/agents/dispatch.mjs` (`--json` gives the same plan as JSON, `--help` the options). It lists each
+1. Check access: the checkout of `main`, `gh api` on the repository, and the tool `mcp__github__enable_pr_auto_merge`.
+   A step that fails goes into the row "Dispatcher" of #2255, and the round stops.
+2. The guard: when the row "Dispatcher" of #2255 says "Round running since" a time less than 2 hours ago, the round
+   only turns on auto-merge (step 4) and stops. Otherwise it writes that line with its own time. A coordinator session
+   that starts workers of its own writes the same line, or puts the label `in progress` on their issues.
+3. Run `node scripts/agents/dispatch.mjs` (`--json` gives the same plan as JSON, `--help` the options). It lists each
    open pull request with its CI state, auto-merge, `mergeable_state`, changed files and action; the cluster issues
-   that are ready, oldest first, with how many may start now; and the "Found" lines of the pull requests merged in the
-   last day that have no issue yet.
-2. For each pull request marked "read the diff and turn on auto-merge", read the source diff at its head (see
-   "Merging") and turn on auto-merge for that head, one pull request in each command.
-3. For each pull request marked "send the failure to its author", read the failed job and send it with
-   `send_message` to the session id that the script prints with the pull request (the line `Session: <id>` of its
-   body; the row "Dispatcher" of #2255 has the same id next to the cluster issue). For one marked "merge main", ask
-   the same session to run `node scripts/agents/merge-main.mjs`.
-4. Start one worker for each ready cluster, up to the count that may start now, as a cloud session
-   (`create_session`, model Opus for a cluster). Its prompt is the prompt of "The prompt of a worker" with one more
-   line: "Write your report into the body of your pull request, and stop." Do not start a subagent: the round stops
-   after its round, and a subagent does not outlive the session that started it (see "Handoff"). The worker writes
-   its session id into the body of its pull request as a line `Session: <id>`, and its report under "Found" and the
-   other lines of the brief.
-5. File each "Found" line that the script lists, after a search of its own (see "Issues" in `CLAUDE.md`).
-6. Update the row "Dispatcher" of #2255: the time of the round, the session id of each worker that it started next to its cluster issue, and the pull requests
-   that it put into the queue. A round that changed nothing does not write to #2255.
+   and then the single issues that are ready, with a branch name and a model for each and how many may start now; the
+   labels `in progress` to remove; and the "Found" lines of the pull requests merged in the last day that have no
+   issue yet.
+4. For each pull request marked "read the diff and turn on auto-merge", read the source diff at its head (see
+   "Merging") and turn on auto-merge for that head.
+5. Remove each label `in progress` that the script lists: its worker ended with no pull request.
+6. Start at most four workers as subagents (type `worker`, `isolation: "worktree"`, the model that the script prints),
+   in the background, with the prompt of "The prompt of a worker": first one for each pull request marked "send the
+   failure to its author" (its prompt names the pull request and its branch), then one for each ready cluster and each
+   ready single issue, in the order of the plan, up to the count that may start now. Put the label `in progress` on
+   the issue of each worker when it starts.
+7. File each "Found" line that the script lists, after a search of its own (see "Issues" in `CLAUDE.md`).
+8. Wait for the workers: a subagent stops when its session ends. Turn on auto-merge for each green pull request of a
+   worker and file its "Found" lines. After 50 minutes the round ends anyway and names the branches of the workers
+   that have not reported in #2255. Their labels `in progress` stay, and a round 3 hours later removes them.
+9. Replace "Round running since" in the row "Dispatcher" of #2255 with "Last round <time>", and list the pull requests
+   put into the queue, the workers started (issue and branch) and the issues filed. Questions for the owner go into
+   that row; the round never waits for an answer.
 
-The session then stops. It does not wait for CI or for a worker: the next round reads their results.
-A cluster is ready when no open pull request names it, no open pull request changes a file of its `**Where:**`, and
-no older ready cluster has one of its files;
-the share of CI is the number of pull requests in CI that #2255 gives (eight when it gives none), minus the open pull
-requests.
+A cluster is ready when no open pull request names it, no open pull request changes a file of its `**Where:**`, it
+has no label `in progress`, and no older ready cluster has one of its files. A single issue is ready when it has a
+priority label and a field `**Fault:**`, is not named in the field `**Symptoms:**` of an open cluster, has none of
+the labels `parked`, `needs: owner`, `unverified` and `in progress`, names no device, system or browser other than
+Chromium in its title (a worker cannot check those on the cloud machine), and shares no file with an open pull
+request, a ready cluster or a better issue. The share of CI is the number of pull requests in CI that #2255 gives
+(eight when it gives none), minus the open pull requests.
 
 ## Before a batch
 
