@@ -83,8 +83,8 @@ for (const align of ['viewport', 'map'] as const) test(`placeLabels: the collisi
     // A layer without `icon-offset` has the ratio. An offset of [0, 0] moves nothing, so its box is the same.
     const plain = boxOf({}), zero = boxOf({'icon-offset': [0, 0]}), moved = boxOf({'icon-offset': [0, -10]});
     assert.ok(plain && zero && moved, 'the icons are placed');
-    // (The box has `icon-padding`, 2 px, on each side.)
-    const h = plain[3] - plain[1] - 4;
+    // (The box has `icon-padding`, 2 px times the ratio, on each side: it is 24 px high times the ratio (#2592).)
+    const h = (plain[3] - plain[1]) * 20 / 24;
     assert.ok(Math.abs(h - 20) > 1, `the ratio changes the height of the box (${h} px)`);
     for (let i = 0; i < 4; i++) assert.ok(Math.abs(zero[i] - plain[i]) < 0.01, `the box with icon-offset [0, 0] is ${zero.map(v => v.toFixed(2))}, without it ${plain.map(v => v.toFixed(2))}`);
     // With an offset of half the icon, the box moves by half of its height, as the offset grows with the ratio too.

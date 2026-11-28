@@ -12,7 +12,7 @@ import {pickImage, type Feature} from './expr.ts';
 import {overlaps} from './tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from './style.ts';
 import {VARIANT} from './markers.ts';
-import {boxAround, flatSize} from './placement.ts';
+import {boxAround, flatSize, padBy} from './placement.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, movedCenter, pitchedCircles, setBox, setReach, tilesUnderBox, type FoundFeature, type QueriedFeature} from './query.ts';
 import type {Command} from './engine.ts';
 
@@ -212,9 +212,9 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
         }
         // (The box has the perspective ratio also for a layer with `icon-offset`, whose icon is drawn without it, as the
         // collision box of MapLibre GL JS has: see `CompiledLayer.fixedSize` (#2168).)
-        const size = L.p.iconSize.eval(z, f) * (depth > 0 ? Math.min(4, 0.5 + 0.5 * tr.cameraDistance / depth) : 1);
-        // (An icon is found on its collision box, with `icon-padding`, as in MapLibre GL JS.)
-        const [x0, y0, x1, y1] = this.iconBox(L, image.width / image.pixelRatio, image.height / image.pixelRatio, size, turn, L.p.iconPadding.eval(z, f), f, this.iconMove(L, mercX(lng), mercY(lat), x, y));
+        const k = depth > 0 ? Math.min(4, 0.5 + 0.5 * tr.cameraDistance / depth) : 1, size = L.p.iconSize.eval(z, f) * k;
+        // (An icon is found on its collision box, with `icon-padding` times the ratio, as in MapLibre GL JS.)
+        const [x0, y0, x1, y1] = this.iconBox(L, image.width / image.pixelRatio, image.height / image.pixelRatio, size, turn, padBy(L.p.iconPadding.eval(z, f), k), f, this.iconMove(L, mercX(lng), mercY(lat), x, y));
         return x + x0 <= box[2] && x + x1 >= box[0] && y + y0 <= box[3] && y + y1 >= box[1];
     });
 }
