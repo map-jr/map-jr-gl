@@ -216,3 +216,23 @@ jobs:
         shell: bash
       - run: (head -2 render.txt; grep -E '^(WORSE|BETTER|FAIL):' render.txt || true) >> "$GITHUB_STEP_SUMMARY"
         if: always()
+
+  # A Nuxt application with the module `@map-jr/map-jr-gl/nuxt` (#700): test/nuxt.mjs installs the packed package and
+  # Nuxt from npm, builds test/nuxt-fixture/, renders its page on the server and loads the map in Chromium.
+  nuxt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm add -D playwright@1.65.1
+      - name: Install the browser and its system packages
+        shell: bash
+        run: for i in 1 2 3; do pnpm exec playwright install --with-deps chromium && exit 0; echo "::warning::the install failed (attempt $i of 3)"; sleep 30; done; exit 1
+      - run: node build.mjs
+      - run: node test/nuxt.mjs
