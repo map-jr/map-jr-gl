@@ -8,10 +8,17 @@
 //    `mergeable_state`, its changed files and the action: "read the diff and turn on auto-merge" (green, auto-merge
 //    off), "send the failure to its author" (red, with the session id of the line `Session: <id>` of its body), "merge main" (`dirty`).
 // 2. The cluster issues (an open issue whose body has a field `**Symptoms:**`) with the files of their `**Where:**`.
-//    A cluster is ready when no open pull request names it and no open pull request changes one of its files. The
-//    ready ones are listed oldest first, with the count that may start now: the share of CI (the number of pull
-//    requests in CI that #2255 gives, else 8) minus the open pull requests.
-// 3. The "Found" lines of the pull requests merged in the last day (the section or the line "Found" of the body)
+//    A cluster is ready when no open pull request names it, no open pull request changes one of its files and it has
+//    no label `in progress`. The ready ones are listed oldest first, with the count that may start now: the share of
+//    CI (the number of pull requests in CI that #2255 gives, else 8) minus the open pull requests.
+// 3. The single issues that are ready, after the clusters: an issue with a priority label and a field `**Fault:**`
+//    that is not a cluster, not named in the Symptoms of an open cluster, has none of the labels of HOLD, names no device in its
+//    title (a worker cannot check those), is not named by an open pull request, and shares no file of `**Where:**`
+//    with an open pull request, a ready cluster or a ready issue before it. They are ranked by priority, then oldest
+//    first, each with a branch name and the model of its worker.
+// 4. The claims: an issue with the label `in progress` (CLAIM) that no open pull request names, labeled more than
+//    3 hours ago. Its worker has ended, so the round removes the label.
+// 5. The "Found" lines of the pull requests merged in the last day (the section or the line "Found" of the body)
 //    that have no issue yet by a search of their title: candidates that the session files.
 // It needs `gh` with access to the repository and uses only REST (`gh api`): GraphQL is blocked in cloud sessions.
 import {execFileSync} from 'node:child_process';
@@ -20,7 +27,8 @@ import {headState} from './prs.mjs';
 
 const HELP = `Usage: node scripts/agents/dispatch.mjs [--json] [--repo owner/name] [--help]
 Prints the plan of one round of the hourly dispatcher: the open pull requests with their action, the cluster issues
-that are ready to start and how many may start now, and the "Found" lines of the last day that have no issue yet.`;
+and the single issues that are ready to start and how many may start now, the labels "in progress" to remove, and the
+"Found" lines of the last day that have no issue yet.`;
 
 /** The paths of files in the field `**Where:**` of an issue body: each backticked word that looks like a path. */
 export function whereFiles(body) {
@@ -39,7 +47,9 @@ export function parseCluster(body) {
     const m = /\*\*Symptoms:\*\*([\s\S]*?)(?=\n\s*\*\*[A-Z][^*]*:\*\*|\n#+ |$)/.exec(body ?? '');
     if (!m) return null;
     const symptoms = [...m[1].matchAll(/^\s*[-*]\s*(?:\[.\]\s*)?#(\d+)/gm)].map(x => +x[1]);
-    return {symptoms, files: whereFiles(body)};
+    // Every issue that the field names, also on a line such as "Possibly a part of #661", waits for the cluster.
+    const related = [...new Set([...m[1].matchAll(/#(\d+)/g)].map(x => +x[1]))];
+    return {symptoms, related, files: whereFiles(body)};
 }
 
 /** The "Found" lines of a pull request body: the items under a heading "Found", or the line "- Found: a; b". */
@@ -63,6 +73,15 @@ export function foundLines(body) {
 /** The title of a Found line: the text before the first `|`. */
 export const foundTitle = line => line.split('|')[0].replace(/^Symptom of #\d+:\s*/, '').trim();
 
+/** The label that a round puts on an issue when it starts its worker, and removes when the worker ends with no pull request. */
+export const CLAIM = 'in progress';
+/** Labels that keep an issue from a worker of the dispatcher. */
+export const HOLD = new Set(['parked', 'needs: owner', 'unverified', CLAIM, 'wontfix', 'duplicate', 'invalid', 'question']);
+/** Words of a title that name a device, a system or a browser that a worker cannot check on the cloud machine (it has Chromium only). */
+const DEVICE = /\b(iPhone|iPad|iOS|Safari|WebKit|Firefox|macOS|Windows|Android|Mac|M4|device)\b/i;
+/** Files whose change is drawing, placement or a shader: their worker runs on Opus (the table of "The prompt of a worker"). */
+const DRAWING = /^src\/(placement|shader|draw|terrain|layers|symbol|text|glyph|render|globe|sky|fill|line|raster|hillshade|heatmap)/;
+
 /** Whether a text names issue n (`#n` not followed by a digit). */
 const names = (text, n) => new RegExp(`#${n}(?!\\d)`).test(text ?? '');
 
@@ -74,13 +93,57 @@ export function readyClusters(clusters, prs) {
     return clusters.map(c => {
         const naming = prs.filter(p => names(p.title, c.number) || names(p.body, c.number)).map(p => p.number);
         const touching = prs.filter(p => c.files.some(f => p.files.includes(f))).map(p => p.number);
-        const why = naming.length ? `named by #${naming.join(', #')}` : touching.length ? `files changed by #${touching.join(', #')}` : '';
+        const why = naming.length ? `named by #${naming.join(', #')}` : touching.length ? `files changed by #${touching.join(', #')}`
+            : (c.labels ?? []).includes(CLAIM) ? `a worker has it (label "${CLAIM}")` : '';
         return {...c, ready: !why, why};
     }).sort((a, b) => a.created.localeCompare(b.created)).map((c, i, all) => {
         // Clusters that change the same file go one after the other: the older ready one goes first.
         const before = c.ready && all.slice(0, i).find(o => o.ready && o.files.some(f => c.files.includes(f)));
         return before ? {...c, ready: false, why: `shares files with #${before.number}`} : c;
     });
+}
+
+const PRIORITY = ['P0', 'P1', 'P2', 'P3'];
+/** The priority of an issue from its labels: 0 for P0 to 3 for P3, or -1 when it has none. */
+export const priority = labels => PRIORITY.findIndex(p => labels.includes(p));
+
+/** A branch name for the worker of an issue: `fix/<n>-<the first words of the title>`. */
+export function branchName(n, title) {
+    const words = title.toLowerCase().replace(/`[^`]*`/g, m => m.slice(1, -1)).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(w => w.length > 2).slice(0, 5);
+    return `fix/${n}-${words.join('-') || 'issue'}`;
+}
+
+/** The model of the worker of a cluster or an issue: Opus for a cluster and for drawing, placement or shaders, else Sonnet. */
+export const workerModel = item => item.symptoms || item.files.some(f => DRAWING.test(f)) ? 'opus' : 'sonnet';
+
+/**
+ * The single issues that are ready, best first (see part 3 of the header). `issues` are `{number, title, body, labels,
+ * created}`; `clusters` are the result of readyClusters; `prs` are `{number, title, body, files}`.
+ */
+export function readyIssues(issues, clusters, prs) {
+    const symptoms = new Set(clusters.flatMap(c => c.related ?? c.symptoms));
+    const taken = new Set(clusters.filter(c => c.ready).flatMap(c => c.files));
+    for (const p of prs) for (const f of p.files) taken.add(f);
+    const ready = [];
+    const ranked = issues.filter(i => priority(i.labels) >= 0 && /\*\*Fault:\*\*/.test(i.body ?? '') && !parseCluster(i.body)
+        && !symptoms.has(i.number) && !i.labels.some(l => HOLD.has(l)) && !DEVICE.test(i.title)
+        && !prs.some(p => names(p.title, i.number) || names(p.body, i.number)))
+        .sort((a, b) => priority(a.labels) - priority(b.labels) || a.created.localeCompare(b.created));
+    for (const i of ranked) {
+        const files = whereFiles(i.body);
+        if (files.some(f => taken.has(f))) continue;
+        for (const f of files) taken.add(f);
+        ready.push({number: i.number, title: i.title, priority: PRIORITY[priority(i.labels)], created: i.created, files, branch: branchName(i.number, i.title), model: workerModel({files})});
+    }
+    return ready;
+}
+
+/**
+ * The claims to remove: issues with the label CLAIM that no open pull request names, labeled more than `hours` ago.
+ * `claimed` are `{number, title, labeledAt}` (an ISO time).
+ */
+export function staleClaims(claimed, prs, now = Date.now(), hours = 3) {
+    return claimed.filter(c => !prs.some(p => names(p.title, c.number) || names(p.body, c.number)) && now - Date.parse(c.labeledAt) > hours * 3600_000);
 }
 
 /** The share of CI over all coordinators from the body of the coordination issue, else 8. */
@@ -120,10 +183,17 @@ function plan(repo) {
         issues.push(...batch.filter(i => !i.pull_request));
         if (batch.length < 100) break;
     }
-    const clusters = issues.flatMap(i => { const c = parseCluster(i.body); return c ? [{number: i.number, title: i.title, created: i.created_at, ...c}] : []; });
+    const labels = i => i.labels.map(l => typeof l === 'string' ? l : l.name);
+    const clusters = issues.flatMap(i => { const c = parseCluster(i.body); return c ? [{number: i.number, title: i.title, created: i.created_at, labels: labels(i), ...c}] : []; });
     const ranked = readyClusters(clusters, prs);
+    const singles = readyIssues(issues.map(i => ({number: i.number, title: i.title, body: i.body ?? '', labels: labels(i), created: i.created_at})), ranked, prs);
     const share = ciShare(issues.find(i => i.number === 2255)?.body);
     const free = Math.max(0, share - prs.length);
+    const claimed = issues.filter(i => labels(i).includes(CLAIM)).map(i => {
+        const events = api(`issues/${i.number}/events?per_page=100`).filter(e => e.event === 'labeled' && e.label?.name === CLAIM);
+        return {number: i.number, title: i.title, labeledAt: events.at(-1)?.created_at ?? i.updated_at};
+    });
+    const stale = staleClaims(claimed, prs);
     const since = new Date(Date.now() - 86400_000).toISOString();
     const merged = api('pulls?state=closed&sort=updated&direction=desc&per_page=100').filter(p => p.merged_at && p.merged_at >= since);
     const found = [];
@@ -134,7 +204,7 @@ function plan(repo) {
         const hits = gh(`search/issues?q=${encodeURIComponent(q)}&per_page=1`).total_count;
         if (!hits) found.push({pr: p.number, line});
     }
-    return {prs: prs.map(({body, ...p}) => p), share, free, clusters: ranked, found};
+    return {prs: prs.map(({body, ...p}) => p), share, free, clusters: ranked.map(c => ({...c, model: workerModel(c)})), issues: singles, stale, found};
 }
 
 function text(p) {
@@ -142,8 +212,14 @@ function text(p) {
     for (const r of p.prs) out.push(`  #${r.number} ${r.branch} ${r.sha.slice(0, 8)} ${r.ci.startsWith("CI") ? r.ci : `CI ${r.ci}`}; auto-merge ${r.auto_merge ? 'on' : 'off'}; ${r.mergeable_state}; ${r.files.length} files; session ${r.session ?? 'unknown'} -> ${r.action}`);
     const ready = p.clusters.filter(c => c.ready);
     out.push('', `Cluster issues (${p.clusters.length}, ${ready.length} ready); share of CI ${p.share}, ${p.free} may start now:`);
-    for (const c of ready) out.push(`  ready #${c.number} ${c.title} (${c.created.slice(0, 10)}; ${c.files.join(', ') || 'no files'})`);
+    for (const c of ready) out.push(`  ready #${c.number} ${c.title} (${c.created.slice(0, 10)}; model ${c.model}; ${c.files.join(', ') || 'no files'})`);
     for (const c of p.clusters.filter(c => !c.ready)) out.push(`  held  #${c.number} ${c.title} (${c.why})`);
+    const left = Math.max(0, p.free - ready.length);
+    out.push('', `Single issues (${p.issues.length} ready; after the clusters, ${Math.min(left, p.issues.length)} may start now):`);
+    for (const i of p.issues.slice(0, Math.max(left, 3))) out.push(`  ready #${i.number} ${i.priority} ${i.title} (branch ${i.branch}; model ${i.model}; ${i.files.join(', ') || 'no files'})`);
+    if (p.issues.length > Math.max(left, 3)) out.push(`  and ${p.issues.length - Math.max(left, 3)} more (--json lists them all)`);
+    out.push('', `Claims to remove (label "${CLAIM}", no open pull request, more than 3 hours old) (${p.stale.length}):`);
+    for (const c of p.stale) out.push(`  #${c.number} ${c.title} (labeled ${c.labeledAt})`);
     out.push('', `Found lines of the last day with no issue (${p.found.length}):`);
     for (const f of p.found) out.push(`  #${f.pr}: ${f.line}`);
     return out.join('\n');
