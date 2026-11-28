@@ -9280,8 +9280,17 @@ for (const mode of renderers) {
         // #679: a rotate drag released while it moves turns on with inertia. (The amount depends on the timing of the
         // moves; test/unit/turn-inertia.test.ts compares it with MapLibre GL JS on fixed samples.)
         await make('compat');
+        // The clock of the page is fake while the drag runs: each move is 25 ms after the one before and the release is
+        // 5 ms after the last move, however long the browser takes to deliver the events (a drag with real waits got
+        // no inertia in some runs, because the moves came more than 60 ms apart; #2576).
+        await page.evaluate(() => {
+            const real = performance.now.bind(performance); let t = real();
+            performance.now = () => t;
+            addEventListener('pointermove', () => { t += 25; }, true);
+            addEventListener('pointerup', () => { t += 5; setTimeout(() => { performance.now = real; }); }, true);
+        });
         await page.mouse.move(250, 250); await page.mouse.down({button: 'right'});
-        for (let i = 1; i <= 10; i++) { await page.mouse.move(250 + i * 10, 250); await page.waitForTimeout(8); }
+        for (let i = 1; i <= 10; i++) await page.mouse.move(250 + i * 10, 250);
         const atRelease = await page.evaluate(() => window.turnMap.getBearing());
         await page.mouse.up({button: 'right'});
         await page.waitForTimeout(1500);
