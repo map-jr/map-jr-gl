@@ -1072,7 +1072,7 @@
 "regressions/mapbox-gl-js#6660": "match",
 "regressions/mapbox-gl-js#6706": "match",
 "regressions/mapbox-gl-js#6806": "match",
-"regressions/mapbox-gl-js#6919": "near",
+"regressions/mapbox-gl-js#6919": "match",
 "regressions/mapbox-gl-js#7032": "match",
 "regressions/mapbox-gl-js#7066": "match",
 "regressions/mapbox-gl-js#7172": "match",
