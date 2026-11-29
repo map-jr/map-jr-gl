@@ -130,7 +130,7 @@ table names the causes that this triage found. "label" names a label of
 | `terrain/fog-no-sky-blend-roll` | differ 69.0% | The map has roll. | label (roll, later) |
 | `terrain/fog-sky-blend-globe` | near 2.7% | The atmosphere of the globe is not drawn. | label (atmosphere, later) |
 | `terrain/fog-sky-blend-roll` | differ 74.6% | The map has roll. | label (roll, later) |
-| `terrain/heatmap` | differ 24.4% | The heatmap on terrain is drawn in other places and is cut off. | #1819 |
+| `terrain/heatmap` | near 2.9% | Fixed: the heatmap was drawn into the pictures of the ground tiles. It is now drawn on the screen with a density picture for each tile, as in MapLibre (#2590). | #1819 |
 | `terrain/image-projective` | near 1.8% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
 | `terrain/image` | near 3.8% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
 | `terrain/occlusion-debug` | near 4.3% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |

@@ -1844,10 +1844,10 @@ export class Engine {
         for (const source in this.style.sources) {
             // Skip sources nothing visible draws from at this zoom (e.g. low-zoom relief imagery when zoomed in). With 3D
             // terrain, the flat layers are drawn into the ground textures, which ask for their own tiles (see groundSources):
-            // only labels and buildings are drawn from the tiles of the view. (Without this, the elevation tiles for relief
+            // only labels, buildings, circles and heatmaps are drawn from the tiles of the view. (Without this, the elevation tiles for relief
             // shading were loaded two times, at two sets of zoom levels.) While the code of 3D terrain loads, the flat layers ask for
             // the tiles of the view, so that they do not wait behind the elevation tiles of `demFirst` (#1849).
-            if (!this.layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && (!terrain || !this.terrainCode || l.type === 'symbol' || l.type === 'fill-extrusion' || l.type === 'circle'))) {
+            if (!this.layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && (!terrain || !this.terrainCode || l.type === 'symbol' || l.type === 'fill-extrusion' || l.type === 'circle' || l.type === 'heatmap'))) {
                 // (Tiles on their way stay on their way: a page that hides a layer for a moment and shows it again, to
                 // load one layer after another, does not start again each time.)
                 // Its tiles for the view are kept too, so that the layer is there at once when the page shows it.

@@ -144,7 +144,7 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 ### A heatmap below an opaque layer
 
 - **MapLibre GL JS:** A heatmap is drawn over an opaque fill or background layer that is above it in the style.
-- **This library:** The layers draw in the order of the style, so the opaque layer covers the heatmap. This is a decision and will stay.
+- **This library:** The layers draw in the order of the style, so the opaque layer covers the heatmap. This is a decision and will stay. With 3D terrain, the heatmap is drawn on the screen over the terrain, as in MapLibre GL JS, so no layer on the ground covers it.
 
 ### The fade of raster tiles
 

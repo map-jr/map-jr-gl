@@ -1407,7 +1407,7 @@
 "terrain/fog-sky-blend": "match",
 "terrain/fog-sky-blend-globe": "near",
 "terrain/fog-sky-blend-roll": "differ",
-"terrain/heatmap": "differ",
+"terrain/heatmap": "near",
 "terrain/image": "near",
 "terrain/image-projective": "near",
 "terrain/image-wrap-eq-zl": "match",
