@@ -3,6 +3,7 @@ import {mapTranslate, type CompiledLayer, type SpriteIcon} from './style.ts';
 import {anchors as lineAnchors, justification, type LabelSrc} from './tile.ts';
 import {BASELINE, EM, type Shaped, type Shaper} from './text.ts';
 import {CollisionGrid} from './collision.ts';
+import {sizeT} from './expr.ts';
 
 /** One tile (or part of one) scheduled for drawing this frame. */
 export interface RenderItem<T> {
@@ -609,7 +610,8 @@ export function placeLabels(
             runs = all.sort((a, b) => { const p = order.get(a.labels[0])!, q = order.get(b.labels[0])!; return p[0] - q[0] || -byY(a.labels[0], b.labels[0]); });
         }
         for (const {it, labels, no: itemNo} of runs) {
-            const t = Math.min(1, Math.max(0, tr.zoom - (it.tile.z ?? it.id.z)));
+            // (How far each size for each feature is from the zoom of the tile to the next zoom: see `sizeT`.)
+            const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
             for (const l of labels) {
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
                 const [ax, ay, depth] = tr.projectTile(it.id, l.x, l.y);
@@ -720,7 +722,12 @@ export function placeLabels(
                     }
                     else {
                         const [sx, sy] = line ? [0, 0] : shift(l.anchor, 0);
-                        candidates = [[l.offset[0] * size + sx, l.offset[1] * size + sy]];
+                        if (l.radial && !line) {
+                            // A fixed `text-anchor` takes `text-radial-offset` as the first of `text-variable-anchor` does, also with the
+                            // 7/24 em of the baseline at a top or bottom anchor (`evaluateVariableOffset` in MapLibre GL JS, #2699).
+                            const a = l.anchor, r = rx_(a, Math.max(0, l.radial));
+                            candidates = [[(a.includes('left') ? r : a.includes('right') ? -r : 0) * size + sx, ((a.includes('top') ? r : a.includes('bottom') ? -r : 0) + (a.includes('top') ? -7 / 24 : a.includes('bottom') ? 7 / 24 : 0)) * size + sy]];
+                        } else candidates = [[l.offset[0] * size + sx, l.offset[1] * size + sy]];
                         if (vshaped) {
                             // MapLibre GL JS lays out the columns as a line of text with `text-anchor` and `text-offset`, and turns
                             // that line a quarter clockwise: the anchor and the offset turn with it ("left" is "top" then).
@@ -767,7 +774,7 @@ export function placeLabels(
                 const n = 2 ** it.id.z, q = 2 ** 22;
                 const key = `${L.id}|${l.text}|${l.icon?.name ?? ''}|${Math.round((it.id.x + l.x / EXTENT) / n * q)},${Math.round((it.id.y + l.y / EXTENT) / n * q)},${it.id.w}`;
                 const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
-                const isize = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * t : L.p.iconSize.eval(tr.zoom)) * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) : 0;
+                const isize = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) : 0;
                 // Where the icon goes and its size, for text centered at (tx, ty).
                 const sprite = meta, move = ic ? translateAt(tr, it.id, l.x, l.y, ax, ay, itt) : [0, 0], icon0 = isize;
                 // (`tw`, `th`: the size of the text; `isize`: the size of the icon. On the ground both have their size there.)

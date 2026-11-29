@@ -90,7 +90,7 @@ Three tests compare the library with MapLibre GL JS:
   the list `SPEC` of `src/style.ts` needs an entry in the table `OTHER` of `test/conformance/spec.mjs`, and the check
   fails until it has one.
 - **Render tests.** `pnpm test:render` draws each MapLibre render test and compares the result with the expected
-  image. The first run downloads the MapLibre GL JS repository and two fonts into `.cache`.
+  image. The first run downloads the MapLibre GL JS repository and two fonts, and five font packages of `@fontsource` (for the `font-faces` tests, checked against the npm registry) into `.cache`.
 
 The other conformance checks (`test:expressions`, `test:api`, `test:spec`) have a minimum result in `package.json`,
 and fail when the result is below it. Increase the minimum when you add a feature. The render tests have no number

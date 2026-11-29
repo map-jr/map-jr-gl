@@ -1,6 +1,6 @@
 import {heightsChanged} from './geo.ts';
 import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, globeStops, groundHeight, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, type LngLatLike, type TileID} from './geo.ts';
-import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, type Feature, type MapStates} from './expr.ts';
+import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, sizeT, type Feature, type MapStates} from './expr.ts';
 import {VARIANT, variantName} from './markers.ts';
 import {layerRules} from './rules.ts';
 import {compileLayer, transition, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from './style.ts';
@@ -2064,6 +2064,13 @@ export class Engine {
             st.turned = moveLabel(tr, p, d, q[0], q[1], q[2], turn, !!st.turned, movesOf(p.layer));
             if (p.icon?.merc) d.icon!.corners = globeness ? groundCorners(tr, p, q[2]) : undefined;
         }
+        // Labels are drawn in the order of the layers, as in MapLibre GL JS: placement puts the top layer first, and an
+        // icon of a later layer was drawn under one of an earlier layer (#2700). The sort is stable, so the labels of one
+        // layer keep the order of placement (`symbol-sort-key`, `symbol-z-order`).
+        if (labels.length > 1) {
+            const index = new Map(this.layers.map((L, i) => [L.id, i]));
+            labels.sort((a, b) => (index.get(a.layer) ?? -1) - (index.get(b.layer) ?? -1));
+        }
         if (this.iconsRev !== this.iconsDone) {
             // Images often come one after another (the variants of a template, the answers to missing images). The
             // buffers are made again when no image came for a tenth of a second, and after a second at the latest.
@@ -2227,7 +2234,7 @@ export class Engine {
             for (const it of items.get(L.source!) ?? []) {
                 const b = it.tile.icons?.[L.id]?.src;
                 if (!b?.avoid) continue;
-                const images = b.names.map(this.icon), t = clamp(zoom - (it.tile.z ?? it.id.z), 0, 1), pad = L.p.iconPadding.eval(zoom), fixed = L.p.iconSize.dd ? 1 : L.p.iconSize.eval(zoom), turn = L.p.iconRotate.dd ? 0 : L.p.iconRotate.eval(zoom) * Math.PI / 180;
+                const images = b.names.map(this.icon), t = sizeT(L.p.iconSize, it.tile.z ?? it.id.z, zoom), pad = L.p.iconPadding.eval(zoom), fixed = L.p.iconSize.dd ? 1 : L.p.iconSize.eval(zoom), turn = L.p.iconRotate.dd ? 0 : L.p.iconRotate.eval(zoom) * Math.PI / 180;
                 for (let i = 0; i < b.name.length; i++) {
                     const m = images[b.name[i]], x = b.pos[i * 2], y = b.pos[i * 2 + 1];
                     if (!m || x < it.clip[0] || y < it.clip[1] || x >= it.clip[2] || y >= it.clip[3]) continue;
