@@ -860,6 +860,34 @@ for (const mode of renderers) {
                 const ours = await run('ours').catch(e => String(e)), ml = await run('ml').catch(e => String(e));
                 check(`[${mode}] ${name} fires the events of MapLibre GL JS and ends at rest with idle (#2529, #2530)`, same(ours) === same(ml) && also(ours) && also(ml) && !ml.includes('NOT AT REST') && ml.endsWith(' idle'), JSON.stringify({ours, ml}));
             }
+            // A pinch released while it turns goes on turning around the center of the fingers, and one released while its center
+            // moves goes on moving, as in MapLibre GL JS (#2650). Each gesture runs twice: released after a pause of 400 ms, which
+            // leaves no inertia, and released at once. The difference of the two views at rest is the inertia. Its size follows
+            // the speed of the fingers, which here depends on the frames of each library (MapLibre GL JS draws slower in software
+            // WebGL), so the size only has to agree within a factor of 8. The direction must agree, and so must the movement of the
+            // center for each degree of the turn, which depends on the point that the turn goes around and not on the timing.
+            // (The formulas of the inertia are in test/unit/pinch-inertia.test.ts.)
+            const flick = async (lib, turn, pan, pause) => {
+                await setup(lib);
+                const at = i => { const a = i * turn * Math.PI / 180, x = 160 + i * pan; return [{x: x - 60 * Math.cos(a), y: 200 - 60 * Math.sin(a), id: 1}, {x: x + 60 * Math.cos(a), y: 200 + 60 * Math.sin(a), id: 2}]; };
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: at(0)});
+                for (let i = 1; i <= 20; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: at(i)}); await frames(1); }
+                if (pause) await page.waitForTimeout(400);
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getBearing(), m.getCenter()]); if (m.isMoving() || s !== window.flickSeen) { window.flickSeen = s; window.flickQuiet = performance.now(); } return performance.now() - window.flickQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
+                return page.evaluate(() => { const m = window.gestureMap, c = m.getCenter(), out = [m.getBearing(), c.lng, c.lat]; m.getContainer().remove(); m.remove(); return out; });
+            };
+            const inertiaOf = async (lib, turn, pan) => { const still = await flick(lib, turn, pan, true), moving = await flick(lib, turn, pan, false); return moving.map((v, i) => v - still[i]); };
+            const near = (a, b) => Math.sign(a) === Math.sign(b) && Math.abs(a) > Math.abs(b) / 8 && Math.abs(a) < Math.abs(b) * 8;
+            {
+                const ours = await inertiaOf('ours', 4, 0).catch(e => [String(e)]), ml = await inertiaOf('ml', 4, 0).catch(e => [String(e)]);
+                const perDegree = (d, i) => d[i] / d[0], around = [1, 2].every(i => Math.abs(perDegree(ours, i) - perDegree(ml, i)) < 0.3 * Math.hypot(perDegree(ml, 1), perDegree(ml, 2)));
+                check(`[${mode}] a pinch released while it turns goes on turning around the center of the fingers, as in MapLibre GL JS (#2650)`, Math.abs(ml[0]) > 0.02 && near(ours[0], ml[0]) && around, JSON.stringify({ours, ml}));
+            }
+            {
+                const ours = await inertiaOf('ours', 0, 5).catch(e => [String(e)]), ml = await inertiaOf('ml', 0, 5).catch(e => [String(e)]);
+                check(`[${mode}] a pinch released while its center moves goes on moving, as in MapLibre GL JS (#2650)`, Math.abs(ml[1]) > 1e-3 && near(ours[1], ml[1]) && Math.abs(ours[0]) < 1e-6 && Math.abs(ours[2]) < 1e-3, JSON.stringify({ours, ml}));
+            }
         }
         // resize() fires movestart, move, resize and moveend inside the call, also for an unchanged size, and the observer of
         // the container fires them once more after a change of the size, as in MapLibre GL JS (#2395).
