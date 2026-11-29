@@ -458,7 +458,7 @@ function anchorDistances(c: number[], spacing: number, length: number, glyph: nu
  * The labels at the anchors of the line labels of one tile layer, for one shaper (one map), with the `generation` of
  * the shaper that they were found at. `final` is false while a glyph file or an icon was missing.
  */
-const alongLine = new WeakMap<LabelSrc[], {shaper: Shaper; generation: number; maxZoom: number; level?: number; inView: string; final: boolean; out: LabelSrc[]}>();
+const alongLine = new WeakMap<LabelSrc[], {shaper: Shaper; generation: number; maxZoom: number; level?: number; inView: string; reach: number; final: boolean; out: LabelSrc[]}>();
 /**
  * The labels of a tile with each line label (`LabelSrc.line`) made into one label at each of its anchors. The anchors
  * need the width of the label, which is known only here: a label whose glyph file is on its way has none yet, and is
@@ -468,16 +468,21 @@ const alongLine = new WeakMap<LabelSrc[], {shaper: Shaper; generation: number; m
  * MapLibre GL JS cuts an over-zoomed tile (see `squaresInView`). On the globe, `level` is the level of the tiles that
  * MapLibre GL JS shows at the zoom of the map: a tile of a lower level is cut into squares of that level, each with the
  * spacing of a tile of its own, so that `symbol-spacing` is as wide on the screen as in MapLibre GL JS. `row` is the y
- * of the tile, on the globe only (see the path of each anchor below).
+ * of the tile, on the globe only (see the path of each anchor below). `unit` is the pixels on the screen of a unit of
+ * the tile at the zoom of the map (`it.scale`).
  */
-export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLookup, maxZoom = 22, view?: (k: number) => number[], level?: number, row?: number): LabelSrc[] {
+export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLookup, maxZoom = 22, view?: (k: number) => number[], level?: number, row?: number, unit?: number): LabelSrc[] {
     if (!labels.some(l => l.line)) return labels;
     const generation = shaper.generation ?? 0;
     let done = alongLine.get(labels);
     // (The squares in view of the first line label; the same for every label of the tile. The tile cover of the globe
     // has no tiles of the level of a lifted tile, so all of its squares are taken.)
     const first = labels.find(l => l.line)!, f0 = lift(first, level), k0 = squares(first, maxZoom, f0), shown = view && k0 > 1 && f0 === 1 ? view(k0) : null, inView = shown ? shown.join() : '';
-    if (done && done.final && done.shaper === shaper && done.generation === generation && done.maxZoom === maxZoom && done.level === level && done.inView === inView) return done.out;
+    // (A tile that is shown at a zoom below its own, as the tile cover of a pitch above about 60 degrees takes near the
+    // camera, has its text that many times longer in the tile: the path of each anchor grows by the next power of 2,
+    // which keeps the result in the cache while the map zooms (#2662).)
+    const reach = unit ? 2 ** Math.max(0, Math.ceil(Math.log2(first.ov! / (8 * unit)) - 1e-9)) : 1;
+    if (done && done.final && done.shaper === shaper && done.generation === generation && done.maxZoom === maxZoom && done.level === level && done.inView === inView && done.reach === reach) return done.out;
     const out: LabelSrc[] = [], seen = new Map<string, Map<number, number[]>>();
     let final = true, made = 0;
     for (const l of labels) {
@@ -505,11 +510,11 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
                 if (made >= MAX_LINE_ANCHORS) break;
                 const ds = anchorDistances(part, spacing, length, EM * scale, ov / k, l.text ? 0.6 * EM * scale : 0, l.maxAngle * Math.PI / 180, MAX_LINE_ANCHORS - made, x0, y0, size, center);
                 if (!ds.length) continue;
-                // The path of each anchor has the length of its text in the tile, with 8 tile units a pixel (`window`). On
-                // the globe a tile unit is shorter on the sphere by the cosine of its latitude, so text near a pole needs
-                // more of the line than that (#2508). The path grows by 1 / cos of the latitude of the part nearest a pole,
+                // The path of each anchor has the length of its text in the tile, with 8 tile units a pixel (`window`, times
+                // `reach`). On the globe a tile unit is shorter on the sphere by the cosine of its latitude, so text near a pole
+                // needs more of the line than that (#2508). The path grows by 1 / cos of the latitude of the part nearest a pole,
                 // which is enough for any center of the map.
-                let win = l.window!;
+                let win = l.window! * reach;
                 if (row !== undefined && win) {
                     let far = 0;
                     for (let i = 1; i < part.length; i += 2) far = Math.max(far, Math.abs(1 - 2 * (row + part[i] / EXTENT) / 2 ** l.tz!));
@@ -535,7 +540,7 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
             }
         }
     }
-    alongLine.set(labels, {shaper, generation, maxZoom, level, inView, final, out});
+    alongLine.set(labels, {shaper, generation, maxZoom, level, inView, reach, final, out});
     return out;
 }
 
@@ -575,7 +580,7 @@ export function placeLabels(
         // The labels of a layer with `symbol-sort-key` are placed in the order of the key over all tiles, as in MapLibre:
         // a label does not win only because its tile comes first.
         let runs: {it: typeof items[0]; labels: LabelSrc[]; no: number}[] = [];
-        for (const it of items) { const labels = it.tile.labels?.[L.id]; itemNo++; if (labels) runs.push({it, labels: lineLabels(labels, shaper, icons, tr.maxZoom, k => squaresInView(tr, it.id, k, cover), tr.globeness ? Math.floor(tr.zoom) : undefined, tr.globeness ? it.id.y : undefined), no: itemNo}); }
+        for (const it of items) { const labels = it.tile.labels?.[L.id]; itemNo++; if (labels) runs.push({it, labels: lineLabels(labels, shaper, icons, tr.maxZoom, k => squaresInView(tr, it.id, k, cover), tr.globeness ? Math.floor(tr.zoom) : undefined, tr.globeness ? it.id.y : undefined, it.scale), no: itemNo}); }
         if (runs.length > 1 && (L.p.sortKey.dd || L.p.sortKey.eval(tr.zoom) !== 0)) {
             const all: typeof runs = [];
             for (const r of runs) for (const l of r.labels) all.push({it: r.it, labels: [l], no: r.no});
@@ -977,10 +982,13 @@ function followLine(
     const g = round ? 1 + round * (anchorCos / Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180) - 1) : 1;
     // Most text that comes here does not fit its line at this zoom, so the length is tested first, before the points
     // are projected. The length on the screen (or on the ground, for a tilted map or the globe) is the length in the
-    // tile times `it.scale` (and `g`). (The exact test below decides the cases within a thousandth of a pixel.)
+    // tile times `it.scale` (and `g`). (The exact test below decides the cases within a thousandth of a pixel.) As in
+    // MapLibre GL JS (`placeGlyphAlongLine`), the line has to reach the center of the first and of the last glyph, not
+    // their outer edges (#2662).
     let before = 0, total = 0;
     for (let i = 1; i < n; i++) { const d = Math.hypot(path[i * 2] - path[i * 2 - 2], path[i * 2 + 1] - path[i * 2 - 1]); total += d; if (i <= l.pathIndex!) before += d; }
-    if (Math.min(before, total - before) * it.scale * g < w * (flat || s) / s / 2 - 1e-3) return null;
+    const ad = line.advances, edge = Math.min(ad[0], ad[ad.length - 1]) * s;
+    if (Math.min(before, total - before) * it.scale * g < (w - edge) * (flat || s) / s / 2 - 1e-3) return null;
     // The points of the line: on the screen, and in the tile (for lengths on the ground).
     let xs: number[] = [], ys: number[] = [], us: number[] = [], vs: number[] = [];
     for (let i = 0; i < n; i++) { const u = path[i * 2], v = path[i * 2 + 1], [x, y] = tr.projectTile(it.id, u, v); xs.push(x); ys.push(y); us.push(u); vs.push(v); }
@@ -993,15 +1001,18 @@ function followLine(
     const cum = [0], k = flat && it.scale * g, size = flat || s;
     for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (k ? Math.hypot(us[i] - us[i - 1], vs[i] - vs[i - 1]) * k : Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])));
     w *= size / s;
-    const start = cum[anchorIndex] - w / 2;
-    if (start < 0 || start + w > cum[n - 1]) return null; // not enough line for the text at this zoom
+    const start = cum[anchorIndex] - w / 2, spacing = l.spacing * EM * size;
+    // (Not enough line for the text at this zoom: the center of the first or of the last glyph is beyond an end of the line.)
+    let lastStart = start;
+    for (let i = 0; i < ad.length - 1; i++) lastStart += ad[i] * size + spacing;
+    if (start + ad[0] * size / 2 < 0 || lastStart + ad[ad.length - 1] * size / 2 > cum[n - 1]) return null;
     // On the globe, text with a glyph behind the horizon is hidden, as in MapLibre GL JS (#1996). MapLibre tests the
     // vertices of the label line, which it divides on the globe into steps of 64 tile units, so the test of the point
     // under each glyph (in the tile, at its place along the piece) gives nearly the same result without the division.
     const z = 2 ** it.id.z, behind = (u: number, v: number) => !!tr.globeness && tr.globe!.hidden(tr, (it.id.x + u / EXTENT) / z, (it.id.y + v / EXTENT) / z);
     // (The baseline drops so that the text is centered on the line. It is a part of the glyph, which is `fit` times as
     // large; `text-offset` is a part of the spacing, as in MapLibre GL JS.)
-    const spacing = l.spacing * EM * size, shift = l.offset[1] * EM * size, drop = BASELINE * EM * size;
+    const shift = l.offset[1] * EM * size, drop = BASELINE * EM * size;
     const curve: number[] = [], ground: number[] = [], mids: number[] = [];
     let seg = 1, pen = start, last = NaN, bx = 0, by = 0;
     for (const advance of line.advances) {

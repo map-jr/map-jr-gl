@@ -1504,7 +1504,7 @@
 "text-keep-upright/line-placement-false": "match",
 "text-keep-upright/line-placement-true": "match",
 "text-keep-upright/line-placement-true-offset": "near",
-"text-keep-upright/line-placement-true-pitched": "near",
+"text-keep-upright/line-placement-true-pitched": "match",
 "text-keep-upright/line-placement-true-roll-pitch-bearing": "differ",
 "text-keep-upright/line-placement-true-rolled": "differ",
 "text-keep-upright/line-placement-true-rotated": "match",
