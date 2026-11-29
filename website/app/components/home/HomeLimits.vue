@@ -14,7 +14,7 @@ const share = (start: string) => {
 const ratio = (value: number) => value.toLocaleString('en', {maximumFractionDigits: 2});
 const missing = [
     'MapLibre Tiles (MLT) and projections other than Mercator and the globe.',
-    'The expressions <code>within</code> and <code>distance</code>, and <code>text-writing-mode</code>.',
+    'The expressions <code>within</code> and <code>distance</code>.',
     'Some paint properties with a value for each feature, such as <code>line-offset</code> and <code>line-blur</code>.',
     'Validation of the style. The library warns about a layer or a property that it cannot draw.',
 ];

@@ -387,10 +387,10 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
 }
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style.ts), by layer type. */
-const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges symbol-height-offset symbol-height-anchor text-writing-mode', heatmap: 'heatmap-color',
+const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges symbol-height-offset symbol-height-anchor', heatmap: 'heatmap-color',
     'fill-extrusion': 'fill-extrusion-rounded-corner-distance', 'color-relief': 'color-relief-color'};
 /** The layout properties that the map accepts and does not read, while MapLibre GL JS reads them, by layer type, with their defaults (#648). */
-const noEffect: Record<string, Record<string, unknown>> = {symbol: {'symbol-height-offset': 0, 'symbol-height-anchor': 'ground', 'text-writing-mode': ['horizontal']},
+const noEffect: Record<string, Record<string, unknown>> = {symbol: {'symbol-height-offset': 0, 'symbol-height-anchor': 'ground'},
     'fill-extrusion': {'fill-extrusion-rounded-corner-distance': 0}};
 /** The paint and layout properties of the style specification for the layer type `type`, or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'

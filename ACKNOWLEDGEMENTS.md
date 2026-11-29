@@ -20,6 +20,11 @@ BSD-3-Clause.
   `within.ts`, `distance.ts` and `geometry_util.ts` of the MapLibre style specification (BSD-3-Clause), and their
   distances of `cheap_ruler.ts` there, which comes from [cheap-ruler](https://github.com/mapbox/cheap-ruler) (ISC,
   Mapbox). `THIRD-PARTY-LICENSES.md` has both license texts.
+- Vertical text (`text-writing-mode`, in `src/text.ts`, `src/placement.ts` and `src/gl.ts`) follows the shaping and the
+  placement of vertical text of MapLibre GL JS 6.17 (BSD-3-Clause): the table of vertical punctuation
+  (`verticalizedCharacterMap`) and the code point ranges of upright and neutral characters
+  (`codePointHasUprightVerticalOrientation`, `codePointHasNeutralVerticalOrientation`) are copied from it, and the
+  offsets of the glyphs in a column follow `getGlyphQuads`. `THIRD-PARTY-LICENSES.md` has its license text. The code is new.
 - A layer with the legacy property `ref` takes the keys of the layer that it names as `derefLayers` of the MapLibre style specification (BSD-3-Clause) does, with the same list of keys. The code in `src/resolve.ts` is new.
 - The workers send the page's URL as the referrer of their requests, because a worker that starts from a `blob:` URL
   sends none. This follows `getReferrer` of `util/ajax.ts` in MapLibre GL JS (BSD-3-Clause). The code is new.

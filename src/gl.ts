@@ -2280,6 +2280,18 @@ export class GLRenderer {
                 }
                 continue;
             }
+            if (shaped.columns) {
+                // Vertical text: as in MapLibre GL JS, a line is a column, and an upright glyph is centered in it on a square of one
+                // em. A glyph on its side (`up` false) is drawn as in horizontal text turned a quarter clockwise.
+                shaped.columns.forEach(({at, up}, i) => {
+                    const mid = (i + 0.5) * shaped.lineHeight - shaped.width / 2;
+                    shaped.lines[i].glyphs!.forEach((g, j) => {
+                        const t = at[j] - shaped.height / 2, x0 = ((up[j] ? -mid - g.advance / 2 : t) + g.left - B) * s, y0 = ((up[j] ? t + 10 + EM * BASELINE : mid + EM * BASELINE) - g.top - B) * s;
+                        if (g.w) glyph(g, l.x, l.y, up[j] ? cos : nx, up[j] ? sin : ny, x0, y0, x0 + g.w * s, y0 + g.h * s, up[j] ? nx : -cos, up[j] ? ny : -sin);
+                    });
+                });
+                continue;
+            }
             const justify = l.justify ?? src.justify, step = src.spacing * EM;
             for (let i = 0; i < shaped.lines.length; i++) {
                 const line = shaped.lines[i];

@@ -45,7 +45,13 @@ export interface ShapedLine {
     top?: number;
 }
 /** All measurements are in pixels at a font size of EM. */
-export interface Shaped { lines: ShapedLine[]; width: number; height: number; lineHeight: number; /** A glyph file of the text is on its way: the text is not drawn yet. */ wait?: boolean; /** The names of the images inside the text, by placeholder character from U+E100. */ images?: string[] }
+export interface Shaped { lines: ShapedLine[]; width: number; height: number; lineHeight: number; /** A glyph file of the text is on its way: the text is not drawn yet. */ wait?: boolean; /** The names of the images inside the text, by placeholder character from U+E100. */ images?: string[];
+    /**
+     * Vertical text (`text-writing-mode`): each line is a column, and the columns go from right to left. For each glyph
+     * of a line: where it starts down the column, from the top of the text, and whether it stands upright (an ideograph)
+     * or lies on its side (whitespace, Arabic). `width` and `height` are those of the columns on the screen.
+     */
+    columns?: {at: number[]; up: boolean[]}[] }
 /** The middle of line `i`, from the middle of the text. Lines of rich text can have different heights. */
 export function lineMiddle(shaped: Shaped, i: number): number {
     const line = shaped.lines[i];
@@ -54,7 +60,9 @@ export function lineMiddle(shaped: Shaped, i: number): number {
 export interface Shaper {
     /** A number that changes when the shaper has new glyphs or images, so that text shaped before can come out different. */
     generation?: number;
-    shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped }
+    shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped;
+    /** The text in vertical writing (see `Shaped.columns`), or null when it has no character that stands upright in a column. */
+    vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped | null }
 
 const COMPLEX = /[֐-ࣿऀ-႟ក-៿יִ-﷿ﹰ-﻿]/;
 const IDEOGRAPH = /[⺀-鿿가-힯豈-﫿＀-￯]/;
@@ -62,6 +70,37 @@ const segmenter = typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (
 
 export function graphemes(s: string): string[] {
     return segmenter ? Array.from(segmenter.segment(s), (x: any) => x.segment) : Array.from(s);
+}
+
+// Vertical writing (`text-writing-mode`), as in MapLibre GL JS. UPRIGHT has the characters that stand upright in a
+// column (ideographs, kana, Hangul, fullwidth forms: `codePointHasUprightVerticalOrientation`), and NEUTRAL those
+// that take the orientation of their neighbors (`codePointHasNeutralVerticalOrientation`).
+const UPRIGHT = /[\u02EA\u02EB\u1100-\u11FF\u1401-\u167F\u18B0-\u18FF\u2E80-\u3007\u3012\u3013\u3020-\u302F\u3031-\u30FB\u30FD-\uA4CF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE10-\uFE1F\uFE30-\uFE48\uFE50-\uFE57\uFE5F-\uFE62\uFE67-\uFE6F\uFF00-\uFF07\uFF0A-\uFF0C\uFF0E-\uFF19\uFF1F-\uFF3A\uFF3C\uFF3E\uFF40-\uFF5A\uFFE0-\uFFE2\uFFE4-\uFFE7\uFFF0-\uFFF8]|[\uD83C\uD83D\uD840-\uD87E][\uDC00-\uDFFF]/;
+const NEUTRAL = /[\xA7\xA9\xAE\xB1\xBC-\xBE\xD7\xF7\u2016\u2020\u2021\u2030\u2031\u203B\u203C\u2042\u2047-\u2049\u2051\u2100-\u218F\u221E\u2234\u2235\u2300-\u2307\u230C-\u231F\u2324-\u2328\u232B\u237D-\u239A\u23BE-\u23CD\u23CF\u23D1-\u23DB\u23E2-\u2422\u2424-\u24FF\u25A0-\u2619\u2620-\u2767\u2776-\u2793\u2B12-\u2B2F\u2B50-\u2B59\u2BB8-\u2BEB\u3000-\u303F\u30A0-\u30FF\uE000-\uF8FF\uFE30-\uFE6F\uFF00-\uFFEF\uFFFC\uFFFD]/;
+// The punctuation that has a vertical form, and that form at the same place of the second string (`verticalizedCharacterMap`).
+const PUNCT = '!#$%&()*+,-./:;<=>?@[\\]^_`{|}~¢£¥¦¬¯–—‘’“”…⋯‧₩、。〈〉《》「」『』【】〔〕〖〗！（），－．：；＜＞？［］＿｛｜｝｟｠｡｢｣';
+const PUNCT_V = '︕＃＄％＆︵︶＊＋︐︲・／︓︔︿＝﹀︖＠﹇＼﹈＾︳｀︷―︸～￠￡￥￤￢￣︲︱﹃﹄﹁﹂︙︙・￦︑︒︿﹀︽︾﹁﹂﹃﹄︻︼︹︺︗︘︕︵︶︐︲・︓︔︿﹀︖﹇﹈︳︷―︸︵︶︒﹁﹂';
+/** Whether text can be written vertically: it has a character that stands upright in a column (`allowsVerticalWritingMode`). */
+export const verticalText = (text: string) => UPRIGHT.test(text);
+/** Arabic: in a column, as in MapLibre GL JS, it lies on its side like whitespace. */
+const SIDEWAYS = /[\s\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RUNS = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+)*|\s+)/;
+/**
+ * The parts of a line of vertical text that has a script the browser shapes: each run of right-to-left text is one part,
+ * which lies on its side in the column, and each other character is a part of its own. When the text starts with a
+ * right-to-left letter, the runs go in the reverse order, as the bidirectional algorithm of MapLibre GL JS puts them.
+ */
+function runs(text: string, rtl: boolean): string[] {
+    const segments = text.split(RUNS).filter(p => p);
+    return (rtl ? segments.reverse() : segments).flatMap(p => RTL.test(p) ? [p] : graphemes(p));
+}
+/**
+ * Punctuation in the vertical form where its neighbors are not letters that lie on their side, as MapLibre GL JS does
+ * (`verticalizePunctuation`): "（" becomes "︵".
+ */
+function verticalize(text: string): string {
+    const cs = Array.from(text), sideways = (c?: string) => c !== undefined && !PUNCT.includes(c) && !UPRIGHT.test(c) && !NEUTRAL.test(c);
+    return cs.map((c, i) => { const k = PUNCT.indexOf(c); return k >= 0 && !sideways(cs[i - 1]) && !sideways(cs[i + 1]) ? PUNCT_V[k] : c; }).join('');
 }
 
 // Where a line can break, as in MapLibre: after a space, a hyphen or a dash, "/", "&", "+", ")", a soft hyphen, a middle
@@ -157,7 +196,7 @@ abstract class BaseShaper implements Shaper {
 
     shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped {
         const hasImages = text.includes('\uE000'), hasStyles = text.includes('\uE002');
-        const key = `${font}|${maxWidthEm}|${spacingEm}|${lineHeightEm}|${hasImages ? sizePx : ''}|${text}`, LINE_HEIGHT = lineHeightEm * EM;
+        const key = `${this.upright ? 'v' : ''}${font}|${maxWidthEm}|${spacingEm}|${lineHeightEm}|${hasImages ? sizePx : ''}|${text}`, LINE_HEIGHT = lineHeightEm * EM;
         let s = this.cache.get(key);
         if (!s) {
             if (this.cache.size > 5000) this.cache.clear();
@@ -187,6 +226,31 @@ abstract class BaseShaper implements Shaper {
             if (!this.missingImage && !this.waiting) this.cache.set(key, s);
         }
         return s;
+    }
+    private columns = new WeakMap<Shaped, Shaped>();
+    /** Vertical text is being shaped, and its first letter is of a script that is written from right to left. */
+    protected upright = false;
+    protected rtl = false;
+    vertical(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped | null {
+        // (Text with images or with styles of its own stays horizontal.)
+        if (!verticalText(text) || /[\uE000\uE002]/.test(text)) return null;
+        // As in MapLibre GL JS, the lines break where they break in horizontal text. In a column an upright glyph takes one
+        // em, and a glyph on its side its advance.
+        // (A line in a script that the browser shapes is cut into its runs: see `runs`.)
+        this.upright = true; this.rtl = RTL.test(text.match(/\p{L}/u)?.[0] ?? '');
+        const h = this.shape(verticalize(text), font, maxWidthEm, spacingEm, lineHeightEm, sizePx), spacing = spacingEm * EM;
+        this.upright = false;
+        let v = this.columns.get(h);
+        if (h.wait || v) return v ?? h;
+        let height = 0;
+        const columns = h.lines.map(line => {
+            let pen = 0;
+            const up = line.chars.map(c => !SIDEWAYS.test(c)), at = up.map((u, i) => { const p = pen; pen += (u ? EM : line.advances[i]) + spacing; return p; });
+            height = Math.max(height, pen - spacing);
+            return {at, up};
+        });
+        this.columns.set(h, v = {...h, width: h.lines.length * h.lineHeight, height, columns});
+        return v;
     }
     /** Puts a style character before each character of the styled sections, so that a part of the text keeps its styles. */
     private markStyles(text: string): string {
@@ -316,7 +380,7 @@ export class GlyphAtlas extends BaseShaper {
     protected line(text: string, font: string, spacing: number): ShapedLine {
         // One atlas entry per grapheme, or per whole line when the browser must shape it.
         // (Text that the browser shapes as a whole line has one style.)
-        const parts = COMPLEX.test(text) ? [text.replace(STYLE_CHARS, '')] : graphemes(text);
+        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? runs(text, this.rtl) : [text.replace(STYLE_CHARS, '')];
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;
