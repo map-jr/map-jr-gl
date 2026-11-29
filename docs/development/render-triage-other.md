@@ -151,21 +151,17 @@ table names the causes that this triage found. "label" names a label of
 | `sky/sky-horizon-blend/default` | near 1.6% | The horizon is a pixel lower than in MapLibre. | #1817 |
 | `sky/sky-horizon-blend/function` | near 1.6% | The horizon is a pixel lower than in MapLibre. | #1817 |
 | `sky/sky-horizon-blend/global-state` | near 1.6% | The horizon is a pixel lower than in MapLibre. | #1817 |
-| `terrain/default` | near 2.4% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
+| `terrain/default` | near 1.8% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
 | `terrain/dem-cell-centre-hillshade-peak` | differ 9.0% | The elevation at the center of the map is not taken into account. | label (`field of view and centre elevation`, later) |
-| `terrain/field-of-view-number` | near 1.5% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
-| `terrain/fill-extrusion-multiple` | near 1.8% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
 | `terrain/fill-extrusion-multipolygon` | near 2.5% | One of the three extrusions of a MultiPolygon is drawn as an outline without walls and roof, and another is drawn larger. | #1821 |
 | `terrain/fill-extrusion-vertical-gradient-pattern` | near 4.6% | The pattern on the walls of the extrusion differs. | #1444 |
-| `terrain/fill-extrusion` | near 1.6% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
 | `terrain/fog-no-sky-blend-roll` | differ 69.0% | The map has roll. | label (roll, later) |
 | `terrain/fog-sky-blend-globe` | near 2.7% | The atmosphere of the globe is not drawn. | label (atmosphere, later) |
 | `terrain/fog-sky-blend-roll` | differ 74.6% | The map has roll. | label (roll, later) |
 | `terrain/heatmap` | differ 24.4% | The heatmap on terrain is drawn in other places and is cut off. | #1819 |
-| `terrain/image-projective` | near 2.6% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
-| `terrain/image` | near 3.7% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
-| `terrain/low-zoom` | near 2.1% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
-| `terrain/occlusion-debug` | near 4.4% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
+| `terrain/image-projective` | near 1.8% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
+| `terrain/image` | near 3.8% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
+| `terrain/occlusion-debug` | near 4.3% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
 | `terrain/pitched-world` | near 1.4% | Fixed: the camera waited for the height of a center that has no elevation tile (a 404) and never drew the terrain. | #1820 |
 | `terrain/rtt-mipmap-minification/pitch-70` | near 4.1% | The pitch is above 60 degrees. | label (pitch above 60 degrees, later) |
 | `terrain/skirts-auto` | differ 15.0% | The terrain surface has spikes, and `terrainSkirtLength` is not read. | #1788 |
@@ -175,7 +171,7 @@ table names the causes that this triage found. "label" names a label of
 | `terrain/symbol-height-anchor-ground` | near 1.7% | The pitch is above 60 degrees. | label (pitch above 60 degrees, later) |
 | `terrain/symbol-height-offset-building` | near 1.2% | `symbol-height-offset` is not read. | label (symbol-height-offset, later) |
 | `terrain/symbol-height-offset-occluded-ground` | near 2.5% | The pitch is above 60 degrees. | label (pitch above 60 degrees, later) |
-| `terrain/tile-stiching` | near 1.2% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
+| `terrain/tile-stiching` | near 1.2% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
 
 ## Causes found by this triage
 
@@ -195,7 +191,6 @@ table names the causes that this triage found. "label" names a label of
 | #1815 | A legacy zoom-and-property function with stops at zoom 0 and 0.5 draws no circle at zoom 0.999. | 1 |
 | #1816 | Khmer text is not shaped: characters are drawn one after the other. | 1 |
 | #1817 | The horizon with sky is a pixel lower than in MapLibre. | 15 |
-| #1818 | Layers draped on terrain are a pixel or two off MapLibre, with lines at some tile edges. | 9 |
 | #1788 | `terrainSkirtLength` is not read, and the terrain surface of `terrain/skirts-*` has spikes that MapLibre does not draw. | 2 |
 | #1819 | A heatmap on terrain is drawn in other places and cut off. | 1 |
 | #1820 | The map at zoom -2.5 with terrain and pitch 60 is empty. | 1 |
