@@ -60,6 +60,8 @@ export interface Batch {
     /** Lines: 1 for each feature that is a polygon, whose rings are closed (see `tessellateLine`); present when one is. */
     closed?: Uint8Array;
     cap?: string;
+    /** Lines whose `line-cap` depends on the feature: the cap of each feature, as its index in `LINE_CAPS`. */
+    caps?: Uint8Array;
     join?: string;
     /** `line-miter-limit` and `line-round-limit`: the longest miter (in line widths) drawn as a miter or kept sharp instead of rounded. */
     miterLimit?: number;
@@ -383,7 +385,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const stroke1: number[] | null = ddStroke && (moves(p.strokeColor) || moves(p.strokeOpacity)) ? [] : null;
             let grows = false;
             const most = [0, 0, 0];
-            const progress: number[] | null = line && L.ramp ? [] : null, closed: number[] = [];
+            const progress: number[] | null = line && L.ramp ? [] : null, closed: number[] = [], caps: number[] | null = line && p.cap.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
             for (const f of fs) {
                 // Circle and heatmap layers take any geometry: every vertex of a line or polygon is a point.
@@ -409,6 +411,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 }
                 featEnds.push(ringEnds.length);
                 if (line) closed.push(f.type === 3 ? 1 : 0);
+                caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
                 if (ddColor) pushColor(color, p.color.dd ? p.color.eval(zs, f) : WHITE, p.opacity.dd ? p.opacity.eval(zs, f) : 1);
                 if (scalarProp?.dd) {
                     const now = scalarProp.eval(zs, f), then = scalarProp.eval(z1, f);
@@ -443,6 +446,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (ddColor && !progress) batch.color = Uint8Array.from(color);
             if (progress) batch.progress = Float32Array.from(progress);
             if (closed.includes(1)) batch.closed = Uint8Array.from(closed);
+            if (caps) batch.caps = Uint8Array.from(caps);
             if (scalarProp?.dd) batch[line ? 'width' : 'radius'] = Float32Array.from(scalar);
             if (scalarProp?.dd && grows) batch[line ? 'width1' : 'radius1'] = Float32Array.from(scalar1);
             if (line && (scalarProp!.dd || p.gap.dd || p.offset.dd)) batch.most = most;
@@ -897,6 +901,9 @@ function perVertex<T extends Uint8Array | Float32Array>(a: T | undefined, feats:
 /** The cosine of half the turn above which a corner is sharp: a turn of 75 degrees, as in MapLibre GL JS. */
 const COS_SHARP = Math.cos(75 / 2 * Math.PI / 180);
 
+/** The values of `line-cap`, in the order of `Batch.caps`. */
+const LINE_CAPS = ['butt', 'round', 'square'];
+
 function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
     // (Positions are in halves of a tile unit throughout, so that they stay small integers, which is faster; lengths are
     // in tile units.)
@@ -959,7 +966,7 @@ function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
                 const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k, n = xs.length;
                 if (!n || x !== xs[n - 1] || y !== ys[n - 1]) { xs.push(x); ys.push(y); }
             }
-            const n = xs.length, closed = b.closed?.[f];
+            const n = xs.length, closed = b.closed?.[f], cap = b.caps ? LINE_CAPS[b.caps[f]] : b.cap;
             if (n < (closed ? 3 : 2)) continue;
             if (b.progress) { ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += Math.hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
             // As in MapLibre GL JS, the dashes of a polygon ring start with the length of its closing segment counted.
@@ -1008,8 +1015,8 @@ function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
                 const x = xs[i], y = ys[i], ex = xs[i + 1] - x, ey = ys[i + 1] - y, len2 = Math.hypot(ex, ey), len = len2 / 2;
                 const dx = ex / len2, dy = ey / len2, nx = -dy, ny = dx;
                 if (i === 0) {
-                    pair(x, y, nx, ny, ...(b.cap === 'square' ? [-dx, -dy] : [0, 0]));
-                    if (b.cap === 'round') fan(x, y, Math.atan2(ny, nx), Math.PI, dist, nx, ny, [mid1 = vert(x, y, nx, ny, 0, dist), last, last + 1]);
+                    pair(x, y, nx, ny, ...(cap === 'square' ? [-dx, -dy] : [0, 0]));
+                    if (cap === 'round') fan(x, y, Math.atan2(ny, nx), Math.PI, dist, nx, ny, [mid1 = vert(x, y, nx, ny, 0, dist), last, last + 1]);
                 } else {
                     const pnx = -pdy, pny = pdx, mx = pnx + nx, my = pny + ny, ml = Math.hypot(mx, my);
                     const cos = ml ? (mx * pnx + my * pny) / ml : 0;
@@ -1064,8 +1071,8 @@ function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
                 pdx = dx; pdy = dy; plen = len;
                 if (i === n - 2) {
                     const px = xs[n - 1], py = ys[n - 1];
-                    const centre = b.cap === 'round' ? mid2 = vert(px, py, nx, ny, 0, dist) : -1;
-                    pair(px, py, nx, ny, ...(b.cap === 'square' ? [dx, dy] : [0, 0]));
+                    const centre = cap === 'round' ? mid2 = vert(px, py, nx, ny, 0, dist) : -1;
+                    pair(px, py, nx, ny, ...(cap === 'square' ? [dx, dy] : [0, 0]));
                     if (centre >= 0) fan(px, py, Math.atan2(ny, nx), -Math.PI, dist, nx, ny, [centre, last, last + 1]);
                 }
             }
