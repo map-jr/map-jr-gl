@@ -1,5 +1,5 @@
 import {heightsChanged} from './geo.ts';
-import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, globeStops, groundHeight, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, type LngLatLike, type TileID} from './geo.ts';
+import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
 import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, type Feature, type MapStates} from './expr.ts';
 import {VARIANT, variantName} from './markers.ts';
 import {layerRules} from './rules.ts';
@@ -232,7 +232,7 @@ function flight(tr: Transform, to: Transform, [rho, speed, screenSpeed, minZoom,
     // `keepSize`), and the length of the way is that of the great circle on the globe at the start, in pixels.
     const z = (t: Transform, zoom = t.zoom) => globe ? zoom + keepSize(t.lat, 0) : zoom, z0 = z(tr), z1 = z(to);
     const cos = (lat: number) => Math.cos(lat * Math.PI / 180), arc = () => Math.acos(clamp(Math.sin(tr.lat * Math.PI / 180) * Math.sin(to.lat * Math.PI / 180) + cos(tr.lat) * cos(to.lat) * cos(to.lng - tr.lng), -1, 1));
-    const u1 = globe ? arc() * world / (2 * Math.PI * cos(Math.min(Math.abs(tr.lat), 85.051129))) : Math.hypot((mercX(to.lng) - mercX(tr.lng)) * world, (mercY(to.lat) - mercY(tr.lat)) * world);
+    const u1 = globe ? arc() * world / (2 * Math.PI * cos(Math.min(Math.abs(tr.lat), 85.051129))) : Math.hypot((to.mx - tr.mx) * world, (to.my - tr.my) * world);
     const w0 = Math.max(tr.width - pl - pr, tr.height - pt - pb), w1 = w0 / 2 ** (z1 - z0);
     if (minZoom > -99) rho = Math.sqrt(w0 / 2 ** (Math.max(z(to, tr.minZoom), Math.min(z(to, minZoom), z0, z1)) - z0) / u1 * 2);
     const rho2 = rho * rho, zr = (i: number) => {
@@ -420,6 +420,7 @@ export class Engine {
         Object.assign(this.tr, {minZoom: o.minZoom ?? -2, maxZoom: o.maxZoom ?? 22, maxPitch: o.maxPitch ?? 60, worldCopies: o.worldCopies ?? true});
         // (The projection decides how the camera is kept on the map: a globe is not kept inside the height of the world.)
         this.tr.globeStops = globeStops(o.style.projection?.type);
+        this.tr.proj = this.renderer.proj = projectionOf(o.style.projection?.type);
         this.tr.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
         if (o.requests) { this.rules = o.requests; for (const b of backends) b.setRequests(o.requests, this.ask); }
         this.answered = o.early;
@@ -604,13 +605,13 @@ export class Engine {
             }).catch(err => this.emit({type: 'error', message: String(err.message), source, ...failed(err)})).finally(() => { state.loading = false; this.invalidate(); });
         }
         if (!st.gl) return [];
-        const z = clamp(Math.floor(tr.zoom), 0, 22), n = 2 ** z, cx = mercX(tr.lng) * n, w = Math.floor(cx / n);
-        const id: TileID = {z, x: Math.floor(cx) - w * n, y: clamp(Math.floor(mercY(tr.lat) * n), 0, n - 1), w, key: ''};
-        const corners = src.coordinates!.flatMap(([lng, lat]) => [(mercX(lng) * n - (id.x + w * n)) * EXTENT, (mercY(lat) * n - id.y) * EXTENT]);
+        const P = tr.proj, z = clamp(Math.floor(tr.zoom), 0, 22), n = 2 ** z, cx = tr.mx * n, w = Math.floor(cx / n);
+        const id: TileID = {z, x: Math.floor(cx) - w * n, y: clamp(Math.floor(tr.my * n), 0, n - 1), w, key: ''};
+        const corners = src.coordinates!.flatMap(([lng, lat]) => [(P.x(lng, lat) * n - (id.x + w * n)) * EXTENT, (P.y(lng, lat) * n - id.y) * EXTENT]);
         const item = (shift: number): RenderItem<GLTile> => ({id, corners: corners.map((v, i) => i % 2 ? v : v + shift * n * EXTENT), matrix: tr.tileMatrix(id), matrix4: tr.tileMatrix4(id), scale: tr.worldSize / n / EXTENT, clip: [-1e9, -1e9, 1e9, 1e9], tile: st!.gl!});
         // The picture is in each copy of the world: the view can show two copies at the 180 degree meridian.
         const lngs = src.coordinates!.map(c => c[0]), west = Math.min(...lngs), east = Math.max(...lngs), reach = 360 * Math.max(tr.width, tr.height) / tr.worldSize;
-        return (tr.worldCopies ? [-1, 0, 1] : [0]).filter(k => east + k * 360 > tr.lng - reach && west + k * 360 < tr.lng + reach).map(item);
+        return (tr.copies ? [-1, 0, 1] : [0]).filter(k => east + k * 360 > tr.lng - reach && west + k * 360 < tr.lng + reach).map(item);
     }
 
     /** The heights under a tile, for the GPU. */
@@ -727,6 +728,9 @@ export class Engine {
             if (!this.globeWait) setTimeout(() => this.invalidate(), 1010);
             this.globeWait ??= {stops, since: performance.now()};
         } else { this.globeWait = null; this.tr.globeStops = stops; }
+        // A change of the projection loads the tiles again: the slopes of elevation tiles and the GeoJSON sources depend on it.
+        const proj = projectionOf(style.projection?.type);
+        if (proj !== this.tr.proj) { for (const [key, t] of this.tiles) this.dropTile(key, t); this.tr.proj = this.renderer.proj = proj; this.tr.constrain(); }
         if (stops && !this.tr.globe) part('globe').then(m => { this.tr.globe = m; this.repaint(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
         data ??= Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.type === 'geojson').map(([name, s]) => [name, s.data]));
         style = {...style, sources: Object.fromEntries(Object.entries(style.sources).map(([name, s]) => [name, s.type === 'geojson' ? {...s, data: undefined} : s]))};
@@ -969,7 +973,7 @@ export class Engine {
                 const globe = !!tr.globeness && !c.around, z = (t: Transform) => globe ? t.zoom + keepSize(t.lat, 0) : t.zoom;
                 const fly = c.fly && flight(tr, to, c.fly, c.duration, globe);
                 this.ease = {
-                    from: [mercX(tr.lng), mercY(tr.lat), z(tr), tr.bearing, tr.pitch, ...tr.padding, tr.roll], to: [mercX(to.lng), mercY(to.lat), z(to), tr.bearing + db, to.pitch, ...(c.padding ?? tr.padding), tr.roll + short(to.roll - tr.roll)],
+                    from: [tr.mx, tr.my, z(tr), tr.bearing, tr.pitch, ...tr.padding, tr.roll], to: [to.mx, to.my, z(to), tr.bearing + db, to.pitch, ...(c.padding ?? tr.padding), tr.roll + short(to.roll - tr.roll)],
                     start: performance.now(), duration: Math.max(1, fly ? fly[5] : c.duration), around: c.around, easing: c.easing, fly: fly && fly[2] ? fly : undefined,
                     anchor: c.around ? tr.unproject(c.around[0], c.around[1]) : undefined, globe,
                     way: globe ? [tr.lng, tr.lat, ((to.lng - tr.lng) % 360 + 540) % 360 - 180, to.lat - tr.lat] : undefined,
@@ -1207,7 +1211,7 @@ export class Engine {
     // ---- queries: answered from tile data, independent of what is drawn ----
 
     private tileAt(lng: number, lat: number, z: number) {
-        const n = 2 ** z, mx = ((mercX(lng) % 1) + 1) % 1 * n, my = clamp(mercY(lat), 0, 1 - 1e-9) * n;
+        const n = 2 ** z, mx = ((this.tr.proj.x(lng, lat) % 1) + 1) % 1 * n, my = clamp(this.tr.proj.y(lng, lat), 0, 1 - 1e-9) * n;
         return {x: Math.floor(mx), y: Math.floor(my), u: mx - Math.floor(mx), v: my - Math.floor(my)};
     }
 
@@ -1275,7 +1279,7 @@ export class Engine {
             tr.set(undefined, undefined, v[3], v[4], v[9]);
             if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
             else if (e.way) { [tr.lng, tr.lat] = globeWay(e.way, part); tr.constrain(); }
-            else { tr.lng = lngFromMerc(v[0]); tr.lat = latFromMerc(v[1]); tr.constrain(); }
+            else { [tr.lng, tr.lat] = tr.toLngLat(v[0], v[1]); tr.constrain(); }
             if (e.globe) { tr.zoom = clamp(v[2] + keepSize(0, tr.lat), tr.minZoom, tr.maxZoom); tr.constrain(); }
             if (t >= 1) this.ease = null, this.target = null;
         }
@@ -1391,9 +1395,9 @@ export class Engine {
         this.tapTile(key, 'req');
         t.rev = ++this.tilesVersion;
         let load: Promise<GLTile>;
-        const b = src.bounds, n = 2 ** id.z;
+        const b = src.bounds, n = 2 ** id.z, P = b && this.tr.proj;
         // A tile outside the bounds of the source is empty, without a request.
-        if (b && (id.x + 1 <= mercX(b[0]) * n || id.x >= mercX(b[2]) * n || id.y + 1 <= mercY(b[3]) * n || id.y >= mercY(b[1]) * n)) load = Promise.resolve({labels: {}, batches: {}});
+        if (P && (id.x + 1 <= P.x(b[0], b[3]) * n || id.x >= P.x(b[2], b[1]) * n || id.y + 1 <= P.y(b[0], b[3]) * n || id.y >= P.y(b[2], b[1]) * n)) load = Promise.resolve({labels: {}, batches: {}});
         else if (isGeometrySource(src)) {
             const backend = this.backends[t.backend = this.nextBackend++ % this.backends.length], req = this.nextReq++;
             t.cancel = () => backend.cancel(req);
@@ -1746,7 +1750,7 @@ export class Engine {
             // On the globe the camera looks at the ground under the center (see `frame` in globe.ts), and screen positions
             // follow the ground as in Mercator (#1430). The camera does not ease or keep its height while it moves.
             tr.heightAt = this.heightAt;
-            tr.elevation = this.heightAt(mercX(tr.lng) - Math.floor(mercX(tr.lng)), mercY(tr.lat));
+            tr.elevation = this.heightAt(tr.mx - Math.floor(tr.mx), tr.my);
             this.rawElevation = tr.elevation / this.exaggeration;
             let lo = tr.elevation, hi = tr.elevation;
             for (const [key, t] of this.tiles) if (t.range && t.used >= frameNo - 2 && key.startsWith(terrain.source + '|')) { lo = Math.min(lo, t.range[0] * this.exaggeration); hi = Math.max(hi, t.range[1] * this.exaggeration); }
@@ -1756,7 +1760,7 @@ export class Engine {
             tr.heightAt = this.heightAt;
             // The center's height is remembered in real meters, so it shrinks and grows together with the relief.
             // (A center with a height of its own is not on the ground: the range of the ground starts at the ground there.)
-            tr.elevation = held === null ? this.rawElevation * this.exaggeration : this.heightAt(mercX(tr.lng) - Math.floor(mercX(tr.lng)), mercY(tr.lat));
+            tr.elevation = held === null ? this.rawElevation * this.exaggeration : this.heightAt(tr.mx - Math.floor(tr.mx), tr.my);
             // The lowest and highest ground on the elevation tiles in use: valleys far below the center (or peaks far
             // above it) reach further across the screen than flat ground would.
             let lo = tr.elevation, hi = tr.elevation;
@@ -1767,7 +1771,7 @@ export class Engine {
             tr.groundRange = [lo, hi];
             // The lowest ground of the elevation tile under the center, for the far plane (`farZ`), as MapLibre GL JS's
             // `minElevationForCurrentTile` (#2212).
-            const under = this.demTile(mercX(tr.lng) - Math.floor(mercX(tr.lng)), mercY(tr.lat), Math.floor(tr.zoom))?.t.dem;
+            const under = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, Math.floor(tr.zoom))?.t.dem;
             tr.lowUnder = under ? under.lo * this.exaggeration : undefined;
             // A center with a height of its own keeps it: it does not follow the ground, and the camera may go below it.
             if (held !== null) tr.elevation = held;
@@ -1800,8 +1804,8 @@ export class Engine {
                         // It waits for the detailed elevation tile of the view (one level above the map, as `viewCover` selects)
                         // while that is loading: a height from the coarse tile of the surroundings would fix the camera at
                         // another height for good, and the picture would depend on which tile arrived first, #820.
-                        const d = this.demTile(mercX(tr.lng) - Math.floor(mercX(tr.lng)), mercY(tr.lat), 30), src = this.style.sources[terrain.source];
-                        if (d && (d.z >= Math.min(src.maxzoom, Math.floor(tr.zoom) - 1) || !this.demLoading)) { tr.elevation = this.heightAt(mercX(tr.lng), mercY(tr.lat)); this.centreGiven = false; this.placedAt = now; }
+                        const d = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, 30), src = this.style.sources[terrain.source];
+                        if (d && (d.z >= Math.min(src.maxzoom, Math.floor(tr.zoom) - 1) || !this.demLoading)) { tr.elevation = this.heightAt(tr.mx, tr.my); this.centreGiven = false; this.placedAt = now; }
                     } else if (this.movedAt > this.placedAt && tr.recenterOnGround()) this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
                 }
                 // Never inside the mountain (as MapLibre GL JS's _terrainHeightAboveCamera and _raiseCameraByPitchAndZoom,
@@ -1830,13 +1834,13 @@ export class Engine {
             if (src) {
                 // Looking straight down the relief is not drawn, but the height under the center is still tracked (it
                 // needs one elevation tile), so that tilting starts from the right place.
-                const z = clamp(Math.round(tr.zoom), src.minzoom, src.maxzoom), n = 2 ** z, mx = mercX(tr.lng) - Math.floor(mercX(tr.lng));
-                const id = {z, x: Math.floor(mx * n), y: clamp(Math.floor(mercY(tr.lat) * n), 0, n - 1), w: 0, key: ''};
+                const z = clamp(Math.round(tr.zoom), src.minzoom, src.maxzoom), n = 2 ** z, mx = tr.mx - Math.floor(tr.mx);
+                const id = {z, x: Math.floor(mx * n), y: clamp(Math.floor(tr.my * n), 0, n - 1), w: 0, key: ''};
                 id.key = `${z}/${id.x}/${id.y}`;
                 const key = st!.source + '|' + id.key, t = this.tiles.get(key);
                 wanted.add(key);
                 if (!t) this.request(st!.source, id, key); else if ((t.used = frameNo, t.state === 'ok')) this.refresh(st!.source, id, key, t);
-                if (this.heights.size) this.rawElevation = this.rawHeightAt(mercX(tr.lng), mercY(tr.lat));
+                if (this.heights.size) this.rawElevation = this.rawHeightAt(tr.mx, tr.my);
             } else this.rawElevation = 0;
         }
         this.viewCovers.clear();
@@ -2080,8 +2084,8 @@ export class Engine {
         // at the center is known the camera cannot be placed, and drawing from sea level would show the wrong view and
         // then jump. Keep what is on screen for a moment instead (but not for long, in case the data never comes).
         // (The same holds while the code of 3D terrain loads.)
-        const mx0 = mercX(tr.lng) - Math.floor(mercX(tr.lng));
-        const unplaced = !!terrain && !globeness && (this.centreGiven && !this.demTile(mx0, mercY(tr.lat), 30) && !this.demNone(mx0, mercY(tr.lat)) || !this.terrainCode && !this.terrainFailed);
+        const mx0 = tr.mx - Math.floor(tr.mx);
+        const unplaced = !!terrain && !globeness && (this.centreGiven && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainCode && !this.terrainFailed);
         if (!unplaced) this.unplacedSince = 0; else if (!this.unplacedSince) this.unplacedSince = now;
         const hold = unplaced && now - this.unplacedSince < 3000;
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:

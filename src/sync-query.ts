@@ -3,7 +3,6 @@
 // such a source, because it needs the expression compiler (for the filters of layers).
 import type {Transform} from './geo.ts';
 import {prepareSource, sliceGeoJSON, type GeoJSONOptions, type PreparedSource} from './geojson.ts';
-import {mercX, mercY} from './geo.ts';
 import {compileProp} from './expr.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, type QueriedFeature, type QuerySet} from './query.ts';
 
@@ -36,7 +35,7 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
     for (const g of groups.values()) for (const t of tilesUnderBox(tr, g.box, 0, spec.maxzoom ?? 18, g.pad)) {
         for (const f of queryTile(sliceGeoJSON(data, t.z, t.x, t.y), {source, z: t.z, x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, g.move, t.scale), geometry: true, sets: g.sets.map(s => pitched?.circles.has(s) ? {...s, radius: 0, size: s.size && {...s.size, scale: t.scale * pitched.k}} : {...s, radius: s.radius * t.scale, size: s.size && s.radius ? {...s.size, scale: t.scale} : undefined})}, states)) {
             const set = pitched && sets.find(s => s.layer === f.layer && pitched.circles.has(s));
-            if (set && !circleCenters(f.geometry!).some(([lng, lat]) => circleTouches(tr, ...movedCenter(tr, set, mercX(lng), mercY(lat)), box, circleRadius(set, f, states), set.pitch!))) continue;
+            if (set && !circleCenters(f.geometry!).some(([lng, lat]) => circleTouches(tr, ...movedCenter(tr, set, tr.proj.x(lng, lat), tr.proj.y(lng, lat)), box, circleRadius(set, f, states), set.pitch!))) continue;
             const key = featureKey(f);
             if (key && seen.has(key)) continue;
             seen.add(key);

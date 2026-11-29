@@ -69,6 +69,34 @@ export const lngFromMerc = (x: number) => x * 360 - 180;
 export const FOV = 0.6435011087932844;
 export const latFromMerc = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI;
 
+/**
+ * The projection of a map: how a position turns into world coordinates, in which tile 0/0/0 is the square 0..1 with y
+ * down, and back. Each map has its own (`Transform.proj`), and the tile workers take it by `name` with the options of a
+ * GeoJSON source. A projection that a page registers (`addProjection` of MapLibre GL JS) can be one more of these.
+ */
+export interface Proj {
+    /** The name, as in `projection.type` of the style. */
+    name: string;
+    x(lng: number, lat: number): number;
+    y(lng: number, lat: number): number;
+    lng(x: number, y: number): number;
+    lat(x: number, y: number): number;
+    /** Meters in one world unit at the latitude `lat`. */
+    m(lat: number): number;
+    /** The latitude of the top edge of the world square. */
+    maxLat: number;
+    /** Whether the world repeats east and west, so that copies of the world are drawn beside it. */
+    wraps: boolean;
+}
+export const MERCATOR: Proj = {name: 'mercator', x: mercX, y: (_, lat) => mercY(lat), lng: lngFromMerc, lat: (_, y) => latFromMerc(y), m: lat => EARTH_CIRCUMFERENCE * Math.cos(lat * Math.PI / 180), maxLat: MAX_LAT, wraps: true};
+/**
+ * The built-in projection `identity` of MapLibre GL JS 6: x is the longitude and y the latitude, tile 0/0/0 spans
+ * -90..90 on both axes, its units count as meters, and the world does not repeat.
+ */
+export const IDENTITY: Proj = {name: 'identity', x: lng => (lng + 90) / 180, y: (_, lat) => (90 - lat) / 180, lng: x => x * 180 - 90, lat: (_, y) => 90 - y * 180, m: () => 180, maxLat: 90, wraps: false};
+/** The projection of the name `type` of a style (Mercator for every other name, and for the globe, which draws Mercator past zoom 12). */
+export const projectionOf = (type: unknown): Proj => type === 'identity' ? IDENTITY : MERCATOR;
+
 /** Padding in CSS pixels: one number for all sides, or some of the sides. */
 export type PaddingInput = number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>;
 /**
@@ -77,14 +105,15 @@ export type PaddingInput = number | Partial<Record<'top' | 'right' | 'bottom' | 
  * The box is turned by `bearing` (degrees) before it is fitted. `shift` is the part of the padding that moves the
  * center, and `offset` ([x, y] in CSS pixels at the end) moves it further.
  */
-export function fitBox([w, s, e, n]: number[], width: number, height: number, pad: number[], shift: number[], maxZoom: number, bearing = 0, [ox, oy] = [0, 0]) {
+export function fitBox([w, s, e, n]: number[], width: number, height: number, pad: number[], shift: number[], maxZoom: number, bearing = 0, [ox, oy] = [0, 0], P = MERCATOR) {
     // An east edge west of the west edge crosses the antimeridian: the box goes one world further east.
-    const x0 = mercX(w), x1 = mercX(e < w ? e + 360 : e), y0 = mercY(n), y1 = mercY(s), dx = x1 - x0, dy = y1 - y0;
+    const x0 = P.x(w, n), x1 = P.x(e < w ? e + 360 : e, s), y0 = P.y(w, n), y1 = P.y(e, s), dx = x1 - x0, dy = y1 - y0;
     const r = bearing * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r), ac = Math.abs(c), as = Math.abs(sn);
     const zoom = Math.min(maxZoom, Math.log2(Math.min(Math.max(1, width - pad[1] - pad[3]) / Math.max(dx * ac + dy * as, 1e-12), Math.max(1, height - pad[0] - pad[2]) / Math.max(dx * as + dy * ac, 1e-12)) / 512));
     // Shift the center so the box sits in the middle of the area inside `shift` (along the turned axes), then by `offset`.
     const world = 512 * 2 ** zoom, px = (shift[3] - shift[1]) / 2, py = (shift[0] - shift[2]) / 2;
-    return {center: {lng: lngFromMerc((x0 + x1) / 2 - (ox + c * px - sn * py) / world), lat: latFromMerc((y0 + y1) / 2 - (oy + sn * px + c * py) / world)}, zoom};
+    const cx = (x0 + x1) / 2 - (ox + c * px - sn * py) / world, cy = (y0 + y1) / 2 - (oy + sn * px + c * py) / world;
+    return {center: {lng: P.lng(cx, cy), lat: P.lat(cx, cy)}, zoom};
 }
 /** `PaddingInput` as [top, right, bottom, left]. */
 export const sides = (p: PaddingInput = 0) => typeof p === 'number' ? [p, p, p, p] : [p.top ?? 0, p.right ?? 0, p.bottom ?? 0, p.left ?? 0];
@@ -153,6 +182,13 @@ export class Transform {
      * stays inside -180..180 as if that were `maxBounds`, tiles of other copies are left out, and `project` does not wrap.
      */
     worldCopies = true;
+    /** Whether copies of the world are drawn: `worldCopies`, in a projection whose world repeats. */
+    get copies() { return this.worldCopies && this.proj.wraps; }
+    /** The projection (see `Proj`). */
+    proj: Proj = MERCATOR;
+    /** The world position of the map center (see `Proj`). */
+    get mx() { return this.proj.x(this.lng, this.lat); }
+    get my() { return this.proj.y(this.lng, this.lat); }
     /** Raster tiles are filtered anisotropically when the pitch is above this many degrees (`setAnisotropicFilterPitch`). */
     aniso = 20;
 
@@ -241,9 +277,10 @@ export class Transform {
             this.lat = clamp(this.lat, -max, max);
             return;
         }
-        const half = Math.min(0.5, this.height / 2 / this.worldSize), y = mercY(this.lat = clamp(this.lat, -MAX_LAT, MAX_LAT)), inside = clamp(y, half, 1 - half);
-        if (inside !== y) this.lat = latFromMerc(inside);
-        const b = this.maxBounds ?? (this.worldCopies ? null : [-180 + 1e-10, -MAX_LAT, 180 - 1e-10, MAX_LAT]);
+        const P = this.proj, L = P.maxLat, half = Math.min(0.5, this.height / 2 / this.worldSize), y = P.y(this.lng, this.lat = clamp(this.lat, -L, L)), inside = clamp(y, half, 1 - half);
+        if (inside !== y) this.lat = P.lat(this.mx, inside);
+        // (Without copies, the world of the projection: -180..180 in Mercator.)
+        const W = P.lng(1, 0.5) - 1e-10, b = this.maxBounds ?? (this.copies ? null : [-W, -L, W, L]);
         if (!b) return;
         // As MapLibre's Mercator transform does, the view stays inside the bounds: the canvas less the padding, as if
         // there were no bearing and no pitch. When the bounds are smaller than that, the zoom rises until they fill it,
@@ -252,12 +289,12 @@ export class Transform {
         // As in MapLibre, both edges are wrapped into one world, and an east edge west of the west edge (bounds that
         // cross the antimeridian) lies one world further east. The center is then wrapped to the copy nearest the bounds.
         const ws = this.worldSize, wrap = (v: number, lo: number) => { const r = ((v - lo) % ws + ws) % ws + lo; return r === lo ? lo + ws : r; };
-        const x0 = wrap(mercX(b[0]) * ws, 0), y0 = mercY(b[3]) * ws, y1 = mercY(b[1]) * ws;
-        let x1 = wrap(mercX(b[2]) * ws, 0);
+        const x0 = wrap(P.x(b[0], b[3]) * ws, 0), y0 = P.y(b[0], b[3]) * ws, y1 = P.y(b[2], b[1]) * ws;
+        let x1 = wrap(P.x(b[2], b[1]) * ws, 0);
         if (x1 <= x0) x1 += ws;
         const sx = x1 - x0 < vw ? vw / (x1 - x0) : 0, sy = y1 - y0 < vh ? vh / (y1 - y0) : 0;
-        const xw = this.worldCopies ? wrap(mercX(this.lng) * ws, (x0 + x1 - ws) / 2) : mercX(this.lng) * ws;
-        let x = xw, y2 = mercY(this.lat) * ws;
+        const xw = this.copies ? wrap(this.mx * ws, (x0 + x1 - ws) / 2) : this.mx * ws;
+        let x = xw, y2 = this.my * ws;
         if (sx || sy) {
             if (sx) x = (x0 + x1) / 2;
             if (sy) y2 = (y0 + y1) / 2;
@@ -268,9 +305,10 @@ export class Transform {
             y2 = y2 - h < y0 ? y0 + h : y2 + h > y1 ? y1 - h : y2;
         }
         // As in MapLibre, a center that moves is wrapped into (-180, 180].
-        const dy = y2 !== mercY(this.lat) * ws;
-        if (x !== xw || dy) { const l = ((lngFromMerc(x === xw ? mercX(this.lng) : x / ws) + 180) % 360 + 360) % 360 - 180; this.lng = l === -180 ? 180 : l; }
-        if (dy) this.lat = latFromMerc(y2 / ws);
+        const dy = y2 !== this.my * ws;
+        const nx = x === xw ? this.mx : x / ws;
+        if (dy) this.lat = P.lat(nx, y2 / ws);
+        if (x !== xw || dy) { const l = ((P.lng(nx, y2 / ws) + 180) % 360 + 360) % 360 - 180; this.lng = l === -180 ? 180 : l; }
     }
 
     /** The vertical field of view in radians: 36.87 degrees by default, as in MapLibre GL JS (`setVerticalFieldOfView` of the compat entry). */
@@ -278,7 +316,7 @@ export class Transform {
     /** Distance from the camera to the map center in pixels, from the vertical field of view. */
     get cameraDistance() { return 0.5 / Math.tan(this.fov / 2) * this.height; }
     /** Pixels per meter of height at the map center. */
-    get pixelsPerMetre() { return this.worldSize / (EARTH_CIRCUMFERENCE * Math.cos(this.lat * Math.PI / 180)); }
+    get pixelsPerMetre() { return this.worldSize / this.proj.m(this.lat); }
 
     /**
      * The camera model, shared by every projection below. A point (dx, dy) pixels from the center on the map plane
@@ -322,13 +360,13 @@ export class Transform {
      */
     perspectiveAt(mx: number, my: number): number {
         const z = this.heightAt ? (this.heightAt(mx, my) - this.elevation) * this.pixelsPerMetre : this.flatZ, ws = this.worldSize;
-        return this.cameraDistance / this.view((mx - mercX(this.lng)) * ws, (my - mercY(this.lat)) * ws, z)[2];
+        return this.cameraDistance / this.view((mx - this.mx) * ws, (my - this.my) * ws, z)[2];
     }
 
     /** Mercator [0..1] coordinates to screen pixels (on the ground surface, with 3D terrain). */
     mercToScreen(mx: number, my: number): [number, number] {
         const z = this.heightAt ? (this.heightAt(mx, my) - this.elevation) * this.pixelsPerMetre : this.flatZ;
-        const ws = this.worldSize, flat = this.view((mx - mercX(this.lng)) * ws, (my - mercY(this.lat)) * ws, z);
+        const ws = this.worldSize, flat = this.view((mx - this.mx) * ws, (my - this.my) * ws, z);
         if (this.globeness) { const [x, y] = this.globe!.toScreen(this, mx, my, this.heightAt ? this.heightAt(mx, my) : this.elevation, flat); return [x, y]; }
         return [flat[0], flat[1]];
     }
@@ -354,7 +392,7 @@ export class Transform {
         const denom = exact ? cp * d + sy * sp || 1e-9 : under !== null ? Math.min(cp * d + sy * sp, -floor) : Math.max(cp * d + sy * sp, floor);
         const along = exact && Math.abs(denom) < 1e-9 * d && Math.abs(cp * d - z) < 1e-9 * d;
         const ry = along ? d * sp : (sy * (d - z * cp) + d * z * sp) / denom, rx = along ? 0 : sx * (d - ry * sp - z * cp) / d;
-        return [mercX(this.lng) + (cos * rx + sin * ry) / ws, mercY(this.lat) + (-sin * rx + cos * ry) / ws];
+        return [this.mx + (cos * rx + sin * ry) / ws, this.my + (-sin * rx + cos * ry) / ws];
     }
 
     /**
@@ -392,7 +430,7 @@ export class Transform {
         if (!this.heightAt || this.pitch < 1 || this.globeness) return false;
         const p = this.pitch * Math.PI / 180, d = this.cameraDistance, ws = this.worldSize, ppm = this.pixelsPerMetre, a = this.angle;
         // The camera sits back from the map center along the view direction, above the ground there.
-        const back = d * Math.sin(p) / ws, camX = mercX(this.lng) + Math.sin(a) * back, camY = mercY(this.lat) + Math.cos(a) * back;
+        const back = d * Math.sin(p) / ws, camX = this.mx + Math.sin(a) * back, camY = this.my + Math.cos(a) * back;
         const camH = this.elevation + d * Math.cos(p) / ppm, h = this.heightAt(mx, my), slack = (camH - this.elevation) * 0.008;
         for (let i = 1; i < 40; i++) {
             const t = i / 40 * 0.98; // stop short of the point itself
@@ -437,10 +475,10 @@ export class Transform {
         const ws = this.worldSize, n = 2 ** id.z, s = ws / n / EXTENT;
         metres ??= this.heightAt ? this.heightAt((id.x + x / EXTENT) / n, (id.y + y / EXTENT) / n) : this.globeness ? this.elevation : 0;
         if (this.globeness) {
-            const flat = this.view((id.x + id.w * n) * ws / n - mercX(this.lng) * ws + x * s, id.y * ws / n - mercY(this.lat) * ws + y * s, (metres - this.elevation) * this.pixelsPerMetre);
+            const flat = this.view((id.x + id.w * n) * ws / n - this.mx * ws + x * s, id.y * ws / n - this.my * ws + y * s, (metres - this.elevation) * this.pixelsPerMetre);
             return this.globe!.toScreen(this, (id.x + x / EXTENT) / n, (id.y + y / EXTENT) / n, metres, flat);
         }
-        return this.view((id.x + id.w * n) * ws / n - mercX(this.lng) * ws + x * s, id.y * ws / n - mercY(this.lat) * ws + y * s, (metres - this.elevation) * this.pixelsPerMetre, out);
+        return this.view((id.x + id.w * n) * ws / n - this.mx * ws + x * s, id.y * ws / n - this.my * ws + y * s, (metres - this.elevation) * this.pixelsPerMetre, out);
     }
 
     /** The distances of the near and the far plane from the camera, in pixels (the w of a point in clip space). */
@@ -504,7 +542,7 @@ export class Transform {
         const ws = this.worldSize, n = 2 ** id.z, s = ws / n / EXTENT;
         const a = this.angle, cos = Math.cos(a), sin = Math.sin(a), p = this.pitch * Math.PI / 180, cp = Math.cos(p), sp = Math.sin(p);
         const d = this.cameraDistance, ppm = this.pixelsPerMetre;
-        const ox = (id.x + id.w * n) * ws / n - mercX(this.lng) * ws, oy = id.y * ws / n - mercY(this.lat) * ws;
+        const ox = (id.x + id.w * n) * ws / n - this.mx * ws, oy = id.y * ws / n - this.my * ws;
         const tx = cos * ox - sin * oy, ty = sin * ox + cos * oy, kx = 2 * d / this.width, ky = -2 * d / this.height;
         // A tight depth range (everything visible at the steepest pitch fits) keeps depth precise even in a 16-bit buffer.
         // With 3D terrain, ground far below the map center is seen from higher up and so reaches further away.
@@ -524,12 +562,15 @@ export class Transform {
         return new Float32Array([X[0], Y[0], Z[0], W[0], X[1], Y[1], Z[1], W[1], X[2], Y[2], Z[2], W[2], X[3], Y[3], Z[3], W[3]]);
     }
 
+    /** A world position (see `Proj`) as [lng, lat]. */
+    toLngLat(x: number, y: number): [number, number] { return [this.proj.lng(x, y), this.proj.lat(x, y)]; }
+
     project(lng: number, lat: number): [number, number] {
         // Pick the world copy nearest the center so markers stay put across the antimeridian.
-        let mx = mercX(lng);
-        const cx = mercX(this.lng);
-        if (this.worldCopies) mx += Math.round(cx - mx);
-        return this.mercToScreen(mx, mercY(lat));
+        let mx = this.proj.x(lng, lat);
+        const cx = this.mx;
+        if (this.copies) mx += Math.round(cx - mx);
+        return this.mercToScreen(mx, this.proj.y(lng, lat));
     }
 
     /**
@@ -543,7 +584,7 @@ export class Transform {
         if (this.globeness) return this.globe!.toLngLat(this, px, py, this.heightAt ? this.groundHeight(px, py) : this.elevation);
         const flat = exact && !this.globeness && (!this.heightAt || (this.pitch <= 90 && this.rolled(px - this.cx, py - this.cy, true)[1] < -this.horizon()));
         const [mx, my] = flat ? this.screenToMerc(px, py, this.flatZ, true) : this.screenToGround(px, py);
-        return [lngFromMerc(mx), latFromMerc(flat ? my : clamp(my, 0, 1))];
+        return this.toLngLat(mx, flat ? my : clamp(my, 0, 1));
     }
 
     /**
@@ -566,13 +607,13 @@ export class Transform {
     /** Screen pixels to the position under them on the level plane through the map center (ignoring 3D terrain). */
     unprojectFlat(px: number, py: number): [number, number] {
         const [mx, my] = this.screenToMerc(px, py);
-        return [lngFromMerc(mx), latFromMerc(clamp(my, 0, 1))];
+        return this.toLngLat(mx, clamp(my, 0, 1));
     }
 
     /** With 3D terrain: where the camera itself is (mercator), and its height in the same meters as the terrain. */
     cameraPosition(): [number, number, number] {
         const p = this.pitch * Math.PI / 180, d = this.cameraDistance, back = d * Math.sin(p) / this.worldSize, a = this.angle;
-        return [mercX(this.lng) + Math.sin(a) * back, mercY(this.lat) + Math.cos(a) * back, this.elevation + d * Math.cos(p) / this.pixelsPerMetre];
+        return [this.mx + Math.sin(a) * back, this.my + Math.cos(a) * back, this.elevation + d * Math.cos(p) / this.pixelsPerMetre];
     }
 
     /**
@@ -586,14 +627,14 @@ export class Transform {
         const p = this.pitch * Math.PI / 180, d = this.cameraDistance, ppm = this.pixelsPerMetre;
         // A center that is on the ground stays. (The walk of screenToGround can step over a narrow peak under the center
         // and find the ground behind it; the center then went back and forth between the two, #1459.)
-        if (Math.abs(this.heightAt(mercX(this.lng), mercY(this.lat)) - this.elevation) * ppm < 0.25) return false;
+        if (Math.abs(this.heightAt(this.mx, this.my) - this.elevation) * ppm < 0.25) return false;
         const [mx, my] = this.screenToGround(this.cx, this.cy), h = this.heightAt(mx, my), z = (h - this.elevation) * ppm;
         const dist = d - z / Math.cos(p); // camera to that point, in pixels at the current scale
         if (Math.abs(z) < 0.25 || dist < d * 0.05) return false;
-        const lat = latFromMerc(clamp(my, 0, 1));
+        const [lng, lat] = this.toLngLat(mx, clamp(my, 0, 1));
         // The same distance in meters must come out as `d` pixels at the new zoom and latitude.
-        const zoom = Math.log2(d / (dist / ppm) * EARTH_CIRCUMFERENCE * Math.cos(lat * Math.PI / 180) / TILE_SIZE);
-        this.lng = lngFromMerc(mx); this.lat = clamp(lat, -MAX_LAT, MAX_LAT);
+        const zoom = Math.log2(d / (dist / ppm) * this.proj.m(lat) / TILE_SIZE);
+        this.lng = lng; this.lat = clamp(lat, -this.proj.maxLat, this.proj.maxLat);
         this.zoom = clamp(zoom, this.minZoom, this.maxZoom);
         this.elevation = h;
         return true;
@@ -602,12 +643,9 @@ export class Transform {
     /** Move the camera so that `lngLat` sits under screen point (px, py). Used for zoom-around-cursor. */
     setLocationAt(lng: number, lat: number, px: number, py: number, height?: number) {
         if (this.globeness) { this.globe!.turnTo(this, lng, lat, px, py); this.constrain(); return; }
-        const z = height !== undefined ? (height - this.elevation) * this.pixelsPerMetre : this.heightAt ? (this.heightAt(mercX(lng), mercY(lat)) - this.elevation) * this.pixelsPerMetre : this.flatZ;
+        const z = height !== undefined ? (height - this.elevation) * this.pixelsPerMetre : this.heightAt ? (this.heightAt(this.proj.x(lng, lat), this.proj.y(lng, lat)) - this.elevation) * this.pixelsPerMetre : this.flatZ;
         const [mx, my] = this.screenToMerc(px, py, z);
-        const cx = mercX(this.lng) + mercX(lng) - mx;
-        const cy = mercY(this.lat) + mercY(lat) - my;
-        this.lng = lngFromMerc(cx);
-        this.lat = latFromMerc(clamp(cy, 0, 1));
+        [this.lng, this.lat] = this.toLngLat(this.mx + this.proj.x(lng, lat) - mx, clamp(this.my + this.proj.y(lng, lat) - my, 0, 1));
         this.constrain();
     }
 
@@ -619,8 +657,8 @@ export class Transform {
         const ws = this.worldSize, n = 2 ** id.z, s = ws / n / EXTENT;
         // (At a pitch of 0 the roll turns the map as the bearing does.)
         const a = -this.turn * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
-        const ox = (id.x + id.w * n) * ws / n - mercX(this.lng) * ws;
-        const oy = id.y * ws / n - mercY(this.lat) * ws;
+        const ox = (id.x + id.w * n) * ws / n - this.mx * ws;
+        const oy = id.y * ws / n - this.my * ws;
         return [cos * s, sin * s, -sin * s, cos * s,
             cos * ox - sin * oy + this.cx, sin * ox + cos * oy + this.cy];
     }
@@ -628,7 +666,7 @@ export class Transform {
     /** `tileSize` shifts the zoom level chosen: 256px tiles are fetched one level deeper than 512px ones. */
     tileCover(minzoom: number, maxzoom: number, tileSize = TILE_SIZE, round = false, lod?: number[]): TileID[] {
         const all = this.cover(minzoom, maxzoom, tileSize, round, lod);
-        return this.worldCopies ? all : all.filter(t => !t.w);
+        return this.copies ? all : all.filter(t => !t.w);
     }
     private cover(minzoom: number, maxzoom: number, tileSize: number, round: boolean, lod?: number[]): TileID[] {
         // Image tiles switch level at the half-way point (as MapLibre does) so they are never stretched more than about 1.4x.
@@ -647,7 +685,7 @@ export class Transform {
             y0 = Math.min(y0, my); y1 = Math.max(y1, my);
         }
         const out: TileID[] = [];
-        const cx = mercX(this.lng) * n, cy = mercY(this.lat) * n;
+        const cx = this.mx * n, cy = this.my * n;
         const ty0 = clamp(Math.floor(y0 * n), 0, n - 1), ty1 = clamp(Math.floor(y1 * n), 0, n - 1);
         for (let tx = Math.floor(x0 * n); tx <= Math.floor(x1 * n); tx++) {
             const w = Math.floor(tx / n), x = tx - w * n;
@@ -671,7 +709,7 @@ export class Transform {
         const half = (list: [number, number][]) => { const h: [number, number][] = []; for (const p of list) { while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop(); h.push(p); } h.pop(); return h; };
         const quad = pts.length > 4 ? [...half(pts), ...half([...pts].reverse())] : this.footprints()[0];
         const mid = [quad.reduce((t, q) => t + q[0], 0) / quad.length, quad.reduce((t, q) => t + q[1], 0) / quad.length];
-        const d = this.cameraDistance, ws = this.worldSize, cx = mercX(this.lng), cy = mercY(this.lat);
+        const d = this.cameraDistance, ws = this.worldSize, cx = this.mx, cy = this.my;
         const gz = this.flatZ;
         // (The rule takes the distance of the camera from the plane of the center, or from the ground without 3D terrain:
         // above a pitch of 90 the camera can be below that plane.)

@@ -7392,6 +7392,36 @@ for (const mode of renderers) {
         const want = {none: 'undefined', first: ['mercator'], same: true, after: 'undefined', events: ['globe', 'vertical-perspective', 'mercator'],
             button: [true, 'Enable globe', 'false'], clicked: ['globe', true, true, false, 'Disable globe', 'true'], back: ['mercator', true], style: {type: 'globe'}, warnings: 0};
         check('[main] maplibre-compat: getProjection, setProjection, projectiontransition and GlobeControl follow MapLibre GL JS, and a globe writes no warning', JSON.stringify(projection) === JSON.stringify(want), JSON.stringify(projection));
+        // The projection `identity` of MapLibre GL JS 6 (#1729): setProjection switches to it and back, fires
+        // projectiontransition with its name, writes no warning, and project, unproject and fitBounds take its grid
+        // (tile 0/0/0 spans -90..90 on both axes, so the center may be at 85.6, past the edge of Mercator).
+        const identity = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => { warnings.push(String(a[0])); warn(...a); };
+            const r = v => Math.round(v * 100) / 100;
+            try {
+                const map = new mod.Map({container: el, renderer: 'main', center: [45, 45], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(res => map.once('load', res));
+                const events = [], out = {};
+                map.on('projectiontransition', e => events.push(e.newProjection));
+                out.mercator = [map.project([0, 0]).x, map.project([0, 0]).y].map(r);
+                map.setProjection({type: 'identity'});
+                out.identity = [map.project([0, 0]).x, map.project([0, 0]).y, map.unproject([256, 128]).lng, map.unproject([256, 128]).lat].map(r);
+                map.jumpTo({center: [-56.667, 85.583]});
+                out.north = [map.getCenter().lat].map(r);
+                const c = map.cameraForBounds([[0, 0], [90, 90]]);
+                out.fit = [c.center.lng, c.center.lat, c.zoom].map(r);
+                map.setProjection(null);
+                out.events = events;
+                out.warnings = warnings.filter(w => w.includes('projection')).length;
+                map.remove();
+                return out;
+            } finally { console.warn = warn; el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: setProjection({type: "identity"}) draws the identity grid of MapLibre GL JS 6 and fires projectiontransition (#1729)',
+            JSON.stringify(identity) === JSON.stringify({mercator: [0, 395.34], identity: [0, 512, 45, 67.5], north: [85.58], fit: [45, 45, 1], events: ['identity', 'mercator'], warnings: 0}), JSON.stringify(identity));
     }
     // getFontFaces() returns null for a style without font-faces, as MapLibre GL JS does (#1244).
     if (mode === 'main') {

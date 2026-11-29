@@ -12,7 +12,7 @@ import {httpError, withCode} from './requests.ts';
 import {defaults as loadDefaults} from './loader.ts';
 import {absolute, LAYER_TYPES} from './resolve.ts';
 import type {SpriteInput} from './host.ts';
-import {mercX, mercY, lngFromMerc, latFromMerc, sides, toLngLat, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from './geo.ts';
+import {sides, toLngLat, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from './geo.ts';
 import {LngLat, LngLatBounds} from './lnglat.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 
@@ -251,12 +251,12 @@ export class Map extends CoreMap {
         return this.tr.tileCover(o.minzoom ?? 0, o.maxzoom ?? 30, o.tileSize, o.roundZoom).map(({z, x, y, w, key}) =>
             ({canonical: {z, x, y, key}, wrap: w, overscaledZ: z, key: `${w}/${key}`}));
     }
-    // The camera math of MapLibre GL JS 6 (mercator). Heights in meters convert to mercator units with the
-    // circumference of MapLibre GL JS (6,371,008.8 m radius), so that the results agree with it.
+    // The camera math of MapLibre GL JS 6 (mercator, and the projection `identity`). Heights in meters convert to world
+    // units with the meters of the projection (in Mercator, the circumference of MapLibre GL JS, 6,371,008.8 m radius).
     /** The camera options that look from `from` at `altitudeFrom` meters to `to` at `altitudeTo` meters, as in MapLibre GL JS. */
     calculateCameraOptionsFromTo(from: LngLatLike, altitudeFrom: number, to: LngLatLike, altitudeTo?: number) {
         altitudeTo ??= this.queryTerrainElevation(to) ?? 0;
-        const [fl, fa] = toLngLat(from), [tl, ta] = toLngLat(to), tx = mercX(tl), ty = mercY(ta);
+        const P = this.tr.proj, [fl, fa] = toLngLat(from), [tl, ta] = toLngLat(to), tx = P.x(tl, ta), ty = P.y(tl, ta);
         if (this.tr.globeness) {
             // On a globe, as MapLibre GL JS: the camera and the target on a sphere of radius 1, the target at sea level, and
             // the way from the target to the camera in the east, north and up of the target.
@@ -268,10 +268,10 @@ export class Map extends CoreMap {
             return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r))),
                 pitch: Math.acos(Math.max(-1, Math.min(1, u / d))) / r, bearing: Math.hypot(e, n) < d * 1e-9 ? this.tr.bearing : Math.atan2(-e, -n) / r};
         }
-        const dx = tx - mercX(fl), dy = ty - mercY(fa), dz = altitudeTo / mercMetres(ta) - altitudeFrom / mercMetres(fa), d = Math.hypot(dx, dy, dz);
+        const dx = tx - P.x(fl, fa), dy = ty - P.y(fl, fa), dz = altitudeTo / P.m(ta) - altitudeFrom / P.m(fa), d = Math.hypot(dx, dy, dz);
         if (!d) throw new Error("Can't calculate camera options with same From and To");
         const pitch = Math.acos(Math.hypot(dx, dy) / d) * 180 / Math.PI;
-        return {center: new LngLat(lngFromMerc(tx), latFromMerc(ty)), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / TILE_SIZE),
+        return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / TILE_SIZE),
             pitch: dz < 0 ? 90 - pitch : 90 + pitch, bearing: Math.atan2(dx, -dy) * 180 / Math.PI};
     }
     /** The camera options that put the camera at `cameraLngLat` and `cameraAlt` meters with this rotation, as in MapLibre GL JS. */
@@ -279,15 +279,15 @@ export class Map extends CoreMap {
         const [lng, lat] = toLngLat(cameraLngLat), p = pitch * Math.PI / 180, b = bearing * Math.PI / 180, down = -Math.cos(p), above = cameraAlt - this.tr.elevation;
         // (A camera that looks away from the ground, or along it, looks at a point 10 km away, as in MapLibre GL JS.)
         const far = down * above >= 0 || Math.abs(down) < Math.cos(89.25 * Math.PI / 180), dist = far ? 1e4 : -above / down;
-        const x = mercX(lng), y = mercY(lat), sx = Math.sin(p) * Math.sin(b), sy = -Math.sin(p) * Math.cos(b);
+        const P = this.tr.proj, x = P.x(lng, lat), y = P.y(lng, lat), sx = Math.sin(p) * Math.sin(b), sy = -Math.sin(p) * Math.cos(b);
         // The scale changes with the latitude of the center, which is not known yet: each pass takes the scale at the last center.
-        let m = mercMetres(lat), dm = dist / m, cy = y + sy * dm, step = Infinity;
+        let m = P.m(lat), dm = dist / m, cy = y + sy * dm, step = Infinity;
         for (let pass = 1; pass < 10; pass++) {
-            const next = mercMetres(latFromMerc(cy)), change = Math.abs(next - m);
+            const next = P.m(P.lat(x, cy)), change = Math.abs(next - m);
             if (change <= 1e-12 * m || change >= step) break;
             step = change; m = next; dm = dist / m; cy = y + sy * dm;
         }
-        return {center: new LngLat(lngFromMerc(x + sx * dm), latFromMerc(cy)), elevation: far ? cameraAlt + dist * down : this.tr.elevation,
+        return {center: new LngLat(...this.tr.toLngLat(x + sx * dm, cy)), elevation: far ? cameraAlt + dist * down : this.tr.elevation,
             zoom: Math.log2(this.tr.cameraDistance / dm / TILE_SIZE), bearing, pitch, roll};
     }
     /** The center and zoom that put `anchorLocation` at `anchorScreenPoint`, at `zoom` (default: the zoom of the map), as in MapLibre GL JS. */
@@ -1372,8 +1372,6 @@ export class Map extends CoreMap {
     }
 }
 
-/** Meters in one mercator unit at a latitude, with the earth of MapLibre GL JS. */
-const mercMetres = (lat: number) => EARTH_CIRCUMFERENCE * Math.cos(lat * Math.PI / 180);
 /** What `setTransformCameraUpdate` gives its function, as in MapLibre GL JS (a part of the transform). */
 type CameraLike = {center: {lng: number; lat: number}; zoom: number; bearing: number; pitch: number; roll: number; padding: unknown; elevation: number};
 /** What the function of `setTransformCameraUpdate` returns: the parts of the camera to change. */

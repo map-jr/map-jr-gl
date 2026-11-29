@@ -1,4 +1,4 @@
-import {EXTENT, clamp, latFromMerc, mercX, mercY, tileOrder, type TileID, type Transform} from './geo.ts';
+import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID, type Transform} from './geo.ts';
 import {withFilter, mapTranslate, type CompiledLayer, type Light} from './style.ts';
 import {compileProp, type Prop} from './expr.ts';
 import type {Sky} from './resolve.ts';
@@ -467,7 +467,7 @@ void main() {
     // Turns encoded elevation into slope (dz/dx, dz/dy), once per tile, so shading can sample it smoothly.
     demPrepare: [`layout(location=0) in vec2 a_pos; out vec2 v_uv;
 void main() { v_uv = a_pos; gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_dem; uniform float u_zoom; uniform vec4 u_unpack; in vec2 v_uv; out vec4 o;
+uniform sampler2D u_dem; uniform float u_zoom; uniform float u_world; uniform vec4 u_unpack; in vec2 v_uv; out vec4 o;
 float elev(ivec2 p, ivec2 size) {
   vec4 c = texelFetch(u_dem, clamp(p, ivec2(0), size - 1) + 2, 0) * 255.0;
   c.a = -1.0;
@@ -482,7 +482,7 @@ void main() {
   float factor = u_zoom < 2.0 ? 0.4 : u_zoom < 4.5 ? 0.35 : 0.3;
   float exaggeration = u_zoom < 15.0 ? (u_zoom - 15.0) * factor : 0.0;
   // Elevation differences over 8 pixel widths; the mercator world is 2^25.2562 meters wide.
-  vec2 deriv = vec2((c + f + f + i) - (a + d + d + g), (g + h + h + i) - (a + b + b + c)) * float(size.x) / pow(2.0, exaggeration + (28.2562 - u_zoom));
+  vec2 deriv = vec2((c + f + f + i) - (a + d + d + g), (g + h + h + i) - (a + b + b + c)) * float(size.x) / pow(2.0, exaggeration + (u_world - u_zoom));
   // Flat ground is stored as 128/255, which 8 bits hold exactly.
   o = clamp(vec4(deriv / 8.0 + 128.0 / 255.0, 1.0, 1.0), 0.0, 1.0);
 }`],
@@ -731,6 +731,8 @@ type IconOf = (name: string) => {x: number; y: number; width: number; height: nu
 
 export class GLRenderer {
     gl: WebGL2RenderingContext;
+    /** The projection of the map, which the slopes of the elevation tiles take (the engine sets it). */
+    proj: Proj = MERCATOR;
     /** Empty until the first program is used: see `ready`. */
     private programs: Partial<Record<ProgramName, Program>> = {};
     /** The globe variants of the programs, linked at their first use (a Mercator map never links them). */
@@ -1151,7 +1153,7 @@ export class GLRenderer {
         if (mip) { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST); }
         const tile: GLTile = {uid: ++this.uids, labels: {}, batches: {}, tex, mip};
         if (dem) {
-            const n = 2 ** id.z, slopes = this.newTexture(), u = this.ready('demPrepare');
+            const n = 2 ** id.z, P = this.proj, slopes = this.newTexture(), u = this.ready('demPrepare');
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
             gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, slopes, 0);
@@ -1162,13 +1164,17 @@ export class GLRenderer {
             gl.bindTexture(gl.TEXTURE_2D, tex);
             gl.uniform1i(u.u.u_dem, 0);
             gl.uniform1f(u.u.u_zoom, id.z);
+            // (The log2 of the width of the world at zoom 0 in meters, and 3 for the 8 of the slope kernel. Mercator
+            // keeps the 25.2562 of MapLibre GL JS; another projection takes its own meters, as in MapLibre GL JS 6.)
+            gl.uniform1f(u.u.u_world, P.wraps ? 28.2562 : Math.log2(P.m(0)) + 3);
             gl.uniform4fv(u.u.u_unpack, tile.unpack = demUnpack(encoding!));
             gl.bindVertexArray(this.quad);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             tile.raw = tex; tile.rawSize = image.width; tile.square = image.width === image.height;
             tile.tex = slopes;
-            tile.lat = [latFromMerc(id.y / n), latFromMerc((id.y + 1) / n)];
+            // (The latitudes of the edges undo the stretch of Mercator in the hillshade. A world that does not repeat has none.)
+            tile.lat = P.wraps ? [P.lat(0, id.y / n), P.lat(0, (id.y + 1) / n)] : [0, 0];
         }
         return tile;
     }
@@ -1380,7 +1386,7 @@ export class GLRenderer {
                 }
                 // Screen position -> world pixels at zoom Z, about the map center.
                 const k = 2 ** -fade, b = tr.turn * Math.PI / 180, cos = Math.cos(b) * k, sin = Math.sin(b) * k, w = tr.width, h = tr.height;
-                const cx = mercX(tr.lng) * 512 * 2 ** Z, cy = mercY(tr.lat) * 512 * 2 ** Z;
+                const cx = tr.mx * 512 * 2 ** Z, cy = tr.my * 512 * 2 ** Z;
                 const u = place([cos * w, sin * w, 0, -sin * h, cos * h, 0, cx - (cos * w - sin * h) / 2, cy - (sin * w + cos * h) / 2, 1]);
                 gl.uniformMatrix4fv(u.u_matrix, false, [2, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1]);
                 gl.uniform4f(u.u_clip, -1, -1, 2, 2);
@@ -1440,7 +1446,7 @@ export class GLRenderer {
                     let m = it.matrix4;
                     if (pass === 'all' && !s.moving && !this.globe) {
                         const a = -tr.turn * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), xs = tr.width % 2 / 2, ys = tr.height % 2 / 2;
-                        snap ??= [mercX(tr.lng) * tr.worldSize + cos * xs + sin * ys, mercY(tr.lat) * tr.worldSize + cos * ys + sin * xs].map(v => (v -= Math.round(v)) > 0.5 ? v - 1 : v);
+                        snap ??= [tr.mx * tr.worldSize + cos * xs + sin * ys, tr.my * tr.worldSize + cos * ys + sin * xs].map(v => (v -= Math.round(v)) > 0.5 ? v - 1 : v);
                         const x = snap[0] / it.scale, y = snap[1] / it.scale;
                         m = m.slice(); m[12] += m[0] * x + m[4] * y; m[13] += m[1] * x + m[5] * y;
                     }

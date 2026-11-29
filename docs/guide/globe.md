@@ -77,16 +77,17 @@ export default function World() {
 }
 ```
 
-The map accepts three projections:
+The map accepts four projections:
 
 | `type` | The map draws |
 |---|---|
 | `'mercator'` | The flat map. |
 | `'globe'` | A globe, which turns into the flat map between zoom 11 and zoom 12, as in MapLibre GL JS. |
 | `'vertical-perspective'` | A globe at every zoom. |
+| `'identity'` | The flat map in the projection `identity` of MapLibre GL JS 6, for image-space maps: see [`projection`](../reference/description.md#projection). |
 
-`type` can also be an `interpolate` expression of `["zoom"]` between two of these names, as in the MapLibre style
-specification.
+`type` can also be an `interpolate` expression of `["zoom"]` between `'mercator'`, `'globe'` and
+`'vertical-perspective'`, as in the MapLibre style specification.
 
 With `projection: null` or no field, the map uses the root property `projection` of the style, and `mercator` when
 the style has none.

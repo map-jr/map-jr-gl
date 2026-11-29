@@ -1,4 +1,4 @@
-import {EXTENT, mercX, mercY} from './geo.ts';
+import {EXTENT, projectionOf, type Proj} from './geo.ts';
 import {compileExpr, compileFilter} from './expr.ts';
 
 /**
@@ -57,6 +57,8 @@ export interface GeoJSONOptions {
     buffer?: number;
     /** How far a simplified line may stray from the data, in pixels of a tile 512 pixels wide (MapLibre's `tolerance`). */
     tolerance?: number;
+    /** The name of the projection of the map (`projection.type`), in which the features are cut: Mercator without it. */
+    projection?: string;
 }
 
 interface ClusterNode { x: number; y: number; count: number; id: number; props: Record<string, unknown>; children?: ClusterNode[]; taken: number; leaf?: Prepared }
@@ -72,7 +74,9 @@ export class ClusterIndex {
     private byId = new Map<number, ClusterNode>();
     readonly maxZoom: number;
     private total: number;
+    private P: Proj;
     constructor(points: Prepared[], o: GeoJSONOptions, sourceMaxZoom: number) {
+        this.P = projectionOf(o.projection);
         this.maxZoom = Math.min(o.clusterMaxZoom ?? sourceMaxZoom - 1, 24);
         const radius = o.clusterRadius ?? 50, minPoints = o.clusterMinPoints ?? 2;
         const names = Object.keys(o.clusterProperties ?? {});
@@ -129,8 +133,8 @@ export class ClusterIndex {
         return (id - this.total) & 31; // the id holds the zoom level after the one where the cluster was made
     }
     private toGeoJSON(n: ClusterNode) {
-        const f = this.feature(n), lng = n.x * 360 - 180, lat = 360 / Math.PI * Math.atan(Math.exp((180 - n.y * 360) * Math.PI / 180)) - 90;
-        return {type: 'Feature', id: f.id, properties: f.properties, geometry: {type: 'Point', coordinates: [lng, lat]}};
+        const f = this.feature(n);
+        return {type: 'Feature', id: f.id, properties: f.properties, geometry: {type: 'Point', coordinates: [this.P.lng(n.x, n.y), this.P.lat(n.x, n.y)]}};
     }
     /** The clusters and points that a cluster divides into. */
     children(id: number) {
@@ -154,9 +158,10 @@ export class ClusterIndex {
 }
 
 /** Features and, with `cluster`, the cluster index of a GeoJSON source. */
-export interface PreparedSource { features: Prepared[]; clusters?: ClusterIndex; points?: Prepared[]; /** In tile units. */ buffer?: number; /** In pixels of a tile 512 pixels wide. */ tolerance?: number; /** No simplification at and above this zoom. */ maxzoom?: number }
+export interface PreparedSource { /** The world repeats: a feature past its east or west edge is also cut one world over. */ wraps?: boolean; features: Prepared[]; clusters?: ClusterIndex; points?: Prepared[]; /** In tile units. */ buffer?: number; /** In pixels of a tile 512 pixels wide. */ tolerance?: number; /** No simplification at and above this zoom. */ maxzoom?: number }
 export function prepareSource(data: unknown, o: GeoJSONOptions = {}, sourceMaxZoom = 18): PreparedSource {
-    let all = prepareGeoJSON(data, typeof o.promoteId === 'string' ? o.promoteId : o.promoteId?._geojsonTileLayer, o.generateId);
+    const P = projectionOf(o.projection), wraps = P.wraps;
+    let all = prepareGeoJSON(data, typeof o.promoteId === 'string' ? o.promoteId : o.promoteId?._geojsonTileLayer, o.generateId, P);
     const keep = o.filter ? compileFilter(o.filter) : null;
     if (keep) all = all.filter(f => keep({zoom: 0, f: f as any}));
     // (Without `buffer`, tiles keep 16 pixels. The compat entry passes 128, the default of MapLibre GL JS.)
@@ -164,10 +169,10 @@ export function prepareSource(data: unknown, o: GeoJSONOptions = {}, sourceMaxZo
     // (Without `tolerance`, 0.375 as in MapLibre GL JS; 0 does not simplify.)
     const tolerance = typeof o.tolerance === 'number' && o.tolerance >= 0 ? o.tolerance : 0.375;
     if (tolerance) for (const f of all) if (f.type !== 1) f.keep = f.rings.map(r => importance(r, f.type === 3));
-    if (!o.cluster) return {features: all, buffer, tolerance, maxzoom: sourceMaxZoom};
+    if (!o.cluster) return {features: all, buffer, tolerance, maxzoom: sourceMaxZoom, wraps};
     // Clusters are made of single points. Other features stay as they are.
     const points = all.filter(f => f.type === 1 && f.rings.length === 1), rest = all.filter(f => !(f.type === 1 && f.rings.length === 1));
-    return {features: rest, points, clusters: new ClusterIndex(points, o, sourceMaxZoom), buffer, tolerance, maxzoom: sourceMaxZoom};
+    return {features: rest, points, clusters: new ClusterIndex(points, o, sourceMaxZoom), buffer, tolerance, maxzoom: sourceMaxZoom, wraps};
 }
 
 /**
@@ -205,13 +210,13 @@ function segDist(px: number, py: number, x: number, y: number, bx: number, by: n
     return dx * dx + dy * dy;
 }
 
-export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boolean): Prepared[] {
+export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boolean, P = projectionOf(0)): Prepared[] {
     const out: Prepared[] = [];
     let index = 0;
     const features = !data ? [] : data.type === 'FeatureCollection' ? data.features : data.type === 'Feature' ? [data] : [{type: 'Feature', geometry: data, properties: {}}];
     const ring = (pts: number[][]) => {
         const r = new Float64Array(pts.length * 2);
-        pts.forEach((p, i) => { r[i * 2] = mercX(p[0]); r[i * 2 + 1] = mercY(Math.max(-85.051129, Math.min(85.051129, p[1]))); });
+        pts.forEach((p, i) => { const lat = Math.max(-P.maxLat, Math.min(P.maxLat, p[1])); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.y(p[0], lat); });
         return r;
     };
     const add = (f: any, type: 1 | 2 | 3, rings: Float64Array[]) => {
@@ -332,7 +337,7 @@ export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: 
     const n = 2 ** z, pad = BUFFER / EXTENT / n, x0 = x / n - pad, y0 = y / n - pad, x1 = (x + 1) / n + pad, y1 = (y + 1) / n + pad;
     const out: SlicedFeature[] = [];
     // A feature past ±180° of longitude is also sliced shifted by one world, as the wrap step of geojson-vt does.
-    for (const w of [0, -1, 1]) for (let index = 0; index < features.length; index++) {
+    for (const w of src.wraps === false ? [0] : [0, -1, 1]) for (let index = 0; index < features.length; index++) {
         const f = features[index];
         if (f.bbox[2] + w < x0 || f.bbox[0] + w > x1 || f.bbox[3] < y0 || f.bbox[1] > y1) continue;
         const rings: number[][] = [];
