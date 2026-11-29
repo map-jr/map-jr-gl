@@ -637,8 +637,9 @@ export function placeLabels(
                 const meta = l.icon ? icons?.(l.icon.name) : undefined;
                 const shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
                 if (shaped?.wait) continue; // its glyph file is on its way
-                let w = shaped ? shaped.width * s : 0, h = shaped ? shaped.height * s : 0;
-                const hasText = w > 0;
+                // A negative `text-letter-spacing` can take the width below 0: it is clamped there and the text is still drawn, as in MapLibre (#2694).
+                let w = shaped ? Math.max(0, shaped.width * s) : 0, h = shaped ? shaped.height * s : 0;
+                const hasText = !!shaped && (w > 0 || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
                 if (!hasText && !meta) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.
                 let lineAngle = 0;
