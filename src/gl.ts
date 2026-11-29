@@ -633,7 +633,7 @@ interface IconBuffers {
 }
 interface GLBuffers {
     type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature. */ stroke?: number; bufs: WebGLBuffer[];
-    edgeVao?: WebGLVertexArrayObject; edgeCount?: number; pat?: string; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.lift`. */ lift?: boolean;
+    edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; pat?: string; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.lift`. */ lift?: boolean;
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). */ grid?: boolean;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
 }
@@ -921,7 +921,9 @@ export class GLRenderer {
                     gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
                     gl.enableVertexAttribArray(0);
                     gl.vertexAttribPointer(0, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT, false, 0, 0);
-                    if (b.color) { gl.bindBuffer(gl.ARRAY_BUFFER, colorBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
+                    // (An outline color that depends on the feature has a buffer of its own; see `Batch.edge`.)
+                    if (b.edge) attr(1, b.edge, 4, gl.UNSIGNED_BYTE, true);
+                    else if (b.color) { gl.bindBuffer(gl.ARRAY_BUFFER, colorBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
                     index(b.edges);
                     gl.bindVertexArray(vao);
                 }
@@ -959,7 +961,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
+            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1490,7 +1492,7 @@ export class GLRenderer {
             if (patterned) {
                 // The fills of all batches first, then the edges in the pattern, unless the style has an outline color
                 // (drawn by the edge pass below). As in MapLibre GL JS, a later batch does not cover the edges of an earlier one.
-                const own = L.p.outline.eval(zoom)[3] <= 0;
+                const own = !L.p.outline.dd && L.p.outline.eval(zoom)[3] <= 0;
                 for (const edges of own ? [false, true] : [false]) for (const it of items) for (const b of parts(it, L.id)) {
                     if (edges && !b.edgeVao) continue;
                     // (fill-opacity is in u_fade.y; fill-color colors a distance-field image.)
@@ -1658,14 +1660,15 @@ export class GLRenderer {
             if (L.type === 'fill' && L.p.antialias.eval(zoom) !== false) {
                 // Edge pass: the style's outline color if it has one, otherwise the fill's own color as antialiasing. As in
                 // MapLibre GL JS, fill-antialias false draws no edges, also with a fill-outline-color.
-                const oc = L.p.outline.eval(zoom), explicit = oc[3] > 0, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
-                const col = explicit ? [oc[0], oc[1], oc[2], oc[3] * op] : color(L);
+                // An outline color or an opacity that depends on the feature is in the edge colors of the batch (`Batch.edge`).
+                const oc = L.p.outline.eval(zoom), explicit = L.p.outline.dd || oc[3] > 0, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
+                const col = explicit ? [oc[0], oc[1], oc[2], oc[3] * op] : color(L), each = [1, 1, 1, op];
                 for (const it of items) for (const b of parts(it, L.id)) {
                     if (!b.edgeVao || outside?.get(it)?.has(b)) continue;
                     const u = use('edge');
-                    gl.uniform4fv(u.u_color, col);
+                    gl.uniform4fv(u.u_color, b.edge ? each : col);
                     gl.uniform2f(u.u_world, target[0], target[1]);
-                    gl.uniform1f(u.u_attr, b.color && !explicit ? 1 : 0);
+                    gl.uniform1f(u.u_attr, b.edge || b.color && !explicit ? 1 : 0);
                     this.placeTile(u, it.id, moved(it), shift(it));
                     clipTo(u, it);
                     gl.bindVertexArray(b.edgeVao);
