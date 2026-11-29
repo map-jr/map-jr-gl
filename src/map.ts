@@ -848,8 +848,8 @@ export class Map {
         if (__DEV__ && e.type !== 'camera' && e.type !== 'heights' && e.type !== 'result') this.note('engine: ' + e.type, e.type === 'pong' ? e.n : e.type === 'idle' ? {seq: e.seq, expected: this.seq} : e.type === 'frame' ? {first: !this.drew} : e.type === 'error' ? e.message : undefined);
         if (e.type === 'camera') {
             // Compared with the last camera that the engine reported, not with `this.tr`: jumpTo writes `this.tr` in advance.
-            const was = this.seen ?? this.tr, zoomed = e.zoom !== was.zoom;
-            const turned = e.bearing !== was.bearing, tilted = e.pitch !== was.pitch;
+            const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded, zoomed = e.zoom !== was.zoom && !late;
+            const turned = e.bearing !== was.bearing && !late, tilted = e.pitch !== was.pitch && !late;
             this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch};
             if (e.seq !== undefined) this.reported = e.seq;
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
@@ -2325,6 +2325,17 @@ export class Map {
         // (The zoom inertia of a pinch goes on as an ease, with no second `movestart`, as in MapLibre GL JS, #2606.)
         if (inertia) inertia(); else this.fire('moveend');
     }
+    /** Ends the zoom, rotate and pitch of a gesture whose drag goes on, with their end events (#2651). */
+    private endAxes() {
+        const own = this.easedDuringDrag, [z, r, p] = own ? this.gestureAxes : [this.zooming, this.rotating, this.pitching];
+        if (own) this.gestureAxes = [false, false, false];
+        else { this.zooming = this.rotating = this.pitching = false; this.axesEnded = this.seq; }
+        if (z) this.fire('zoomend');
+        if (r) this.fire('rotateend');
+        if (p) this.fire('pitchend');
+    }
+    /** The command at which `endAxes` ran: an older report of the engine starts no zoom, rotate or pitch again. */
+    private axesEnded = 0;
     /** The release of a pinch that waits for the next report of the engine to end the ease that runs (see `released`). */
     private pendingRelease?: () => void;
     private flushRelease() { this.pendingRelease?.(); }
@@ -2387,6 +2398,10 @@ export class Map {
         let inert = false;
         /** True after the first finger of a pinch has lifted, until the last one has. */
         let pinched = false, lastMid = {x: 0, y: 0};
+        /** True after a pinch has ended at the lift of its first finger, while the other finger stays down (#2651). */
+        let afterPinch = false;
+        /** The frame that ends the zoom, rotate and pitch of a gesture with a drag after its first finger lifts. */
+        let axesFrame = 0;
         let box: {x: number; y: number; el: HTMLElement} | null = null;
         // `isActive()` of a handler is true from the start of its gesture (see where each is set) until a pointer of the gesture lifts.
         const rest = () => { for (const h of [this.dragPan, this.dragRotate, this.touchZoomRotate, this.touchPitch, this.boxZoom]) h.active = false; };
@@ -2443,6 +2458,7 @@ export class Map {
             const p = pos(e), now = performance.now();
             lastPointerType = e.pointerType;
             pointers.set(e.pointerId, p);
+            afterPinch = false;
             if (pointers.size === 1) touches = {two: false, t: now};
             else touches.two = true;
             rotating = e.button === 2 || e.ctrlKey;
@@ -2486,6 +2502,13 @@ export class Map {
             moved += Math.abs(dx) + Math.abs(dy);
             pointerEvent('move', e);
             if (inert) return;
+            // (As in MapLibre GL JS, whose touch pan stays active, a move of the finger that stays down after a pinch stops the
+            // inertia of the pinch, with its end events.)
+            if (afterPinch && this.moving && !this.dragging) {
+                afterPinch = false;
+                this.post({type: 'stop'}); this.jumped = this.silenced = this.seq; this.eased = undefined; this.seen = undefined; this.awaitingRest = this.engineMoving;
+                this.halt();
+            }
             if (box) {
                 Object.assign(box.el.style, {left: Math.min(box.x, p.x) + 'px', top: Math.min(box.y, p.y) + 'px', width: Math.abs(p.x - box.x) + 'px', height: Math.abs(p.y - box.y) + 'px'});
                 return;
@@ -2623,7 +2646,10 @@ export class Map {
                 return;
             }
             pinch = null;
-            const now = performance.now();
+            const now = performance.now(), pinchEnds = gesture?.mode === 'pinch' && pointers.size === 1 && !this.dragged;
+            // (A pinch or tilt with a drag ends its zoom, rotate and pitch there, and the drag goes on with the other finger. As
+            // in MapLibre GL JS, they end in the next frame, after `dragend` when both fingers lift in this one.)
+            if (gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged) axesFrame = requestAnimationFrame(() => { axesFrame = 0; if (pointers.size === 1 && this.dragging && !this.removed) this.endAxes(); });
             if (gesture) {
                 // Two fingers down and up again quickly, without moving: zoom out.
                 if (gesture.mode === 'undecided' && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.tr.zoom - 1, aroundPoint: [gesture.mid.x, gesture.mid.y], duration: 300});
@@ -2633,7 +2659,11 @@ export class Map {
                 suppressClick = true; // the finger still down must not pan-fling or click when it lifts
                 samples = [];
             }
-            if (pointers.size) return;
+            // As in MapLibre GL JS, a pinch whose center has not moved ends when its first finger lifts, with its zoom
+            // inertia and `moveend`, and the finger that stays down can then start a drag of its own (#2651).
+            if (pinchEnds) { moved = 0; afterPinch = true; }
+            else if (pointers.size) return;
+            cancelAnimationFrame(axesFrame); axesFrame = 0;
             const wasDragging = this.dragging, wasPinch = pinched, zoomed = wasPinch && !this.easedDuringDrag && this.touchZoomRotate.isEnabled() ? zoomInertia(zoomSamples, now) : undefined;
             zoomSamples = [];
             const mid = lastMid, end = pinchZ, inertia = zoomed && (() => { this.inertial = true; try { this.easeTo({zoom: end + zoomed.zoom, aroundPoint: [mid.x, mid.y], duration: zoomed.duration, easing: bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } });
