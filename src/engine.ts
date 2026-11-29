@@ -2064,6 +2064,13 @@ export class Engine {
             st.turned = moveLabel(tr, p, d, q[0], q[1], q[2], turn, !!st.turned, movesOf(p.layer));
             if (p.icon?.merc) d.icon!.corners = globeness ? groundCorners(tr, p, q[2]) : undefined;
         }
+        // Labels are drawn in the order of the layers, as in MapLibre GL JS: placement puts the top layer first, and an
+        // icon of a later layer was drawn under one of an earlier layer (#2700). The sort is stable, so the labels of one
+        // layer keep the order of placement (`symbol-sort-key`, `symbol-z-order`).
+        if (labels.length > 1) {
+            const index = new Map(this.layers.map((L, i) => [L.id, i]));
+            labels.sort((a, b) => (index.get(a.layer) ?? -1) - (index.get(b.layer) ?? -1));
+        }
         if (this.iconsRev !== this.iconsDone) {
             // Images often come one after another (the variants of a template, the answers to missing images). The
             // buffers are made again when no image came for a tenth of a second, and after a second at the latest.
