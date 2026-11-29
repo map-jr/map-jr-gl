@@ -747,8 +747,7 @@ for (const mode of renderers) {
             const until = (type, n = 1, from = '|ret') => page.waitForFunction(([type, n, from]) => { const l = window.gestureLog; return l.slice(l.lastIndexOf(from)).filter(t => t === type).length >= n; }, [type, n, from], {timeout: 8000, polling: 20}).catch(() => {});
             const frames = n => page.evaluate(n => new Promise(r => { const f = () => --n ? requestAnimationFrame(f) : r(); requestAnimationFrame(f); }), n);
             // After the release: the map at rest, then `idle` after a repaint. A run of `move zoom` or `move drag` counts
-            // once, because the number of frames differs between runs and libraries; `drag` stays in the log. Only the order
-            // of `move` and `zoomstart` at the start of a pinch is not compared (it differs for another cause, #2601).
+            // once, because the number of frames differs between runs and libraries; `drag` stays in the log.
             const done = async () => {
                 await page.waitForFunction(() => { const m = window.gestureMap, l = window.gestureLog; if (m.isMoving() || l.length !== window.gestureSeen) { window.gestureSeen = l.length; window.gestureQuiet = performance.now(); } return performance.now() - window.gestureQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
                 await page.evaluate(() => { window.gestureLog.push('|rest'); window.gestureMap.triggerRepaint(); });
@@ -758,7 +757,7 @@ for (const mode of renderers) {
                     const idle = l.slice(l.indexOf('|rest')).includes('idle') ? ' idle' : ' NO IDLE';
                     const out = l.slice(l.indexOf('|a'), l.indexOf('|rest')).filter(t => t !== 'idle').join(' ');
                     m.getContainer().remove(); m.remove();
-                    return out.replace('movestart move zoomstart zoom', 'movestart zoomstart move zoom').replace(/\b(move( drag)? zoom( drag)?|move drag)( \1)*\b/g, '$1') + idle + rest;
+                    return out.replace(/\b(move( drag)? zoom( drag)?|move drag)( \1)*\b/g, '$1') + idle + rest;
                 });
             };
             const press = async () => {

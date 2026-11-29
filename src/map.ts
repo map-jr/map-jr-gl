@@ -862,11 +862,15 @@ export class Map {
                 // (An ease during a drag that goes on after the release continues the movement: the release has fired the `moveend` of the drag, #2469.)
                 if (!this.moving && !this.easedDuringDrag) this.fire('movestart');
                 this.moving = true;
+                // (As in MapLibre GL JS, the start of each axis comes before the first `move`, #2601.)
+                if (zoomed && !this.zooming) this.fire('zoomstart');
+                if (turned && !this.rotating) this.fire('rotatestart');
+                if (tilted && !this.pitching) this.fire('pitchstart');
                 this.fire('move');
                 if (this.dragMove && (e.seq ?? this.dragSeq) >= this.dragSeq) { const ev = this.dragMove; this.dragMove = undefined; this.fire('drag', {originalEvent: ev}); }
-                if (zoomed) { if (!this.zooming) this.fire('zoomstart'); this.zooming = true; this.fire('zoom'); }
-                if (turned) { if (!this.rotating) this.fire('rotatestart'); this.rotating = true; this.fire('rotate'); }
-                if (tilted) { if (!this.pitching) this.fire('pitchstart'); this.pitching = true; this.fire('pitch'); }
+                if (zoomed) { this.zooming = true; this.fire('zoom'); }
+                if (turned) { this.rotating = true; this.fire('rotate'); }
+                if (tilted) { this.pitching = true; this.fire('pitch'); }
             }
             // (A rotate drag that pauses with the button down has not ended: MapLibre GL JS ends it once, at the release, #1873.)
             // (On the worker renderer the reports of a rotate drag can come after its release: the drag ends at the report
