@@ -611,7 +611,7 @@
 "icon-text-fit/stretch-nine-part-content": "near",
 "icon-text-fit/stretch-nine-part-content-collision": "near",
 "icon-text-fit/stretch-nine-part-just-height": "match",
-"icon-text-fit/stretch-nine-part-just-width": "differ",
+"icon-text-fit/stretch-nine-part-just-width": "near",
 "icon-text-fit/stretch-three-part": "match",
 "icon-text-fit/stretch-two-part": "match",
 "icon-text-fit/stretch-underscale": "near",
