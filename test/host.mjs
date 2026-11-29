@@ -718,11 +718,31 @@ for (const renderer of renderers) {
             const host = t.lib.createMap(el, spec);
             const flat = await covered(host);
             host.update({...spec, terrain: {source: 'dem', exaggeration: 20}});
-            const raised = await covered(host), ground = Math.round(await host.queryElevation([0, 0]));
+            const raised = await covered(host), ground = Math.round(host._map.getCenterElevation());
             host.destroy(); el.remove();
             return {flat, raised, ground};
         }, renderer);
         check(globeName, globeTerrain.raised > globeTerrain.flat * 1.003 && globeTerrain.ground === 8000, JSON.stringify(globeTerrain));
+        }
+
+        // #2718: the relief is drawn at every pitch, as in MapLibre GL JS. The ground is 1000 m everywhere with an exaggeration
+        // of 2, and the height of the center is 2000 m at pitch 0 as well (it was 0 below 10 degrees of pitch).
+        const pitchName = `[${renderer}] 3D terrain is drawn at pitch 0: the height of the center is the height of the ground times the exaggeration (#2718)`;
+        if (!decodes) skip(pitchName, 'no OffscreenCanvas in workers');
+        else {
+        const pitchZero = await page.evaluate(async renderer => {
+            const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 6}}, terrain: {source: 'dem', exaggeration: 2}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]};
+            const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 4, pitch: 0}, renderer, attribution: false});
+            await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
+            let ground = 0;
+            for (let i = 0; i < 50 && !ground; i++) { await new Promise(r => setTimeout(r, 100)); ground = Math.round(host._map.getCenterElevation()); }
+            host.destroy(); el.remove();
+            return ground;
+        }, renderer);
+        check(pitchName, pitchZero === 2000, String(pitchZero));
         }
 
         // `terrain` of the description (#1104): `null` gives a flat map also when the style has a `terrain`, no field or
