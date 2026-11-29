@@ -125,7 +125,6 @@ table names the causes that this triage found. "label" names a label of
 | `regressions/mapbox-gl-js#4928` | near 1.7% | The colors of an icon at `pixelRatio` 1.1 differ from MapLibre (seen); the cause is not known. | none yet |
 | `regressions/mapbox-gl-js#5546` | near 2.6% | The glyphs of the CJK labels along the lines are a pixel off (seen). | none yet |
 | `regressions/mapbox-gl-js#6655` | near 3.9% | A `circle-stroke-width` that depends on the feature state is not applied. | label (circle stroke and blur for each feature, later) |
-| `regressions/mapbox-gl-js#6919` | near 1.2% | A `line-center` label that MapLibre hides (it has no collision boxes) is drawn. | #1813 |
 | `regressions/mapbox-gl-js#8273` | differ 5.7% | The pattern image is sampled sharper than in MapLibre, and on narrow lines it is scaled differently. | #1810 |
 | `regressions/mapbox-gl-native#11729` | near 2.1% | Khmer text is not shaped: the characters are drawn one after the other. | #1816 |
 | `regressions/mapbox-gl-native#7572` | near 3.2% | Only one of the two icons is drawn after `setLayoutProperty` changes `icon-offset` of the second layer. | #1814 |
@@ -190,7 +189,6 @@ table names the causes that this triage found. "label" names a label of
 | #1809 | `line-gradient`: joins of segments are drawn twice, so they are darker. | 2 |
 | #1810 | `line-pattern` is sampled sharper than in MapLibre and scaled differently on narrow lines. | 13 |
 | #1811 | A circle whose `circle-radius` expression divides by zero is not drawn. | 1 |
-| #1813 | A `line-center` label that MapLibre hides for lack of collision boxes is drawn. | 1 |
 | #1814 | After `setLayoutProperty` of `icon-offset`, the icon of the second layer is missing. | 1 |
 | #1815 | A legacy zoom-and-property function with stops at zoom 0 and 0.5 draws no circle at zoom 0.999. | 1 |
 | #1816 | Khmer text is not shaped: characters are drawn one after the other. | 1 |
