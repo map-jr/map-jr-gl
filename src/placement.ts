@@ -540,12 +540,14 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
 }
 
 export function placeLabels(
-    tr: Transform, items: RenderItem<{labels: Record<string, LabelSrc[]>; z?: number}>[], layers: CompiledLayer[], shaper: Shaper, grid: CollisionGrid,
+    tr: Transform, items: RenderItem<{labels: Record<string, LabelSrc[]>; z?: number}>[], layers: CompiledLayer[], shaper: Shaper, shared: CollisionGrid,
     icons?: IconLookup,
-    /** Called when the placement comes to a symbol layer, before its labels: for what takes space with that layer and is not placed here. */
-    before?: (layer: CompiledLayer) => void,
+    /** Called when the placement comes to a symbol layer, before its labels: for what takes space with that layer and is not placed here, in `grid`. */
+    before?: (layer: CompiledLayer, grid: CollisionGrid) => void,
     /** The anchor of `text-variable-anchor` that a label (by its key) had in the previous placement, if it was shown. */
     prev?: (key: string) => string | undefined,
+    /** The labels of each source collide only with labels of the same source (`crossSourceCollisions: false` of the compat entry): `shared` is not used. */
+    bySource?: boolean,
 ): Placed[] {
     const out: Placed[] = [], seen = new SameText(), far = tr.depthRange()[1];
     // The tiles are placed in the order of MapLibre GL JS: the deepest level first, then by world copy, x and y. Where
@@ -556,12 +558,16 @@ export function placeLabels(
     const twins = new Map<string, {layer: string; group?: string; box: Box; x: number; y: number; justify?: number}>();
     const margin = 100;
     const north = -tr.bearing * Math.PI / 180; // the angle on the screen of the direction that is up on the map
+    const grids = new Map<string | undefined, CollisionGrid>();
     for (let li = layers.length - 1; li >= 0; li--) {
         const L = layers[li];
         if (L.type !== 'symbol' || !L.visible || tr.zoom < L.minzoom || tr.zoom >= L.maxzoom) continue;
+        // (With `bySource`, each source has its own grid, as each has its own collision group in MapLibre GL JS.)
+        let grid = shared;
+        if (bySource && !(grid = grids.get(L.source)!)) grids.set(L.source, grid = new CollisionGrid());
         // (The translates are paint properties: their values are the ones at the zoom of the map, not of the tile.)
         const tt = [L.p.translate.eval(tr.zoom), L.p.translateAnchor.eval(tr.zoom)], itt = [L.p.iconTranslate.eval(tr.zoom), L.p.iconTranslateAnchor.eval(tr.zoom)];
-        before?.(L);
+        before?.(L, grid);
         // The same text is a duplicate only in its own layer (the same feature from two tiles, or a road name that
         // repeats). Two layers can show the same text at one point, as in MapLibre.
         seen.clear();

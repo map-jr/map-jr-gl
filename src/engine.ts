@@ -33,6 +33,8 @@ export interface EngineOptions extends CameraOptions {
     early?: Map<string, Promise<Response>>;
     /** Tiles are not requested again when they expire (`refreshExpiredTiles: false` of the compat entry). */
     noExpiry?: boolean;
+    /** The labels of each source collide only with labels of the same source (`crossSourceCollisions: false` of the compat entry). */
+    bySource?: boolean;
 }
 export interface FeatureQuery { radius: number; zoom?: number; sources?: string[]; sourceLayers?: string[]; filter?: unknown; geometry?: boolean }
 export type Command =
@@ -400,6 +402,7 @@ export class Engine {
         // A part of the tile code that did not load fails each tile and query that needs it: the map reports it once (#79).
         this.emit = oncePerPart(emit);
         this.noExpiry = o.noExpiry;
+        this.bySource = o.bySource;
         this.renderer = new GLRenderer(canvas, o.antialias);
         this.renderer.iconOf = this.icon;
         (canvas as EventTarget).addEventListener('webglcontextlost', () => { if (!this.lost) { this.lost = true; this.emit({type: 'contextlost'}); } }); // (not when the map itself freed the context)
@@ -1619,7 +1622,7 @@ export class Engine {
         t.expires = t.late ? now + 1000 * 2 ** Math.min(t.late - 1, 20) : at;
     }
     /** One timer for the next tile to expire: a frame then requests it again (see `refresh`). */
-    private wakeAt = 0; private wakeTimer?: ReturnType<typeof setTimeout>; private noExpiry?: boolean;
+    private wakeAt = 0; private wakeTimer?: ReturnType<typeof setTimeout>; private noExpiry?: boolean; private bySource?: boolean;
     private wake(at: number) {
         if (this.wakeAt && this.wakeAt <= at) return;
         this.wakeAt = at;
@@ -2005,12 +2008,12 @@ export class Engine {
             const keep = new Set<string>(), resets = this.atlas.resets, start = performance.now();
             // (A label with several anchors tries the one that it shows first, as in MapLibre GL JS.)
             const shown = (key: string) => { const st = this.labels.get(key); return st?.target ? st.placed.anchor : undefined; };
-            let placed = placeLabels(tr, all, this.layers, this.atlas, grid!, this.icon, L => this.reserve(grid!, items, L), shown);
+            let placed = placeLabels(tr, all, this.layers, this.atlas, grid!, this.icon, (L, g) => this.reserve(g, items, L), shown, this.bySource);
             if (this.atlas.resets !== resets) {
                 // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale
                 // glyphs. Place again; the fresh atlas only has to hold this view's text.
                 const again = new CollisionGrid();
-                placed = placeLabels(tr, all, this.layers, this.atlas, again, this.icon, L => this.reserve(again, items, L), shown);
+                placed = placeLabels(tr, all, this.layers, this.atlas, again, this.icon, (L, g) => this.reserve(g, items, L), shown, this.bySource);
             }
             for (const p of placed) {
                 keep.add(p.key);
