@@ -1076,7 +1076,7 @@ export class GLRenderer {
                     gl.uniform2f(u.u_translate, translate[0], translate[1]);
                     gl.uniform4f(u.u_color, color[0], color[1], color[2], color[3]);
                     gl.uniform1i(u.u_img, 0);
-                    gl.uniform1f(u.u_nearest, this.iconNearest(L, tr, s.moving) ? 1 : 0);
+                    gl.uniform1f(u.u_nearest, this.iconNearest(L, tr, this.turning) ? 1 : 0);
                 }
                 this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 this.placeTile(u, it.id, moveTile(it, move[0], move[1]), [move[0] / it.scale, move[1] / it.scale]);
@@ -1877,6 +1877,9 @@ export class GLRenderer {
     render(s: Scene): boolean {
         this.iconsBehind = false;
         const gl = this.gl, tr = s.tr;
+        // MapLibre GL JS filters icons while the map zooms or rotates, but not while it pans (`atlasInterpolation`).
+        const zb = tr.zoom + ',' + tr.bearing, now = performance.now();
+        if (zb !== this.zoomBearing) { if (this.zoomBearing) this.turnedAt = now; this.zoomBearing = zb; }
         // (Before the first program is linked, so that `halo` links with the others; see `ready`.)
         if (s.globe) SHADERS.halo = (this.globeCode = tr.globe!).HALO;
         this.frame++;
@@ -2087,6 +2090,10 @@ export class GLRenderer {
     private paint = new Map<string, any[]>();
     /** Kept between frames and grown when necessary, as `textData` is: icons are built again on each frame. */
     private iconData = new Float32Array(0);
+    private zoomBearing = '';
+    private turnedAt = -1e9;
+    /** Whether the zoom or the bearing changed in the last 200 ms (the engine draws again until then). */
+    private get turning() { return performance.now() - this.turnedAt < 200; }
     private iconQuads(labels: Placed[], custom: boolean, lookup?: Scene['icon'], s?: Scene): Float32Array {
         let f = this.iconData, o = 0;
         const layers = new Map((s?.layers ?? []).map(L => [L.id, L])), still = new Map<string, boolean>();
@@ -2094,7 +2101,7 @@ export class GLRenderer {
         const nearest = (id: string, inText: boolean) => {
             const L = layers.get(id), key = id + inText;
             if (!L || !s) return false;
-            if (!still.has(key)) still.set(key, inText ? !s.moving && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, s.moving));
+            if (!still.has(key)) still.set(key, inText ? !this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, this.turning));
             return still.get(key)!;
         };
         const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
