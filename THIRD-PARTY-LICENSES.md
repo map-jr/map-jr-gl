@@ -30,6 +30,10 @@ THIS SOFTWARE.
 The built library contains `@maplibre/mlt` 1.3.0, the decoder of MapLibre Tiles. Its license is MIT OR Apache-2.0, and
 Map Jr. GL uses it under the MIT license.
 
+Map Jr. GL patches the package (`patches/@maplibre__mlt.patch`): the decoder rejects a tile whose declared counts are larger
+than the tile, where version 1.3.0 loops for ever or allocates without a limit. The patch changes loop conditions and adds
+checks of counts, and it does not copy other code.
+
 ```
 MIT License
 

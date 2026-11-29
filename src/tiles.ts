@@ -225,7 +225,7 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
-            return {...bytes.length ? this.build(this.decoded(key, bytes, req.source, this.mlt.has(req.source) ? (await part('mlt')).decodeMLT : decodeVectorTile).layers, req) : {layers: {}, labels: {}}, expires: st.expires, etag: st.etag};
+            return {...bytes.length ? this.build(this.decoded(key, bytes, req.source, await this.decoderFor(req.source)).layers, req) : {layers: {}, labels: {}}, expires: st.expires, etag: st.etag};
         } finally {
             this.aborts.delete(req.id);
         }
@@ -280,13 +280,29 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
         }
         if (!bytes.length) return [];
-        const entry = this.decoded(key, bytes, q.source, this.mlt.has(q.source) ? (await part('mlt')).decodeMLT : decodeVectorTile);
+        const entry = this.decoded(key, bytes, q.source, await this.decoderFor(q.source));
         return this.find(await code, entry.layers, q, entry.boxes);
     }
     /**
+     * The decoder of a source: MapLibre Tiles (`encoding: 'mlt'`) are decoded by the part `mlt`, which loads when a tile of
+     * such a source needs it (#1436), and other tiles are Mapbox Vector Tiles. A tile that is not valid MapLibre Tiles fails
+     * alone, with a message that names the source.
+     */
+    private async decoderFor(source: string): Promise<Decoder> {
+        if (!this.mlt.has(source)) return decodeVectorTile;
+        const {decodeMLT} = await part('mlt');
+        return (bytes, promoteId) => {
+            try { return decodeMLT(bytes, promoteId); } catch (err) {
+                // E1436: The decoder of MapLibre Tiles rejected the bytes of a tile, which are cut off or not in the encoding "mlt".
+                // The tile is not drawn, and the other tiles of the source are not affected.
+                const reason = String((err as Error)?.message ?? err);
+                throw new Error(`[map-jr-gl] E1436 The source "${source}" has a tile that is not valid MapLibre Tiles (${reason}). The map skips this tile. Check that the tiles of the source are in the encoding "mlt".`);
+            }
+        };
+    }
+    /**
      * The decoded tile of `asked` for these bytes, which becomes the entry that was asked last. `decode` is that of the
-     * source: MapLibre Tiles (`encoding: 'mlt'`) are decoded by the part `mlt`, which loads when a tile of such a source
-     * needs it (#1436), and other tiles are Mapbox Vector Tiles.
+     * source (`decoderFor`).
      */
     private decoded(key: string, bytes: Uint8Array, source: string, decode: Decoder) {
         let entry = this.asked.get(key);

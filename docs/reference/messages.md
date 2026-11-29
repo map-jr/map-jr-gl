@@ -1361,6 +1361,24 @@ setMinPitch(<p>): the pitch must be between 0 and the largest pitch, <maxPitch>.
 the server render draws no image "<imageName>", because <cause>. The map loads it in the browser.
 ```
 
+## E1436
+
+`Error` `Both entries`
+
+The decoder of MapLibre Tiles rejected the bytes of a tile, which are cut off or not in the encoding "mlt". The tile is not drawn, and the other tiles of the source are not affected.
+
+`Production build`
+
+```text
+[map-jr-gl] E1436 https://map-jr.org/e/1436 source=… reason=…
+```
+
+`Development build`
+
+```text
+The source "<source>" has a tile that is not valid MapLibre Tiles (<reason>). The map skips this tile. Check that the tiles of the source are in the encoding "mlt".
+```
+
 ## E1438
 
 Removed after 0.11.0.
