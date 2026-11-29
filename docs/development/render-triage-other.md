@@ -23,33 +23,17 @@ table names the causes that this triage found. "label" names a label of
 
 | Test | Result | Cause | Action |
 |---|---|---|---|
-| `combinations/background-opaque--hillshade-translucent` | near 1.8% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/background-opaque--symbol-translucent` | near 4.7% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/background-translucent--hillshade-translucent` | near 1.9% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/background-translucent--symbol-translucent` | near 4.7% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/circle-translucent--hillshade-translucent` | near 3.3% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/circle-translucent--symbol-translucent` | near 4.8% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/color-relief--hillshade--color-relief--hillshade` | near 1.6% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/color-relief--hillshade--vector-fill--color-relief--hillshade` | near 1.6% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/fill-extrusion-translucent--hillshade-translucent` | near 3.6% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/fill-extrusion-translucent--symbol-translucent` | differ 5.2% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/fill-opaque--hillshade-translucent` | near 3.1% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/fill-opaque--symbol-translucent` | near 4.8% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/fill-translucent--hillshade-translucent` | near 3.3% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/fill-translucent--symbol-translucent` | differ 5.2% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
 | `combinations/heatmap-translucent--background-opaque` | differ 97.8% | The heatmap is drawn under the opaque layer above it. | label (heatmap over an opaque layer above it, wontfix) |
 | `combinations/heatmap-translucent--fill-opaque` | differ 19.9% | The heatmap is drawn under the opaque layer above it. | label (heatmap over an opaque layer above it, wontfix) |
-| `combinations/heatmap-translucent--hillshade-translucent` | near 2.2% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/heatmap-translucent--symbol-translucent` | near 4.7% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/hillshade-translucent--circle-translucent` | near 3.2% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/hillshade-translucent--fill-opaque` | near 3.0% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/hillshade-translucent--fill-translucent` | near 3.2% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/hillshade-translucent--hillshade-translucent` | near 3.6% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/hillshade-translucent--line-translucent` | near 3.4% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/hillshade-translucent--symbol-translucent` | differ 8.0% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/line-translucent--hillshade-translucent` | near 3.3% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/line-translucent--symbol-translucent` | near 4.8% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/raster-translucent--hillshade-translucent` | near 2.4% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/raster-translucent--symbol-translucent` | near 4.7% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
 | `combinations/symbol-translucent--background-translucent` | near 4.3% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
 | `combinations/symbol-translucent--circle-translucent` | near 4.8% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
@@ -83,17 +67,6 @@ table names the causes that this triage found. "label" names a label of
 | `debug/padding/set-padding` | near 3.8% | The debug drawing (collision boxes and circles, padding lines, tile labels) is not drawn. | label (debug drawing, wontfix) |
 | `debug/raster` | near 3.0% | The debug drawing (collision boxes and circles, padding lines, tile labels) is not drawn. | label (debug drawing, wontfix) |
 | `debug/tile` | differ 12.6% | The debug drawing (overdraw, tile borders) is not drawn. | label (debug drawing, wontfix) |
-| `hillshade-accent-color/default` | near 1.8% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-accent-color/literal` | near 1.6% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-accent-color/zoom-function` | near 1.5% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-highlight-color/default` | near 1.8% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-highlight-color/literal` | near 1.9% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-highlight-color/zoom-function` | near 2.3% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-illumination-altitude/basic-0` | near 3.7% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-illumination-altitude/basic-90` | near 1.4% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-maxzoom/default` | near 1.8% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-method/basic` | near 4.7% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-shadow-color/default` | near 1.8% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `line-dasharray/function/line-width-composite-function` | near 3.7% | The ends of the dashes are sharp, where MapLibre softens them over one or more pixels. | #1804 |
 | `line-dasharray/literal/line-width-composite-function` | near 2.6% | The ends of the dashes are sharp, where MapLibre softens them over one or more pixels. | #1804 |
 | `line-dasharray/literal/line-width-zoom-function` | near 3.9% | The ends of the dashes are sharp, where MapLibre softens them over one or more pixels. | #1804 |
@@ -181,7 +154,6 @@ table names the causes that this triage found. "label" names a label of
 
 | Issue | Cause | Tests |
 |---|---|---|
-| #1802 | The hillshade differs from MapLibre by a pixel along ridges and at tile edges. | 27 |
 | #1804 | `line-dasharray`: the ends of the dashes are sharp where MapLibre softens them. | 5 |
 | #1805 | `line-dasharray` with `line-cap: round`: dashes have another length and position. | 3 |
 | #1807 | `line-dasharray` for each feature gives longer dashes than in MapLibre. | 1 |
