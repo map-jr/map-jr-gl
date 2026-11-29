@@ -1254,7 +1254,9 @@ export class Engine {
     private animate(now: number): boolean {
         const tr = this.tr;
         if (this.ease) {
-            const e = this.ease, t = Math.min(1, (now - e.start) / e.duration), q = e.easing, j = t * 64 | 0, k = q ? q[j] + ((q[j + 1] ?? q[j]) - q[j]) * (t * 64 - j) : defaultEasing(t);
+            // (The time of a frame can be before the start of an ease that came in the same frame: `t` is not below 0, or
+            // the table of a custom easing gives NaN.)
+            const e = this.ease, t = Math.max(0, Math.min(1, (now - e.start) / e.duration)), q = e.easing, j = t * 64 | 0, k = q ? q[j] + ((q[j + 1] ?? q[j]) - q[j]) * (t * 64 - j) : defaultEasing(t);
             const v = e.from.map((f, i) => f + (e.to[i] - f) * k);
             let part = k;
             if (e.fly) {

@@ -842,6 +842,7 @@ export class Map extends CoreMap {
     private hushed = 0;
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
+        if (!super.loud(e)) return false;
         const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch];
         if (this.hushed <= this.jumped && e.seq! <= this.hushed || this.hushedAt?.every((v, i) => v === at[i])) return false;
         this.hushedAt = undefined;
@@ -869,7 +870,7 @@ export class Map extends CoreMap {
      * (`fitBounds` calls `flyTo`) leaves this to the outer call.
      */
     private interrupting(f: () => this) {
-        if (this.nested || this.gesturing?.() || !this.isMoving()) return f();
+        if (this.nested || this.inertial || this.gesturing?.() || !this.isMoving()) return f();
         this.halt();
         return f();
     }
