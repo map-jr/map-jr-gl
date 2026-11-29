@@ -124,7 +124,7 @@ export interface View {
     bearing: number;
     /** The pitch in degrees from straight down. */
     pitch: number;
-    /** The roll in degrees: the turn of the camera about its line of sight. */
+    /** The roll in degrees, the turn of the camera about its line of sight; a positive roll turns the picture counterclockwise on the screen. */
     roll: number;
     /** The smallest box that contains the visible map, `[[west, south], [east, north]]`. */
     bounds: [[number, number], [number, number]];
@@ -140,7 +140,7 @@ export interface ViewInput {
     /** The pitch in degrees from straight down. */
     pitch?: number;
     /**
-     * The roll in degrees: the turn of the camera about its line of sight. A positive roll turns the picture counterclockwise on the screen, as in MapLibre GL JS.
+     * The roll in degrees, the turn of the camera about its line of sight; a positive roll turns the picture counterclockwise on the screen, as in MapLibre GL JS.
      * @default 0
      */
     roll?: number;
