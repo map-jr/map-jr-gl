@@ -784,8 +784,10 @@ for (const mode of renderers) {
                 for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(fast ? 20 * 1.2 ** i : 40 + i * 5, pan ? i * 4 : 0)}); await frames(1); }
                 await until('zoom', 1, '|a');
                 // (The fingers rest before the next step, so that the release has no zoom inertia and the reports of the
-                // worker renderer have caught up. A fast pinch is released while it moves.)
+                // worker renderer have caught up. A fast pinch is released while it moves, once the camera has the zoom of the
+                // last move: the worker renderer reports it a few frames later, and MapLibre GL JS has it in that frame.)
                 if (!fast) await frames(30);
+                else await page.waitForFunction(z => Math.abs(window.gestureMap.getZoom() - z) < 1e-3, 4 + Math.log2(20 * 1.2 ** 10 / 40), {timeout: 8000, polling: 'raf'}).catch(() => {});
                 if (ease) { await call('b', `m.easeTo({center: [12, 46], duration: ${release ? 2000 : 300}})`); await (release || stop ? until('move') : until('moveend')); }
                 if (stop) await call('s', 'm.stop()');
                 await mark('|up'); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
@@ -807,8 +809,10 @@ for (const mode of renderers) {
                 ['a pinch whose center moves', l => pinch(l, {pan: true}), log => /dragstart .*drag .*dragend/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1')],
                 // (The zoom inertia of a pinch depends on the frames of the run, so the log leaves it out: the zoom that goes on after
                 // the release, `zoomend zoomstart move zoom` and then its `zoomend`, counts as the `zoomend` of the release. Its
-                // numbers are in test/unit/zoom-inertia.test.ts, #2606.)
-                ['a pinch released while it zooms fast', l => pinch(l, {fast: true}), log => !/movestart.*movestart/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
+                // numbers are in test/unit/zoom-inertia.test.ts, #2606. The center of the fingers stays, and this library fires no
+                // drag events. In about one run of 15 Chromium splits a touch move into one event for each finger, and MapLibre
+                // GL JS, which averages the moves of each event, pans and fires them: its log leaves them out.)
+                ['a pinch released while it zooms fast', l => pinch(l, {fast: true}).then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => !/movestart.*movestart|\bdrag/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
                 ['an easeTo() during a pinch', l => pinch(l, {ease: true})],
                 ['stop() during a pinch', l => pinch(l, {stop: true})],
                 ['stop() during an easeTo() in a pinch', l => pinch(l, {ease: true, stop: true})],
@@ -4069,6 +4073,27 @@ for (const mode of renderers) {
         const near = (p, x, y) => Math.abs(p.x - x) < 1 && Math.abs(p.y - y) < 1;
         check(`maplibre-compat (${mode}): easeTo and flyTo put the center at the offset and use a custom easing (#43)`,
             near(r.jump, 200, 50) && Math.abs(r.early - 10) < 1e-6 && near(r.end, 250, 150) && r.warns === 0, JSON.stringify(r));
+    }
+    // An easeTo() with a custom easing in a callback of requestAnimationFrame: the frame of the engine in the same tick has a
+    // time before the start of the ease, and its zoom was NaN (the zoom inertia of a pinch starts this way, #2606).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            // (At `idle` the engine has no frame waiting, so that the frame of triggerRepaint() comes after the callback.)
+            await new Promise(res => m.once('load', res)); await new Promise(res => { m.once('idle', res); setTimeout(res, 5000); });
+            const zooms = [], end = new Promise(res => { m.on('move', () => zooms.push(m.getZoom())); m.once('moveend', res); });
+            // (The callback goes first, and the frame that triggerRepaint() asks for runs after it in the same tick.)
+            requestAnimationFrame(() => m.easeTo({zoom: 4, duration: 300, easing: t => t}));
+            m.triggerRepaint();
+            await Promise.race([end, new Promise(res => setTimeout(res, 5000))]);
+            const out = {notFinite: zooms.filter(z => !Number.isFinite(z)).length, moves: zooms.length, end: m.getZoom()};
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`maplibre-compat (${mode}): an easeTo() with a custom easing that starts in a frame callback has a finite zoom in each frame (#2606)`,
+            r.notFinite === 0 && r.moves > 0 && r.end === 4, JSON.stringify(r));
     }
     // #43: flyTo zooms out and back in on the way (van Wijk and Nuij, as MapLibre GL JS), and without `duration` it takes
     // the time that follows from the distance and `speed`. `maxDuration` makes a long flight a jump.
