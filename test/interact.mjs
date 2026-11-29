@@ -2517,13 +2517,13 @@ for (const mode of renderers) {
             await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "the development build warns once for each member of MapLibre GL JS"')), 30000); });
             // (Only the warnings about members, which name the entry: a browser with no WebGL2 adds a warning about the renderer.)
             const member = w => w.includes('in @map-jr/map-jr-gl/maplibre-compat'), usual = warns.filter(member);
-            for (let i = 0; i < 2; i++) { void attribution.styleOwner; void scale.setUnit; void m.transform; void m.cameraHelper; void m.then; void m.$$typeof; void m.__v_skip; void m.toJSON; }
+            for (let i = 0; i < 2; i++) { void attribution.styleOwner; void scale.setUnit; void m.transform; void m.projectedCamera; void m.then; void m.$$typeof; void m.__v_skip; void m.toJSON; }
             return {usual, after: warns.filter(member)};
         } finally { console.warn = warn; m?.remove(); el.remove(); }
     });
     check(`[${mode}] the development build warns once for each member of MapLibre GL JS that a class here does not have, and not in usual use`,
         missing.usual.length === 0 && missing.after.length === 2 && missing.after.every(w => w.startsWith('[map-jr-gl] ')) &&
-        ['AttributionControl.styleOwner', 'map.cameraHelper'].every(n => missing.after.some(w => w.includes(n))) && !missing.after.some(w => w.includes('map.transform')), JSON.stringify(missing));
+        ['AttributionControl.styleOwner', 'map.projectedCamera'].every(n => missing.after.some(w => w.includes(n))) && !missing.after.some(w => w.includes('map.transform')), JSON.stringify(missing));
     // The AbortController that a protocol gets is aborted when the request is no longer wanted: a newer setData, a newer
     // setData that drops the diffs of updateData, and the removal of the map (#92).
     const aborts = await page.evaluate(async mode => {
