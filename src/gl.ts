@@ -516,11 +516,14 @@ void main() {
 
     // Icons. A color with alpha >= 0 marks a distance-field icon, drawn in that color with an edge that stays sharp.
     sprite: [`uniform vec2 u_view; uniform vec2 u_tex; layout(location=0) in vec4 a_v; layout(location=1) in float a_alpha; layout(location=2) in vec4 a_color;
-out vec2 v_uv; out float v_alpha; out vec4 v_color;
+out vec2 v_uv; out float v_alpha; flat out vec4 v_color;
 void main() { v_uv = a_v.zw / u_tex; v_alpha = a_alpha; v_color = a_color; vec2 c = a_v.xy / u_view * 2.0 - 1.0; gl_Position = vec4(c.x, -c.y, 0.0, 1.0); }`, `
-uniform sampler2D u_img; uniform vec2 u_tex; in vec2 v_uv; in float v_alpha; in vec4 v_color; out vec4 o;
+uniform sampler2D u_img; uniform vec2 u_tex; in vec2 v_uv; in float v_alpha; flat in vec4 v_color; out vec4 o;
 void main() {
   vec4 t = texture(u_img, v_uv);
+  // A color alpha of -3 marks a stretched image: its color holds the corner of its place in the sheet and its size (width * 4096 + height).
+  // The texture coordinates stay inside the image by half a texel, as the padding of 1 px of MapLibre GL JS does, so that the filter never reads the next image.
+  if (v_color.a < -2.5) { vec2 lo = v_color.rg + 0.5, size = vec2(floor(v_color.b / 4096.0), mod(v_color.b, 4096.0)); o = texture(u_img, clamp(v_uv, lo / u_tex, (lo + size - 1.0) / u_tex)) * fract(v_alpha) / 0.999; return; }
   // A color alpha of -2 (rather than -1) asks for single texels (see iconNearest).
   if (v_color.a < 0.0) { if (v_color.a < -1.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); o = t * fract(v_alpha) / 0.999; return; }
   // The whole part of the alpha value is the blur (above 100) and the reach (below 100) of a halo, in hundredths of
@@ -2145,7 +2148,7 @@ export class GLRenderer {
             const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, [sx, sy, sw, sh] = i.rect;
             // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
             const gx = i.gx ?? [0, 0, sw, i.w], gy = i.gy ?? [0, 0, sh, i.h];
-            const col = i.color ? P[5] ?? i.color : nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : plain, hw = i.w / 2, hh = i.h / 2;
+            const col = i.color ? P[5] ?? i.color : nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy ? [sx, sy, sw * 4096 + sh, -3] : plain, hw = i.w / 2, hh = i.h / 2;
             // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
             // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
             // MapLibre GL JS draws it where it falls.
