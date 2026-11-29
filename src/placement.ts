@@ -1023,6 +1023,9 @@ function followLine(
     const curve: number[] = [], ground: number[] = [], mids: number[] = [];
     // (The first glyph and the length of the longest run of glyphs in front of the horizon, and of the current run.)
     let seg = 1, pen = start, last = NaN, bx = 0, by = 0, from = 0, most = 0, run = 0;
+    // (The turns between neighboring glyphs within the window of `text-max-angle`: where each is, and its angle.)
+    const turns: number[] = [];
+    let bend = 0;
     for (const advance of line.advances) {
         const a = advance * size, mid = pen + a / 2;
         while (seg < n - 1 && cum[seg] < mid) seg++;
@@ -1044,9 +1047,14 @@ function followLine(
             cx = px; cy = py; dx = (fx - px) * f; dy = (fy - py) * f; bx = (qx - px) * f; by = (qy - py) * f;
         }
         const angle = Math.atan2(dy, dx);
-        // A sharp bend inside the text makes it unreadable. The limit is `text-max-angle`: 45 degrees by default,
-        // for which a turn of 0.6 radians between neighbors gives the results nearest to MapLibre's.
-        if (!Number.isNaN(last)) { let d = angle - last; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > 0.6 * (l.maxAngle ?? 45) / 45) return null; }
+        // A sharp bend inside the text makes it unreadable. As in MapLibre GL JS (`checkMaxAngle`), the turns within
+        // 3/5 em along the line add up, and the text is not placed where they exceed `text-max-angle` (45 degrees by default).
+        if (!Number.isNaN(last)) {
+            let d = angle - last; d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+            turns.push(mid, d); bend += d;
+            while (mid - turns[0] > 0.6 * EM * size) { bend -= turns[1]; turns.splice(0, 2); }
+            if (bend > (l.maxAngle ?? 45) * Math.PI / 180) return null;
+        }
         last = angle;
         if (!k) { bx = -dy; by = dx; }
         curve.push(cx + bx * shift + (bx * drop - dx * a / 2) * fit - ax, cy + by * shift + (by * drop - dy * a / 2) * fit - ay, angle);

@@ -120,11 +120,6 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - This library tries `fontFamily` after the list, where MapLibre GL JS tries `sans-serif`.
 - MapLibre GL JS uses `localIdeographFontFamily` alone for ideographs of the default font stack. This library draws them with the same family list, so the option `localIdeographFontFamily` of `new Map()` and of `setStyle` (`@map-jr/map-jr-gl/maplibre-compat`) has no effect. This is a decision and will stay.
 
-### Text on lines
-
-- **MapLibre GL JS:** Each character follows the line. The style sets the largest angle.
-- **This library:** Each character follows the line. A label does not show where the line turns more than about 35 degrees between characters.
-
 ### Images in `format` text
 
 - **MapLibre GL JS:** An image that is taller than the text of its line makes the line taller, and `vertical-align` places each section within that height.
