@@ -563,6 +563,35 @@ for (const mode of renderers) {
             return result;
         }, mode);
         check(`[${mode}] a map with pitch 85: queryRenderedFeatures finds an icon moved by icon-translate near the bottom of the view (#2021)`, near.drawn[0] > 260 && near.found === 1, JSON.stringify(near));
+        // #2638: on a pitched map, the query box of an icon along a line adds `icon-padding` on the ground, as MapLibre GL JS
+        // does, so it is flatter than the padding on the screen. MapLibre GL JS (20 x 20 icon, padding 10, zoom 4, pitch 60) hits
+        // 39 x 17 pixels for the line far from the camera and 42 x 22 pixels for the line near it.
+        const linePad = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:500px;z-index:60'}));
+            const line = (name, lat) => ({type: 'Feature', properties: {name}, geometry: {type: 'LineString', coordinates: [[-2, lat], [2, lat]]}});
+            const map = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line('far', 4), line('near', -2)]}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': 1000, 'icon-image': 'sq', 'icon-allow-overlap': true, 'icon-padding': 10}}]}});
+            map.addImage('sq', {width: 20, height: 20, data: new Uint8Array(20 * 20 * 4).fill(255)});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const hit = async (x, y, n) => (await map.queryRenderedFeatures([x, y], {layers: ['t']})).some(f => f.properties.name === n);
+            const out = {};
+            for (const [n, lat] of [['far', 4], ['near', -2]]) {
+                const c = map.project([0, lat]);
+                let f = null;
+                for (let dy = -30; dy <= 30 && !f; dy += 2) for (let dx = -40; dx <= 40 && !f; dx += 2) if (await hit(c.x + dx, c.y + dy, n)) f = [c.x + dx, c.y + dy];
+                if (!f) { out[n] = null; continue; }
+                let x0 = f[0], x1 = f[0], y0 = f[1], y1 = f[1];
+                while (await hit(x0 - 1, f[1], n)) x0--; while (await hit(x1 + 1, f[1], n)) x1++;
+                while (await hit(f[0], y0 - 1, n)) y0--; while (await hit(f[0], y1 + 1, n)) y1++;
+                out[n] = [x1 - x0 + 1, y1 - y0 + 1];
+            }
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] compat: the query box of a line icon on a pitched map adds icon-padding on the ground, as MapLibre GL JS (#2638)`,
+            linePad.far && linePad.near && Math.abs(linePad.far[0] - 39) <= 1 && Math.abs(linePad.far[1] - 17) <= 1 && Math.abs(linePad.near[0] - 42) <= 1 && Math.abs(linePad.near[1] - 22) <= 1, JSON.stringify(linePad));
         // On a pitched map circle-translate moves the center of a circle in tile units for both anchors, as MapLibre GL JS
         // does: [0, 60] at pitch 60 draws the circle about 32 pixels below its point, not 60 (#644). The places are those
         // that MapLibre GL JS 5 draws (measured): (200, 232.4) at bearing 0 with `map` and at bearing 30 with
