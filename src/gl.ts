@@ -505,10 +505,11 @@ void main() {
   bool inside = a_v.x >= u_clip.x && a_v.y >= u_clip.y && a_v.x < u_clip.z && a_v.y < u_clip.w;
   gl_Position = inside && c.w > 0.0 && shown(c) ? vec4((p / u_view * 2.0 - 1.0) * vec2(1.0, -1.0), 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`, `
-uniform sampler2D u_img; uniform vec4 u_color; in vec2 v_uv; in float v_alpha; in float v_sdf; out vec4 o;
+uniform sampler2D u_img; uniform vec4 u_color; uniform vec2 u_tex; uniform float u_nearest; in vec2 v_uv; in float v_alpha; in float v_sdf; out vec4 o;
 void main() {
   vec4 t = texture(u_img, v_uv);
-  if (v_sdf < 0.5) { o = t * v_alpha; return; }
+  // An unscaled, unturned icon on a still, flat map reads single texels, as MapLibre GL JS does. v_sdf is -1 for an image whose pixel ratio is not the map's.
+  if (v_sdf < 0.5) { if (u_nearest > 0.5 && v_sdf > -0.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); o = t * v_alpha; return; }
   float g = max(fwidth(t.a) * 0.7, 0.01), a = smoothstep(0.75 - g, 0.75 + g, t.a) * u_color.a * v_alpha;
   o = vec4(u_color.rgb * a, a);
 }`],
@@ -517,10 +518,11 @@ void main() {
     sprite: [`uniform vec2 u_view; uniform vec2 u_tex; layout(location=0) in vec4 a_v; layout(location=1) in float a_alpha; layout(location=2) in vec4 a_color;
 out vec2 v_uv; out float v_alpha; out vec4 v_color;
 void main() { v_uv = a_v.zw / u_tex; v_alpha = a_alpha; v_color = a_color; vec2 c = a_v.xy / u_view * 2.0 - 1.0; gl_Position = vec4(c.x, -c.y, 0.0, 1.0); }`, `
-uniform sampler2D u_img; in vec2 v_uv; in float v_alpha; in vec4 v_color; out vec4 o;
+uniform sampler2D u_img; uniform vec2 u_tex; in vec2 v_uv; in float v_alpha; in vec4 v_color; out vec4 o;
 void main() {
   vec4 t = texture(u_img, v_uv);
-  if (v_color.a < 0.0) { o = t * fract(v_alpha) / 0.999; return; }
+  // A color alpha of -2 (rather than -1) asks for single texels (see iconNearest).
+  if (v_color.a < 0.0) { if (v_color.a < -1.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); o = t * fract(v_alpha) / 0.999; return; }
   // The whole part of the alpha value is the blur (above 100) and the reach (below 100) of a halo, in hundredths of
   // the distance field; the rest is the opacity.
   float w = floor(v_alpha), reach = mod(w, 100.0) / 100.0, alpha = fract(v_alpha) / 0.999, edge = 0.75 - reach;
@@ -995,7 +997,7 @@ export class GLRenderer {
             const w = m.width / m.pixelRatio, h = m.height / m.pixelRatio, o = i * 4;
             for (let k = 0; k < 4; k++) {
                 const cx = k & 1, cy = k >> 1;
-                v.set([pos[i * 2], pos[i * 2 + 1], m.x + cx * m.width, m.y + cy * m.height, (cx - 0.5) * w, (cy - 0.5) * h, m.sdf ? 1 : 0], (o + k) * ICON_VERTEX);
+                v.set([pos[i * 2], pos[i * 2 + 1], m.x + cx * m.width, m.y + cy * m.height, (cx - 0.5) * w, (cy - 0.5) * h, m.sdf ? 1 : m.pixelRatio === this.dpr ? 0 : -1], (o + k) * ICON_VERTEX);
             }
         }
         gl.bindVertexArray(b.vao);
@@ -1074,6 +1076,7 @@ export class GLRenderer {
                     gl.uniform2f(u.u_translate, translate[0], translate[1]);
                     gl.uniform4f(u.u_color, color[0], color[1], color[2], color[3]);
                     gl.uniform1i(u.u_img, 0);
+                    gl.uniform1f(u.u_nearest, this.iconNearest(L, tr, s.moving) ? 1 : 0);
                 }
                 this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 this.placeTile(u, it.id, moveTile(it, move[0], move[1]), [move[0] / it.scale, move[1] / it.scale]);
@@ -1094,6 +1097,21 @@ export class GLRenderer {
                 });
             }
         }
+    }
+
+    /**
+     * Whether the plain icons of a layer read single texels (NEAREST) instead of filtering: the icons are not scaled or
+     * turned (`icon-size` 1 and `icon-rotate` 0 for the layer, with no zoom function or expression) and the map is still,
+     * flat and not tilted. MapLibre GL JS decides this per draw call in the same way (`atlasInterpolation`). A distance
+     * field is always filtered, and an image whose pixel ratio is not the map's is too (see `fillIcons`).
+     */
+    /** Whether `icon-pitch-alignment` or `text-pitch-alignment` is `map` once `auto` is resolved: it follows the rotation alignment, which is `map` along a line. */
+    private pitchesWithMap(L: CompiledLayer, zoom: number, pitch: unknown, align: unknown) {
+        return pitch === 'map' || pitch !== 'viewport' && (L.p.placement.eval(zoom) !== 'point' ? align !== 'viewport' : align === 'map');
+    }
+    private iconNearest(L: CompiledLayer, tr: Transform, moving?: boolean) {
+        const {iconSize: z, iconRotate: r, iconPitch: pitch, iconAlign: align} = L.p, k = tr.zoom;
+        return !moving && !tr.pitch && !tr.globeness && !this.pitchesWithMap(L, k, pitch.eval(k), align.eval(k)) && !z.dd && !z.zoom && z.eval(k) === 1 && !r.dd && !r.zoom && r.eval(k) === 0;
     }
 
     /** The style's sprite sheet (icons for symbol layers). `scale` is its pixel density. */
@@ -1951,7 +1969,7 @@ export class GLRenderer {
             at(p.iconColor), at(p.iconHalo), at(p.iconHaloWidth), at(p.iconHaloBlur), at(p.iconOpacity)]]));
         // Style-sheet icons and images added at runtime live in different textures.
         for (const custom of [false, true]) {
-            const icons = this.iconQuads(labels, custom, s.icon);
+            const icons = this.iconQuads(labels, custom, s.icon, s);
             if (!icons.length) continue;
             const u = use('sprite');
             gl.activeTexture(gl.TEXTURE0);
@@ -2069,8 +2087,16 @@ export class GLRenderer {
     private paint = new Map<string, any[]>();
     /** Kept between frames and grown when necessary, as `textData` is: icons are built again on each frame. */
     private iconData = new Float32Array(0);
-    private iconQuads(labels: Placed[], custom: boolean, lookup?: Scene['icon']): Float32Array {
+    private iconQuads(labels: Placed[], custom: boolean, lookup: Scene['icon'], s: Scene): Float32Array {
         let f = this.iconData, o = 0;
+        const layers = new Map(s.layers.map(L => [L.id, L])), still = new Map<string, boolean>();
+        /** Whether the icons of a layer, or the images in its text, read single texels (`iconNearest`). */
+        const nearest = (id: string, inText: boolean) => {
+            const L = layers.get(id), key = id + inText;
+            if (!L) return false;
+            if (!still.has(key)) still.set(key, inText ? !s.moving && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, s.moving));
+            return still.get(key)!;
+        };
         const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
         /** Makes room for `n` more floats. */
         const room = (n: number) => { if (o + n > f.length) { const g = new Float32Array(Math.max(1024, (o + n) * 2)); g.set(f.subarray(0, o)); f = this.iconData = g; } };
@@ -2092,7 +2118,7 @@ export class GLRenderer {
             }
             for (let k = 1; k + 1 < q.length; k++) for (const v of [q[0], q[k], q[k + 1]]) vertex(v[0], v[1], v[2], v[3], alpha, tint);
         };
-        const plain = [0, 0, 0, -1];
+        const plain = [0, 0, 0, -1], still2 = [0, 0, 0, -2];
         for (const {icon: i, opacity, layer, src} of labels) {
             if (!i || !!i.custom !== custom || !(opacity > 0)) continue;
             // (The paint values of the layer: see `paint`. In the distance field of a sprite, one image pixel is one eighth of the range.)
@@ -2101,7 +2127,7 @@ export class GLRenderer {
             const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, [sx, sy, sw, sh] = i.rect;
             // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
             const gx = i.gx ?? [0, 0, sw, i.w], gy = i.gy ?? [0, 0, sh, i.h];
-            const col = i.color ? P[5] ?? i.color : plain, hw = i.w / 2, hh = i.h / 2;
+            const col = i.color ? P[5] ?? i.color : nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : plain, hw = i.w / 2, hh = i.h / 2;
             // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
             // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
             // MapLibre GL JS draws it where it falls.
@@ -2138,7 +2164,7 @@ export class GLRenderer {
             const shaped = l.shaped;
             if (!shaped || l.curve || l.opacity <= 0) continue;
             // (On the ground of a tilted map the images use the frame of their label, as its glyphs do.)
-            const k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr;
+            const near = nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr;
             shaped.lines.forEach((line, row) => {
                 if (!line.glyphs?.some(g => g.image)) return;
                 const justify = l.justify ?? l.src.justify;
@@ -2152,7 +2178,7 @@ export class GLRenderer {
                         room(54);
                         for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
                             const dx = x0 + ux * w, dy = y0 + uy * h;
-                            vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, plain);
+                            vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, near && img.pixelRatio === dpr ? still2 : plain);
                         }
                     }
                     pen += g.advance + l.src.spacing * EM;
