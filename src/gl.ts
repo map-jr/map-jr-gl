@@ -426,7 +426,7 @@ layout(location=0) in vec2 a_pos; uniform vec2 u_corners[4]; uniform vec4 u_q; u
 // (On the globe a_pos is in tile units, on the grid of the globe with rows to the poles; see globeGrid.)
 void main() {
 #ifdef GLOBE
-  vec2 ap = clamp(unpole(a_pos) / ${EXTENT}.0, 0.0, 1.0);
+  vec2 u = unpole(a_pos), ap = clamp(u / ${EXTENT}.0, 0.0, 1.0);
 #else
 #define ap a_pos
 #endif
@@ -441,7 +441,8 @@ void main() {
     w.x * u_corners[0] + w.y * u_corners[1] + w.z * u_corners[2] + w.w * u_corners[3], u_blend);
   v_fold = dot(u_fold, vec3(1.0, ap)); // (see foldOf)
 #ifdef GLOBE
-  gl_Position = toClip(isPole(a_pos) ? vec2(v_tile.x, a_pos.y) : v_tile);
+  // (A point of the rows to the poles past the side of the tile keeps its place and takes the color of the side.)
+  gl_Position = toClip(isPole(a_pos) ? vec2(v_tile.x, a_pos.y) : v_tile + u - clamp(u, 0.0, ${EXTENT}.0));
 #else
   gl_Position = toClip(v_tile);
 #endif
@@ -1328,7 +1329,7 @@ export class GLRenderer {
                 for (const id of this.globe.tiles) {
                     const px = 512 * 2 ** (Z - id.z), uu = u ?? place!([px / EXTENT, 0, 0, 0, px / EXTENT, 0, id.x * px, id.y * px, 1]);
                     this.placeTile(uu, id, tr.tileMatrix4(id));
-                    gl.uniform4f(uu.u_clip, 0, 0, EXTENT, EXTENT);
+                    gl.uniform4f(uu.u_clip, -EXTENT, 0, 2 * EXTENT, EXTENT);
                     this.drawGrid(id, keys);
                 }
                 continue;

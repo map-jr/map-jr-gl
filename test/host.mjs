@@ -6157,6 +6157,46 @@ if ((only ?? 'main') === 'main') {
     } catch (e) { check('the seam between tiles of zoom 2 and zoom 3 on the globe was checked', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// The cap of the north pole above 85.05° is drawn by each tile of the top row as a fan of long thin triangles to the
+// pole (#2664). At [0, 85], zoom 3, the pole is above the view, and two tiles that meet there left pixels of the page
+// (magenta) between their fans. Each fan now reaches a little past the sides of its tile. A raster of gray tiles and a
+// background are checked, in both renderers.
+for (const renderer of renderers) for (const kind of ['raster', 'background']) {
+    const page = await browser.newPage({viewport: {width: 800, height: 600}});
+    try {
+        await page.route(/\/pole-cap-2664\/\d+\/\d+\/\d+\.png/, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, [0x88, 0x88, 0x88])}));
+        await page.goto(`${origin}/bench`);
+        await page.evaluate(async ({renderer, kind}) => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:99;background:#f0f'}));
+            const style = kind === 'raster'
+                ? {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/pole-cap-2664/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r', paint: {'raster-fade-duration': 0}}]}
+                : {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#888'}}]};
+            window.host2664 = lib.createMap(el, {style, projection: {type: 'globe'}, initialView: {center: [0, 85], zoom: 3}, renderer, attribution: false});
+            await new Promise(r => { const off = window.host2664.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
+        }, {renderer, kind});
+        const b64 = (await page.screenshot({clip: {x: 0, y: 0, width: 800, height: 600}})).toString('base64');
+        const holes = await page.evaluate(async b64 => {
+            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: 800, height: 600}).getContext('2d'); c.drawImage(img, 0, 0);
+            const d = c.getImageData(0, 0, 800, 600).data, back = (x, y) => { const k = (y * 800 + x) * 4; return d[k] > 230 && d[k + 1] < 40 && d[k + 2] > 230; };
+            // A hole is a pixel of the page with a pixel of the globe within 4 px on each of its four sides. Only the
+            // holes in the cap count here (the seams of tiles below 85.05° are #2663).
+            const inCap = (x, y) => window.host2664.unproject({x, y})[1] > 85.06, at = [];
+            for (let y = 5; y < 595; y++) for (let x = 5; x < 795; x++) {
+                if (!back(x, y)) continue;
+                const near = (dx, dy) => [1, 2, 3, 4].some(s => !back(x + dx * s, y + dy * s));
+                if (near(-1, 0) && near(1, 0) && near(0, -1) && near(0, 1) && inCap(x, y)) at.push([x, y]);
+            }
+            // The points of a grid of 10 px in the cap, and those of them that are gray (the cap is drawn).
+            let cap = 0, gray = 0;
+            for (let y = 5; y < 595; y += 10) for (let x = 5; x < 795; x += 10) if (inCap(x, y)) { const k = (y * 800 + x) * 4; cap++; if (Math.abs(d[k] - 0x88) < 8 && Math.abs(d[k + 1] - 0x88) < 8) gray++; }
+            return {n: at.length, at: at.slice(0, 4), cap, gray};
+        }, b64);
+        check(`${renderer}: the ${kind} on the globe fills the cap of the pole at [0, 85], zoom 3 (#2664)`, holes.n === 0 && holes.cap > 1000 && holes.gray === holes.cap, JSON.stringify(holes));
+    } catch (e) { check(`${renderer}: the cap of the pole on the globe was checked (${kind})`, false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // A text-font stack without glyphs is a CSS family list (#927): each name is tried in order before fontFamily, and a
 // generic family keyword stays unquoted. A label of narrow letters is about twice as wide in monospace as in a
 // proportional font, so the width of the dark pixels says which font drew it. With the stack, the two missing names

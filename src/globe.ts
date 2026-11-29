@@ -445,7 +445,14 @@ export function globeMesh(gl: WebGL2RenderingContext): {vao: WebGLVertexArrayObj
     const main = idx.length;
     for (let d = 0; d <= SEAM; d++) for (let s = 1; s <= 4; s++) for (const t of tris[s]) idx.push(...t.map(p => at(sideOf(p) !== s ? p : s & 1 ? [p[0] >> d << d, p[1]] : [p[0], p[1] >> d << d])));
     const quad = (y: number) => { for (let x = 0; x < N; x++) { const i = y * (N + 1) + x; idx.push(i, i + 1, i + N + 1, i + 1, i + N + 2, i + N + 1); } };
-    quad(0); quad(N + 1);
+    // Each row to a pole also reaches 16 tile units past the two sides of the tile (a thin triangle on each side), so that
+    // it overlaps the row of the tile next to it, as the borders of MapLibre GL JS do (64 units there, with a stencil).
+    // The long thin triangles of two tiles that meet at a pole above the view leave holes between them otherwise (#2664).
+    // (16 and not 64: a raster with raster-opacity below 1 is drawn twice where two tiles overlap.)
+    const v = pos.length / 2, o = 16;
+    pos.push(-o, 0, EXTENT + o, 0, -o, EXTENT, EXTENT + o, EXTENT);
+    quad(0); idx.push(at([0, -1]), at([0, 0]), v, at([N, -1]), v + 1, at([N, 0]));
+    quad(N + 1); idx.push(v + 2, at([0, N]), at([0, N + 1]), at([N, N]), v + 3, at([N, N + 1]));
     const vao = gl.createVertexArray()!;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -454,7 +461,7 @@ export function globeMesh(gl: WebGL2RenderingContext): {vao: WebGLVertexArrayObj
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
-    return {vao, main, side: tris[1].length * 3, pole: N * 6};
+    return {vao, main, side: tris[1].length * 3, pole: N * 6 + 6};
 }
 
 /** The highest seam of `globeMesh`: the grid has 32 = 2^5 cells a side. A neighbor more levels lower is rare. */
