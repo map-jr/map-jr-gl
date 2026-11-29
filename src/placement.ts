@@ -563,7 +563,7 @@ export function placeLabels(
     const cover = new Map<number, TileID[]>(), keys = new Map<string, number>();
     const twins = new Map<string, {layer: string; group?: string; box: Box; x: number; y: number; justify?: number}>();
     const margin = 100;
-    const north = -tr.bearing * Math.PI / 180; // the angle on the screen of the direction that is up on the map
+    const north = -tr.turn * Math.PI / 180; // the angle on the screen of the direction that is up on the map (with the roll)
     const grids = new Map<string | undefined, CollisionGrid>();
     for (let li = layers.length - 1; li >= 0; li--) {
         const L = layers[li];
@@ -637,8 +637,9 @@ export function placeLabels(
                 const meta = l.icon ? icons?.(l.icon.name) : undefined;
                 const shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
                 if (shaped?.wait) continue; // its glyph file is on its way
-                let w = shaped ? shaped.width * s : 0, h = shaped ? shaped.height * s : 0;
-                const hasText = w > 0;
+                // A negative `text-letter-spacing` can take the width below 0: it is clamped there and the text is still drawn, as in MapLibre (#2694).
+                let w = shaped ? Math.max(0, shaped.width * s) : 0, h = shaped ? shaped.height * s : 0;
+                const hasText = !!shaped && (w > 0 || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
                 if (!hasText && !meta) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.
                 let lineAngle = 0;
@@ -1023,6 +1024,9 @@ function followLine(
     const curve: number[] = [], ground: number[] = [], mids: number[] = [];
     // (The first glyph and the length of the longest run of glyphs in front of the horizon, and of the current run.)
     let seg = 1, pen = start, last = NaN, bx = 0, by = 0, from = 0, most = 0, run = 0;
+    // (The turns between neighboring glyphs within the window of `text-max-angle`: where each is, and its angle.)
+    const turns: number[] = [];
+    let bend = 0;
     for (const advance of line.advances) {
         const a = advance * size, mid = pen + a / 2;
         while (seg < n - 1 && cum[seg] < mid) seg++;
@@ -1044,9 +1048,14 @@ function followLine(
             cx = px; cy = py; dx = (fx - px) * f; dy = (fy - py) * f; bx = (qx - px) * f; by = (qy - py) * f;
         }
         const angle = Math.atan2(dy, dx);
-        // A sharp bend inside the text makes it unreadable. The limit is `text-max-angle`: 45 degrees by default,
-        // for which a turn of 0.6 radians between neighbors gives the results nearest to MapLibre's.
-        if (!Number.isNaN(last)) { let d = angle - last; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > 0.6 * (l.maxAngle ?? 45) / 45) return null; }
+        // A sharp bend inside the text makes it unreadable. As in MapLibre GL JS (`checkMaxAngle`), the turns within
+        // 3/5 em along the line add up, and the text is not placed where they exceed `text-max-angle` (45 degrees by default).
+        if (!Number.isNaN(last)) {
+            let d = angle - last; d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+            turns.push(mid, d); bend += d;
+            while (mid - turns[0] > 0.6 * EM * size) { bend -= turns[1]; turns.splice(0, 2); }
+            if (bend > (l.maxAngle ?? 45) * Math.PI / 180) return null;
+        }
         last = angle;
         if (!k) { bx = -dy; by = dx; }
         curve.push(cx + bx * shift + (bx * drop - dx * a / 2) * fit - ax, cy + by * shift + (by * drop - dy * a / 2) * fit - ay, angle);

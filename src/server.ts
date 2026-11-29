@@ -63,6 +63,11 @@ export interface RenderOptionsBase {
      * @default 0
      */
     pitch?: number;
+    /**
+     * The roll of the view in degrees: the turn of the camera about its line of sight.
+     * @default 0
+     */
+    roll?: number;
     /** A box `[west, south, east, north]` to fit into the view. It overrides `center` and `zoom`. */
     bounds?: LngLatBoundsInput;
     /**
@@ -310,8 +315,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // A pitch that is not a number would leave the view with a pitch of NaN and draw nothing.
     let pitch = o.pitch;
     if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; console.warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }
-    if (o.bounds) { const fit = fitBounds(o.bounds, o.padding, o.width, o.height, o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22); tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch); }
-    else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch);
+    if (o.bounds) { const fit = fitBounds(o.bounds, o.padding, o.width, o.height, o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22); tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
+    else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch, o.roll ?? 0);
 
     const builder = new TileBuilder(fetchFn);
     builder.setStyle(style.layers, state);
@@ -502,7 +507,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
 }
 
 /** The options of `renderElement`: those of `renderToSVG` that the description does not give, and the attributes of the element. */
-export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'bounds' | 'padding' | 'fitMaxZoom' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'data'> {
+export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll' | 'bounds' | 'padding' | 'fitMaxZoom' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'data'> {
     /**
      * The width in CSS pixels that the element has on most screens.
      * @default 800
@@ -541,7 +546,7 @@ export function firstViewOptions(description: MapDescription, options: Descripti
     const {width = 800, height = 500, attribution, ...rest} = options;
     // Like the map, a `view` takes the place of the `initialView`, bounds included.
     const fit = !d.view && d.initialView?.bounds;
-    return {...rest, style: d.style as FirstViewOptions['style'], center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bearing: view.bearing as number, pitch: view.pitch as number,
+    return {...rest, style: d.style as FirstViewOptions['style'], center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bearing: view.bearing as number, pitch: view.pitch as number, roll: view.roll as number,
         bounds: fit ? fit as LngLatBoundsInput : undefined, padding: d.initialView?.fitPadding, fitMaxZoom: d.initialView?.fitMaxZoom, width, height,
         images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: d.terrain, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily,
         attribution: d.attribution === false ? false : attribution, colorScheme: d.colorScheme ?? 'light', globalState: d.globalState as Record<string, unknown> | null | undefined,

@@ -1565,6 +1565,28 @@ for (const renderer of renderers) {
             check(`[${renderer}] state.view.bounds follows a move and a new size of the map`,
                 !!moved && moved[0][0] < 30 && moved[1][0] > 30 && !!wider && wider[1][0] - wider[0][0] > 1.9 * (moved[1][0] - moved[0][0]), JSON.stringify({moved, wider}));
         }
+        // 3d. The roll (#1708): `initialView`, `view` and `moveTo` take `roll`, `state.view` has it, the map turns with it, and roll events fire.
+        const rolled = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const events = [];
+            const spec = {style: {version: 8, sources: {}, layers: []}, initialView: {center: [0, 0], zoom: 4, roll: 30}, renderer, attribution: false}, host = t.lib.createMap(el, spec);
+            for (const type of ['rollstart', 'rollend']) host.listen(type, () => events.push(type));
+            await new Promise(r => { host.state.subscribe(s => s.loaded, l => l && r()); setTimeout(r, 5000); });
+            const first = host.state.get().view.roll, east = host.project([5, 0]);
+            const done = new Promise(r => { host.listen('rollend', () => setTimeout(r, 50)); setTimeout(r, 3000); });
+            host.moveTo({roll: -40, duration: 300});
+            await done;
+            const eased = host.state.get().view.roll, easeEvents = events.join();
+            host.update({...spec, view: {center: [0, 0], zoom: 4, roll: 90}});
+            await new Promise(r => setTimeout(r, 300));
+            const viewed = host.state.get().view.roll, up = host.project([5, 0]);
+            host.destroy(); el.remove();
+            return {first, east, eased, viewed, up, easeEvents};
+        }, renderer);
+        // (At a pitch of 0 a roll of 90 puts a place east of the center above it.)
+        check(`[${renderer}] initialView, moveTo and view take roll, state.view.roll follows it, and the map turns with it (#1708)`,
+            rolled.first === 30 && rolled.east?.y < 75 && rolled.eased === -40 && rolled.viewed === 90 && Math.abs(rolled.up?.x - 100) < 1 && rolled.up?.y < 75 - 50
+            && rolled.easeEvents === 'rollstart,rollend', JSON.stringify(rolled));
 
         // 3d. A source of `extend` gets its features from `data`; an owned view with only some fields that equals a reported view does not move the map (#33).
         const extendData = await page.evaluate(async renderer => {

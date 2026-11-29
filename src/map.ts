@@ -298,7 +298,7 @@ export class Map {
     private sourceVersion = 0;
     /** Global state values set at runtime, on top of the style's defaults. */
     private globalState: Record<string, unknown> = {};
-    protected zooming = false; protected rotating = false; protected pitching = false;
+    protected zooming = false; protected rotating = false; protected pitching = false; protected rolling = false;
     /** Height grids of loaded elevation tiles (3D terrain), mirrored from the engine. */
     private heights = new globalThis.Map<string, Float32Array>();
     private pending = new globalThis.Map<number, {resolve(v: any): void; reject(e: Error): void; result?: Promise<unknown>; sent?: Command}>();
@@ -356,7 +356,7 @@ export class Map {
             this.once('moveend', () => { early = true; });
             import('./hash.ts').then(m => this.removed || this.cleanup.push(m.watchHash(this, key, early)));
         }
-        this.tr.set(options.center ?? [0, 0], options.zoom ?? 0, options.bearing ?? 0, options.pitch ?? 0);
+        this.tr.set(options.center ?? [0, 0], options.zoom ?? 0, options.bearing ?? 0, options.pitch ?? 0, options.roll ?? 0);
         // As in MapLibre, `bounds` comes before `center` and `zoom`: the map starts with that area in view.
         // (The padding of the map is in place for the first fit, so that the box fits into the free part; the main API passes it, #1162.)
         if (options.startPadding !== undefined) this.tr.padding = paddingOf(options.startPadding);
@@ -455,15 +455,15 @@ export class Map {
         // As in MapLibre, a style may carry its own starting camera. It is used only when the options give no part of
         // the camera: with a zoom in the options and no center, the center is [0, 0], not that of the style.
         const sc = this.rawStyle;
-        if (o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && !o.bounds) this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch);
+        if (o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
         const restyled = this.restyled, [first] = await Promise.all([resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, undefined, this.sourceFailed, this.geojsonBuffer()), this.globeReady()]);
         // (Values set before the style was there.)
         if (Object.keys(this.globalState).length) first.state = {...first.state, ...this.globalState};
         // A globe is not kept inside the height of the world as Mercator is: the camera of the options is set again now
         // that the map knows its projection (as MapLibre waits for the style before it constrains the camera).
         if (this.tr.globe && !this.restarting && !o.bounds) {
-            const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined ? sc : o;
-            if (c.center !== undefined || c.zoom !== undefined) this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0);
+            const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
+            if (c.center !== undefined || c.zoom !== undefined) this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
         }
         if (this.removed) { giveBack(); return; }
         // (A change of the style during that step has its own result, which is newer. The engine gets it after its start.)
@@ -473,7 +473,7 @@ export class Map {
         const tr = this.tr;
         const engineOptions = {
             style: {...this.resolved, rasterFade: this.rasterFade()}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
-            center: [tr.lng, tr.lat] as [number, number], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch,
+            center: [tr.lng, tr.lat] as [number, number], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll,
             minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias,
             // (A new engine, after a fall back or a restart too, gets the rules with the style: otherwise its first tiles
             // would be fetched before `resend` sends them, without `transformRequest`; #355.)
@@ -505,7 +505,7 @@ export class Map {
                 this.watchTurn++; // (the watch of the worker must not count while the engine chunk loads; #146)
                 w.terminate();
                 // (The ports went to the worker and end with it. New ones keep the tiles in the tile workers; #812.)
-                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, rasterFade: this.rasterFade()}, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch}, this.tilePool?.connect() ?? []).then(() => {
+                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, rasterFade: this.rasterFade()}, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll}, this.tilePool?.connect() ?? []).then(() => {
                     if (this.removed) return;
                     this.ready = true;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
@@ -602,7 +602,7 @@ export class Map {
             const fresh = this.canvas.cloneNode() as HTMLCanvasElement, tr = this.tr;
             this.canvas.replaceWith(fresh);
             this.canvas = fresh;
-            this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, ...(main && {renderer: 'main' as const})};
+            this.options = {...this.options, style: this.rawStyle, center: [tr.lng, tr.lat], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, ...(main && {renderer: 'main' as const})};
             await this.start();
             this.resend();
             // The engine got the style without what `restyle` adds: the number of each source (without it the page does not
@@ -811,7 +811,7 @@ export class Map {
         }
     }
 
-    protected seen?: {zoom: number; bearing: number; pitch: number};
+    protected seen?: {zoom: number; bearing: number; pitch: number; roll: number};
     /**
      * The last pointer move of a drag pan whose `drag` event has not fired. As in MapLibre GL JS, `drag` fires after the
      * `move` of the frame that applies the move, once for the moves of one frame (or at the release).
@@ -849,12 +849,12 @@ export class Map {
         if (e.type === 'camera') {
             // Compared with the last camera that the engine reported, not with `this.tr`: jumpTo writes `this.tr` in advance.
             const was = this.seen ?? this.tr, late = (e.seq ?? Infinity) <= this.axesEnded, zoomed = e.zoom !== was.zoom && !late;
-            const turned = e.bearing !== was.bearing && !late, tilted = e.pitch !== was.pitch && !late;
-            this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch};
+            const turned = e.bearing !== was.bearing && !late, tilted = e.pitch !== was.pitch && !late, rolled = e.roll !== was.roll && !late;
+            this.seen = {zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll};
             if (e.seq !== undefined) this.reported = e.seq;
             // (A report from before the last jumpTo would move the camera back for a frame: the needle of the compass and
             // getBearing() stepped back during a fast drag of the compass with the worker renderer, #548.)
-            if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, elevation: e.elevation, padding: e.padding});
+            if ((e.seq ?? this.jumped) >= this.jumped) Object.assign(this.tr, {lng: e.lng, lat: e.lat, zoom: e.zoom, bearing: e.bearing, pitch: e.pitch, roll: e.roll, elevation: e.elevation, padding: e.padding});
             // With 3D terrain, positions on this thread follow the ground too (clicks, project/unproject, DOM markers).
             const k = e.exaggeration;
             this.tr.groundRange = e.groundRange;
@@ -876,11 +876,13 @@ export class Map {
                 if (zoomed && !this.zooming) this.fire('zoomstart');
                 if (turned && !this.rotating) this.fire('rotatestart');
                 if (tilted && !this.pitching) this.fire('pitchstart');
+                if (rolled && !this.rolling) this.fire('rollstart');
                 this.fire('move');
                 if (this.dragMove && (e.seq ?? this.dragSeq) >= this.dragSeq) { const ev = this.dragMove; this.dragMove = undefined; this.fire('drag', {originalEvent: ev}); }
                 if (zoomed) { this.zooming = true; this.fire('zoom'); }
                 if (turned) { this.rotating = true; this.fire('rotate'); }
                 if (tilted) { this.pitching = true; this.fire('pitch'); }
+                if (rolled) { this.rolling = true; this.fire('roll'); }
             }
             this.flushRelease();
             // (A rotate drag that pauses with the button down has not ended: MapLibre GL JS ends it once, at the release, #1873.)
@@ -1124,6 +1126,8 @@ export class Map {
     getBearing() { return this.tr.bearing; }
     /** Returns the pitch in degrees from straight down. */
     getPitch() { return this.tr.pitch; }
+    /** Returns the roll in degrees: the turn of the camera about its line of sight. */
+    getRoll() { return this.tr.roll; }
     /** Returns the smallest zoom level that the user can reach. */
     getMinZoom() { return this.tr.minZoom; }
     /** Returns the largest zoom level that the user can reach. */
@@ -1205,11 +1209,11 @@ export class Map {
         // Applied locally as well, so reads immediately after a write are correct even when the engine is in a worker.
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);
         if (padding) this.tr.padding = padding;
-        this.tr.set(o.center, o.zoom, o.bearing, o.pitch);
+        this.tr.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
         // `elevation` gives the center its height, as `setCenterElevation` does (MapLibre GL JS applies it after the jump).
         const elevation = this.heldFrom(o.elevation);
         this.eased = undefined;
-        this.post({type: 'jump', center: o.center && toLngLat(o.center), zoom: o.zoom, bearing: o.bearing, pitch: o.pitch, padding, elevation, ...this.dragging && {gesture: true}});
+        this.post({type: 'jump', center: o.center && toLngLat(o.center), zoom: o.zoom, bearing: o.bearing, pitch: o.pitch, roll: o.roll, padding, elevation, ...this.dragging && {gesture: true}});
         this.jumped = this.seq;
         // (A drag goes on from the new camera, as in MapLibre GL JS: the ground that it held before does not put the camera back, #2140.)
         this.held = null;
@@ -1222,7 +1226,7 @@ export class Map {
      */
     easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: (t: number) => number}) {
         const fly = this.flight; this.flight = undefined;
-        const {zoom, bearing, pitch, aroundPoint: around} = o;
+        const {zoom, bearing, pitch, roll, aroundPoint: around} = o;
         let center = o.center;
         const padding = o.padding === undefined ? undefined : paddingOf(o.padding);
         if (o.offset) {
@@ -1230,7 +1234,7 @@ export class Map {
             if (ox || oy) {
                 // The view at the end, with the given center moved to the offset point (with bearing and pitch).
                 const to = Object.assign(new Transform(), this.tr, padding && {padding});
-                to.set(center, zoom, bearing, pitch);
+                to.set(center, zoom, bearing, pitch, roll);
                 to.setLocationAt(to.lng, to.lat, to.cx + ox, to.cy + oy);
                 center = [to.lng, to.lat];
             }
@@ -1244,13 +1248,13 @@ export class Map {
         if (duration <= 0 && around) {
             // The jump keeps the point under `around` where it is, as the engine does at the end of an animation.
             const to = Object.assign(new Transform(), this.tr, padding && {padding}), anchor = this.tr.unproject(around[0], around[1]);
-            to.set(center, zoom, bearing, pitch);
+            to.set(center, zoom, bearing, pitch, roll);
             to.setLocationAt(anchor[0], anchor[1], around[0], around[1]);
             return this.jumpTo({...o, center: [to.lng, to.lat], elevation: undefined});
         }
         if (duration <= 0) return this.jumpTo({...o, center, elevation: undefined});
         const easing = o.easing && Array.from({length: 65}, (_, i) => o.easing!(i / 64));
-        const c: Command = {type: 'ease', duration, center: center && toLngLat(center), zoom, bearing, pitch, around, padding, easing, fly};
+        const c: Command = {type: 'ease', duration, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly};
         this.post(c);
         this.eased = {c, at: performance.now()};
         this.easeStarted(c);
@@ -1262,11 +1266,12 @@ export class Map {
      * @internal Fires `zoomstart`, `rotatestart` and `pitchstart` in the call of an animation for the axes that it changes,
      * after `movestart`, as MapLibre GL JS does (#2474). The reports of the engine then fire no second start.
      */
-    protected startAxes(c: {zoom?: number; bearing?: number; pitch?: number; fly?: unknown}) {
+    protected startAxes(c: {zoom?: number; bearing?: number; pitch?: number; roll?: number; fly?: unknown}) {
         const zoom = c.fly ? true : c.zoom !== undefined && c.zoom !== this.tr.zoom;
         if (zoom && !this.zooming) { this.zooming = true; this.fire('zoomstart'); }
         if (c.bearing !== undefined && c.bearing !== this.tr.bearing && !this.rotating) { this.rotating = true; this.fire('rotatestart'); }
         if (c.pitch !== undefined && c.pitch !== this.tr.pitch && !this.pitching) { this.pitching = true; this.fire('pitchstart'); }
+        if (c.roll !== undefined && c.roll !== this.tr.roll && !this.rolling) { this.rolling = true; this.fire('rollstart'); }
     }
     /** @internal Starts a movement now, with `movestart`, instead of at the first report of the engine. */
     protected begin() { this.easedDuringDrag = false; this.beganAt = this.seq; if (!this.moving) { this.moving = true; this.fire('movestart'); } }
@@ -2351,13 +2356,14 @@ export class Map {
     turnPending() { return this.reported < this.turned; }
     /** @internal Ends the movement that runs now, with its end events (the compat entry's `jumpTo` stops it so, #2340). */
     protected halt() { this.awaitingInertia = false; this.easedDuringDrag = false; if (this.moving) this.settle(); }
-    /** Ends a movement: the end events of zoom, rotate and pitch, then `moveend`. */
+    /** Ends a movement: the end events of zoom, rotate, pitch and roll, then `moveend`. */
     private settle() {
         this.moving = false; this.easedDuringDrag = false;
         this.eased = undefined; // (the ease, if one ran, has ended: a restart does not run it again)
         if (this.zooming) { this.zooming = false; this.fire('zoomend'); }
         if (this.rotating) { this.rotating = false; this.fire('rotateend'); }
         if (this.pitching) { this.pitching = false; this.fire('pitchend'); }
+        if (this.rolling) { this.rolling = false; this.fire('rollend'); }
         this.fire('moveend');
         this.wheelDone?.();
     }

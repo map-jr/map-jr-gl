@@ -54,6 +54,7 @@ A view that the application passes, for [`view`](description.md#view-and-onviewc
 | `zoom` | `number` | | The zoom level. |
 | `bearing` | `number` | | The bearing in degrees clockwise from north. |
 | `pitch` | `number` | | The pitch in degrees from straight down. |
+| `roll` | `number` | `0` | The roll in degrees: the turn of the camera about its line of sight. |
 <!-- ref:ViewInput:end -->
 
 ## `InitialView`
