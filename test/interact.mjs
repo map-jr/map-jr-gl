@@ -563,6 +563,35 @@ for (const mode of renderers) {
             return result;
         }, mode);
         check(`[${mode}] a map with pitch 85: queryRenderedFeatures finds an icon moved by icon-translate near the bottom of the view (#2021)`, near.drawn[0] > 260 && near.found === 1, JSON.stringify(near));
+        // #2638: on a pitched map, the query box of an icon along a line adds `icon-padding` on the ground, as MapLibre GL JS
+        // does, so it is flatter than the padding on the screen. MapLibre GL JS (20 x 20 icon, padding 10, zoom 4, pitch 60) hits
+        // 39 x 17 pixels for the line far from the camera and 42 x 22 pixels for the line near it.
+        const linePad = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:500px;z-index:60'}));
+            const line = (name, lat) => ({type: 'Feature', properties: {name}, geometry: {type: 'LineString', coordinates: [[-2, lat], [2, lat]]}});
+            const map = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line('far', 4), line('near', -2)]}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': 1000, 'icon-image': 'sq', 'icon-allow-overlap': true, 'icon-padding': 10}}]}});
+            map.addImage('sq', {width: 20, height: 20, data: new Uint8Array(20 * 20 * 4).fill(255)});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const hit = async (x, y, n) => (await map.queryRenderedFeatures([x, y], {layers: ['t']})).some(f => f.properties.name === n);
+            const out = {};
+            for (const [n, lat] of [['far', 4], ['near', -2]]) {
+                const c = map.project([0, lat]);
+                let f = null;
+                for (let dy = -30; dy <= 30 && !f; dy += 2) for (let dx = -40; dx <= 40 && !f; dx += 2) if (await hit(c.x + dx, c.y + dy, n)) f = [c.x + dx, c.y + dy];
+                if (!f) { out[n] = null; continue; }
+                let x0 = f[0], x1 = f[0], y0 = f[1], y1 = f[1];
+                while (await hit(x0 - 1, f[1], n)) x0--; while (await hit(x1 + 1, f[1], n)) x1++;
+                while (await hit(f[0], y0 - 1, n)) y0--; while (await hit(f[0], y1 + 1, n)) y1++;
+                out[n] = [x1 - x0 + 1, y1 - y0 + 1];
+            }
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] compat: the query box of a line icon on a pitched map adds icon-padding on the ground, as MapLibre GL JS (#2638)`,
+            linePad.far && linePad.near && Math.abs(linePad.far[0] - 39) <= 1 && Math.abs(linePad.far[1] - 17) <= 1 && Math.abs(linePad.near[0] - 42) <= 1 && Math.abs(linePad.near[1] - 22) <= 1, JSON.stringify(linePad));
         // On a pitched map circle-translate moves the center of a circle in tile units for both anchors, as MapLibre GL JS
         // does: [0, 60] at pitch 60 draws the circle about 32 pixels below its point, not 60 (#644). The places are those
         // that MapLibre GL JS 5 draws (measured): (200, 232.4) at bearing 0 with `map` and at bearing 30 with
@@ -2891,6 +2920,44 @@ for (const mode of renderers) {
         const ours = await run('ours'), ml = await run('ml');
         check(`[${mode}] queryRenderedFeatures: a fill, line and fill extrusion with *-translate are found where they are drawn, as MapLibre GL JS, also in the array at once (#1975)`,
             ours.right === 'fill' && ours.up === 'line' && ours.down === 'extrusion' && ours.at === '' && JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, ml}));
+    }
+
+    // On a pitched map `fill-translate`, `line-translate` and `fill-extrusion-translate` move the layer in tile units, as
+    // MapLibre GL JS does (#2438): [0, 150] at a pitch of 60 is not 150 pixels of the screen, so the layers are found
+    // where they are drawn. A column of points is queried, with both anchors at a bearing of 0 and of 30, and with the
+    // array at once and the promise; the rows that find each layer must be the same as in MapLibre GL JS.
+    {
+        const run = lib => page.evaluate(async ([lib, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const poly = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-0.3, -0.05], [0.3, -0.05], [0.3, 0.05], [-0.3, 0.05], [-0.3, -0.05]]]}};
+            const line = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-0.3, 0], [0.3, 0]]}};
+            const out = {};
+            for (const [bearing, anchor] of [[0, 'map'], [30, 'map'], [30, 'viewport']]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:600px'}));
+                const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 9, pitch: 60, bearing, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {a: {type: 'geojson', data: poly}, l: {type: 'geojson', data: line}},
+                    layers: [
+                        {id: 'fill', type: 'fill', source: 'a', paint: {'fill-translate': [0, 150], 'fill-translate-anchor': anchor}},
+                        {id: 'extrusion', type: 'fill-extrusion', source: 'a', paint: {'fill-extrusion-height': 10, 'fill-extrusion-translate': [0, 150], 'fill-extrusion-translate-anchor': anchor}},
+                        {id: 'line', type: 'line', source: 'l', paint: {'line-width': 30, 'line-translate': [0, 150], 'line-translate-anchor': anchor}},
+                    ]}});
+                await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "a pitched map: fill-translate"')), 30000); });
+                const p = m.project([0, 0]), rows = {};
+                for (let y = 0; y < 600; y += 6) {
+                    const pt = [p.x, y];
+                    for (const [key, fs] of [['array', m.queryRenderedFeatures(pt)], ['promise', await m.queryRenderedFeatures(pt)]]) {
+                        for (const id of new Set([...fs].map(f => f.layer.id))) (rows[`${key} ${id}`] ??= []).push(y);
+                    }
+                }
+                out[`${bearing} ${anchor}`] = Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, `${v[0]}..${v[v.length - 1]} (${v.length})`]));
+                m.remove(); el.remove();
+            }
+            return out;
+        }, [lib, mode]);
+        const ours = await run('ours'), ml = await run('ml');
+        check(`[${mode}] a pitched map: queryRenderedFeatures finds a fill, line and fill extrusion moved by *-translate in tile units, as MapLibre GL JS (#2438)`,
+            JSON.stringify(ours) === JSON.stringify(ml) && Object.values(ours).every(o => Object.keys(o).length === 6), JSON.stringify({ours, ml}));
     }
 
     // A line of a vector source without an id that crosses the edge of two tiles is found once for each tile that holds a
@@ -5441,7 +5508,7 @@ for (const mode of renderers) {
             const point = x => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [x, 0]}}]});
             const m = new mod.Map({container: el, style: {version: 8, sources: {g: {type: 'geojson', data: point(0)}}, layers: [{id: 'c', type: 'circle', source: 'g'}]}, ...lib === 'ml' ? {} : {renderer: mode}, center: [0, 0], zoom: 1});
             await new Promise(r => m.once('load', r));
-            // (The events of the first load are over: `idle` can come before `load` here, so a short wait.)
+            // (The first `idle` fires in the same call as `load`, so a `once('idle')` added after this `await` would wait for ever, in both libraries. A short wait lets the events of the first load end.)
             await new Promise(r => setTimeout(r, 500));
             const log = [];
             for (const t of ['sourcedataloading', 'sourcedata', 'data']) m.on(t, e => { if (e.sourceId === 'g' && !e.tile) log.push(['map', t, e.sourceDataType ?? null, e.isSourceLoaded]); });
@@ -9040,6 +9107,11 @@ for (const mode of renderers) {
                 m.off('move', onMove);
                 out.glideDuring = seen.filter(v => v?.includes('.')).length; out.glideMoves = seen.length; out.glideEnd = t(glide);
                 out.glides = out.glideDuring > 0 && /^-?\d+$/.test(out.glideEnd);
+                // #2226: setLngLat during a move writes a whole position, as in MapLibre GL JS.
+                const set = new mod.Marker().setLngLat(frac).addTo(m);
+                await new Promise(r => { m.once('moveend', r); m.panBy([10.3, 0], {duration: 300}); setTimeout(() => { set.setLngLat(m.unproject([100.4, 100.4])); out.setDuring = t(set); }, 100); });
+                out.glides = out.glides && /^-?\d+$/.test(out.setDuring);
+                set.remove();
                 glide.remove(); m.jumpTo({center: m.unproject([m.getContainer().clientWidth / 2 - 10.3, m.getContainer().clientHeight / 2])});
                 // #1783: Popup.setPadding and the option padding move the anchor away from the padded edges, as in MapLibre GL JS.
                 const box = m.getContainer(), W = box.clientWidth, H = box.clientHeight, mid2 = m.unproject([W / 2, H / 2]);

@@ -5,7 +5,7 @@ import type {Transform} from './geo.ts';
 import {prepareSource, sliceGeoJSON, type GeoJSONOptions, type PreparedSource} from './geojson.ts';
 import {mercX, mercY} from './geo.ts';
 import {compileProp} from './expr.ts';
-import {circleCenters, circleRadius, circleTouches, featureKey, pitchedCircles, queryTile, setBox, setReach, tilesUnderBox, type QueriedFeature, type QuerySet} from './query.ts';
+import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, queryTile, setReach, shiftBox, tileShift, tilesUnderBox, type QueriedFeature, type QuerySet} from './query.ts';
 
 const prepared = new WeakMap<object, PreparedSource>();
 
@@ -26,17 +26,17 @@ export function queryGeoJSON(source: string, spec: GeoJSONOptions & {data: objec
         return {...s, most};
     });
     const out: QueriedFeature[] = [], seen = new Set<string>(), pitched = pitchedCircles(tr, box, sets);
-    // (A set with a translation is asked with its own rectangle; see `setBox`.)
+    // (A set with a translation is asked in each tile with the rectangle of the tile moved back; see `shiftBox`.)
     // (The tiles are chosen under the rectangle grown by the reach of the set; see `setReach`.)
-    const groups = new Map<string, {box: number[]; pad: number; sets: QuerySet[]}>();
+    const groups = new Map<string, {box: number[]; pad: number; move?: [number, number]; sets: QuerySet[]}>();
     for (const s of sets) {
-        const tilted = pitched?.circles.has(s), b = tilted ? pitched!.box : setBox(pitched?.box ?? box, s), pad = tilted ? 0 : setReach(s), key = b.join() + ',' + pad;
-        groups.set(key, {box: b, pad, sets: [...groups.get(key)?.sets ?? [], s]});
+        const tilted = pitched?.circles.has(s), b = tilted ? pitched!.box : pitched?.box ?? box, pad = tilted ? 0 : setReach(s) + moveReach(tr, box, s), move = tilted ? undefined : tileShift(tr, s), key = b.join() + ',' + pad + ',' + move;
+        groups.set(key, {box: b, pad, move, sets: [...groups.get(key)?.sets ?? [], s]});
     }
     for (const g of groups.values()) for (const t of tilesUnderBox(tr, g.box, 0, spec.maxzoom ?? 18, g.pad)) {
-        for (const f of queryTile(sliceGeoJSON(data, t.z, t.x, t.y), {source, z: t.z, x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: t.box, geometry: true, sets: g.sets.map(s => pitched?.circles.has(s) ? {...s, radius: 0, size: s.size && {...s.size, scale: t.scale * pitched.k}} : {...s, radius: s.radius * t.scale, size: s.size && s.radius ? {...s.size, scale: t.scale} : undefined})}, states)) {
+        for (const f of queryTile(sliceGeoJSON(data, t.z, t.x, t.y), {source, z: t.z, x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, g.move, t.scale), geometry: true, sets: g.sets.map(s => pitched?.circles.has(s) ? {...s, radius: 0, size: s.size && {...s.size, scale: t.scale * pitched.k}} : {...s, radius: s.radius * t.scale, size: s.size && s.radius ? {...s.size, scale: t.scale} : undefined})}, states)) {
             const set = pitched && sets.find(s => s.layer === f.layer && pitched.circles.has(s));
-            if (set && !circleCenters(f.geometry!).some(([lng, lat]) => circleTouches(tr, mercX(lng), mercY(lat), setBox(box, set), circleRadius(set, f, states), set.pitch!))) continue;
+            if (set && !circleCenters(f.geometry!).some(([lng, lat]) => circleTouches(tr, ...movedCenter(tr, set, mercX(lng), mercY(lat)), box, circleRadius(set, f, states), set.pitch!))) continue;
             const key = featureKey(f);
             if (key && seen.has(key)) continue;
             seen.add(key);

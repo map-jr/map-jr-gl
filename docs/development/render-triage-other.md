@@ -23,33 +23,17 @@ table names the causes that this triage found. "label" names a label of
 
 | Test | Result | Cause | Action |
 |---|---|---|---|
-| `combinations/background-opaque--hillshade-translucent` | near 1.8% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/background-opaque--symbol-translucent` | near 4.7% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/background-translucent--hillshade-translucent` | near 1.9% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/background-translucent--symbol-translucent` | near 4.7% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/circle-translucent--hillshade-translucent` | near 3.3% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/circle-translucent--symbol-translucent` | near 4.8% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/color-relief--hillshade--color-relief--hillshade` | near 1.6% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/color-relief--hillshade--vector-fill--color-relief--hillshade` | near 1.6% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/fill-extrusion-translucent--hillshade-translucent` | near 3.6% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/fill-extrusion-translucent--symbol-translucent` | differ 5.2% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/fill-opaque--hillshade-translucent` | near 3.1% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/fill-opaque--symbol-translucent` | near 4.8% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/fill-translucent--hillshade-translucent` | near 3.3% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/fill-translucent--symbol-translucent` | differ 5.2% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
 | `combinations/heatmap-translucent--background-opaque` | differ 97.8% | The heatmap is drawn under the opaque layer above it. | label (heatmap over an opaque layer above it, wontfix) |
 | `combinations/heatmap-translucent--fill-opaque` | differ 19.9% | The heatmap is drawn under the opaque layer above it. | label (heatmap over an opaque layer above it, wontfix) |
-| `combinations/heatmap-translucent--hillshade-translucent` | near 2.2% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/heatmap-translucent--symbol-translucent` | near 4.7% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/hillshade-translucent--circle-translucent` | near 3.2% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/hillshade-translucent--fill-opaque` | near 3.0% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/hillshade-translucent--fill-translucent` | near 3.2% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/hillshade-translucent--hillshade-translucent` | near 3.6% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `combinations/hillshade-translucent--line-translucent` | near 3.4% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/hillshade-translucent--symbol-translucent` | differ 8.0% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/line-translucent--hillshade-translucent` | near 3.3% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/line-translucent--symbol-translucent` | near 4.8% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
-| `combinations/raster-translucent--hillshade-translucent` | near 2.4% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `combinations/raster-translucent--symbol-translucent` | near 4.7% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
 | `combinations/symbol-translucent--background-translucent` | near 4.3% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
 | `combinations/symbol-translucent--circle-translucent` | near 4.8% | The icon along the edge of the polygon (`symbol-placement: line`) sits at another point of the line than in MapLibre. | #1774 |
@@ -83,17 +67,6 @@ table names the causes that this triage found. "label" names a label of
 | `debug/padding/set-padding` | near 3.8% | The debug drawing (collision boxes and circles, padding lines, tile labels) is not drawn. | label (debug drawing, wontfix) |
 | `debug/raster` | near 3.0% | The debug drawing (collision boxes and circles, padding lines, tile labels) is not drawn. | label (debug drawing, wontfix) |
 | `debug/tile` | differ 12.6% | The debug drawing (overdraw, tile borders) is not drawn. | label (debug drawing, wontfix) |
-| `hillshade-accent-color/default` | near 1.8% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-accent-color/literal` | near 1.6% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-accent-color/zoom-function` | near 1.5% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-highlight-color/default` | near 1.8% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-highlight-color/literal` | near 1.9% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-highlight-color/zoom-function` | near 2.3% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-illumination-altitude/basic-0` | near 3.7% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-illumination-altitude/basic-90` | near 1.4% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-maxzoom/default` | near 1.8% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-method/basic` | near 4.7% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
-| `hillshade-shadow-color/default` | near 1.8% | The hillshade differs by a pixel along ridges and at tile edges. | #1802 |
 | `line-dasharray/function/line-width-composite-function` | near 3.7% | The ends of the dashes are sharp, where MapLibre softens them over one or more pixels. | #1804 |
 | `line-dasharray/literal/line-width-composite-function` | near 2.6% | The ends of the dashes are sharp, where MapLibre softens them over one or more pixels. | #1804 |
 | `line-dasharray/literal/line-width-zoom-function` | near 3.9% | The ends of the dashes are sharp, where MapLibre softens them over one or more pixels. | #1804 |
@@ -125,7 +98,6 @@ table names the causes that this triage found. "label" names a label of
 | `regressions/mapbox-gl-js#4928` | near 1.7% | The colors of an icon at `pixelRatio` 1.1 differ from MapLibre (seen); the cause is not known. | none yet |
 | `regressions/mapbox-gl-js#5546` | near 2.6% | The glyphs of the CJK labels along the lines are a pixel off (seen). | none yet |
 | `regressions/mapbox-gl-js#6655` | near 3.9% | A `circle-stroke-width` that depends on the feature state is not applied. | label (circle stroke and blur for each feature, later) |
-| `regressions/mapbox-gl-js#6919` | near 1.2% | A `line-center` label that MapLibre hides (it has no collision boxes) is drawn. | #1813 |
 | `regressions/mapbox-gl-js#8273` | differ 5.7% | The pattern image is sampled sharper than in MapLibre, and on narrow lines it is scaled differently. | #1810 |
 | `regressions/mapbox-gl-native#11729` | near 2.1% | Khmer text is not shaped: the characters are drawn one after the other. | #1816 |
 | `regressions/mapbox-gl-native#7572` | near 3.2% | Only one of the two icons is drawn after `setLayoutProperty` changes `icon-offset` of the second layer. | #1814 |
@@ -151,21 +123,17 @@ table names the causes that this triage found. "label" names a label of
 | `sky/sky-horizon-blend/default` | near 1.6% | The horizon is a pixel lower than in MapLibre. | #1817 |
 | `sky/sky-horizon-blend/function` | near 1.6% | The horizon is a pixel lower than in MapLibre. | #1817 |
 | `sky/sky-horizon-blend/global-state` | near 1.6% | The horizon is a pixel lower than in MapLibre. | #1817 |
-| `terrain/default` | near 2.4% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
+| `terrain/default` | near 1.8% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
 | `terrain/dem-cell-centre-hillshade-peak` | differ 9.0% | The elevation at the center of the map is not taken into account. | label (`field of view and centre elevation`, later) |
-| `terrain/field-of-view-number` | near 1.5% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
-| `terrain/fill-extrusion-multiple` | near 1.8% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
 | `terrain/fill-extrusion-multipolygon` | near 2.5% | One of the three extrusions of a MultiPolygon is drawn as an outline without walls and roof, and another is drawn larger. | #1821 |
 | `terrain/fill-extrusion-vertical-gradient-pattern` | near 4.6% | The pattern on the walls of the extrusion differs. | #1444 |
-| `terrain/fill-extrusion` | near 1.6% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
 | `terrain/fog-no-sky-blend-roll` | differ 69.0% | The map has roll. | label (roll, later) |
 | `terrain/fog-sky-blend-globe` | near 2.7% | The atmosphere of the globe is not drawn. | label (atmosphere, later) |
 | `terrain/fog-sky-blend-roll` | differ 74.6% | The map has roll. | label (roll, later) |
-| `terrain/heatmap` | differ 24.4% | The heatmap on terrain is drawn in other places and is cut off. | #1819 |
-| `terrain/image-projective` | near 2.6% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
-| `terrain/image` | near 3.7% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
-| `terrain/low-zoom` | near 2.1% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
-| `terrain/occlusion-debug` | near 4.4% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
+| `terrain/heatmap` | near 2.9% | Fixed: the heatmap was drawn into the pictures of the ground tiles. It is now drawn on the screen with a density picture for each tile, as in MapLibre (#2590). | #1819 |
+| `terrain/image-projective` | near 1.8% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
+| `terrain/image` | near 3.8% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
+| `terrain/occlusion-debug` | near 4.3% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
 | `terrain/pitched-world` | near 1.4% | Fixed: the camera waited for the height of a center that has no elevation tile (a 404) and never drew the terrain. | #1820 |
 | `terrain/rtt-mipmap-minification/pitch-70` | near 4.1% | The pitch is above 60 degrees. | label (pitch above 60 degrees, later) |
 | `terrain/skirts-auto` | differ 15.0% | The terrain surface has spikes, and `terrainSkirtLength` is not read. | #1788 |
@@ -175,13 +143,12 @@ table names the causes that this triage found. "label" names a label of
 | `terrain/symbol-height-anchor-ground` | near 1.7% | The pitch is above 60 degrees. | label (pitch above 60 degrees, later) |
 | `terrain/symbol-height-offset-building` | near 1.2% | `symbol-height-offset` is not read. | label (symbol-height-offset, later) |
 | `terrain/symbol-height-offset-occluded-ground` | near 2.5% | The pitch is above 60 degrees. | label (pitch above 60 degrees, later) |
-| `terrain/tile-stiching` | near 1.2% | Layers on the terrain are a pixel or two off MapLibre's positions, and lines show at some tile edges. | #1818 |
+| `terrain/tile-stiching` | near 1.2% | Layers on the terrain are a pixel or two off MapLibre's positions (measured on `6d07c26`, 2026-11-29). | none yet |
 
 ## Causes found by this triage
 
 | Issue | Cause | Tests |
 |---|---|---|
-| #1802 | The hillshade differs from MapLibre by a pixel along ridges and at tile edges. | 27 |
 | #1804 | `line-dasharray`: the ends of the dashes are sharp where MapLibre softens them. | 5 |
 | #1805 | `line-dasharray` with `line-cap: round`: dashes have another length and position. | 3 |
 | #1807 | `line-dasharray` for each feature gives longer dashes than in MapLibre. | 1 |
@@ -190,12 +157,10 @@ table names the causes that this triage found. "label" names a label of
 | #1809 | `line-gradient`: joins of segments are drawn twice, so they are darker. | 2 |
 | #1810 | `line-pattern` is sampled sharper than in MapLibre and scaled differently on narrow lines. | 13 |
 | #1811 | A circle whose `circle-radius` expression divides by zero is not drawn. | 1 |
-| #1813 | A `line-center` label that MapLibre hides for lack of collision boxes is drawn. | 1 |
 | #1814 | After `setLayoutProperty` of `icon-offset`, the icon of the second layer is missing. | 1 |
 | #1815 | A legacy zoom-and-property function with stops at zoom 0 and 0.5 draws no circle at zoom 0.999. | 1 |
 | #1816 | Khmer text is not shaped: characters are drawn one after the other. | 1 |
 | #1817 | The horizon with sky is a pixel lower than in MapLibre. | 15 |
-| #1818 | Layers draped on terrain are a pixel or two off MapLibre, with lines at some tile edges. | 9 |
 | #1788 | `terrainSkirtLength` is not read, and the terrain surface of `terrain/skirts-*` has spikes that MapLibre does not draw. | 2 |
 | #1819 | A heatmap on terrain is drawn in other places and cut off. | 1 |
 | #1820 | The map at zoom -2.5 with terrain and pitch 60 is empty. | 1 |

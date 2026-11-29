@@ -1,6 +1,6 @@
 import {type Transform, type TileID, EXTENT, apply} from './geo.ts';
 import type {CompiledLayer} from './style.ts';
-import type {Batch, TileImage, TileIR} from './tile.ts';
+import {type Batch, type TileImage, type TileIR, LINE_CAPS} from './tile.ts';
 import type {Sprite} from './style.ts';
 import type {Placed, RenderItem} from './placement.ts';
 import {lineMiddle, BASELINE, EM} from './text.ts';
@@ -13,6 +13,8 @@ const Q = 2;
 const hex = (c: ArrayLike<number>, scale = 255) => '#' + [0, 1, 2].map(i => Math.round(c[i] * scale).toString(16).padStart(2, '0')).join('');
 const num = (v: number) => String(Math.round(v * 100) / 100);
 const alpha = (name: string, a: number) => a < 0.999 ? ` ${name}="${num(a)}"` : '';
+/** The `stroke-linecap` of a line-cap. SVG puts the cap on every dash: as in MapLibre GL JS, the dashes of a line with a square cap are butt dashes (#2175). */
+const linecap = (cap: string | undefined, dash: unknown) => cap === 'round' || cap === 'square' && !dash ? ` stroke-linecap="${cap}"` : '';
 
 /**
  * Path data for one feature, or '' when nothing of it would be visible. `box` is the viewport in path units;
@@ -244,18 +246,20 @@ export function renderSVG(s: SVGScene): string {
                 for (let f = 0; f < n; f++) {
                     const [col, a] = styleOf(f), w = fill ? 0 : b.width ? b.width[f] : p.width.eval(zoom);
                     if (fill ? a <= 0 && !outline : a <= 0 || w <= 0) continue;
+                    // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
+                    // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
+                    const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap;
                     const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}`
                         : `stroke="${col}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}` +
-                            (dash ? ` stroke-dasharray="${dash.map(d => num(d * Math.max(w, 0.5))).join(' ')}"` : '');
-                    const cap = dash && b.cap === 'square' ? {half: w / 2 * unitsPerPx, pat: dash.map(d => d * Math.max(w, 0.5)), px: 1 / unitsPerPx, e: ''} : undefined;
+                            (dash ? ` stroke-dasharray="${dash.map(d => num(d * Math.max(w, 0.5))).join(' ')}"` : '') + (b.caps && !dash ? linecap(fc, dash) : '');
+                    const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat: dash.map(d => d * Math.max(w, 0.5)), px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale, tilt ? (pts, close) => cut(tr, it.id, pts, close) : undefined);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
                     if (cap?.e) { const k2 = `stroke="${col}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}`; groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
                 }
                 if (!groups.size) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
-                // SVG puts the cap on every dash. As in MapLibre GL JS, the dashes of a line with a square cap are butt dashes (#2175).
-                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.cap === 'round' || b.cap === 'square' && !dash ? ` stroke-linecap="${b.cap}"` : ''}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}>`);
+                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}>`);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
                 else if (d) body.push(`<path ${attrs}${fill && !outline ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');

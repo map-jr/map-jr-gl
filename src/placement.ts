@@ -214,20 +214,20 @@ function moved(tr: Transform, p: Placed, ax: number, ay: number, was: unknown[] 
  * Moves the drawn copy `d` of the placed label `p` with the camera between placements: its anchor is now at (ax, ay)
  * and at the distance `depth` from the camera, and the map has turned by `turn` radians since the placement.
  * On a tilted map a label that comes nearer to the camera grows and one that goes away shrinks, in each frame, as at
- * its next placement (#914): without that its size changed in a step at each placement while the map panned. Text
- * that lies on the ground takes the whole perspective of the ground, less what its size on the ground takes away.
+ * its next placement (#914): without that its size changed in a step at each placement while the map panned. A
+ * glyph that lies on the ground takes the whole perspective of the ground and its size on the ground (`flatSize`).
  * `now` has the `text-translate` and the `icon-translate` of the layer in this frame, each with its anchor (see `moved`).
  * Returns whether the copy is turned.
  */
 export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: number, depth: number, turn: number, turned: boolean, now: (unknown[] | undefined)[] = []): boolean {
     const grow = perspective(tr, depth) / perspective(tr, p.depth);
     const far = depth > 0 ? p.depth / depth : 1, k = p.fixedSize ? p.frame || p.ground ? far : 1
-        : p.ground ? far / grow : p.frame ? flatGrow(tr, p.depth, depth) : grow;
+        : p.frame || p.ground ? flatGrow(tr, p.depth, depth) : grow;
     d.size = p.size * k;
-    // (The glyphs of text along a line of a layer with `icon-offset` keep the ratio in their places on the line, which
-    // move as the glyphs of a layer without it do. Each glyph keeps its start point near its place, a fraction of a
-    // pixel off until the next placement.)
-    const kc = p.fixedSize && p.curve ? p.ground ? far / grow : grow : k;
+    // (The places of the glyphs of text along a line keep the ratio, also where the glyphs are drawn at another size:
+    // on the ground, and in a layer with `icon-offset`. Each glyph keeps its start point near its place, a fraction
+    // of a pixel off until the next placement.)
+    const kc = p.curve ? p.ground ? far / grow : grow : k;
     const rotate = !!turn && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
     const tc = rotate ? Math.cos(turn) * k : k, ts = rotate ? Math.sin(turn) * k : 0, gc = rotate ? Math.cos(turn) : 1, gs = rotate ? Math.sin(turn) : 0;
     const ox = p.x - p.ax, oy = p.y - p.ay;
@@ -272,16 +272,20 @@ export function groundCorners(tr: Transform, p: Placed, depth: number): number[]
 }
 /**
  * Sizes one axis of an icon so that its content range [c0, c1] (image pixels) becomes `target` screen pixels long,
- * growing only the stretch zones. Returns the icon's length, where its content starts, and the cut points.
+ * growing only the stretch zones. Returns the icon's length, where its content starts, the cut points, and `scale`.
+ * When `target` is shorter than the parts of the content that do not stretch, the stretch zones get no length and the
+ * content keeps the length of those parts: `scale` (1 or more) is how much longer than `target` it is. MapLibre GL JS
+ * does this with `minFontScaleX` and `minFontScaleY` of `getIconQuads`, which scale the box about the anchor (#1772).
  */
 function fitAxis(size: number, zones: [number, number][] | undefined, c0: number, c1: number, target: number, unit: number) {
     const z = zones?.length ? zones : [[0, size] as [number, number]];
     const stretchIn = (a: number, b: number) => z.reduce((sum, [s, e]) => sum + Math.max(0, Math.min(b, e) - Math.max(a, s)), 0);
-    const sIn = stretchIn(c0, c1), k = sIn > 0 ? Math.max(0, (target / unit - (c1 - c0 - sIn)) / sIn) : 1;
+    const sIn = stretchIn(c0, c1), fixed = (c1 - c0 - sIn) * unit, scale = sIn > 0 && target > 0 && fixed > target ? fixed / target : 1;
+    const k = sIn > 0 ? Math.max(0, (target * scale / unit - (c1 - c0 - sIn)) / sIn) : 1;
     const map = (p: number) => { const st = stretchIn(0, p); return (p - st + st * k) * unit; };
     const cuts: number[] = [];
     for (const p of [...new Set([0, ...z.flat(), size])].sort((a, b) => a - b)) cuts.push(p, map(p));
-    return {len: map(size), off: map(c0), cuts};
+    return {len: map(size), off: map(c0), cuts, scale};
 }
 
 export type IconLookup = (name: string) => (SpriteIcon & {custom?: boolean}) | undefined;
@@ -403,9 +407,10 @@ export const MAX_LINE_ANCHORS = 20000;
  * the line turns by no more than `maxAngle` (radians) within any stretch of `window` under it. A line that ends in the
  * square and has no such place tries once more from its middle. At most `most` distances. The square (`x0`, `y0`, the side
  * `size`) is the tile, or the part of it that MapLibre GL JS makes a tile of its own (see `squaresInView`); `ov` is the
- * over-scaling of that square.
+ * over-scaling of that square. With `center` (`symbol-placement: line-center`, `getCenterAnchor` of MapLibre GL JS), only
+ * the middle of the line is tried, and only the test of the fit and the angle applies.
  */
-function anchorDistances(c: number[], spacing: number, length: number, glyph: number, ov: number, window: number, maxAngle: number, most: number, x0 = 0, y0 = 0, size = EXTENT): number[] {
+function anchorDistances(c: number[], spacing: number, length: number, glyph: number, ov: number, window: number, maxAngle: number, most: number, x0 = 0, y0 = 0, size = EXTENT, center = false): number[] {
     const n = c.length / 2, seg = [0];
     for (let i = 1; i < n; i++) seg.push(seg[i - 1] + Math.hypot(c[i * 2] - c[i * 2 - 2], c[i * 2 + 1] - c[i * 2 - 1]));
     const total = seg[n - 1], sx = c[0], sy = c[1];
@@ -444,6 +449,7 @@ function anchorDistances(c: number[], spacing: number, length: number, glyph: nu
         }
         return out;
     };
+    if (center) { spacing = Infinity; return resample(total / 2); }
     const ds = resample(continued ? spacing / 2 * ov % spacing : (length / 2 + glyph * 2) * ov % spacing);
     return ds.length || continued ? ds : resample(total / 2);
 }
@@ -484,18 +490,20 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
         // lower level on the globe has `f` times as many pixels in a tile unit: see `lift`.)
         const f = lift(l, level), spacing = l.lineSpacing! / f, scale = l.tpr! / f * l.size1 / EM, length = Math.max(shaped?.width ?? 0, meta ? meta.width / meta.pixelRatio : 0) * scale;
         // An over-zoomed tile is cut into squares as in MapLibre GL JS: `k` a side, each with the over-scaling `ov / k`.
-        const ov = l.ov! * f, k = squares(l, maxZoom, f), size = EXTENT / k, c = l.line;
+        // (A `line-center` label has one anchor on the whole line of the tile, as in MapLibre GL JS: no squares.)
+        const center = !!l.center, ov = l.ov! * f, k = center ? 1 : squares(l, maxZoom, f), size = EXTENT / k, c = l.line;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         for (let i = 0; i < c.length; i += 2) minX = Math.min(minX, c[i]), maxX = Math.max(maxX, c[i]), minY = Math.min(minY, c[i + 1]), maxY = Math.max(maxY, c[i + 1]);
-        for (const sq of shown ?? Array.from({length: k * k}, (_, i) => i)) {
+        for (const sq of center ? [0] : shown ?? Array.from({length: k * k}, (_, i) => i)) {
             const x0 = Math.floor(sq / k) * size, y0 = sq % k * size;
             if (maxX < x0 || minX > x0 + size || maxY < y0 || minY > y0 + size) continue;
             // As in MapLibre GL JS, the same text is not repeated within half of `symbol-spacing` in the square (looked up in a grid of that size).
-            const repeat = Math.max(1, spacing / 2), tk = l.text && l.text + '\0' + sq, cells = tk ? seen.get(tk) ?? new Map<number, number[]>() : null;
+            // (MapLibre GL JS does not test `line-center` labels in this way.)
+            const repeat = Math.max(1, spacing / 2), tk = center ? '' : l.text && l.text + '\0' + sq, cells = tk ? seen.get(tk) ?? new Map<number, number[]>() : null;
             if (cells) seen.set(tk, cells);
-            for (const part of clipLine(l.line, x0, y0, size, k)) {
+            for (const part of center ? [c] : clipLine(c, x0, y0, size, k)) {
                 if (made >= MAX_LINE_ANCHORS) break;
-                const ds = anchorDistances(part, spacing, length, EM * scale, ov / k, l.text ? 0.6 * EM * scale : 0, l.maxAngle * Math.PI / 180, MAX_LINE_ANCHORS - made, x0, y0, size);
+                const ds = anchorDistances(part, spacing, length, EM * scale, ov / k, l.text ? 0.6 * EM * scale : 0, l.maxAngle * Math.PI / 180, MAX_LINE_ANCHORS - made, x0, y0, size, center);
                 if (!ds.length) continue;
                 // The path of each anchor has the length of its text in the tile, with 8 tile units a pixel (`window`). On
                 // the globe a tile unit is shorter on the sphere by the cosine of its latitude, so text near a pole needs
@@ -507,7 +515,7 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
                     for (let i = 1; i < part.length; i += 2) far = Math.max(far, Math.abs(1 - 2 * (row + part[i] / EXTENT) / 2 ** l.tz!));
                     win *= Math.cosh(Math.PI * far);
                 }
-                for (const a of lineAnchors(part, 0, part.length / 2, 2, true, win, ds, k)) {
+                for (const a of lineAnchors(part, 0, part.length / 2, 2, true, win, ds, center ? l.ov : k)) {
                     if (cells) {
                         const cx = Math.floor(a[0] / repeat), cy = Math.floor(a[1] / repeat);
                         let close = false;
@@ -637,13 +645,16 @@ export function placeLabels(
                     if (line && !l.upright && l.path && shaped!.lines.length === 1 && shaped!.lines[0].chars.length > 1) {
                         // Follow the line: each glyph sits on the path at its own distance from the anchor, turned to the path's direction.
                         // (On a tilted map the text lies on the ground, and the ground gives it the whole perspective. As in MapLibre,
-                        // its size on the ground takes half of that away again, so far text stays readable.)
+                        // the spacing of its glyphs on the ground takes half of that away again.)
                         // (On the globe the text lies on the sphere also without tilt, as in MapLibre GL JS: a path that is
                         // straight in the tile is a curve there, and its points joined on the screen bend too sharply.)
+                        // (Each glyph is drawn `fit` times as large as the size that spaces the glyphs. On the ground MapLibre GL
+                        // JS spaces them by the text size over the perspective ratio, and draws each glyph at the text size
+                        // times the ratio of its shader, which is `flatSize` (#2018).)
                         // (In a layer with `icon-offset` each glyph drops the perspective ratio, as in MapLibre GL JS
                         // (`u_is_offset`), and keeps its place on the line, which has the ratio (#2188). On the ground the
                         // glyph has the size of the text then, and else the size of the text without the ratio.)
-                        const ground = !!(tr.pitch || tr.globeness) && l.flat, fit = L.fixedSize ? ground ? persp : 1 / persp : 1;
+                        const ground = !!(tr.pitch || tr.globeness) && l.flat, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
                         const curved = followLine(tr, it, l, shaped!.lines[0], s, ax, ay, w, h, ground ? s / persp / persp : 0, fit);
                         if (!curved) continue;
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
@@ -750,13 +761,16 @@ export function placeLabels(
                                 if (fw === 'proportional' || (fw === 'stretchOnly' && cw / ch < ratio)) { const n = Math.ceil(ch * ratio); left *= n / cw; cw = n; }
                             } else if (fw === 'proportional' && fh === 'stretchOnly' && ratio !== 0 && cw / ch > ratio) { const n = Math.ceil(cw / ratio); top *= n / ch; ch = n; }
                         }
+                        // A content box that is longer than the fitted box grows about the point of the layout: the anchor, or
+                        // the center of the text for `text-variable-anchor`, which MapLibre GL JS lays out at the center.
+                        const bx = anchors.length ? tx - ax : 0, by = anchors.length ? ty - ay : 0;
                         if (fit !== 'height') {
                             const f = fitAxis(meta.width, meta.stretchX, c?.[0] ?? 0, c?.[2] ?? meta.width, cw, unit);
-                            iw = f.len; ix = ax + left - f.off + iw / 2 + ox; gx = f.cuts;
+                            iw = f.len; ix = ax + bx + (left + ox - bx) * f.scale - f.off + iw / 2; gx = f.cuts;
                         } else ix = tx + ox;
                         if (fit !== 'width') {
                             const f = fitAxis(meta.height, meta.stretchY, c?.[1] ?? 0, c?.[3] ?? meta.height, ch, unit);
-                            ih = f.len; iy = ay + top - f.off + ih / 2 + oy; gy = f.cuts;
+                            ih = f.len; iy = ay + by + (top + oy - by) * f.scale - f.off + ih / 2; gy = f.cuts;
                         } else iy = ty + oy;
                     }
                     return {ix: ix + move[0], iy: iy + move[1], iw, ih, gx, gy};
@@ -874,7 +888,7 @@ export function placeLabels(
                     let box = point ? boxAround(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, iw * e, ih * e, a, ipad!, bt)
                         : iflat && (!!tr.pitch || flat) ? boxAround(qx, qy, bw, bh, held.ang, ipad!) : iflat ? boxAround(qx, qy, iw * r, ih * r, rot + bt, ipad!, bt) : boxAround(qx, qy, bw, bh, rot + bt, ipad!, bt);
                     if (!point && !line && flat && chosen >= 0) box = fittedBox(fit, chosen);
-                    else if (point ? flat : unturned && !iflat && l.flat) {
+                    else if (point ? flat : unturned && l.flat) {
                         // The box lies on the ground also for an icon that `icon-pitch-alignment` stands up (#2461): the box at the
                         // point has its size on the ground (`flatSize`), so it is lower on a tilted map (see `groundBox`).
                         // (Along a line the offset of `held` is turned by `base` and `icon-rotate`, and is turned back here.)
@@ -979,7 +993,9 @@ function followLine(
     // vertices of the label line, which it divides on the globe into steps of 64 tile units, so the test of the point
     // under each glyph (in the tile, at its place along the piece) gives nearly the same result without the division.
     const z = 2 ** it.id.z, behind = (u: number, v: number) => !!tr.globeness && tr.globe!.hidden(tr, (it.id.x + u / EXTENT) / z, (it.id.y + v / EXTENT) / z);
-    const spacing = l.spacing * EM * size, shift = (l.offset[1] + BASELINE) * EM * size; // drop the baseline so the text is centered on the line
+    // (The baseline drops so that the text is centered on the line. It is a part of the glyph, which is `fit` times as
+    // large; `text-offset` is a part of the spacing, as in MapLibre GL JS.)
+    const spacing = l.spacing * EM * size, shift = l.offset[1] * EM * size, drop = BASELINE * EM * size;
     const curve: number[] = [], ground: number[] = [], mids: number[] = [];
     let seg = 1, pen = start, last = NaN, bx = 0, by = 0;
     for (const advance of line.advances) {
@@ -1005,7 +1021,7 @@ function followLine(
         if (!Number.isNaN(last)) { let d = angle - last; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > 0.6 * (l.maxAngle ?? 45) / 45) return null; }
         last = angle;
         if (!k) { bx = -dy; by = dx; }
-        curve.push(cx + (bx * shift - dx * a / 2) * fit - ax, cy + (by * shift - dy * a / 2) * fit - ay, angle);
+        curve.push(cx + bx * shift + (bx * drop - dx * a / 2) * fit - ax, cy + by * shift + (by * drop - dy * a / 2) * fit - ay, angle);
         if (k) ground.push(Math.hypot(dx, dy), bx, by);
         mids.push(cx, cy);
         pen += a + spacing;
