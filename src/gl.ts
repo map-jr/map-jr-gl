@@ -2087,13 +2087,13 @@ export class GLRenderer {
     private paint = new Map<string, any[]>();
     /** Kept between frames and grown when necessary, as `textData` is: icons are built again on each frame. */
     private iconData = new Float32Array(0);
-    private iconQuads(labels: Placed[], custom: boolean, lookup: Scene['icon'], s: Scene): Float32Array {
+    private iconQuads(labels: Placed[], custom: boolean, lookup?: Scene['icon'], s?: Scene): Float32Array {
         let f = this.iconData, o = 0;
-        const layers = new Map(s.layers.map(L => [L.id, L])), still = new Map<string, boolean>();
+        const layers = new Map((s?.layers ?? []).map(L => [L.id, L])), still = new Map<string, boolean>();
         /** Whether the icons of a layer, or the images in its text, read single texels (`iconNearest`). */
         const nearest = (id: string, inText: boolean) => {
             const L = layers.get(id), key = id + inText;
-            if (!L) return false;
+            if (!L || !s) return false;
             if (!still.has(key)) still.set(key, inText ? !s.moving && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, s.moving));
             return still.get(key)!;
         };
