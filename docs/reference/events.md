@@ -41,6 +41,9 @@ const stop = map.listen('click', event => console.log(event.lngLat));
 | `pitchstart` | [`MapEventBase`](#mapeventbase)`<'pitchstart'>` | The pitch starts to change. |
 | `pitch` | [`MapEventBase`](#mapeventbase)`<'pitch'>` | The pitch changes. |
 | `pitchend` | [`MapEventBase`](#mapeventbase)`<'pitchend'>` | The pitch has stopped changing. |
+| `rollstart` | [`MapEventBase`](#mapeventbase)`<'rollstart'>` | The roll starts to change. |
+| `roll` | [`MapEventBase`](#mapeventbase)`<'roll'>` | The roll changes. |
+| `rollend` | [`MapEventBase`](#mapeventbase)`<'rollend'>` | The roll has stopped changing. |
 | `dragstart` | [`MapDragEvent`](#mapdragevent) | The user starts to drag the map. |
 | `drag` | [`MapDragEvent`](#mapdragevent) | The user drags the map. |
 | `dragend` | [`MapDragEvent`](#mapdragevent) | The user stops dragging the map. |

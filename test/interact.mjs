@@ -1153,6 +1153,30 @@ for (const mode of renderers) {
     const jumpOurs = await jumpEvents('ours'), jumpMl = await jumpEvents('ml');
     check(`[${mode}] maplibre-compat: jumpTo, setZoom and easeTo with duration 0 fire their events during the call, once and in the order of MapLibre GL JS, also during an easeTo (#2340)`,
         jumpOurs.includes('moveend:a |a') && jumpOurs === jumpMl, JSON.stringify({ours: jumpOurs, ml: jumpMl}));
+    // #1708: setRoll, the option roll of jumpTo and easeTo and the root `roll` of the style turn the camera as in MapLibre
+    // GL JS (served at /ml/): the same events, getRoll, the same project and unproject at a pitch, and the end of an ease.
+    const rollOf = lib => page.evaluate(async ([lib, mode]) => {
+        const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+        if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        const m = new mod.Map({container: el, renderer: mode, attributionControl: false, style: {version: 8, center: [5, 40], zoom: 10, roll: 20, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#123'}}]}});
+        const loaded = await Promise.race([new Promise(r => m.once('load', () => r(true))), new Promise(r => setTimeout(() => r(false), 15000))]);
+        const out = {loaded, style: m.getRoll()}, log = [], round = v => Math.round(v * 1e3) / 1e3;
+        for (const a of ['move', 'roll']) for (const s of ['start', '', 'end']) m.on(a + s, e => log.push(a + s + ':' + e.tag));
+        m.setRoll(30, {tag: 'a'});
+        out.events = log.join(' ');
+        m.jumpTo({pitch: 50, bearing: 10, roll: 190});
+        out.jumped = m.getRoll();
+        out.project = [m.project([5.02, 40.01]), m.project([4.99, 39.99])].map(p => [round(p.x), round(p.y)]);
+        out.unproject = [m.unproject([20, 150]), m.unproject([250, 120])].map(p => [round(p.lng * 1e3), round(p.lat * 1e3)]);
+        await new Promise(r => { m.once('moveend', r); m.easeTo({roll: -100, duration: 300}); });
+        out.eased = m.getRoll(); out.moving = m.isMoving();
+        m.remove(); el.remove();
+        return out;
+    }, [lib, mode]);
+    const rollOurs = await rollOf('ours'), rollMl = await rollOf('ml');
+    check(`[${mode}] maplibre-compat: setRoll, the roll of jumpTo and easeTo and of the style turn the camera as in MapLibre GL JS (#1708)`,
+        rollOurs.loaded && rollOurs.events.includes('rollend:a') && JSON.stringify(rollOurs) === JSON.stringify(rollMl), JSON.stringify({ours: rollOurs, ml: rollMl}));
     // #2340: a jumpTo during a pinch, while the reports of the worker come late, leaves `movestart` and `moveend` in pairs
     // (the pinch's late reports still fire their own `move`; its release did not fire a `moveend` with no `movestart`).
     if (mode === 'worker' && browserName === 'chromium') {

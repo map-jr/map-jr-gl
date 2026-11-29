@@ -41,7 +41,7 @@ new `key`.
 |---|---|---|---|
 | [`mapStyle`](#mapstyle) **required** | `string \| StylePair \| StyleSpecification` | | The style: a style object, the URL of a style, or `{light, dark}`, of which the map draws the style that matches `colorScheme`. |
 | [`view`](#view) | [`ViewInput`](types.md#viewinput)` \| null` | | The view that the application controls, for `v-model:view`. |
-| `initialView` | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing and pitch, or `bounds` to fit. |
+| `initialView` | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. |
 | `sources` | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
 | `layers` | `LayerInput[] \| null` | | Layers to add to the style. |
 | [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source. |

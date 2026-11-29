@@ -364,8 +364,8 @@ entries for them. TypeScript 7 removed `"node"`.
 
 The development build of `@map-jr/map-jr-gl` writes warnings for common mistakes, such as an id in
 `interactiveLayers` that is not in the style. The development build of `@map-jr/map-jr-gl/maplibre-compat` writes the
-warnings for mistakes and for options and methods of MapLibre GL JS that have no effect, such as the option
-`fadeDuration` or `setRoll(10)`; the production build of that entry writes none of them. With the map option
+warnings for mistakes and for options and methods of MapLibre GL JS that have no effect, such as the options
+`fadeDuration` and `rollEnabled`; the production build of that entry writes none of them. With the map option
 `strict: true`, these cases throw in both builds, and in the production build the error names only the option or
 method.
 

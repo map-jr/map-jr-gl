@@ -19,7 +19,7 @@ import {imagePixels} from './exact-pixels.ts';
 import {RARE_LAYERS} from './gl-names.ts';
 
 export interface CameraOptions {
-    center?: LngLatLike; zoom?: number; bearing?: number; pitch?: number; /** Space at the edges covered by other things: top, right, bottom, left. */ padding?: [number, number, number, number];
+    center?: LngLatLike; zoom?: number; bearing?: number; pitch?: number; /** The roll in degrees. */ roll?: number; /** Space at the edges covered by other things: top, right, bottom, left. */ padding?: [number, number, number, number];
     /** The height of the map center in meters, kept until it is set again (`setCenterElevation`); `null` puts the center on the ground. */
     elevation?: number | null;
 }
@@ -98,7 +98,7 @@ export type Command =
     /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). */
     | {type: 'cameraUpdate'; fn: ((tr: Transform) => void) | null};
 export type EngineEvent =
-    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean;
+    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean;
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
         grab?: [number, number, number];
         /** The number of the last command that the engine has applied (see `seq` in map.ts). */
@@ -419,7 +419,7 @@ export class Engine {
         Object.assign(this.tr, {minZoom: o.minZoom ?? -2, maxZoom: o.maxZoom ?? 22, maxPitch: o.maxPitch ?? 60, worldCopies: o.worldCopies ?? true});
         // (The projection decides how the camera is kept on the map: a globe is not kept inside the height of the world.)
         this.tr.globeStops = globeStops(o.style.projection?.type);
-        this.tr.set(o.center, o.zoom, o.bearing, o.pitch);
+        this.tr.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
         if (o.requests) { this.rules = o.requests; for (const b of backends) b.setRequests(o.requests, this.ask); }
         this.answered = o.early;
         this.setStyle(o.style, true);
@@ -953,7 +953,7 @@ export class Engine {
                 return;
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
                 if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
-                if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch); if (c.center || c.zoom !== undefined) this.centreGiven = true;
+                if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch, c.roll); if (c.center || c.zoom !== undefined) this.centreGiven = true;
                 if (c.elevation !== undefined && (this.heldElevation = c.elevation) === null) this.centreGiven = true;
                 break;
             case 'ease': {
@@ -961,15 +961,14 @@ export class Engine {
                 const to = new Transform();
                 // (The target is constrained as a jump is: it needs the size, the padding and the bounds of the map.)
                 Object.assign(to, tr, {padding: c.padding ?? tr.padding});
-                to.set(c.center, c.zoom, c.bearing, c.pitch);
-                let db = to.bearing - tr.bearing;
-                db = ((db + 180) % 360 + 360) % 360 - 180;
+                to.set(c.center, c.zoom, c.bearing, c.pitch, c.roll);
+                const short = (d: number) => ((d + 180) % 360 + 360) % 360 - 180, db = short(to.bearing - tr.bearing);
                 // On the globe the zoom is animated as the zoom that the same size of the globe has at the equator, so
                 // that the globe keeps its size while the center moves north or south (as in MapLibre GL JS).
                 const globe = !!tr.globeness && !c.around, z = (t: Transform) => globe ? t.zoom + keepSize(t.lat, 0) : t.zoom;
                 const fly = c.fly && flight(tr, to, c.fly, c.duration, globe);
                 this.ease = {
-                    from: [mercX(tr.lng), mercY(tr.lat), z(tr), tr.bearing, tr.pitch, ...tr.padding], to: [mercX(to.lng), mercY(to.lat), z(to), tr.bearing + db, to.pitch, ...(c.padding ?? tr.padding)],
+                    from: [mercX(tr.lng), mercY(tr.lat), z(tr), tr.bearing, tr.pitch, ...tr.padding, tr.roll], to: [mercX(to.lng), mercY(to.lat), z(to), tr.bearing + db, to.pitch, ...(c.padding ?? tr.padding), tr.roll + short(to.roll - tr.roll)],
                     start: performance.now(), duration: Math.max(1, fly ? fly[5] : c.duration), around: c.around, easing: c.easing, fly: fly && fly[2] ? fly : undefined,
                     anchor: c.around ? tr.unproject(c.around[0], c.around[1]) : undefined, globe,
                     way: globe ? [tr.lng, tr.lat, ((to.lng - tr.lng) % 360 + 540) % 360 - 180, to.lat - tr.lat] : undefined,
@@ -1272,7 +1271,7 @@ export class Engine {
             }
             tr.zoom = v[2];
             tr.padding = [v[5], v[6], v[7], v[8]];
-            tr.set(undefined, undefined, v[3], v[4]);
+            tr.set(undefined, undefined, v[3], v[4], v[9]);
             if (e.around && e.anchor) tr.setLocationAt(e.anchor[0], e.anchor[1], e.around[0], e.around[1]);
             else if (e.way) { [tr.lng, tr.lat] = globeWay(e.way, part); tr.constrain(); }
             else { tr.lng = lngFromMerc(v[0]); tr.lat = latFromMerc(v[1]); tr.constrain(); }
@@ -1725,7 +1724,7 @@ export class Engine {
         if (tr.zoom !== this.zoomSeen) { if (!Number.isNaN(this.zoomSeen)) this.zoomMovedAt = began; this.zoomSeen = tr.zoom; }
         const cameraAnimating = this.animate(now), animating = cameraAnimating;
         // (As in MapLibre GL JS, the camera that the function returns is the one that the frame draws, #1711.)
-        const cameraNow = () => [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.elevation, ...tr.padding];
+        const cameraNow = () => [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding];
         if (this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === cameraNow()[i])) {
             try { this.cameraUpdate(tr); } catch (e) { this.emit({type: 'error', message: String((e as Error)?.message ?? e)}); }
             this.cameraUpdated = cameraNow();
@@ -1979,7 +1978,7 @@ export class Engine {
             for (const [key, t] of old.slice(0, this.tiles.size - keep)) this.dropTile(key, t);
         }
 
-        const camera = `${tr.padding},${tr.lng},${tr.lat},${tr.zoom},${tr.bearing},${tr.pitch},${Math.round(tr.elevation)},${this.exaggeration}`, cameraChanged = camera !== this.lastCamera;
+        const camera = `${tr.padding},${tr.lng},${tr.lat},${tr.zoom},${tr.bearing},${tr.pitch},${tr.roll},${Math.round(tr.elevation)},${this.exaggeration}`, cameraChanged = camera !== this.lastCamera;
         // (The first camera of the map is not a movement: a map that starts is at rest, and the wait for a camera that
         // has just stopped would hold up the first `idle` by a fifth of a second, #436.)
         // (Nor is a new height of the ground under the camera, which comes with the elevation data of 3D terrain and not
@@ -2004,7 +2003,7 @@ export class Engine {
             this.placeDirty = false;
             this.lastPlace = now;
             this.placeZoom = tr.zoom;
-            this.placeAngle = -tr.bearing * Math.PI / 180;
+            this.placeAngle = -tr.turn * Math.PI / 180;
             const keep = new Set<string>(), resets = this.atlas.resets, start = performance.now();
             // (A label with several anchors tries the one that it shows first, as in MapLibre GL JS.)
             const shown = (key: string) => { const st = this.labels.get(key); return st?.target ? st.placed.anchor : undefined; };
@@ -2030,7 +2029,7 @@ export class Engine {
         }
         const labels: Placed[] = [];
         let fading = false;
-        const turn = -tr.bearing * Math.PI / 180 - this.placeAngle, at: [number, number, number] = [0, 0, 0], far = tr.depthRange()[1];
+        const turn = -tr.turn * Math.PI / 180 - this.placeAngle, at: [number, number, number] = [0, 0, 0], far = tr.depthRange()[1];
         // (The `text-translate` and `icon-translate` of each symbol layer in this frame, for `moveLabel`.)
         const moves = new Map<string, unknown[][]>(), movesOf = (id: string) => {
             let m = moves.get(id);
@@ -2100,7 +2099,7 @@ export class Engine {
         if (cameraChanged || animating !== this.moving) {
             this.lastCamera = camera;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, elevation: tr.elevation, exaggeration: this.exaggeration, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const busy = animating || fading || began < this.transitionEnd || this.placeDirty || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && this.demLoading;
@@ -2166,11 +2165,11 @@ export class Engine {
      */
     private iconBox(L: CompiledLayer, w: number, h: number, size: number, turn: number, pad: number | readonly number[], f?: Feature, move = screenTranslate(L.p.iconTranslate.eval(this.tr.zoom), L.p.iconTranslateAnchor.eval(this.tr.zoom), this.tr.bearing)) {
         const z = this.tr.zoom, anchor = L.p.iconAnchor.eval(z, f) as string, offset = L.p.iconOffset.eval(z, f) as number[];
-        const angle = (L.p.iconAlign.eval(z, f) === 'map' ? -this.tr.bearing * Math.PI / 180 : 0) + turn, c = Math.cos(angle), s = Math.sin(angle);
+        const angle = (L.p.iconAlign.eval(z, f) === 'map' ? -this.tr.turn * Math.PI / 180 : 0) + turn, c = Math.cos(angle), s = Math.sin(angle);
         // (`icon-offset` and the shift of `icon-anchor` turn with the icon; `icon-translate` does not.)
         const ox = (offset[0] + (anchor.includes('left') ? 0.5 : anchor.includes('right') ? -0.5 : 0) * w) * size, oy = (offset[1] + (anchor.includes('top') ? 0.5 : anchor.includes('bottom') ? -0.5 : 0) * h) * size;
         // (As in placement, `text-rotation-alignment` decides whether the box is turned by the bearing; #2037.)
-        const bt = L.p.placement.eval(z, f) === 'point' && L.p.textAlign.eval(z, f) === 'map' && (!this.tr.pitch || L.p.textPitch.eval(z, f) === 'viewport') ? -this.tr.bearing * Math.PI / 180 : 0;
+        const bt = L.p.placement.eval(z, f) === 'point' && L.p.textAlign.eval(z, f) === 'map' && (!this.tr.pitch || L.p.textPitch.eval(z, f) === 'viewport') ? -this.tr.turn * Math.PI / 180 : 0;
         return boxAround(ox * c - oy * s + move[0], ox * s + oy * c + move[1], w * size, h * size, turn + bt, pad, bt);
     }
 

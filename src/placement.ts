@@ -563,7 +563,7 @@ export function placeLabels(
     const cover = new Map<number, TileID[]>(), keys = new Map<string, number>();
     const twins = new Map<string, {layer: string; group?: string; box: Box; x: number; y: number; justify?: number}>();
     const margin = 100;
-    const north = -tr.bearing * Math.PI / 180; // the angle on the screen of the direction that is up on the map
+    const north = -tr.turn * Math.PI / 180; // the angle on the screen of the direction that is up on the map (with the roll)
     const grids = new Map<string | undefined, CollisionGrid>();
     for (let li = layers.length - 1; li >= 0; li--) {
         const L = layers[li];
