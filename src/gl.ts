@@ -115,14 +115,19 @@ const FLAT = [1, 0, 0];
 const PATTERN_GLSL = `uniform sampler2D u_img; uniform vec4 u_rect; uniform vec2 u_tex;
 vec4 tile(vec2 p) { return texture(u_img, (u_rect.xy + clamp(fract(p) * u_rect.zw, vec2(0.5), u_rect.zw - 0.5)) / u_tex); }`;
 
+/** The values of `*-layer-blend` that the shader `composite` computes from a copy of the colors underneath (u_mode). */
+const BLEND_MODES = ['overlay', 'color', 'luminosity', 'multiply', 'difference', 'exclusion', 'soft-light', 'hard-light', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hue', 'saturation'];
+
 const BUILTIN = {
     // Draws a whole layer, rendered separately, onto the map in one go (layer-wide opacity and blending).
     composite: [`layout(location=0) in vec2 a_pos; out vec2 v_uv;
 void main() { v_uv = a_pos; gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
 uniform sampler2D u_layer; uniform sampler2D u_below; uniform float u_opacity; uniform int u_mode; in vec2 v_uv; out vec4 o;
 // Blend modes that cannot be expressed as a GPU blend function work from a copy of what is underneath
-// (formulas from the W3C Compositing specification). 1: overlay, 2: color, 3: luminosity, 4: multiply.
+// (formulas from the W3C Compositing specification). u_mode is 1 + the index in BLEND_MODES.
 float lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
+float sat(vec3 c) { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
+vec3 setSat(vec3 c, float s) { float lo = min(c.r, min(c.g, c.b)), d = sat(c); return d > 0.0 ? (c - lo) * s / d : vec3(0.0); }
 vec3 setLum(vec3 c, float l) {
   c += l - lum(c);
   float lo = min(c.r, min(c.g, c.b)), hi = max(c.r, max(c.g, c.b)), m = lum(c);
@@ -131,13 +136,31 @@ vec3 setLum(vec3 c, float l) {
   return c;
 }
 vec3 overlay(vec3 b, vec3 s) { return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b)); }
+vec3 mixed(vec3 b, vec3 s) {
+  if (u_mode == 1) return overlay(b, s);
+  if (u_mode == 2) return setLum(s, lum(b));
+  if (u_mode == 3) return setLum(b, lum(s));
+  if (u_mode == 4) return s * b;
+  if (u_mode == 5) return abs(b - s);
+  if (u_mode == 6) return b + s - 2.0 * b * s;
+  if (u_mode == 7) {
+    vec3 d = mix(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, step(b, vec3(0.25)));
+    return mix(b - (1.0 - 2.0 * s) * b * (1.0 - b), b + (2.0 * s - 1.0) * (d - b), step(0.5, s));
+  }
+  if (u_mode == 8) return overlay(s, b);
+  if (u_mode == 9) return min(b, s);
+  if (u_mode == 10) return max(b, s);
+  if (u_mode == 11) return mix(min(vec3(1.0), b / max(1.0 - s, 1e-6)), vec3(0.0), step(b, vec3(0.0)));
+  if (u_mode == 12) return mix(1.0 - min(vec3(1.0), (1.0 - b) / max(s, 1e-6)), vec3(1.0), step(1.0, b));
+  if (u_mode == 13) return setLum(setSat(s, sat(b)), lum(b));
+  return setLum(setSat(b, sat(s)), lum(b));
+}
 void main() {
   vec4 s = texture(u_layer, v_uv) * u_opacity;
   if (u_mode == 0) { o = s; return; }
   vec4 b = texture(u_below, v_uv);
   vec3 sc = s.a > 0.0 ? s.rgb / s.a : vec3(0.0), bc = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
-  vec3 mixed = u_mode == 1 ? overlay(bc, sc) : u_mode == 2 ? setLum(sc, lum(bc)) : u_mode == 3 ? setLum(bc, lum(sc)) : sc * bc;
-  o = vec4((1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + s.a * b.a * mixed, s.a + b.a - s.a * b.a);
+  o = vec4((1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + s.a * b.a * mixed(bc, sc), s.a + b.a - s.a * b.a);
 }`],
     // The sky (the `sky` of the style): a quad over the screen. u_sky has the distance of the horizon line in device
     // pixels along its normal (u_sky.zw, up on the screen, turned by the roll) and the height of the band in which
@@ -1799,7 +1822,7 @@ export class GLRenderer {
         gl.bindTexture(gl.TEXTURE_2D, null);
         this.drawLayers(s, tr, bySource, target, pass, L);
         gl.bindFramebuffer(gl.FRAMEBUFFER, back);
-        const u = this.use('composite', tr), mode = ['overlay', 'color', 'luminosity', 'multiply'].indexOf(blend) + 1;
+        const u = this.use('composite', tr), mode = BLEND_MODES.indexOf(blend) + 1;
         gl.uniform1i(u.u_mode, mode);
         if (mode) {
             // These modes compute the result from the colors underneath, so those are copied and the output replaces them.

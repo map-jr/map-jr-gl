@@ -4377,6 +4377,67 @@ for (const renderer of ['main', 'worker']) {
     } catch (e) { check('the test of a map removed during its restart was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// `*-layer-blend` (#2758): each value draws the formula B(backdrop, source) of the W3C Compositing specification
+// (https://www.w3.org/TR/compositing-1/#blending). An opaque fill covers one column for each value over an opaque
+// background of another color, so the pixel in the middle of a column is B itself, computed here from the formulas.
+{
+    const lum = c => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    const clip = c => {
+        const l = lum(c), lo = Math.min(...c), hi = Math.max(...c);
+        if (lo < 0) c = c.map(v => l + (v - l) * l / (l - lo));
+        if (hi > 1) c = c.map(v => l + (v - l) * (1 - l) / (hi - l));
+        return c;
+    };
+    const setLum = (c, l) => clip(c.map(v => v + l - lum(c)));
+    const sat = c => Math.max(...c) - Math.min(...c);
+    const setSat = (c, s) => { const lo = Math.min(...c), d = sat(c); return c.map(v => d > 0 ? (v - lo) * s / d : 0); };
+    const each = f => (b, s) => b.map((v, i) => f(v, s[i]));
+    const hard = (b, s) => s <= 0.5 ? 2 * b * s : 1 - 2 * (1 - b) * (1 - s);
+    const modes = {
+        normal: (b, s) => s, multiply: each((b, s) => b * s), screen: each((b, s) => b + s - b * s), overlay: each((b, s) => hard(s, b)),
+        darken: each(Math.min), lighten: each(Math.max), difference: each((b, s) => Math.abs(b - s)), exclusion: each((b, s) => b + s - 2 * b * s),
+        'hard-light': each(hard), 'plus-lighter': each((b, s) => Math.min(1, b + s)),
+        'soft-light': each((b, s) => s <= 0.5 ? b - (1 - 2 * s) * b * (1 - b) : b + (2 * s - 1) * ((b <= 0.25 ? ((16 * b - 12) * b + 4) * b : Math.sqrt(b)) - b)),
+        'color-dodge': each((b, s) => b === 0 ? 0 : s === 1 ? 1 : Math.min(1, b / (1 - s))),
+        'color-burn': each((b, s) => b === 1 ? 1 : s === 0 ? 0 : 1 - Math.min(1, (1 - b) / s)),
+        hue: (b, s) => setLum(setSat(s, sat(b)), lum(b)), saturation: (b, s) => setLum(setSat(b, sat(s)), lum(b)),
+        color: (b, s) => setLum(s, lum(b)), luminosity: (b, s) => setLum(b, lum(s)),
+    };
+    // (The red of the backdrop is below 0.25 and the source has channels above and below 0.5, so that soft-light takes each branch.)
+    const below = [51, 153, 204], above = [204, 102, 77], names = Object.keys(modes);
+    const want = names.map(n => modes[n](below.map(v => v / 255), above.map(v => v / 255)).map(v => Math.round(v * 255)));
+    for (const renderer of renderers) {
+        const page = await browser.newPage({viewport: {width: 640, height: 80}});
+        try {
+            await page.goto(origin + '/bench');
+            await page.evaluate(async ({renderer, names, below, above}) => {
+                const lib = await import('/dist/map-jr-gl.js');
+                const idle = async map => { for (const end = Date.now() + 20000; !map.state.get().idle && Date.now() < end;) await new Promise(r => setTimeout(r, 50)); };
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:640px;height:80px;z-index:9'}));
+                const background = {id: 'bg', type: 'background', paint: {'background-color': `rgb(${below})`}};
+                const spec = {style: {version: 8, sources: {}, layers: [background]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
+                const map = lib.createMap(el, spec);
+                await idle(map);
+                // One column of 30 pixels for each of the 17 values, 6 pixels apart.
+                const column = i => { const [w, n] = map.unproject({x: 36 * i + 3, y: 10}), [e, s] = map.unproject({x: 36 * i + 33, y: 70}); return [[w, n], [e, n], [e, s], [w, s], [w, n]]; };
+                const sources = Object.fromEntries(names.map((n, i) => [n, {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [column(i)]}}}]));
+                const layers = names.map(n => ({id: n, type: 'fill', source: n, paint: {'fill-color': `rgb(${above})`, 'fill-antialias': false, 'fill-layer-blend': n}}));
+                map.update({...spec, style: {version: 8, sources, layers: [background, ...layers]}});
+                await new Promise(r => setTimeout(r, 300));
+                await idle(map);
+                await new Promise(r => setTimeout(r, 300));
+            }, {renderer, names, below, above});
+            const got = await page.evaluate(async ({png, count}) => {
+                const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
+                c.drawImage(bitmap, 0, 0);
+                return Array.from({length: count}, (_, i) => Array.from(c.getImageData(36 * i + 18, 40, 1, 1).data.slice(0, 3)));
+            }, {png: (await page.screenshot()).toString('base64'), count: names.length});
+            const wrong = names.flatMap((n, i) => want[i].some((v, k) => Math.abs(v - got[i][k]) > 3) ? [`${n}: ${got[i]} (want ${want[i]})`] : []);
+            check(`[${renderer}] each value of *-layer-blend draws the formula of the W3C Compositing specification over an opaque backdrop (#2758)`, !wrong.length, wrong.join('; '));
+        } catch (e) { check(`[${renderer}] the test of the values of *-layer-blend was completed`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
+}
 // A warning about an unsupported expression comes once on the page, not once for each thread that compiles the layer (#1141).
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
