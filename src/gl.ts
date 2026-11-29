@@ -1542,6 +1542,9 @@ export class GLRenderer {
             // What the batches of the layer have set for the program in use, so that a value that is the same for each
             // tile (the zoom part, the scale, the constants of the attributes without a buffer) goes to the GPU one time
             // for the layer and not for each tile: these calls were most of the time of a frame on the page's thread.
+            // The picture of a ground tile (3D terrain) has its own zoom: a pixel of the map is 2^(zoom - map zoom) of its
+            // pixels, and line-width is in pixels of the map, as in MapLibre GL JS (#2747).
+            const px = pass === 'ground' ? 2 ** (s.tr.zoom - zoom) : 1;
             let lastU: unknown, zt = NaN, scale = NaN, dash = NaN, cam = false, ones1 = false, ones3 = false, ones4 = false, zero6 = false, zero7 = false, ones10 = false;
             draw: for (const it of patterned ? [] : items) for (const b of parts(it, L.id)) {
                 // (The height of the cells of a batch whose heights the layer gives.)
@@ -1640,12 +1643,14 @@ export class GLRenderer {
                 }
                 if (b.type === 'circle' && !(b.stroke! & 1) && !ones10) { gl.vertexAttrib4f(10, 1, 1, 1, 1); ones10 = true; }
                 if (b.type === 'line' || b.type === 'circle') {
-                    if (it.scale !== scale) gl.uniform1f(u.u_scale, scale = it.scale);
+                    // (In the picture of a ground tile, a width is in pixels of the map, as a translation is: see `translated`.)
+                    const sc = it.scale * px;
+                    if (sc !== scale) gl.uniform1f(u.u_scale, scale = sc);
                     if (!cam) { gl.uniform1f(u.u_cam, tr.cameraDistance); cam = true; }
                 }
                 if (b.type === 'line') {
                     // Dashes are sized at whole zoom levels so they stretch, rather than crawl, while zooming.
-                    const d = it.scale / 2 ** (zoom - Math.floor(zoom));
+                    const d = it.scale * px / 2 ** (zoom - Math.floor(zoom));
                     if (d !== dash) gl.uniform1f(u.u_dashScale, dash = d);
                 }
                 if (extrude) {

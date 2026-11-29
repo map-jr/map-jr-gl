@@ -92,7 +92,9 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
         cover.zoom = id.z;
         // (A little less than the tile: a view that ends exactly on the tile's edge would take the tiles beyond it too.)
         cover.width = cover.height = TILE_SIZE - 2;
-        const ideal = image ? this.viewCover(source).filter((t: TileID) => touches(t, id)) : cover.tileCover(src.minzoom, src.maxzoom, src.tileSize);
+        // (The picture's view is in the world of wrap 0, so an image tile of another copy of the world is drawn there too,
+        // and not one world beside the picture; #2747.)
+        const ideal = image ? this.viewCover(source).filter((t: TileID) => touches(t, id)).map((t: TileID) => t.w ? {...t, w: 0} : t) : cover.tileCover(src.minzoom, src.maxzoom, src.tileSize);
         // A layer with fill-translate or line-translate also moves the parts of the neighbor tiles into this picture, so
         // those tiles are drawn into it too (see `translated` in drawLayers). Otherwise a moved shape ends at the edge of
         // the ground tile, and on the globe, whose tiles keep nothing past their edges, it has gaps (#2013).
@@ -147,8 +149,10 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     // A picture with fill-translate or line-translate is moved by pixels of the map at its zoom, and with the anchor
     // viewport also turned by its bearing: it is drawn again for a new zoom or bearing when the map is still (as the
     // lit relief is, see updateDrapes), as MapLibre GL JS draws its pictures again for a new zoom.
+    // A picture with a line is drawn again for a new zoom in the same way: line-width is in pixels of the map too (#2747).
     const zt0 = Math.floor(tr.zoom) + 0.75, moved = this.layers.filter((l: CompiledLayer) => moves(l, zt0));
-    const shift = moved.length ? `${tr.zoom}|${moved.some((l: CompiledLayer) => l.p.translateAnchor.eval(zt0) === 'viewport') ? tr.bearing : ''}` : '';
+    const lines = this.layers.some((l: CompiledLayer) => l.type === 'line' && l.visible && zt0 >= l.minzoom && zt0 < l.maxzoom);
+    const shift = moved.length || lines ? `${tr.zoom}|${moved.some((l: CompiledLayer) => l.p.translateAnchor.eval(zt0) === 'viewport') ? tr.bearing : ''}` : '';
     for (const id of tr.tileCover(0, 22, TILE_SIZE).slice(0, 96)) { // nearest first; a cap keeps odd views affordable
         // Each tile's picture is drawn once for a whole level of zoom: with the style as it is three quarters of the way
         // through the level of the map, and stretched as the map zooms inside that level. A ground tile can be of a
@@ -215,7 +219,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         mesh.used = this.frameNo;
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
-        out.push({id, key: tkey, matrix: tr.tileMatrix4(id), view, items, signature, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
+        out.push({id, key: tkey, matrix: tr.tileMatrix4(id), view, items, signature, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size || lines ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }
@@ -341,6 +345,10 @@ export function updateDrapes(this: any, s: Scene) {
         gl.viewport(0, 0, size, size);
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
+        // The picture is not bound to unit 0, where drawTerrain and generateMipmap leave the last one: a program whose
+        // sampler reads that unit would make a loop with the framebuffer, and WebGL then drops its draws (#2747).
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, null);
         this.around = t.around;
         this.drawLayers(s, t.view, t.items, [size, size], 'ground');
         this.around = undefined;
