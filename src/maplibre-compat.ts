@@ -98,7 +98,7 @@ export class Marker extends CoreMarker {
     constructor(options: MarkerOptions = {}) { super(options); this.setSubpixelPositioning(!!options.subpixelPositioning); }
     /**
      * Places the marker on fractions of a pixel (`true`) or on whole pixels (`false`, the default). As in MapLibre GL JS,
-     * a marker without it is on fractions of a pixel while the map moves and on a whole pixel after `moveend` (#2160), except that `setLngLat` always rounds (#2226).
+     * a marker without it is on fractions of a pixel while the map moves and on a whole pixel after `moveend` (#2160), and `setLngLat` rounds even while the map moves (#2226).
      */
     setSubpixelPositioning(value: boolean) { this.round = value ? Number : v => this.map?.isMoving() && !this.rounding ? v : Math.round(v); this.update(); return this; }
     /** True while `setLngLat` updates the position: MapLibre GL JS rounds that update even while the map moves (#2226). */
