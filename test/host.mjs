@@ -718,7 +718,7 @@ for (const renderer of renderers) {
             const host = t.lib.createMap(el, spec);
             const flat = await covered(host);
             host.update({...spec, terrain: {source: 'dem', exaggeration: 20}});
-            const raised = await covered(host), ground = Math.round(host._map.getCenterElevation());
+            const raised = await covered(host), ground = Math.round(await host.queryElevation([0, 0]));
             host.destroy(); el.remove();
             return {flat, raised, ground};
         }, renderer);
