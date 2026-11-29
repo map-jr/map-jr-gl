@@ -777,7 +777,7 @@ for (const mode of renderers) {
                 return (await done()).replace(/ drag\b/g, '');
             };
             const fingers = (d, x = 0) => [{x: 200 - d + x, y: 200, id: 1}, {x: 200 + d + x, y: 200, id: 2}];
-            const pinch = async (lib, {ease, stop, pan, release, then, fast} = {}) => {
+            const pinch = async (lib, {ease, stop, pan, release, then, fast, lift, drag} = {}) => {
                 await setup(lib);
                 await mark('|a');
                 await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(40)});
@@ -790,6 +790,11 @@ for (const mode of renderers) {
                 else await page.waitForFunction(z => Math.abs(window.gestureMap.getZoom() - z) < 1e-3, 4 + Math.log2(20 * 1.2 ** 10 / 40), {timeout: 8000, polling: 'raf'}).catch(() => {});
                 if (ease) { await call('b', `m.easeTo({center: [12, 46], duration: ${release ? 2000 : 300}})`); await (release || stop ? until('move') : until('moveend')); }
                 if (stop) await call('s', 'm.stop()');
+                // (One finger lifts, and the other stays down for a while: the pinch ends at the first lift, #2651. A pinch whose
+                // center moved ends its zoom there, and its drag goes on until the last finger lifts. CDP lifts the finger that the list names.)
+                if (lift) { await mark('|up1'); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: [fingers(fast ? 20 * 1.2 ** 10 : 90, pan ? 40 : 0)[0]]}); await until(pan ? 'zoomend' : 'moveend', 1, '|up1'); await frames(10); }
+                // (The finger that stays down then drags the map by itself, as in MapLibre GL JS.)
+                if (drag) { await mark('|drag'); for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{...fingers(90)[1], x: fingers(90)[1].x + i * 6}]}); await frames(1); } await frames(10); }
                 await mark('|up'); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
                 if (!then) return done();
                 // (The release ends the ease with its own `moveend`, before the end events of the pinch, #2605.)
@@ -813,6 +818,10 @@ for (const mode of renderers) {
                 // drag events. In about one run of 15 Chromium splits a touch move into one event for each finger, and MapLibre
                 // GL JS, which averages the moves of each event, pans and fires them: its log leaves them out.)
                 ['a pinch released while it zooms fast', l => pinch(l, {fast: true}).then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => !/movestart.*movestart|\bdrag/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
+                ['a pinch whose fingers lift one at a time', l => pinch(l, {lift: true}), log => /\|up1 zoomend moveend \|up idle$/.test(log)],
+                ['a pinch whose center moves, with fingers that lift one at a time', l => pinch(l, {pan: true, lift: true}), log => /\|up1 zoomend \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1').replace('dragend move moveend', 'dragend moveend')],
+                ['a pinch whose fingers lift one at a time, with a drag of the last finger', l => pinch(l, {lift: true, drag: true}), log => /\|up1 zoomend moveend \|drag movestart dragstart move drag( move drag)* \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/drag( move drag)* \|up/, 'drag |up').replace('dragend move moveend', 'dragend moveend')],
+                ['a pinch whose first finger lifts while it zooms fast', l => pinch(l, {fast: true, lift: true}).then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => /\|up1 zoomend( zoomstart move zoom zoomend)? moveend \|up idle$/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
                 ['an easeTo() during a pinch', l => pinch(l, {ease: true})],
                 ['stop() during a pinch', l => pinch(l, {stop: true})],
                 ['stop() during an easeTo() in a pinch', l => pinch(l, {ease: true, stop: true})],
