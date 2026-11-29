@@ -121,7 +121,7 @@ const BUILTIN = {
 void main() { v_uv = a_pos; gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
 uniform sampler2D u_layer; uniform sampler2D u_below; uniform float u_opacity; uniform int u_mode; in vec2 v_uv; out vec4 o;
 // Blend modes that cannot be expressed as a GPU blend function work from a copy of what is underneath
-// (formulas from the W3C Compositing specification). 1: overlay, 2: color, 3: luminosity.
+// (formulas from the W3C Compositing specification). 1: overlay, 2: color, 3: luminosity, 4: multiply.
 float lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
 vec3 setLum(vec3 c, float l) {
   c += l - lum(c);
@@ -136,7 +136,7 @@ void main() {
   if (u_mode == 0) { o = s; return; }
   vec4 b = texture(u_below, v_uv);
   vec3 sc = s.a > 0.0 ? s.rgb / s.a : vec3(0.0), bc = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
-  vec3 mixed = u_mode == 1 ? overlay(bc, sc) : u_mode == 2 ? setLum(sc, lum(bc)) : setLum(bc, lum(sc));
+  vec3 mixed = u_mode == 1 ? overlay(bc, sc) : u_mode == 2 ? setLum(sc, lum(bc)) : u_mode == 3 ? setLum(bc, lum(sc)) : sc * bc;
   o = vec4((1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + s.a * b.a * mixed, s.a + b.a - s.a * b.a);
 }`],
     // The sky (the `sky` of the style): a quad over the screen. u_sky has the horizon line in device pixels from the
@@ -1780,7 +1780,7 @@ export class GLRenderer {
         gl.bindTexture(gl.TEXTURE_2D, null);
         this.drawLayers(s, tr, bySource, target, pass, L);
         gl.bindFramebuffer(gl.FRAMEBUFFER, back);
-        const u = this.use('composite', tr), mode = ['overlay', 'color', 'luminosity'].indexOf(blend) + 1;
+        const u = this.use('composite', tr), mode = ['overlay', 'color', 'luminosity', 'multiply'].indexOf(blend) + 1;
         gl.uniform1i(u.u_mode, mode);
         if (mode) {
             // These modes compute the result from the colors underneath, so those are copied and the output replaces them.
@@ -1791,9 +1791,9 @@ export class GLRenderer {
             gl.uniform1i(u.u_below, 1);
             gl.disable(gl.BLEND);
         }
-        // Colors are premultiplied. Multiply is exact over an opaque map, which is what lies beneath in practice.
-        if (blend === 'multiply') gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
-        else if (blend === 'screen') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+        // Colors are premultiplied. Multiply works from the copy too: a blend function (DST_COLOR, ONE_MINUS_SRC_ALPHA)
+        // is exact only over opaque pixels and draws nothing over a transparent backdrop (#2720).
+        if (blend === 'screen') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
         else if (blend === 'plus-lighter') gl.blendFunc(gl.ONE, gl.ONE);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, t.tex);

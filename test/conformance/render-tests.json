@@ -738,7 +738,7 @@
 "line-layer-blend/plus-lighter": "match",
 "line-layer-blend/screen": "match",
 "line-layer-blend/terrain": "differ",
-"line-layer-blend/transparent-backdrop": "differ",
+"line-layer-blend/transparent-backdrop": "match",
 "line-layer-opacity/default": "match",
 "line-layer-opacity/function": "match",
 "line-layer-opacity/global-state": "match",
