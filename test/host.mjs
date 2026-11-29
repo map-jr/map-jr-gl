@@ -6092,6 +6092,43 @@ if ((only ?? 'main') === 'main') {
     } catch (e) { check('circle-pitch-alignment: map on the globe was checked', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// The globe at zoom 2 over [0, 70] mixes tiles of zoom 2 and zoom 3, which meet near 66.5° N (#2558). A side of a
+// tile next to a lower tile takes the points of that tile, so the background covers the seam. Before the fix, pixels
+// of the page (magenta) showed through inside the globe along the seam.
+if ((only ?? 'main') === 'main') {
+    const page = await browser.newPage({viewport: {width: 800, height: 600}});
+    try {
+        await page.goto(`${origin}/bench`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:99;background:#f0f'}));
+            const lines = {type: 'FeatureCollection', features: []};
+            for (let lng = -180; lng < 180; lng += 10) lines.features.push({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: Array.from({length: 171}, (_, i) => [lng, -85 + i])}});
+            const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}]},
+                data: {lines}, layers: [{id: 'l', type: 'line', source: 'lines', paint: {'line-color': '#00f'}}],
+                projection: {type: 'globe'}, initialView: {center: [0, 70], zoom: 2}, renderer: 'main', attribution: false});
+            await new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
+        });
+        const b64 = (await page.screenshot({clip: {x: 0, y: 0, width: 800, height: 600}})).toString('base64');
+        const holes = await page.evaluate(async b64 => {
+            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: 800, height: 600}).getContext('2d'); c.drawImage(img, 0, 0);
+            const d = c.getImageData(0, 0, 800, 600).data, back = (x, y) => { const k = (y * 800 + x) * 4; return d[k] > 230 && d[k + 1] < 40 && d[k + 2] > 230; };
+            // A hole is a pixel of the page with a pixel of the globe within 4 px on each of its four sides.
+            const at = [];
+            for (let y = 5; y < 595; y++) for (let x = 5; x < 795; x++) {
+                if (!back(x, y)) continue;
+                const near = (dx, dy) => [1, 2, 3, 4].some(s => !back(x + dx * s, y + dy * s));
+                if (near(-1, 0) && near(1, 0) && near(0, -1) && near(0, 1)) at.push([x, y]);
+            }
+            let gray = 0;
+            for (let k = 0; k < d.length; k += 4) if (d[k] > 190 && d[k] < 220 && d[k + 1] > 190 && d[k + 1] < 220) gray++;
+            return {n: at.length, at: at.slice(0, 4), gray};
+        }, b64);
+        check('the globe shows no pinholes along the seam between tiles of zoom 2 and zoom 3 (#2558)', holes.n === 0 && holes.gray > 100000, JSON.stringify(holes));
+    } catch (e) { check('the seam between tiles of zoom 2 and zoom 3 on the globe was checked', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // A text-font stack without glyphs is a CSS family list (#927): each name is tried in order before fontFamily, and a
 // generic family keyword stays unquoted. A label of narrow letters is about twice as wide in monospace as in a
 // proportional font, so the width of the dark pixels says which font drew it. With the stack, the two missing names
