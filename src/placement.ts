@@ -272,16 +272,20 @@ export function groundCorners(tr: Transform, p: Placed, depth: number): number[]
 }
 /**
  * Sizes one axis of an icon so that its content range [c0, c1] (image pixels) becomes `target` screen pixels long,
- * growing only the stretch zones. Returns the icon's length, where its content starts, and the cut points.
+ * growing only the stretch zones. Returns the icon's length, where its content starts, the cut points, and `scale`.
+ * When `target` is shorter than the parts of the content that do not stretch, the stretch zones get no length and the
+ * content keeps the length of those parts: `scale` (1 or more) is how much longer than `target` it is. MapLibre GL JS
+ * does this with `minFontScaleX` and `minFontScaleY` of `getIconQuads`, which scale the box about the anchor (#1772).
  */
 function fitAxis(size: number, zones: [number, number][] | undefined, c0: number, c1: number, target: number, unit: number) {
     const z = zones?.length ? zones : [[0, size] as [number, number]];
     const stretchIn = (a: number, b: number) => z.reduce((sum, [s, e]) => sum + Math.max(0, Math.min(b, e) - Math.max(a, s)), 0);
-    const sIn = stretchIn(c0, c1), k = sIn > 0 ? Math.max(0, (target / unit - (c1 - c0 - sIn)) / sIn) : 1;
+    const sIn = stretchIn(c0, c1), fixed = (c1 - c0 - sIn) * unit, scale = sIn > 0 && target > 0 && fixed > target ? fixed / target : 1;
+    const k = sIn > 0 ? Math.max(0, (target * scale / unit - (c1 - c0 - sIn)) / sIn) : 1;
     const map = (p: number) => { const st = stretchIn(0, p); return (p - st + st * k) * unit; };
     const cuts: number[] = [];
     for (const p of [...new Set([0, ...z.flat(), size])].sort((a, b) => a - b)) cuts.push(p, map(p));
-    return {len: map(size), off: map(c0), cuts};
+    return {len: map(size), off: map(c0), cuts, scale};
 }
 
 export type IconLookup = (name: string) => (SpriteIcon & {custom?: boolean}) | undefined;
@@ -750,13 +754,16 @@ export function placeLabels(
                                 if (fw === 'proportional' || (fw === 'stretchOnly' && cw / ch < ratio)) { const n = Math.ceil(ch * ratio); left *= n / cw; cw = n; }
                             } else if (fw === 'proportional' && fh === 'stretchOnly' && ratio !== 0 && cw / ch > ratio) { const n = Math.ceil(cw / ratio); top *= n / ch; ch = n; }
                         }
+                        // A content box that is longer than the fitted box grows about the point of the layout: the anchor, or
+                        // the center of the text for `text-variable-anchor`, which MapLibre GL JS lays out at the center.
+                        const bx = anchors.length ? tx - ax : 0, by = anchors.length ? ty - ay : 0;
                         if (fit !== 'height') {
                             const f = fitAxis(meta.width, meta.stretchX, c?.[0] ?? 0, c?.[2] ?? meta.width, cw, unit);
-                            iw = f.len; ix = ax + left - f.off + iw / 2 + ox; gx = f.cuts;
+                            iw = f.len; ix = ax + bx + (left + ox - bx) * f.scale - f.off + iw / 2; gx = f.cuts;
                         } else ix = tx + ox;
                         if (fit !== 'width') {
                             const f = fitAxis(meta.height, meta.stretchY, c?.[1] ?? 0, c?.[3] ?? meta.height, ch, unit);
-                            ih = f.len; iy = ay + top - f.off + ih / 2 + oy; gy = f.cuts;
+                            ih = f.len; iy = ay + by + (top + oy - by) * f.scale - f.off + ih / 2; gy = f.cuts;
                         } else iy = ty + oy;
                     }
                     return {ix: ix + move[0], iy: iy + move[1], iw, ih, gx, gy};
