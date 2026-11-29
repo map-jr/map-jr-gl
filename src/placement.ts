@@ -886,7 +886,7 @@ export function placeLabels(
                     let box = point ? boxAround(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, iw * e, ih * e, a, ipad!, bt)
                         : iflat && (!!tr.pitch || flat) ? boxAround(qx, qy, bw, bh, held.ang, ipad!) : iflat ? boxAround(qx, qy, iw * r, ih * r, rot + bt, ipad!, bt) : boxAround(qx, qy, bw, bh, rot + bt, ipad!, bt);
                     if (!point && !line && flat && chosen >= 0) box = fittedBox(fit, chosen);
-                    else if (point ? flat : unturned && !iflat && l.flat) {
+                    else if (point ? flat : unturned && l.flat) {
                         // The box lies on the ground also for an icon that `icon-pitch-alignment` stands up (#2461): the box at the
                         // point has its size on the ground (`flatSize`), so it is lower on a tilted map (see `groundBox`).
                         // (Along a line the offset of `held` is turned by `base` and `icon-rotate`, and is turned back here.)
