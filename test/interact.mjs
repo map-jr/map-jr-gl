@@ -910,6 +910,13 @@ for (const mode of renderers) {
                 check(`[${mode}] a pinch released while it turns goes on turning around the center of the fingers, as in MapLibre GL JS (#2650)`, Math.abs(ml[0]) > 0.02 && near(ours[0], ml[0]) && around, JSON.stringify({ours, ml}));
             }
             {
+                // A turn of two fingers 40 px from the center of the map keeps the place under the fingers: the center of the map
+                // moves, and by about what it does in MapLibre GL JS for the same bearing (#2678). The fingers are released after a pause.
+                const ours = await flick('ours', 4, 0, true).catch(e => [String(e)]), ml = await flick('ml', 4, 0, true).catch(e => [String(e)]);
+                const move = v => [v[1] - 10, v[2] - 45].map(d => d / v[0]);
+                check(`[${mode}] a pinch that turns moves the center of the map around the fingers and not around its own center, as in MapLibre GL JS (#2678)`, Math.hypot(ml[1] - 10, ml[2] - 45) > 0.5 && Math.abs(ours[0] - ml[0]) < 8 && [0, 1].every(i => Math.abs(move(ours)[i] - move(ml)[i]) < 0.25 * Math.hypot(...move(ml))), JSON.stringify({ours, ml}));
+            }
+            {
                 const ours = await inertiaOf('ours', 0, 5).catch(e => [String(e)]), ml = await inertiaOf('ml', 0, 5).catch(e => [String(e)]);
                 check(`[${mode}] a pinch released while its center moves goes on moving, as in MapLibre GL JS (#2650)`, Math.abs(ml[1]) > 1e-3 && near(ours[1], ml[1]) && Math.abs(ours[0]) < 1e-6 && Math.abs(ours[2]) < 1e-3, JSON.stringify({ours, ml}));
             }
