@@ -167,7 +167,8 @@ void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; o = vec4(c.rgb * c.a
     // Repeating image fill. The image is tiled in world pixels at whole zoom levels, so it stays put while panning
     // and grows with the map between levels, as in MapLibre.
     // A distance-field image (`sdf: true`, fill-pattern only) is drawn in the color of the layer (u_color) and of the
-    // feature (a_color), with its edge at 0.75 of the alpha, as in MapLibre GL JS.
+    // feature (a_color), with its edge at 0.75 of the alpha, as in MapLibre GL JS. Another image takes the alpha of a_color,
+    // which carries a fill-opacity of each feature.
     pattern: [`${VS_COMMON}
 layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; uniform mat3 u_pat; uniform vec2 u_world; out vec2 v_p; out vec2 v_tile; out vec4 v_color; out vec2 v_px;
 void main() { v_tile = unpole(a_pos); v_color = a_color; v_p = (u_pat * vec3(unpole(a_pos), 1.0)).xy; gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
@@ -176,7 +177,7 @@ ${PATTERN_GLSL}
 float edge(float a) { float g = max(fwidth(a) * 0.5, 1.0 / 255.0 / 16.0); return smoothstep(0.75 - g, 0.75 + g, a); }
 void main() {
   ${FS_CLIP_SCREEN} vec4 a = tile(v_p), b = tile(v_p * 2.0);
-  if (u_sdf < 0.5) o = mix(a, b, u_fade.x) * u_fade.y;
+  if (u_sdf < 0.5) o = mix(a, b, u_fade.x) * u_fade.y * v_color.a;
   else { vec4 c = v_color * u_color; float k = mix(edge(a.a), edge(b.a), u_fade.x) * c.a * u_fade.y; o = vec4(c.rgb * k, k); }
   // With u_world set, these are the edges of a fill drawn as lines (fill-antialias without fill-outline-color), as in MapLibre GL JS.
   if (u_world.x > 0.0) o *= 1.0 - smoothstep(0.0, 1.0, length(v_px - gl_FragCoord.xy));
