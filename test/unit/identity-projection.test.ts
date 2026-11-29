@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {IDENTITY, MERCATOR, Transform, projectionOf} from '../../src/geo.ts';
 import {prepareSource, sliceGeoJSON} from '../../src/geojson.ts';
 import {resolveStyle} from '../../src/resolve.ts';
+import {queryGeoJSON} from '../../src/sync-query.ts';
 
 const view = (proj = MERCATOR) => Object.assign(new Transform(), {width: 512, height: 512, proj});
 const near = (a: number[], b: number[]) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-6, `${a} is not ${b}`));
@@ -57,4 +58,19 @@ test('identity: a GeoJSON source is cut in the identity grid, and a point east o
     // (-30, -30) is a third of the way from the west edge and two thirds of the way down.
     assert.deepEqual(points(options), [[4096 / 3, 4096 * 2 / 3].map(Math.round)]);
     assert.equal(points({}).length, 2, 'in Mercator both points are in the world tile');
+});
+
+test('identity: the synchronous GeoJSON query of the compat entry cuts and answers in the projection of the map', () => {
+    const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [40, 10]}}]};
+    const query = (tr: Transform) => { const [x, y] = tr.project(40, 10); return queryGeoJSON('g', {data}, tr, [x - 5, y - 5, x + 5, y + 5], [{layer: 'l', radius: 0}]); };
+    const merc = view();
+    merc.set([40, 10], 4);
+    assert.equal(query(merc).length, 1, 'Mercator');
+    // (The same data object on an identity map: the features prepared for the Mercator map are not reused.)
+    const tr = view(IDENTITY);
+    tr.set([40, 10], 4);
+    const found = query(tr);
+    assert.equal(found.length, 1);
+    const [lng, lat] = (found[0].geometry as any).coordinates;
+    assert.ok(Math.abs(lng - 40) < 0.01 && Math.abs(lat - 10) < 0.01, `${lng},${lat} is not 40,10`);
 });

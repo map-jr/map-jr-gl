@@ -7422,6 +7422,30 @@ for (const mode of renderers) {
         }).catch(e => ({error: String(e)}));
         check('[main] maplibre-compat: setProjection({type: "identity"}) draws the identity grid of MapLibre GL JS 6 and fires projectiontransition (#1729)',
             JSON.stringify(identity) === JSON.stringify({mercator: [128, 399.64], identity: [0, 512, 45, 67.5], north: [85.58], fit: [45, 45, 1], events: ['identity', 'mercator'], warnings: 0}), JSON.stringify(identity));
+        // The synchronous results of queryRenderedFeatures and querySourceFeatures for a GeoJSON source are cut and
+        // given back in the projection of the map: on an identity map the point is found at its own place.
+        const identityQuery = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const r = v => Math.round(v * 100) / 100;
+            try {
+                const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {name: 'p'}, geometry: {type: 'Point', coordinates: [40, 10]}}]};
+                const map = new mod.Map({container: el, renderer: 'main', center: [40, 10], zoom: 3, attributionControl: false,
+                    style: {version: 8, sources: {g: {type: 'geojson', data}}, layers: [{id: 'c', type: 'circle', source: 'g'}]}});
+                await new Promise(res => map.once('load', res));
+                const at = () => { const p = map.project([40, 10]); return [[p.x - 5, p.y - 5], [p.x + 5, p.y + 5]]; };
+                // (The page loads the synchronous query on demand: wait until the Mercator map answers at once.)
+                for (let i = 0; i < 100 && !map.queryRenderedFeatures(at(), {layers: ['c']}).length; i++) await new Promise(res => setTimeout(res, 20));
+                const out = {mercator: map.queryRenderedFeatures(at(), {layers: ['c']}).length};
+                map.setProjection({type: 'identity'});
+                out.rendered = [...map.queryRenderedFeatures(at(), {layers: ['c']})].map(f => f.geometry.coordinates.map(r));
+                out.source = [...map.querySourceFeatures('g')].map(f => f.geometry.coordinates.map(r));
+                map.remove();
+                return out;
+            } finally { el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: on an identity map the synchronous queryRenderedFeatures and querySourceFeatures find a GeoJSON point at its place (#1729)',
+            JSON.stringify(identityQuery) === JSON.stringify({mercator: 1, rendered: [[40, 10]], source: [[40, 10]]}), JSON.stringify(identityQuery));
     }
     // getFontFaces() returns null for a style without font-faces, as MapLibre GL JS does (#1244).
     if (mode === 'main') {
