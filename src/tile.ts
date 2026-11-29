@@ -302,7 +302,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 }
             }
             for (const {base, ring, type, along, spacing, key} of pieces) {
-                if (!ring.length) continue; // joined to another line
+                // (As in MapLibre GL JS, a point has no anchor along a line: `line` and `line-center` place nothing at it.)
+                if (!ring.length || along && type === 1) continue; // (an empty ring is joined to another line)
                 const text = base.text;
                 // Enough line either side of the anchor to lay the text along it at this tile's own zoom (8 tile units per pixel).
                 const window = along && text && !base.upright ? text.length * Math.max(base.size0, base.size1) * 0.7 * 8 * 0.6 + 200 : 0;
