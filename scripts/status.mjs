@@ -31,7 +31,9 @@ const page = bytes('dist/', upFront('map-jr-gl.js')), compat = bytes('dist/', up
 const ml = JSON.parse(readFileSync(root + 'node_modules/maplibre-gl/package.json', 'utf8')).version;
 const mlPage = bytes('node_modules/maplibre-gl/dist/', ['maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl.css']), mlWorker = bytes('node_modules/maplibre-gl/dist/', ['maplibre-gl-worker.mjs']);
 
-const exprPass = num(expr, /(\d+) pass/), exprAll = num(expr, /of (\d+)/);
+// A fixture that expects a compile error passes when the development build gives MapLibre's error: the production
+// build does not check expressions (the owner, 2026-11-16; #2702).
+const exprPass = num(expr, /(\d+) pass/) + num(expr, /Development build: (\d+) of/), exprAll = num(expr, /of (\d+) \(/);
 // The results of the plugin tests are in docs/ecosystem.md (see test/conformance/plugins.mjs and ecosystem.mjs).
 const eco = existsSync(root + 'docs/ecosystem.md') ? readFileSync(root + 'docs/ecosystem.md', 'utf8') : '';
 const ran = /\*\*(\d+) of (\d+) scenarios pass/.exec(eco), audited = /\*\*(\d+) of (\d+) packages\*\*/.exec(eco), pages = /\*\*(\d+) of (\d+) pages work/.exec(eco);

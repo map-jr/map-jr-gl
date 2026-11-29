@@ -37,3 +37,35 @@ test('format: an image without vertical-align sits at the bottom of the line, as
     const plain = shape(['format', 'A', {}, ['image', 'pin'], {}]);
     assert.equal(plain[1].dy, (EM - plain[1].imageHeight) / 2, 'in text with no other option');
 });
+
+// The lines of a formatted text with images, as MapLibre GL JS shapes them (#1777): a line with an image taller than
+// its text is taller by the excess, so that the image does not cover the line before it, and a block with a line that
+// is not as tall as the line height is centered from the baseline offset of 17 units, not from half the line height.
+const block = (expr: unknown[], sizePx = 24) => {
+    const atlas = shaper();
+    atlas.images = (name: string) => ({pin: {width: 12, height: 12, pixelRatio: 1}, tall: {width: 40, height: 42, pixelRatio: 1}} as any)[name];
+    return atlas.shape(String(compileExpr(expr, 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, sizePx);
+};
+const near = (a: number, b: number, what?: string) => assert.ok(Math.abs(a - b) < 1e-9, `${what ?? ''}: ${a} is not ${b}`);
+
+test('format: a line with a tall image makes room for it above its text, as in MapLibre GL JS', async () => {
+    const {lineMiddle} = await import('../../src/text.ts');
+    const LH = 1.2 * EM, s = block(['format', 'Paris\n', {}, 'USA', {}, ['image', 'tall'], {}], 16);
+    const img = s.lines[1].glyphs!.find((g: any) => g.image)!;
+    assert.equal(img.imageHeight, 42 * EM / 16);
+    const excess = img.imageHeight - EM;
+    near(s.height, 2 * LH + excess, 'the block is taller by the excess of the image');
+    near(lineMiddle(s, 1) - lineMiddle(s, 0), LH + excess, 'the second line moves down by the excess');
+    // When a line is not as tall as the line height, the middle of the first line is 17 units below the top of the block.
+    near(lineMiddle(s, 0), -s.height / 2 + 17, 'the first line');
+    // The top of the image is below the bottom of the first line: it covers no text of the line before it.
+    assert.ok(lineMiddle(s, 1) + img.dy! - img.imageHeight / 2 >= lineMiddle(s, 0) + LH / 2 - 1e-9);
+});
+
+test('format: an image no taller than its text keeps the lines of plain text', async () => {
+    const {lineMiddle} = await import('../../src/text.ts');
+    const LH = 1.2 * EM, s = block(['format', 'Paris\n', {}, 'USA', {}, ['image', 'pin'], {}]);
+    assert.equal(s.height, 2 * LH);
+    assert.equal(lineMiddle(s, 0), -LH / 2);
+    assert.equal(lineMiddle(s, 1), LH / 2);
+});

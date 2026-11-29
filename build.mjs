@@ -112,7 +112,8 @@ const globalNames = {
     resolveId: id => id === GLOBALS_MODULE ? id : null,
     load: id => id === GLOBALS_MODULE ? globalsModule() : null,
     transform(code, id) {
-        if (!/\/src\/[^/]+\.[jt]s$/.test(id)) return null;
+        // (And the decoder of MapLibre Tiles, which the server renderer and the worker inside the standalone files contain; #1436.)
+        if (!/\/src\/[^/]+\.[jt]s$|\/@maplibre\/mlt\/dist\/.+\.js$|\/@mapbox\/point-geometry\/index\.js$/.test(id)) return null;
         const {edits, import: line} = aliasGlobals(code, id);
         if (!edits.length) return null;
         const edited = new MagicString(code);
@@ -157,7 +158,8 @@ const allInOne = {
 const partImport = /(?<=\(\) => )import\('\.\/([\w-]+)\.ts'\)/g;
 // The modules that only a part imports are in the file of that part, and not read from `MapJrWorker`: the part `dem`
 // is the contour lines and 3D terrain (src/dem.ts, #1849), and the part `query` has the queries of the tiles (src/query.ts, #2342).
-const partOwn = /(^\.|\/src)\/(contour|terrain|query)\.ts$/;
+// A package is in the file of the part that imports it: the decoder of MapLibre Tiles (`@maplibre/mlt`) is in the part `mlt` (#1436).
+const partOwn = /(^\.|\/src)\/(contour|terrain|query)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
 const workerParts = [...readFileSync('src/parts.ts', 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('\.\/([\w-]+)\.ts'\),$/gm)].map(m => ({name: m[1], file: m[2]}));
 if (!workerParts.length) throw new Error('build.mjs: src/parts.ts has no parts.');
 /**
@@ -263,7 +265,7 @@ const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', '
 await run({lib: workerLib, rollupOptions: {output: plain}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes]);
 for (const {name, file} of workerParts) {
     await run({lib: {entry: `src/${file}.ts`, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id), output: {globals: () => 'MapJrWorker', ...plain}}}, undefined, [messageCodes]);
+        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...plain}}}, undefined, [messageCodes]);
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
