@@ -62,6 +62,18 @@ function parseColorUncached(s: string): RGBA | null {
         }
         return null;
     }
+    const ok = OK_COLOR.exec(s);
+    if (ok) {
+        // oklab() and oklch() as MapLibre GL JS reads them: a percentage of a or b or of the chroma is of 0.4, `none` is 0,
+        // and only the hue of oklch() has an angle unit.
+        const lch = ok[1], v = ok.slice(2).map((p = '1', i) => {
+            const n = parseFloat(p), unit = /[%a-z]*$/.exec(p)![0], k = ANGLE[unit as 'deg'];
+            return p === 'none' ? 0 : unit === '%' ? (lch && i === 2 ? NaN : n / 100 * (i % 3 ? 0.4 : 1)) : k ? (lch && i === 2 ? n % (360 / k) * k : NaN) : n;
+        });
+        if (!v.every(Number.isFinite)) return null;
+        const c = Math.max(v[1], 0), h = v[2] % 360 * Math.PI / 180;
+        return fromOklab([Math.min(1, Math.max(0, v[0])), lch ? c * Math.cos(h) : v[1], lch ? c * Math.sin(h) : v[2], Math.min(1, Math.max(0, v[3]))]);
+    }
     const m = /^(rgba?|hsla?)\(([^)]*)\)$/.exec(s);
     if (!m) return null;
     const parts = m[2].split(/[\s,/]+/).filter(Boolean);
@@ -96,7 +108,8 @@ export function warnOnce(msg: string) {
 function lerp(a: any, b: any, t: number): any {
     if (typeof a === 'number') return a + (b - a) * t;
     // Colors interpolate channel by channel without premultiplying alpha, matching the current style specification.
-    if (COLORS.has(a) && COLORS.has(b)) return color(a.map((v: number, i: number) => v + (b[i] - v) * t) as RGBA);
+    // A color outside sRGB (from OKLab) interpolates with its channels before the clip, as in MapLibre GL JS.
+    if (COLORS.has(a) && COLORS.has(b)) { const x = raw(a), y = raw(b); return clip(x.map((v, i) => v + (y[i] - v) * t)); }
     if (Array.isArray(a)) return a.map((v, i) => v + (b[i] - v) * t);
     return t < 1 ? a : b;
 }
@@ -161,15 +174,18 @@ export function colorRamp(expression: unknown, at?: ArrayLike<number>): Uint8Arr
 }
 
 /** The `colorSpace` of a legacy function. */
-const SPACES: Record<string, 'hcl' | 'lab' | undefined> = {hcl: 'hcl', lab: 'lab'};
+type Space = 'hcl' | 'lab' | 'oklab' | 'oklch';
+const SPACES: Record<string, Space | undefined> = {hcl: 'hcl', lab: 'lab', oklab: 'oklab', oklch: 'oklch'};
 const SURROGATE = /[\ud800-\udfff]/;
 
 // Colors in the CIELAB space (and its polar form, HCL), with the constants that MapLibre uses.
 const XN = 0.96422, ZN = 0.82521, T0 = 4 / 29, T1 = 6 / 29, T2 = 3 * T1 * T1, T3 = T1 * T1 * T1;
-const toLinear = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+// (A color outside sRGB, from OKLab, has channels below 0 or above 1: the sign is kept.)
+const toLinear = (v: number) => Math.abs(v) <= 0.04045 ? v / 12.92 : Math.sign(v) * ((Math.abs(v) + 0.055) / 1.055) ** 2.4;
 const fromLinear = (v: number) => Math.min(1, Math.max(0, v <= 0.00304 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055));
 const labF = (t: number) => t > T3 ? Math.cbrt(t) : t / T2 + T0, labInv = (t: number) => t > T1 ? t * t * t : T2 * (t - T0);
-function toLab([r, g, b, a]: RGBA): number[] {
+function toLab(c: RGBA): number[] {
+    let [r, g, b, a] = raw(c);
     r = toLinear(r); g = toLinear(g); b = toLinear(b);
     const x = labF((0.4360747 * r + 0.3850649 * g + 0.1430804 * b) / XN), y = labF(0.2225045 * r + 0.7168786 * g + 0.0606169 * b), z = labF((0.0139322 * r + 0.0971045 * g + 0.7141733 * b) / ZN);
     return [116 * y - 16, 500 * (x - y), 200 * (y - z), a];
@@ -179,8 +195,55 @@ function fromLab([l, a, b, alpha]: number[]): RGBA {
     x = XN * labInv(x); y = labInv(y); z = ZN * labInv(z);
     return color([fromLinear(3.1338561 * x - 1.6168667 * y - 0.4906146 * z), fromLinear(-0.9787684 * x + 1.9161415 * y + 0.0334540 * z), fromLinear(0.0719453 * x - 0.2289914 * y + 1.4052427 * z), alpha]);
 }
-/** Interpolates two colors in Lab, or in HCL where the hue takes the short way round. */
-function lerpInSpace(from: RGBA, to: RGBA, t: number, space: 'hcl' | 'lab'): RGBA {
+
+// Colors in the OKLab space (#2759), with the matrices of maplibre-style-spec: linear sRGB to LMS, LMS to OKLab, and back.
+const OK_NUMBER = '([+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?(?:%|deg|grad|rad|turn)?|none)';
+const OK_COLOR = RegExp(`^ok(?:lab|(lch))\\(\\s*${OK_NUMBER}\\s+${OK_NUMBER}\\s+${OK_NUMBER}\\s*(?:\\/\\s*${OK_NUMBER}\\s*)?\\)$`);
+const ANGLE = {deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360};
+const OK = [
+    0.41222147, 0.53633254, 0.051445993, 0.2119035, 0.68069955, 0.10739695, 0.088302459, 0.28171884, 0.6299787,
+    0.21045427, 0.79361777, -0.004072043, 1.9779985, -2.4285922, 0.45059371, 0.025904042, 0.78277171, -0.80867575,
+    1, 0.39633778, 0.21580376, 1, -0.10556135, -0.063854173, 1, -0.089484178, -1.2914855,
+    4.0767416, -3.3077115, 0.2309699, -1.268438, 2.6097573, -0.34131938, -0.0041960761, -0.70341862, 1.7076147];
+const okMatrix = (o: number, v: number[], f: (v: number) => number) => [0, 3, 6].map(i => f(OK[o + i] * v[0] + OK[o + i + 1] * v[1] + OK[o + i + 2] * v[2]));
+/** The channels of a color before they were clipped to sRGB, as MapLibre GL JS interpolates them. */
+const UNCLIPPED = new WeakMap<object, RGBA>();
+const raw = (c: RGBA) => UNCLIPPED.get(c) ?? c;
+function toOklab(c: RGBA): number[] {
+    return [...okMatrix(9, okMatrix(0, raw(c).map(toLinear), Math.cbrt), v => v), c[3]];
+}
+function fromOklab([l, a, b, alpha]: number[]): RGBA {
+    // (A chroma above 1e6 is taken as 1e6, as in MapLibre GL JS: a larger one gives no number.)
+    const k = Math.min(1, 1e6 / Math.hypot(a, b));
+    const rgb = okMatrix(27, okMatrix(18, [l, a * k, b * k], v => v * v * v), v => Math.abs(v) > 0.0031308 ? Math.sign(v) * (1.055 * Math.abs(v) ** (1 / 2.4) - 0.055) : 12.92 * v);
+    return clip([...rgb, alpha]);
+}
+/** A color with its channels clipped to sRGB, which keeps the channels before the clip for a later interpolation. */
+function clip(rgba: number[]): RGBA {
+    const c = color(rgba.map(v => Math.min(1, Math.max(0, v))) as RGBA);
+    if (rgba.some(v => v < 0 || v > 1)) UNCLIPPED.set(c, rgba as RGBA);
+    return c;
+}
+/** OKLCH: the lightness, the chroma and the hue in degrees from 0 to 360 (NaN for a gray), and alpha. */
+function toOklch(c: RGBA): number[] {
+    const [l, a, b, alpha] = toOklab(c), ch = Math.hypot(a, b);
+    return ch <= 4e-6 ? [l, 0, NaN, alpha] : [l, ch, (Math.atan2(b, a) * 180 / Math.PI + 360) % 360, alpha];
+}
+
+/**
+ * Interpolates two colors in Lab, in HCL where the hue takes the short way round, or in OKLab or OKLCH. OKLab and
+ * OKLCH interpolate with premultiplied alpha, as MapLibre GL JS does.
+ */
+function lerpInSpace(from: RGBA, to: RGBA, t: number, space: Space): RGBA {
+    if (space[0] === 'o') {
+        const lch = space === 'oklch', a = lch ? toOklch(from) : toOklab(from), b = lch ? toOklch(to) : toOklab(to);
+        const alpha = a[3] + (b[3] - a[3]) * t, pre = (i: number) => (a[i] * a[3] + (b[i] * b[3] - a[i] * a[3]) * t) / (alpha || 1);
+        if (!lch) return fromOklab([pre(0), pre(1), pre(2), alpha]);
+        let h0 = a[2] !== a[2] ? b[2] : a[2], h1 = b[2] !== b[2] ? h0 : b[2];
+        if (h1 - h0 > 180) h0 += 360; else if (h1 - h0 < -180) h1 += 360;
+        const h = ((h0 + (h1 - h0) * t) || 0) * Math.PI / 180, ch = pre(1);
+        return fromOklab([pre(0), ch * Math.cos(h), ch * Math.sin(h), alpha]);
+    }
     const a = toLab(from), b = toLab(to), mix = (i: number) => a[i] + (b[i] - a[i]) * t;
     if (space === 'lab') return fromLab([mix(0), mix(1), mix(2), mix(3)]);
     const c0 = Math.hypot(a[1], a[2]), c1 = Math.hypot(b[1], b[2]);
@@ -197,7 +260,7 @@ function colorize(v: any): any {
     return typeof v === 'string' ? (parseColor(v) ?? v) : v;
 }
 
-function interpolator(base: number, stops: number[], outs: Fn[], input: Fn, step: boolean, ease?: (t: number) => number, space?: 'hcl' | 'lab'): Fn {
+function interpolator(base: number, stops: number[], outs: Fn[], input: Fn, step: boolean, ease?: (t: number) => number, space?: Space): Fn {
     const n = stops.length;
     return c => {
         const x = input(c);
@@ -217,7 +280,7 @@ function interpolator(base: number, stops: number[], outs: Fn[], input: Fn, step
     };
 }
 /** Interpolates numbers, colors (in the color space, if one is given) and arrays of these. */
-function mixValues(from: any, to: any, t: number, space?: 'hcl' | 'lab'): any {
+function mixValues(from: any, to: any, t: number, space?: Space): any {
     if (Array.isArray(from) && Array.isArray(to) && !COLORS.has(from) && typeof from[0] !== 'number') return from.map((v, i) => mixValues(colorize(v), colorize(to[i]), t, space));
     return space && COLORS.has(from) && COLORS.has(to) ? lerpInSpace(from as RGBA, to as RGBA, t, space) : lerp(from, to, t);
 }
@@ -344,11 +407,11 @@ export function compileExpr(e: any, flags: Flags): Fn {
             for (let i = 3; i + 1 < e.length; i += 2) { stops.push(e[i]); outs.push(arg(i + 1)); }
             return interpolator(1, stops, outs, input, true);
         }
-        case 'interpolate': case 'interpolate-hcl': case 'interpolate-lab': {
+        case 'interpolate': case 'interpolate-hcl': case 'interpolate-lab': case 'interpolate-oklab': case 'interpolate-oklch': {
             const kind = e[1], input = arg(2), stops: number[] = [], outs: Fn[] = [];
             for (let i = 3; i + 1 < e.length; i += 2) { stops.push(e[i]); outs.push(arg(i + 1)); }
             return interpolator(kind[0] === 'exponential' ? kind[1] : 1, stops, outs, input, false,
-                kind[0] === 'cubic-bezier' ? bezier(kind[1], kind[2], kind[3], kind[4]) : undefined, op === 'interpolate-hcl' ? 'hcl' : op === 'interpolate-lab' ? 'lab' : undefined);
+                kind[0] === 'cubic-bezier' ? bezier(kind[1], kind[2], kind[3], kind[4]) : undefined, SPACES[op.slice(12)]);
         }
         case 'to-string': {
             const a = arg(1);
@@ -675,7 +738,7 @@ function legacyFunction(v: any, flags: Flags, kind: PropKind, values?: readonly 
         const zooms = [...new Set(stops.map(s => s[0].zoom as number))].sort((a, b) => a - b);
         const per = zooms.map(z => legacyFunction({...v, stops: stops.filter(s => s[0].zoom === z).map(s => [s[0].value, s[1]])}, flags, kind, values));
         flags.zoom = true;
-        return interpolator(1, zooms, per, c => c.zoom, discrete);
+        return interpolator(1, zooms, per, c => c.zoom, discrete, undefined, SPACES[v.colorSpace]);
     }
     const outs: Fn[] = stops.map(s => () => s[1]);
     if (v.property === undefined) {

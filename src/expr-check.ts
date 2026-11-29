@@ -344,7 +344,7 @@ const forms: Record<string, (e: any[], x: Ctx) => N | null> = {
         return node('value', [], {x: true});
     },
 };
-forms['interpolate-hcl'] = forms['interpolate-lab'] = forms.interpolate;
+forms['interpolate-hcl'] = forms['interpolate-lab'] = forms['interpolate-oklab'] = forms['interpolate-oklch'] = forms.interpolate;
 for (const t of ['string', 'number', 'boolean', 'object']) forms[t] = (e, x) => e.length < 2 ? fail(x, 'Expected at least one argument.') : assertion(e, x, t, 1);
 for (const t of ['boolean', 'color', 'number', 'string']) forms['to-' + t] = (e, x) => {
     if (e.length < 2) return fail(x, 'Expected at least one argument.');
