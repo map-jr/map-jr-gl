@@ -292,6 +292,31 @@ for (const mode of renderers) {
     })().catch(e => ({error: String(e)}));
     check(`[${mode}] text-translate moves text along a line as it moves text at a point (#2519)`,
         lineTranslate[0]?.[0] !== null && lineTranslate[40]?.every((v, k) => v !== null && Math.abs(v - lineTranslate[0][k] - 40) <= 1), JSON.stringify(lineTranslate));
+    // Text along a line on the ground of a map at pitch 85 has the soft glyph edges of MapLibre GL JS 6.17, which widens the
+    // edge by 1 / cos(pitch) (`u_gamma_scale`; #2668). The pixels brighter than 32 are about 2.7 times those brighter than
+    // 128 there (644 and 242), and were 1.4 times before, as at pitch 0, where nothing changes.
+    const groundEdge = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+        const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'], out = {};
+        for (const pitch of [0, 85]) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, pitch ? -1.5 : 0], zoom: 2, pitch, maxPitch: 85, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: style.glyphs,
+                sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[-60, 0], [60, 0]]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                    {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'text-field': 'WWWWW', 'text-font': font, 'text-size': 20, 'text-allow-overlap': true, 'text-pitch-alignment': 'map'}, paint: {'text-color': '#fff'}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(await m.toBlob()), c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+            let soft = 0, ink = 0;
+            for (let i = 0; i < d.length; i += 4) { if (d[i] > 32) soft++; if (d[i] > 128) ink++; }
+            out[pitch] = {ink, soft, ratio: +(soft / ink).toFixed(2)};
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] text along a line on the ground at pitch 85 has the soft glyph edges of MapLibre GL JS (#2668)`,
+        groundEdge[0]?.ink > 300 && groundEdge[85]?.ink > 100 && groundEdge[85].ratio > 2 && groundEdge[0].ratio < 1.7, JSON.stringify(groundEdge));
 
     // The array of queryRenderedFeatures that is read without `await` keeps its features after a change of the style that
     // does not change tile data (setPaintProperty, setStyle with a diff), as in MapLibre GL JS (#817).
@@ -4143,8 +4168,9 @@ for (const mode of renderers) {
         });
         // visualizePitch of NavigationControl (#42) and opacityWhenCovered of Marker (the globe, #463) have an effect in
         // this entry, so they write no warning.
-        check('maplibre-compat: options with no effect (logoPosition, fadeDuration, pitchWithRotate, crossSourceCollisions and locationOccludedOpacity of Popup) each warn once, and validateStyle (#1748), visualizePitch and opacityWhenCovered do not warn',
-            Object.entries(r).every(([k, n]) => n === (k === 'validateStyle' || k === 'visualizePitch' || k === 'opacityWhenCovered' ? 0 : 1)), JSON.stringify(r));
+        // crossSourceCollisions: false has an effect (#1728): the render tests `*-no-cross-source-collision` show it.
+        check('maplibre-compat: options with no effect (logoPosition, fadeDuration, pitchWithRotate and locationOccludedOpacity of Popup) each warn once, and validateStyle (#1748), visualizePitch, crossSourceCollisions (#1728) and opacityWhenCovered do not warn',
+            Object.entries(r).every(([k, n]) => n === (k === 'validateStyle' || k === 'visualizePitch' || k === 'opacityWhenCovered' || k === 'crossSourceCollisions' ? 0 : 1)), JSON.stringify(r));
     }
     // #675: `on` of maplibre-compat returns a Subscription whose `unsubscribe()` removes the listener, as in MapLibre GL JS
     // 6.17; `once` with a listener returns the map, also with a layer id.
