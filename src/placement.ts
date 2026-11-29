@@ -1007,7 +1007,8 @@ function followLine(
     const cum = [0], k = flat && it.scale * g, size = flat || s;
     for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (k ? Math.hypot(us[i] - us[i - 1], vs[i] - vs[i - 1]) * k : Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])));
     w *= size / s;
-    const start = cum[anchorIndex] - w / 2, spacing = l.spacing * EM * size;
+    // (`text-anchor` left or right puts the text after or before the anchor on the line, as `shapeText` of MapLibre GL JS does with its horizontal alignment, #2698.)
+    const start = cum[anchorIndex] - w * (l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5), spacing = l.spacing * EM * size;
     // (Not enough line for the text at this zoom: the center of the first or of the last glyph is beyond an end of the line.)
     let lastStart = start;
     for (let i = 0; i < ad.length - 1; i++) lastStart += ad[i] * size + spacing;
