@@ -904,14 +904,22 @@ for (const mode of renderers) {
             };
             const inertiaOf = async (lib, turn, pan) => { const still = await flick(lib, turn, pan, true), moving = await flick(lib, turn, pan, false); return moving.map((v, i) => v - still[i]); };
             const near = (a, b) => Math.sign(a) === Math.sign(b) && Math.abs(a) > Math.abs(b) / 8 && Math.abs(a) < Math.abs(b) * 8;
+            // MapLibre GL JS records the movement of a gesture once per frame and ends the gesture in its next frame, and it keeps
+            // the samples of the last 160 ms. In software WebGL its frames are 60 to 135 ms apart (measured), so a release can find
+            // one sample or none: it then gives no inertia, or a smaller one. A comparison that fails runs again, up to five times,
+            // with the same tolerances: a difference of the code fails every run.
+            const compare = async (run, ok) => { let r; for (let i = 0; i < 5; i++) { r = await run(); if (ok(r.ours, r.ml)) break; } return r; };
             {
-                const ours = await inertiaOf('ours', 4, 0).catch(e => [String(e)]), ml = await inertiaOf('ml', 4, 0).catch(e => [String(e)]);
-                const perDegree = (d, i) => d[i] / d[0], around = [1, 2].every(i => Math.abs(perDegree(ours, i) - perDegree(ml, i)) < 0.3 * Math.hypot(perDegree(ml, 1), perDegree(ml, 2)));
-                check(`[${mode}] a pinch released while it turns goes on turning around the center of the fingers, as in MapLibre GL JS (#2650)`, Math.abs(ml[0]) > 0.02 && near(ours[0], ml[0]) && around, JSON.stringify({ours, ml}));
+                const run = async () => ({ours: await inertiaOf('ours', 4, 0).catch(e => [String(e)]), ml: await inertiaOf('ml', 4, 0).catch(e => [String(e)])});
+                const ok = (ours, ml) => { const perDegree = (d, i) => d[i] / d[0], around = [1, 2].every(i => Math.abs(perDegree(ours, i) - perDegree(ml, i)) < 0.3 * Math.hypot(perDegree(ml, 1), perDegree(ml, 2))); return Math.abs(ml[0]) > 0.02 && near(ours[0], ml[0]) && around; };
+                const {ours, ml} = await compare(run, ok);
+                check(`[${mode}] a pinch released while it turns goes on turning around the center of the fingers, as in MapLibre GL JS (#2650)`, ok(ours, ml), JSON.stringify({ours, ml}));
             }
             {
-                const ours = await inertiaOf('ours', 0, 5).catch(e => [String(e)]), ml = await inertiaOf('ml', 0, 5).catch(e => [String(e)]);
-                check(`[${mode}] a pinch released while its center moves goes on moving, as in MapLibre GL JS (#2650)`, Math.abs(ml[1]) > 1e-3 && near(ours[1], ml[1]) && Math.abs(ours[0]) < 1e-6 && Math.abs(ours[2]) < 1e-3, JSON.stringify({ours, ml}));
+                const run = async () => ({ours: await inertiaOf('ours', 0, 5).catch(e => [String(e)]), ml: await inertiaOf('ml', 0, 5).catch(e => [String(e)])});
+                const ok = (ours, ml) => Math.abs(ml[1]) > 1e-3 && near(ours[1], ml[1]) && Math.abs(ours[0]) < 1e-6 && Math.abs(ours[2]) < 1e-3;
+                const {ours, ml} = await compare(run, ok);
+                check(`[${mode}] a pinch released while its center moves goes on moving, as in MapLibre GL JS (#2650)`, ok(ours, ml), JSON.stringify({ours, ml}));
             }
         }
         // resize() fires movestart, move, resize and moveend inside the call, also for an unchanged size, and the observer of
