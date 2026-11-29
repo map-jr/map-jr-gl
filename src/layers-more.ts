@@ -5,8 +5,8 @@
  * methods of the renderer: each is called with `fn.call(this, ...)` and reads the members of the renderer (see
  * terrain.ts).
  */
-import {EXTENT, type Transform} from './geo.ts';
-import {SHADERS, VS_COMMON, FS_CLIP, type GLTile} from './gl.ts';
+import {EXTENT, TILE_SIZE, type Transform} from './geo.ts';
+import {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, type GLTile, type Scene} from './gl.ts';
 import {SPEC, LIGHT_PROPS, type CompiledLayer} from './style.ts';
 import {parseColor, warnOnce, type Prop} from './expr.ts';
 import type {RenderItem} from './placement.ts';
@@ -28,7 +28,7 @@ void main() { v_uv = a_pos; v_tile = a_pos * ${EXTENT}.0; gl_Position = toClip(v
 
 Object.assign(SHADERS, {
     // Heatmap, step one: every point adds a soft bump (a Gaussian, scaled by its weight) to a density picture.
-    heat: [`${VS_COMMON}
+    heat: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec2 a_corner; layout(location=2) in vec2 a_pos; layout(location=3) in float a_weight; layout(location=5) in float a_weight1; layout(location=6) in vec2 a_radius;
 uniform float u_zt; uniform float u_weight; uniform float u_intensity; uniform float u_radius; uniform vec4 u_clip; uniform float u_scale; uniform float u_corner;
 out vec2 v_ex; out float v_w;
@@ -40,8 +40,9 @@ void main() {
   float r = u_radius + a_radius.x + u_zt * a_radius.y; // a radius for each feature is a_radius, and u_radius is then 0
   bool inside = a_pos.x >= u_clip.x && a_pos.y >= u_clip.y && a_pos.x < u_clip.z && a_pos.y < u_clip.w;
   // The bump lies on the map, as in MapLibre GL JS: r is in pixels at the center of the view, so at pitch the bump is
-  // foreshortened and shrinks with distance. On the globe it lies on the sphere (see tessellate).
-  vec4 c = toClipTurn(a_pos, v_ex * r / u_scale, 0.0);
+  // foreshortened and shrinks with distance. On the globe it lies on the sphere (see tessellate). With 3D terrain the
+  // bump is flat at the height of the ground under its point, as in MapLibre GL JS.
+  vec4 c = toClipTurn(a_pos, v_ex * r / u_scale, ground(a_pos / ${EXTENT}.0));
   gl_Position = inside ? c : vec4(2.0, 2.0, 2.0, 1.0);
 }`, `
 uniform float u_intensity; in vec2 v_ex; in float v_w; out vec4 o;
@@ -156,8 +157,21 @@ export function demUniforms(this: any, L: CompiledLayer, u: Record<string, WebGL
     const c = p.accent.eval(zoom); gl.uniform4f(u.u_accent, c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]);
 }
 
-export function drawHeatmap(this: any, L: CompiledLayer, tr: Transform, items: RenderItem<GLTile>[], target: [number, number]) {
-    const gl = this.gl, zoom = tr.zoom, w = Math.max(1, Math.ceil(target[0] / HEAT_SCALE)), h = Math.max(1, Math.ceil(target[1] / HEAT_SCALE));
+/**
+ * Draws a heatmap layer. Without 3D terrain, the densities of all its tiles add up in one picture at a quarter of the
+ * resolution of the screen, which is then colored through the ramp. With 3D terrain, as in MapLibre GL JS
+ * (prepareHeatmapTerrain and renderHeatmapTerrain), each tile has a picture of its own of 512 pixels a side that covers
+ * the screen, and each picture is colored and put onto the map on its own; each bump lies at the height of the ground
+ * under its point. On the globe the bumps lie on the sphere, as MapLibre GL JS draws them there.
+ */
+export function drawHeatmap(this: any, L: CompiledLayer, tr: Transform, items: RenderItem<GLTile>[], target: [number, number], s?: Scene) {
+    if (!s?.terrain) return heatPass.call(this, L, tr, items, target, Math.max(1, Math.ceil(target[0] / HEAT_SCALE)), Math.max(1, Math.ceil(target[1] / HEAT_SCALE)));
+    for (const it of items) if (it.tile.batches[L.id]) heatPass.call(this, L, tr, [it], target, TILE_SIZE, TILE_SIZE, s);
+}
+
+/** Draws the densities of `items` into a picture of `w` by `h` pixels and puts it onto `target` through the ramp. */
+function heatPass(this: any, L: CompiledLayer, tr: Transform, items: RenderItem<GLTile>[], target: [number, number], w: number, h: number, s?: Scene) {
+    const gl = this.gl, zoom = tr.zoom;
     const back = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
     // Densities add up past 1, so the picture holds half-float values where the browser can draw to them.
     this.floatTargets ??= !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
@@ -180,9 +194,19 @@ export function drawHeatmap(this: any, L: CompiledLayer, tr: Transform, items: R
     gl.uniform1f(u.u_weight, L.p.weight.dd ? 1 : L.p.weight.eval(zoom));
     gl.uniform1f(u.u_intensity, L.p.intensity.eval(zoom));
     gl.uniform1f(u.u_radius, L.p.radius.dd ? 0 : L.p.radius.eval(zoom));
+    // (The heights are those of the ground under the tile on 3D terrain, and 0 otherwise. u_dem is then still set to a
+    // unit that the density picture is not bound to, or the draw would read the picture that it writes.)
+    const terrain = s?.terrain && !this.globe ? s.terrain : undefined;
+    if (!terrain) this.bindDem(u, null, 0, 0);
+    // On the globe with 3D terrain, MapLibre GL JS leaves out the correction of the radius for the latitude of the
+    // center (its radiusCorrectionFactor is 1 there), so its bumps are 1 / cos(latitude) times as large on the sphere
+    // as without terrain. The heatmap does the same, so that it looks as in MapLibre GL JS. (`use` sets u_cosLat again
+    // in the next frame.)
+    if (s?.terrain && this.globe) gl.uniform1f(u.u_cosLat, 1);
     for (const it of items) {
         const b = it.tile.batches[L.id];
         if (!b) continue;
+        if (terrain) this.bindDem(u, terrain.dem(it.id), terrain.exaggeration, s!.tr.elevation);
         this.placeTile(u, it.id, it.matrix4);
         gl.uniform4fv(u.u_clip, it.clip);
         gl.uniform1f(u.u_scale, it.scale);

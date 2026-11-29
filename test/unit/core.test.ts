@@ -386,6 +386,10 @@ test('placement: collision grid and tile fallback', () => {
     grid.insert(10, 10, 60, 30);
     assert.equal(grid.hits(50, 20, 90, 40), true);
     assert.equal(grid.hits(61, 10, 90, 30), false);
+    // Boxes that touch collide, as in MapLibre GL JS (#2624): icons 20 pixels apart with no padding place 357 of 1,681.
+    assert.equal(grid.hits(60, 10, 90, 30), true);
+    assert.equal(grid.hits(10, 30, 60, 50), true);
+    assert.equal(grid.hits(60.001, 10, 90, 30), false);
     const t = camera(), ideal = t.tileCover(0, 14), loaded = new Map([['13/2412/3079', 'parent']]);
     const items = renderItems(t, ideal, k => loaded.get(k));
     const fromParent = items.filter(i => i.id.z === 13);

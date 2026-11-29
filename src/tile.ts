@@ -105,9 +105,12 @@ export interface LabelSrc {
     /** For text that follows a line: the nearby stretch of line as flat tile coordinates, and which of its points is the anchor. */
     path?: number[];
     pathIndex?: number;
-    /** `symbol-placement: line`: the whole line in tile units. The map finds the anchors along it when it places the
-     * labels (see `lineLabels`), where the width of the text and of the icon is known; `x` and `y` are its first point. */
+    /** `symbol-placement: line`, and `line-center` with text: the whole line in tile units. The map finds the anchors
+     * along it when it places the labels (see `lineLabels`), where the width of the text and of the icon is known; `x`
+     * and `y` are its first point. */
     line?: number[];
+    /** With `line`: the label is `line-center`, with one anchor at the middle of the line where the label fits. */
+    center?: boolean;
     /** With `line`: `symbol-spacing` in tile units, tile units per pixel, the over-scaling of the tile, the stretch of line kept for curved text, and the zoom of the tile. */
     lineSpacing?: number; tpr?: number; ov?: number; window?: number; tz?: number;
     size0: number; size1: number; color: RGBA; halo: RGBA; haloWidth: number; haloBlur: number;
@@ -303,9 +306,12 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 const text = base.text;
                 // Enough line either side of the anchor to lay the text along it at this tile's own zoom (8 tile units per pixel).
                 const window = along && text && !base.upright ? text.length * Math.max(base.size0, base.size1) * 0.7 * 8 * 0.6 + 200 : 0;
-                if (along === true && type !== 1) {
-                    // (The anchors along the line are found when the labels are placed: see `lineLabels`.)
+                // (The anchors along the line are found when the labels are placed: see `lineLabels`. So is the anchor of
+                // `line-center` text, which MapLibre GL JS drops where the label does not fit or bends more than
+                // `text-max-angle`; a `line-center` icon alone keeps the middle of the line, as there.)
+                if (along && type !== 1 && (along === true || text)) {
                     const label: LabelSrc = Object.assign(Object.create(base), {x: ring[0], y: ring[1], angle: 0, len: 0, line: ring, lineSpacing: spacing / ov, tpr: EXTENT / 512 * 2 ** (tz - z) / ov, ov, window: window / ov, tz});
+                    if (along !== true) label.center = true;
                     labels.push(label);
                     if (sorted) keys.push(label.key = key);
                     continue;
@@ -474,7 +480,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
  * MapLibre GL JS makes of it, or a gentle slope becomes flat steps.
  */
 export function anchors(c: number[], start: number, end: number, type: number, along: boolean, window: number, ds: number[] | null, grid = 1): number[][] {
-    if (type === 1) return [[c[start * 2], c[start * 2 + 1], 0, 0]];
+    // (A point label of a line sits at the first point of each line, as in MapLibre GL JS.)
+    if (type === 1 || type === 2 && !along) return [[c[start * 2], c[start * 2 + 1], 0, 0]];
     if (type === 3 && !along) {
         let a = 0, cx = 0, cy = 0;
         for (let i = start, j = end - 1; i < end; j = i++) {
@@ -500,7 +507,7 @@ export function anchors(c: number[], start: number, end: number, type: number, a
         const t = (d - run[k - 1]) / seg;
         return [c[i * 2 - 2] + (c[i * 2] - c[i * 2 - 2]) * t, c[i * 2 - 1] + (c[i * 2 + 1] - c[i * 2 - 1]) * t];
     };
-    // (An empty list of distances stands for the middle of the line: `line-center`, or a label at a point of a line.)
+    // (An empty list of distances stands for the middle of the line, for `line-center`.)
     if (!ds?.length) ds = [len / 2];
     const out: number[][] = [];
     for (const d of ds) {
@@ -902,7 +909,7 @@ function perVertex<T extends Uint8Array | Float32Array>(a: T | undefined, feats:
 const COS_SHARP = Math.cos(75 / 2 * Math.PI / 180);
 
 /** The values of `line-cap`, in the order of `Batch.caps`. */
-const LINE_CAPS = ['butt', 'round', 'square'];
+export const LINE_CAPS = ['butt', 'round', 'square'];
 
 function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
     // (Positions are in halves of a tile unit throughout, so that they stay small integers, which is faster; lengths are

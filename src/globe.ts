@@ -420,14 +420,31 @@ export function haloSun(tr: Transform, rays: number[], az: number, polar: number
 
 /**
  * The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: 32 cells a side,
- * and a row of triangles to each pole (y -32768 and 32767). The indices of the grid come first, then those of the
- * north row, then those of the south row.
+ * and a row of triangles to each pole (y -32768 and 32767). The indices of the inner cells come first (`main`). Then
+ * come the triangles at the border, `side` indices for each side (north, east, south, west) and each `SEAM` (0 to 5),
+ * all four sides of seam 0 first. The triangles of the rows to the poles come last, `pole` indices each.
+ *
+ * A tile next to a tile of a lower zoom takes the triangles of that side with the seam d: its points on the border
+ * move to every 2^d-th point, so that they are the points of the larger tile. Without that, the edge of the larger tile
+ * passes between the points of the smaller one, a little away from them on the sphere, and the page shows through
+ * the gap (T-junctions, #2558).
  */
-export function globeMesh(gl: WebGL2RenderingContext): {vao: WebGLVertexArrayObject; main: number; pole: number} {
-    const N = 32, pos: number[] = [], idx: number[] = [];
+export function globeMesh(gl: WebGL2RenderingContext): {vao: WebGLVertexArrayObject; main: number; side: number; pole: number} {
+    const N = 32, pos: number[] = [], idx: number[] = [], tris: number[][][][] = [[], [], [], [], []];
     for (let y = -1; y <= N + 1; y++) for (let x = 0; x <= N; x++) pos.push(x * EXTENT / N, y < 0 ? -32768 : y > N ? 32767 : y * EXTENT / N);
+    // The side of the border (1 to 4: north, east, south, west) that a point is on, or 0 (inside, or a corner).
+    const sideOf = ([x, y]: number[]) => x > 0 && x < N ? (y === 0 ? 1 : y === N ? 3 : 0) : y > 0 && y < N ? (x === N ? 2 : 4) : 0;
+    const at = ([x, y]: number[]) => (y + 1) * (N + 1) + x;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+        const a = [x, y], b = [x + 1, y], c = [x, y + 1], e = [x + 1, y + 1];
+        // (The cells at the corners of the north west and the south east are cut on the other diagonal, so that each
+        // triangle has the points of one side at most.)
+        for (const t of x === y && (x === 0 || x === N - 1) ? [[a, b, e], [a, e, c]] : [[a, b, c], [b, e, c]]) tris[Math.max(...t.map(sideOf))].push(t);
+    }
+    for (const t of tris[0]) idx.push(...t.map(at));
+    const main = idx.length;
+    for (let d = 0; d <= SEAM; d++) for (let s = 1; s <= 4; s++) for (const t of tris[s]) idx.push(...t.map(p => at(sideOf(p) !== s ? p : s & 1 ? [p[0] >> d << d, p[1]] : [p[0], p[1] >> d << d])));
     const quad = (y: number) => { for (let x = 0; x < N; x++) { const i = y * (N + 1) + x; idx.push(i, i + 1, i + N + 1, i + 1, i + N + 2, i + N + 1); } };
-    for (let y = 1; y <= N; y++) quad(y);
     quad(0); quad(N + 1);
     const vao = gl.createVertexArray()!;
     gl.bindVertexArray(vao);
@@ -437,5 +454,25 @@ export function globeMesh(gl: WebGL2RenderingContext): {vao: WebGLVertexArrayObj
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
-    return {vao, main: N * N * 6, pole: N * 6};
+    return {vao, main, side: tris[1].length * 3, pole: N * 6};
+}
+
+/** The highest seam of `globeMesh`: the grid has 32 = 2^5 cells a side. A neighbor more levels lower is rare. */
+export const SEAM = 5;
+
+/**
+ * The seam of each side of a tile (north, east, south, west) for `globeMesh`: the number of levels by which the tile
+ * across that side is lower, when one of `keys` (`z/x/y`) is that tile, and 0 otherwise. A tile that also contains
+ * this one (a parent that stands in below it) is not a neighbor.
+ */
+export function seams({z, x, y}: TileID, keys: Set<string>): number[] {
+    const n = 2 ** z;
+    return [[0, -1], [1, 0], [0, 1], [-1, 0]].map(([dx, dy]) => {
+        const nx = (x + dx + n) % n, ny = y + dy;
+        for (let k = 1; k <= Math.min(z, SEAM) && ny >= 0 && ny < n; k++) {
+            if (nx >> k === x >> k && ny >> k === y >> k) break;
+            if (keys.has(`${z - k}/${nx >> k}/${ny >> k}`)) return k;
+        }
+        return 0;
+    });
 }

@@ -571,7 +571,7 @@ export class Map extends CoreMap {
         // (Labels here always fade for a fixed time, and a drag with the right button always turns and tilts the map.)
         this.unsupported('The option fadeDuration', o.fadeDuration === undefined || o.fadeDuration === 300);
         this.unsupported('The option pitchWithRotate: false', o.pitchWithRotate !== false);
-        this.unsupported('The option crossSourceCollisions: false', o.crossSourceCollisions !== false);
+        this.bySource = o.crossSourceCollisions === false;
         this.keepExpired = o.refreshExpiredTiles === false;
         if (o.anisotropicFilterPitch != null) this.setAnisotropicFilterPitch(o.anisotropicFilterPitch);
         // The drag handlers of MapLibre GL JS take options that this library does not read (#673): one warning each.
@@ -842,6 +842,7 @@ export class Map extends CoreMap {
     private hushed = 0;
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
+        if (!super.loud(e)) return false;
         const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch];
         if (this.hushed <= this.jumped && e.seq! <= this.hushed || this.hushedAt?.every((v, i) => v === at[i])) return false;
         this.hushedAt = undefined;
@@ -869,7 +870,7 @@ export class Map extends CoreMap {
      * (`fitBounds` calls `flyTo`) leaves this to the outer call.
      */
     private interrupting(f: () => this) {
-        if (this.nested || this.gesturing?.() || !this.isMoving()) return f();
+        if (this.nested || this.inertial || this.gesturing?.() || !this.isMoving()) return f();
         this.halt();
         return f();
     }

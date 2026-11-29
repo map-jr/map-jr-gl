@@ -39,7 +39,7 @@ const FS_CLIP_SCREEN = `{ vec3 g = u_screen * vec3(gl_FragCoord.xy, 1.0); vec2 p
 // here (yet)", and the ground is then taken to be level at `u_level`. The texture has a border of 2 pixels from the
 // neighbor tiles (see `padDem`), as in MapLibre GL JS, so the heights near an edge and up to 1.5 pixels past it (the
 // centroid of a building in the buffer of a tile) are those of the neighbor (#2319).
-const TERRAIN_GLSL = `uniform highp sampler2D u_dem; uniform vec4 u_demRect; uniform vec4 u_unpack; uniform float u_exag; uniform float u_level;
+export const TERRAIN_GLSL = `uniform highp sampler2D u_dem; uniform vec4 u_demRect; uniform vec4 u_unpack; uniform float u_exag; uniform float u_level;
 float demAt(ivec2 p) { vec4 c = texelFetch(u_dem, clamp(p, ivec2(0), ivec2(int(u_demRect.w) + 3)), 0) * 255.0; return dot(c.rgb, u_unpack.rgb) - u_unpack.a; }
 float ground(vec2 uv) {
   if (u_exag == 0.0) return u_level;
@@ -734,7 +734,7 @@ export class GLRenderer {
     /** The part of the globe (globe.ts), once a frame has shown the globe: the renderer takes the code of its shaders from it. */
     private globeCode?: typeof import('./globe.ts');
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
-    private globeMesh?: {vao: WebGLVertexArrayObject; main: number; pole: number};
+    private globeMesh?: {vao: WebGLVertexArrayObject; main: number; side: number; pole: number};
     private quad: WebGLVertexArrayObject;
     /** The grid of an image source that is not convex, in Mercator: see `drawSheet`. */
     private sheet?: WebGLVertexArrayObject;
@@ -1237,7 +1237,8 @@ export class GLRenderer {
 
     /**
      * Draws the style's layers (not labels) for one view: the whole map, or with 3D terrain either the flat layers
-     * of one ground tile ('ground') or just the buildings standing on it ('buildings').
+     * of one ground tile ('ground') or the layers that are drawn on the screen over the terrain: buildings, circles and
+     * heatmaps ('buildings').
      */
     private layerTarget?: {fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number};
     private belowTex?: WebGLTexture;
@@ -1321,7 +1322,9 @@ export class GLRenderer {
             // terrain tiles. On the globe it gets the matrices of the globe, #1431.)
             if (L.type === 'custom') { if (pass !== 'ground') { this.custom?.(L.id, s); this.current = null; } continue; }
             // (The code of the layer types heatmap, hillshade and color-relief loads on demand: until it is there, they are not drawn.)
-            if (L.type === 'heatmap') { if (pass !== 'buildings') s.layerCode?.drawHeatmap.call(this, L, tr, bySource.get(L.source!) ?? [], target); continue; }
+            // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
+            // MapLibre GL JS: see drawHeatmap.)
+            if (L.type === 'heatmap') { if (pass !== 'ground') s.layerCode?.drawHeatmap.call(this, L, tr, bySource.get(L.source!) ?? [], target, s); continue; }
             if (!only && (L.type === 'fill' || L.type === 'line' || L.type === 'raster') && pass !== 'buildings') {
                 // Layer-wide opacity and blending: the layer is drawn on its own first, so that overlapping features
                 // form one surface, and that surface is then put onto the map once.
@@ -1339,11 +1342,12 @@ export class GLRenderer {
                 const u = place ? undefined : use('fill');
                 if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.uniform4fv(u.u_color, color(L)); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
                 gl.bindVertexArray(this.globeGrid().vao);
+                const keys = new Set(this.globe.tiles.map(t => `${t.z}/${t.x}/${t.y}`));
                 for (const id of this.globe.tiles) {
                     const px = 512 * 2 ** (Z - id.z), uu = u ?? place!([px / EXTENT, 0, 0, 0, px / EXTENT, 0, id.x * px, id.y * px, 1]);
                     this.placeTile(uu, id, tr.tileMatrix4(id));
                     gl.uniform4f(uu.u_clip, 0, 0, EXTENT, EXTENT);
-                    this.drawGrid(id);
+                    this.drawGrid(id, keys);
                 }
                 continue;
             }
@@ -1415,6 +1419,7 @@ export class GLRenderer {
                 // the screen. An image between the pixels is blurred. The rule is that of MapLibre GL JS: the center of the
                 // map goes to a whole pixel of the world (to a half pixel when the size of the map is odd).
                 let snap: number[] | undefined;
+                const keys = new Set(this.globe ? items.filter(it => it.tile.tex && !(it.under && !(fadeMs > 0))).map(({id}) => `${id.z}/${id.x}/${id.y}`) : []);
                 for (const it of items) {
                     if (!it.tile.tex || it.under && !(fadeMs > 0)) continue;
                     const o = it.born !== undefined && fadeMs > 0 ? Math.min(1, Math.max(0, (now - it.born) / fadeMs)) : 1;
@@ -1437,7 +1442,7 @@ export class GLRenderer {
                     // Above the pitch of `setAnisotropicFilterPitch` (20 by default), a tile of a raster source is filtered
                     // anisotropically, as in MapLibre GL JS: the far part of the map is sharper. (0x84FE is TEXTURE_MAX_ANISOTROPY_EXT.)
                     if (it.tile.mip && this.aniso) gl.texParameterf(gl.TEXTURE_2D, 0x84FE, tr.pitch > tr.aniso ? this.aniso : 1);
-                    withFilter(gl, filter, () => this.globe ? this.drawGrid(it.id, !it.corners) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+                    withFilter(gl, filter, () => this.globe ? this.drawGrid(it.id, keys, !it.corners) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
                 }
                 continue;
             }
@@ -1734,13 +1739,17 @@ export class GLRenderer {
     /**
      * Draws a tile on the grid of the globe, with the rows to the poles for a tile at the edge of the world. An image
      * source (`poles` false) ends at its corners, as in MapLibre GL JS: a row to the pole would stretch its edge there.
+     * `keys` (`z/x/y`) are the tiles of the layer: a side next to a lower one of them meets its points (`seams` in globe.ts).
      */
-    private drawGrid(id: TileID, poles = true) {
-        const gl = this.gl, g = this.globeGrid(), n = 2 ** id.z;
-        gl.drawElements(gl.TRIANGLES, g.main, gl.UNSIGNED_SHORT, 0);
+    private drawGrid(id: TileID, keys: Set<string>, poles = true) {
+        const gl = this.gl, g = this.globeGrid(), n = 2 ** id.z, d = this.globeCode!.seams(id, keys), at = g.main + (this.globeCode!.SEAM + 1) * 4 * g.side;
+        if (d.some(v => v)) {
+            gl.drawElements(gl.TRIANGLES, g.main, gl.UNSIGNED_SHORT, 0);
+            d.forEach((v, s) => gl.drawElements(gl.TRIANGLES, g.side, gl.UNSIGNED_SHORT, (g.main + (v * 4 + s) * g.side) * 2));
+        } else gl.drawElements(gl.TRIANGLES, g.main + 4 * g.side, gl.UNSIGNED_SHORT, 0);
         if (!poles) return;
-        if (id.y === 0) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, g.main * 2);
-        if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, (g.main + g.pole) * 2);
+        if (id.y === 0) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, at * 2);
+        if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, (at + g.pole) * 2);
     }
 
     private compositeLayer(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', L: CompiledLayer, opacity: number, blend: string) {
@@ -1988,7 +1997,7 @@ export class GLRenderer {
         }
 
         if (labels.length) {
-            const quads = this.textQuads(labels); // shaping may add glyphs, so build quads before uploading the atlas
+            const quads = this.textQuads(labels, s.tr.pitch); // shaping may add glyphs, so build quads before uploading the atlas
             if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, this.sdfTex);
@@ -2199,7 +2208,7 @@ export class GLRenderer {
 
     /** Kept between frames and grown when necessary: text is rebuilt on each frame, and must not make garbage. */
     private textData = new ArrayBuffer(0);
-    private textQuads(labels: Placed[]): Uint8Array {
+    private textQuads(labels: Placed[], pitch: number): Uint8Array {
         let glyphCount = 0;
         for (const l of labels) if (l.shaped) for (const line of l.shaped.lines) glyphCount += line.glyphs!.length;
         if (this.textData.byteLength < glyphCount * 6 * 36) this.textData = new ArrayBuffer(Math.ceil(glyphCount * 1.5) * 6 * 36);
@@ -2239,7 +2248,10 @@ export class GLRenderer {
             const P = this.paint.get(l.layer) ?? [], col = P[0] ?? src.color, halo = P[1] ?? src.halo, a = 255 * l.opacity * (P[4] ?? l.alpha ?? 1);
             hw = P[2] ?? src.haloWidth;
             hedge = hw > 0 && halo[3] > 0 ? Math.max(0.75 - (B - 0.75) / SDF_RADIUS, 0.75 - hw / s / SDF_RADIUS) : 2;
-            gamma = 0.7 / (SDF_RADIUS * s * this.dpr); haloGamma = gamma + (P[3] ?? src.haloBlur) * 1.19 / s / SDF_RADIUS;
+            // Text on the ground of a tilted map is shorter across than along, and its edge is wider by 1 / cos(pitch), as in
+            // MapLibre GL JS (u_gamma_scale), so that the glyphs keep their weight at a high pitch.
+            const tilt = fr || l.ground ? 1 / Math.max(Math.cos(pitch * Math.PI / 180), 0.01) : 1;
+            gamma = 0.7 / (SDF_RADIUS * s * this.dpr) * tilt; haloGamma = gamma + (P[3] ?? src.haloBlur) * 1.19 / s / SDF_RADIUS * tilt;
             c0 = Math.round(col[0] * 255); c1 = Math.round(col[1] * 255); c2 = Math.round(col[2] * 255); c3 = Math.round(col[3] * a * (P[0] ? src.op ?? 1 : 1));
             h0 = Math.round(halo[0] * 255); h1 = Math.round(halo[1] * 255); h2 = Math.round(halo[2] * 255); h3 = Math.round(halo[3] * a * (P[1] ? src.op ?? 1 : 1));
             q = !l.curve && fr && fr.length > 4 ? fr : undefined;

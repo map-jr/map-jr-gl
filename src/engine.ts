@@ -33,6 +33,8 @@ export interface EngineOptions extends CameraOptions {
     early?: Map<string, Promise<Response>>;
     /** Tiles are not requested again when they expire (`refreshExpiredTiles: false` of the compat entry). */
     noExpiry?: boolean;
+    /** The labels of each source collide only with labels of the same source (`crossSourceCollisions: false` of the compat entry). */
+    bySource?: boolean;
 }
 export interface FeatureQuery { radius: number; zoom?: number; sources?: string[]; sourceLayers?: string[]; filter?: unknown; geometry?: boolean }
 export type Command =
@@ -400,6 +402,7 @@ export class Engine {
         // A part of the tile code that did not load fails each tile and query that needs it: the map reports it once (#79).
         this.emit = oncePerPart(emit);
         this.noExpiry = o.noExpiry;
+        this.bySource = o.bySource;
         this.renderer = new GLRenderer(canvas, o.antialias);
         this.renderer.iconOf = this.icon;
         (canvas as EventTarget).addEventListener('webglcontextlost', () => { if (!this.lost) { this.lost = true; this.emit({type: 'contextlost'}); } }); // (not when the map itself freed the context)
@@ -1254,7 +1257,9 @@ export class Engine {
     private animate(now: number): boolean {
         const tr = this.tr;
         if (this.ease) {
-            const e = this.ease, t = Math.min(1, (now - e.start) / e.duration), q = e.easing, j = t * 64 | 0, k = q ? q[j] + ((q[j + 1] ?? q[j]) - q[j]) * (t * 64 - j) : defaultEasing(t);
+            // (The time of a frame can be before the start of an ease that came in the same frame: `t` is not below 0, or
+            // the table of a custom easing gives NaN.)
+            const e = this.ease, t = Math.max(0, Math.min(1, (now - e.start) / e.duration)), q = e.easing, j = t * 64 | 0, k = q ? q[j] + ((q[j + 1] ?? q[j]) - q[j]) * (t * 64 - j) : defaultEasing(t);
             const v = e.from.map((f, i) => f + (e.to[i] - f) * k);
             let part = k;
             if (e.fly) {
@@ -1617,7 +1622,7 @@ export class Engine {
         t.expires = t.late ? now + 1000 * 2 ** Math.min(t.late - 1, 20) : at;
     }
     /** One timer for the next tile to expire: a frame then requests it again (see `refresh`). */
-    private wakeAt = 0; private wakeTimer?: ReturnType<typeof setTimeout>; private noExpiry?: boolean;
+    private wakeAt = 0; private wakeTimer?: ReturnType<typeof setTimeout>; private noExpiry?: boolean; private bySource?: boolean;
     private wake(at: number) {
         if (this.wakeAt && this.wakeAt <= at) return;
         this.wakeAt = at;
@@ -1844,10 +1849,10 @@ export class Engine {
         for (const source in this.style.sources) {
             // Skip sources nothing visible draws from at this zoom (e.g. low-zoom relief imagery when zoomed in). With 3D
             // terrain, the flat layers are drawn into the ground textures, which ask for their own tiles (see groundSources):
-            // only labels and buildings are drawn from the tiles of the view. (Without this, the elevation tiles for relief
+            // only labels, buildings, circles and heatmaps are drawn from the tiles of the view. (Without this, the elevation tiles for relief
             // shading were loaded two times, at two sets of zoom levels.) While the code of 3D terrain loads, the flat layers ask for
             // the tiles of the view, so that they do not wait behind the elevation tiles of `demFirst` (#1849).
-            if (!this.layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && (!terrain || !this.terrainCode || l.type === 'symbol' || l.type === 'fill-extrusion' || l.type === 'circle'))) {
+            if (!this.layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && (!terrain || !this.terrainCode || l.type === 'symbol' || l.type === 'fill-extrusion' || l.type === 'circle' || l.type === 'heatmap'))) {
                 // (Tiles on their way stay on their way: a page that hides a layer for a moment and shows it again, to
                 // load one layer after another, does not start again each time.)
                 // Its tiles for the view are kept too, so that the layer is there at once when the page shows it.
@@ -2003,12 +2008,12 @@ export class Engine {
             const keep = new Set<string>(), resets = this.atlas.resets, start = performance.now();
             // (A label with several anchors tries the one that it shows first, as in MapLibre GL JS.)
             const shown = (key: string) => { const st = this.labels.get(key); return st?.target ? st.placed.anchor : undefined; };
-            let placed = placeLabels(tr, all, this.layers, this.atlas, grid!, this.icon, L => this.reserve(grid!, items, L), shown);
+            let placed = placeLabels(tr, all, this.layers, this.atlas, grid!, this.icon, (L, g) => this.reserve(g, items, L), shown, this.bySource);
             if (this.atlas.resets !== resets) {
                 // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale
                 // glyphs. Place again; the fresh atlas only has to hold this view's text.
                 const again = new CollisionGrid();
-                placed = placeLabels(tr, all, this.layers, this.atlas, again, this.icon, L => this.reserve(again, items, L), shown);
+                placed = placeLabels(tr, all, this.layers, this.atlas, again, this.icon, (L, g) => this.reserve(g, items, L), shown, this.bySource);
             }
             for (const p of placed) {
                 keep.add(p.key);

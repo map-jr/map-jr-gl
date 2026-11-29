@@ -144,7 +144,7 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 ### A heatmap below an opaque layer
 
 - **MapLibre GL JS:** A heatmap is drawn over an opaque fill or background layer that is above it in the style.
-- **This library:** The layers draw in the order of the style, so the opaque layer covers the heatmap. This is a decision and will stay.
+- **This library:** The layers draw in the order of the style, so the opaque layer covers the heatmap. This is a decision and will stay. With 3D terrain, the heatmap is drawn on the screen over the terrain, as in MapLibre GL JS, so no layer on the ground covers it.
 
 ### The fade of raster tiles
 
@@ -451,7 +451,7 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 ### Touch gestures
 
 - **MapLibre GL JS:** You can configure each gesture.
-- This library does the same gestures. `touchZoomRotate` and `touchPitch` have `enable()`, `disable()` and `isEnabled()`, and the constructor options of the same names turn them off. `touchZoomRotate.disableRotation()` keeps the pinch zoom and stops the rotation.
+- This library does the same gestures. `touchZoomRotate` and `touchPitch` have `enable()`, `disable()` and `isEnabled()`, and the constructor options of the same names turn them off. `touchZoomRotate.disableRotation()` keeps the pinch zoom and stops the rotation. After a pinch that is released while it zooms, the map zooms on with the inertia of MapLibre GL JS (the zoom speed of the last 60 ms, at most 1400 levels per second, decelerating by 20 levels per second) around the center of the fingers, and `zoomend` and `moveend` fire when it ends. As in MapLibre GL JS, a pinch ends when its first finger lifts: the zoom inertia and `moveend` come then, and the finger that stays down can start a drag of its own. A pinch whose center has moved fires `zoomend` at that lift, and its drag goes on with the other finger until it lifts. The movement of the center and the rotation of a pinch have no inertia here, where MapLibre GL JS also continues them.
 
 ### Expressions
 
@@ -630,7 +630,6 @@ Other:
 - Projections other than `mercator`, `globe` and `vertical-perspective` (`addProjection`)
 - The map option `terrainSkirtLength` of `@map-jr/map-jr-gl/maplibre-compat` has no effect. MapLibre GL JS 6.17 reads it (`"auto"` by default, `"none"` or a length in meters) for the skirts at the edges of terrain tiles.
 - An option of `new Map()` of `@map-jr/map-jr-gl/maplibre-compat` that is not an option of MapLibre GL JS 6.17 or of this library has no effect. The development build suggests the known name for a misspelled option, and it says nothing for a name that is not close to one (wrappers pass their own props).
-- The map option `crossSourceCollisions: false` of `@map-jr/map-jr-gl/maplibre-compat`. The option has no effect and warns once: labels of different sources always collide with each other, as with the default (`true`) of MapLibre GL JS.
 - The right-to-left text plugin. The browser draws right-to-left text correctly without it, so `setRTLTextPlugin` is accepted and does nothing. This is a decision and will stay.
 - The debug drawing of MapLibre GL JS: collision boxes, padding lines, tile borders and the overdraw view (`showCollisionBoxes`, `showPadding`, `showTileBoundaries`, `showOverdrawInspector`). This is a decision and will stay.
 

@@ -292,6 +292,31 @@ for (const mode of renderers) {
     })().catch(e => ({error: String(e)}));
     check(`[${mode}] text-translate moves text along a line as it moves text at a point (#2519)`,
         lineTranslate[0]?.[0] !== null && lineTranslate[40]?.every((v, k) => v !== null && Math.abs(v - lineTranslate[0][k] - 40) <= 1), JSON.stringify(lineTranslate));
+    // Text along a line on the ground of a map at pitch 85 has the soft glyph edges of MapLibre GL JS 6.17, which widens the
+    // edge by 1 / cos(pitch) (`u_gamma_scale`; #2668). The pixels brighter than 32 are about 2.7 times those brighter than
+    // 128 there (644 and 242), and were 1.4 times before, as at pitch 0, where nothing changes.
+    const groundEdge = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+        const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'], out = {};
+        for (const pitch of [0, 85]) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, pitch ? -1.5 : 0], zoom: 2, pitch, maxPitch: 85, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: style.glyphs,
+                sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[-60, 0], [60, 0]]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                    {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'text-field': 'WWWWW', 'text-font': font, 'text-size': 20, 'text-allow-overlap': true, 'text-pitch-alignment': 'map'}, paint: {'text-color': '#fff'}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(await m.toBlob()), c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+            let soft = 0, ink = 0;
+            for (let i = 0; i < d.length; i += 4) { if (d[i] > 32) soft++; if (d[i] > 128) ink++; }
+            out[pitch] = {ink, soft, ratio: +(soft / ink).toFixed(2)};
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] text along a line on the ground at pitch 85 has the soft glyph edges of MapLibre GL JS (#2668)`,
+        groundEdge[0]?.ink > 300 && groundEdge[85]?.ink > 100 && groundEdge[85].ratio > 2 && groundEdge[0].ratio < 1.7, JSON.stringify(groundEdge));
 
     // The array of queryRenderedFeatures that is read without `await` keeps its features after a change of the style that
     // does not change tile data (setPaintProperty, setStyle with a diff), as in MapLibre GL JS (#817).
@@ -563,6 +588,35 @@ for (const mode of renderers) {
             return result;
         }, mode);
         check(`[${mode}] a map with pitch 85: queryRenderedFeatures finds an icon moved by icon-translate near the bottom of the view (#2021)`, near.drawn[0] > 260 && near.found === 1, JSON.stringify(near));
+        // #2638: on a pitched map, the query box of an icon along a line adds `icon-padding` on the ground, as MapLibre GL JS
+        // does, so it is flatter than the padding on the screen. MapLibre GL JS (20 x 20 icon, padding 10, zoom 4, pitch 60) hits
+        // 39 x 17 pixels for the line far from the camera and 42 x 22 pixels for the line near it.
+        const linePad = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:500px;z-index:60'}));
+            const line = (name, lat) => ({type: 'Feature', properties: {name}, geometry: {type: 'LineString', coordinates: [[-2, lat], [2, lat]]}});
+            const map = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line('far', 4), line('near', -2)]}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': 1000, 'icon-image': 'sq', 'icon-allow-overlap': true, 'icon-padding': 10}}]}});
+            map.addImage('sq', {width: 20, height: 20, data: new Uint8Array(20 * 20 * 4).fill(255)});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const hit = async (x, y, n) => (await map.queryRenderedFeatures([x, y], {layers: ['t']})).some(f => f.properties.name === n);
+            const out = {};
+            for (const [n, lat] of [['far', 4], ['near', -2]]) {
+                const c = map.project([0, lat]);
+                let f = null;
+                for (let dy = -30; dy <= 30 && !f; dy += 2) for (let dx = -40; dx <= 40 && !f; dx += 2) if (await hit(c.x + dx, c.y + dy, n)) f = [c.x + dx, c.y + dy];
+                if (!f) { out[n] = null; continue; }
+                let x0 = f[0], x1 = f[0], y0 = f[1], y1 = f[1];
+                while (await hit(x0 - 1, f[1], n)) x0--; while (await hit(x1 + 1, f[1], n)) x1++;
+                while (await hit(f[0], y0 - 1, n)) y0--; while (await hit(f[0], y1 + 1, n)) y1++;
+                out[n] = [x1 - x0 + 1, y1 - y0 + 1];
+            }
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] compat: the query box of a line icon on a pitched map adds icon-padding on the ground, as MapLibre GL JS (#2638)`,
+            linePad.far && linePad.near && Math.abs(linePad.far[0] - 39) <= 1 && Math.abs(linePad.far[1] - 17) <= 1 && Math.abs(linePad.near[0] - 42) <= 1 && Math.abs(linePad.near[1] - 22) <= 1, JSON.stringify(linePad));
         // On a pitched map circle-translate moves the center of a circle in tile units for both anchors, as MapLibre GL JS
         // does: [0, 60] at pitch 60 draws the circle about 32 pixels below its point, not 60 (#644). The places are those
         // that MapLibre GL JS 5 draws (measured): (200, 232.4) at bearing 0 with `map` and at bearing 30 with
@@ -777,24 +831,31 @@ for (const mode of renderers) {
                 return (await done()).replace(/ drag\b/g, '');
             };
             const fingers = (d, x = 0) => [{x: 200 - d + x, y: 200, id: 1}, {x: 200 + d + x, y: 200, id: 2}];
-            const pinch = async (lib, {ease, stop, pan, release, then} = {}) => {
+            const pinch = async (lib, {ease, stop, pan, release, then, fast, lift, drag} = {}) => {
                 await setup(lib);
                 await mark('|a');
                 await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(40)});
-                for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(40 + i * 5, pan ? i * 4 : 0)}); await frames(1); }
+                for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(fast ? 20 * 1.2 ** i : 40 + i * 5, pan ? i * 4 : 0)}); await frames(1); }
                 await until('zoom', 1, '|a');
                 // (The fingers rest before the next step, so that the release has no zoom inertia and the reports of the
-                // worker renderer have caught up.)
-                await frames(30);
+                // worker renderer have caught up. A fast pinch is released while it moves, once the camera has the zoom of the
+                // last move: the worker renderer reports it a few frames later, and MapLibre GL JS has it in that frame.)
+                if (!fast) await frames(30);
+                else await page.waitForFunction(z => Math.abs(window.gestureMap.getZoom() - z) < 1e-3, 4 + Math.log2(20 * 1.2 ** 10 / 40), {timeout: 8000, polling: 'raf'}).catch(() => {});
                 if (ease) { await call('b', `m.easeTo({center: [12, 46], duration: ${release ? 2000 : 300}})`); await (release || stop ? until('move') : until('moveend')); }
                 if (stop) await call('s', 'm.stop()');
+                // (One finger lifts, and the other stays down for a while: the pinch ends at the first lift, #2651. A pinch whose
+                // center moved ends its zoom there, and its drag goes on until the last finger lifts. CDP lifts the finger that the list names.)
+                if (lift) { await mark('|up1'); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: [fingers(fast ? 20 * 1.2 ** 10 : 90, pan ? 40 : 0)[0]]}); await until(pan ? 'zoomend' : 'moveend', 1, '|up1'); await frames(10); }
+                // (The finger that stays down then drags the map by itself, as in MapLibre GL JS.)
+                if (drag) { await mark('|drag'); for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{...fingers(90)[1], x: fingers(90)[1].x + i * 6}]}); await frames(1); } await frames(10); }
                 await mark('|up'); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
                 if (!then) return done();
-                // (The release of MapLibre GL JS also ends the ease, and this library lets it run: only the drag after it is compared.)
+                // (The release ends the ease with its own `moveend`, before the end events of the pinch, #2605.)
                 await until('moveend', 2, '|up'); await mark('|then'); await press(); await mark('|up'); await page.mouse.up();
                 const out = await done();
                 // (On the worker renderer the last report of the drag can come after `dragend`, with a `move`, also on a drag alone.)
-                return out.slice(out.indexOf('|then')).replace('dragend move moveend', 'dragend moveend');
+                return out.replace('dragend move moveend', 'dragend moveend');
             };
             const cases = [
                 ['stop() during an ease in a drag', l => mouse(l, 'm.stop()')],
@@ -805,6 +866,16 @@ for (const mode of renderers) {
                 // (This library tests the center once a frame, after both fingers moved: where `dragstart` and `drag` fall among
                 // `move` and `zoom` differs, so the comparison leaves them out and the test asks for them in each log.)
                 ['a pinch whose center moves', l => pinch(l, {pan: true}), log => /dragstart .*drag .*dragend/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1')],
+                // (The zoom inertia of a pinch depends on the frames of the run, so the log leaves it out: the zoom that goes on after
+                // the release, `zoomend zoomstart move zoom` and then its `zoomend`, counts as the `zoomend` of the release. Its
+                // numbers are in test/unit/zoom-inertia.test.ts, #2606. The center of the fingers stays, and this library fires no
+                // drag events. In about one run of 15 Chromium splits a touch move into one event for each finger, and MapLibre
+                // GL JS, which averages the moves of each event, pans and fires them: its log leaves them out.)
+                ['a pinch released while it zooms fast', l => pinch(l, {fast: true}).then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => !/movestart.*movestart|\bdrag/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
+                ['a pinch whose fingers lift one at a time', l => pinch(l, {lift: true}), log => /\|up1 zoomend moveend \|up idle$/.test(log)],
+                ['a pinch whose center moves, with fingers that lift one at a time', l => pinch(l, {pan: true, lift: true}), log => /\|up1 zoomend \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1').replace('dragend move moveend', 'dragend moveend')],
+                ['a pinch whose fingers lift one at a time, with a drag of the last finger', l => pinch(l, {lift: true, drag: true}), log => /\|up1 zoomend moveend \|drag movestart dragstart move drag( move drag)* \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/drag( move drag)* \|up/, 'drag |up').replace('dragend move moveend', 'dragend moveend')],
+                ['a pinch whose first finger lifts while it zooms fast', l => pinch(l, {fast: true, lift: true}).then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => /\|up1 zoomend( zoomstart move zoom zoomend)? moveend \|up idle$/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
                 ['an easeTo() during a pinch', l => pinch(l, {ease: true})],
                 ['stop() during a pinch', l => pinch(l, {stop: true})],
                 ['stop() during an easeTo() in a pinch', l => pinch(l, {ease: true, stop: true})],
@@ -1085,6 +1156,34 @@ for (const mode of renderers) {
         await page.waitForTimeout(1500);
         const seen = await page.evaluate(() => { const log = window.pinchLog, m = window.pinchMap; let open = 0, bad = 0; for (const t of log) { if (t === 'movestart') open++; else if (t === 'moveend' && open-- <= 0) { bad++; open = 0; } } const r = {log: log.join(), open, bad, moving: m.isMoving(), starts: log.filter(t => t === 'movestart').length, ends: log.filter(t => t === 'moveend').length}; m.remove(); document.getElementById('pinch2340').remove(); return r; });
         check(`[${mode}] maplibre-compat: a jumpTo during a pinch with late reports keeps movestart and moveend in pairs (#2340)`, seen.bad === 0 && seen.open === 0 && seen.starts === seen.ends && seen.starts >= 2 && !seen.moving, JSON.stringify(seen));
+    }
+
+    // #2397: one pinch fires one `movestart` and one `moveend`, also when the reports of the worker come 300 ms late
+    // (a late report after the release started a movement of its own, with its own pair).
+    if (mode === 'worker' && browserName === 'chromium') {
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const d = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+            let hold = false;
+            Object.defineProperty(Worker.prototype, 'onmessage', {configurable: true, get: d.get, set(f) { d.set.call(this, f && (e => hold ? setTimeout(() => f(e), 300) : f(e))); }});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'pinch2397', style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99999'}));
+            const m = window.pinchMap2397 = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#123'}}]}});
+            await Promise.race([new Promise(r => m.once('load', r)), new Promise(r => setTimeout(r, 15000))]);
+            Object.defineProperty(Worker.prototype, 'onmessage', d);
+            await new Promise(r => setTimeout(r, 300));
+            window.pinchLog2397 = [];
+            for (const t of ['movestart', 'moveend']) m.on(t, () => window.pinchLog2397.push(t));
+            hold = true;
+        });
+        const cdp = await page.context().newCDPSession(page);
+        const fingers = i => [0, 1].map(k => ({id: k, x: 300 + (k ? 1 : -1) * (50 + i * 8), y: 200}));
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(0)});
+        for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(i)}); await page.waitForTimeout(20); }
+        await page.waitForTimeout(150); // (a pause before the release: no inertia, and the reports are still on their way)
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+        const seen = await page.waitForFunction(() => { const m = window.pinchMap2397; return !m.isMoving() && window.pinchLog2397.length >= 2 && (window.stable2397 = (window.stable2397 || 0) + 1) > 40 ? {log: window.pinchLog2397.join(), zoom: m.getZoom()} : (m.isMoving() && (window.stable2397 = 0), false); }, null, {polling: 50, timeout: 15000}).then(h => h.jsonValue()).catch(() => ({log: 'timeout'}));
+        await page.evaluate(() => { window.pinchMap2397.remove(); document.getElementById('pinch2397').remove(); });
+        check(`[${mode}] maplibre-compat: a pinch with late reports fires one movestart and one moveend (#2397)`, seen.log === 'movestart,moveend' && seen.zoom > 2.5, JSON.stringify(seen));
     }
 
     // As in MapLibre's CSS, the controls take the font of the map's container, and an interactive map shows `grab` (#211).
@@ -1514,13 +1613,16 @@ for (const mode of renderers) {
         const c = window.map.getCanvas();
         window.touch = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true}));
         // Moves two fingers from one pair of positions to another over several steps, then lifts them.
-        window.twoFingers = async (from, to, steps = 8) => {
+        window.twoFingers = async (from, to, steps = 8, rest = 0) => {
             window.touch('pointerdown', 11, ...from[0]); window.touch('pointerdown', 12, ...from[1]);
             for (let i = 1; i <= steps; i++) {
                 const t = i / steps, at = k => [from[k][0] + (to[k][0] - from[k][0]) * t, from[k][1] + (to[k][1] - from[k][1]) * t];
                 window.touch('pointermove', 11, ...at(0)); window.touch('pointermove', 12, ...at(1));
                 await new Promise(r => setTimeout(r, 16));
             }
+            // A pause before the lift leaves the zoom inertia of a pinch no sample within 160 ms, as a user who stops before lifting gets none
+            // (as in MapLibre GL JS; a fast release zooms on by an amount that depends on how many frames the machine draws).
+            if (rest) await new Promise(r => setTimeout(r, rest));
             window.touch('pointerup', 11, ...to[0]); window.touch('pointerup', 12, ...to[1]);
             // Wait for the real state: the gesture is applied a little later in a worker, and a turn that ends near north snaps to it (#1324).
             await new Promise(r => setTimeout(r));
@@ -1531,9 +1633,9 @@ for (const mode of renderers) {
     await idle(page);
     const t = await page.evaluate(async () => {
         const out = {};
-        await window.twoFingers([[400, 350], [600, 350]], [[300, 350], [700, 350]]); // spread to twice the distance
+        await window.twoFingers([[400, 350], [600, 350]], [[300, 350], [700, 350]], 8, 250); // spread to twice the distance, and stop before the lift
         out.pinch = window.cam();
-        await window.twoFingers([[400, 350], [600, 350]], [[400, 345], [600, 355]]); // a slight twist, as any pinch has
+        await window.twoFingers([[400, 350], [600, 350]], [[400, 345], [600, 355]], 8, 250); // a slight twist, as any pinch has
         out.smallTwist = window.cam();
         await window.twoFingers([[400, 350], [600, 350]], [[430, 280], [570, 420]]); // a deliberate turn
         out.turn = window.cam();
@@ -4038,8 +4140,9 @@ for (const mode of renderers) {
         });
         // visualizePitch of NavigationControl (#42) and opacityWhenCovered of Marker (the globe, #463) have an effect in
         // this entry, so they write no warning.
-        check('maplibre-compat: options with no effect (logoPosition, fadeDuration, pitchWithRotate, crossSourceCollisions and locationOccludedOpacity of Popup) each warn once, and validateStyle (#1748), visualizePitch and opacityWhenCovered do not warn',
-            Object.entries(r).every(([k, n]) => n === (k === 'validateStyle' || k === 'visualizePitch' || k === 'opacityWhenCovered' ? 0 : 1)), JSON.stringify(r));
+        // crossSourceCollisions: false has an effect (#1728): the render tests `*-no-cross-source-collision` show it.
+        check('maplibre-compat: options with no effect (logoPosition, fadeDuration, pitchWithRotate and locationOccludedOpacity of Popup) each warn once, and validateStyle (#1748), visualizePitch, crossSourceCollisions (#1728) and opacityWhenCovered do not warn',
+            Object.entries(r).every(([k, n]) => n === (k === 'validateStyle' || k === 'visualizePitch' || k === 'opacityWhenCovered' || k === 'crossSourceCollisions' ? 0 : 1)), JSON.stringify(r));
     }
     // #675: `on` of maplibre-compat returns a Subscription whose `unsubscribe()` removes the listener, as in MapLibre GL JS
     // 6.17; `once` with a listener returns the map, also with a layer id.
@@ -4103,6 +4206,27 @@ for (const mode of renderers) {
         const near = (p, x, y) => Math.abs(p.x - x) < 1 && Math.abs(p.y - y) < 1;
         check(`maplibre-compat (${mode}): easeTo and flyTo put the center at the offset and use a custom easing (#43)`,
             near(r.jump, 200, 50) && Math.abs(r.early - 10) < 1e-6 && near(r.end, 250, 150) && r.warns === 0, JSON.stringify(r));
+    }
+    // An easeTo() with a custom easing in a callback of requestAnimationFrame: the frame of the engine in the same tick has a
+    // time before the start of the ease, and its zoom was NaN (the zoom inertia of a pinch starts this way, #2606).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            // (At `idle` the engine has no frame waiting, so that the frame of triggerRepaint() comes after the callback.)
+            await new Promise(res => m.once('load', res)); await new Promise(res => { m.once('idle', res); setTimeout(res, 5000); });
+            const zooms = [], end = new Promise(res => { m.on('move', () => zooms.push(m.getZoom())); m.once('moveend', res); });
+            // (The callback goes first, and the frame that triggerRepaint() asks for runs after it in the same tick.)
+            requestAnimationFrame(() => m.easeTo({zoom: 4, duration: 300, easing: t => t}));
+            m.triggerRepaint();
+            await Promise.race([end, new Promise(res => setTimeout(res, 5000))]);
+            const out = {notFinite: zooms.filter(z => !Number.isFinite(z)).length, moves: zooms.length, end: m.getZoom()};
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`maplibre-compat (${mode}): an easeTo() with a custom easing that starts in a frame callback has a finite zoom in each frame (#2606)`,
+            r.notFinite === 0 && r.moves > 0 && r.end === 4, JSON.stringify(r));
     }
     // #43: flyTo zooms out and back in on the way (van Wijk and Nuij, as MapLibre GL JS), and without `duration` it takes
     // the time that follows from the distance and `speed`. `maxDuration` makes a long flight a jump.

@@ -93,7 +93,7 @@ export type MapOptions = Omit<CoreMapOptions, 'dragPan' | 'dragRotate' | 'paddin
     fadeDuration?: number;
     /** No effect: a drag with the right mouse button changes the bearing and the pitch. */
     pitchWithRotate?: boolean;
-    /** Only `true` (the default): labels of different sources always collide with each other. `false` warns once and has no effect. */
+    /** `true` (the default): labels of different sources collide with each other. With `false`, the labels of each source collide only with labels of the same source, as in MapLibre GL JS. */
     crossSourceCollisions?: boolean;
     /** `true` (the default): a tile is requested again when its `Cache-Control` or `Expires` says that it is out of date. With `false` a tile is never requested again for that reason. */
     refreshExpiredTiles?: boolean;
