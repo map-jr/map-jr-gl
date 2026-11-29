@@ -128,7 +128,7 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 ### Images in `format` text
 
 - **MapLibre GL JS:** An image that is taller than the text of its line makes the line taller, and `vertical-align` places each section within that height.
-- **This library:** `vertical-align` places each section as in MapLibre GL JS, but a tall image does not make its line taller. The image reaches above the line into the line before it or above the label, and the label's box keeps the height of the text.
+- **This library:** The map does the same. In the SVG of the server renderer (`renderToSVG`), a tall image does not make its line taller: the image reaches above the line into the line before it or above the label, and the label's box keeps the height of the text.
 
 ### `fill-sort-key` and `line-sort-key` with a pattern or a `line-dasharray` for each feature
 
