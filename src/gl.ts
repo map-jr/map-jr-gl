@@ -168,16 +168,17 @@ void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; o = vec4(c.rgb * c.a
     // Repeating image fill. The image is tiled in world pixels at whole zoom levels, so it stays put while panning
     // and grows with the map between levels, as in MapLibre.
     // A distance-field image (`sdf: true`, fill-pattern only) is drawn in the color of the layer (u_color) and of the
-    // feature (a_color), with its edge at 0.75 of the alpha, as in MapLibre GL JS.
+    // feature (a_color), with its edge at 0.75 of the alpha, as in MapLibre GL JS. Another image ignores a_color and takes
+    // the fill-opacity of each feature (a_opacity).
     pattern: [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; uniform mat3 u_pat; uniform vec2 u_world; out vec2 v_p; out vec2 v_tile; out vec4 v_color; out vec2 v_px;
-void main() { v_tile = unpole(a_pos); v_color = a_color; v_p = (u_pat * vec3(unpole(a_pos), 1.0)).xy; gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
-uniform vec2 u_fade; uniform vec4 u_clip; uniform mat3 u_screen; uniform float u_sdf; uniform vec4 u_color; uniform vec2 u_world; in vec2 v_p; in vec2 v_tile; in vec4 v_color; in vec2 v_px; out vec4 o;
+layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=2) in float a_opacity; uniform mat3 u_pat; uniform vec2 u_world; out float v_opacity; out vec2 v_p; out vec2 v_tile; out vec4 v_color; out vec2 v_px;
+void main() { v_tile = unpole(a_pos); v_color = a_color; v_opacity = a_opacity; v_p = (u_pat * vec3(unpole(a_pos), 1.0)).xy; gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
+uniform vec2 u_fade; uniform vec4 u_clip; uniform mat3 u_screen; uniform float u_sdf; uniform vec4 u_color; uniform vec2 u_world; in float v_opacity; in vec2 v_p; in vec2 v_tile; in vec4 v_color; in vec2 v_px; out vec4 o;
 ${PATTERN_GLSL}
 float edge(float a) { float g = max(fwidth(a) * 0.5, 1.0 / 255.0 / 16.0); return smoothstep(0.75 - g, 0.75 + g, a); }
 void main() {
   ${FS_CLIP_SCREEN} vec4 a = tile(v_p), b = tile(v_p * 2.0);
-  if (u_sdf < 0.5) o = mix(a, b, u_fade.x) * u_fade.y;
+  if (u_sdf < 0.5) o = mix(a, b, u_fade.x) * u_fade.y * v_opacity;
   else { vec4 c = v_color * u_color; float k = mix(edge(a.a), edge(b.a), u_fade.x) * c.a * u_fade.y; o = vec4(c.rgb * k, k); }
   // With u_world set, these are the edges of a fill drawn as lines (fill-antialias without fill-outline-color), as in MapLibre GL JS.
   if (u_world.x > 0.0) o *= 1.0 - smoothstep(0.0, 1.0, length(v_px - gl_FragCoord.xy));
@@ -632,7 +633,7 @@ interface IconBuffers {
     seen?: number; fresh?: boolean;
 }
 interface GLBuffers {
-    type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature. */ stroke?: number; bufs: WebGLBuffer[];
+    type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; /** A fill with a buffer of `Batch.opacity`. */ opacity?: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature. */ stroke?: number; bufs: WebGLBuffer[];
     edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; pat?: string; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.lift`. */ lift?: boolean;
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). */ grid?: boolean;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
@@ -913,11 +914,12 @@ export class GLRenderer {
                 vertices = b.pos.length / 2;
                 attr(0, b.pos, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT);
                 if (b.color) attr(1, b.color, 4, gl.UNSIGNED_BYTE, true);
+                if (b.opacity) attr(2, b.opacity, 1, gl.UNSIGNED_BYTE, true);
                 index(b.idx);
                 count = b.idx.length;
                 if (b.edges?.length) {
                     // Same vertices, a second index list: edges cost no extra vertex memory.
-                    const [posBuf, colorBuf] = bufs;
+                    const [posBuf, colorBuf] = bufs, opacityBuf = b.opacity ? bufs[b.color ? 2 : 1] : undefined;
                     edgeVao = gl.createVertexArray()!;
                     gl.bindVertexArray(edgeVao);
                     gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
@@ -926,6 +928,7 @@ export class GLRenderer {
                     // (An outline color that depends on the feature has a buffer of its own; see `Batch.edge`.)
                     if (b.edge) attr(1, b.edge, 4, gl.UNSIGNED_BYTE, true);
                     else if (b.color) { gl.bindBuffer(gl.ARRAY_BUFFER, colorBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
+                    if (opacityBuf) { gl.bindBuffer(gl.ARRAY_BUFFER, opacityBuf); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.UNSIGNED_BYTE, true, 0, 0); }
                     index(b.edges);
                     gl.bindVertexArray(vao);
                 }
@@ -963,7 +966,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
+            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1284,6 +1287,7 @@ export class GLRenderer {
             gl.uniform2f(u.u_world, 0, 0);
             if (sdfColor) gl.uniform4fv(u.u_color, sdfColor);
             gl.vertexAttrib4f(1, 1, 1, 1, 1);
+            gl.vertexAttrib1f(2, 1);
             /** `m` maps the drawn coordinates to world pixels at zoom Z (column-major 3x3). */
             return (m: number[]) => {
                 gl.uniformMatrix3fv(u.u_pat, false, patMatrix(img, m));

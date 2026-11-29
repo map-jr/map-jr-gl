@@ -4839,6 +4839,37 @@ for (const mode of renderers) {
         check(`[${mode}] compat: a distance-field image as fill-pattern takes fill-color, also for each feature (#1433)`,
             r.left?.[1] > 200 && r.left[0] < 60 && r.left[2] < 60 && r.right?.[0] > 200 && r.right[1] < 60 && r.right[2] < 60, JSON.stringify(r));
     }
+    // #2722: an image that is not a distance field ignores fill-color, so a translucent fill-color for each feature does not
+    // fade it, and a fill-opacity for each feature still does (the same image on both halves, over a white background).
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(res => m.once('load', res));
+            const data = new Uint8Array(16 * 16 * 4);
+            for (let i = 0; i < data.length; i += 4) data.set([255, 0, 0, 255], i);
+            await m.addImage('plain', {width: 16, height: 16, data});
+            const box = (x0, x1, a) => ({type: 'Feature', properties: {c: 'rgba(0,0,255,0.2)', a}, geometry: {type: 'Polygon', coordinates: [[[x0, -60], [x1, -60], [x1, 60], [x0, 60], [x0, -60]]]}});
+            m.addSource('l', {type: 'geojson', data: box(-170, 0, 1)});
+            m.addSource('r', {type: 'geojson', data: box(0, 170, 0.5)});
+            m.addLayer({id: 'l', type: 'fill', source: 'l', paint: {'fill-pattern': 'plain', 'fill-color': ['get', 'c']}});
+            m.addLayer({id: 'r', type: 'fill', source: 'r', paint: {'fill-pattern': 'plain', 'fill-color': ['get', 'c'], 'fill-opacity': ['get', 'a']}});
+            let left = null, right = null;
+            for (const t0 = performance.now(); performance.now() - t0 < 30000;) {
+                const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                left = Array.from(g.getImageData(bmp.width >> 2, bmp.height >> 1, 1, 1).data);
+                right = Array.from(g.getImageData(bmp.width * 3 >> 2, bmp.height >> 1, 1, 1).data);
+                if (left[0] > 200 && left[1] < 60 && right[0] > 200 && right[1] > 90 && right[1] < 170) break;
+                await new Promise(res => setTimeout(res, 100));
+            }
+            m.remove(); el.remove();
+            return {left, right};
+        }, mode);
+        check(`[${mode}] compat: an image as fill-pattern ignores a translucent fill-color for each feature and takes fill-opacity for each feature (#2722)`,
+            r.left?.[0] > 200 && r.left[1] < 60 && r.left[2] < 60 && r.right?.[0] > 200 && r.right[1] > 90 && r.right[1] < 170 && r.right[2] > 90 && r.right[2] < 170, JSON.stringify(r));
+    }
     // #1469: with fill-antialias true and no fill-outline-color, a fill-pattern layer draws its edges in the pattern,
     // as in MapLibre GL JS (its program fillOutlinePattern). The fill starts 0.3 pixels left of the middle of the canvas,
     // so the edge line runs through the column left of the middle, which the fill does not cover. With fill-antialias
