@@ -642,7 +642,7 @@ export function placeLabels(
                 if (shaped?.wait || vshaped?.wait) continue; // its glyph file is on its way
                 let w = shaped ? shaped.width * s : 0, h = shaped ? shaped.height * s : 0;
                 // The size of the horizontal text and of the columns, and the first candidate of the columns (see below).
-                const hd = [w, h], vd = vshaped ? [vshaped.width * s, vshaped.height * s] : hd;
+                const hd = vshaped ? [w, h] : [], vd = vshaped ? [vshaped.width * s, vshaped.height * s] : hd;
                 let vstart = Infinity;
                 const hasText = w > 0;
                 if (!hasText && !meta) continue;
@@ -728,7 +728,7 @@ export function placeLabels(
                             candidates.push([-l.offset[1] * size + vx, l.offset[0] * size + vy]);
                         }
                     }
-                    [w, h] = hd;
+                    if (vshaped) [w, h] = hd;
                     // At a point, text that is aligned with the map turns with the map (an arrow keeps its direction on the ground).
                     const turned = l.rotate + (l.upright ? 0 : north);
                     if (flat) {
@@ -843,7 +843,7 @@ export function placeLabels(
                     // With `text-writing-mode`, the writing modes are tried in its order, each with all of its anchors (and the
                     // anchor of the previous placement in the first only).
                     const fitted = anchors.length && ic && ic.fit !== 'none' && !ic.overlap, n = candidates.length, tries: number[] = [];
-                    let last = prev?.(key) ?? '';
+                    let last = anchors.length ? prev?.(key) ?? '' : '';
                     for (const [a, b] of vstart < n ? l.writing!.map(m => m ? [vstart, n] : [0, vstart]) : [[0, n]]) {
                         const i = anchors.indexOf(last, a);
                         if (last && i >= a && i < b) tries.push(i);

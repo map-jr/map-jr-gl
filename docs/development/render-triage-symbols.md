@@ -52,8 +52,8 @@ test setup that needs no change.
 | `icon-text-fit/textFit-anchors-long` | near 4.3% | Not inspected. | none yet |
 | `icon-text-fit/textFit-anchors-short` | near 2.3% | Not inspected. | none yet |
 | `icon-text-fit/textFit-collision` | near 2.6% | Not inspected. | none yet |
-| `icon-text-fit/textFit-grid-short-vertical` | differ 5.3% | The fault is the same as in `textFit-grid-long-vertical`. | label (text-writing-mode, later) |
-| `icon-text-fit/textFit-grid-long-vertical` | differ 30.3% | The text is horizontal, because vertical writing is not supported. | label (text-writing-mode, later) |
+| `icon-text-fit/textFit-grid-short-vertical` | match (was differ 5.3%) | Vertical writing is read since #1009. | none |
+| `icon-text-fit/textFit-grid-long-vertical` | near (was differ 30.3%) | Vertical writing is read since #1009; the small difference was not inspected. | none yet |
 | `symbol-placement/line` | differ 6.2% | About a third of the icons along the line are missing, and the icons that are drawn start at other points than in MapLibre. | #1774 |
 | `symbol-placement/line-center-buffer` | near 1.8% | Not inspected. | none yet |
 | `symbol-placement/line-center-upperright` | near 2.1% | Not inspected. | none yet |
@@ -70,7 +70,7 @@ test setup that needs no change.
 | `text-field/formatted-grapheme-sections` | differ 15.0% | A combining accent in its own section is not joined to its base letter (the second label shows "a" and a missing glyph). The run also logs a failed request for a Hebrew font. | #1775 |
 | `text-field/formatted-images-variable-anchors-justification` | differ 12.1% | Only 5 of the 9 labels are placed, and the diagonal anchors are missing. | #1771 |
 | `text-field/formatted-images-multiline` | differ 30.0% | The line breaks of a formatted label with images are ignored, so the label is one line. | #1777 |
-| `text-field/formatted-images-vertical` | differ 15.2% | The text is horizontal, because vertical writing is not supported. | label (text-writing-mode, later) |
+| `text-field/formatted-images-vertical` | differ 15.2% | The text stays horizontal, because this library does not lay out an image inside vertical text (#1009). | label (text-writing-mode, later) |
 | `text-field/formatted-images-zoom-dependent-size` | near 1.8% | Not inspected. | none yet |
 | `text-field/formatted-text-color` | differ 9.1% | A section with a smaller `font-scale` is centered on the line instead of sitting on the baseline. | #1778 |
 | `text-field/formatted-line` | near 4.3% | Not inspected. | none yet |
@@ -192,7 +192,7 @@ The render tests of MapLibre GL JS were searched for characters of each script:
 | Hebrew | `font-faces/complex-scripts` only | differ |
 | Indic (Devanagari and others) | `font-faces/complex-scripts`, `is-supported-script/filter`, `is-supported-script/layout`, `text-local-glyphs/complex-script` | differ, near, near, near |
 | Thai | `font-faces/complex-scripts` only | differ |
-| Vertical CJK | `text-writing-mode/*`, `font-faces/vertical-forms`, `font-faces/vertical-alternates`, and four tests of `icon-text-fit` and `text-field` | labeled `text-writing-mode` (later); the two `font-faces` tests are near |
+| Vertical CJK | `text-writing-mode/*`, `font-faces/vertical-forms`, `font-faces/vertical-alternates`, and four tests of `icon-text-fit` and `text-field` | read since #1009: most tests match; the two `font-faces` tests are near, and the labeled `text-writing-mode` tests are Arabic in a column and an image in vertical text |
 
 No test covers right-to-left Hebrew labels with line breaks, Hebrew or Thai along a line, or Thai line breaking
 without spaces. `font-faces/complex-scripts` was not inspected in this triage. #1796 tracks the missing coverage of Hebrew and Thai.

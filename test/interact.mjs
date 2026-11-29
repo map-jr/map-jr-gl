@@ -617,6 +617,21 @@ for (const mode of renderers) {
         }, mode);
         check(`[${mode}] compat: the query box of a line icon on a pitched map adds icon-padding on the ground, as MapLibre GL JS (#2638)`,
             linePad.far && linePad.near && Math.abs(linePad.far[0] - 39) <= 1 && Math.abs(linePad.far[1] - 17) <= 1 && Math.abs(linePad.near[0] - 42) <= 1 && Math.abs(linePad.near[1] - 22) <= 1, JSON.stringify(linePad));
+        // A vertical label (`text-writing-mode`) is found at a point inside its column, below and above the point of the
+        // feature, and not beside the column (#1009). The text is 4 ideographs of 24 pixels: a column 24 wide and 96 tall.
+        const column = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:60'}));
+            const map = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {name: 'v'}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': '地図地図', 'text-size': 24, 'text-writing-mode': ['vertical'], 'text-allow-overlap': true}}]}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const c = map.project([0, 0]), hit = async (dx, dy) => (await map.queryRenderedFeatures([c.x + dx, c.y + dy], {layers: ['t']})).length;
+            const out = {below: await hit(0, 40), above: await hit(0, -40), beside: await hit(40, 0)};
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] compat: queryRenderedFeatures finds a vertical label in its column and not beside it (#1009)`, column.below === 1 && column.above === 1 && column.beside === 0, JSON.stringify(column));
         // On a pitched map circle-translate moves the center of a circle in tile units for both anchors, as MapLibre GL JS
         // does: [0, 60] at pitch 60 draws the circle about 32 pixels below its point, not 60 (#644). The places are those
         // that MapLibre GL JS 5 draws (measured): (200, 232.4) at bearing 0 with `map` and at bearing 30 with

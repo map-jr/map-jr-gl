@@ -39,3 +39,14 @@ test('unread properties: each warns once for each layer or source that sets it t
         '[map-jr-gl] E20648 the source "g": "volatile" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.',
     ]);
 });
+
+test('vertical text that stays horizontal warns once for each layer (#1009)', () => {
+    const v = (id: string, layout: object) => ({id, type: 'symbol', source: 's', layout: {'text-writing-mode': ['vertical'], 'text-field': 'A', ...layout}});
+    const warnings = run({version: 8, sources: {}, layers: [
+        v('a', {'text-field': ['format', 'x', {}]}), v('b', {'text-pitch-alignment': 'map'}), v('c', {}),
+        v('d', {'text-pitch-alignment': 'map', 'symbol-placement': 'line'}),
+    ]});
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[0], /E1009 the symbol layer "a": .* horizontal with an image or "format" sections/);
+    assert.match(warnings[1], /E1009 the symbol layer "b": .* horizontal when the map is pitched/);
+});
