@@ -1462,7 +1462,7 @@
 "text-field/formatted-grapheme-sections": "differ",
 "text-field/formatted-images": "near",
 "text-field/formatted-images-constant-size": "near",
-"text-field/formatted-images-line": "differ",
+"text-field/formatted-images-line": "near",
 "text-field/formatted-images-mixed": "match",
 "text-field/formatted-images-multiline": "near",
 "text-field/formatted-images-variable-anchors-justification": "near",
