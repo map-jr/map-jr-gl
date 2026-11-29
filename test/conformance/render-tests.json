@@ -423,7 +423,7 @@
 "filter/mixed-legacy-expression": "match",
 "filter/modulo": "match",
 "filter/none": "match",
-"font-faces/complex-scripts": "differ",
+"font-faces/complex-scripts": "near",
 "font-faces/vertical-alternates": "near",
 "font-faces/vertical-forms": "near",
 "geojson/clustered": "match",
