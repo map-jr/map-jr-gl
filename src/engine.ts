@@ -39,7 +39,7 @@ export interface EngineOptions extends CameraOptions {
 export interface FeatureQuery { radius: number; zoom?: number; sources?: string[]; sourceLayers?: string[]; filter?: unknown; geometry?: boolean }
 export type Command =
     | {type: 'resize'; width: number; height: number; dpr: number}
-    | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number} & CameraOptions)
+    | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean} & CameraOptions)
     | ({type: 'ease'; duration: number; around?: [number, number]; easing?: number[]; fly?: number[]} & CameraOptions)
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
@@ -954,6 +954,8 @@ export class Engine {
             case 'jump': // (A change of the field of view alone keeps a running animation, as in MapLibre GL JS; #1858.)
                 if (Object.keys(c).some(k => k !== 'type' && k !== 'seq' && k !== 'fov')) this.stop();
                 if (c.padding) tr.padding = c.padding; if (c.fov) tr.fov = c.fov; tr.set(c.center, c.zoom, c.bearing, c.pitch); if (c.center || c.zoom !== undefined) this.centreGiven = true;
+                // (A turn or a tilt by a call is not a gesture: over 3D terrain the camera solves the pitch and the zoom again, as in MapLibre GL JS, #1486.)
+                if (!c.gesture && (c.bearing !== undefined || c.pitch !== undefined)) this.lastTilt = `${tr.bearing},${tr.pitch}`;
                 if (c.elevation !== undefined && (this.heldElevation = c.elevation) === null) this.centreGiven = true;
                 break;
             case 'ease': {
