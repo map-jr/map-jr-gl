@@ -2481,6 +2481,30 @@ for (const renderer of renderers) {
         check(`[${renderer}] a question for drawn features finds a feature of a symbol layer where its icon is drawn: for each anchor, for an icon from a buffer and a placed icon, and for a larger icon`,
             reach.bottom === '1010' && reach.top === '0100' && reach.placed === '1010' && reach.large === '110' && reach.own === '3,1|3,1|||2|', JSON.stringify(reach));
 
+        // Each symbol layer draws its icons and then its text, in the order of the layers, as in MapLibre GL JS (#2750): a
+        // green letter of 20 pixels in an earlier layer is hidden by the square of 40 pixels of a later layer at the same
+        // point, and shows when its layer comes after the icon. (A sort key places the icon with the labels.)
+        const layered = {};
+        for (const text of ['below', 'above']) {
+            await page.evaluate(async text => {
+                const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.spot({'symbol-sort-key': 1}, text);
+                for (const L of style.layers) if (L.id === 'spot-text') { L.layout = {...L.layout, 'text-field': 'x', 'text-size': 20, 'text-allow-overlap': true, 'text-ignore-placement': true}; L.paint = {'text-color': '#0f0'}; }
+                t.host.update(t.spec = {...t.spec, style, images: {square: t.square('#f0f')}});
+                await wait(300); await t.settle();
+            }, text);
+            const png = (await page.screenshot()).toString('base64');
+            layered[text] = await page.evaluate(async png => {
+                const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
+                c.drawImage(bitmap, 0, 0);
+                const d = c.getImageData(0, 0, bitmap.width, bitmap.height).data;
+                let green = 0, magenta = 0;
+                for (let i = 0; i < d.length; i += 4) { if (d[i] < 80 && d[i + 1] > 180 && d[i + 2] < 80) green++; if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] > 200) magenta++; }
+                return {green, magenta};
+            }, png);
+        }
+        check(`[${renderer}] each symbol layer draws its icons and then its text in the order of the layers: the icon of a later layer hides the text of an earlier one, and the text of a later layer is drawn over the icon (#2750)`,
+            layered.below.magenta > 1000 && layered.below.green === 0 && layered.above.magenta > 1000 && layered.above.green > 20, JSON.stringify(layered));
+
         // An icon is found on its collision box, which has `icon-padding` around the picture, as in MapLibre GL JS (#2038).
         // The square of 40 pixels stands on its point: its sides are 20 pixels left and right of the point.
         const padded = await page.evaluate(async () => {

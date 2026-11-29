@@ -2004,46 +2004,60 @@ export class GLRenderer {
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
-    /** Draws placed labels: their icons, then their text in one pass for the halos and one for the fill. */
+    /**
+     * Draws placed labels layer by layer, as MapLibre GL JS does: the icons of a layer, then its text in one pass for the
+     * halos and one for the fill, so that an icon of a later layer is drawn over the text of an earlier one (#2750). The
+     * labels come sorted by layer (`Engine`), the icons and the text each go to the GPU in one upload, and each layer
+     * draws its range of them. A program switch happens only where a layer has both kinds or the kind changes.
+     */
     private drawLabels(s: Scene, labels: Placed[]) {
         const gl = this.gl, use = (name: ProgramName) => this.use(name, s.tr), at = (q: Prop) => q.dd ? undefined : q.eval(s.tr.zoom);
         // The paint values of each symbol layer that are the same for the whole layer, at the zoom of the map in this frame,
         // so that they transition as in MapLibre GL JS and a change needs no new tiles (#972). A value for each feature is in the tile.
         this.paint = new Map(s.layers.filter(L => L.type === 'symbol').map(({id, p}) => [id, [at(p.color), at(p.haloColor), at(p.haloWidth), at(p.haloBlur), at(p.opacity),
             at(p.iconColor), at(p.iconHalo), at(p.iconHaloWidth), at(p.iconHaloBlur), at(p.iconOpacity)]]));
-        // Style-sheet icons and images added at runtime live in different textures.
-        for (const custom of [false, true]) {
-            const icons = this.iconQuads(labels, custom, s.icon, s);
-            if (!icons.length) continue;
-            const u = use('sprite');
-            gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, custom ? this.spriteTex : this.iconTex);
-            gl.uniform2f(u.u_tex, custom ? this.spriteSize : this.iconSize[0], custom ? this.spriteSize : this.iconSize[1]);
-            gl.uniform1i(u.u_img, 0);
-            gl.bindVertexArray(this.spriteVao);
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuf);
-            gl.bufferData(gl.ARRAY_BUFFER, icons, gl.DYNAMIC_DRAW);
-            gl.drawArrays(gl.TRIANGLES, 0, icons.length / 9);
-        }
-
-        if (labels.length) {
-            const quads = this.textQuads(labels, s.tr.pitch); // shaping may add glyphs, so build quads before uploading the atlas
-            if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
-            gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, this.sdfTex);
+        if (!labels.length) return;
+        // The first label of each layer, and the end.
+        const cuts = [0];
+        for (let j = 1; j < labels.length; j++) if (labels[j].layer !== labels[j - 1].layer) cuts.push(j);
+        cuts.push(labels.length);
+        // Style-sheet icons and images added at runtime live in different textures: the first go first in the buffer.
+        // (`plainAt`, `customAt` and `textAt` have the start of the range of each layer, and the end.)
+        const plainAt: number[] = [], customAt: number[] = [], textAt: number[] = [];
+        this.iconQuads(labels, false, s.icon, s, cuts, plainAt);
+        const icons = this.iconQuads(labels, true, s.icon, s, cuts, customAt, plainAt[plainAt.length - 1]);
+        const quads = this.textQuads(labels, s.tr.pitch, cuts, textAt); // shaping may add glyphs, so build quads before uploading the atlas
+        if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
+        if (icons.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuf); gl.bufferData(gl.ARRAY_BUFFER, icons, gl.DYNAMIC_DRAW); }
+        if (quads.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.textBuf); gl.bufferData(gl.ARRAY_BUFFER, quads, gl.DYNAMIC_DRAW); }
+        let tex: WebGLTexture | null = null, kind = '';
+        gl.activeTexture(gl.TEXTURE0);
+        for (let g = 0; g + 1 < cuts.length; g++) {
+            for (const [from, to, custom] of [[plainAt[g], plainAt[g + 1], false], [customAt[g], customAt[g + 1], true]] as [number, number, boolean][]) {
+                if (to <= from) continue;
+                const u = use('sprite'), t = custom ? this.spriteTex : this.iconTex;
+                if (kind !== 'sprite') { gl.bindVertexArray(this.spriteVao); gl.uniform1i(u.u_img, 0); kind = 'sprite'; }
+                if (tex !== t) {
+                    gl.bindTexture(gl.TEXTURE_2D, tex = t);
+                    gl.uniform2f(u.u_tex, custom ? this.spriteSize : this.iconSize[0], custom ? this.spriteSize : this.iconSize[1]);
+                }
+                gl.drawArrays(gl.TRIANGLES, from / 9, (to - from) / 9);
+            }
+            const from = textAt[g], n = textAt[g + 1] - from;
+            if (!n) continue;
             const u = use('text');
-            gl.uniform2f(u.u_tex, s.atlas.width, s.atlas.height);
-            gl.uniform1i(u.u_sdf, 0);
-            gl.bindVertexArray(this.textVao);
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.textBuf);
-            gl.bufferData(gl.ARRAY_BUFFER, quads, gl.DYNAMIC_DRAW);
-            const n = quads.byteLength / 36;
+            if (kind !== 'text') {
+                gl.bindTexture(gl.TEXTURE_2D, tex = this.sdfTex);
+                gl.uniform2f(u.u_tex, s.atlas.width, s.atlas.height);
+                gl.uniform1i(u.u_sdf, 0);
+                gl.bindVertexArray(this.textVao);
+                kind = 'text';
+            }
             gl.uniform1i(u.u_pass, 1);
-            gl.drawArrays(gl.TRIANGLES, 0, n);
+            gl.drawArrays(gl.TRIANGLES, from, n);
             gl.uniform1i(u.u_pass, 0);
-            gl.drawArrays(gl.TRIANGLES, 0, n);
+            gl.drawArrays(gl.TRIANGLES, from, n);
         }
-
     }
 
     /**
@@ -2135,8 +2149,12 @@ export class GLRenderer {
     private turnedAt = -1e9;
     /** Whether the zoom or the bearing changed in the last 200 ms of a moving map: icons are filtered then. */
     private turning = false;
-    private iconQuads(labels: Placed[], custom: boolean, lookup?: Scene['icon'], s?: Scene): Float32Array {
-        let f = this.iconData, o = 0;
+    /**
+     * Writes the icons of `labels` from float `from` of `iconData` on. `cuts` has the first label of each layer and the end
+     * (see `drawLabels`), and `starts` receives the float where each of those layers begins, and the end.
+     */
+    private iconQuads(labels: Placed[], custom: boolean, lookup: Scene['icon'] | undefined, s?: Scene, cuts = [0, labels.length], starts: number[] = [], from = 0): Float32Array {
+        let f = this.iconData, o = from;
         const layers = new Map((s?.layers ?? []).map(L => [L.id, L])), still = new Map<string, boolean>();
         /** Whether the icons of a layer, or the images in its text, read single texels (`iconNearest`). */
         const nearest = (id: string, inText: boolean) => {
@@ -2167,78 +2185,84 @@ export class GLRenderer {
             for (let k = 1; k + 1 < q.length; k++) for (const v of [q[0], q[k], q[k + 1]]) vertex(v[0], v[1], v[2], v[3], alpha, tint);
         };
         const plain = [0, 0, 0, -1], still2 = [0, 0, 0, -2];
-        for (const {icon: i, opacity, layer, src} of labels) {
-            if (!i || !!i.custom !== custom || !(opacity > 0)) continue;
-            // (The paint values of the layer: see `paint`. In the distance field of a sprite, one image pixel is one eighth of the range.)
-            const P = this.paint.get(layer) ?? [], ic = src.icon!, hc = P[6] ?? ic.halo, haw = P[7] ?? ic.haloWidth, ring = i.color && haw > 0 && hc[3] > 0;
-            // (An icon on the ground of a tilted map has a frame: where one pixel across and one pixel down it go.)
-            const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, [sx, sy, sw, sh] = i.rect;
-            // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
-            const gx = i.gx ?? [0, 0, sw, i.w], gy = i.gy ?? [0, 0, sh, i.h];
-            const col = i.color ? P[5] ?? i.color : nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy ? [sx, sy, sw * 4096 + sh, -3] : plain, hw = i.w / 2, hh = i.h / 2;
-            // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
-            // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
-            // MapLibre GL JS draws it where it falls.
-            const ox = i.angle === 0 && !i.color ? snap(i.x - hw) - (i.x - hw) : 0, oy = i.angle === 0 && !i.color ? snap(i.y - hh) - (i.y - hh) : 0;
-            const x = i.x + ox, y = i.y + oy;
-            // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y and the side.)
-            const gc = i.corners, at = (px: number, py: number) => {
-                const tx = px / i.w + 0.5, ty = py / i.h + 0.5;
-                return [0, 1, 2].map(k => { const top = gc![k] + (gc![3 + k] - gc![k]) * tx; return top + (gc![6 + k] + (gc![9 + k] - gc![6 + k]) * tx - top) * ty; });
-            };
-            room((ring ? 2 : 1) * ((gx.length - 2) >> 1) * ((gy.length - 2) >> 1) * (gc ? 108 : 54));
-            // A halo is the same picture drawn first, in the halo color and out to a lower level of the distance field.
-            for (let pass = ring ? 0 : 1; pass < 2; pass++) {
-                const halo = pass === 0, tint = halo ? hc : col, alpha = Math.min(1, Math.max(0, opacity * i.opacity * (P[9] ?? 1))) * 0.999 + (halo ? Math.round(Math.min(0.7, haw / i.k / 8) * 100) + 100 * Math.round(Math.min(0.99, (P[8] ?? ic.haloBlur) * 1.19 / i.k / 8) * 100) : 0);
-                for (let a = 0; a + 3 < gx.length; a += 2) for (let b = 0; b + 3 < gy.length; b += 2) {
-                    // The two triangles of a cell: corners (0, 0), (1, 0), (0, 1) and (1, 0), (1, 1), (0, 1).
-                    const x0 = gx[a + 1] - hw, x1 = gx[a + 3] - hw, y0 = gy[b + 1] - hh, y1 = gy[b + 3] - hh;
-                    const u0 = sx + gx[a], u1 = sx + gx[a + 2], v0 = sy + gy[b], v1 = sy + gy[b + 2];
-                    if (gc) {
-                        const c = (px: number, py: number, u: number, v: number) => { const [x, y, s] = at(px, py); return [x, y, u, v, s]; };
-                        const c10 = c(x1, y0, u1, v0), c01 = c(x0, y1, u0, v1);
-                        cut([c(x0, y0, u0, v0), c10, c01], alpha, tint); cut([c10, c(x1, y1, u1, v1), c01], alpha, tint);
-                        continue;
+        for (let c = 0; c + 1 < cuts.length; c++) {
+            starts.push(o);
+            for (let j = cuts[c]; j < cuts[c + 1]; j++) {
+                const {icon: i, opacity, layer, src} = labels[j];
+                if (!i || !!i.custom !== custom || !(opacity > 0)) continue;
+                // (The paint values of the layer: see `paint`. In the distance field of a sprite, one image pixel is one eighth of the range.)
+                const P = this.paint.get(layer) ?? [], ic = src.icon!, hc = P[6] ?? ic.halo, haw = P[7] ?? ic.haloWidth, ring = i.color && haw > 0 && hc[3] > 0;
+                // (An icon on the ground of a tilted map has a frame: where one pixel across and one pixel down it go.)
+                const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, [sx, sy, sw, sh] = i.rect;
+                // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
+                const gx = i.gx ?? [0, 0, sw, i.w], gy = i.gy ?? [0, 0, sh, i.h];
+                const col = i.color ? P[5] ?? i.color : nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy ? [sx, sy, sw * 4096 + sh, -3] : plain, hw = i.w / 2, hh = i.h / 2;
+                // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
+                // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
+                // MapLibre GL JS draws it where it falls.
+                const ox = i.angle === 0 && !i.color ? snap(i.x - hw) - (i.x - hw) : 0, oy = i.angle === 0 && !i.color ? snap(i.y - hh) - (i.y - hh) : 0;
+                const x = i.x + ox, y = i.y + oy;
+                // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y and the side.)
+                const gc = i.corners, at = (px: number, py: number) => {
+                    const tx = px / i.w + 0.5, ty = py / i.h + 0.5;
+                    return [0, 1, 2].map(k => { const top = gc![k] + (gc![3 + k] - gc![k]) * tx; return top + (gc![6 + k] + (gc![9 + k] - gc![6 + k]) * tx - top) * ty; });
+                };
+                room((ring ? 2 : 1) * ((gx.length - 2) >> 1) * ((gy.length - 2) >> 1) * (gc ? 108 : 54));
+                // A halo is the same picture drawn first, in the halo color and out to a lower level of the distance field.
+                for (let pass = ring ? 0 : 1; pass < 2; pass++) {
+                    const halo = pass === 0, tint = halo ? hc : col, alpha = Math.min(1, Math.max(0, opacity * i.opacity * (P[9] ?? 1))) * 0.999 + (halo ? Math.round(Math.min(0.7, haw / i.k / 8) * 100) + 100 * Math.round(Math.min(0.99, (P[8] ?? ic.haloBlur) * 1.19 / i.k / 8) * 100) : 0);
+                    for (let a = 0; a + 3 < gx.length; a += 2) for (let b = 0; b + 3 < gy.length; b += 2) {
+                        // The two triangles of a cell: corners (0, 0), (1, 0), (0, 1) and (1, 0), (1, 1), (0, 1).
+                        const x0 = gx[a + 1] - hw, x1 = gx[a + 3] - hw, y0 = gy[b + 1] - hh, y1 = gy[b + 3] - hh;
+                        const u0 = sx + gx[a], u1 = sx + gx[a + 2], v0 = sy + gy[b], v1 = sy + gy[b + 2];
+                        if (gc) {
+                            const c = (px: number, py: number, u: number, v: number) => { const [x, y, s] = at(px, py); return [x, y, u, v, s]; };
+                            const c10 = c(x1, y0, u1, v0), c01 = c(x0, y1, u0, v1);
+                            cut([c(x0, y0, u0, v0), c10, c01], alpha, tint); cut([c10, c(x1, y1, u1, v1), c01], alpha, tint);
+                            continue;
+                        }
+                        const p00x = x + x0 * cos + y0 * nx + second(fr, 0, x0, y0), p00y = y + x0 * sin + y0 * ny + second(fr, 1, x0, y0), p10x = x + x1 * cos + y0 * nx + second(fr, 0, x1, y0), p10y = y + x1 * sin + y0 * ny + second(fr, 1, x1, y0);
+                        const p01x = x + x0 * cos + y1 * nx + second(fr, 0, x0, y1), p01y = y + x0 * sin + y1 * ny + second(fr, 1, x0, y1), p11x = x + x1 * cos + y1 * nx + second(fr, 0, x1, y1), p11y = y + x1 * sin + y1 * ny + second(fr, 1, x1, y1);
+                        vertex(p00x, p00y, u0, v0, alpha, tint); vertex(p10x, p10y, u1, v0, alpha, tint); vertex(p01x, p01y, u0, v1, alpha, tint);
+                        vertex(p10x, p10y, u1, v0, alpha, tint); vertex(p11x, p11y, u1, v1, alpha, tint); vertex(p01x, p01y, u0, v1, alpha, tint);
                     }
-                    const p00x = x + x0 * cos + y0 * nx + second(fr, 0, x0, y0), p00y = y + x0 * sin + y0 * ny + second(fr, 1, x0, y0), p10x = x + x1 * cos + y0 * nx + second(fr, 0, x1, y0), p10y = y + x1 * sin + y0 * ny + second(fr, 1, x1, y0);
-                    const p01x = x + x0 * cos + y1 * nx + second(fr, 0, x0, y1), p01y = y + x0 * sin + y1 * ny + second(fr, 1, x0, y1), p11x = x + x1 * cos + y1 * nx + second(fr, 0, x1, y1), p11y = y + x1 * sin + y1 * ny + second(fr, 1, x1, y1);
-                    vertex(p00x, p00y, u0, v0, alpha, tint); vertex(p10x, p10y, u1, v0, alpha, tint); vertex(p01x, p01y, u0, v1, alpha, tint);
-                    vertex(p10x, p10y, u1, v0, alpha, tint); vertex(p11x, p11y, u1, v1, alpha, tint); vertex(p01x, p01y, u0, v1, alpha, tint);
                 }
             }
-        }
-        // Images inside label text (`format` with `image`): each sits on its line where a glyph would, at its own size.
-        if (lookup) for (const l of labels) {
-            const shaped = l.shaped;
-            if (!shaped || l.curve || l.opacity <= 0) continue;
-            // (On the ground of a tilted map the images use the frame of their label, as its glyphs do.)
-            const near = nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr;
-            shaped.lines.forEach((line, row) => {
-                if (!line.glyphs?.some(g => g.image)) return;
-                const justify = l.justify ?? l.src.justify;
-                let pen = justify < 0 ? -shaped.width / 2 : justify > 0 ? shaped.width / 2 - line.width : -line.width / 2;
-                const mid = lineMiddle(shaped, row);
-                for (const g of line.glyphs) {
-                    const img = g.image ? lookup(g.image) : undefined;
-                    if (img && !!img.custom === custom) {
-                        const w = g.advance * k, h = g.imageHeight! * k, cx = (pen + g.advance / 2) * k, cy = (mid + (g.dy ?? 0)) * k;
-                        const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
-                        room(54);
-                        for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
-                            const dx = x0 + ux * w, dy = y0 + uy * h;
-                            vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, near && img.pixelRatio === dpr ? still2 : plain);
+            // Images inside label text (`format` with `image`): each sits on its line where a glyph would, at its own size.
+            if (lookup) for (let j = cuts[c]; j < cuts[c + 1]; j++) {
+                const l = labels[j], shaped = l.shaped;
+                if (!shaped || l.curve || l.opacity <= 0) continue;
+                // (On the ground of a tilted map the images use the frame of their label, as its glyphs do.)
+                const near = nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr;
+                shaped.lines.forEach((line, row) => {
+                    if (!line.glyphs?.some(g => g.image)) return;
+                    const justify = l.justify ?? l.src.justify;
+                    let pen = justify < 0 ? -shaped.width / 2 : justify > 0 ? shaped.width / 2 - line.width : -line.width / 2;
+                    const mid = lineMiddle(shaped, row);
+                    for (const g of line.glyphs) {
+                        const img = g.image ? lookup(g.image) : undefined;
+                        if (img && !!img.custom === custom) {
+                            const w = g.advance * k, h = g.imageHeight! * k, cx = (pen + g.advance / 2) * k, cy = (mid + (g.dy ?? 0)) * k;
+                            const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
+                            room(54);
+                            for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
+                                const dx = x0 + ux * w, dy = y0 + uy * h;
+                                vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, near && img.pixelRatio === dpr ? still2 : plain);
+                            }
                         }
+                        pen += g.advance + l.src.spacing * EM;
                     }
-                    pen += g.advance + l.src.spacing * EM;
-                }
-            });
+                });
+            }
         }
+        starts.push(o);
         return f.subarray(0, o);
     }
 
     /** Kept between frames and grown when necessary: text is rebuilt on each frame, and must not make garbage. */
     private textData = new ArrayBuffer(0);
-    private textQuads(labels: Placed[], pitch: number): Uint8Array {
+    /** Writes the glyphs of `labels`. `starts` receives the vertex where each layer of `cuts` begins, and the end (see `iconQuads`). */
+    private textQuads(labels: Placed[], pitch: number, cuts: number[], starts: number[]): Uint8Array {
         let glyphCount = 0;
         for (const l of labels) if (l.shaped) for (const line of l.shaped.lines) glyphCount += line.glyphs!.length;
         if (this.textData.byteLength < glyphCount * 6 * 36) this.textData = new ArrayBuffer(Math.ceil(glyphCount * 1.5) * 6 * 36);
@@ -2268,7 +2292,9 @@ export class GLRenderer {
                 o += 36;
             }
         };
-        for (const l of labels) {
+        for (let j = 0, c = 0; j < labels.length; j++) {
+            const l = labels[j];
+            if (j === cuts[c]) { starts.push(o / 36); c++; }
             if (!l.shaped) continue;
             const shaped = l.shaped;
             // (Text on the ground of a tilted map has a frame in the place of its angle: see `Placed.frame`.)
@@ -2336,6 +2362,7 @@ export class GLRenderer {
                 }
             }
         }
+        starts.push(o / 36);
         return b.subarray(0, o);
     }
 }
