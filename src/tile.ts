@@ -480,7 +480,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
  * MapLibre GL JS makes of it, or a gentle slope becomes flat steps.
  */
 export function anchors(c: number[], start: number, end: number, type: number, along: boolean, window: number, ds: number[] | null, grid = 1): number[][] {
-    if (type === 1) return [[c[start * 2], c[start * 2 + 1], 0, 0]];
+    // (A point label of a line sits at the first point of each line, as in MapLibre GL JS.)
+    if (type === 1 || type === 2 && !along) return [[c[start * 2], c[start * 2 + 1], 0, 0]];
     if (type === 3 && !along) {
         let a = 0, cx = 0, cy = 0;
         for (let i = start, j = end - 1; i < end; j = i++) {
@@ -506,7 +507,7 @@ export function anchors(c: number[], start: number, end: number, type: number, a
         const t = (d - run[k - 1]) / seg;
         return [c[i * 2 - 2] + (c[i * 2] - c[i * 2 - 2]) * t, c[i * 2 - 1] + (c[i * 2 + 1] - c[i * 2 - 1]) * t];
     };
-    // (An empty list of distances stands for the middle of the line: `line-center`, or a label at a point of a line.)
+    // (An empty list of distances stands for the middle of the line, for `line-center`.)
     if (!ds?.length) ds = [len / 2];
     const out: number[][] = [];
     for (const d of ds) {
