@@ -693,6 +693,8 @@ padding ([`InitialView`](types.md#initialview)). A field that `view` leaves out 
 turns to bearing 0 unless `view` sets `bearing`. `moveTo` always moves the camera, also to a view that
 [`view`](description.md#view-and-onviewchange) of the description would ignore.
 
+The main entry has no gesture that rolls the map. Only `moveTo`, `view` and `initialView` set the roll.
+
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 

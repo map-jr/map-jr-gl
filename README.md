@@ -71,7 +71,7 @@ Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/mapl
 
 | Area | Passing | Total | Share | Details |
 |---|---:|---:|---:|---|
-| MapLibre expression tests | 421 | 583 | 72.2% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
+| MapLibre expression tests | 579 | 583 | 99.3% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
 | Methods of the MapLibre `Map` class | 134 | 138 | 97.1% | [Map methods](docs/reference/maplibre-differences.md#map-methods) |
 | Properties of the MapLibre style specification | 235 | 244 | 96.3% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
 | MapLibre plugins, run in a browser | 16 | 17 | 94.1% | [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) |
@@ -79,6 +79,8 @@ Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/mapl
 | Example pages of the MapLibre documentation | 125 | 142 | 88.0% | [Example pages](docs/ecosystem.md#the-example-pages-of-maplibre-gl-js) |
 | MapLibre render tests, the same | 1444 | 1758 | 82.1% | [Render tests](docs/development.md#render-tests) |
 | MapLibre render tests, the same or near | 1651 | 1758 | 93.9% | [Render tests](docs/development.md#render-tests) |
+
+An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The production build does not check expressions.
 <!-- status:end -->
 
 The library is new. Read [MapLibre differences](docs/reference/maplibre-differences.md) before you use it in production.

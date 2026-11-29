@@ -240,6 +240,11 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **MapLibre GL JS:** A tile outside the bounds is not requested.
 - This library does the same, for bounds in the style and in the TileJSON. Not for the bounds in the header of a PMTiles file.
 
+### MapLibre Tiles (MLT)
+
+- **MapLibre GL JS:** A `vector` source with `encoding: 'mlt'` (in the style or in its TileJSON) has MapLibre Tiles, which the decoder of the MLT project (`@maplibre/mlt`) reads. The request of each tile sends the header `Accept: application/vnd.maplibre-tile`.
+- **This library (both entries):** The same decoder reads the tiles, and they draw and answer queries as tiles of `encoding: 'mvt'` do. The decoder is a part of the worker, `map-jr-gl-worker-mlt.js`, which a tile worker loads when the style has such a source, so a map without one does not load it. When the part does not load, the map reports one error that names the file, and the tiles of that source are not drawn. The request of a tile does not send the header `Accept`. A tile that is not valid MapLibre Tiles is skipped, and the map reports one error that names the source and the other tiles are drawn. The library patches the decoder, so that a tile that declares more values than it has fails at once.
+
 ### An image source with a corner past longitude 180
 
 - **MapLibre GL JS:** A corner of `coordinates` with a longitude above 180 (or below -180) fails. The map throws an error such as `x=16, y=8, z=4 outside of bounds` and never fires `idle`.
@@ -587,10 +592,6 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **This library:** The map has no `painter`, so a check such as `if (!map.painter) throw new GPUInitializationError(...)` throws for every map, and `supported()` gives the answer that such a check looks for. In the development build (the `development` export condition, `dist/*.dev.js`), reading `map.painter` warns once per map and says what to write instead; the value is `undefined` in both builds. `@map-jr/map-jr-gl/maplibre-compat` exports `GPUInitializationError` (also on the default export). When the map cannot start, the constructor does not throw: the map fires `error` with a `GPUInitializationError` and shows a message in the container.
 
 ## What is not available
-
-Sources:
-
-- MapLibre Tiles (MLT). A `vector` source with `encoding: 'mlt'` is not drawn, and the map reports one error for it, as for a source that has no `tiles` and no `url`. The other sources are drawn.
 
 Layers:
 

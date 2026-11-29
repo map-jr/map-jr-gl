@@ -57,10 +57,12 @@ const sizes = [
     // The web component (`@map-jr/map-jr-gl/element`), without the page script that it imports, which is counted above (#826).
     ['element.js, without the page script', gz(['element.js']), 4],
     // The parts of the worker that a worker loads when the style needs one (src/parts.ts, #79). They are not in the
-    // download of a usual map.
-    ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 12]),
-    // The server renderer (`@map-jr/map-jr-gl/server`), with the files that it imports when it loads.
-    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 72],
+    // download of a usual map. The part `mlt` is the decoder of MapLibre Tiles of the MLT project (`@maplibre/mlt`, 18 KB),
+    // which only a map with a source with `encoding: 'mlt'` loads (#1436).
+    ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : 12]),
+    // The server renderer (`@map-jr/map-jr-gl/server`), with the files that it imports when it loads. It contains every
+    // part that it uses, the decoder of MapLibre Tiles included (#1436).
+    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 90],
 ];
 let ok = true;
 for (const [name, kb, budget] of sizes) {

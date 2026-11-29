@@ -104,6 +104,7 @@ when a map needs it, from the folder of the worker file.
 | `map-jr-gl-worker-dem.js` | Contour lines and 3D terrain. With `renderer: 'main'`, the page loads 3D terrain as a chunk of the library instead. |
 | `map-jr-gl-worker-pmtiles.js` | A PMTiles source |
 | `map-jr-gl-worker-within.js` | The expressions `within` and `distance` |
+| `map-jr-gl-worker-mlt.js` | A vector source with `encoding: 'mlt'` (MapLibre Tiles) |
 | `map-jr-gl-worker-globe.js` | A style whose `projection` draws a globe. With `renderer: 'main'`, the page loads the globe as a chunk of the library instead. |
 | `map-jr-gl-worker-subdivide.js` | A style whose `projection` draws a globe: the tile workers cut the tiles along the grid of the globe with it |
 | `map-jr-gl-worker-layers.js` | A style with a layer of the type `heatmap`, `hillshade` or `color-relief`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
