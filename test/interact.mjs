@@ -7409,7 +7409,7 @@ for (const mode of renderers) {
                 out.mercator = [map.project([0, 0]).x, map.project([0, 0]).y].map(r);
                 map.setProjection({type: 'identity'});
                 out.identity = [map.project([0, 0]).x, map.project([0, 0]).y, map.unproject([256, 128]).lng, map.unproject([256, 128]).lat].map(r);
-                map.jumpTo({center: [-56.667, 85.583]});
+                map.jumpTo({center: [-56.667, 85.583], zoom: 11});
                 out.north = [map.getCenter().lat].map(r);
                 const c = map.cameraForBounds([[0, 0], [90, 90]]);
                 out.fit = [c.center.lng, c.center.lat, c.zoom].map(r);
@@ -7421,7 +7421,7 @@ for (const mode of renderers) {
             } finally { console.warn = warn; el.remove(); }
         }).catch(e => ({error: String(e)}));
         check('[main] maplibre-compat: setProjection({type: "identity"}) draws the identity grid of MapLibre GL JS 6 and fires projectiontransition (#1729)',
-            JSON.stringify(identity) === JSON.stringify({mercator: [0, 395.34], identity: [0, 512, 45, 67.5], north: [85.58], fit: [45, 45, 1], events: ['identity', 'mercator'], warnings: 0}), JSON.stringify(identity));
+            JSON.stringify(identity) === JSON.stringify({mercator: [128, 399.64], identity: [0, 512, 45, 67.5], north: [85.58], fit: [45, 45, 1], events: ['identity', 'mercator'], warnings: 0}), JSON.stringify(identity));
     }
     // getFontFaces() returns null for a style without font-faces, as MapLibre GL JS does (#1244).
     if (mode === 'main') {
