@@ -103,9 +103,12 @@ export interface LabelSrc {
     /** For text that follows a line: the nearby stretch of line as flat tile coordinates, and which of its points is the anchor. */
     path?: number[];
     pathIndex?: number;
-    /** `symbol-placement: line`: the whole line in tile units. The map finds the anchors along it when it places the
-     * labels (see `lineLabels`), where the width of the text and of the icon is known; `x` and `y` are its first point. */
+    /** `symbol-placement: line`, and `line-center` with text: the whole line in tile units. The map finds the anchors
+     * along it when it places the labels (see `lineLabels`), where the width of the text and of the icon is known; `x`
+     * and `y` are its first point. */
     line?: number[];
+    /** With `line`: the label is `line-center`, with one anchor at the middle of the line where the label fits. */
+    center?: boolean;
     /** With `line`: `symbol-spacing` in tile units, tile units per pixel, the over-scaling of the tile, the stretch of line kept for curved text, and the zoom of the tile. */
     lineSpacing?: number; tpr?: number; ov?: number; window?: number; tz?: number;
     size0: number; size1: number; color: RGBA; halo: RGBA; haloWidth: number; haloBlur: number;
@@ -301,9 +304,12 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 const text = base.text;
                 // Enough line either side of the anchor to lay the text along it at this tile's own zoom (8 tile units per pixel).
                 const window = along && text && !base.upright ? text.length * Math.max(base.size0, base.size1) * 0.7 * 8 * 0.6 + 200 : 0;
-                if (along === true && type !== 1) {
-                    // (The anchors along the line are found when the labels are placed: see `lineLabels`.)
+                // (The anchors along the line are found when the labels are placed: see `lineLabels`. So is the anchor of
+                // `line-center` text, which MapLibre GL JS drops where the label does not fit or bends more than
+                // `text-max-angle`; a `line-center` icon alone keeps the middle of the line, as there.)
+                if (along && type !== 1 && (along === true || text)) {
                     const label: LabelSrc = Object.assign(Object.create(base), {x: ring[0], y: ring[1], angle: 0, len: 0, line: ring, lineSpacing: spacing / ov, tpr: EXTENT / 512 * 2 ** (tz - z) / ov, ov, window: window / ov, tz});
+                    if (along !== true) label.center = true;
                     labels.push(label);
                     if (sorted) keys.push(label.key = key);
                     continue;
