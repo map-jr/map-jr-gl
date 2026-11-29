@@ -2846,6 +2846,44 @@ for (const mode of renderers) {
             ours.right === 'fill' && ours.up === 'line' && ours.down === 'extrusion' && ours.at === '' && JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, ml}));
     }
 
+    // On a pitched map `fill-translate`, `line-translate` and `fill-extrusion-translate` move the layer in tile units, as
+    // MapLibre GL JS does (#2438): [0, 150] at a pitch of 60 is not 150 pixels of the screen, so the layers are found
+    // where they are drawn. A column of points is queried, with both anchors at a bearing of 0 and of 30, and with the
+    // array at once and the promise; the rows that find each layer must be the same as in MapLibre GL JS.
+    {
+        const run = lib => page.evaluate(async ([lib, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const poly = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-0.3, -0.05], [0.3, -0.05], [0.3, 0.05], [-0.3, 0.05], [-0.3, -0.05]]]}};
+            const line = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-0.3, 0], [0.3, 0]]}};
+            const out = {};
+            for (const [bearing, anchor] of [[0, 'map'], [30, 'map'], [30, 'viewport']]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:600px'}));
+                const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 9, pitch: 60, bearing, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {a: {type: 'geojson', data: poly}, l: {type: 'geojson', data: line}},
+                    layers: [
+                        {id: 'fill', type: 'fill', source: 'a', paint: {'fill-translate': [0, 150], 'fill-translate-anchor': anchor}},
+                        {id: 'extrusion', type: 'fill-extrusion', source: 'a', paint: {'fill-extrusion-height': 10, 'fill-extrusion-translate': [0, 150], 'fill-extrusion-translate-anchor': anchor}},
+                        {id: 'line', type: 'line', source: 'l', paint: {'line-width': 30, 'line-translate': [0, 150], 'line-translate-anchor': anchor}},
+                    ]}});
+                await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "a pitched map: fill-translate"')), 30000); });
+                const p = m.project([0, 0]), rows = {};
+                for (let y = 0; y < 600; y += 6) {
+                    const pt = [p.x, y];
+                    for (const [key, fs] of [['array', m.queryRenderedFeatures(pt)], ['promise', await m.queryRenderedFeatures(pt)]]) {
+                        for (const id of new Set([...fs].map(f => f.layer.id))) (rows[`${key} ${id}`] ??= []).push(y);
+                    }
+                }
+                out[`${bearing} ${anchor}`] = Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, `${v[0]}..${v[v.length - 1]} (${v.length})`]));
+                m.remove(); el.remove();
+            }
+            return out;
+        }, [lib, mode]);
+        const ours = await run('ours'), ml = await run('ml');
+        check(`[${mode}] a pitched map: queryRenderedFeatures finds a fill, line and fill extrusion moved by *-translate in tile units, as MapLibre GL JS (#2438)`,
+            JSON.stringify(ours) === JSON.stringify(ml) && Object.values(ours).every(o => Object.keys(o).length === 6), JSON.stringify({ours, ml}));
+    }
+
     // A line of a vector source without an id that crosses the edge of two tiles is found once for each tile that holds a
     // part of it, as in MapLibre GL JS 6.17 (#2088): two times in a box over both tiles, and one time in a box over one
     // tile, although the buffer of the other tile reaches into it.
