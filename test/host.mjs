@@ -861,6 +861,30 @@ for (const renderer of renderers) {
         check(`[${renderer}] projection: the description replaces the projection of the style, null gives it back, and globe() switches it`,
             JSON.stringify(projection) === JSON.stringify({start: 'globe', cleared: 'vertical-perspective', mercator: 'mercator', again: 'mercator', clicked: 'globe', kept: 'globe', events: ['globe', 'vertical-perspective', 'mercator', 'globe']}), JSON.stringify(projection));
 
+        // 3b1. The projection `identity` of MapLibre GL JS 6 (#1729): x is the longitude and y the latitude, tile 0/0/0
+        // spans -90..90. Two maps on one page, one in `identity` and one in Mercator, each keep their own: a point of a
+        // GeoJSON source is drawn and found where its projection puts it, and the tile workers give its position back.
+        const identity = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [-30, -30]}}]};
+            const style = {version: 8, sources: {g: {type: 'geojson', data}}, layers: [{id: 'bg', type: 'background'}, {id: 'c', type: 'circle', source: 'g', paint: {'circle-radius': 6}}]};
+            const make = projection => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+                return {el, host: t.lib.createMap(el, {style, projection, center: [0, 0], zoom: 0, renderer, attribution: false})};
+            };
+            const maps = [make({type: 'identity'}), make(undefined)];
+            await Promise.all(maps.map(m => new Promise(r => m.host.state.subscribe(s => s.idle, i => i && r()))));
+            for (const [name, {host}] of [['identity', maps[0]], ['mercator', maps[1]]]) {
+                const p = host.project([-30, -30]), found = await host.queryFeatures({x: p.x, y: p.y}, {layers: ['c']});
+                out[name] = [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10, found.length, ...(found[0]?.geometry?.coordinates ?? []).map(v => Math.round(v * 10) / 10)];
+            }
+            for (const m of maps) { m.host.destroy(); m.el.remove(); }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        // (In identity, [-30, -30] is a third of the 512 px world from its west edge and two thirds down: 150 - 512 / 6 and 100 + 512 / 6.)
+        check(`[${renderer}] projection identity: two maps on one page keep their own projection, and a GeoJSON point is drawn and found where identity puts it (#1729)`,
+            JSON.stringify(identity) === JSON.stringify({identity: [64.7, 185.3, 1, -30, -30], mercator: [107.3, 144.8, 1, -30, -30]}), JSON.stringify(identity));
+
         // 3b2. `globalState` of the description (#486): a value replaces the default in `state` of the style, a change in
         // update() changes the paint without a new request of the style, a name left out gives the default back, and a
         // new style gets the values.
@@ -1971,9 +1995,9 @@ for (const renderer of renderers) {
             const merc = t.lib.createMap(div(), {...base, style: {...t.style, projection: {type: 'mercator'}}});
             await idle(merc);
             const mercSaid = said.length;
-            const other = t.lib.createMap(div(), {...base, style: {...t.style, projection: {type: 'identity'}}});
+            const other = t.lib.createMap(div(), {...base, style: {...t.style, projection: {type: 'EPSG:2193'}}});
             await idle(other);
-            other._map.setStyle({...t.style, projection: {type: 'identity'}});
+            other._map.setStyle({...t.style, projection: {type: 'EPSG:2193'}});
             await idle(other);
             const otherSaid = said.splice(0);
             const globe = t.lib.createMap(div(), {...base, style: {...t.style, projection: {type: 'globe'}}});
@@ -1984,8 +2008,8 @@ for (const renderer of renderers) {
             merc.destroy(); other.destroy(); globe.destroy();
             return {mercSaid, otherSaid, globeSaid: said};
         }, renderer);
-        check(`[${renderer}] a style with the projection "identity" writes one warning, "mercator" none, and "globe" none, also for its buildings`,
-            proj.mercSaid === 0 && proj.otherSaid.length === 1 && proj.otherSaid[0] === '[map-jr-gl] E238 The style has the projection "identity", which is not supported, so the map uses "mercator".'
+        check(`[${renderer}] a style with the projection "EPSG:2193" writes one warning, "mercator" none, and "globe" none, also for its buildings`,
+            proj.mercSaid === 0 && proj.otherSaid.length === 1 && proj.otherSaid[0] === '[map-jr-gl] E238 The style has the projection "EPSG:2193", which is not supported, so the map uses "mercator".'
             && proj.globeSaid.length === 0, JSON.stringify(proj));
 
         // 3b. A description with no style (only the changed fields) throws at once with a message, and the map is not harmed.

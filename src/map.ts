@@ -2,7 +2,7 @@ import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '.
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from './lnglat.ts';
 import type {FilterSpecification} from './compat-types.ts';
-import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, latFromMerc, lngFromMerc, mercX, mercY, sides, toLngLat, type LngLatLike} from './geo.ts';
+import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
 import type {PreparedSource} from './geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from './resolve.ts';
 import {layerRules} from './rules.ts';
@@ -455,13 +455,15 @@ export class Map {
         // As in MapLibre, a style may carry its own starting camera. It is used only when the options give no part of
         // the camera: with a zoom in the options and no center, the center is [0, 0], not that of the style.
         const sc = this.rawStyle;
+        this.tr.proj = projectionOf(sc.projection?.type);
         if (o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
         const restyled = this.restyled, [first] = await Promise.all([resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, undefined, this.sourceFailed, this.geojsonBuffer()), this.globeReady()]);
         // (Values set before the style was there.)
         if (Object.keys(this.globalState).length) first.state = {...first.state, ...this.globalState};
-        // A globe is not kept inside the height of the world as Mercator is: the camera of the options is set again now
-        // that the map knows its projection (as MapLibre waits for the style before it constrains the camera).
-        if (this.tr.globe && !this.restarting && !o.bounds) {
+        // A globe is not kept inside the height of the world as Mercator is, and the world of `identity` reaches the
+        // poles: the camera of the options is set again now that the map knows its projection (as MapLibre waits for the
+        // style before it constrains the camera).
+        if ((this.tr.globe || !this.tr.proj.wraps) && !this.restarting && !o.bounds) {
             const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
             if (c.center !== undefined || c.zoom !== undefined) this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
         }
@@ -1201,7 +1203,7 @@ export class Map {
         const pts = [[0, top], [w, top], [0, h], [w, h]].map(([x, y]) => {
             if (!tr.heightAt) return tr.unproject(x, y);
             const [mx, my] = tr.screenToMerc(x, y, tr.flatZ, true);
-            return [lngFromMerc(mx), latFromMerc(my)];
+            return tr.toLngLat(mx, my);
         });
         return new LngLatBounds([Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))]);
     }
@@ -1326,7 +1328,7 @@ export class Map {
     cameraForBounds(bounds: LngLatBoundsInput, o: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} = {}) {
         // The map's own padding already moves the center; padding given here is on top of it.
         const pad = sides(o.padding), own = this.tr.padding, bearing = o.bearing || 0, off = o.offset;
-        return {...fitBox(LngLatBounds.convert(bounds).toArray().flat(), this.tr.width, this.tr.height, pad.map((v, i) => v + own[i]), pad, o.maxZoom ?? this.tr.maxZoom, bearing, off && (Array.isArray(off) ? off : [off.x, off.y])), bearing};
+        return {...fitBox(LngLatBounds.convert(bounds).toArray().flat(), this.tr.width, this.tr.height, pad.map((v, i) => v + own[i]), pad, o.maxZoom ?? this.tr.maxZoom, bearing, off ? Array.isArray(off) ? off : [off.x, off.y] : undefined, this.tr.proj), bearing};
     }
     fitBounds(bounds: Parameters<Map['cameraForBounds']>[0], o: Parameters<Map['cameraForBounds']>[1] & {duration?: number} = {}) {
         return this.easeTo({...this.cameraForBounds(bounds, o), duration: o.duration ?? 800});
@@ -1422,7 +1424,7 @@ export class Map {
     /** Returns the elevation of the ground at a position in meters, multiplied by the exaggeration as in MapLibre GL JS, or `null` without 3D terrain. */
     queryTerrainElevation(lngLat: LngLatLike): number | null {
         const [lng, lat] = toLngLat(lngLat);
-        return this.tr.heightAt ? this.tr.heightAt(mercX(lng), mercY(lat)) : null;
+        return this.tr.heightAt ? this.tr.heightAt(this.tr.proj.x(lng, lat), this.tr.proj.y(lng, lat)) : null;
     }
     /**
      * Whether the data of one source is loaded for the current view. As in MapLibre, an id that the style does not have
@@ -1586,8 +1588,9 @@ export class Map {
      * draws a globe (#463). A map without a globe never loads it. (The engine has the same code built in.)
      */
     private globeReady(): Promise<unknown> {
-        const stops = globeStops(this.rawStyle?.projection?.type);
+        const type = this.rawStyle?.projection?.type, stops = globeStops(type);
         this.tr.globeStops = stops;
+        this.tr.proj = projectionOf(type);
         if (!stops || this.tr.globe) return Promise.resolve();
         return import('./globe.ts').then(m => { if (!this.removed) this.tr.globe = m; }, error => this.fire('error', {error}));
     }
@@ -1595,13 +1598,13 @@ export class Map {
     /** Warns once per map for a projection that the library does not draw (it draws Mercator). */
     private checkProjection() {
         const t = this.rawStyle?.projection?.type, said = this.projectionWarned;
-        if (t === undefined || t === 'mercator' || globeStops(t) || said.has('name')) return;
+        if (t === undefined || t === 'mercator' || t === 'identity' || globeStops(t) || said.has('name')) return;
         said.add('name');
         console.warn(`[map-jr-gl] E238 The style has the projection ${JSON.stringify(t)}, which is not supported, so the map uses "mercator".`);
     }
     /**
-     * Sets the projection of the style, as MapLibre GL JS does: `{type: 'globe'}`, `{type: 'mercator'}`, or `null` for
-     * the default (Mercator). Fires `projectiontransition` when the name of the projection changes.
+     * Sets the projection of the style, as MapLibre GL JS does: `{type: 'globe'}`, `{type: 'mercator'}`,
+     * `{type: 'identity'}`, or `null` for the default (Mercator). Fires `projectiontransition` when the name of the projection changes.
      */
     setProjection(projection?: ProjectionSpecification | null) {
         const name = projectionName(projection?.type);
@@ -1613,6 +1616,9 @@ export class Map {
         return this.editStyle(s => {
             const was = projectionName(s.projection?.type);
             if (projection) s.projection = projection; else delete s.projection;
+            // (`project` and `unproject` take the new projection at once, as in MapLibre GL JS.)
+            this.tr.proj = projectionOf(s.projection?.type);
+            this.tr.constrain();
             if (name !== was) this.fire('projectiontransition', {newProjection: name});
             // (The tile workers cut the tiles of the globe with the part `subdivide`: the page fetches it once for all of them, #2075.)
             if (globeStops(s.projection?.type) && this.tilePool) { prefetchParts(this.options, s, false); this.tilePool.parts(); }
@@ -1786,13 +1792,13 @@ export class Map {
     private clusterIndex(id: string): Promise<PreparedSource> {
         const spec = this.rawStyle.sources[id], known = this.clusterIndexes.get(id);
         // (The cluster options are part of the key: the compat entry can change them with `setClusterOptions`.)
-        const key = '' + [spec.cluster, spec.clusterRadius, spec.clusterMaxZoom];
+        const key = '' + [spec.cluster, spec.clusterRadius, spec.clusterMaxZoom, this.tr.proj.name];
         if (known && known.data === spec.data && known.key === key) return known.index;
         const index = (async () => {
             const data = typeof spec.data === 'string' ? await (await this.fetchAs('Source')(absolute(spec.data, this.styleBase))).json() : spec.data;
             // Loaded only when a page asks about clusters, so that the page script stays small.
             const {prepareSource} = await import('./geojson.ts');
-            return prepareSource(data, spec, spec.maxzoom ?? 18);
+            return prepareSource(data, {...spec, projection: key.split(',')[3]}, spec.maxzoom ?? 18);
         })();
         this.clusterIndexes.set(id, {data: spec.data, key, index});
         return index;
@@ -2856,11 +2862,11 @@ const MAX_VARIANTS = 1000;
 /** The style sheet of the controls, constructed once for each document (see `styles`). */
 const sheets = new WeakMap<Document, CSSStyleSheet>();
 /**
- * The name of a projection as MapLibre GL JS gives it in `projectiontransition`: `mercator`, `globe` or
- * `vertical-perspective`, and `globe` for an expression (MapLibre makes a globe of each expression). A name that it
+ * The name of a projection as MapLibre GL JS gives it in `projectiontransition`: `mercator`, `globe`,
+ * `vertical-perspective` or `identity`, and `globe` for an expression (MapLibre makes a globe of each expression). A name that it
  * does not know is `mercator`, which it draws then.
  */
-export const projectionName = (type: unknown): string => Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' ? type : 'mercator';
+export const projectionName = (type: unknown): string => Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || type === 'identity' ? type : 'mercator';
 /** A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. */
 function plain<T>(v: T): T { try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); } }
 

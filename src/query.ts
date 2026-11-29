@@ -1,4 +1,4 @@
-import {EXTENT, clamp, latFromMerc, lngFromMerc, mercX, mercY, type Transform} from './geo.ts';
+import {EXTENT, clamp, mercX, mercY, projectionOf, type Transform} from './geo.ts';
 import {decodeVectorTile} from './mvt.ts';
 import {GEOJSON_LAYER} from './geojson.ts';
 import {compileFilter, compileProp, type MapStates} from './expr.ts';
@@ -24,6 +24,8 @@ export interface QueriedFeature {
 }
 export interface TileQuery {
     source: string; z: number; x: number; y: number;
+    /** The name of the projection of the map, in which the geometry of a feature is given back (Mercator without it). */
+    proj?: string;
     /** The zoom that the filters of `sets` see, when it is not `z`: the over-zoomed zoom of a tile past the source's `maxzoom`, as in MapLibre GL JS. */
     zoom?: number;
     /** Query position and tolerance in tile units (0..EXTENT). */
@@ -246,7 +248,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
     for (const name in boxes) kept += boxes[name].kept;
     /** Whether the box at `o` of `b` is farther than `r` from the question. (A distance that is not a number is never far.) */
     const far = (b: Float32Array, o: number, r: number) => b[o] > qx1 + r || b[o + 2] < qx0 - r || b[o + 1] > qy1 + r || b[o + 3] < qy0 - r;
-    const n = 2 ** q.z, toLngLat = (x: number, y: number) => [lngFromMerc((q.x + x / EXTENT) / n), latFromMerc((q.y + y / EXTENT) / n)];
+    const n = 2 ** q.z, P = projectionOf(q.proj), toLngLat = (x: number, y: number) => { x = (q.x + x / EXTENT) / n; y = (q.y + y / EXTENT) / n; return [P.lng(x, y), P.lat(x, y)]; };
     // Without sets there is one question for all the data. With sets (the style layers of a rendered-features query)
     // each feature is read one time and tested for each set.
     const sets = (q.sets ?? [{layer: undefined as string | undefined, sourceLayer: undefined as string | undefined, filter: q.filter, also: undefined as unknown, radius: q.radius, ring: undefined as boolean | undefined, at: undefined as number[] | undefined}])
@@ -346,7 +348,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
  * `circle-pitch-scale: map` a circle far from the camera is smaller.
  */
 export function circleTouches(tr: Transform, mx: number, my: number, box: number[], r: number, [onMap, scaled]: [boolean, boolean]) {
-    if (tr.worldCopies) mx += Math.round(mercX(tr.lng) - mx);
+    if (tr.copies) mx += Math.round(tr.mx - mx);
     const k = tr.perspectiveAt(mx, my), [x, y] = tr.mercToScreen(mx, my);
     if (x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3]) return true;
     if (!onMap) {
@@ -411,7 +413,7 @@ export function tilesUnderBox(tr: Transform, box: number[], minzoom: number, max
         // (On the globe a corner can be off the sphere, at the horizon, and the middle of a side can show a place past
         // the corners: the rectangle is the one around points along its sides, and a pole in it, as `bounds` gives it: #2446.)
         if (tr.globeness) { const [w, s, e, n] = tr.globe!.bounds(tr, [x0, y0, x1, y1]); return [mercX(w), mercX(e), clamp(mercY(n), 0, 1), clamp(mercY(s), 0, 1)]; }
-        const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => { const [lng, lat] = tr.unproject(x, y); return [mercX(lng), clamp(mercY(lat), 0, 1)]; });
+        const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => { const [lng, lat] = tr.unproject(x, y); return [tr.proj.x(lng, lat), clamp(tr.proj.y(lng, lat), 0, 1)]; });
         return [Math.min(...c.map(p => p[0])), Math.max(...c.map(p => p[0])), Math.min(...c.map(p => p[1])), Math.max(...c.map(p => p[1]))];
     };
     // (A reach without a bound, as a query of all features has, chooses no more tiles. A pad is at most the canvas and
