@@ -1965,7 +1965,7 @@ export class GLRenderer {
         }
 
         if (labels.length) {
-            const quads = this.textQuads(labels); // shaping may add glyphs, so build quads before uploading the atlas
+            const quads = this.textQuads(labels, s.tr.pitch); // shaping may add glyphs, so build quads before uploading the atlas
             if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, this.sdfTex);
@@ -2164,7 +2164,7 @@ export class GLRenderer {
 
     /** Kept between frames and grown when necessary: text is rebuilt on each frame, and must not make garbage. */
     private textData = new ArrayBuffer(0);
-    private textQuads(labels: Placed[]): Uint8Array {
+    private textQuads(labels: Placed[], pitch: number): Uint8Array {
         let glyphCount = 0;
         for (const l of labels) if (l.shaped) for (const line of l.shaped.lines) glyphCount += line.glyphs!.length;
         if (this.textData.byteLength < glyphCount * 6 * 36) this.textData = new ArrayBuffer(Math.ceil(glyphCount * 1.5) * 6 * 36);
@@ -2204,7 +2204,10 @@ export class GLRenderer {
             const P = this.paint.get(l.layer) ?? [], col = P[0] ?? src.color, halo = P[1] ?? src.halo, a = 255 * l.opacity * (P[4] ?? l.alpha ?? 1);
             hw = P[2] ?? src.haloWidth;
             hedge = hw > 0 && halo[3] > 0 ? Math.max(0.75 - (B - 0.75) / SDF_RADIUS, 0.75 - hw / s / SDF_RADIUS) : 2;
-            gamma = 0.7 / (SDF_RADIUS * s * this.dpr); haloGamma = gamma + (P[3] ?? src.haloBlur) * 1.19 / s / SDF_RADIUS;
+            // Text on the ground of a tilted map is shorter across than along, and its edge is wider by 1 / cos(pitch), as in
+            // MapLibre GL JS (u_gamma_scale), so that the glyphs keep their weight at a high pitch.
+            const tilt = fr || l.ground ? 1 / Math.max(Math.cos(pitch * Math.PI / 180), 0.01) : 1;
+            gamma = 0.7 / (SDF_RADIUS * s * this.dpr) * tilt; haloGamma = gamma + (P[3] ?? src.haloBlur) * 1.19 / s / SDF_RADIUS * tilt;
             c0 = Math.round(col[0] * 255); c1 = Math.round(col[1] * 255); c2 = Math.round(col[2] * 255); c3 = Math.round(col[3] * a * (P[0] ? src.op ?? 1 : 1));
             h0 = Math.round(halo[0] * 255); h1 = Math.round(halo[1] * 255); h2 = Math.round(halo[2] * 255); h3 = Math.round(halo[3] * a * (P[1] ? src.op ?? 1 : 1));
             q = !l.curve && fr && fr.length > 4 ? fr : undefined;
