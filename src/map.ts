@@ -2301,6 +2301,8 @@ export class Map {
         const own = this.easedDuringDrag, [z, r, p] = own ? this.gestureAxes : [this.zooming, this.rotating, this.pitching];
         this.gestureAxes = [false, false, false];
         this.moving = !!inertia;
+        // (A report of the worker that answers a command from before the release can arrive after it, and it starts no second movement, #2397.)
+        if (!own) this.silenced = this.seq;
         if (!own) this.zooming = this.rotating = this.pitching = false;
         if (z) this.fire('zoomend');
         if (r) this.fire('rotateend');

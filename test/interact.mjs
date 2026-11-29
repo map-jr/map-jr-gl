@@ -1091,6 +1091,34 @@ for (const mode of renderers) {
         check(`[${mode}] maplibre-compat: a jumpTo during a pinch with late reports keeps movestart and moveend in pairs (#2340)`, seen.bad === 0 && seen.open === 0 && seen.starts === seen.ends && seen.starts >= 2 && !seen.moving, JSON.stringify(seen));
     }
 
+    // #2397: one pinch fires one `movestart` and one `moveend`, also when the reports of the worker come 300 ms late
+    // (a late report after the release started a movement of its own, with its own pair).
+    if (mode === 'worker' && browserName === 'chromium') {
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const d = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+            let hold = false;
+            Object.defineProperty(Worker.prototype, 'onmessage', {configurable: true, get: d.get, set(f) { d.set.call(this, f && (e => hold ? setTimeout(() => f(e), 300) : f(e))); }});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'pinch2397', style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99999'}));
+            const m = window.pinchMap2397 = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#123'}}]}});
+            await Promise.race([new Promise(r => m.once('load', r)), new Promise(r => setTimeout(r, 15000))]);
+            Object.defineProperty(Worker.prototype, 'onmessage', d);
+            await new Promise(r => setTimeout(r, 300));
+            window.pinchLog2397 = [];
+            for (const t of ['movestart', 'moveend']) m.on(t, () => window.pinchLog2397.push(t));
+            hold = true;
+        });
+        const cdp = await page.context().newCDPSession(page);
+        const fingers = i => [0, 1].map(k => ({id: k, x: 300 + (k ? 1 : -1) * (50 + i * 8), y: 200}));
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(0)});
+        for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(i)}); await page.waitForTimeout(20); }
+        await page.waitForTimeout(150); // (a pause before the release: no inertia, and the reports are still on their way)
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+        const seen = await page.waitForFunction(() => { const m = window.pinchMap2397; return !m.isMoving() && window.pinchLog2397.length >= 2 && (window.stable2397 = (window.stable2397 || 0) + 1) > 40 ? {log: window.pinchLog2397.join(), zoom: m.getZoom()} : (m.isMoving() && (window.stable2397 = 0), false); }, null, {polling: 50, timeout: 15000}).then(h => h.jsonValue()).catch(() => ({log: 'timeout'}));
+        await page.evaluate(() => { window.pinchMap2397.remove(); document.getElementById('pinch2397').remove(); });
+        check(`[${mode}] maplibre-compat: a pinch with late reports fires one movestart and one moveend (#2397)`, seen.log === 'movestart,moveend' && seen.zoom > 2.5, JSON.stringify(seen));
+    }
+
     // As in MapLibre's CSS, the controls take the font of the map's container, and an interactive map shows `grab` (#211).
     const css = await page.evaluate(() => {
         const c = window.map.getContainer(), ctrl = c.querySelector('.map-jr-ctrl'), before = c.style.fontFamily;
