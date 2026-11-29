@@ -14,7 +14,7 @@ const share = (start: string) => {
 const ratio = (value: number) => value.toLocaleString('en', {maximumFractionDigits: 2});
 const missing = [
     'Projections that a page registers with <code>addProjection</code>. The built-in projections <code>mercator</code>, <code>globe</code>, <code>vertical-perspective</code> and <code>identity</code> are available, and the <code>identity</code> projection does not adapt 3D terrain, custom layers or the scale control.',
-    'Some properties in the server renderer (<code>renderToSVG</code>), such as <code>circle-blur</code>, <code>line-round-limit</code> and the layer types <code>heatmap</code>, <code>hillshade</code> and <code>color-relief</code>.',
+    'The server renderer (<code>renderToSVG</code>, <code>renderToImage</code>) leaves out hillshade, color relief, heatmap layers, hollow lines, image patterns and 3D terrain.',
     'Validation of the style. The library warns about a layer or a property that it cannot draw.',
 ];
 </script>
