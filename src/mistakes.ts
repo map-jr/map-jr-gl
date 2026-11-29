@@ -57,6 +57,7 @@ texts[1189] = sourceId => `sources: the GeoJSON source "${sourceId}" has no "dat
 texts[30] = (layerId, sourceType) => `hoverState: a feature of the layer "${layerId}" has no id, so it gets no feature state "hover". ${sourceType === 'geojson' ? 'Give the features ids, or set "promoteId" of the source to a property that has one, or "generateId: true" for the source.' : 'Write a numeric id for each feature into the tiles when you build them, or set "promoteId" of the source to a property that has one.'}`;
 texts[2412] = (gesture, wrongValue) => `interactive: ${wrongValue ? `the value of "${gesture}" is not true or false, so the gesture stays on. Write true or false.` : `"${gesture}" is not a gesture, so it has no effect. Write one of dragPan, scrollZoom, dragRotate, doubleClickZoom, touchZoomRotate, touchPitch, keyboard or boxZoom.`}`;
 texts[1692] = layer => `${layer}: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
+texts[1009] = (layer, why) => `${layer}: "text-writing-mode" has "vertical", and this library draws the text horizontal ${why}. See docs/reference/maplibre-differences.md.`;
 texts[645] = (layer, set) => `${layer}: "color-relief-color" ${set ? 'is not an "interpolate" expression' : 'is missing'}, so the layer draws nothing, as in MapLibre GL JS. Write ["interpolate", ["linear"], ["elevation"], elevation, color, ...].`;
 texts[10645] = (layer, stops) => `${layer}: "color-relief-color" has ${stops} stops. The map uses the first 2048 and drops the others. Write at most 2048 stops.`;
 texts[1712] = () => 'style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.';
@@ -387,10 +388,10 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
 }
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style.ts), by layer type. */
-const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges symbol-height-offset symbol-height-anchor text-writing-mode', heatmap: 'heatmap-color',
+const unread: Record<string, string> = {line: 'line-gradient', symbol: 'symbol-avoid-edges symbol-height-offset symbol-height-anchor', heatmap: 'heatmap-color',
     'fill-extrusion': 'fill-extrusion-rounded-corner-distance', 'color-relief': 'color-relief-color'};
 /** The layout properties that the map accepts and does not read, while MapLibre GL JS reads them, by layer type, with their defaults (#648). */
-const noEffect: Record<string, Record<string, unknown>> = {symbol: {'symbol-height-offset': 0, 'symbol-height-anchor': 'ground', 'text-writing-mode': ['horizontal']},
+const noEffect: Record<string, Record<string, unknown>> = {symbol: {'symbol-height-offset': 0, 'symbol-height-anchor': 'ground'},
     'fill-extrusion': {'fill-extrusion-rounded-corner-distance': 0}};
 /** The paint and layout properties of the style specification for the layer type `type`, or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
@@ -466,6 +467,13 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const l of Array.isArray(layers) ? layers : []) {
             // (MapLibre GL JS reads the symbol properties only at a point: `symbol-placement` "point", the default.)
             if (l?.type !== 'symbol' || (l.layout?.['symbol-placement'] ?? 'point') === 'point') for (const k in noEffect[l?.type]) { const v = l.layout?.[k]; if (v != null && differ(v, noEffect[l.type][k])) warn(648, `the ${l.type} layer "${l.id}"`, k); }
+        }
+        // (Vertical text stays horizontal with images or sections in the text, and on the ground of a tilted map: #1009.)
+        for (const l of Array.isArray(layers) ? layers : []) {
+            const f = l?.layout?.['text-field'], modes = l?.layout?.['text-writing-mode'];
+            if (l?.type !== 'symbol' || !Array.isArray(modes) || !modes.includes('vertical') || (l.layout['symbol-placement'] ?? 'point') !== 'point') continue;
+            if (Array.isArray(f) && /"(format|image)"/.test(JSON.stringify(f))) warn(1009, `the symbol layer "${l.id}"`, 'with an image or "format" sections');
+            else if (l.layout['text-pitch-alignment'] === 'map') warn(1009, `the symbol layer "${l.id}"`, 'when the map is pitched');
         }
         // (A color-relief layer draws an `interpolate` expression of the elevation, with at most 2048 stops, as src/style.ts reads it: #645.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'color-relief') {

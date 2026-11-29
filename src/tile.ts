@@ -138,6 +138,8 @@ export interface LabelSrc {
     /** `text-keep-upright`: text along a line turns over when it would read upside down. */
     keepUpright: boolean;
     textOptional: boolean; ignore: boolean; varAnchor: string[] | null; radial: number;
+    /** `text-writing-mode` at a point, when it has `vertical`: the writing modes to try in turn, 1 for vertical and 0 for horizontal. */
+    writing?: number[];
     /** `text-variable-anchor-offset`: anchors to try in turn, each with its own offset in ems. */
     varOffset: (string | [number, number])[] | null;
     /** Text along a line: the largest turn between two characters, in degrees (`text-max-angle`). */
@@ -271,7 +273,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     maxWidth: p.maxWidth.eval(zs, f), spacing: p.spacing.eval(zs, f), offset: p.offset.eval(zs, f), anchor: p.anchor.eval(zs, f),
                     padding: p.padding.eval(zs, f), overlap: overlaps(p.overlapMode.eval(zs, f), p.overlap.eval(zs, f)), lineHeight: p.lineHeight.eval(zs, f),
                     upright: turns(p.textAlign.eval(zs, f)), flat: flat(p.textPitch.eval(zs, f), p.textAlign.eval(zs, f)), keepUpright: p.keepUpright.eval(zs, f) !== false, textOptional: !!p.textOptional.eval(zs, f), ignore: !!p.ignore.eval(zs, f),
-                    varAnchor: p.varAnchor.eval(zs, f), radial: p.radial.eval(zs, f), varOffset: p.varOffset.eval(zs, f), maxAngle: p.maxAngle.eval(zs, f), justifyAuto: p.justify.eval(zs, f) === 'auto',
+                    varAnchor: p.varAnchor.eval(zs, f), radial: p.radial.eval(zs, f), writing: along ? undefined : vertical(p.writing.eval(zs, f)), varOffset: p.varOffset.eval(zs, f), maxAngle: p.maxAngle.eval(zs, f), justifyAuto: p.justify.eval(zs, f) === 'auto',
                     icon: iconName ? {
                         name: iconName, size: p.iconSize.eval(zs, f), size1: p.iconSize.eval(z1, f), opacity: p.iconOpacity.dd ? p.iconOpacity.eval(zs, f) : 1, anchor: p.iconAnchor.eval(zs, f), color: p.iconColor.eval(zs, f), halo: p.iconHalo.eval(zs, f), haloWidth: p.iconHaloWidth.eval(zs, f), haloBlur: p.iconHaloBlur.eval(zs, f), offset: p.iconOffset.eval(zs, f), rotate: p.iconRotate.eval(zs, f),
                         fit: p.iconFit.eval(zs, f), fitPad: p.iconFitPad.eval(zs, f), overlap: overlaps(p.iconOverlapMode.eval(zs, f), p.iconOverlap.eval(zs, f)), ignore: !!p.iconIgnore.eval(zs, f), padding: p.iconPadding.eval(zs, f),
@@ -582,6 +584,9 @@ export function unpackLabels(packed: PackedLabels): Record<string, LabelSrc[]> {
 
 /** `text-overlap` / `icon-overlap` ('never', 'always', 'cooperative') take precedence over the older allow-overlap flags. */
 export const overlaps = (mode: string, allow: unknown) => mode ? mode !== 'never' : !!allow;
+
+/** `text-writing-mode` as the modes to try in turn (1 vertical, 0 horizontal), or undefined when it has no `vertical`. */
+const vertical = (modes: unknown) => Array.isArray(modes) && modes.includes('vertical') ? [...new Set(modes.map(m => +(m === 'vertical')))] : undefined;
 
 /** `text-justify` as a number; `auto` follows the side the text is anchored on. */
 export function justification(justify: string, anchor: string): number {

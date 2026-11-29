@@ -1161,6 +1161,14 @@ setCenterElevation(): the map center is clamped to the ground, which replaces th
 tileZoomOffset: <dz> is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.
 ```
 
+## E1009
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "text-writing-mode" has "vertical", and this library draws the text horizontal <why>. See docs/reference/maplibre-differences.md.
+```
+
 ## E1020
 
 `Warning` `Compat entry`

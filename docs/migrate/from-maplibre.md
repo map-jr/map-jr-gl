@@ -272,7 +272,6 @@ wrappers and plugins that run with this library, and their types.
 
 The library does not have these parts of MapLibre GL JS, among others:
 
-- `text-writing-mode`.
 - A drag that rolls the map (`rollEnabled`) and the roll in the compass of `NavigationControl` (`visualizeRoll`).
 - Custom layers with the worker renderer.
 

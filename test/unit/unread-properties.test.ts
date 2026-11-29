@@ -22,21 +22,31 @@ test('unread properties: each warns once for each layer or source that sets it t
         v: {type: 'vector', url: 'https://example.com/v.json', volatile: true},
         r: {type: 'raster', tiles: ['https://example.com/{z}/{x}/{y}.png'], volatile: false},
     }, layers: [
-        {id: 'a', type: 'symbol', source: 'v', layout: {'text-field': 'A', 'symbol-height-offset': 10, 'symbol-height-anchor': 'absolute', 'text-writing-mode': ['vertical', 'horizontal']}},
+        {id: 'a', type: 'symbol', source: 'v', layout: {'text-field': 'A', 'symbol-height-offset': 10, 'symbol-height-anchor': 'absolute'}},
         {id: 'b', type: 'fill-extrusion', source: 'v', layout: {'fill-extrusion-rounded-corner-distance': 2}},
         // (The defaults draw the same as in MapLibre GL JS: no warning.)
-        {id: 'c', type: 'symbol', source: 'v', layout: {'text-field': 'C', 'symbol-height-offset': 0, 'symbol-height-anchor': 'ground', 'text-writing-mode': ['horizontal']}},
+        {id: 'c', type: 'symbol', source: 'v', layout: {'text-field': 'C', 'symbol-height-offset': 0, 'symbol-height-anchor': 'ground'}},
         {id: 'd', type: 'fill-extrusion', source: 'v', layout: {'fill-extrusion-rounded-corner-distance': 0}},
         // (MapLibre GL JS reads these symbol properties only at a point, so a layer along a line gives no warning.)
-        {id: 'l', type: 'symbol', source: 'v', layout: {'text-field': 'L', 'symbol-placement': 'line', 'symbol-height-offset': 10, 'text-writing-mode': ['vertical']}},
+        {id: 'l', type: 'symbol', source: 'v', layout: {'text-field': 'L', 'symbol-placement': 'line', 'symbol-height-offset': 10}},
     ]};
     const description = {sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: []}, volatile: true}}, layers: []};
     assert.deepEqual(run(style, description), [
         noEffect('the symbol layer "a"', 'symbol-height-offset'),
         noEffect('the symbol layer "a"', 'symbol-height-anchor'),
-        noEffect('the symbol layer "a"', 'text-writing-mode'),
         noEffect('the fill-extrusion layer "b"', 'fill-extrusion-rounded-corner-distance'),
         '[map-jr-gl] E20648 the source "v": "volatile" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.',
         '[map-jr-gl] E20648 the source "g": "volatile" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.',
     ]);
+});
+
+test('vertical text that stays horizontal warns once for each layer (#1009)', () => {
+    const v = (id: string, layout: object) => ({id, type: 'symbol', source: 's', layout: {'text-writing-mode': ['vertical'], 'text-field': 'A', ...layout}});
+    const warnings = run({version: 8, sources: {}, layers: [
+        v('a', {'text-field': ['format', 'x', {}]}), v('b', {'text-pitch-alignment': 'map'}), v('c', {}),
+        v('d', {'text-pitch-alignment': 'map', 'symbol-placement': 'line'}),
+    ]});
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[0], /E1009 the symbol layer "a": .* horizontal with an image or "format" sections/);
+    assert.match(warnings[1], /E1009 the symbol layer "b": .* horizontal when the map is pitched/);
 });

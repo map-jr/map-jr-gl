@@ -562,7 +562,7 @@ export function placeLabels(
     items = [...items].sort(tileOrder);
     let itemNo = 0;
     const cover = new Map<number, TileID[]>(), keys = new Map<string, number>();
-    const twins = new Map<string, {layer: string; group?: string; box: Box; x: number; y: number; justify?: number}>();
+    const twins = new Map<string, {layer: string; group?: string; box: Box; x: number; y: number; justify?: number; columns?: boolean}>();
     const margin = 100;
     const north = -tr.turn * Math.PI / 180; // the angle on the screen of the direction that is up on the map (with the roll)
     const grids = new Map<string | undefined, CollisionGrid>();
@@ -637,10 +637,16 @@ export function placeLabels(
                 let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * (flat ? flatSize(tr, depth) : persp), s = size / EM;
                 const alpha = L.p.opacity.dd ? 1 : L.p.opacity.eval(tr.zoom);
                 const meta = l.icon ? icons?.(l.icon.name) : undefined;
-                const shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
-                if (shaped?.wait) continue; // its glyph file is on its way
+                let shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
+                // `text-writing-mode` with `vertical`: the text in columns too, as in MapLibre GL JS (see `Shaped.columns`). Text
+                // that lies on the ground of a tilted map stays horizontal.
+                const vshaped = l.writing && !flat && shaped ? shaper.vertical?.(l.text, l.font, l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
+                if (shaped?.wait || vshaped?.wait) continue; // its glyph file is on its way
                 // A negative `text-letter-spacing` can take the width below 0: it is clamped there and the text is still drawn, as in MapLibre (#2694).
                 let w = shaped ? Math.max(0, shaped.width * s) : 0, h = shaped ? shaped.height * s : 0;
+                // The size of the horizontal text and of the columns, and the first candidate of the columns (see below).
+                const hd = vshaped ? [w, h] : [], vd = vshaped ? [vshaped.width * s, vshaped.height * s] : hd;
+                let vstart = Infinity;
                 const hasText = !!shaped && (w > 0 || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
                 if (!hasText && !meta) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.
@@ -648,7 +654,7 @@ export function placeLabels(
                 if (line) { const [bx, by] = tr.projectTile(it.id, l.x + Math.cos(l.angle!) * 64, l.y + Math.sin(l.angle!) * 64); lineAngle = Math.atan2(by - ay, bx - ax); }
 
                 // Where the text could go: along the line, at one of several anchors, or at its fixed anchor.
-                let twin: {layer: string; group?: string; box: Box; x: number; y: number; justify?: number} | undefined, twinKey = '';
+                let twin: {layer: string; group?: string; box: Box; x: number; y: number; justify?: number; columns?: boolean} | undefined, twinKey = '';
                 let flatFrames: number[][] | undefined, flatSizes: number[] = [], ground: [number, number][] = [], textAngle = 0, candidates: [number, number][] = [], frame: number[] | undefined;
                 /** Text that follows its line (placed already). */
                 let bent: Placed | undefined, bentBoxes: Circle[] = [];
@@ -702,12 +708,17 @@ export function placeLabels(
                             const [sx, sy] = shift(a, tpad), near = a.includes('top') ? -7 / 24 : a.includes('bottom') ? 7 / 24 : 0;
                             anchors.push(a); candidates.push([sx + ox * size, sy + (oy + near) * size]);
                         };
-                        if (l.varOffset?.length) {
-                            for (let i = 0; i + 1 < l.varOffset.length; i += 2) { const o = l.varOffset[i + 1] as [number, number]; add(l.varOffset[i] as string, o[0], o[1]); }
-                        } else for (const a of l.varAnchor!) {
-                            if (l.radial) { const [rx, ry] = side(a, rx_(a, Math.max(0, l.radial))); add(a, rx, ry); }
-                            else add(a, side(a, Math.abs(l.offset[0]))[0], side(a, Math.abs(l.offset[1]))[1]);
-                        }
+                        const all = () => {
+                            if (l.varOffset?.length) {
+                                for (let i = 0; i + 1 < l.varOffset.length; i += 2) { const o = l.varOffset[i + 1] as [number, number]; add(l.varOffset[i] as string, o[0], o[1]); }
+                            } else for (const a of l.varAnchor!) {
+                                if (l.radial) { const [rx, ry] = side(a, rx_(a, Math.max(0, l.radial))); add(a, rx, ry); }
+                                else add(a, side(a, Math.abs(l.offset[0]))[0], side(a, Math.abs(l.offset[1]))[1]);
+                            }
+                        };
+                        all();
+                        // The columns try the same anchors with their own size, as in MapLibre GL JS.
+                        if (vshaped) { vstart = candidates.length; [w, h] = vd; all(); }
                     }
                     else {
                         const [sx, sy] = line ? [0, 0] : shift(l.anchor, 0);
@@ -717,7 +728,15 @@ export function placeLabels(
                             const a = l.anchor, r = rx_(a, Math.max(0, l.radial));
                             candidates = [[(a.includes('left') ? r : a.includes('right') ? -r : 0) * size + sx, ((a.includes('top') ? r : a.includes('bottom') ? -r : 0) + (a.includes('top') ? -7 / 24 : a.includes('bottom') ? 7 / 24 : 0)) * size + sy]];
                         } else candidates = [[l.offset[0] * size + sx, l.offset[1] * size + sy]];
+                        if (vshaped) {
+                            // MapLibre GL JS lays out the columns as a line of text with `text-anchor` and `text-offset`, and turns
+                            // that line a quarter clockwise: the anchor and the offset turn with it ("left" is "top" then).
+                            vstart = 1; [w, h] = vd;
+                            const [vx, vy] = shift(l.anchor.replace(/left|right|top|bottom/g, a => ({left: 'top', top: 'right', right: 'bottom', bottom: 'left'})[a]!), 0);
+                            candidates.push([-l.offset[1] * size + vx, l.offset[0] * size + vy]);
+                        }
                     }
+                    if (vshaped) [w, h] = hd;
                     // At a point, text that is aligned with the map turns with the map (an arrow keeps its direction on the ground).
                     const turned = l.rotate + (l.upright ? 0 : north);
                     if (flat) {
@@ -795,6 +814,13 @@ export function placeLabels(
                     }
                     return {ix: ix + move[0], iy: iy + move[1], iw, ih, gx, gy};
                 };
+                // Around vertical text, as in MapLibre GL JS, the icon is fitted to the text before the text turns a quarter
+                // clockwise into columns, and it turns with the text (`up`).
+                const fitAt = (fit: string, tx: number, ty: number, up: boolean) => {
+                    if (!up || fit === 'none') return iconAt(fit, tx, ty);
+                    const f = iconAt(fit, ax + ty - ay, ay - tx + ax, h, w), px = f.ix - move[0] - ax, py = f.iy - move[1] - ay;
+                    return {...f, ix: ax + move[0] - py, iy: ay + move[1] + px};
+                };
                 /**
                  * The box on the ground of an icon of `bw` by `bh` pixels on the ground whose center is (`dx`, `dy`) from the anchor
                  * before `icon-rotate`. As in MapLibre GL JS, `icon-padding` is added on the ground (times `flatSize`), the box turns
@@ -817,25 +843,33 @@ export function placeLabels(
                 };
                 let textBox: Box | null = null, tx = ax, ty = ay;
                 let justify: number | undefined, anchor: string | undefined, chosen = -1;
-                if (twin) { textBox = twin.box; tx = twin.x; ty = twin.y; justify = twin.justify; }
+                if (twin) { textBox = twin.box; tx = twin.x; ty = twin.y; justify = twin.justify; if (twin.columns && vshaped) { shaped = vshaped; [w, h] = vd; } }
                 else {
                     // As in MapLibre GL JS: the anchor of the previous placement first, then every anchor where nothing
                     // is in the way, and only then, when the text may overlap, every anchor again with overlap. With
                     // `icon-text-fit`, the icon that follows the text must fit too.
-                    const before = anchors.length ? anchors.indexOf(prev?.(key) ?? '') : -1;
-                    const fitted = anchors.length && ic && ic.fit !== 'none' && !ic.overlap;
-                    const tries: number[] = before < 0 ? [] : [before];
-                    for (let i = 0; i < candidates.length; i++) tries.push(i);
-                    if (l.overlap) for (let i = 0; i < candidates.length; i++) tries.push(i + candidates.length);
+                    // With `text-writing-mode`, the writing modes are tried in its order, each with all of its anchors (and the
+                    // anchor of the previous placement in the first only).
+                    const fitted = anchors.length && ic && ic.fit !== 'none' && !ic.overlap, n = candidates.length, tries: number[] = [];
+                    let last = anchors.length ? prev?.(key) ?? '' : '';
+                    for (const [a, b] of vstart < n ? l.writing!.map(m => m ? [vstart, n] : [0, vstart]) : [[0, n]]) {
+                        const i = anchors.indexOf(last, a);
+                        if (last && i >= a && i < b) tries.push(i);
+                        last = '';
+                        for (let i = a; i < b; i++) tries.push(i);
+                        if (l.overlap) for (let i = a; i < b; i++) tries.push(i + n);
+                    }
                     for (const k of tries) {
-                        const i = k % candidates.length, overlap = k >= candidates.length;
+                        const i = k % n, overlap = k >= n;
+                        if (vstart < n) [w, h] = i < vstart ? hd : vd;
                         const [dx, dy] = candidates[i], box = flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, flatSizes[0], flatSizes[1], tpad) : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn);
                         if (!overlap && grid.hits(...box)) continue;
                         if (fitted && !overlap) {
-                            const f = iconAt(ic.fit, ax + dx, ay + dy);
-                            if (grid.hits(...(flat ? fittedBox(ic.fit, i) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn, ipad!, bturn)))) continue;
+                            const up = i >= vstart, f = fitAt(ic.fit, ax + dx, ay + dy, up);
+                            if (grid.hits(...(flat ? fittedBox(ic.fit, i) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn + (up ? Math.PI / 2 : 0), ipad!, bturn)))) continue;
                         }
                         textBox = box; tx = ax + dx; ty = ay + dy; chosen = i;
+                        if (i >= vstart) shaped = vshaped!;
                         if (flatFrames) { frame = flatFrames[i]; textAngle = Math.atan2(frame[1], frame[0]); }
                         anchor = anchors[i];
                         if (anchor && l.justifyAuto) justify = justification('auto', anchors[i]);
@@ -843,6 +877,7 @@ export function placeLabels(
                     }
                 }
                 if (hasText && !textBox && !bent && !(meta && l.textOptional)) continue;
+                if (!textBox && vstart < Infinity) [w, h] = hd;
 
                 let icon: PlacedIcon | undefined, iconBox: Box | null = null;
                 // As in MapLibre GL JS, an icon that is fitted to text has its own size where the feature has no text. In a layer
@@ -851,11 +886,11 @@ export function placeLabels(
                 const unseen = !!ic && !hasText && ic.fit !== 'none' && !!(l.varAnchor?.length || l.varOffset?.length);
                 if (ic) {
                     const fit = hasText && (textBox || bent) ? ic.fit : 'none';
-                    const {ix, iy, iw, ih, gx, gy} = iconAt(fit, tx, ty);
+                    const up = fit !== 'none' && shaped === vshaped, {ix, iy, iw, ih, gx, gy} = fitAt(fit, tx, ty, up);
                     // (An icon that is fitted to text on a line turns over with the text when `text-keep-upright` keeps the text
                     // upright. Another icon turns over by `icon-keep-upright`.)
                     const along = (fit !== 'none' ? l.keepUpright : ic.keepUpright) && Math.abs(lineAngle) > Math.PI / 2 ? lineAngle + Math.PI : lineAngle;
-                    let angle = (ic.upright ? 0 : line ? along : north) + ic.rotate * Math.PI / 180;
+                    let angle = (ic.upright ? 0 : line ? along : north) + ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0);
                     // (The icon turned to `ang` on the screen, which is `ga` from the x axis of the tile on the ground: its center,
                     // its size and its angle on the screen, and on the ground its frame.)
                     const turnTo = (ang: number, ga: number) => {
@@ -883,7 +918,7 @@ export function placeLabels(
                         return {bx, by, bw, bh, ang, iframe, merc};
                     };
                     // (Along a line, the angle from the line on the screen becomes the angle from the line on the ground.)
-                    const rot = ic.rotate * Math.PI / 180, drawn = turnTo(angle, angle - (line && !ic.upright ? lineAngle - l.angle! : north));
+                    const rot = ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0), drawn = turnTo(angle, angle - (line && !ic.upright ? lineAngle - l.angle! : north));
                     const {bx, by, iframe, merc} = drawn;
                     angle = drawn.ang;
                     // As in MapLibre GL JS, the collision box of an icon along a line is not turned with the line: it is the box
@@ -940,7 +975,7 @@ export function placeLabels(
                 if (bent) { bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (const b of bentBoxes) grid.insert(...b); if (iconBox && !l.icon!.ignore) grid.insert(...iconBox); out.push(bent); continue; }
                 if (unseen) { if (iconBox && !l.icon!.ignore) grid.insert(...iconBox); continue; }
                 if (!textBox && !icon) continue;
-                if (textBox && twinKey && !twin) twins.set(twinKey, {layer: L.id, group: L.group, box: textBox, x: tx, y: ty, justify});
+                if (textBox && twinKey && !twin) twins.set(twinKey, {layer: L.id, group: L.group, box: textBox, x: tx, y: ty, justify, columns: !!vshaped && shaped === vshaped});
                 if (textBox && !l.ignore && !twin) grid.insert(...textBox);
                 if (iconBox && !l.icon!.ignore) grid.insert(...iconBox);
                 if (textBox && !line) seen.add(l.text, ax, ay, itemNo);
