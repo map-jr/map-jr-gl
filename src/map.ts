@@ -281,7 +281,9 @@ export class Map {
     /** The `seq` of the last jumpTo, which wrote `this.tr` in advance: an older camera report does not overwrite it (#548). */
     protected jumped = 0;
     /** Whether a report of the camera fires the events of a move. The compat entry fires those of its jumps during the call instead (#2340). */
-    protected loud(_e: Extract<EngineEvent, {type: 'camera'}>) { return true; }
+    protected loud(e: Extract<EngineEvent, {type: 'camera'}>) { return (e.seq ?? Infinity) > this.silenced; }
+    /** The reports of the engine up to this command fire no events: the release of a pinch ended the ease that they belong to (#2605). */
+    private silenced = 0;
     /** The sources whose tiles for the view are all loaded, as the engine tells it. */
     private loadedSources = new Set<string>();
     private sourceRules = new globalThis.Map<string, {text: string; data: unknown; v: number}>();
@@ -2288,7 +2290,14 @@ export class Map {
      * Ends the movement of a gesture at its release: the end events of its zoom, rotate and pitch, then `moveend`. An
      * ease that runs on keeps its own (#2530).
      */
-    private released() {
+    private released(stopEase = false) {
+        // (The release of a pinch ends an ease that began during it, with its own `moveend`, before the end events of the pinch, as in MapLibre GL JS, #2605.)
+        if (stopEase && this.easedDuringDrag) {
+            const g = this.gestureAxes;
+            this.post({type: 'stop'}); this.jumped = this.silenced = this.seq; this.eased = undefined; this.seen = undefined;
+            this.endEase();
+            [this.zooming, this.rotating, this.pitching] = g;
+        }
         const own = this.easedDuringDrag, [z, r, p] = own ? this.gestureAxes : [this.zooming, this.rotating, this.pitching];
         this.gestureAxes = [false, false, false];
         this.moving = false;
@@ -2353,6 +2362,8 @@ export class Map {
         };
         // A listener that prevents the default of the event that starts a gesture takes the whole gesture for itself.
         let inert = false;
+        /** True after the first finger of a pinch has lifted, until the last one has. */
+        let pinched = false;
         let box: {x: number; y: number; el: HTMLElement} | null = null;
         // `isActive()` of a handler is true from the start of its gesture (see where each is set) until a pointer of the gesture lifts.
         const rest = () => { for (const h of [this.dragPan, this.dragRotate, this.touchZoomRotate, this.touchPitch, this.boxZoom]) h.active = false; };
@@ -2590,11 +2601,13 @@ export class Map {
                 // Two fingers down and up again quickly, without moving: zoom out.
                 if (gesture.mode === 'undecided' && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.tr.zoom - 1, aroundPoint: [gesture.mid.x, gesture.mid.y], duration: 300});
                 gesture = null;
+                pinched = true;
                 suppressClick = true; // the finger still down must not pan-fling or click when it lifts
                 samples = [];
             }
             if (pointers.size) return;
-            const wasDragging = this.dragging;
+            const wasDragging = this.dragging, wasPinch = pinched;
+            pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
             if (this.dragMove) { const ev = this.dragMove; this.dragMove = undefined; if (this.moving) this.fire('move'); this.fire('drag', {originalEvent: ev}); }
@@ -2636,7 +2649,7 @@ export class Map {
                     if (a && b && (a.x !== b.x || a.y !== b.y)) this.post({type: 'fling', dx: b.x - a.x, dy: b.y - a.y, ms: t - a.t});
                     else { this.awaitingInertia = false; if (this.moving) this.released(); }
                 });
-            } else if (wasDragging && this.moving) this.released();
+            } else if (wasDragging && this.moving) this.released(wasPinch);
             if (moved <= 3 && e.type === 'pointerup' && e.button === 0 && !suppressClick) {
                 const at = pos(e);
                 if (e.pointerType === 'touch') lastTap = {t: now, x: at.x, y: at.y};

@@ -842,6 +842,7 @@ export class Map extends CoreMap {
     private hushed = 0;
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
+        if (!super.loud(e)) return false;
         const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch];
         if (this.hushed <= this.jumped && e.seq! <= this.hushed || this.hushedAt?.every((v, i) => v === at[i])) return false;
         this.hushedAt = undefined;

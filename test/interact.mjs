@@ -790,11 +790,11 @@ for (const mode of renderers) {
                 if (stop) await call('s', 'm.stop()');
                 await mark('|up'); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
                 if (!then) return done();
-                // (The release of MapLibre GL JS also ends the ease, and this library lets it run: only the drag after it is compared.)
+                // (The release ends the ease with its own `moveend`, before the end events of the pinch, #2605.)
                 await until('moveend', 2, '|up'); await mark('|then'); await press(); await mark('|up'); await page.mouse.up();
                 const out = await done();
                 // (On the worker renderer the last report of the drag can come after `dragend`, with a `move`, also on a drag alone.)
-                return out.slice(out.indexOf('|then')).replace('dragend move moveend', 'dragend moveend');
+                return out.replace('dragend move moveend', 'dragend moveend');
             };
             const cases = [
                 ['stop() during an ease in a drag', l => mouse(l, 'm.stop()')],
