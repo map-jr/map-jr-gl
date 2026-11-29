@@ -85,6 +85,7 @@ the description or call [`map.listen('error', fn)`](events.md#mapevents).
 | `zoom` | `number` | The zoom level. |
 | `bearing` | `number` | The bearing in degrees clockwise from north. |
 | `pitch` | `number` | The pitch in degrees from straight down. |
+| `roll` | `number` | The roll in degrees: the turn of the camera about its line of sight. |
 | `bounds` | `[[number, number], [number, number]]` | The smallest box that contains the visible map, `[[west, south], [east, north]]`. |
 <!-- ref:View:end -->
 
