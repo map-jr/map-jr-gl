@@ -84,31 +84,28 @@ server.close();
 const both = rows.filter(r => r.theirs.file && r.ours.file);
 async function compare(pairs) {
     if (!pairs.length) return [];
-    const b = browser ?? await launch(), page = await b.newPage();
+    const b = browser ?? await launch(), page = await b.newPage(), out = [];
+    // One call for each pair, so that a large run does not pass one huge message to the browser, and a failure gives null for its pair only.
+    const run = async ([x, y]) => {
+        const read = async base64 => {
+            const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + base64)).blob());
+            const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            return c.getImageData(0, 0, bmp.width, bmp.height);
+        };
+        const p = await read(x), q = await read(y);
+        if (p.width !== q.width || p.height !== q.height) return null;
+        let n = 0;
+        for (let i = 0; i < p.data.length; i += 4) {
+            const l = (Math.abs(p.data[i] - q.data[i]) * 19595 + Math.abs(p.data[i + 1] - q.data[i + 1]) * 38470 + Math.abs(p.data[i + 2] - q.data[i + 2]) * 7471 + 0x8000) >> 16;
+            if (l > 40) n++;
+        }
+        return Math.round(1000 * n / (p.width * p.height)) / 10;
+    };
     try {
-        return await page.evaluate(async pairs => {
-            const read = async base64 => {
-                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + base64)).blob());
-                const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
-                c.drawImage(bmp, 0, 0);
-                return c.getImageData(0, 0, bmp.width, bmp.height);
-            };
-            const out = [];
-            for (const [x, y] of pairs) {
-                try {
-                    const p = await read(x), q = await read(y);
-                    if (p.width !== q.width || p.height !== q.height) { out.push(null); continue; }
-                    let n = 0;
-                    for (let i = 0; i < p.data.length; i += 4) {
-                        const l = (Math.abs(p.data[i] - q.data[i]) * 19595 + Math.abs(p.data[i + 1] - q.data[i + 1]) * 38470 + Math.abs(p.data[i + 2] - q.data[i + 2]) * 7471 + 0x8000) >> 16;
-                        if (l > 40) n++;
-                    }
-                    out.push(Math.round(1000 * n / (p.width * p.height)) / 10);
-                } catch { out.push(null); }
-            }
-            return out;
-        }, pairs.map(([x, y]) => [readFileSync(x).toString('base64'), readFileSync(y).toString('base64')]));
+        for (const [x, y] of pairs) out.push(await page.evaluate(run, [readFileSync(x).toString('base64'), readFileSync(y).toString('base64')]).catch(() => null));
     } finally { await page.close(); if (!browser) await b.close(); }
+    return out;
 }
 const diffs = await compare(both.map(r => [r.theirs.file, r.ours.file]));
 await browser?.close();
@@ -124,7 +121,7 @@ for (const r of rows) {
 writeFileSync(path.join(out, 'result.json'), JSON.stringify(rows, null, 1));
 const count = s => rows.filter(r => r.state === s).length;
 console.log(`${rows.length} example pages: ${count('works')} work, ${count('differs')} draw a different image, ${count('error')} give an error, ${count('no image') + count('not run')} were not compared`);
-for (const r of rows.filter(r => r.state !== 'works')) console.log(`${r.state.padEnd(8)} ${r.name} ${r.diff ?? ''}${r.diff !== undefined ? '% ' : ''}${r.newErrors[0]?.slice(0, 140) ?? ''}`);
+for (const r of rows.filter(r => r.state !== 'works')) console.log(`${r.state.padEnd(8)} ${r.name} ${r.diff ?? ''}${r.diff != null ? '% ' : ''}${r.newErrors[0]?.slice(0, 140) ?? ''}`);
 
 if (process.argv.includes('--write') && !process.argv.some(a => a.startsWith('--filter=')) && !renderer) {
     const file = path.join(root, 'docs/ecosystem.md'), doc = readFileSync(file, 'utf8'), block = examplesBlock(rows, LIMIT);
