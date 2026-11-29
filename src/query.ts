@@ -75,12 +75,39 @@ export interface QuerySet {
      * map has, as MapLibre GL JS takes from each bucket (`getMaximumPaintValue`).
      */
     most?: number[];
-    /** A circle, fill, line or fill-extrusion layer with `*-translate`: how far it is drawn from its features, in pixels of the screen. */
+    /**
+     * A circle, fill, line or fill-extrusion layer with `*-translate`: how far it is drawn from its features, in pixels
+     * of the screen at a pitch of 0 (`tileShift` turns it along the axes of the map, where the shaders and MapLibre GL JS
+     * move the feature).
+     */
     translate?: [number, number];
 }
 
-/** The rectangle of the screen that a set is tested with: moved back by its translation, as MapLibre GL JS does. */
-export const setBox = (box: number[], s: QuerySet) => s.translate ? [box[0] - s.translate[0], box[1] - s.translate[1], box[2] - s.translate[0], box[3] - s.translate[1]] : box;
+/**
+ * How far a set is drawn from its features along the axes of the map, in pixels at the zoom of the map: `translate`
+ * turned back by the bearing. MapLibre GL JS moves the query by this distance in tile units (`translatePosition`), so
+ * on a pitched map the screen distance depends on the place.
+ */
+export const tileShift = (tr: Transform, s: QuerySet): [number, number] | undefined => {
+    if (!s.translate) return undefined;
+    const a = tr.bearing * Math.PI / 180, c = Math.cos(a), n = Math.sin(a), [x, y] = s.translate;
+    return [x * c - y * n, x * n + y * c];
+};
+
+/** The rectangle of a tile (in tile units) that a set is tested with: moved back by its shift in pixels, as MapLibre GL JS does. */
+export const shiftBox = (box: number[], move: number[] | undefined, scale: number): [number, number, number, number] => {
+    const [x, y] = move ? [move[0] * scale, move[1] * scale] : [0, 0];
+    return [box[0] - x, box[1] - y, box[2] - x, box[3] - y];
+};
+
+/**
+ * How many pixels of the screen the tiles under a rectangle grow by for a set that is drawn moved: its shift, which on a
+ * tilted map is longer near the bottom of the screen (as `pitchedCircles` grows a circle).
+ */
+export function moveReach(tr: Transform, box: number[], s: QuerySet): number {
+    const d = s.translate ? Math.hypot(...s.translate) : 0;
+    return d && tr.pitch ? d * Math.max(1, tr.perspectiveAt(...tr.screenToGround(tr.width / 2, Math.max(box[3], tr.height)))) : d;
+}
 
 /**
  * The largest absolute value of a size that depends only on the zoom: a number, a function with `stops` on the zoom,
@@ -351,10 +378,8 @@ export function pitchedCircles(tr: Transform, box: number[], sets: QuerySet[]) {
  * center (mx, my) along the map before the projection, as the shader and MapLibre GL JS do.
  */
 export function movedCenter(tr: Transform, s: QuerySet, mx: number, my: number): [number, number] {
-    if (!s.translate) return [mx, my];
-    // (`translate` is in pixels of the screen at a pitch of 0; turned back by the bearing it is along the axes of the map.)
-    const a = tr.bearing * Math.PI / 180, c = Math.cos(a), n = Math.sin(a), [x, y] = s.translate;
-    return [mx + (x * c - y * n) / tr.worldSize, my + (x * n + y * c) / tr.worldSize];
+    const m = tileShift(tr, s);
+    return m ? [mx + m[0] / tr.worldSize, my + m[1] / tr.worldSize] : [mx, my];
 }
 
 const sizes = new WeakMap<QuerySet, {r: ReturnType<typeof compileProp>; w: ReturnType<typeof compileProp>}>();

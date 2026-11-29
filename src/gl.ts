@@ -1423,8 +1423,9 @@ export class GLRenderer {
                 }
                 continue;
             }
-            // fill-translate, line-translate and fill-extrusion-translate move the layer by screen pixels. The anchor
-            // says if the direction turns with the map (the default) or stays fixed on the screen.
+            // fill-translate, line-translate and fill-extrusion-translate move the layer in pixels along the axes of
+            // the map, before the projection, as MapLibre GL JS does: on a pitched map the screen distance is not the number
+            // of pixels. The anchor says if the direction turns with the map (the default) or follows the screen.
             let [tx, ty] = L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion' ? mapTranslate(L.p.translate.eval(zoom), L.p.translateAnchor.eval(zoom), pass === 'ground' ? s.tr.bearing : tr.bearing) : [0, 0];
             // In the picture of a ground tile (3D terrain), the translation is in pixels of the map, not of the picture,
             // and the neighbor tiles are drawn too: each tile keeps the part that is its own before the move, so that the
