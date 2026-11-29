@@ -74,8 +74,10 @@ Three tests compare the library with MapLibre GL JS:
 - **Expression tests.** `pnpm test:expressions` runs the expression tests of the MapLibre style specification.
   The list `deliberate` in `test/conformance/expressions.mjs` labels the fixtures that do not pass by a decision
   (`later` or `wontfix`), and the output counts each label. Only the owner adds a `wontfix` entry.
-  The table in the README counts every fixture, also the ones with a label. The output also gives the share without
-  the `wontfix` fixtures, and `docs/status.json` has the count of each decision (`expressions`).
+  The table in the README counts every fixture, also the ones with a label. A fixture that expects a compile error
+  counts as passing when the development build gives the error of MapLibre GL JS. The production build does not check
+  expressions: it compiles such an expression and evaluates it. The output also gives the share without the `wontfix`
+  fixtures, and `docs/status.json` has the count of each decision (`expressions`).
 - **API check.** `pnpm test:api` compares the methods of `Map` with the type declarations of MapLibre GL JS. It
   does not count a method that the declarations tag `@internal`, or one that only the class `Camera` has.
   A method that is accepted and has no effect does not count as available. [Map methods](reference/maplibre-differences.md#map-methods)
@@ -88,7 +90,7 @@ Three tests compare the library with MapLibre GL JS:
   the list `SPEC` of `src/style.ts` needs an entry in the table `OTHER` of `test/conformance/spec.mjs`, and the check
   fails until it has one.
 - **Render tests.** `pnpm test:render` draws each MapLibre render test and compares the result with the expected
-  image. The first run downloads the MapLibre GL JS repository and two fonts into `.cache`.
+  image. The first run downloads the MapLibre GL JS repository and two fonts, and five font packages of `@fontsource` (for the `font-faces` tests, checked against the npm registry) into `.cache`.
 
 The other conformance checks (`test:expressions`, `test:api`, `test:spec`) have a minimum result in `package.json`,
 and fail when the result is below it. Increase the minimum when you add a feature. The render tests have no number

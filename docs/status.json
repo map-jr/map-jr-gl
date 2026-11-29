@@ -44,7 +44,7 @@
   "compatibility": [
     {
       "area": "MapLibre expression tests",
-      "passing": 421,
+      "passing": 579,
       "total": 583,
       "details": {
         "text": "Tests against MapLibre GL JS",

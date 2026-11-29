@@ -25,7 +25,8 @@ export function statusBlock(f) {
         'Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The page script of this library is the file of the entry and the files that it imports when it loads.', '',
         ...table(['File', 'Map Jr. GL', 'MapLibre GL JS', 'Share'], f.sizes.map(s => [s.file, kb(s.bytes), kb(s.maplibreBytes), s.maplibreBytes ? share(s.bytes, s.maplibreBytes) : '']), [1, 2, 3]), '',
         'Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/maplibre-compat`:', '',
-        ...table(['Area', 'Passing', 'Total', 'Share', 'Details'], f.compatibility.map(c => [c.area, c.passing, c.total, share(c.passing, c.total), `[${c.details.text}](${c.details.href})`]), [1, 2, 3]),
+        ...table(['Area', 'Passing', 'Total', 'Share', 'Details'], f.compatibility.map(c => [c.area, c.passing, c.total, share(c.passing, c.total), `[${c.details.text}](${c.details.href})`]), [1, 2, 3]), '',
+        'An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The production build does not check expressions.',
         '<!-- status:end -->'].join('\n');
 }
 
