@@ -2,7 +2,7 @@ import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '.
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from './lnglat.ts';
 import type {FilterSpecification} from './compat-types.ts';
-import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, heightsChanged, latFromMerc, lngFromMerc, mercX, mercY, sides, toLngLat, type LngLatLike} from './geo.ts';
+import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, zoomInertia, heightsChanged, latFromMerc, lngFromMerc, mercX, mercY, sides, toLngLat, type LngLatLike} from './geo.ts';
 import type {PreparedSource} from './geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from './resolve.ts';
 import {layerRules} from './rules.ts';
@@ -2290,7 +2290,7 @@ export class Map {
      * Ends the movement of a gesture at its release: the end events of its zoom, rotate and pitch, then `moveend`. An
      * ease that runs on keeps its own (#2530).
      */
-    private released(stopEase = false) {
+    private released(stopEase = false, inertia?: () => void) {
         // (The release of a pinch ends an ease that began during it, with its own `moveend`, before the end events of the pinch, as in MapLibre GL JS, #2605.)
         if (stopEase && this.easedDuringDrag) {
             const g = this.gestureAxes;
@@ -2300,13 +2300,16 @@ export class Map {
         }
         const own = this.easedDuringDrag, [z, r, p] = own ? this.gestureAxes : [this.zooming, this.rotating, this.pitching];
         this.gestureAxes = [false, false, false];
-        this.moving = false;
+        this.moving = !!inertia;
         if (!own) this.zooming = this.rotating = this.pitching = false;
         if (z) this.fire('zoomend');
         if (r) this.fire('rotateend');
         if (p) this.fire('pitchend');
-        this.fire('moveend');
+        // (The zoom inertia of a pinch goes on as an ease, with no second `movestart`, as in MapLibre GL JS, #2606.)
+        if (inertia) inertia(); else this.fire('moveend');
     }
+    /** @internal True while the inertia of a gesture starts its ease: the movement goes on, and the ease does not end it. */
+    protected inertial = false;
     private awaitingInertia = false;
     private engineMoving = false;
     /** The `seq` of the last turn of a rotate drag, and of the last command whose camera the engine has reported. */
@@ -2363,7 +2366,7 @@ export class Map {
         // A listener that prevents the default of the event that starts a gesture takes the whole gesture for itself.
         let inert = false;
         /** True after the first finger of a pinch has lifted, until the last one has. */
-        let pinched = false;
+        let pinched = false, lastMid = {x: 0, y: 0};
         let box: {x: number; y: number; el: HTMLElement} | null = null;
         // `isActive()` of a handler is true from the start of its gesture (see where each is set) until a pointer of the gesture lifts.
         const rest = () => { for (const h of [this.dragPan, this.dragRotate, this.touchZoomRotate, this.touchPitch, this.boxZoom]) h.active = false; };
@@ -2376,7 +2379,7 @@ export class Map {
             if (!pan || this.removed) return;
             this.post(pan);
         };
-        let panFrame = 0, pinchFrame = 0, pinchFrom: {x: number; y: number} | undefined, pinchMoved = new Set<number>(), pendingPan: {x: number; y: number} | null = null, rotating = false, moved = 0, samples: {t: number; x: number; y: number; w?: number}[] = [], aim = {b: 0, p: 0}, pinch: {dist: number; angle: number} | null = null;
+        let panFrame = 0, pinchFrame = 0, pinchFrom: {x: number; y: number} | undefined, pinchMoved = new Set<number>(), pendingPan: {x: number; y: number} | null = null, rotating = false, moved = 0, samples: {t: number; x: number; y: number; w?: number}[] = [], aim = {b: 0, p: 0}, pinch: {dist: number; angle: number} | null = null, pinchZ = 0, zoomSamples: {t: number; x: number}[] = [];
         // Wheel events do not say what produced them. As MapLibre does, tell mouse wheels from trackpads by their
         // deltas and timing, because the two need different handling to feel right.
         let wheelKind: 'wheel' | 'trackpad' | null = null, lastWheel = 0, held = 0, heldTimer: ReturnType<typeof setTimeout> | undefined, wheelEnd: ReturnType<typeof setTimeout> | undefined;
@@ -2444,7 +2447,7 @@ export class Map {
             } else if (pointers.size === 2) {
                 const f = twoFingers();
                 tapDrag = null;
-                pinchFrom = undefined; pinchMoved.clear();
+                pinchFrom = undefined; pinchMoved.clear(); pinchZ = this.tr.zoom; zoomSamples = [];
                 gesture = {mode: 'undecided', dist: f.dist, angle: f.angle, startAngle: f.angle, rotating: false, mid: f.mid, start: [{...f.a}, {...f.b}], t0: now, travel: 0};
             }
         });
@@ -2490,6 +2493,7 @@ export class Map {
                         pinchFrame = 0;
                         if (gesture !== g || this.removed || ![...pointers.keys()].slice(0, 2).every(id => pinchMoved.has(id))) return;
                         pinchMoved.clear();
+                        zoomSamples.push({t: performance.now(), x: pinchZ}); // (one sample per frame, as the inertia of MapLibre GL JS records)
                         const {mid} = twoFingers(), from = pinchFrom!;
                         pinchFrom = mid;
                         if (mid.x !== from.x || mid.y !== from.y) drag();
@@ -2500,7 +2504,7 @@ export class Map {
                     // (As in MapLibre GL JS, whose touch pan runs together with the pinch.)
                     this.touchZoomRotate.active = true; this.dragPan.active = this.dragPan.isEnabled();
                     this.post({type: 'pan', dx: f.mid.x - g.mid.x, dy: f.mid.y - g.mid.y, x: f.mid.x, y: f.mid.y});
-                    if (f.dist > 0 && g.dist > 0) this.post({type: 'zoom', delta: Math.log2(f.dist / g.dist), x: f.mid.x, y: f.mid.y});
+                    if (f.dist > 0 && g.dist > 0) { const delta = Math.log2(f.dist / g.dist); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
                     let turn = f.angle - g.angle;
                     turn = Math.atan2(Math.sin(turn), Math.cos(turn));
                     if (!g.rotating) {
@@ -2600,13 +2604,16 @@ export class Map {
             if (gesture) {
                 // Two fingers down and up again quickly, without moving: zoom out.
                 if (gesture.mode === 'undecided' && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.tr.zoom - 1, aroundPoint: [gesture.mid.x, gesture.mid.y], duration: 300});
+                lastMid = gesture.mid;
                 gesture = null;
                 pinched = true;
                 suppressClick = true; // the finger still down must not pan-fling or click when it lifts
                 samples = [];
             }
             if (pointers.size) return;
-            const wasDragging = this.dragging, wasPinch = pinched;
+            const wasDragging = this.dragging, wasPinch = pinched, zoomed = wasPinch && !this.easedDuringDrag && this.touchZoomRotate.isEnabled() ? zoomInertia(zoomSamples, now) : undefined;
+            zoomSamples = [];
+            const mid = lastMid, end = pinchZ, inertia = zoomed && (() => { this.inertial = true; try { this.easeTo({zoom: end + zoomed.zoom, aroundPoint: [mid.x, mid.y], duration: zoomed.duration, easing: bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } });
             pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
@@ -2647,9 +2654,9 @@ export class Map {
                     if (pendingPan) list.push({t, ...pendingPan}), pendingPan = null;
                     const [a, b] = inertiaSpan(list, t);
                     if (a && b && (a.x !== b.x || a.y !== b.y)) this.post({type: 'fling', dx: b.x - a.x, dy: b.y - a.y, ms: t - a.t});
-                    else { this.awaitingInertia = false; if (this.moving) this.released(); }
+                    else { this.awaitingInertia = false; if (this.moving) this.released(wasPinch, inertia); }
                 });
-            } else if (wasDragging && this.moving) this.released(wasPinch);
+            } else if (wasDragging && this.moving) this.released(wasPinch, inertia);
             if (moved <= 3 && e.type === 'pointerup' && e.button === 0 && !suppressClick) {
                 const at = pos(e);
                 if (e.pointerType === 'touch') lastTap = {t: now, x: at.x, y: at.y};

@@ -870,7 +870,7 @@ export class Map extends CoreMap {
      * (`fitBounds` calls `flyTo`) leaves this to the outer call.
      */
     private interrupting(f: () => this) {
-        if (this.nested || this.gesturing?.() || !this.isMoving()) return f();
+        if (this.nested || this.inertial || this.gesturing?.() || !this.isMoving()) return f();
         this.halt();
         return f();
     }

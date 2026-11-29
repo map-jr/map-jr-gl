@@ -777,15 +777,15 @@ for (const mode of renderers) {
                 return (await done()).replace(/ drag\b/g, '');
             };
             const fingers = (d, x = 0) => [{x: 200 - d + x, y: 200, id: 1}, {x: 200 + d + x, y: 200, id: 2}];
-            const pinch = async (lib, {ease, stop, pan, release, then} = {}) => {
+            const pinch = async (lib, {ease, stop, pan, release, then, fast} = {}) => {
                 await setup(lib);
                 await mark('|a');
                 await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(40)});
-                for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(40 + i * 5, pan ? i * 4 : 0)}); await frames(1); }
+                for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(fast ? 20 * 1.2 ** i : 40 + i * 5, pan ? i * 4 : 0)}); await frames(1); }
                 await until('zoom', 1, '|a');
                 // (The fingers rest before the next step, so that the release has no zoom inertia and the reports of the
-                // worker renderer have caught up.)
-                await frames(30);
+                // worker renderer have caught up. A fast pinch is released while it moves.)
+                if (!fast) await frames(30);
                 if (ease) { await call('b', `m.easeTo({center: [12, 46], duration: ${release ? 2000 : 300}})`); await (release || stop ? until('move') : until('moveend')); }
                 if (stop) await call('s', 'm.stop()');
                 await mark('|up'); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
@@ -805,6 +805,10 @@ for (const mode of renderers) {
                 // (This library tests the center once a frame, after both fingers moved: where `dragstart` and `drag` fall among
                 // `move` and `zoom` differs, so the comparison leaves them out and the test asks for them in each log.)
                 ['a pinch whose center moves', l => pinch(l, {pan: true}), log => /dragstart .*drag .*dragend/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1')],
+                // (The zoom inertia of a pinch depends on the frames of the run, so the log leaves it out: the zoom that goes on after
+                // the release, `zoomend zoomstart move zoom` and then its `zoomend`, counts as the `zoomend` of the release. Its
+                // numbers are in test/unit/zoom-inertia.test.ts, #2606.)
+                ['a pinch released while it zooms fast', l => pinch(l, {fast: true}), log => !/movestart.*movestart/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
                 ['an easeTo() during a pinch', l => pinch(l, {ease: true})],
                 ['stop() during a pinch', l => pinch(l, {stop: true})],
                 ['stop() during an easeTo() in a pinch', l => pinch(l, {ease: true, stop: true})],

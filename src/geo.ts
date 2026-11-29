@@ -730,6 +730,19 @@ export function inertiaSpan<S extends {t: number}>(samples: S[], now: number): [
 }
 
 /**
+ * The inertia after a pinch, as `HandlerInertia` of MapLibre GL JS computes it for the zoom: the samples hold the zoom of
+ * the pinch (`x`, in zoom levels) once per frame. The change from the first sample of the last 60 ms (or the last but one)
+ * to the last sample, over the time up to the release, gives a speed (at most 1400 levels per second) that decelerates by
+ * 20 levels per second. Returns the zoom still to come and the duration in ms, or nothing.
+ */
+export function zoomInertia(samples: {t: number; x: number}[], now: number) {
+    const [from, last] = inertiaSpan(samples, now);
+    if (!from || !last) return;
+    const z = clamp((last.x - from.x) * 300 / Math.max(now - from.t, 1), -1400, 1400);
+    if (z) return {zoom: z * Math.abs(z) / 12, duration: Math.abs(z) * 1000 / 6};
+}
+
+/**
  * The inertia after a rotate drag, as `HandlerInertia` of MapLibre GL JS computes it: the change of the bearing (`x`)
  * and the pitch (`y`) from the first sample of the last 60 ms (or the last but one) to the last sample, over the time
  * up to the release, gives a speed (at most 360 degrees per second for the bearing, 90 for the pitch) that decelerates
