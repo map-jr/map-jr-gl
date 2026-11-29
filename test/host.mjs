@@ -2,7 +2,7 @@
 import {launch, browserName, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
-import {solidPNG} from './png.mjs';
+import {halvesPNG, solidPNG} from './png.mjs';
 
 const browser = await launch();
 const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
@@ -2163,6 +2163,30 @@ for (const renderer of renderers) {
         check(`[${renderer}] a sprite of the description: added to the sprite of the style and named id:name, a sprite that does not load is an error, and the sprite goes with the field`,
             ofSprite === '#80f' && spriteGone.some(e => e.includes('test-sprite-495/missing')) && !withoutSprite.includes('#80f'),
             JSON.stringify({ofSprite, spriteGone, withoutSprite}));
+
+        // #2672: a stretched icon from a sprite sheet does not show a sliver of the next image of the sheet. The sheet has a green
+        // image and a red image side by side, and `icon-text-fit` draws the green one much larger. A pixel that mixes green with red is a sliver.
+        // (`icon-size` is not 1, because an icon of size 1 on a still map reads single texels and has no sliver.)
+        await page.route(/\/test-sprite-2672\//, route => {
+            if (route.request().url().includes('.json')) return route.fulfill({contentType: 'application/json', body: JSON.stringify({a: {x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}, b: {x: 20, y: 0, width: 20, height: 20, pixelRatio: 1}})});
+            route.fulfill({contentType: 'image/png', body: halvesPNG(40, 20, [0x00, 0xc0, 0x00], [0xff, 0x00, 0x00])});
+        });
+        await page.evaluate(() => {
+            const t = window.t, c = t.host.unproject({x: 450, y: 300});
+            t.host.update(t.spec = {...t.spec, style: {...t.style, sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                layers: [...t.style.layers.filter(l => l.type !== 'symbol'), {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'sheet:a', 'icon-text-fit': 'both', 'icon-text-fit-padding': [20, 40, 20, 40], 'icon-size': 1.2,
+                    'text-field': 'Here', 'text-size': 14, 'icon-allow-overlap': true, 'text-allow-overlap': true}}]}, sprite: [{id: 'sheet', url: '/test-sprite-2672/sheet'}]});
+        });
+        await page.waitForTimeout(1500);
+        const sliver = await page.evaluate(async png => {
+            const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
+            c.drawImage(bitmap, 0, 0);
+            let green = 0, red = 0;
+            for (let y = 240; y < 360; y++) { const d = c.getImageData(350, y, 200, 1).data; for (let i = 0; i < d.length; i += 4) { if (d[i] < 80 && d[i + 1] > 120 && d[i + 2] < 80) green++; if (d[i] > 30 && d[i + 1] > 40 && d[i + 2] < 40) red++; } }
+            return {green, red};
+        }, (await page.screenshot()).toString('base64'));
+        check(`[${renderer}] a stretched icon of a sprite sheet shows none of the next image of the sheet at its edge (#2672)`, sliver.green > 2000 && sliver.red === 0, JSON.stringify(sliver));
+        await page.evaluate(() => { const t = window.t, {sprite: _, ...rest} = t.spec; t.host.update(t.spec = {...rest, style: t.style}); });
 
         // #1194: a change of `sprite` alone loads the new sprite files only. The style is not requested again, and a layer that
         // the application added to the map stays (a restyle removes it).
