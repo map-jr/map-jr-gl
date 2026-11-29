@@ -448,8 +448,8 @@ export function globeMesh(gl: WebGL2RenderingContext): {vao: WebGLVertexArrayObj
     // Each row to a pole also reaches 8 tile units past the two sides of the tile (a thin triangle on each side), so that
     // it overlaps the row of the tile next to it, as the borders of MapLibre GL JS do (64 units there, with a stencil).
     // The long thin triangles of two tiles that meet at a pole above the view leave holes between them otherwise (#2664;
-    // 1 unit still left some, 2 left none). The overlap is narrow because a raster with raster-opacity below 1 is drawn
-    // twice there.
+    // 1 unit still left some, 2 left none). These two triangles are the last 6 indices of each row, and the renderer
+    // draws them only for an opaque layer, because a semi-transparent one would be drawn twice there (drawGrid in gl.ts).
     const v = pos.length / 2, o = 8;
     pos.push(-o, 0, EXTENT + o, 0, -o, EXTENT, EXTENT + o, EXTENT);
     quad(0); idx.push(at([0, -1]), at([0, 0]), v, at([N, -1]), v + 1, at([N, 0]));

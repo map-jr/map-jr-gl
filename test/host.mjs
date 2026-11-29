@@ -6159,9 +6159,10 @@ if ((only ?? 'main') === 'main') {
 }
 // The cap of the north pole above 85.05° is drawn by each tile of the top row as a fan of long thin triangles to the
 // pole (#2664). At [0, 85], zoom 3, the pole is above the view, and two tiles that meet there left pixels of the page
-// (magenta) between their fans. Each fan now reaches a little past the sides of its tile. A raster of gray tiles and a
-// background are checked, in both renderers.
-for (const renderer of renderers) for (const kind of ['raster', 'background']) {
+// (magenta) between their fans. Each fan of an opaque layer now reaches a little past the sides of its tile. A raster of
+// gray tiles and a background are checked, in both renderers. A raster with raster-opacity 0.5 draws the fans without
+// the overlap, which it would show as darker lines: there the cap must have one color, and its holes are not counted.
+for (const renderer of renderers) for (const kind of ['raster', 'background', 'raster 0.5']) {
     const page = await browser.newPage({viewport: {width: 800, height: 600}});
     try {
         await page.route(/\/pole-cap-2664\/\d+\/\d+\/\d+\.png/, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, [0x88, 0x88, 0x88])}));
@@ -6169,14 +6170,14 @@ for (const renderer of renderers) for (const kind of ['raster', 'background']) {
         await page.evaluate(async ({renderer, kind}) => {
             const lib = await import('/dist/map-jr-gl.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:99;background:#f0f'}));
-            const style = kind === 'raster'
-                ? {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/pole-cap-2664/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r', paint: {'raster-fade-duration': 0}}]}
+            const style = kind !== 'background'
+                ? {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/pole-cap-2664/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r', paint: {'raster-fade-duration': 0, 'raster-opacity': kind === 'raster' ? 1 : 0.5}}]}
                 : {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#888'}}]};
             window.host2664 = lib.createMap(el, {style, projection: {type: 'globe'}, initialView: {center: [0, 85], zoom: 3}, renderer, attribution: false});
             await new Promise(r => { const off = window.host2664.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
         }, {renderer, kind});
         const b64 = (await page.screenshot({clip: {x: 0, y: 0, width: 800, height: 600}})).toString('base64');
-        const holes = await page.evaluate(async b64 => {
+        const holes = await page.evaluate(async ({b64, kind}) => {
             const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
             const c = Object.assign(document.createElement('canvas'), {width: 800, height: 600}).getContext('2d'); c.drawImage(img, 0, 0);
             const d = c.getImageData(0, 0, 800, 600).data, back = (x, y) => { const k = (y * 800 + x) * 4; return d[k] > 230 && d[k + 1] < 40 && d[k + 2] > 230; };
@@ -6188,12 +6189,17 @@ for (const renderer of renderers) for (const kind of ['raster', 'background']) {
                 const near = (dx, dy) => [1, 2, 3, 4].some(s => !back(x + dx * s, y + dy * s));
                 if (near(-1, 0) && near(1, 0) && near(0, -1) && near(0, 1) && inCap(x, y)) at.push([x, y]);
             }
-            // The points of a grid of 10 px in the cap, and those of them that are gray (the cap is drawn).
+            // The points of a grid of 10 px in the cap, and those of them that have the color of the cap: gray, or gray
+            // at half opacity over magenta (#c344c3).
+            const want = kind === 'raster 0.5' ? [0xc3, 0x44] : [0x88, 0x88];
             let cap = 0, gray = 0;
-            for (let y = 5; y < 595; y += 10) for (let x = 5; x < 795; x += 10) if (inCap(x, y)) { const k = (y * 800 + x) * 4; cap++; if (Math.abs(d[k] - 0x88) < 8 && Math.abs(d[k + 1] - 0x88) < 8) gray++; }
-            return {n: at.length, at: at.slice(0, 4), cap, gray};
-        }, b64);
-        check(`${renderer}: the ${kind} on the globe fills the cap of the pole at [0, 85], zoom 3 (#2664)`, holes.n === 0 && holes.cap > 1000 && holes.gray === holes.cap, JSON.stringify(holes));
+            for (let y = 5; y < 595; y += 10) for (let x = 5; x < 795; x += 10) if (inCap(x, y)) { const k = (y * 800 + x) * 4; cap++; if (Math.abs(d[k] - want[0]) < 8 && Math.abs(d[k + 1] - want[1]) < 8) gray++; }
+            // The pixels of the cap that a semi-transparent raster drew twice: darker than #c344c3.
+            let twice = 0;
+            if (kind === 'raster 0.5') for (let y = 5; y < 595; y++) for (let x = 5; x < 795; x++) { const k = (y * 800 + x) * 4; if (d[k] < 0xc3 - 12 && d[k + 1] > 0x44 + 12 && inCap(x, y)) twice++; }
+            return {n: kind === 'raster 0.5' ? 0 : at.length, at: at.slice(0, 4), cap, gray, twice};
+        }, {b64, kind});
+        check(`${renderer}: the ${kind} on the globe fills the cap of the pole at [0, 85], zoom 3, once (#2664)`, holes.n === 0 && holes.twice === 0 && holes.cap > 1000 && holes.gray === holes.cap, JSON.stringify(holes));
     } catch (e) { check(`${renderer}: the cap of the pole on the globe was checked (${kind})`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
