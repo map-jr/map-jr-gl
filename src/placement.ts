@@ -67,7 +67,8 @@ export interface Placed {
     curve?: number[];
     /**
      * Text following a line on a tilted map lies on the ground. For each glyph: the length on the screen of one pixel of
-     * text along the line, and the direction on the screen of one pixel of text across it (scale, x, y triples).
+     * text along the line, and the direction on the screen of one pixel of text across it (scale, x, y triples). The
+     * scale is 0 for a glyph behind the horizon of the globe, which is not drawn.
      */
     ground?: number[];
     /**
@@ -1006,21 +1007,27 @@ function followLine(
     let lastStart = start;
     for (let i = 0; i < ad.length - 1; i++) lastStart += ad[i] * size + spacing;
     if (start + ad[0] * size / 2 < 0 || lastStart + ad[ad.length - 1] * size / 2 > cum[n - 1]) return null;
-    // On the globe, text with a glyph behind the horizon is hidden, as in MapLibre GL JS (#1996). MapLibre tests the
-    // vertices of the label line, which it divides on the globe into steps of 64 tile units, so the test of the point
-    // under each glyph (in the tile, at its place along the piece) gives nearly the same result without the division.
+    // On the globe, text on the screen with a glyph behind the horizon is hidden, as in MapLibre GL JS (#1996). MapLibre
+    // tests the vertices of the label line, which it divides on the globe into steps of 64 tile units, so the test of the
+    // point under each glyph (in the tile, at its place along the piece) gives nearly the same result without the
+    // division. Text on the ground is placed also when some of its glyphs are behind the horizon, as in MapLibre GL JS
+    // (#2669): it takes space only with the longest run of glyphs in front, and the glyphs behind are not drawn.
     const z = 2 ** it.id.z, behind = (u: number, v: number) => !!tr.globeness && tr.globe!.hidden(tr, (it.id.x + u / EXTENT) / z, (it.id.y + v / EXTENT) / z);
     // (The baseline drops so that the text is centered on the line. It is a part of the glyph, which is `fit` times as
     // large; `text-offset` is a part of the spacing, as in MapLibre GL JS.)
     const shift = l.offset[1] * EM * size, drop = BASELINE * EM * size;
     const curve: number[] = [], ground: number[] = [], mids: number[] = [];
-    let seg = 1, pen = start, last = NaN, bx = 0, by = 0;
+    // (The first glyph and the length of the longest run of glyphs in front of the horizon, and of the current run.)
+    let seg = 1, pen = start, last = NaN, bx = 0, by = 0, from = 0, most = 0, run = 0;
     for (const advance of line.advances) {
         const a = advance * size, mid = pen + a / 2;
         while (seg < n - 1 && cum[seg] < mid) seg++;
         const len = cum[seg] - cum[seg - 1] || 1, t = mid - cum[seg - 1];
         let dx = (xs[seg] - xs[seg - 1]) / len, dy = (ys[seg] - ys[seg - 1]) / len, cx = xs[seg - 1] + dx * t, cy = ys[seg - 1] + dy * t;
-        if (tr.globeness && behind(us[seg - 1] + (us[seg] - us[seg - 1]) * t / len, vs[seg - 1] + (vs[seg] - vs[seg - 1]) * t / len)) return null;
+        const hidden = !!tr.globeness && behind(us[seg - 1] + (us[seg] - us[seg - 1]) * t / len, vs[seg - 1] + (vs[seg] - vs[seg - 1]) * t / len);
+        if (hidden && !k) return null;
+        run = hidden ? 0 : run + 1;
+        if (run > most) most = run, from = mids.length / 2 - run + 1;
         if (k) {
             // Text on the ground: the place of the glyph on the ground, and where one step along the line and one step
             // across it go on the screen from there. (The perspective changes along a piece of the line: one size for
@@ -1039,12 +1046,13 @@ function followLine(
         last = angle;
         if (!k) { bx = -dy; by = dx; }
         curve.push(cx + bx * shift + (bx * drop - dx * a / 2) * fit - ax, cy + by * shift + (by * drop - dy * a / 2) * fit - ay, angle);
-        if (k) ground.push(Math.hypot(dx, dy), bx, by);
+        if (k) ground.push(hidden ? 0 : Math.hypot(dx, dy), bx, by);
         mids.push(cx, cy);
         pen += a + spacing;
     }
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
-    const boxes = lineCircles(mids, h / 2 + l.padding);
+    if (!most) return null;
+    const shown = mids.slice(from * 2, (from + most) * 2), boxes = lineCircles(most > 1 ? shown : shown.concat(shown), h / 2 + l.padding);
     return {curve, ground: k ? ground : undefined, boxes};
 }
 
