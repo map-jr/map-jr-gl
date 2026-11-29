@@ -875,7 +875,11 @@ for (const mode of renderers) {
                 ['a pinch whose fingers lift one at a time', l => pinch(l, {lift: true}), log => /\|up1 zoomend moveend \|up idle$/.test(log)],
                 ['a pinch whose center moves, with fingers that lift one at a time', l => pinch(l, {pan: true, lift: true}), log => /\|up1 zoomend \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1').replace('dragend move moveend', 'dragend moveend')],
                 ['a pinch whose fingers lift one at a time, with a drag of the last finger', l => pinch(l, {lift: true, drag: true}), log => /\|up1 zoomend moveend \|drag movestart dragstart move drag( move drag)* \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/drag( move drag)* \|up/, 'drag |up').replace('dragend move moveend', 'dragend moveend')],
-                ['a pinch whose first finger lifts while it zooms fast', l => pinch(l, {fast: true, lift: true}).then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => /\|up1 zoomend( zoomstart move zoom zoomend)? moveend \|up idle$/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
+                // (When Chromium splits a touch move of this case, MapLibre GL JS pans, and its touch pan holds the gesture until
+                // the last finger lifts: its `moveend` comes after `|up`, with no zoom inertia, and leaving out its drag events
+                // does not make that log comparable. MapLibre GL JS then runs the gesture again, up to three times, while its raw
+                // log has `dragstart`. This library is never run again; #2729.)
+                ['a pinch whose first finger lifts while it zooms fast', l => (async () => { let log; for (let i = 0; i < 4 && (!i || l === 'ml' && /\bdragstart\b/.test(log)); i++) log = await pinch(l, {fast: true, lift: true}); return log; })().then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => /\|up1 zoomend( zoomstart move zoom zoomend)? moveend \|up idle$/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
                 ['an easeTo() during a pinch', l => pinch(l, {ease: true})],
                 ['stop() during a pinch', l => pinch(l, {stop: true})],
                 ['stop() during an easeTo() in a pinch', l => pinch(l, {ease: true, stop: true})],
