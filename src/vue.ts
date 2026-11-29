@@ -303,7 +303,7 @@ const MapJrComponent = defineComponent({
         mapStyle: {type: [String, Object] as PropType<MapDescription['style']>, required: true},
         /** The view that the application controls, for `v-model:view`. Without it, the map starts at `initialView` and the user moves it. */
         view: Object as PropType<ViewInput | null>,
-        /** The view when the map is created: a center, zoom, bearing and pitch, or `bounds` to fit. */
+        /** The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. */
         initialView: Object as PropType<InitialView | null>,
         /** Sources to add to the style, by id. A source here overrides the source of the style that has the same id. */
         sources: Object as PropType<MapDescription['sources']>,

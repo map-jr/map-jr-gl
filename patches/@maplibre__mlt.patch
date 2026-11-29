@@ -1,0 +1,197 @@
+diff --git a/dist/decoding/geometryDecoder.js b/dist/decoding/geometryDecoder.js
+index 4926dfa152a99238366d15126b407304e9a93bb7..0a138ec79ca0c6c2d3b3f3a9272abdd354cdd0cd 100644
+--- a/dist/decoding/geometryDecoder.js
++++ b/dist/decoding/geometryDecoder.js
+@@ -181,8 +181,16 @@ export function decodeGeometryColumn(tile, numStreams, offset, numFeatures, scal
+  * Handle the parsing of the different topology length buffers separate not generic to reduce the
+  * branching and improve the performance
+  */
++/* A count that a tile declares, and that sizes an array or a loop, cannot be more than the tile can have (map-jr-gl). */
++function cap(n) {
++    if (!(n >= 0 && n <= 16777216)) throw new Error("The tile declares more geometries than it has.");
++    return n;
++}
++function fit(counter, n, size) {
++    if (!(n >= 0 && counter + n <= size)) throw new Error("The tile declares more geometries than it has.");
++}
+ function decodeRootLengthStream(geometryTypes, rootLengthStream, bufferId) {
+-    const rootBufferOffsets = new Uint32Array(geometryTypes.length + 1);
++    const rootBufferOffsets = new Uint32Array(cap(geometryTypes.length + 1));
+     let previousOffset = 0;
+     rootBufferOffsets[0] = previousOffset;
+     let rootLengthCounter = 0;
+@@ -198,7 +206,7 @@ function decodeRootLengthStream(geometryTypes, rootLengthStream, bufferId) {
+     return rootBufferOffsets;
+ }
+ function decodeLevel1LengthStream(geometryTypes, rootOffsetBuffer, level1LengthBuffer, isLineStringPresent) {
+-    const level1BufferOffsets = new Uint32Array(rootOffsetBuffer[rootOffsetBuffer.length - 1] + 1);
++    const level1BufferOffsets = new Uint32Array(cap(rootOffsetBuffer[rootOffsetBuffer.length - 1] + 1));
+     let previousOffset = 0;
+     level1BufferOffsets[0] = previousOffset;
+     let level1BufferCounter = 1;
+@@ -211,6 +219,7 @@ function decodeLevel1LengthStream(geometryTypes, rootOffsetBuffer, level1LengthB
+             (isLineStringPresent && (geometryType === 4 || geometryType === 1))) {
+             /* For MultiPolygon, Polygon and in some cases for MultiLineString and LineString
+              * a value in the level1LengthBuffer exists */
++            fit(level1BufferCounter, numGeometries, level1BufferOffsets.length);
+             for (let j = 0; j < numGeometries; j++) {
+                 previousOffset = level1BufferOffsets[level1BufferCounter++] =
+                     previousOffset + level1LengthBuffer[level1LengthBufferCounter++];
+@@ -219,6 +228,7 @@ function decodeLevel1LengthStream(geometryTypes, rootOffsetBuffer, level1LengthB
+         else {
+             /* For MultiPoint and Point and in some cases for MultiLineString and LineString no value in the
+              * level1LengthBuffer exists */
++            fit(level1BufferCounter, numGeometries, level1BufferOffsets.length);
+             for (let j = 0; j < numGeometries; j++) {
+                 level1BufferOffsets[level1BufferCounter++] = ++previousOffset;
+             }
+@@ -230,7 +240,7 @@ function decodeLevel1LengthStream(geometryTypes, rootOffsetBuffer, level1LengthB
+  * Case where no ring buffer exists so no MultiPolygon or Polygon geometry is part of the buffer
+  */
+ function decodeLevel1WithoutRingBufferLengthStream(geometryTypes, rootOffsetBuffer, level1LengthBuffer) {
+-    const level1BufferOffsets = new Uint32Array(rootOffsetBuffer[rootOffsetBuffer.length - 1] + 1);
++    const level1BufferOffsets = new Uint32Array(cap(rootOffsetBuffer[rootOffsetBuffer.length - 1] + 1));
+     let previousOffset = 0;
+     level1BufferOffsets[0] = previousOffset;
+     let level1OffsetBufferCounter = 1;
+@@ -240,6 +250,7 @@ function decodeLevel1WithoutRingBufferLengthStream(geometryTypes, rootOffsetBuff
+         const numGeometries = rootOffsetBuffer[i + 1] - rootOffsetBuffer[i];
+         if (geometryType === 4 || geometryType === 1) {
+             /* For MultiLineString and LineString a value in the level1LengthBuffer exists */
++            fit(level1OffsetBufferCounter, numGeometries, level1BufferOffsets.length);
+             for (let j = 0; j < numGeometries; j++) {
+                 previousOffset = level1BufferOffsets[level1OffsetBufferCounter++] =
+                     previousOffset + level1LengthBuffer[level1LengthCounter++];
+@@ -247,6 +258,7 @@ function decodeLevel1WithoutRingBufferLengthStream(geometryTypes, rootOffsetBuff
+         }
+         else {
+             /* For MultiPoint and Point no value in level1LengthBuffer exists */
++            fit(level1OffsetBufferCounter, numGeometries, level1BufferOffsets.length);
+             for (let j = 0; j < numGeometries; j++) {
+                 level1BufferOffsets[level1OffsetBufferCounter++] = ++previousOffset;
+             }
+@@ -255,7 +267,7 @@ function decodeLevel1WithoutRingBufferLengthStream(geometryTypes, rootOffsetBuff
+     return level1BufferOffsets;
+ }
+ function decodeLevel2LengthStream(geometryTypes, rootOffsetBuffer, level1OffsetBuffer, level2LengthBuffer) {
+-    const level2BufferOffsets = new Uint32Array(level1OffsetBuffer[level1OffsetBuffer.length - 1] + 1);
++    const level2BufferOffsets = new Uint32Array(cap(level1OffsetBuffer[level1OffsetBuffer.length - 1] + 1));
+     let previousOffset = 0;
+     level2BufferOffsets[0] = previousOffset;
+     let level1OffsetBufferCounter = 1;
+@@ -267,9 +279,11 @@ function decodeLevel2LengthStream(geometryTypes, rootOffsetBuffer, level1OffsetB
+         if (geometryType !== 0 && geometryType !== 3) {
+             /* For MultiPolygon, MultiLineString, Polygon and LineString a value in level2LengthBuffer
+              * exists */
++            fit(level1OffsetBufferCounter, numGeometries, level1OffsetBuffer.length);
+             for (let j = 0; j < numGeometries; j++) {
+                 const numParts = level1OffsetBuffer[level1OffsetBufferCounter] - level1OffsetBuffer[level1OffsetBufferCounter - 1];
+                 level1OffsetBufferCounter++;
++                fit(level2OffsetBufferCounter, numParts, level2BufferOffsets.length);
+                 for (let k = 0; k < numParts; k++) {
+                     previousOffset = level2BufferOffsets[level2OffsetBufferCounter++] =
+                         previousOffset + level2LengthBuffer[level2LengthBufferCounter++];
+@@ -278,6 +292,8 @@ function decodeLevel2LengthStream(geometryTypes, rootOffsetBuffer, level1OffsetB
+         }
+         else {
+             /* For MultiPoint and Point no value in level2LengthBuffer exists */
++            fit(level1OffsetBufferCounter, numGeometries, level1OffsetBuffer.length);
++            fit(level2OffsetBufferCounter, numGeometries, level2BufferOffsets.length);
+             for (let j = 0; j < numGeometries; j++) {
+                 level2BufferOffsets[level2OffsetBufferCounter++] = ++previousOffset;
+                 level1OffsetBufferCounter++;
+diff --git a/dist/decoding/integerDecodingUtils.js b/dist/decoding/integerDecodingUtils.js
+index fe69dde52f1bb32a7a103895d7231bb4271d57be..38c86292d068f51aaa945980c5b9bd6d2d2a2452 100644
+--- a/dist/decoding/integerDecodingUtils.js
++++ b/dist/decoding/integerDecodingUtils.js
+@@ -250,7 +250,7 @@ export function decodeZigZagDeltaInt32(data) {
+             decodedValues[i + 3] = decodeZigZagInt32Value(data4) + decodedValues[i + 2];
+         }
+     }
+-    for (; i !== data.length; ++i) {
++    for (; i < data.length; ++i) {
+         decodedValues[i] = decodeZigZagInt32Value(data[i]) + decodedValues[i - 1];
+     }
+     return decodedValues;
+@@ -272,7 +272,7 @@ export function decodeZigZagDeltaInt64(data) {
+             decodedValues[i + 3] = decodeZigZagInt64Value(data4) + decodedValues[i + 2];
+         }
+     }
+-    for (; i !== decodedValues.length; ++i) {
++    for (; i < decodedValues.length; ++i) {
+         decodedValues[i] = decodeZigZagInt64Value(data[i]) + decodedValues[i - 1];
+     }
+     return decodedValues;
+@@ -293,7 +293,7 @@ export function decodeZigZagDeltaFloat64(data) {
+             data[i + 3] = decodeZigZagFloat64Value(data4) + data[i + 2];
+         }
+     }
+-    for (; i !== data.length; ++i) {
++    for (; i < data.length; ++i) {
+         data[i] = decodeZigZagFloat64Value(data[i]) + data[i - 1];
+     }
+ }
+@@ -361,7 +361,7 @@ export function fastInverseDelta(data) {
+             a = data[i + 3] += a;
+         }
+     }
+-    while (i !== data.length) {
++    while (i < data.length) {
+         data[i] += data[i - 1];
+         ++i;
+     }
+@@ -397,7 +397,7 @@ export function decodeComponentwiseDeltaVec2(data) {
+             decodedData[i + 3] = decodeZigZagInt32Value(y2) + decodedData[i + 1];
+         }
+     }
+-    for (; i !== data.length; i += 2) {
++    for (; i < data.length; i += 2) {
+         decodedData[i] = decodeZigZagInt32Value(data[i]) + decodedData[i - 2];
+         decodedData[i + 1] = decodeZigZagInt32Value(data[i + 1]) + decodedData[i - 1];
+     }
+@@ -429,7 +429,7 @@ export function decodeComponentwiseDeltaVec2Scaled(data, scale, min, max) {
+             decodedData[i + 3] = clamp(Math.round(previousVertexY * scale), min, max);
+         }
+     }
+-    for (; i !== data.length; i += 2) {
++    for (; i < data.length; i += 2) {
+         previousVertexX += decodeZigZagInt32Value(data[i]);
+         previousVertexY += decodeZigZagInt32Value(data[i + 1]);
+         decodedData[i] = clamp(Math.round(previousVertexX * scale), min, max);
+@@ -446,7 +446,7 @@ export function decodeZigZagDeltaOfDeltaInt32(data) {
+     decodedData[0] = 0;
+     decodedData[1] = decodeZigZagInt32Value(data[0]);
+     let deltaSum = decodedData[1];
+-    for (let i = 2; i !== decodedData.length; ++i) {
++    for (let i = 2; i < decodedData.length; ++i) {
+         const zigZagValue = data[i - 1];
+         const delta = decodeZigZagInt32Value(zigZagValue);
+         deltaSum += delta;
+diff --git a/dist/vector/geometry/geometryVectorConverter.js b/dist/vector/geometry/geometryVectorConverter.js
+index 2028209c38a1a508ea9fdb087c7c5a902aaf649f..22e3f140c13ea6fbd9ce90b333ed986268ecfec1 100644
+--- a/dist/vector/geometry/geometryVectorConverter.js
++++ b/dist/vector/geometry/geometryVectorConverter.js
+@@ -212,6 +212,7 @@ function decodeDictionaryEncodedVertices(vertexBufferType, vertexBuffer, vertexO
+     }
+ }
+ function getLineStringOrRing(vertexBuffer, startIndex, numVertices, isRing) {
++    if (!(numVertices >= 0 && startIndex + numVertices * 2 <= vertexBuffer.length)) throw new Error("The tile declares more vertices than it has.");
+     const vertices = new Array(isRing ? numVertices + 1 : numVertices);
+     for (let i = 0; i < numVertices * 2; i += 2) {
+         const x = vertexBuffer[startIndex + i];
+@@ -224,6 +225,7 @@ function getLineStringOrRing(vertexBuffer, startIndex, numVertices, isRing) {
+     return vertices;
+ }
+ function decodeVec2DictionaryEncodedVertices(vertexBuffer, vertexOffsets, vertexOffset, numVertices, isRing) {
++    if (!(numVertices >= 0 && vertexOffset + numVertices <= vertexOffsets.length)) throw new Error("The tile declares more vertices than it has.");
+     const vertices = new Array(isRing ? numVertices + 1 : numVertices);
+     for (let i = 0; i < numVertices * 2; i += 2) {
+         const offset = vertexOffsets[vertexOffset + i / 2] * 2;
+@@ -237,6 +239,7 @@ function decodeVec2DictionaryEncodedVertices(vertexBuffer, vertexOffsets, vertex
+     return vertices;
+ }
+ function decodeMortonDictionaryEncodedVertices(vertexBuffer, vertexOffsets, vertexOffset, numVertices, isRing, mortonSettings) {
++    if (!(numVertices >= 0 && vertexOffset + numVertices <= vertexOffsets.length)) throw new Error("The tile declares more vertices than it has.");
+     const vertices = new Array(isRing ? numVertices + 1 : numVertices);
+     for (let i = 0; i < numVertices; i++) {
+         const offset = vertexOffsets[vertexOffset + i];

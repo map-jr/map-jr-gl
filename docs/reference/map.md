@@ -688,7 +688,7 @@ moveTo(view: MoveToOptions): void
 **Returns:** `void`.
 <!-- ref:MapInstance.moveTo:end -->
 
-`view` accepts a center, zoom, bearing and pitch ([`ViewInput`](types.md#viewinput)), or a box to fit with its
+`view` accepts a center, zoom, bearing, pitch and roll ([`ViewInput`](types.md#viewinput)), or a box to fit with its
 padding ([`InitialView`](types.md#initialview)). A field that `view` leaves out keeps its value. With `bounds`, the map
 turns to bearing 0 unless `view` sets `bearing`. `moveTo` always moves the camera, also to a view that
 [`view`](description.md#view-and-onviewchange) of the description would ignore.

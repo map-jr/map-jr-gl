@@ -104,6 +104,7 @@ when a map needs it, from the folder of the worker file.
 | `map-jr-gl-worker-dem.js` | Contour lines and 3D terrain. With `renderer: 'main'`, the page loads 3D terrain as a chunk of the library instead. |
 | `map-jr-gl-worker-pmtiles.js` | A PMTiles source |
 | `map-jr-gl-worker-within.js` | The expressions `within` and `distance` |
+| `map-jr-gl-worker-mlt.js` | A vector source with `encoding: 'mlt'` (MapLibre Tiles) |
 | `map-jr-gl-worker-globe.js` | A style whose `projection` draws a globe. With `renderer: 'main'`, the page loads the globe as a chunk of the library instead. |
 | `map-jr-gl-worker-subdivide.js` | A style whose `projection` draws a globe: the tile workers cut the tiles along the grid of the globe with it |
 | `map-jr-gl-worker-layers.js` | A style with a layer of the type `heatmap`, `hillshade` or `color-relief`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
@@ -364,8 +365,8 @@ entries for them. TypeScript 7 removed `"node"`.
 
 The development build of `@map-jr/map-jr-gl` writes warnings for common mistakes, such as an id in
 `interactiveLayers` that is not in the style. The development build of `@map-jr/map-jr-gl/maplibre-compat` writes the
-warnings for mistakes and for options and methods of MapLibre GL JS that have no effect, such as the option
-`fadeDuration` or `setRoll(10)`; the production build of that entry writes none of them. With the map option
+warnings for mistakes and for options and methods of MapLibre GL JS that have no effect, such as the options
+`fadeDuration` and `rollEnabled`; the production build of that entry writes none of them. With the map option
 `strict: true`, these cases throw in both builds, and in the production build the error names only the option or
 method.
 
