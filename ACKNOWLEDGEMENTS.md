@@ -143,8 +143,12 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
 
 ## Libraries in the built files
 
-- [earcut](https://github.com/mapbox/earcut) (ISC, Mapbox) triangulates polygons. It is the only library
-  that the built files contain.
+- [earcut](https://github.com/mapbox/earcut) (ISC, Mapbox) triangulates polygons.
+- [@maplibre/mlt](https://github.com/maplibre/maplibre-tile-spec) (MIT OR Apache-2.0, MapLibre contributors) decodes
+  MapLibre Tiles, for a vector source with `encoding: 'mlt'`. It is the decoder that MapLibre GL JS uses, and it is in
+  the part of the worker `map-jr-gl-worker-mlt.js` (`src/mlt.ts`), in the worker inside the standalone files and in the
+  server renderer. Map Jr. GL uses it under the MIT license. It contains
+  [@mapbox/point-geometry](https://github.com/mapbox/point-geometry) (ISC, Mapbox).
 - [Material Symbols](https://github.com/google/material-design-icons) (Apache-2.0, Google): the button of the
   compact attribution of the main API draws the icon "info i" (rounded). Its path is copied unchanged, in the form
   on a grid of 24 by 24 units. The license text is in `THIRD-PARTY-LICENSES.md`.

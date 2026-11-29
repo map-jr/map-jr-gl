@@ -93,6 +93,8 @@ export type MapOptions = Omit<CoreMapOptions, 'dragPan' | 'dragRotate' | 'paddin
     fadeDuration?: number;
     /** No effect: a drag with the right mouse button changes the bearing and the pitch. */
     pitchWithRotate?: boolean;
+    /** No effect: a drag with Ctrl and the right mouse button changes the bearing and the pitch, and does not roll the map. `true` writes one warning. */
+    rollEnabled?: boolean;
     /** `true` (the default): labels of different sources collide with each other. With `false`, the labels of each source collide only with labels of the same source, as in MapLibre GL JS. */
     crossSourceCollisions?: boolean;
     /** `true` (the default): a tile is requested again when its `Cache-Control` or `Expires` says that it is out of date. With `false` a tile is never requested again for that reason. */
@@ -257,7 +259,7 @@ export type ImageSource = Source & {updateImage(options: {url?: string; coordina
 
 /** The first argument of a constructor. */
 type OptionsOf<C extends abstract new (...args: any) => unknown> = NonNullable<ConstructorParameters<C>[0]>;
-/** The options of `new NavigationControl(options)`: `showZoom`, `showCompass` and `visualizePitch`. The library has no roll, so there is no `visualizeRoll`. */
+/** The options of `new NavigationControl(options)`: `showZoom`, `showCompass` and `visualizePitch`. There is no `visualizeRoll`: the compass does not show the roll. */
 export type NavigationControlOptions = OptionsOf<typeof NavigationControl>;
 /**
  * The options of `new GeolocateControl(options)`. `zoom` is the lowest zoom that the map takes at the position. Without

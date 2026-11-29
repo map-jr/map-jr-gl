@@ -41,7 +41,7 @@ export interface ShapedLine {
     chars: string[]; advances: number[];
     /** Rich text: the largest glyph scale in the line. The line is that much taller. Absent for plain text. */
     scale?: number;
-    /** The distance from the top of the text to the top of this line. Absent for plain text, where lines are equal. */
+    /** The distance from the top of the text to the top of the text of this line (below the excess of a tall image). Absent for plain text, where lines are equal. */
     top?: number;
 }
 /** All measurements are in pixels at a font size of EM. */
@@ -209,15 +209,22 @@ abstract class BaseShaper implements Shaper {
             const lines = wrap(text, maxWidthEm * EM, t => this.line(t, font, spacing).width).map(t => this.line(t, font, spacing));
             let height = lines.length * LINE_HEIGHT;
             if (hasStyles || hasImages) {
-                // A line is as tall as its largest text, as in MapLibre.
+                // A line is as tall as its largest text, as in MapLibre. An image taller than that text adds its excess
+                // above the text of its line, so that it does not cover the line before it.
                 height = 0;
+                let tallest = 0;
                 for (const l of lines) {
-                    l.scale ??= l.glyphs?.length ? Math.max(...l.glyphs.map(g => g.scale ?? 1)) : 1; l.top = height; height += LINE_HEIGHT * l.scale;
+                    l.scale ??= l.glyphs?.length ? Math.max(...l.glyphs.map(g => g.scale ?? 1)) : 1;
                     // "vertical-align" moves a section within the height of the largest text or image of the line, as in
                     // MapLibre. Without it, text and images sit at the bottom.
                     const h = Math.max(EM * l.scale, ...(l.glyphs ?? []).map(g => g.image ? g.imageHeight! : 0));
+                    l.top = height + h - EM * l.scale; height = l.top + LINE_HEIGHT * l.scale;
                     for (const g of l.glyphs ?? []) if (g.align != null || g.image) g.dy = (h - (g.image ? g.imageHeight! : EM * (g.scale ?? 1))) * ((g.align ?? 1) - (g.image ? 0.5 : 1)) - (g.image ? (h - EM * l.scale) / 2 : 0);
+                    tallest = Math.max(tallest, h - EM * l.scale + LINE_HEIGHT * l.scale);
                 }
+                // When the tallest line is not as tall as the line height, MapLibre centers the block from its baseline
+                // offset (17 units) rather than from half the line height, which moves every line down by the difference.
+                if (tallest !== LINE_HEIGHT) for (const l of lines) l.top! += 17 - LINE_HEIGHT / 2;
             }
             s = {lines, width: Math.max(...lines.map(l => l.width)), height, lineHeight: LINE_HEIGHT};
             // Text waiting for an image or for a glyph file is shaped again once that has arrived.

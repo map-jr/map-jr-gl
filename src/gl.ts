@@ -139,16 +139,17 @@ void main() {
   vec3 mixed = u_mode == 1 ? overlay(bc, sc) : u_mode == 2 ? setLum(sc, lum(bc)) : setLum(bc, lum(sc));
   o = vec4((1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + s.a * b.a * mixed, s.a + b.a - s.a * b.a);
 }`],
-    // The sky (the `sky` of the style): a quad over the screen. u_sky has the horizon line in device pixels from the
-    // bottom and the height of the band in which sky-color turns into horizon-color; below the line nothing is drawn.
+    // The sky (the `sky` of the style): a quad over the screen. u_sky has the distance of the horizon line in device
+    // pixels along its normal (u_sky.zw, up on the screen, turned by the roll) and the height of the band in which
+    // sky-color turns into horizon-color; below the line nothing is drawn.
     // On the globe (u_globeSky.x, the change to the globe, above 0) it follows MapLibre's sky.fragment.glsl: the
     // distance to the horizon is the angle of the ray of the pixel past the edge of the sphere times the distance of the
     // camera (u_globeSky.y), and the sky fades where the ray misses the atmosphere and as the camera leaves it, times
     // 1 - atmosphere-blend (u_globeSky.z). u_rays, u_cam and u_halo.y are those of the halo (`HALO` in globe.ts).
     sky: [`layout(location=0) in vec2 a_pos; void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform vec2 u_sky; uniform vec4 u_skyColor; uniform vec4 u_horizonColor; uniform vec3 u_globeSky; uniform mat3 u_rays; uniform vec3 u_cam; uniform vec2 u_halo; uniform vec2 u_view; out vec4 o;
+uniform vec4 u_sky; uniform vec4 u_skyColor; uniform vec4 u_horizonColor; uniform vec3 u_globeSky; uniform mat3 u_rays; uniform vec3 u_cam; uniform vec2 u_halo; uniform vec2 u_view; out vec4 o;
 void main() {
-  float b = gl_FragCoord.y - u_sky.x, a = 1.0;
+  float b = dot(gl_FragCoord.xy, u_sky.zw) - u_sky.x, a = 1.0;
   if (u_globeSky.x > 0.0) {
     vec3 r = normalize(u_rays * vec3(gl_FragCoord.x / u_halo.y, u_view.y - gl_FragCoord.y / u_halo.y, 1.0));
     float d = length(u_cam), c = max(dot(r, -u_cam), 0.0), h = 100.0 / 6371.0;
@@ -345,7 +346,10 @@ void main() {
   float d = texture(u_sdf, v_uv).r, g = u_pass ? v_params.z : v_params.y;
   float edge = u_pass ? v_params.x : 0.75;
   vec4 c = u_pass ? v_halo : v_color;
-  float a = c.a * smoothstep(edge - g, edge + g, d);
+  float a = smoothstep(edge - g, edge + g, d);
+  // The halo stops where the glyph starts, as in MapLibre GL JS: the inner cut is the glyph edge, moved out by the blur.
+  if (u_pass) a = min(a, 1.0 - smoothstep(0.75, 0.75 + 2.0 * g, d));
+  a *= c.a;
   o = vec4(c.rgb * a, a);
 }`],
 
@@ -1059,7 +1063,7 @@ export class GLRenderer {
                 const p = L.p;
                 // (`symbol-z-order`: these icons may overlap and the layer has no `symbol-sort-key`, so `auto` and
                 // `viewport-y` draw them from the top of the screen down, as `placeLabels` does for placed symbols.)
-                const angle = p.zOrder.eval(zoom) === 'source' ? NaN : -tr.bearing * Math.PI / 180;
+                const angle = p.zOrder.eval(zoom) === 'source' ? NaN : -tr.turn * Math.PI / 180;
                 // (While the map turns, the icons keep their order: it is found again in the first frame in which the
                 // angle is the same as in the frame before, so that a frame of a turn does not sort 100,000 icons.)
                 const differs = Number.isNaN(angle) !== Number.isNaN(b.angle) || Math.abs(angle - b.angle) > 1e-6;
@@ -1071,7 +1075,7 @@ export class GLRenderer {
                     gl.uniform1f(u.u_size, p.iconSize.dd ? 1 : p.iconSize.eval(zoom));
                     gl.uniform1f(u.u_opacity, p.iconOpacity.dd ? 1 : p.iconOpacity.eval(zoom));
                     // (`icon-rotation-alignment`: an icon that is aligned with the map turns with the map.)
-                    gl.uniform1f(u.u_north, p.iconAlign.eval(zoom) === 'map' ? -tr.bearing * Math.PI / 180 : 0);
+                    gl.uniform1f(u.u_north, p.iconAlign.eval(zoom) === 'map' ? -tr.turn * Math.PI / 180 : 0);
                     // (A layer with `icon-offset` has no perspective ratio: see `CompiledLayer.fixedSize`.)
                     gl.uniform1f(u.u_persp, (tr.pitch || tr.globeness) && !L.fixedSize ? tr.cameraDistance : 0);
                     gl.uniform1f(u.u_dpr, this.dpr);
@@ -1375,7 +1379,7 @@ export class GLRenderer {
                     continue;
                 }
                 // Screen position -> world pixels at zoom Z, about the map center.
-                const k = 2 ** -fade, b = tr.bearing * Math.PI / 180, cos = Math.cos(b) * k, sin = Math.sin(b) * k, w = tr.width, h = tr.height;
+                const k = 2 ** -fade, b = tr.turn * Math.PI / 180, cos = Math.cos(b) * k, sin = Math.sin(b) * k, w = tr.width, h = tr.height;
                 const cx = mercX(tr.lng) * 512 * 2 ** Z, cy = mercY(tr.lat) * 512 * 2 ** Z;
                 const u = place([cos * w, sin * w, 0, -sin * h, cos * h, 0, cx - (cos * w - sin * h) / 2, cy - (sin * w + cos * h) / 2, 1]);
                 gl.uniformMatrix4fv(u.u_matrix, false, [2, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1]);
@@ -1388,11 +1392,13 @@ export class GLRenderer {
                 gl.bindVertexArray(this.quad);
                 gl.vertexAttrib4f(1, 1, 1, 1, 1);
                 // Unit square -> the screen below the horizon (all of it unless the pitch is high), or above the line of
-                // `underside` when the camera is below the ground.
-                const under = tr.globeness ? null : tr.underside();
-                const top = under !== null ? 1 : tr.globeness ? 1 : Math.min(1, 1 - 2 * (tr.cy - tr.groundTop()) / tr.height);
-                const bottom = under !== null ? Math.max(-1, 1 - 2 * (tr.cy + under) / tr.height) : -1;
-                gl.uniformMatrix4fv(u.u_matrix, false, [2, 0, 0, 0, 0, bottom - top, 0, 0, 0, 0, 1, 0, -1, top, 0, 1]);
+                // `underside` when the camera is below the ground: a band from v0 to v1 pixels below the map center along
+                // the up of the camera, as wide as the diagonal of the screen on each side, turned by the roll.
+                const under = tr.globeness ? null : tr.underside(), w = tr.width, h = tr.height, D = Math.hypot(w, h);
+                const v0 = under !== null || tr.globeness ? -D : Math.max(-D, -tr.groundTop()), v1 = under ?? D;
+                const r = tr.roll * Math.PI / 180, C = Math.cos(r), S = Math.sin(r);
+                gl.uniformMatrix4fv(u.u_matrix, false, [4 * D * C / w, 4 * D * S / h, 0, 0, 2 * S * (v1 - v0) / w, -2 * C * (v1 - v0) / h, 0, 0, 0, 0, 1, 0,
+                    2 * (tr.cx - C * D + S * v0) / w - 1, 1 - 2 * (tr.cy + C * v0 + S * D) / h, 0, 1]);
                 gl.uniform4f(u.u_clip, -1, -1, 2, 2);
                 gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN);
                 gl.uniform4fv(u.u_color, color(L));
@@ -1433,7 +1439,7 @@ export class GLRenderer {
                     if (o !== last) { adjust!(o); last = o; }
                     let m = it.matrix4;
                     if (pass === 'all' && !s.moving && !this.globe) {
-                        const a = -tr.bearing * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), xs = tr.width % 2 / 2, ys = tr.height % 2 / 2;
+                        const a = -tr.turn * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), xs = tr.width % 2 / 2, ys = tr.height % 2 / 2;
                         snap ??= [mercX(tr.lng) * tr.worldSize + cos * xs + sin * ys, mercY(tr.lat) * tr.worldSize + cos * ys + sin * xs].map(v => (v -= Math.round(v)) > 0.5 ? v - 1 : v);
                         const x = snap[0] / it.scale, y = snap[1] / it.scale;
                         m = m.slice(); m[12] += m[0] * x + m[4] * y; m[13] += m[1] * x + m[5] * y;
@@ -1884,7 +1890,9 @@ export class GLRenderer {
             gl.uniform3fv(u.u_cam, g.cam);
             gl.uniform2f(u.u_halo, 0, k);
         } else gl.uniform3f(u.u_globeSky, 0, 0, 0);
-        gl.uniform2f(u.u_sky, (tr.height - tr.cy + tr.horizon()) * k, Math.max(v.skyBlend, 1e-6) * this.canvas.height / 2);
+        // (The horizon is `horizon()` above the map center along the up of the camera, which the roll turns: as in MapLibre GL JS.)
+        const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), hz = tr.horizon();
+        gl.uniform4f(u.u_sky, ((tr.cx + hz * nx) * nx + (tr.height - tr.cy + hz * ny) * ny) * k, Math.max(v.skyBlend, 1e-6) * this.canvas.height / 2, nx, ny);
         gl.uniform4fv(u.u_skyColor, v.sky);
         gl.uniform4fv(u.u_horizonColor, v.horizon);
         gl.bindVertexArray(this.quad);
@@ -2256,7 +2264,7 @@ export class GLRenderer {
             // (A paint value that is the same for the layer is the one of this frame, so that it transitions: see `paint`.)
             const P = this.paint.get(l.layer) ?? [], col = P[0] ?? src.color, halo = P[1] ?? src.halo, a = 255 * l.opacity * (P[4] ?? l.alpha ?? 1);
             hw = P[2] ?? src.haloWidth;
-            hedge = hw > 0 && halo[3] > 0 ? Math.max(0.75 - (B - 0.75) / SDF_RADIUS, 0.75 - hw / s / SDF_RADIUS) : 2;
+            hedge = hw > 0 && halo[3] > 0 ? 0.75 - hw / s / SDF_RADIUS : 2;
             // Text on the ground of a tilted map is shorter across than along, and its edge is wider by 1 / cos(pitch), as in
             // MapLibre GL JS (u_gamma_scale), so that the glyphs keep their weight at a high pitch.
             const tilt = fr || l.ground ? 1 / Math.max(Math.cos(pitch * Math.PI / 180), 0.01) : 1;
@@ -2274,7 +2282,7 @@ export class GLRenderer {
                     // Rich text: this glyph has its own color or size. The label's values come back after it.
                     const keep = [c0, c1, c2, gamma, haloGamma, hedge], gs = g.scale ?? 1;
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                    if (gs !== 1) { gamma /= gs; haloGamma /= gs; if (hedge < 2) hedge = Math.max(0.75 - (B - 0.75) / SDF_RADIUS, 0.75 - hw / (s * gs) / SDF_RADIUS); }
+                    if (gs !== 1) { gamma /= gs; haloGamma /= gs; if (hedge < 2) hedge = 0.75 - hw / (s * gs) / SDF_RADIUS; }
                     glyph(g, l.x + curve[i * 3], l.y + curve[i * 3 + 1], Math.cos(ga) * along, Math.sin(ga) * along, x0, y0, x0 + g.w * k, y0 + g.h * k, l.ground?.[i * 3 + 1], l.ground?.[i * 3 + 2]);
                     [c0, c1, c2, gamma, haloGamma, hedge] = keep;
                 }
@@ -2303,7 +2311,7 @@ export class GLRenderer {
                             // Rich text: this glyph has its own size or color. The label's values come back after it.
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                            gamma /= k; haloGamma /= k; if (hedge < 2) hedge = Math.max(0.75 - (B - 0.75) / SDF_RADIUS, 0.75 - hw / (s * k) / SDF_RADIUS);
+                            gamma /= k; haloGamma /= k; if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
                             glyph(g, l.x, l.y, cos, sin, x0, y0, x0 + g.w * k * s, y0 + g.h * k * s, nx, ny);
                             [c0, c1, c2, gamma, haloGamma, hedge] = keep;
                         } else {
