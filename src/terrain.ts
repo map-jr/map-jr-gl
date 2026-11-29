@@ -73,7 +73,8 @@ export function fillMesh(this: any, data: Float32Array, id: TileID) {
 export function groundSources(this: any, id: TileID, zt: number, stamp: string) {
     const n = 2 ** id.z, view = new Transform(), keys: string[] = [];
     // The picture is drawn once, at a fixed scale a little above the tile's own (it is shown at up to twice its size
-    // before finer tiles take over), and stretched as the map zooms. Zooming therefore redraws nothing.
+    // before finer tiles take over), and stretched as the map zooms. A zoom redraws a picture only when the map is still
+    // and the picture has a line or a translation, whose pixels are those of the map (see terrainTiles).
     view.width = view.height = TILE_SIZE * 2 ** (zt - id.z);
     view.lng = lngFromMerc((id.x + 0.5) / n); view.lat = latFromMerc((id.y + 0.5) / n); view.zoom = zt;
     const cover = new Transform();
