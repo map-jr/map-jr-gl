@@ -732,7 +732,7 @@ export class GLRenderer {
     /** The part of the globe (globe.ts), once a frame has shown the globe: the renderer takes the code of its shaders from it. */
     private globeCode?: typeof import('./globe.ts');
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
-    private globeMesh?: {vao: WebGLVertexArrayObject; main: number; pole: number};
+    private globeMesh?: {vao: WebGLVertexArrayObject; main: number; side: number; pole: number};
     private quad: WebGLVertexArrayObject;
     /** The grid of an image source that is not convex, in Mercator: see `drawSheet`. */
     private sheet?: WebGLVertexArrayObject;
@@ -1321,11 +1321,12 @@ export class GLRenderer {
                 const u = place ? undefined : use('fill');
                 if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.uniform4fv(u.u_color, color(L)); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
                 gl.bindVertexArray(this.globeGrid().vao);
+                const keys = new Set(this.globe.tiles.map(t => `${t.z}/${t.x}/${t.y}`));
                 for (const id of this.globe.tiles) {
                     const px = 512 * 2 ** (Z - id.z), uu = u ?? place!([px / EXTENT, 0, 0, 0, px / EXTENT, 0, id.x * px, id.y * px, 1]);
                     this.placeTile(uu, id, tr.tileMatrix4(id));
                     gl.uniform4f(uu.u_clip, 0, 0, EXTENT, EXTENT);
-                    this.drawGrid(id);
+                    this.drawGrid(id, keys);
                 }
                 continue;
             }
@@ -1397,6 +1398,7 @@ export class GLRenderer {
                 // the screen. An image between the pixels is blurred. The rule is that of MapLibre GL JS: the center of the
                 // map goes to a whole pixel of the world (to a half pixel when the size of the map is odd).
                 let snap: number[] | undefined;
+                const keys = new Set(this.globe ? items.filter(it => it.tile.tex && !(it.under && !(fadeMs > 0))).map(({id}) => `${id.z}/${id.x}/${id.y}`) : []);
                 for (const it of items) {
                     if (!it.tile.tex || it.under && !(fadeMs > 0)) continue;
                     const o = it.born !== undefined && fadeMs > 0 ? Math.min(1, Math.max(0, (now - it.born) / fadeMs)) : 1;
@@ -1419,7 +1421,7 @@ export class GLRenderer {
                     // Above the pitch of `setAnisotropicFilterPitch` (20 by default), a tile of a raster source is filtered
                     // anisotropically, as in MapLibre GL JS: the far part of the map is sharper. (0x84FE is TEXTURE_MAX_ANISOTROPY_EXT.)
                     if (it.tile.mip && this.aniso) gl.texParameterf(gl.TEXTURE_2D, 0x84FE, tr.pitch > tr.aniso ? this.aniso : 1);
-                    withFilter(gl, filter, () => this.globe ? this.drawGrid(it.id, !it.corners) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+                    withFilter(gl, filter, () => this.globe ? this.drawGrid(it.id, keys, !it.corners) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
                 }
                 continue;
             }
@@ -1716,13 +1718,17 @@ export class GLRenderer {
     /**
      * Draws a tile on the grid of the globe, with the rows to the poles for a tile at the edge of the world. An image
      * source (`poles` false) ends at its corners, as in MapLibre GL JS: a row to the pole would stretch its edge there.
+     * `keys` (`z/x/y`) are the tiles of the layer: a side next to a lower one of them meets its points (`seams` in globe.ts).
      */
-    private drawGrid(id: TileID, poles = true) {
-        const gl = this.gl, g = this.globeGrid(), n = 2 ** id.z;
-        gl.drawElements(gl.TRIANGLES, g.main, gl.UNSIGNED_SHORT, 0);
+    private drawGrid(id: TileID, keys: Set<string>, poles = true) {
+        const gl = this.gl, g = this.globeGrid(), n = 2 ** id.z, d = this.globeCode!.seams(id, keys), at = g.main + (this.globeCode!.SEAM + 1) * 4 * g.side;
+        if (d.some(v => v)) {
+            gl.drawElements(gl.TRIANGLES, g.main, gl.UNSIGNED_SHORT, 0);
+            d.forEach((v, s) => gl.drawElements(gl.TRIANGLES, g.side, gl.UNSIGNED_SHORT, (g.main + (v * 4 + s) * g.side) * 2));
+        } else gl.drawElements(gl.TRIANGLES, g.main + 4 * g.side, gl.UNSIGNED_SHORT, 0);
         if (!poles) return;
-        if (id.y === 0) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, g.main * 2);
-        if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, (g.main + g.pole) * 2);
+        if (id.y === 0) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, at * 2);
+        if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, (at + g.pole) * 2);
     }
 
     private compositeLayer(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', L: CompiledLayer, opacity: number, blend: string) {
