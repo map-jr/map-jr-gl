@@ -467,7 +467,7 @@ export class Map {
             minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias,
             // (A new engine, after a fall back or a restart too, gets the rules with the style: otherwise its first tiles
             // would be fetched before `resend` sends them, without `transformRequest`; #355.)
-            requests: this.rulesSent ? this.requestRules() : undefined, early, noExpiry: this.noExpiry(),
+            requests: this.rulesSent ? this.requestRules() : undefined, early, noExpiry: this.noExpiry(), bySource: this.bySource,
         };
 
         const tiles = await pool;
@@ -1486,6 +1486,8 @@ export class Map {
     protected rasterFade() { return 0; }
     /** Whether tiles stay when they expire (see `refreshExpiredTiles` of the compat entry). */
     protected noExpiry() { return false; }
+    /** The labels of each source collide only with labels of the same source (`crossSourceCollisions: false` of the compat entry). */
+    declare protected bySource?: boolean;
     private reloadPending = false;
     /** The next resolve of the style uses `resolved` as it is, without requests (see `restyle`). */
     private reuse = false;
