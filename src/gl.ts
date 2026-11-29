@@ -1880,6 +1880,8 @@ export class GLRenderer {
         // MapLibre GL JS filters icons while the map zooms or rotates, but not while it pans (`atlasInterpolation`).
         const zb = tr.zoom + ',' + tr.bearing, now = performance.now();
         if (zb !== this.zoomBearing) { if (this.zoomBearing) this.turnedAt = now; this.zoomBearing = zb; }
+        // (The engine draws once more when its 200 ms of settling end, and that frame is at rest: the window ends with `s.moving`.)
+        this.turning = !!s.moving && now - this.turnedAt < 200;
         // (Before the first program is linked, so that `halo` links with the others; see `ready`.)
         if (s.globe) SHADERS.halo = (this.globeCode = tr.globe!).HALO;
         this.frame++;
@@ -2092,8 +2094,8 @@ export class GLRenderer {
     private iconData = new Float32Array(0);
     private zoomBearing = '';
     private turnedAt = -1e9;
-    /** Whether the zoom or the bearing changed in the last 200 ms (the engine draws again until then). */
-    private get turning() { return performance.now() - this.turnedAt < 200; }
+    /** Whether the zoom or the bearing changed in the last 200 ms of a moving map: icons are filtered then. */
+    private turning = false;
     private iconQuads(labels: Placed[], custom: boolean, lookup?: Scene['icon'], s?: Scene): Float32Array {
         let f = this.iconData, o = 0;
         const layers = new Map((s?.layers ?? []).map(L => [L.id, L])), still = new Map<string, boolean>();
