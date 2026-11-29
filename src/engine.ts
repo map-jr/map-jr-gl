@@ -6,7 +6,7 @@ import {layerRules} from './rules.ts';
 import {compileLayer, transition, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from './style.ts';
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, type DemRef, type GLTile, type TerrainTile} from './gl.ts';
-import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, moveLabel, perspective, placeLabels, quadBox, tooFar, renderItems, type Placed, type RenderItem} from './placement.ts';
+import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, moveLabel, padBy, perspective, placeLabels, quadBox, tooFar, renderItems, type Placed, type RenderItem} from './placement.ts';
 import {BASELINE, EM, GlyphAtlas} from './text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from './requests.ts';
 import {decodeElevation, sampleElevation, type DemEncoding} from './elevation.ts';
@@ -2228,10 +2228,11 @@ export class Engine {
                     if (!m || x < it.clip[0] || y < it.clip[1] || x >= it.clip[2] || y >= it.clip[3]) continue;
                     const [ax, ay, depth] = tr.projectTile(it.id, x, y);
                     if (ax < -100 || ay < -100 || ax > tr.width + 100 || ay > tr.height + 100) continue;
-                    const size = (b.size ? b.size[i * 2] + (b.size[i * 2 + 1] - b.size[i * 2]) * t : fixed) * ((tr.pitch || tr.globeness) ? Math.min(4, 0.5 + 0.5 * tr.cameraDistance / depth) : 1);
-                    // (`icon-padding` is added before the box is turned, as for a placed icon (#1734). The box has the perspective
-                    // ratio also where the drawn icon has none (`L.fixedSize`), as in placement and in MapLibre GL JS (#2168).)
-                    const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, pad, undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay));
+                    const k = perspective(tr, depth), size = (b.size ? b.size[i * 2] + (b.size[i * 2 + 1] - b.size[i * 2]) * t : fixed) * k;
+                    // (`icon-padding` is added before the box is turned, as for a placed icon (#1734). The box and its padding have
+                    // the perspective ratio (#2592), also where the drawn icon has none (`L.fixedSize`), as in placement and in
+                    // MapLibre GL JS (#2168).)
+                    const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, padBy(pad, k), undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay));
                     grid.insert(ax + x0, ay + y0, ax + x1, ay + y1);
                 }
             }

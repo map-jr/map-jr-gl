@@ -72,8 +72,9 @@ test('the box of an icon along a line lies on the ground at pitch when the text 
     // MapLibre GL JS projects the box of every icon with `text-pitch-alignment`, which is `map` along a line, also when
     // `icon-rotation-alignment: viewport` stands the icon up: at pitch 60 the box of 24 by 14 pixels is about half as tall.
     for (const b of iconBoxes({'icon-rotation-alignment': 'viewport'}, 0, 60)) assert.ok(size(b)[1] < 10, `${size(b)}`);
-    // With `text-pitch-alignment: viewport` the box stays on the screen.
-    for (const b of iconBoxes({'icon-rotation-alignment': 'viewport', 'text-pitch-alignment': 'viewport'}, 0, 60)) assert.ok(size(b)[1] > 13, `${size(b)}`);
+    // With `text-pitch-alignment: viewport` the box stays on the screen: 24 by 14 pixels times the perspective ratio,
+    // its padding too (#2592).
+    for (const b of iconBoxes({'icon-rotation-alignment': 'viewport', 'text-pitch-alignment': 'viewport'}, 0, 60)) assert.ok(size(b)[1] > 12 && Math.abs(size(b)[0] / size(b)[1] - 24 / 14) < 1e-6, `${size(b)}`);
     // At pitch 0 the box on the ground is the box at a point: 26 by 10 pixels with 6 pixels of padding on the right,
     // turned by `icon-rotate` 30 and then by the bearing 40, as `text-rotation-alignment` is `map` along a line (#2037).
     const r = Math.PI / 6, t = 40 * Math.PI / 180, w = 26 * Math.cos(r) + 10 * Math.sin(r), h = 26 * Math.sin(r) + 10 * Math.cos(r);

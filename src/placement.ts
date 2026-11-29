@@ -166,18 +166,25 @@ const frameAt = (f: number[], u: number, v: number): [number[], number, number] 
 };
 /**
  * The bound on the screen of a symbol on the ground of `w` by `h` pixels that is centered at (x, y) with the frame `f`
- * there, with the padding `pad`, as in MapLibre GL JS's `_projectCollisionBox`. With a second order (on the globe) the
- * bound has the corners and the middles of the sides where they are drawn.
+ * there, as in MapLibre GL JS's `_projectCollisionBox`. The padding `pad` is in pixels of the ground and is added to the
+ * box before it goes through the frame, as MapLibre GL JS adds it in tile units (#2592). With a second order (on the
+ * globe) the bound has the corners and the middles of the sides where they are drawn.
  */
 export function quadBox(f: number[], x: number, y: number, w: number, h: number, pad: number | readonly number[]): Box {
     const [t, r, b, l] = typeof pad === 'number' ? [pad, pad, pad, pad] : pad;
+    const us = [-w / 2 - l, (r - l) / 2, w / 2 + r], vs = [-h / 2 - t, (b - t) / 2, h / 2 + b];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const [u, v] of [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]) {
-        const [, px, py] = frameAt(f, u * w / 2, v * h / 2);
+    for (const [u, v] of [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1]]) {
+        const [, px, py] = frameAt(f, us[u], vs[v]);
         x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py);
     }
-    return [x + x0 - l, y + y0 - t, x + x1 + r, y + y1 + b];
+    return [x + x0, y + y0, x + x1, y + y1];
 }
+/**
+ * The padding `pad` (one number or [top, right, bottom, left]) times `k`. As in MapLibre GL JS, `text-padding` and
+ * `icon-padding` grow with the symbol: on the screen by the perspective ratio, and on the ground by `flatSize` (#2592).
+ */
+export const padBy = (pad: number | readonly number[], k: number) => k === 1 ? pad : typeof pad === 'number' ? pad * k : pad.map(v => v * k);
 /** Turns the pairs of a frame by `turn` radians on the screen. */
 const turnFrame = (f: number[], to: number[], c: number, s: number) => { for (let i = 0; i < f.length; i += 2) { const x = f[i], y = f[i + 1]; to[i] = x * c - y * s; to[i + 1] = x * s + y * c; } };
 
@@ -601,6 +608,9 @@ export function placeLabels(
                 // As in MapLibre GL JS, `text-rotation-alignment` decides whether every box of the symbol, the icon's too,
                 // is turned by the bearing (#2037).
                 const bturn = line || flat || l.upright ? 0 : north;
+                // `text-padding` and `icon-padding` grow as the symbol does (see `padBy`): `tpad` is in pixels of the ground for
+                // text on the ground, `gpad` is `icon-padding` for a box on the ground, and `ipad` for a box on the screen.
+                const gk = flatSize(tr, depth), tpad = l.padding * (flat ? gk : persp), gpad = l.icon && padBy(l.icon.padding, gk), ipad = l.icon && padBy(l.icon.padding, persp);
                 // (Text that lies on the ground has its size on the ground: see `flatSize`.)
                 let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * (flat ? flatSize(tr, depth) : persp), s = size / EM;
                 const alpha = L.p.opacity.dd ? 1 : L.p.opacity.eval(tr.zoom);
@@ -658,10 +668,12 @@ export function placeLabels(
                         // from the point by the radial offset, or `text-offset` turned to point away from the anchor.
                         const side = (a: string, r: number): [number, number] => [
                             a.includes('left') ? r : a.includes('right') ? -r : 0, a.includes('top') ? r : a.includes('bottom') ? -r : 0];
-                        // MapLibre moves text at a top or bottom anchor towards the point, to allow for the space above the
-                        // letters. (It moves it by 7/24 em, from a taller box than this text has: 0.15 em gives the same place.)
+                        // As in MapLibre GL JS (`calculateVariableLayoutShift`), the shift away from the anchor is half of the
+                        // padded box, so the text stands `text-padding` farther from the anchor (#1779). MapLibre GL JS also
+                        // moves text at a top or bottom anchor 7/24 em towards the point (`baselineOffset`), to allow for the
+                        // space above the letters.
                         const add = (a: string, ox: number, oy: number) => {
-                            const [sx, sy] = shift(a, 0), near = a.includes('top') ? -0.15 : a.includes('bottom') ? 0.15 : 0;
+                            const [sx, sy] = shift(a, tpad), near = a.includes('top') ? -7 / 24 : a.includes('bottom') ? 7 / 24 : 0;
                             anchors.push(a); candidates.push([sx + ox * size, sy + (oy + near) * size]);
                         };
                         if (l.varOffset?.length) {
@@ -751,11 +763,12 @@ export function placeLabels(
                 };
                 /**
                  * The box on the ground of an icon of `bw` by `bh` pixels on the ground whose center is (`dx`, `dy`) from the anchor
-                 * before `icon-rotate`. As in MapLibre GL JS, `icon-padding` is added on the ground, the box turns by `icon-rotate`
-                 * and goes through the ground at the anchor, and it turns with the map when `text-rotation-alignment` is `map`.
+                 * before `icon-rotate`. As in MapLibre GL JS, `icon-padding` is added on the ground (times `flatSize`), the box turns
+                 * by `icon-rotate` and goes through the ground at the anchor, and it turns with the map when `text-rotation-alignment`
+                 * is `map`.
                  */
                 const groundBox = (bw: number, bh: number, dx: number, dy: number) => {
-                    const [pt, pr, pb, pl] = l.icon!.padding, rot = l.icon!.rotate * Math.PI / 180, c = Math.cos(rot), sn = Math.sin(rot);
+                    const [pt, pr, pb, pl] = gpad as number[], rot = l.icon!.rotate * Math.PI / 180, c = Math.cos(rot), sn = Math.sin(rot);
                     const w0 = bw + pl + pr, h0 = bh + pt + pb;
                     const ox = dx * c - dy * sn + ((pr - pl) * c - (pb - pt) * sn) / 2, oy = dx * sn + dy * c + ((pr - pl) * sn + (pb - pt) * c) / 2;
                     const [f, px, py] = frameAt(groundFrame(tr, it, l.x, l.y, ax, ay, l.upright ? -north : 0), ox, oy);
@@ -782,11 +795,11 @@ export function placeLabels(
                     if (l.overlap) for (let i = 0; i < candidates.length; i++) tries.push(i + candidates.length);
                     for (const k of tries) {
                         const i = k % candidates.length, overlap = k >= candidates.length;
-                        const [dx, dy] = candidates[i], box = flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, flatSizes[0], flatSizes[1], l.padding) : boxAround(ax + dx, ay + dy, w, h, textAngle, l.padding, bturn);
+                        const [dx, dy] = candidates[i], box = flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, flatSizes[0], flatSizes[1], tpad) : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn);
                         if (!overlap && grid.hits(...box)) continue;
                         if (fitted && !overlap) {
                             const f = iconAt(ic.fit, ax + dx, ay + dy);
-                            if (grid.hits(...(flat ? fittedBox(ic.fit, i) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn, ic.padding, bturn)))) continue;
+                            if (grid.hits(...(flat ? fittedBox(ic.fit, i) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn, ipad!, bturn)))) continue;
                         }
                         textBox = box; tx = ax + dx; ty = ay + dy; chosen = i;
                         if (flatFrames) { frame = flatFrames[i]; textAngle = Math.atan2(frame[1], frame[0]); }
@@ -858,8 +871,8 @@ export function placeLabels(
                     // MapLibre GL JS, `text-pitch-alignment` decides it, so a box does not change at the switch to Mercator.)
                     // (On the screen the box has the perspective ratio, `e` for each pixel of `iw`, and turns by the bearing with `bt`.)
                     const e = persp / k, a = rot + bt, ca = Math.cos(a) * e, sa = Math.sin(a) * e;
-                    let box = point ? boxAround(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, iw * e, ih * e, a, ic.padding, bt)
-                        : iflat && (!!tr.pitch || flat) ? boxAround(qx, qy, bw, bh, held.ang, ic.padding) : iflat ? boxAround(qx, qy, iw * r, ih * r, rot + bt, ic.padding, bt) : boxAround(qx, qy, bw, bh, rot + bt, ic.padding, bt);
+                    let box = point ? boxAround(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca, iw * e, ih * e, a, ipad!, bt)
+                        : iflat && (!!tr.pitch || flat) ? boxAround(qx, qy, bw, bh, held.ang, ipad!) : iflat ? boxAround(qx, qy, iw * r, ih * r, rot + bt, ipad!, bt) : boxAround(qx, qy, bw, bh, rot + bt, ipad!, bt);
                     if (!point && !line && flat && chosen >= 0) box = fittedBox(fit, chosen);
                     else if (point ? flat : unturned && !iflat && l.flat) {
                         // The box lies on the ground also for an icon that `icon-pitch-alignment` stands up (#2461): the box at the
@@ -997,6 +1010,7 @@ function followLine(
         mids.push(cx, cy);
         pen += a + spacing;
     }
+    // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
     const boxes = lineCircles(mids, h / 2 + l.padding);
     return {curve, ground: k ? ground : undefined, boxes};
 }

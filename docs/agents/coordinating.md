@@ -429,9 +429,8 @@ alone cannot.
   run to the next, also before the suspected merge (#820).
 
 - **The example pages** (`node test/conformance/examples.mjs --write`, about 30 minutes) need
-  `.cache/maplibre-gl-js` and `python3` with Pillow. The tool clones the checkout when it is missing. It checks for
-  Pillow before it takes any page and stops with a message when python3 cannot import it. Make a virtual environment
-  with Pillow in the scratchpad and put its `bin` first on `PATH`.
+  `.cache/maplibre-gl-js`. The tool clones the checkout when it is missing, and it compares the images in the browser,
+  so it needs no Python.
 
 ## A release
 

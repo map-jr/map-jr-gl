@@ -33,3 +33,14 @@ test('the pinned browsers folder: the first folder with the pinned build, else n
     assert.equal(pinnedBrowsersPath({}, ['/a'], '1255', has), undefined);
     assert.equal(pinnedBrowsersPath({}, ['/b'], '1243', has), undefined);
 });
+
+test('a build is pinned when Playwright picks it or it is in the folder of the pinned revision (#2623)', async () => {
+    const {isPinnedBuild} = await import('../launch.mjs');
+    assert.equal(isPinnedBuild(undefined, '1255', {}), true);
+    assert.equal(isPinnedBuild('/r/.cache-pw/chromium-1255/chrome-linux/chrome', '1255', {}), true);
+    assert.equal(isPinnedBuild('C:\\r\\.cache-pw\\chromium-1255\\chrome-win\\chrome.exe', '1255', {}), true);
+    assert.equal(isPinnedBuild('/opt/pw-browsers/chromium', '1255', {}), false);
+    assert.equal(isPinnedBuild('/r/.cache-pw/chromium-1243/chrome-linux/chrome', '1255', {}), false);
+    assert.equal(isPinnedBuild('/r/.cache-pw/chromium-12550/chrome', '1255', {}), false);
+    assert.equal(isPinnedBuild('/r/.cache-pw/chromium-1255/chrome-linux/chrome', '1255', {PW_CHROMIUM: '/r/.cache-pw/chromium-1255/chrome-linux/chrome'}), false);
+});

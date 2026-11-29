@@ -416,19 +416,27 @@ for (const renderer of renderers) {
         // 2d. update() with the padding going from 0 to unset is no change, and does not cancel a running animation (#1351).
         const padKept = await page.evaluate(async () => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
-            t.host.update({...t.spec, padding: 0});
-            t.host.moveTo({center: [-74.01, 40.71], zoom: 3});
-            t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 800});
-            const began = performance.now();
-            for (let i = 0; i < 250 && !t.host.state.get().moving; i++) await wait(20);
-            const first = Math.round(performance.now() - began), atFirst = t.host._map.getZoom();
-            t.host.update({...t.spec});
-            for (let i = 0; i < 50 && t.host.state.get().moving; i++) await wait(100);
-            const end = t.host._map.getZoom();
-            // (When this check fails, the map is put at the view that the fitBounds should have reached, so that the checks
-            // after it do not run at zoom 3 and fail too: four checks of the worker renderer failed with this one, #1418.)
-            if (end <= 12) t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]]);
-            return {end, first, atFirst, moving: t.host.state.get().moving};
+            // (In a worker the engine can stall for 1 to 5 s on a machine without a GPU (#2303, sightings of #1418: `first`
+            // 5032 to 5060, `moving: false`), so that the animation is never reported. An attempt in which no move was
+            // seen shows nothing about the padding, and the check makes it again, up to three times. An attempt in which
+            // the move was seen and the update cancelled it fails.)
+            let end, first, atFirst, seen = false;
+            for (let n = 0; n < 3 && !seen; n++) {
+                t.host.update({...t.spec, padding: 0});
+                t.host.moveTo({center: [-74.01, 40.71], zoom: 3});
+                t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]], {duration: 800});
+                const began = performance.now();
+                for (let i = 0; i < 250 && !t.host.state.get().moving; i++) await wait(20);
+                first = Math.round(performance.now() - began); atFirst = t.host._map.getZoom();
+                seen = t.host.state.get().moving;
+                t.host.update({...t.spec});
+                for (let i = 0; i < 50 && t.host.state.get().moving; i++) await wait(100);
+                end = t.host._map.getZoom();
+                // (When this check fails, the map is put at the view that the fitBounds should have reached, so that the checks
+                // after it do not run at zoom 3 and fail too: four checks of the worker renderer failed with this one, #1418.)
+                if (end <= 12) t.host.fitBounds([[-74.02, 40.70], [-74.00, 40.72]]);
+            }
+            return {end, first, atFirst, seen, moving: t.host.state.get().moving};
         });
         check(`[${renderer}] update() with padding from 0 to unset does not cancel a running fitBounds (#1351)`, padKept.end > 12, JSON.stringify(padKept));
 
