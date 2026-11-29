@@ -1616,7 +1616,7 @@
 "text-rotation-alignment/viewport-symbol-placement-point": "match",
 "text-size/camera-function-high-base": "match",
 "text-size/camera-function-interval": "match",
-"text-size/composite-expression": "differ",
+"text-size/composite-expression": "match",
 "text-size/composite-function": "match",
 "text-size/composite-function-line-placement": "match",
 "text-size/default": "match",
