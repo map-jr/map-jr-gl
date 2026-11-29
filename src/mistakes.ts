@@ -161,7 +161,7 @@ export const zoomCurveError = (e: unknown): string => {
         let r: unknown = null;
         if (op === 'let') r = expr(e[e.length - 1]) ? find(e[e.length - 1] as unknown[]) : null;
         else if (op === 'coalesce') { for (const a of e.slice(1)) if (expr(a) && (r = find(a))) break; }
-        else if ((op === 'step' || op === 'interpolate' || op === 'interpolate-hcl' || op === 'interpolate-lab') && JSON.stringify(e[op === 'step' ? 1 : 2]) === '["zoom"]') r = e;
+        else if ((op === 'step' || /^interpolate/.test(op as string)) && JSON.stringify(e[op === 'step' ? 1 : 2]) === '["zoom"]') r = e;
         if (typeof r !== 'string') for (const c of e.slice(1)) {
             const cr = expr(c) ? find(c) : null;
             if (typeof cr === 'string') r = cr;

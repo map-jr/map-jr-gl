@@ -25,6 +25,11 @@ BSD-3-Clause.
   (`verticalizedCharacterMap`) and the code point ranges of upright and neutral characters
   (`codePointHasUprightVerticalOrientation`, `codePointHasNeutralVerticalOrientation`) are copied from it, and the
   offsets of the glyphs in a column follow `getGlyphQuads`. `THIRD-PARTY-LICENSES.md` has its license text. The code is new.
+- The colors `oklab()` and `oklch()`, the expressions `interpolate-oklab` and `interpolate-oklch`, and the `colorSpace`
+  values `oklab` and `oklch` of legacy functions (`src/expr.ts`) follow `parse_css_color.ts`, `color_spaces.ts` and
+  `Color.interpolate` of the MapLibre style specification (BSD-3-Clause): the grammar of the two colors, the matrices
+  between sRGB and OKLab (the products of its matrices, rounded to eight digits), the limit of the chroma, and the
+  interpolation with premultiplied alpha and the shorter hue. `THIRD-PARTY-LICENSES.md` has its license text. The code is new.
 - A layer with the legacy property `ref` takes the keys of the layer that it names as `derefLayers` of the MapLibre style specification (BSD-3-Clause) does, with the same list of keys. The code in `src/resolve.ts` is new.
 - The workers send the page's URL as the referrer of their requests, because a worker that starts from a `blob:` URL
   sends none. This follows `getReferrer` of `util/ajax.ts` in MapLibre GL JS (BSD-3-Clause). The code is new.
