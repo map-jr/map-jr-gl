@@ -1589,7 +1589,7 @@
 "text-pitch-alignment/viewport-text-rotation-alignment-viewport": "match",
 "text-pitch-scaling/line-half": "match",
 "text-pitch-scaling/line-half-roll": "differ",
-"text-radial-offset/basic": "differ",
+"text-radial-offset/basic": "match",
 "text-roll-alignment/auto-symbol-placement-line": "near",
 "text-roll-alignment/auto-symbol-placement-point": "match",
 "text-roll-alignment/map-symbol-placement-line": "near",

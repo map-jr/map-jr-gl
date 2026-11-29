@@ -708,7 +708,12 @@ export function placeLabels(
                     }
                     else {
                         const [sx, sy] = line ? [0, 0] : shift(l.anchor, 0);
-                        candidates = [[l.offset[0] * size + sx, l.offset[1] * size + sy]];
+                        if (l.radial && !line) {
+                            // A fixed `text-anchor` takes `text-radial-offset` as the first of `text-variable-anchor` does, also with the
+                            // 7/24 em of the baseline at a top or bottom anchor (`evaluateVariableOffset` in MapLibre GL JS, #2699).
+                            const a = l.anchor, r = rx_(a, Math.max(0, l.radial));
+                            candidates = [[(a.includes('left') ? r : a.includes('right') ? -r : 0) * size + sx, ((a.includes('top') ? r : a.includes('bottom') ? -r : 0) + (a.includes('top') ? -7 / 24 : a.includes('bottom') ? 7 / 24 : 0)) * size + sy]];
+                        } else candidates = [[l.offset[0] * size + sx, l.offset[1] * size + sy]];
                     }
                     // At a point, text that is aligned with the map turns with the map (an arrow keeps its direction on the ground).
                     const turned = l.rotate + (l.upright ? 0 : north);
