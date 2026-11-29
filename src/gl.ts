@@ -1,6 +1,6 @@
 import {EXTENT, clamp, latFromMerc, mercX, mercY, tileOrder, type TileID, type Transform} from './geo.ts';
 import {withFilter, mapTranslate, type CompiledLayer, type Light} from './style.ts';
-import {compileProp, type Prop} from './expr.ts';
+import {compileProp, sizeT, type Prop} from './expr.ts';
 import type {Sky} from './resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
 import {CELL, CELL_HEAD, LINE_VERTEX, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from './tile.ts';
@@ -121,7 +121,7 @@ const BUILTIN = {
 void main() { v_uv = a_pos; gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
 uniform sampler2D u_layer; uniform sampler2D u_below; uniform float u_opacity; uniform int u_mode; in vec2 v_uv; out vec4 o;
 // Blend modes that cannot be expressed as a GPU blend function work from a copy of what is underneath
-// (formulas from the W3C Compositing specification). 1: overlay, 2: color, 3: luminosity.
+// (formulas from the W3C Compositing specification). 1: overlay, 2: color, 3: luminosity, 4: multiply.
 float lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
 vec3 setLum(vec3 c, float l) {
   c += l - lum(c);
@@ -136,7 +136,7 @@ void main() {
   if (u_mode == 0) { o = s; return; }
   vec4 b = texture(u_below, v_uv);
   vec3 sc = s.a > 0.0 ? s.rgb / s.a : vec3(0.0), bc = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
-  vec3 mixed = u_mode == 1 ? overlay(bc, sc) : u_mode == 2 ? setLum(sc, lum(bc)) : setLum(bc, lum(sc));
+  vec3 mixed = u_mode == 1 ? overlay(bc, sc) : u_mode == 2 ? setLum(sc, lum(bc)) : u_mode == 3 ? setLum(bc, lum(sc)) : sc * bc;
   o = vec4((1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + s.a * b.a * mixed, s.a + b.a - s.a * b.a);
 }`],
     // The sky (the `sky` of the style): a quad over the screen. u_sky has the distance of the horizon line in device
@@ -634,7 +634,7 @@ interface IconBuffers {
 }
 interface GLBuffers {
     type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; /** A fill with a buffer of `Batch.opacity`. */ opacity?: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature. */ stroke?: number; bufs: WebGLBuffer[];
-    edgeVao?: WebGLVertexArrayObject; edgeCount?: number; pat?: string; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.lift`. */ lift?: boolean;
+    edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; pat?: string; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.lift`. */ lift?: boolean;
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). */ grid?: boolean;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
 }
@@ -923,7 +923,9 @@ export class GLRenderer {
                     gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
                     gl.enableVertexAttribArray(0);
                     gl.vertexAttribPointer(0, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT, false, 0, 0);
-                    if (b.color) { gl.bindBuffer(gl.ARRAY_BUFFER, colorBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
+                    // (An outline color that depends on the feature has a buffer of its own; see `Batch.edge`.)
+                    if (b.edge) attr(1, b.edge, 4, gl.UNSIGNED_BYTE, true);
+                    else if (b.color) { gl.bindBuffer(gl.ARRAY_BUFFER, colorBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
                     if (opacityBuf) { gl.bindBuffer(gl.ARRAY_BUFFER, opacityBuf); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.UNSIGNED_BYTE, true, 0, 0); }
                     index(b.edges);
                     gl.bindVertexArray(vao);
@@ -962,7 +964,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
+            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1092,7 +1094,7 @@ export class GLRenderer {
                 this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 this.placeTile(u, it.id, moveTile(it, move[0], move[1]), [move[0] / it.scale, move[1] / it.scale]);
                 gl.uniform4fv(u.u_clip, it.clip);
-                gl.uniform1f(u.u_zt, Math.min(1, Math.max(0, zoom - (it.tile.z ?? it.id.z))));
+                gl.uniform1f(u.u_zt, sizeT(p.iconSize, it.tile.z ?? it.id.z, zoom));
                 gl.bindVertexArray(b.vao);
                 // (An attribute without a buffer reads these values: the layer has one value for all its icons.)
                 if (!b.src.rotate) gl.vertexAttrib1f(2, p.iconRotate.eval(zoom) * Math.PI / 180);
@@ -1494,7 +1496,7 @@ export class GLRenderer {
             if (patterned) {
                 // The fills of all batches first, then the edges in the pattern, unless the style has an outline color
                 // (drawn by the edge pass below). As in MapLibre GL JS, a later batch does not cover the edges of an earlier one.
-                const own = L.p.outline.eval(zoom)[3] <= 0;
+                const own = !L.p.outline.dd && L.p.outline.eval(zoom)[3] <= 0;
                 for (const edges of own ? [false, true] : [false]) for (const it of items) for (const b of parts(it, L.id)) {
                     if (edges && !b.edgeVao) continue;
                     // (fill-opacity is in u_fade.y; fill-color colors a distance-field image.)
@@ -1662,14 +1664,15 @@ export class GLRenderer {
             if (L.type === 'fill' && L.p.antialias.eval(zoom) !== false) {
                 // Edge pass: the style's outline color if it has one, otherwise the fill's own color as antialiasing. As in
                 // MapLibre GL JS, fill-antialias false draws no edges, also with a fill-outline-color.
-                const oc = L.p.outline.eval(zoom), explicit = oc[3] > 0, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
-                const col = explicit ? [oc[0], oc[1], oc[2], oc[3] * op] : color(L);
+                // An outline color or an opacity that depends on the feature is in the edge colors of the batch (`Batch.edge`).
+                const oc = L.p.outline.eval(zoom), explicit = L.p.outline.dd || oc[3] > 0, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
+                const col = explicit ? [oc[0], oc[1], oc[2], oc[3] * op] : color(L), each = [1, 1, 1, op];
                 for (const it of items) for (const b of parts(it, L.id)) {
                     if (!b.edgeVao || outside?.get(it)?.has(b)) continue;
                     const u = use('edge');
-                    gl.uniform4fv(u.u_color, col);
+                    gl.uniform4fv(u.u_color, b.edge ? each : col);
                     gl.uniform2f(u.u_world, target[0], target[1]);
-                    gl.uniform1f(u.u_attr, b.color && !explicit ? 1 : 0);
+                    gl.uniform1f(u.u_attr, b.edge || b.color && !explicit ? 1 : 0);
                     this.placeTile(u, it.id, moved(it), shift(it));
                     clipTo(u, it);
                     gl.bindVertexArray(b.edgeVao);
@@ -1790,7 +1793,7 @@ export class GLRenderer {
         gl.bindTexture(gl.TEXTURE_2D, null);
         this.drawLayers(s, tr, bySource, target, pass, L);
         gl.bindFramebuffer(gl.FRAMEBUFFER, back);
-        const u = this.use('composite', tr), mode = ['overlay', 'color', 'luminosity'].indexOf(blend) + 1;
+        const u = this.use('composite', tr), mode = ['overlay', 'color', 'luminosity', 'multiply'].indexOf(blend) + 1;
         gl.uniform1i(u.u_mode, mode);
         if (mode) {
             // These modes compute the result from the colors underneath, so those are copied and the output replaces them.
@@ -1801,9 +1804,9 @@ export class GLRenderer {
             gl.uniform1i(u.u_below, 1);
             gl.disable(gl.BLEND);
         }
-        // Colors are premultiplied. Multiply is exact over an opaque map, which is what lies beneath in practice.
-        if (blend === 'multiply') gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
-        else if (blend === 'screen') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+        // Colors are premultiplied. Multiply works from the copy too: a blend function (DST_COLOR, ONE_MINUS_SRC_ALPHA)
+        // is exact only over opaque pixels and draws nothing over a transparent backdrop (#2720).
+        if (blend === 'screen') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
         else if (blend === 'plus-lighter') gl.blendFunc(gl.ONE, gl.ONE);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, t.tex);

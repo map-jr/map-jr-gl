@@ -21,6 +21,7 @@ import {chromiumOptions, isPinnedBuild, pinnedRevision} from '../launch.mjs';
 import {ensureCheckout} from './maplibre-checkout.mjs';
 import {summarize, loadExpectations, report, changes, skipReason, compareWithTracked, linesToWrite} from './render-summary.mjs';
 import {ensureFixtures} from './mvt-fixtures.mjs';
+import {ensureFontsource} from './fontsource.mjs';
 
 // An option that this script does not know, or --list without --filter, stops here instead of starting the full run of
 // about ten minutes (#1048). --help prints the comment above.
@@ -56,6 +57,8 @@ const origin = `http://localhost:${server.address().port}`;
 const fontDir = path.join(root, '.cache/fonts');
 const fontFiles = {'open-sans.woff2': 'https://fonts.gstatic.com/s/opensans/v44/memvYaGs126MiZpBA-UvWbX2vVnXBbObj2OVTS-muw.woff2', 'noto-sans.woff2': 'https://fonts.gstatic.com/s/notosans/v42/o-0mIpQlx3QUlC5A4PNB6Ryti20_6n1iPHjcz6L1SoM-jCpoiyD9A-9a6VI.woff2'};
 mkdirSync(fontDir, {recursive: true});
+// The packages of @fontsource that the font-faces tests name with local://fonts/<package>/files/<file> (#2701).
+ensureFontsource();
 for (const [name, url] of Object.entries(fontFiles)) {
     if (existsSync(path.join(fontDir, name))) continue;
     try { execSync(`curl -sfL -o "${path.join(fontDir, name)}" "${url}"`); } catch { console.warn(`Could not fetch ${name}; text will be drawn in a fallback font`); }

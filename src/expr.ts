@@ -606,7 +606,42 @@ export interface Prop {
      * a value of `text-field` or `icon-image` does a `{name}` token stand for a property of the feature.
      */
     tokens?: boolean;
+    /**
+     * For a number that reads the zoom and the feature from an expression: the position of a zoom along the top-level
+     * zoom curve, so that the value of each feature changes linearly with it within one pair of stops (see `sizeT`).
+     */
+    ease?: (zoom: number) => number;
     eval(zoom: number, f?: Feature | null): any;
+}
+
+/** The `ease` of the top-level zoom curve of `e`, found as MapLibre's `findZoomCurve` finds it (a `step` stays constant). */
+function zoomEase(e: any): ((zoom: number) => number) | undefined {
+    if (!Array.isArray(e)) return;
+    if (e[0] === 'let') return zoomEase(e[e.length - 1]);
+    if (e[0] === 'coalesce') { for (const x of e.slice(1)) { const r = zoomEase(x); if (r) return r; } return; }
+    const step = e[0] === 'step', input = step ? e[1] : e[2];
+    if (!step && e[0] !== 'interpolate' || !Array.isArray(input) || input[0] !== 'zoom') return;
+    if (step) return () => 0;
+    const kind = e[1], stops: number[] = [];
+    for (let i = 3; i + 1 < e.length; i += 2) stops.push(e[i]);
+    const curve = kind[0] === 'cubic-bezier' ? bezier(kind[1], kind[2], kind[3], kind[4]) : undefined, base = kind[0] === 'exponential' ? kind[1] : 1;
+    return z => {
+        let i = 0;
+        while (i < stops.length - 2 && stops[i + 1] <= z) i++;
+        const x0 = stops[i], x1 = stops[i + 1] ?? x0, x = Math.min(x1, Math.max(x0, z));
+        const t = x1 === x0 ? 0 : curve ? curve((x - x0) / (x1 - x0)) : base === 1 ? (x - x0) / (x1 - x0) : (base ** (x - x0) - 1) / (base ** (x1 - x0) - 1);
+        return i + t;
+    };
+}
+
+/**
+ * How far a size for each feature is at `zoom` from its value at the zoom `z` of the tile (0) to its value at `z` + 1
+ * (1), along the zoom curve of `p`, as `evaluateCompositeInterpolationFactor` of MapLibre GL JS (#2697). It is linear
+ * when `p` has no `ease`.
+ */
+export function sizeT(p: Prop, z: number, zoom: number): number {
+    const e = p.ease, a = e ? e(z) : z, d = e ? e(z + 1) - a : 1;
+    return d ? Math.min(1, Math.max(0, ((e ? e(zoom) : zoom) - a) / d)) : 0;
 }
 /** 'discrete' values (e.g. dash arrays) step between stops instead of interpolating. */
 export type PropKind = 'color' | 'number' | 'string' | 'discrete' | 'raw' | 'padding' | 'colorArray' | 'numberArray';
@@ -691,7 +726,7 @@ export function compileProp(v: any, kind: PropKind, def: any, values?: readonly 
     }
     const ctx: Ctx = {zoom: 0, f: null};
     return {
-        dd: flags.dd, zoom: flags.zoom, tokens: !expression && !flags.dd,
+        dd: flags.dd, zoom: flags.zoom, tokens: !expression && !flags.dd, ease: expression && flags.dd && kind === 'number' ? zoomEase(v) : undefined,
         eval(zoom, f) { ctx.zoom = zoom; ctx.f = f ?? null; return finish(fn(ctx)); },
     };
 }
