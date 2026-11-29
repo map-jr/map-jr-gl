@@ -4,8 +4,7 @@
 //   --again uses the images and errors of the last run (to write the results again without a browser).
 //   --renderer=main gives each map of this library `renderer: 'main'` (custom layers need it); --write is then ignored.
 // The pages come from the checkout of maplibre/maplibre-gl-js at .cache/maplibre-gl-js, which the tool clones when it is
-// missing. The comparison needs python3 with Pillow; the tool checks for it before it takes any page.
-import {execFileSync} from 'node:child_process';
+// missing. The comparison of the images runs in the browser (canvas), so the tool needs nothing besides Playwright.
 import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -17,12 +16,6 @@ const root = path.resolve(import.meta.dirname, '../..'), pages = path.join(ensur
 const out = process.argv.slice(2).find(a => !a.startsWith('--')) ?? path.join(root, '.cache/examples');
 const filter = new RegExp(process.argv.find(a => a.startsWith('--filter='))?.slice(9) ?? '');
 const renderer = process.argv.find(a => a.startsWith('--renderer='))?.slice(11);
-if (!process.argv.includes('--again')) {
-    try { execFileSync('python3', ['-c', 'import PIL'], {stdio: 'ignore'}); } catch {
-        console.error('[map-jr-gl] examples.mjs compares the images with python3 and Pillow, and python3 cannot import PIL. Install Pillow (python3 -m venv <dir> && <dir>/bin/pip install Pillow, then put <dir>/bin first on PATH) and run again.');
-        process.exit(1);
-    }
-}
 mkdirSync(out, {recursive: true});
 
 // One server for the two variants of each page. A page imports `../../dist/maplibre-gl-dev.mjs`; that import goes to
@@ -83,23 +76,42 @@ if (browser) await Promise.all(Array.from({length: 2}, async () => {
     }
     await context.close();
 }));
-await browser?.close();
 server.close();
 
-// The share of pixels that differ clearly between the two images of a page.
-const py = `
-import sys, json
-from PIL import Image, ImageChops
-out = []
-for i in range(1, len(sys.argv), 2):
-    try:
-        a = Image.open(sys.argv[i]).convert('RGB'); b = Image.open(sys.argv[i + 1]).convert('RGB')
-        d = ImageChops.difference(a, b).convert('L').point(lambda v: 255 if v > 40 else 0)
-        out.append(round(100 * sum(1 for v in d.getdata() if v) / (a.size[0] * a.size[1]), 1))
-    except Exception: out.append(None)
-print(json.dumps(out))`;
+// The share of pixels that differ clearly between the two images of a page, in percent with one decimal, or null when an
+// image cannot be read or the sizes differ. A pixel differs when the gray value (ITU-R 601, as Pillow's "L") of the
+// difference of its channels is above 40. The browser decodes the images, so the tool needs no image library.
 const both = rows.filter(r => r.theirs.file && r.ours.file);
-const diffs = JSON.parse(execFileSync('python3', ['-W', 'ignore', '-c', py, ...both.flatMap(r => [r.theirs.file, r.ours.file])], {encoding: 'utf8'}));
+async function compare(pairs) {
+    if (!pairs.length) return [];
+    const b = browser ?? await launch(), page = await b.newPage();
+    try {
+        return await page.evaluate(async pairs => {
+            const read = async base64 => {
+                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + base64)).blob());
+                const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                return c.getImageData(0, 0, bmp.width, bmp.height);
+            };
+            const out = [];
+            for (const [x, y] of pairs) {
+                try {
+                    const p = await read(x), q = await read(y);
+                    if (p.width !== q.width || p.height !== q.height) { out.push(null); continue; }
+                    let n = 0;
+                    for (let i = 0; i < p.data.length; i += 4) {
+                        const l = (Math.abs(p.data[i] - q.data[i]) * 19595 + Math.abs(p.data[i + 1] - q.data[i + 1]) * 38470 + Math.abs(p.data[i + 2] - q.data[i + 2]) * 7471 + 0x8000) >> 16;
+                        if (l > 40) n++;
+                    }
+                    out.push(Math.round(1000 * n / (p.width * p.height)) / 10);
+                } catch { out.push(null); }
+            }
+            return out;
+        }, pairs.map(([x, y]) => [readFileSync(x).toString('base64'), readFileSync(y).toString('base64')]));
+    } finally { await page.close(); if (!browser) await b.close(); }
+}
+const diffs = await compare(both.map(r => [r.theirs.file, r.ours.file]));
+await browser?.close();
 both.forEach((r, i) => { r.diff = diffs[i]; });
 rows.sort((a, b) => a.name < b.name ? -1 : 1);
 // A page works when this library gives no error that MapLibre does not give, and the images are near to each other.
