@@ -20,7 +20,8 @@ export class CollisionGrid {
         let hit = false;
         this.visit(x0, y0, x1, y1, key => {
             for (const i of this.cells.get(key) ?? []) {
-                if (!(x0 < b[i + 2] && x1 > b[i] && y0 < b[i + 3] && y1 > b[i + 1])) continue;
+                // Boxes that touch collide, as in MapLibre GL JS (`GridIndex`, with its epsilon of 1e-6).
+                if (!(x0 <= b[i + 2] + 1e-6 && x1 >= b[i] - 1e-6 && y0 <= b[i + 3] + 1e-6 && y1 >= b[i + 1] - 1e-6)) continue;
                 const s = b[i + 4];
                 if (r || s) {
                     // Two circles touch when their centers are closer than the sum of the radii. A circle and a box touch
