@@ -885,6 +885,30 @@ for (const mode of renderers) {
                 const ours = await run('ours').catch(e => String(e)), ml = await run('ml').catch(e => String(e));
                 check(`[${mode}] ${name} fires the events of MapLibre GL JS and ends at rest with idle (#2529, #2530)`, same(ours) === same(ml) && also(ours) && also(ml) && !ml.includes('NOT AT REST') && ml.endsWith(' idle'), JSON.stringify({ours, ml}));
             }
+            // A pinch released while it turns goes on turning around the center of the fingers, and one released while its center
+            // moves goes on moving (#2650). The gesture gives each move one frame and releases on the frame after the last move,
+            // so that the library has its samples of the last 160 ms. The inertia is what the camera changes after the release.
+            // (The size of the inertia against MapLibre GL JS is in test/unit/pinch-inertia.test.ts, and not here: it depends on
+            // the frames of each library.) The point of the map under the fingers is the point that the turn goes around.
+            const flick = async (turn, pan, pause) => {
+                await setup('ours');
+                const at = i => { const a = i * turn * Math.PI / 180, x = 160 + i * pan; return [{x: x - 60 * Math.cos(a), y: 200 - 60 * Math.sin(a), id: 1}, {x: x + 60 * Math.cos(a), y: 200 + 60 * Math.sin(a), id: 2}]; };
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: at(0)});
+                for (let i = 1; i <= 20; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: at(i)}); await frames(1); }
+                if (pause) await page.waitForTimeout(400); else await frames(1);
+                const before = await page.evaluate(([x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.unproject([x, y]); window.flickPoint = p; return [m.getBearing(), c.lng, c.lat]; }, [160 + 20 * pan, 200]);
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getBearing(), m.getCenter()]); if (m.isMoving() || s !== window.flickSeen) { window.flickSeen = s; window.flickQuiet = performance.now(); } return performance.now() - window.flickQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
+                return page.evaluate(([before, x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.project(window.flickPoint), out = {gesture: [before[0], before[1] - 10], inertia: [m.getBearing() - before[0], c.lng - before[1], c.lat - before[2]], slip: Math.hypot(p.x - x, p.y - y)}; m.getContainer().remove(); m.remove(); return out; }, [before, 160 + 20 * pan, 200]);
+            };
+            {
+                const fast = await flick(4, 0, false).catch(e => ({error: String(e)})), still = await flick(4, 0, true).catch(e => ({error: String(e)}));
+                check(`[${mode}] a pinch released while it turns goes on turning in its direction, around the fingers, and one released after a pause does not (#2650)`, fast.inertia?.[0] * fast.gesture[0] > 0.1 && fast.slip < 3 && Math.abs(still.inertia?.[0]) < 0.05, JSON.stringify({fast, still}));
+            }
+            {
+                const fast = await flick(0, 5, false).catch(e => ({error: String(e)})), still = await flick(0, 5, true).catch(e => ({error: String(e)}));
+                check(`[${mode}] a pinch released while its center moves goes on moving in its direction, and one released after a pause does not (#2650)`, fast.inertia?.[1] * fast.gesture[1] > 0.005 && Math.abs(fast.inertia[0]) < 1e-6 && Math.abs(still.inertia?.[1]) < 1e-3, JSON.stringify({fast, still}));
+            }
         }
         // resize() fires movestart, move, resize and moveend inside the call, also for an unchanged size, and the observer of
         // the container fires them once more after a change of the size, as in MapLibre GL JS (#2395).

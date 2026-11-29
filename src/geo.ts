@@ -743,6 +743,20 @@ export function zoomInertia(samples: {t: number; x: number}[], now: number) {
 }
 
 /**
+ * The inertia after a pinch, as `HandlerInertia` of MapLibre GL JS computes it: the samples hold the zoom (`x`) and the
+ * bearing (`y`) of the pinch once per frame, and `pan` the center of the fingers. The zoom (see `zoomInertia`) and the
+ * rotation (see `turnInertia`) go on in one ease around the center of the fingers, which leaves out the movement of the
+ * center, and the ease lasts as long as the longest of the three would (the pan at most 1400 px per second, decelerating
+ * by 2500 px per second). Returns the zoom and the bearing still to come (0 for an axis without inertia) and the duration
+ * in ms, or nothing when neither the zoom nor the bearing goes on.
+ */
+export function pinchInertia(samples: {t: number; x: number; y: number}[], pan: {t: number; x: number; y: number}[], now: number) {
+    const z = zoomInertia(samples, now), b = turnInertia(samples.map(s => ({t: s.t, x: s.y, y: 0})), now), [from, last] = inertiaSpan(pan, now);
+    const p = from && last ? Math.min(1400, Math.hypot(last.x - from.x, last.y - from.y) * 300 / Math.max(now - from.t, 1)) * 4 / 3 : 0;
+    if (z || b) return {zoom: z?.zoom ?? 0, bearing: b?.bearing ?? 0, duration: Math.max(z?.duration ?? 0, b?.duration ?? 0, p)};
+}
+
+/**
  * The inertia after a rotate drag, as `HandlerInertia` of MapLibre GL JS computes it: the change of the bearing (`x`)
  * and the pitch (`y`) from the first sample of the last 60 ms (or the last but one) to the last sample, over the time
  * up to the release, gives a speed (at most 360 degrees per second for the bearing, 90 for the pitch) that decelerates

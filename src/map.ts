@@ -2,7 +2,7 @@ import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '.
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from './lnglat.ts';
 import type {FilterSpecification} from './compat-types.ts';
-import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, zoomInertia, heightsChanged, latFromMerc, lngFromMerc, mercX, mercY, sides, toLngLat, type LngLatLike} from './geo.ts';
+import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, latFromMerc, lngFromMerc, mercX, mercY, sides, toLngLat, type LngLatLike} from './geo.ts';
 import type {PreparedSource} from './geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from './resolve.ts';
 import {layerRules} from './rules.ts';
@@ -2414,7 +2414,7 @@ export class Map {
             if (!pan || this.removed) return;
             this.post(pan);
         };
-        let panFrame = 0, pinchFrame = 0, pinchFrom: {x: number; y: number} | undefined, pinchMoved = new Set<number>(), pendingPan: {x: number; y: number} | null = null, rotating = false, moved = 0, samples: {t: number; x: number; y: number; w?: number}[] = [], aim = {b: 0, p: 0}, pinch: {dist: number; angle: number} | null = null, pinchZ = 0, zoomSamples: {t: number; x: number}[] = [];
+        let panFrame = 0, pinchFrame = 0, pinchFrom: {x: number; y: number} | undefined, pinchMoved = new Set<number>(), pendingPan: {x: number; y: number} | null = null, rotating = false, moved = 0, samples: {t: number; x: number; y: number; w?: number}[] = [], aim = {b: 0, p: 0}, pinch: {dist: number; angle: number} | null = null, pinchZ = 0, pinchB = 0, pinchSamples: {t: number; x: number; y: number}[] = [];
         // Wheel events do not say what produced them. As MapLibre does, tell mouse wheels from trackpads by their
         // deltas and timing, because the two need different handling to feel right.
         let wheelKind: 'wheel' | 'trackpad' | null = null, lastWheel = 0, held = 0, heldTimer: ReturnType<typeof setTimeout> | undefined, wheelEnd: ReturnType<typeof setTimeout> | undefined;
@@ -2484,7 +2484,7 @@ export class Map {
             } else if (pointers.size === 2) {
                 const f = twoFingers();
                 tapDrag = null;
-                pinchFrom = undefined; pinchMoved.clear(); pinchZ = this.tr.zoom; zoomSamples = [];
+                pinchFrom = undefined; pinchMoved.clear(); pinchZ = this.tr.zoom; pinchB = this.tr.bearing; pinchSamples = [];
                 gesture = {mode: 'undecided', dist: f.dist, angle: f.angle, startAngle: f.angle, rotating: false, mid: f.mid, sum: {x: 0, y: 0}, start: [{...f.a}, {...f.b}], t0: now, travel: 0};
             }
         });
@@ -2537,10 +2537,11 @@ export class Map {
                         pinchFrame = 0;
                         if (gesture !== g || this.removed || ![...pointers.keys()].slice(0, 2).every(id => pinchMoved.has(id))) return;
                         pinchMoved.clear();
-                        zoomSamples.push({t: performance.now(), x: pinchZ}); // (one sample per frame, as the inertia of MapLibre GL JS records)
-                        const {mid} = twoFingers(), from = pinchFrom!;
+                        const t = performance.now(), {mid} = twoFingers(), from = pinchFrom!;
+                        pinchSamples.push({t, x: pinchZ, y: pinchB}); // (one sample per frame, as the inertia of MapLibre GL JS records)
                         pinchFrom = mid;
-                        if ((mid.x !== from.x || mid.y !== from.y) && Math.hypot(g.sum.x, g.sum.y) >= 3) drag();
+                        // (The center of the fingers gives the samples of the pan inertia, as the touch pan of MapLibre GL JS records it.)
+                        if (Math.hypot(g.sum.x, g.sum.y) >= 3) { samples.push({t, ...mid}); if (mid.x !== from.x || mid.y !== from.y) drag(); }
                     });
                 }
                 if (g.mode === 'pitch') { if (this.touchPitch.isEnabled()) { this.touchPitch.active = true; this.post({type: 'rotate', delta: 0, pitch: -(f.mid.y - g.mid.y) * 0.5}); } }
@@ -2558,7 +2559,7 @@ export class Map {
                         let total = f.angle - g.startAngle;
                         total = Math.atan2(Math.sin(total), Math.cos(total));
                         g.rotating = Math.abs(total) * f.dist / 2 > 25;
-                    } else if (this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI}; this.post(c); this.turned = (c as {seq?: number}).seq!; }
+                    } else if (this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; }
                 }
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }
@@ -2657,16 +2658,20 @@ export class Map {
                 gesture = null;
                 pinched = true;
                 suppressClick = true; // the finger still down must not pan-fling or click when it lifts
-                samples = [];
+                // (The samples of the center move to the finger that stays down, whose drag goes on from there.)
+                const last = samples[samples.length - 1], stays = pointers.values().next().value;
+                samples = last && stays ? samples.map(s => ({t: s.t, x: s.x - last.x + stays.x, y: s.y - last.y + stays.y})) : [];
             }
             // As in MapLibre GL JS, a pinch whose center has not moved ends when its first finger lifts, with its zoom
             // inertia and `moveend`, and the finger that stays down can then start a drag of its own (#2651).
             if (pinchEnds) { moved = 0; afterPinch = true; }
             else if (pointers.size) return;
             cancelAnimationFrame(axesFrame); axesFrame = 0;
-            const wasDragging = this.dragging, wasPinch = pinched, zoomed = wasPinch && !this.easedDuringDrag && this.touchZoomRotate.isEnabled() ? zoomInertia(zoomSamples, now) : undefined;
-            zoomSamples = [];
-            const mid = lastMid, end = pinchZ, inertia = zoomed && (() => { this.inertial = true; try { this.easeTo({zoom: end + zoomed.zoom, aroundPoint: [mid.x, mid.y], duration: zoomed.duration, easing: bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } });
+            const wasDragging = this.dragging, wasPinch = pinched, zs = wasPinch && !this.easedDuringDrag && this.touchZoomRotate.isEnabled() ? pinchSamples : [];
+            pinchSamples = [];
+            // The zoom and the rotation of a pinch go on in one ease around the center of the fingers, as in MapLibre GL JS,
+            // whose `around` then leaves out the pan inertia: a pinch without them goes on with the pan inertia of a drag.
+            const mid = lastMid, end = pinchZ, endB = pinchB, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? end + flung.zoom : undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: [mid.x, mid.y], duration: flung.duration, easing: bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
             pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
@@ -2705,11 +2710,11 @@ export class Map {
                     if (list !== samples || this.dragging) { this.awaitingInertia = false; return; }
                     const t = performance.now();
                     if (pendingPan) list.push({t, ...pendingPan}), pendingPan = null;
-                    const [a, b] = inertiaSpan(list, t);
+                    const inertia = inertiaAt(t), [a, b] = inertia ? [] : inertiaSpan(list, t);
                     if (a && b && (a.x !== b.x || a.y !== b.y)) this.post({type: 'fling', dx: b.x - a.x, dy: b.y - a.y, ms: t - a.t});
                     else { this.awaitingInertia = false; if (this.moving) this.released(wasPinch, inertia); }
                 });
-            } else if (wasDragging && this.moving) this.released(wasPinch, inertia);
+            } else if (wasDragging && this.moving) this.released(wasPinch);
             if (moved <= 3 && e.type === 'pointerup' && e.button === 0 && !suppressClick) {
                 const at = pos(e);
                 if (e.pointerType === 'touch') lastTap = {t: now, x: at.x, y: at.y};
