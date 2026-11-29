@@ -403,9 +403,10 @@ export const MAX_LINE_ANCHORS = 20000;
  * the line turns by no more than `maxAngle` (radians) within any stretch of `window` under it. A line that ends in the
  * square and has no such place tries once more from its middle. At most `most` distances. The square (`x0`, `y0`, the side
  * `size`) is the tile, or the part of it that MapLibre GL JS makes a tile of its own (see `squaresInView`); `ov` is the
- * over-scaling of that square.
+ * over-scaling of that square. With `center` (`symbol-placement: line-center`, `getCenterAnchor` of MapLibre GL JS), only
+ * the middle of the line is tried, and only the test of the fit and the angle applies.
  */
-function anchorDistances(c: number[], spacing: number, length: number, glyph: number, ov: number, window: number, maxAngle: number, most: number, x0 = 0, y0 = 0, size = EXTENT): number[] {
+function anchorDistances(c: number[], spacing: number, length: number, glyph: number, ov: number, window: number, maxAngle: number, most: number, x0 = 0, y0 = 0, size = EXTENT, center = false): number[] {
     const n = c.length / 2, seg = [0];
     for (let i = 1; i < n; i++) seg.push(seg[i - 1] + Math.hypot(c[i * 2] - c[i * 2 - 2], c[i * 2 + 1] - c[i * 2 - 1]));
     const total = seg[n - 1], sx = c[0], sy = c[1];
@@ -444,6 +445,7 @@ function anchorDistances(c: number[], spacing: number, length: number, glyph: nu
         }
         return out;
     };
+    if (center) { spacing = Infinity; return resample(total / 2); }
     const ds = resample(continued ? spacing / 2 * ov % spacing : (length / 2 + glyph * 2) * ov % spacing);
     return ds.length || continued ? ds : resample(total / 2);
 }
@@ -484,18 +486,20 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
         // lower level on the globe has `f` times as many pixels in a tile unit: see `lift`.)
         const f = lift(l, level), spacing = l.lineSpacing! / f, scale = l.tpr! / f * l.size1 / EM, length = Math.max(shaped?.width ?? 0, meta ? meta.width / meta.pixelRatio : 0) * scale;
         // An over-zoomed tile is cut into squares as in MapLibre GL JS: `k` a side, each with the over-scaling `ov / k`.
-        const ov = l.ov! * f, k = squares(l, maxZoom, f), size = EXTENT / k, c = l.line;
+        // (A `line-center` label has one anchor on the whole line of the tile, as in MapLibre GL JS: no squares.)
+        const center = !!l.center, ov = l.ov! * f, k = center ? 1 : squares(l, maxZoom, f), size = EXTENT / k, c = l.line;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         for (let i = 0; i < c.length; i += 2) minX = Math.min(minX, c[i]), maxX = Math.max(maxX, c[i]), minY = Math.min(minY, c[i + 1]), maxY = Math.max(maxY, c[i + 1]);
-        for (const sq of shown ?? Array.from({length: k * k}, (_, i) => i)) {
+        for (const sq of center ? [0] : shown ?? Array.from({length: k * k}, (_, i) => i)) {
             const x0 = Math.floor(sq / k) * size, y0 = sq % k * size;
             if (maxX < x0 || minX > x0 + size || maxY < y0 || minY > y0 + size) continue;
             // As in MapLibre GL JS, the same text is not repeated within half of `symbol-spacing` in the square (looked up in a grid of that size).
-            const repeat = Math.max(1, spacing / 2), tk = l.text && l.text + '\0' + sq, cells = tk ? seen.get(tk) ?? new Map<number, number[]>() : null;
+            // (MapLibre GL JS does not test `line-center` labels in this way.)
+            const repeat = Math.max(1, spacing / 2), tk = center ? '' : l.text && l.text + '\0' + sq, cells = tk ? seen.get(tk) ?? new Map<number, number[]>() : null;
             if (cells) seen.set(tk, cells);
-            for (const part of clipLine(l.line, x0, y0, size, k)) {
+            for (const part of center ? [c] : clipLine(c, x0, y0, size, k)) {
                 if (made >= MAX_LINE_ANCHORS) break;
-                const ds = anchorDistances(part, spacing, length, EM * scale, ov / k, l.text ? 0.6 * EM * scale : 0, l.maxAngle * Math.PI / 180, MAX_LINE_ANCHORS - made, x0, y0, size);
+                const ds = anchorDistances(part, spacing, length, EM * scale, ov / k, l.text ? 0.6 * EM * scale : 0, l.maxAngle * Math.PI / 180, MAX_LINE_ANCHORS - made, x0, y0, size, center);
                 if (!ds.length) continue;
                 // The path of each anchor has the length of its text in the tile, with 8 tile units a pixel (`window`). On
                 // the globe a tile unit is shorter on the sphere by the cosine of its latitude, so text near a pole needs
@@ -507,7 +511,7 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
                     for (let i = 1; i < part.length; i += 2) far = Math.max(far, Math.abs(1 - 2 * (row + part[i] / EXTENT) / 2 ** l.tz!));
                     win *= Math.cosh(Math.PI * far);
                 }
-                for (const a of lineAnchors(part, 0, part.length / 2, 2, true, win, ds, k)) {
+                for (const a of lineAnchors(part, 0, part.length / 2, 2, true, win, ds, center ? l.ov : k)) {
                     if (cells) {
                         const cx = Math.floor(a[0] / repeat), cy = Math.floor(a[1] / repeat);
                         let close = false;
