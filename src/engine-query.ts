@@ -13,7 +13,7 @@ import {overlaps} from './tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from './style.ts';
 import {VARIANT} from './markers.ts';
 import {boxAround, flatSize, padBy} from './placement.ts';
-import {circleCenters, circleRadius, circleTouches, featureKey, movedCenter, pitchedCircles, setBox, setReach, tilesUnderBox, type FoundFeature, type QueriedFeature} from './query.ts';
+import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, type FoundFeature, type QueriedFeature} from './query.ts';
 import type {Command} from './engine.ts';
 
 export * from './query.ts';
@@ -48,7 +48,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         // has grown by the farthest reach of an icon of the layer, in the other direction (an icon that reaches 30
         // pixels up from its point is under a pointer that is 30 pixels above the point). Each feature that
         // comes back is then tested with its own icon (`underIcon`). Sets with the same rectangle are asked together.
-        const boxes = new Map<string, {box: number[]; pad: number; sets: typeof mine; exact: boolean}>();
+        const boxes = new Map<string, {box: number[]; pad: number; move?: number[]; sets: typeof mine; exact: boolean}>();
         for (const s of mine) {
             const L = this.layers.find((l: CompiledLayer) => l.id === s.layer), r = s.radius;
             let reach: [number, number, number, number] | null = L?.type === 'symbol' ? iconReach.call(this, L) : null;
@@ -72,13 +72,15 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
                 wants.set(s.layer, want);
             }
             const circle = circles.get(s.layer) === s;
-            const box = reach ? [c.box[0] - Math.max(reach[2], r), c.box[1] - Math.max(reach[3], r), c.box[2] - Math.min(reach[0], -r), c.box[3] - Math.min(reach[1], -r)] : circle ? pitched!.box : setBox(c.box, s), pad = reach || circle ? 0 : setReach(s), key = box.join() + ',' + pad;
-            const group = boxes.get(key) ?? {box, pad, sets: [], exact: !!reach || circle};
+            const box = reach ? [c.box[0] - Math.max(reach[2], r), c.box[1] - Math.max(reach[3], r), c.box[2] - Math.min(reach[0], -r), c.box[3] - Math.min(reach[1], -r)] : circle ? pitched!.box : c.box, pad = reach || circle ? 0 : setReach(s) + moveReach(this.tr, c.box, s);
+            // (A fill, line or extrusion that is drawn moved is asked in each tile with the tile's rectangle moved back, in tile units: #2438.)
+            const move = reach || circle ? undefined : tileShift(this.tr, s), key = box.join() + ',' + pad + ',' + move;
+            const group = boxes.get(key) ?? {box, pad, move, sets: [], exact: !!reach || circle};
             // (A tilted circle whose size depends on the feature is asked with its size grown as `pitchedCircles` grows the rectangle.)
             group.sets.push(circle && s.size ? {...s, radius: 0, size: {...s.size, scale: pitched!.k}} : reach || circle ? {...s, radius: 0} : s);
             boxes.set(key, group);
         }
-        for (const {box, pad, sets, exact} of boxes.values()) {
+        for (const {box, pad, move, sets, exact} of boxes.values()) {
             const asked = new Set<string>(), tiles = tilesUnderBox(this.tr, box, src.minzoom, src.maxzoom, pad);
             for (const t of tiles) asked.add(`${t.z}/${t.x}/${t.y}`);
             // (A label can belong to a tile of another zoom than the tiles under the rectangle, as on a tilted map or on the globe.
@@ -92,7 +94,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
                 }));
             }
             for (const t of tiles) jobs.push(queryBackend.call(this, name, t.z, t.x, t.y).query(tileURL(src, t.z, t.x, t.y, this.dpr), {
-                source: name, z: t.z, zoom: Math.max(t.z, Math.floor(this.tr.zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: t.box, geometry: c.geometry || exact,
+                source: name, z: t.z, zoom: Math.max(t.z, Math.floor(this.tr.zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, move, t.scale), geometry: c.geometry || exact,
                 sets: sets.map(s => ({at: wants.get(s.layer)?.get(`${t.z}/${t.x}/${t.y}`) ?? (wants.has(s.layer) ? [] : undefined), layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: s.radius * t.scale, ring: s.ring, size: s.size && (s.radius || s.size.scale) ? {...s.size, scale: t.scale * (s.size.scale ?? 1)} : undefined})),
             }));
         }
