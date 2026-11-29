@@ -17,7 +17,7 @@ import {execSync} from 'node:child_process';
 import {existsSync, readFileSync, readdirSync, statSync, mkdirSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import {chromiumOptions} from '../launch.mjs';
+import {chromiumOptions, isPinnedBuild, pinnedRevision} from '../launch.mjs';
 import {ensureCheckout} from './maplibre-checkout.mjs';
 import {summarize, loadExpectations, report, changes, skipReason, compareWithTracked, linesToWrite} from './render-summary.mjs';
 import {ensureFixtures} from './mvt-fixtures.mjs';
@@ -287,7 +287,7 @@ for (const line of verdict.lines) (line.startsWith('FAIL') ? console.error : con
 // tests that it moves (#1915). It is written only from Playwright's own build of Chromium, which CI runs: another build
 // draws some tests a little differently (text-local-glyphs/cjk is a match in the cloud VM image's build, #1462).
 if (process.argv.includes('--write')) {
-    const pinned = !chromiumOptions(chromium).executablePath;
+    const pinned = isPinnedBuild(chromiumOptions(chromium).executablePath, pinnedRevision(chromium));
     const w = limit !== Infinity ? {error: '[render] Not writing render-tests.json: a run with --limit leaves out tests.'}
         : !pinned ? {error: `[render] Not writing render-tests.json: this run used ${chromiumOptions(chromium).executablePath}, not the Chromium of Playwright that CI runs. Install it with \`pnpm exec playwright install chromium\` and run again.`}
         : linesToWrite(committed, summary.tests, verdict, (arg('lower') ?? '').split(',').filter(Boolean));

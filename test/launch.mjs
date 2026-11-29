@@ -57,6 +57,15 @@ export function chromiumOptions(type) {
     return executablePath ? {executablePath} : {};
 }
 
+// Whether `executablePath` (from chromiumOptions, or undefined) is the Chromium build that the installed Playwright
+// pins, which CI runs. Playwright's own folder (no path) is pinned. A path is pinned when it is in the folder
+// chromium-<revision> and PW_CHROMIUM did not name it. The image's build and a PW_CHROMIUM file are not.
+export function isPinnedBuild(executablePath, revision, env = process.env) {
+    if (!executablePath) return true;
+    if (env.PW_CHROMIUM || !revision) return false;
+    return new RegExp(`(^|[\\\\/])chromium-${revision}[\\\\/]`).test(executablePath);
+}
+
 export function launch() {
     const type = require('playwright')[browserName];
     // A Linux machine without a GPU needs Chromium's software renderer for WebGL. On macOS and Windows the browser
