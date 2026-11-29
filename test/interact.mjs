@@ -1522,13 +1522,16 @@ for (const mode of renderers) {
         const c = window.map.getCanvas();
         window.touch = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true}));
         // Moves two fingers from one pair of positions to another over several steps, then lifts them.
-        window.twoFingers = async (from, to, steps = 8) => {
+        window.twoFingers = async (from, to, steps = 8, rest = 0) => {
             window.touch('pointerdown', 11, ...from[0]); window.touch('pointerdown', 12, ...from[1]);
             for (let i = 1; i <= steps; i++) {
                 const t = i / steps, at = k => [from[k][0] + (to[k][0] - from[k][0]) * t, from[k][1] + (to[k][1] - from[k][1]) * t];
                 window.touch('pointermove', 11, ...at(0)); window.touch('pointermove', 12, ...at(1));
                 await new Promise(r => setTimeout(r, 16));
             }
+            // A pause before the lift leaves the zoom inertia of a pinch no sample within 160 ms, as a user who stops before lifting gets none
+            // (as in MapLibre GL JS; a fast release zooms on by an amount that depends on how many frames the machine draws).
+            if (rest) await new Promise(r => setTimeout(r, rest));
             window.touch('pointerup', 11, ...to[0]); window.touch('pointerup', 12, ...to[1]);
             // Wait for the real state: the gesture is applied a little later in a worker, and a turn that ends near north snaps to it (#1324).
             await new Promise(r => setTimeout(r));
@@ -1539,9 +1542,9 @@ for (const mode of renderers) {
     await idle(page);
     const t = await page.evaluate(async () => {
         const out = {};
-        await window.twoFingers([[400, 350], [600, 350]], [[300, 350], [700, 350]]); // spread to twice the distance
+        await window.twoFingers([[400, 350], [600, 350]], [[300, 350], [700, 350]], 8, 250); // spread to twice the distance, and stop before the lift
         out.pinch = window.cam();
-        await window.twoFingers([[400, 350], [600, 350]], [[400, 345], [600, 355]]); // a slight twist, as any pinch has
+        await window.twoFingers([[400, 350], [600, 350]], [[400, 345], [600, 355]], 8, 250); // a slight twist, as any pinch has
         out.smallTwist = window.cam();
         await window.twoFingers([[400, 350], [600, 350]], [[430, 280], [570, 420]]); // a deliberate turn
         out.turn = window.cam();
