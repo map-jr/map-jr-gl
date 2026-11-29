@@ -837,8 +837,11 @@ export function placeLabels(
                 if (hasText && !textBox && !bent && !(meta && l.textOptional)) continue;
 
                 let icon: PlacedIcon | undefined, iconBox: Box | null = null;
-                // (An icon that is fitted to text is not drawn where there is no text, as in MapLibre.)
-                if (ic && (hasText || ic.fit === 'none')) {
+                // As in MapLibre GL JS, an icon that is fitted to text has its own size where the feature has no text. In a layer
+                // with `text-variable-anchor` (or `text-variable-anchor-offset`) MapLibre GL JS places that icon and does not
+                // draw it, because it moves the icon with the anchor of the text: its box keeps other labels away (#2673).
+                const unseen = !!ic && !hasText && ic.fit !== 'none' && !!(l.varAnchor?.length || l.varOffset?.length);
+                if (ic) {
                     const fit = hasText && (textBox || bent) ? ic.fit : 'none';
                     const {ix, iy, iw, ih, gx, gy} = iconAt(fit, tx, ty);
                     // (An icon that is fitted to text on a line turns over with the text when `text-keep-upright` keeps the text
@@ -927,6 +930,7 @@ export function placeLabels(
                     }
                 }
                 if (bent) { bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (const b of bentBoxes) grid.insert(...b); if (iconBox && !l.icon!.ignore) grid.insert(...iconBox); out.push(bent); continue; }
+                if (unseen) { if (iconBox && !l.icon!.ignore) grid.insert(...iconBox); continue; }
                 if (!textBox && !icon) continue;
                 if (textBox && twinKey && !twin) twins.set(twinKey, {layer: L.id, group: L.group, box: textBox, x: tx, y: ty, justify});
                 if (textBox && !l.ignore && !twin) grid.insert(...textBox);
