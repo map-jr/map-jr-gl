@@ -426,7 +426,7 @@ layout(location=0) in vec2 a_pos; uniform vec2 u_corners[4]; uniform vec4 u_q; u
 // (On the globe a_pos is in tile units, on the grid of the globe with rows to the poles; see globeGrid.)
 void main() {
 #ifdef GLOBE
-  vec2 ap = clamp(unpole(a_pos) / ${EXTENT}.0, 0.0, 1.0);
+  vec2 u = unpole(a_pos), ap = clamp(u / ${EXTENT}.0, 0.0, 1.0);
 #else
 #define ap a_pos
 #endif
@@ -441,7 +441,8 @@ void main() {
     w.x * u_corners[0] + w.y * u_corners[1] + w.z * u_corners[2] + w.w * u_corners[3], u_blend);
   v_fold = dot(u_fold, vec3(1.0, ap)); // (see foldOf)
 #ifdef GLOBE
-  gl_Position = toClip(isPole(a_pos) ? vec2(v_tile.x, a_pos.y) : v_tile);
+  // (A point of the rows to the poles past the side of the tile keeps its place and takes the color of the side.)
+  gl_Position = toClip(isPole(a_pos) ? vec2(v_tile.x, a_pos.y) : v_tile + u - clamp(u, 0.0, ${EXTENT}.0));
 #else
   gl_Position = toClip(v_tile);
 #endif
@@ -1340,14 +1341,15 @@ export class GLRenderer {
                 const name = L.p.pattern.eval(zoom), place = name != null ? pattern(name, L.p.opacity.eval(zoom)) : null;
                 if (name != null && !place) continue;
                 const u = place ? undefined : use('fill');
-                if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.uniform4fv(u.u_color, color(L)); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
+                const c = color(L);
+                if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.uniform4fv(u.u_color, c); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
                 gl.bindVertexArray(this.globeGrid().vao);
                 const keys = new Set(this.globe.tiles.map(t => `${t.z}/${t.x}/${t.y}`));
                 for (const id of this.globe.tiles) {
                     const px = 512 * 2 ** (Z - id.z), uu = u ?? place!([px / EXTENT, 0, 0, 0, px / EXTENT, 0, id.x * px, id.y * px, 1]);
                     this.placeTile(uu, id, tr.tileMatrix4(id));
-                    gl.uniform4f(uu.u_clip, 0, 0, EXTENT, EXTENT);
-                    this.drawGrid(id, keys);
+                    gl.uniform4f(uu.u_clip, -EXTENT, 0, 2 * EXTENT, EXTENT);
+                    this.drawGrid(id, keys, true, !place && c[3] >= 1);
                 }
                 continue;
             }
@@ -1406,9 +1408,10 @@ export class GLRenderer {
                 const filter = (p.resampling.eval(zoom) ?? p.rasterResampling?.eval(zoom)) === 'nearest' ? gl.NEAREST : gl.LINEAR;
                 // `raster-fade-duration`: a tile that has just arrived fades in over the tiles that stand in below it (see `fadeIn` in engine.ts).
                 const fadeMs = L.type === 'raster' ? p.fadeDuration.eval(zoom) : 0, now = fadeMs > 0 ? performance.now() : 0;
-                let adjust: ((o: number) => void) | undefined, last = 1;
+                let adjust: ((o: number) => void) | undefined, last = 1, op = 1;
                 if (L.type === 'raster') {
-                    const sat = p.saturation.eval(zoom), con = p.contrast.eval(zoom), op = p.opacity.eval(zoom);
+                    const sat = p.saturation.eval(zoom), con = p.contrast.eval(zoom);
+                    op = p.opacity.eval(zoom);
                     adjust = o => gl.uniform3f(u.u_adjust, op * o, sat > 0 ? 1 - 1 / (1.001 - sat) : -sat, con > 0 ? 1 / (1 - con) : 1 + con);
                     adjust(1);
                     gl.uniform2f(u.u_bright, p.brightnessMin.eval(zoom), p.brightnessMax.eval(zoom));
@@ -1442,7 +1445,7 @@ export class GLRenderer {
                     // Above the pitch of `setAnisotropicFilterPitch` (20 by default), a tile of a raster source is filtered
                     // anisotropically, as in MapLibre GL JS: the far part of the map is sharper. (0x84FE is TEXTURE_MAX_ANISOTROPY_EXT.)
                     if (it.tile.mip && this.aniso) gl.texParameterf(gl.TEXTURE_2D, 0x84FE, tr.pitch > tr.aniso ? this.aniso : 1);
-                    withFilter(gl, filter, () => this.globe ? this.drawGrid(it.id, keys, !it.corners) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+                    withFilter(gl, filter, () => this.globe ? this.drawGrid(it.id, keys, !it.corners, L.type === 'raster' && op * o >= 1) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
                 }
                 continue;
             }
@@ -1740,16 +1743,19 @@ export class GLRenderer {
      * Draws a tile on the grid of the globe, with the rows to the poles for a tile at the edge of the world. An image
      * source (`poles` false) ends at its corners, as in MapLibre GL JS: a row to the pole would stretch its edge there.
      * `keys` (`z/x/y`) are the tiles of the layer: a side next to a lower one of them meets its points (`seams` in globe.ts).
+     * `overlap` draws the triangles of the rows to the poles past the sides of the tile too (see globeMesh), only for an
+     * opaque layer: a semi-transparent one would be drawn twice there.
      */
-    private drawGrid(id: TileID, keys: Set<string>, poles = true) {
+    private drawGrid(id: TileID, keys: Set<string>, poles = true, overlap = false) {
         const gl = this.gl, g = this.globeGrid(), n = 2 ** id.z, d = this.globeCode!.seams(id, keys), at = g.main + (this.globeCode!.SEAM + 1) * 4 * g.side;
         if (d.some(v => v)) {
             gl.drawElements(gl.TRIANGLES, g.main, gl.UNSIGNED_SHORT, 0);
             d.forEach((v, s) => gl.drawElements(gl.TRIANGLES, g.side, gl.UNSIGNED_SHORT, (g.main + (v * 4 + s) * g.side) * 2));
         } else gl.drawElements(gl.TRIANGLES, g.main + 4 * g.side, gl.UNSIGNED_SHORT, 0);
         if (!poles) return;
-        if (id.y === 0) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, at * 2);
-        if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, (at + g.pole) * 2);
+        const count = overlap ? g.pole : g.pole - 6;
+        if (id.y === 0) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at * 2);
+        if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, (at + g.pole) * 2);
     }
 
     private compositeLayer(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', L: CompiledLayer, opacity: number, blend: string) {
