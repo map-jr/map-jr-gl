@@ -1363,6 +1363,8 @@ the server render draws no image "<imageName>", because <cause>. The map loads i
 
 ## E1438
 
+Removed after 0.11.0.
+
 `Error` `Both entries`
 
 `Production build`
@@ -1694,7 +1696,7 @@ style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, w
 `Development build`
 
 ```text
-workerUrl: the parts of the worker (map-jr-gl-worker-*.js) have no URL, because neither workerUrl nor the module of the library is a URL of a folder. A map with a GeoJSON, contour or PMTiles source, with 3D terrain, with a globe or with a heatmap, hillshade or color-relief layer cannot draw it, and no map can answer a query of features. Set workerUrl to an http(s) URL of map-jr-gl-worker.js, with the parts in the same folder.
+workerUrl: the parts of the worker (map-jr-gl-worker-*.js) have no URL, because neither workerUrl nor the module of the library is a URL of a folder. A map with a GeoJSON, contour, PMTiles or MLT source, with 3D terrain, with a globe or with a heatmap, hillshade or color-relief layer cannot draw it, and no map can answer a query of features. Set workerUrl to an http(s) URL of map-jr-gl-worker.js, with the parts in the same folder.
 ```
 
 ## E1855

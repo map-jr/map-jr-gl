@@ -105,10 +105,11 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         layers: at('layers', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-layers.js?no-inline', import.meta.url)),
         query: at('query', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-query.js?no-inline', import.meta.url)),
         colors: at('colors', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-colors.js?no-inline', import.meta.url)),
+        mlt: at('mlt', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-mlt.js?no-inline', import.meta.url)),
     };
     if (!out.geojson && !warnedParts) {
         warnedParts = true;
-        console.warn('[map-jr-gl] E1846 workerUrl: the parts of the worker (map-jr-gl-worker-*.js) have no URL, because neither workerUrl nor the module of the library is a URL of a folder. A map with a GeoJSON, contour or PMTiles source, with 3D terrain, with a globe or with a heatmap, hillshade or color-relief layer cannot draw it, and no map can answer a query of features. Set workerUrl to an http(s) URL of map-jr-gl-worker.js, with the parts in the same folder.');
+        console.warn('[map-jr-gl] E1846 workerUrl: the parts of the worker (map-jr-gl-worker-*.js) have no URL, because neither workerUrl nor the module of the library is a URL of a folder. A map with a GeoJSON, contour, PMTiles or MLT source, with 3D terrain, with a globe or with a heatmap, hillshade or color-relief layer cannot draw it, and no map can answer a query of features. Set workerUrl to an http(s) URL of map-jr-gl-worker.js, with the parts in the same folder.');
     }
     return out as Record<string, string>;
 }
@@ -126,11 +127,11 @@ const partCode = new globalThis.Map<string, Promise<string | null>>();
  * A globe also needs the part `subdivide` in the tile workers (#2075), and a layer of the type heatmap, hillshade or
  * color-relief the part `layers` in the engine worker (#2215).
  */
-export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {type?: string; url?: unknown; tiles?: unknown}>; terrain?: unknown; projection?: {type?: unknown}; layers?: unknown}, engineWorker: boolean) {
+export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {type?: string; url?: unknown; tiles?: unknown; encoding?: unknown}>; terrain?: unknown; projection?: {type?: unknown}; layers?: unknown}, engineWorker: boolean) {
     const urls = partUrls(o);
     if (!urls) return;
     const names: string[] = Object.values(style?.sources ?? {}).map(s => s?.type === 'geojson' ? 'geojson' : s?.type === 'contour' ? 'dem'
-        : [s?.url, ...(Array.isArray(s?.tiles) ? s.tiles : [])].some(u => typeof u === 'string' && u.startsWith('pmtiles://')) ? 'pmtiles' : '');
+        : [s?.url, ...(Array.isArray(s?.tiles) ? s.tiles : [])].some(u => typeof u === 'string' && u.startsWith('pmtiles://')) ? 'pmtiles' : s?.encoding === 'mlt' ? 'mlt' : '');
     if (style?.terrain && engineWorker) names.push('dem');
     if (engineWorker && Array.isArray(style?.layers) && style.layers.some(l => RARE_LAYERS.test(l?.type))) names.push('layers');
     // (The tile workers cut the tiles of a globe with the part `subdivide`, also when the engine is on the page.)

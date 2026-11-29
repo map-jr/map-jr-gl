@@ -62,9 +62,10 @@ export class TileBuilder {
     /** Image decoder for elevation tiles where there is no browser (server rendering). */
     decodeImage?: ImageDecoder;
     /** Tells the builder how each contour source derives its lines. */
-    /** `ids`: the `promoteId` of each vector source that has one. */
-    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = ids; this.asked.clear(); }
+    /** `ids`: the `promoteId` of each vector source that has one. `mlt`: the vector sources of MapLibre Tiles (`encoding: 'mlt'`). */
+    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = []) { this.contours = new Map(Object.entries(sources)); this.ids = ids; this.mlt = new Set(mlt); this.asked.clear(); }
     private ids: Record<string, string | Record<string, string>> = {};
+    private mlt = new Set<string>();
 
     /**
      * Elevation tiles are shared between neighboring contour tiles, so decoded ones are kept for a while. An expired one
@@ -224,7 +225,7 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
-            return {...bytes.length ? this.build(this.decoded(key, bytes, req.source).layers, req) : {layers: {}, labels: {}}, expires: st.expires, etag: st.etag};
+            return {...bytes.length ? this.build(this.decoded(key, bytes, req.source, this.mlt.has(req.source) ? (await part('mlt')).decodeMLT : decodeVectorTile).layers, req) : {layers: {}, labels: {}}, expires: st.expires, etag: st.etag};
         } finally {
             this.aborts.delete(req.id);
         }
@@ -279,21 +280,27 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
         }
         if (!bytes.length) return [];
-        const entry = this.decoded(key, bytes, q.source);
+        const entry = this.decoded(key, bytes, q.source, this.mlt.has(q.source) ? (await part('mlt')).decodeMLT : decodeVectorTile);
         return this.find(await code, entry.layers, q, entry.boxes);
     }
-    /** The decoded tile of `asked` for these bytes, which becomes the entry that was asked last. */
-    private decoded(key: string, bytes: Uint8Array, source: string) {
+    /**
+     * The decoded tile of `asked` for these bytes, which becomes the entry that was asked last. `decode` is that of the
+     * source: MapLibre Tiles (`encoding: 'mlt'`) are decoded by the part `mlt`, which loads when a tile of such a source
+     * needs it (#1436), and other tiles are Mapbox Vector Tiles.
+     */
+    private decoded(key: string, bytes: Uint8Array, source: string, decode: Decoder) {
         let entry = this.asked.get(key);
         this.asked.delete(key);
         // (An entry is for the bytes that were fetched last, and for the `promoteId` of the sources: `setContours` drops all.)
-        if (entry?.bytes !== bytes) entry = {bytes, layers: decodeVectorTile(bytes, this.ids[source]), boxes: {}};
+        if (entry?.bytes !== bytes) entry = {bytes, layers: decode(bytes, this.ids[source]), boxes: {}};
         // (The entry that was asked last is the last of the map; the one asked longest ago goes.)
         this.asked.set(key, entry);
         if (this.asked.size > ASKED_TILES) this.asked.delete(this.asked.keys().next().value!);
         return entry;
     }
 }
+
+type Decoder = (bytes: Uint8Array, promoteId?: string | Record<string, string>) => TileLayers;
 
 /** What the engine needs from wherever tiles are built. */
 /** Feature states by "sourceLayer|id"; `null` means that the feature has no state any more. */
@@ -312,8 +319,8 @@ export interface TileBackend {
     setFeatureState(source: string, states: FeatureStates, replace?: boolean): void;
     /** The slots of each image that is an SVG template. Tiles that are built later give each icon the name of its variant. */
     setTemplates(templates: Record<string, string[]>): void;
-    /** The sources of contour lines, and the `promoteId` of each vector source that has one. */
-    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>): void;
+    /** The sources of contour lines, the `promoteId` of each vector source that has one, and the vector sources of MapLibre Tiles. */
+    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[]): void;
     /** The first bytes of a PMTiles archive, which the page has read already. */
     setHead(url: string, bytes: Uint8Array): void;
     /** The parts of the tile code that the style needs (see parts.ts): the builder starts to load them. */
@@ -334,7 +341,7 @@ export class LocalBackend implements TileBackend {
     setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number) { return this.builder.setGeoJSON(source, data, options, maxzoom); }
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.builder.setFeatureState(source, states, replace); }
     setTemplates(templates: Record<string, string[]>) { this.builder.setTemplates(templates); }
-    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>) { this.builder.setContours(sources, ids); }
+    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[]) { this.builder.setContours(sources, ids, mlt); }
     setHead(url: string, bytes: Uint8Array) { heads.set(url, bytes); }
     need(names: PartName[]) { this.builder.need(names); }
     async load(req: TileRequest) { return (await finish(await this.builder.loadIR(req), req)).tile; }
@@ -389,7 +396,7 @@ export class PortBackend implements TileBackend {
     }
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.port.postMessage({type: 'featureState', source, states, replace}); }
     setTemplates(templates: Record<string, string[]>) { this.port.postMessage({type: 'templates', templates}); }
-    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>) { this.port.postMessage({type: 'contours', sources, ids}); }
+    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[]) { this.port.postMessage({type: 'contours', sources, ids, mlt}); }
     setHead(url: string, bytes: Uint8Array) { this.port.postMessage({type: 'head', url, bytes}); }
     need(names: PartName[]) { this.port.postMessage({type: 'need', names}); }
     load(req: TileRequest) {
@@ -428,7 +435,7 @@ export function serveTiles(port: Port) {
         else if (m.type === 'need') builder.need(m.names);
         else if (m.type === 'featureState') builder.setFeatureState(m.source, m.states, m.replace);
         else if (m.type === 'templates') builder.setTemplates(m.templates);
-        else if (m.type === 'contours') builder.setContours(m.sources, m.ids);
+        else if (m.type === 'contours') builder.setContours(m.sources, m.ids, m.mlt);
         else if (m.type === 'head') heads.set(m.url, m.bytes);
         else if (m.type === 'cancel') builder.cancel(m.id);
         else if (m.type === 'forget') builder.forget(m.source);
