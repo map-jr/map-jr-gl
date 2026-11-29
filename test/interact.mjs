@@ -8971,6 +8971,11 @@ for (const mode of renderers) {
                 m.off('move', onMove);
                 out.glideDuring = seen.filter(v => v?.includes('.')).length; out.glideMoves = seen.length; out.glideEnd = t(glide);
                 out.glides = out.glideDuring > 0 && /^-?\d+$/.test(out.glideEnd);
+                // #2226: setLngLat during a move writes a whole position, as in MapLibre GL JS.
+                const set = new mod.Marker().setLngLat(frac).addTo(m);
+                await new Promise(r => { m.once('moveend', r); m.panBy([10.3, 0], {duration: 300}); setTimeout(() => { set.setLngLat(m.unproject([100.4, 100.4])); out.setDuring = t(set); }, 100); });
+                out.glides = out.glides && /^-?\d+$/.test(out.setDuring);
+                set.remove();
                 glide.remove(); m.jumpTo({center: m.unproject([m.getContainer().clientWidth / 2 - 10.3, m.getContainer().clientHeight / 2])});
                 // #1783: Popup.setPadding and the option padding move the anchor away from the padded edges, as in MapLibre GL JS.
                 const box = m.getContainer(), W = box.clientWidth, H = box.clientHeight, mid2 = m.unproject([W / 2, H / 2]);
