@@ -908,7 +908,7 @@ function perVertex<T extends Uint8Array | Float32Array>(a: T | undefined, feats:
 const COS_SHARP = Math.cos(75 / 2 * Math.PI / 180);
 
 /** The values of `line-cap`, in the order of `Batch.caps`. */
-const LINE_CAPS = ['butt', 'round', 'square'];
+export const LINE_CAPS = ['butt', 'round', 'square'];
 
 function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
     // (Positions are in halves of a tile unit throughout, so that they stay small integers, which is faster; lengths are
