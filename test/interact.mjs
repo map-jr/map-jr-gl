@@ -4946,6 +4946,40 @@ for (const mode of renderers) {
         check(`[${mode}] compat: fill-antialias draws the edges of a fill-pattern in the pattern, and false draws none, also with fill-outline-color (#1469)`,
             r.on?.[0] > 200 && r.on[1] < 230 && Math.abs(r.on[1] - r.on[2]) < 20 && r.off?.every(v => v > 245), JSON.stringify(r));
     }
+    // #2736: a fill-outline-color that the style sets to a transparent color draws no edges, and without the property the
+    // edges take the fill color (the fill or its pattern), as in MapLibre GL JS. The fill starts 0.3 pixels left of the middle of
+    // the canvas, so the edge line runs through the column left of the middle. Rows: no outline color, a transparent one, and
+    // the same two with a fill-pattern.
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(res => m.once('load', res));
+            const data = new Uint8Array(16 * 16 * 4);
+            for (let i = 0; i < data.length; i += 4) { data[i] = 255; data[i + 3] = 255; }
+            await m.addImage('red', {width: 16, height: 16, data});
+            const rows = [[3, 10], [12, 19], [-10, -3], [-19, -12]], none = 'rgba(0,0,0,0)';
+            const paints = [{}, {'fill-outline-color': none}, {'fill-pattern': 'red'}, {'fill-pattern': 'red', 'fill-outline-color': none}];
+            paints.forEach((p, i) => {
+                const [y0, y1] = rows[i];
+                m.addSource('s' + i, {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-0.1, y0], [170, y0], [170, y1], [-0.1, y1], [-0.1, y0]]]}}});
+                m.addLayer({id: 'l' + i, type: 'fill', source: 's' + i, paint: {'fill-color': '#00f', ...p}});
+            });
+            await new Promise(res => { m.once('idle', res); setTimeout(res, 8000); });
+            const url = await Promise.race([m.toBlob(), new Promise(res => setTimeout(() => res(null), 5000))]);
+            let px = null;
+            if (url) {
+                const bmp = await createImageBitmap(url), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                px = rows.map(([a, b]) => Array.from(g.getImageData((bmp.width >> 1) - 1, Math.round(bmp.height / 2 - (a + b) / 2 * 2.84), 1, 1).data));
+            }
+            m.remove(); el.remove();
+            return px;
+        }, mode);
+        check(`[${mode}] compat: a transparent fill-outline-color draws no edges, and none leaves the edges in the fill color or the pattern (#2736)`,
+            r?.[0][2] > 200 && r[0][0] < 100 && r[1].slice(0, 3).every(v => v > 245) && r[2][0] > 200 && r[2][1] < 100 && r[3].slice(0, 3).every(v => v > 245), JSON.stringify(r));
+    }
     // #2045: the edges of a fill-pattern layer are drawn after the fills of all its batches, as in MapLibre GL JS
     // (drawFill). With fill-sort-key and two images, the red square (key 1) and the blue one (key 2) are two batches.
     // The left edge of the red square runs through the column left of the middle, inside the blue square, so that
