@@ -3343,7 +3343,8 @@ for (const renderer of renderers) {
             // takes the glass look of the other controls: a blur and a translucent background.
             const bs = items, frame = b => b.querySelector('.map-jr-styles-pic');
             out.placeholder = bs.map(b => getComputedStyle(frame(b)).backgroundImage.includes('data:image/svg+xml') ? 'p' : '-').join(',');
-            out.labelOn = bs.every(b => { const f = frame(b).getBoundingClientRect(), l = b.lastElementChild.getBoundingClientRect(); return l.top >= f.top && l.bottom <= f.bottom + .5 && l.height > 0; });
+            // (The picture is a square and the label lies below it.)
+            out.labelBelow = bs.every(b => { const f = frame(b).getBoundingClientRect(), l = b.lastElementChild.getBoundingClientRect(); return f.width === f.height && f.width > 0 && l.top >= f.bottom && l.height > 0; });
             const ls = getComputedStyle(list);
             out.glass = !CSS.supports('backdrop-filter', 'blur(1px)') || (ls.backdropFilter.includes('blur') && /^rgba\(.*, 0?\.\d+\)$/.test(ls.backgroundColor)) || `${ls.backdropFilter} ${ls.backgroundColor}`;
             document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
@@ -3420,8 +3421,43 @@ for (const renderer of renderers) {
             return out;
         }, renderer);
         check(`[${renderer}] the control styles() lists its entries at once, draws a picture of each style that loads after the first idle, and a choice sets the style, keeps the camera, calls onStyleChange once and returns the focus; a style that fails ends its picture at once, and focus that leaves closes the list`,
-            picked.open === 'true/true/Streets,Red,Missing,Offline,Page/true,false,false,false,false/true' && picked.early === 0 && picked.escape === 'true/true' && picked.pictures === 'img,img,-,-,-' && picked.placeholder === 'p,p,p,p,p' && picked.labelOn && picked.glass === true && picked.fade === 'map-jr-styles-in' && picked.pageRule === '-/0px/1' && picked.again === 0 && picked.drawn < 15000 && picked.red === true
+            picked.open === 'true/true/Streets,Red,Missing,Offline,Page/true,false,false,false,false/true' && picked.early === 0 && picked.escape === 'true/true' && picked.pictures === 'img,img,-,-,-' && picked.placeholder === 'p,p,p,p,p' && picked.labelBelow && picked.glass === true && picked.fade === 'map-jr-styles-in' && picked.pageRule === '-/0px/1' && picked.again === 0 && picked.drawn < 15000 && picked.red === true
             && picked.chosen === 'true/Red/true/true/true' && picked.pressed === 'false,true,false,false,false' && picked.calls === 1 && picked.extraMaps === 0 && picked.tabOut && picked.newCallback === 'true/Streets/1' && picked.twoMaps === 'Red/', JSON.stringify(picked));
+        // A press of the mouse on an entry chooses it when the browser does not focus a pressed button, as Safari and
+        // Firefox on macOS do (the list closed before the click). The entries form one column on a tall map, and one
+        // row on a short map, and each scrolls.
+        const press = {};
+        for (const height of [600, 260]) {
+            await page.evaluate(async ([renderer, height]) => {
+                const t = window.t, {styles} = await import('/dist/controls.js'), mk = c => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': c}}]});
+                window.safari = e => { if (!e.defaultPrevented && e.target.closest?.('button')) { e.preventDefault(); document.activeElement?.blur(); } };
+                addEventListener('mousedown', window.safari);
+                const el = window.pressEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:500px;height:${height}px;z-index:100`}));
+                const entries = ['#f00', '#0f0', '#00f', '#ff0', '#0ff', '#f0f'].map(c => ({label: c, style: mk(c)}));
+                window.pressCalls = [];
+                window.pressMap = t.lib.createMap(el, {style: entries[0].style, renderer, attribution: false, controls: [styles({entries, onStyleChange: e => window.pressCalls.push(e.label)})]});
+                for (const end = Date.now() + 10000; !el.querySelector('.map-jr-ctrl-styles') && Date.now() < end;) await new Promise(r => setTimeout(r, 30));
+            }, [renderer, height]);
+            // (A second press on the button closes the list, and a third opens it.)
+            await page.click('.map-jr-ctrl-styles');
+            await page.click('.map-jr-ctrl-styles');
+            const shut = await page.evaluate(() => window.pressEl.querySelector('.map-jr-styles-list').hidden);
+            await page.click('.map-jr-ctrl-styles');
+            const line = (shut ? 'shut:' : 'open:') + await page.evaluate(() => {
+                const list = window.pressEl.querySelector('.map-jr-styles-list'), r = [...list.querySelectorAll('.map-jr-styles-pic')].map(f => f.getBoundingClientRect());
+                return `${r.every(b => b.left === r[0].left) ? 'column' : r.every(b => b.top === r[0].top) ? 'row' : 'grid'}:${list.scrollHeight > list.clientHeight || list.scrollWidth > list.clientWidth}`;
+            });
+            await page.click('.map-jr-styles-list button:nth-child(2)');
+            await page.waitForTimeout(200);
+            press[height] = `${line}/` + await page.evaluate(() => {
+                const r = `${window.pressCalls.join()}/${window.pressMap.description.style.layers[0].paint['background-color']}`;
+                removeEventListener('mousedown', window.safari);
+                window.pressMap.destroy(); window.pressEl.remove();
+                return r;
+            });
+        }
+        check(`[${renderer}] a press of the mouse on an entry of styles() chooses it, and a press on the open button closes the list, when the browser does not focus a pressed button (Safari), and the entries form one column on a tall map and one row on a short map`,
+            press[600] === 'shut:column:true/#0f0/#0f0' && press[260] === 'shut:row:true/#0f0/#0f0', JSON.stringify(press));
         // With prefers-reduced-motion a new picture does not fade in (#1528); the sheet of the control stays on the page.
         await page.emulateMedia({reducedMotion: 'reduce'});
         const stillFade = await page.evaluate(() => {
@@ -3549,6 +3585,40 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] removing the control styles() while a picture is drawn removes the hidden map at once`,
             removedWhileDrawing.drawing && removedWhileDrawing.after === 0, JSON.stringify(removedWhileDrawing));
+        // Without preview, the pictures of styles() follow the view of the map once the map has been idle for 2 s, also
+        // while the list is closed, and only when the view differs visibly: a pan of a few pixels draws nothing.
+        const followed = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.js'), mk = c => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': c}}]});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const host = t.lib.createMap(el, {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 14}, renderer, attribution: false, controls: [styles({entries: [{label: 'Red', style: mk('#f00')}, {label: 'Blue', style: mk('#00f')}]})]});
+            const until = async (f, ms = 30000) => { for (const end = Date.now() + ms; !f() && Date.now() < end;) await new Promise(r => setTimeout(r, 30)); return f(); };
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const hidden = () => document.querySelectorAll('body > div[aria-hidden="true"]').length;
+            const srcs = () => [...el.querySelectorAll('.map-jr-styles-pic img')].map(i => i.src).join();
+            await until(() => el.querySelectorAll('.map-jr-styles-pic img').length === 2 && !hidden());
+            const first = srcs(), out = {};
+            // (A pan of about 2 pixels of a picture.)
+            host._map.jumpTo({center: [-74.0064, 40.7085]});
+            await until(() => host.state.get().idle);
+            let drew = 0;
+            const watch = setInterval(() => { drew = Math.max(drew, hidden()); }, 20);
+            await wait(3000);
+            out.small = `${drew}/${srcs() === first}`;
+            // (A zoom by one level: nothing before the quiet time, new pictures after it, and the list stays closed.)
+            host._map.jumpTo({zoom: 15});
+            await until(() => host.state.get().idle);
+            drew = 0;
+            await wait(1000);
+            out.early = drew;
+            out.redrawn = await until(() => srcs() !== first && !el.querySelectorAll('.map-jr-styles-pic img:not(:last-child)').length && !hidden(), 15000);
+            out.closed = el.querySelector('.map-jr-styles-list').hidden;
+            clearInterval(watch);
+            host.destroy();
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] the pictures of styles() follow a new view of the map after 2 s of idle while the list is closed, and a pan of a few pixels draws nothing`,
+            followed.small === '0/true' && followed.early === 0 && followed.redrawn === true && followed.closed === true, JSON.stringify(followed));
         // An entry of styles() with a light and a dark form (#1506), as a pair of styles or as a style that reads the global
         // state `color-scheme`: a picture of each form, and a choice of a form sets the style and the scheme.
         await page.emulateMedia({colorScheme: 'light'});
@@ -3566,6 +3636,8 @@ for (const renderer of renderers) {
             const trigger = el.querySelector('.map-jr-ctrl-styles'), list = el.querySelector('.map-jr-styles-list'), out = {};
             const buttons = () => [...list.querySelectorAll('button')];
             out.names = buttons().map(b => b.getAttribute('aria-label') ?? b.textContent).join(',');
+            // (Each button shows the label of its entry, also each form of an entry with two forms.)
+            out.shown = buttons().map(b => b.querySelector('span + span').textContent).join(',');
             await until(() => list.querySelectorAll('img').length === 5, 30000);
             const c = Object.assign(document.createElement('canvas'), {width: 4, height: 4}), g = c.getContext('2d');
             out.colors = [];
@@ -3609,7 +3681,7 @@ for (const renderer of renderers) {
             return out;
         }, renderer);
         check(`[${renderer}] an entry of styles() with a light and a dark form, a pair or a style that reads the global state color-scheme, has a picture of each form, and a choice of a form sets the style and colorScheme and calls onStyleChange and onColorSchemeChange`,
-            forms.names === 'Plain,Pair, Light,Pair, Dark,Reads, Light,Reads, Dark' && forms.colors === 'white,red,blue,green,blue' && forms.dark === 'true/dark/dark'
+            forms.names === 'Plain,Pair, Light,Pair, Dark,Reads, Light,Reads, Dark' && forms.shown === 'Plain,Pair,Pair,Reads,Reads' && forms.colors === 'white,red,blue,green,blue' && forms.dark === 'true/dark/dark'
             && forms.pressed === 'false,false,true,false,false' && forms.light === 'true/light' && forms.calls === 'Pair/dark,light'
             && forms.live === 'false,false,true,false,false' && forms.auto === 'auto/0/dark/dark/auto', JSON.stringify(forms));
         // The same with 'auto' and the system in dark: the dark form keeps 'auto', the light form sets 'light', and the

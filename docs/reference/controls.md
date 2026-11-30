@@ -219,8 +219,8 @@ the scheme opposite to that of the system, and the next click sets `'auto'` agai
 
 ## `styles()`
 
-Creates a button that opens a list of styles. Each entry shows a picture of its style with its label on top, and a
-choice sets the style of the map. Until a picture is drawn, and when the style of an entry fails to load, the entry
+Creates a button that opens a list of styles. Each entry shows a square picture of its style with its label below
+it, and a choice sets the style of the map. Until a picture is drawn, and when the style of an entry fails to load, the entry
 shows a generic placeholder image. A new picture fades in over the old one, except with `prefers-reduced-motion`.
 
 ```ts
@@ -240,7 +240,6 @@ const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [8.33, 47.03], zoom: 11},
   controls: [
-    navigation(),
     styles({
       entries: [
         {label: 'Elevation', style: 'https://styles.map-jr.org/1/elevation-zero.json'},
@@ -249,6 +248,7 @@ const map = createMap('map', {
       ],
       onStyleChange: entry => console.log('The map shows', entry.label),
     }),
+    navigation(),
   ],
 });
 ```
@@ -362,7 +362,7 @@ An application that passes `style` itself, as a component of Vue, React or Svelt
 the old style again. A new `onStyleChange` function in a later description replaces the earlier one, and the map
 keeps the control.
 
-The pictures are 120 × 80 CSS pixels. Small maps, hidden from the page, draw them one after the other with
+The pictures are 80 × 80 CSS pixels. Small maps, hidden from the page, draw them one after the other with
 [`toBlob`](map.md#toblob), one map for each picture, and are then removed. They start when the map is first idle, so
 that they do not delay the map, or at the first click on the button if that comes earlier. The list opens with the
 labels at once and shows each picture when it is ready.
@@ -372,21 +372,34 @@ The picture of an entry shows its `terrain`, and its `globalState` over the `glo
 - **A style that fails.** An error before the style of an entry has loaded, such as a failed request or an answer that
   is not a style, ends its picture at once. A picture that takes more than 20 seconds also ends. The entry then has no
   picture and stays usable.
-- **A new view.** Without `preview`, opening the list on a view that has changed since the pictures were drawn draws
-  them again. The old pictures stay until the new ones replace them. When the list closes, this drawing stops after
-  the current picture and starts again at the next open.
+- **A new view.** Without `preview`, the pictures follow the view of the map. They are drawn again when the map has
+  been idle for 2 seconds on a new view, in a page that is visible, and when the list opens on a new view. A view is
+  new when it differs visibly from the view of the pictures: the center moved by a quarter of a picture, the zoom by
+  half a level, or the bearing or the pitch by 10 degrees.
+- **Drawing again.** The old pictures stay until the new ones replace them. The drawing stops after the current
+  picture when the map moves, or when the list closes if the opening started it. It starts again at the next idle or
+  the next opening.
 - **Removal.** Removing the control, or the map, removes the hidden map at once.
 
-The list opens toward the middle of the map. The arrow keys move between the entries. Escape, a choice, a click
-outside the control or focus that leaves the control closes the list, and Escape and a choice return the focus to the
-button. The control uses the variables `--map-control-background`, `--map-control-radius` and `--map-control-focus`
-of [Change the look of the controls](../guide/controls.md#change-the-look-of-the-controls). The control works only
-in `controls` of a map of `createMap`; the compat entry does not have it.
+- **Place.** The controls of a corner stack in the order of `controls`. Write `styles()` first to put its button at
+  the top of a top corner, as the examples do.
+- **Layout.** The list opens toward the middle of the map. Its entries form one column that scrolls when it is taller
+  than the map. When the map has room for fewer than three entries in its height and has more room across, the
+  entries form one row that scrolls instead.
+- **Keys and closing.** The arrow keys move between the entries. Escape, a choice, a click on the button, a click
+  outside the control or focus that leaves the control closes the list. Escape, a choice and a click on the button
+  return the focus to the button.
+
+The control uses the variables `--map-control-background`, `--map-control-radius` and `--map-control-focus` of
+[Change the look of the controls](../guide/controls.md#change-the-look-of-the-controls). The control works only in
+`controls` of a map of `createMap`; the compat entry does not have it.
 
 ### An entry with a light and a dark form
 
 An entry has two forms when its `style` is `{light, dark}`, or when it has `colorSchemes: true`. The list then shows
-the label of the entry above two pictures, one drawn with `colorScheme: 'light'` and one with `colorScheme: 'dark'`.
+two entries one after the other, one drawn with `colorScheme: 'light'` and one with `colorScheme: 'dark'`. Both show
+the label of the entry, and a sun or a moon on the picture marks the form. Their accessible names add the form, for
+example "Paper, Dark", with the texts `StylesControl.Light` and `StylesControl.Dark` of `locale`.
 
 A choice of a picture sets `style`, `terrain`, `globalState` and `colorScheme` of the description with one `patch`,
 calls `onStyleChange` when the entry changed, and calls `onColorSchemeChange` of the description when the scheme changed. A choice of the other

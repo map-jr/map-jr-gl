@@ -50,7 +50,7 @@ const entries = [{label: 'Elevation', style: base + 'elevation.json'}, {label: '
 entries.push({label: 'Positron and Dark', style: {light: base + 'openfreemap-positron.json', dark: base + 'openfreemap-dark.json'}});
 const hud = document.getElementById('hud');
 const map = window.map = createMap('map', {style: entries[0].style, initialView: {center: [8.33, 47.03], zoom: 11}, renderer: q.get('renderer') || undefined,
-  controls: [navigation(), styles({entries, onStyleChange: e => { hud.textContent = 'style: ' + e.label; }})]});
+  controls: [styles({entries, onStyleChange: e => { hud.textContent = 'style: ' + e.label; }}), navigation()]});
 map.state.subscribe(s => s.renderer, r => { if (r) hud.textContent = 'renderer: ' + r; });
 </script>`;
 const client = (q) => `<script type="module">

@@ -60,7 +60,6 @@ const show = () => {
 // entry, so that the next description passes the chosen style and not the first
 // one.
 const controls = [
-  navigation(),
   styles({
     entries,
     onStyleChange: chosen => {
@@ -68,6 +67,7 @@ const controls = [
       show();
     },
   }),
+  navigation(),
 ];
 const describe = () => ({
   style: entry.style,
@@ -234,13 +234,13 @@ const entry = shallowRef(entries[0]);
 const shown = ref(true);
 const layers = computed(() => (shown.value ? [sightsLayer] : []));
 const controls = [
-  navigation(),
   styles({
     entries,
     onStyleChange: chosen => {
       entry.value = chosen;
     },
   }),
+  navigation(),
 ];
 </script>
 
@@ -380,7 +380,7 @@ export default function StyleSwitcher() {
   const [entry, setEntry] = useState(entries[0]);
   const [shown, setShown] = useState(true);
   const controls = useMemo(
-    () => [navigation(), styles({entries, onStyleChange: setEntry})],
+    () => [styles({entries, onStyleChange: setEntry}), navigation()],
     [],
   );
   const layers = useMemo(() => (shown ? [sightsLayer] : []), [shown]);
@@ -447,8 +447,8 @@ export default function StyleSwitcher() {
   let entry = $state.raw(entries[0]);
   let shown = $state(true);
   const controls = [
-    navigation(),
     styles({entries, onStyleChange: chosen => (entry = chosen)}),
+    navigation(),
   ];
   const description = $derived({
     style: entry.style,
@@ -538,7 +538,6 @@ export default function StyleSwitcher() {
   // again, and the map shows the
   // first style again.
   map.controls = [
-    navigation(),
     styles({
       entries,
       onStyleChange: entry => {
@@ -546,6 +545,7 @@ export default function StyleSwitcher() {
         readout.textContent = `Style: ${entry.label}`;
       },
     }),
+    navigation(),
   ];
   toggle.addEventListener('click', () => {
     shown = !shown;

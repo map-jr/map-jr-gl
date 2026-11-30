@@ -33,7 +33,7 @@ const show = () => {
 };
 // The control sets the style of a choice on the map. `onStyleChange` keeps the entry, so that the next description
 // passes the chosen style and not the first one.
-const controls = [navigation(), styles({entries, onStyleChange: chosen => { entry = chosen; show(); }})];
+const controls = [styles({entries, onStyleChange: chosen => { entry = chosen; show(); }}), navigation()];
 const describe = () => ({
   style: entry.style,
   initialView: {center: [8.32, 47.054], zoom: 13.5},
