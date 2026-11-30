@@ -498,6 +498,24 @@ for (const mode of renderers) {
             return {front, back, said: said.filter(w => w.includes('globe'))};
         }, mode);
         check(`[${mode}] the globe: a fill-extrusion layer draws at zoom 4 without a warning, and not on the far side (#1429)`, towers.front > 2000 && towers.back === 0 && towers.said.length === 0, JSON.stringify(towers));
+        // A fill-extrusion-opacity with a value for each feature makes that building translucent, as in MapLibre GL JS,
+        // and does not darken it (#2760): over white, a red building of opacity 0.2 is light red, and of 1 is red.
+        const ddOpacity = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px;z-index:60'}));
+            const box = (x, o) => ({type: 'Feature', properties: {o}, geometry: {type: 'Polygon', coordinates: [[[x, -1], [x + 2, -1], [x + 2, 1], [x, 1], [x, -1]]]}});
+            const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [box(-3, 0.2), box(1, 1)]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'x', type: 'fill-extrusion', source: 'p', paint: {'fill-extrusion-color': '#ff0000', 'fill-extrusion-height': 10, 'fill-extrusion-opacity': ['get', 'o']}}]};
+            const map = new mod.Map({container: el, style, center: [0, 0], zoom: 6, renderer, attributionControl: false});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(await map.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const at = lng => { const p = map.project([lng, 0]); return [...c.getImageData(Math.round(p.x * bmp.width / 400), Math.round(p.y * bmp.height / 200), 1, 1).data]; };
+            const out = {faint: at(-2), solid: at(2)};
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] fill-extrusion-opacity for each feature: the building of 0.2 is light and not dark, the one of 1 is solid (#2760)`,
+            ddOpacity.faint[0] > 200 && ddOpacity.faint[1] > 130 && ddOpacity.faint[1] < 240 && ddOpacity.solid[0] > 150 && ddOpacity.solid[1] < 60, JSON.stringify(ddOpacity));
         // On the globe at a pitch, queryRenderedFeatures finds an icon moved by `icon-translate` where it is drawn: the point
         // moved in tile units, as in MapLibre GL JS (#1822). The place of a move in screen pixels is 27 pixels further down.
         const moved = await page.evaluate(async renderer => {
