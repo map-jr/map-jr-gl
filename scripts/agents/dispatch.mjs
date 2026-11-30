@@ -174,7 +174,7 @@ function plan(repo) {
     const gh = path => JSON.parse(execFileSync('gh', ['api', path], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20}));
     const api = path => gh(`repos/${repo}/${path}`);
     // A pull request in the merge queue has `auto_merge: null` again, but the queue has a branch for it (#2630).
-    const queued = new Set(api('git/matching-refs/heads/gh-readonly-queue/main/').map(r => +/\/pr-(\d+)-/.exec(r.ref)?.[1]));
+    const queued = new Set(api('git/matching-refs/heads/gh-readonly-queue/main').map(r => +/\/pr-(\d+)-/.exec(r.ref)?.[1]));
     const prs = api('pulls?state=open&per_page=100').map(p => {
         const one = api(`pulls/${p.number}`);
         const files = api(`pulls/${p.number}/files?per_page=100`).map(f => f.filename);
