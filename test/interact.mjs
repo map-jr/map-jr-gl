@@ -1515,7 +1515,7 @@ for (const mode of renderers) {
         return renders;
     }, mode).catch(e => String(e.message));
     check(`[${mode}] render() of an image that a new tile shows starts to run without another repaint (#2784)`, starts >= 3, String(starts));
-, as in MapLibre GL JS, so that its pixels are in
+    // #2128: on the main renderer render() of an image runs before the frame, as in MapLibre GL JS, so that its pixels are in
     // that frame (the worker renderer does not wait, by the decision on #2128). (The listener of `render` is added before the
     // image: a hook on `render` would run after it.)
     if (mode === 'main') {
