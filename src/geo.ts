@@ -132,12 +132,18 @@ export const touches = (a: TileID, b: TileID) => {
 
 
 /**
+ * The name of the projection `type` of a style when it is a flat projection that the map draws from Mercator tiles
+ * (reproject.ts), which uses the path of the globe.
+ */
+export const flatName = (type: unknown) => type === 'equal-earth' || type === 'equirectangular' ? type : undefined;
+
+/**
  * How much of a globe the projection `type` of a style draws, as stops [zoom, globeness, ...] (1 is the globe, 0 is
  * Mercator), or null for Mercator. `globe` turns into Mercator between zoom 11 and 12, as in MapLibre GL JS. An
  * `interpolate` on `zoom` between the names gives its stops; another expression gives the stops of `globe`.
  */
 export function globeStops(type: unknown): number[] | null {
-    if (type === 'globe') return [11, 1, 12, 0];
+    if (type === 'globe' || flatName(type)) return [11, 1, 12, 0];
     if (type === 'vertical-perspective') return [0, 1];
     if (!Array.isArray(type)) return null;
     if (type[0] === 'interpolate' && type[2]?.[0] === 'zoom') {

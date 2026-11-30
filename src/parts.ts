@@ -13,6 +13,7 @@ export interface Parts {
     pmtiles: typeof import('./pmtiles.ts');
     within: typeof import('./within.ts');
     globe: typeof import('./globe.ts');
+    reproject: typeof import('./reproject.ts');
     subdivide: typeof import('./subdivide.ts');
     layers: typeof import('./layers-more.ts');
     query: typeof import('./engine-query.ts');
@@ -27,6 +28,7 @@ const loaders: {[K in PartName]: () => Promise<Parts[K]>} = {
     pmtiles: () => import('./pmtiles.ts'),
     within: () => import('./within.ts'),
     globe: () => import('./globe.ts'),
+    reproject: () => import('./reproject.ts'),
     subdivide: () => import('./subdivide.ts'),
     layers: () => import('./layers-more.ts'),
     query: () => import('./engine-query.ts'),

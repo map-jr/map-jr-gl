@@ -1,5 +1,5 @@
 import {heightsChanged} from './geo.ts';
-import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
+import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, flatName, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
 import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, sizeT, type Feature, type MapStates} from './expr.ts';
 import {VARIANT, variantName} from './markers.ts';
 import {layerRules} from './rules.ts';
@@ -679,6 +679,8 @@ export class Engine {
      * showed through in wedges until the cut tiles arrived: #463.)
      */
     private globeWait: {stops: number[]; since: number} | null = null;
+    /** The code that `tr.globe` has or waits for: `globe`, or the name of a flat projection (reproject.ts). */
+    private globeName?: string;
     /** The parts of the tile code (see parts.ts) that the tile workers were told to load. */
     private partsSent = new Set<PartName>();
     /**
@@ -731,7 +733,13 @@ export class Engine {
         // A change of the projection loads the tiles again: the slopes of elevation tiles and the GeoJSON sources depend on it.
         const proj = projectionOf(style.projection?.type);
         if (proj !== this.tr.proj) { for (const [key, t] of this.tiles) this.dropTile(key, t); this.tr.proj = this.renderer.proj = proj; this.tr.constrain(); }
-        if (stops && !this.tr.globe) part('globe').then(m => { this.tr.globe = m; this.repaint(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
+        // (A flat projection has its own code for the path of the globe, the part `reproject`. It takes the grid of the
+        // image tiles from the part of the globe, so both load.)
+        const flat = flatName(style.projection?.type), code = stops ? flat ?? 'globe' : this.globeName;
+        if (code !== this.globeName) {
+            this.globeName = code; this.tr.globe = undefined;
+            Promise.all([part('globe'), flat && part('reproject')]).then(([g, r]) => { if (this.globeName === code) { this.tr.globe = r ? {...g, ...r.of(flat!)} : g; this.repaint(); } }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
+        }
         data ??= Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.type === 'geojson').map(([name, s]) => [name, s.data]));
         style = {...style, sources: Object.fromEntries(Object.entries(style.sources).map(([name, s]) => [name, s.type === 'geojson' ? {...s, data: undefined} : s]))};
         if (JSON.stringify(style.terrain) !== JSON.stringify(this.style?.terrain)) this.centreGiven = true;
@@ -2103,7 +2111,7 @@ export class Engine {
             const f = tr.globe!.frame(tr);
             globeScene = {m: Float32Array.from(f.m), horizon: f.horizon, cam: f.cam, rays: tr.globe!.rays(tr), t: globeness, cosLat: Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180), tiles: tr.tileCover(0, 5, TILE_SIZE)};
         }
-        const behind = hold || this.renderer.render({tr, layers: this.layers, items, labels, atlas: this.atlas, icon: this.pattern, light: this.style.light, sky: this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode,
+        const behind = hold || this.renderer.render({tr, layers: this.layers, items, labels, atlas: this.atlas, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!} : undefined});

@@ -20,7 +20,7 @@ vec4 toClip(vec2 t) { return u_matrix * vec4(t, 0.0, 1.0); }
 #define toClip3D(t, h) (u_matrix * vec4(t, h, 1.0))
 #define toClipTurn(t, o, h) (u_matrix * vec4((t) + (o), h, 1.0))
 #define horizonSide(t) 1.0
-#define lineScale(t) 1.0
+#define lineScale(t, e) 1.0
 #define unpole(t) (t)
 #define shown(c) true
 #endif
@@ -239,8 +239,8 @@ void main() {
   // bisector: see the flipbevel of tessellateLine.
   float off = u_offset + a_offset / 8.0 + u_zt * a_offset1;
   if (sa > 15360.5 && sa < 16383.5) { float u = sa - 15872.0; k = (abs(u) - 1.0) / 510.0; c = sign(u) * (1.0 - k) * 2.0 / length(a_v.zw); }
-  float ls = lineScale(a_v.xy) / u_scale;
-  vec2 e = sa > 16383.5 ? vec2(cos(t), sin(t)) : a_v.zw * abs(side), o = a_v.xy + (a_v.zw * (side == 0.0 ? k : side * k) + c * vec2(a_v.w, -a_v.z)) * off * ls;
+  vec2 e = sa > 16383.5 ? vec2(cos(t), sin(t)) : a_v.zw * abs(side); float ls = lineScale(a_v.xy, sa > 16383.5 ? e : a_v.zw) / u_scale;
+  vec2 o = a_v.xy + (a_v.zw * (side == 0.0 ? k : side * k) + c * vec2(a_v.w, -a_v.z)) * off * ls;
   v_tile = o + e * v_hw * ls;
   gl_Position = toClip(v_tile);
   // As v_gamma_scale of MapLibre GL JS: the pixels of the width that one pixel of the screen spans across the line here,
@@ -1758,7 +1758,7 @@ export class GLRenderer {
         this.gl.uniformMatrix4fv(u.u_matrix, false, m);
         if (this.globe && u.u_tileMerc) {
             const n = 2 ** id.z, d = 1 / n / EXTENT;
-            this.gl.uniform4f(u.u_tileMerc, id.x / n + (shift?.[0] ?? 0) * d, id.y / n + (shift?.[1] ?? 0) * d, d, d);
+            this.gl.uniform4f(u.u_tileMerc, id.x / n + id.w + (shift?.[0] ?? 0) * d, id.y / n + (shift?.[1] ?? 0) * d, d, d);
         }
     }
 
@@ -1945,7 +1945,12 @@ export class GLRenderer {
         // (The engine draws once more when its 200 ms of settling end, and that frame is at rest: the window ends with `s.moving`.)
         this.turning = !!s.moving && now - this.turnedAt < 200;
         // (Before the first program is linked, so that `halo` links with the others; see `ready`.)
-        if (s.globe) SHADERS.halo = (this.globeCode = tr.globe!).HALO;
+        if (s.globe && this.globeCode !== tr.globe) {
+            // (Another projection has other code in the programs of the globe: they are linked again at their next use.)
+            for (const p of Object.values(this.globePrograms)) gl.deleteProgram(p.prog);
+            this.globePrograms = {};
+            SHADERS.halo = (this.globeCode = tr.globe!).HALO;
+        }
         this.frame++;
         this.dropRamps(s.layers);
         gl.enable(gl.BLEND);
