@@ -1626,7 +1626,10 @@ export class Map {
             const was = projectionName(s.projection?.type);
             if (projection) s.projection = projection; else delete s.projection;
             // (`project` and `unproject` take the new projection at once, as in MapLibre GL JS.)
-            this.tr.proj = projectionOf(s.projection?.type);
+            // (The code of a globe or of a flat projection loads on demand: `move` fires when it has, because `project`
+            // and `unproject` change then and a control that reads them, as the scale control does, must read them again.)
+            const load = this.globeReady(), code = this.globeName;
+            if (this.tr.globeStops && !this.tr.globe) load.then(() => { if (!this.removed && this.tr.globe && this.globeName === code) this.fire('move'); });
             this.tr.constrain();
             if (name !== was) this.fire('projectiontransition', {newProjection: name});
             // (The tile workers cut the tiles of the globe with the part `subdivide`: the page fetches it once for all of them, #2075.)

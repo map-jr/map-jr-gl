@@ -7503,6 +7503,29 @@ for (const mode of renderers) {
         }).catch(e => ({error: String(e)}));
         check('[main] maplibre-compat: setProjection({type: "identity"}) draws the identity grid of MapLibre GL JS 6 and fires projectiontransition (#1729)',
             JSON.stringify(identity) === JSON.stringify({mercator: [128, 399.64], identity: [0, 512, 45, 67.5], north: [85.58], fit: [45, 45, 1], events: ['identity', 'mercator'], warnings: 0}), JSON.stringify(identity));
+        // `project` and `unproject` change when the code of a globe or of a flat projection has loaded (it loads on
+        // demand), and `move` fires then, so that the scale control reads them again (#2793).
+        const lateProjection = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const r = v => Math.round(v * 100) / 100;
+            try {
+                const map = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(res => map.once('load', res));
+                const width = () => r(Math.abs(map.unproject([100, 256]).lng - map.unproject([400, 256]).lng));
+                const out = {}, seen = [];
+                map.on('move', () => seen.push(width()));
+                map.setProjection({type: 'equal-earth'});
+                // (The change of the width is read at the first `move`, and `seen` must not be empty at the end.)
+                for (let i = 0; i < 200 && !seen.length; i++) await new Promise(res => setTimeout(res, 20));
+                out.event = seen[0];
+                out.settled = width();
+                map.remove();
+                return out;
+            } finally { el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: setProjection fires move when the code of the projection has loaded, and unproject gives the new projection then (#2793)',
+            lateProjection.event !== undefined && lateProjection.event === lateProjection.settled && lateProjection.event !== 52.73, JSON.stringify(lateProjection));
         // The synchronous results of queryRenderedFeatures and querySourceFeatures for a GeoJSON source are cut and
         // given back in the projection of the map: on an identity map the point is found at its own place.
         const identityQuery = await page.evaluate(async () => {
