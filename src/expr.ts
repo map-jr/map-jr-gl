@@ -734,11 +734,12 @@ function legacyFunction(v: any, flags: Flags, kind: PropKind, values?: readonly 
     const discrete = kind === 'discrete';
     const stops: any[][] = v.stops ?? [];
     if (stops[0]?.[0] && typeof stops[0][0] === 'object') {
-        // Zoom-and-property function: one property function per zoom level, blended across zoom.
+        // Zoom-and-property function: one property function per zoom level, blended across zoom. As in MapLibre GL JS,
+        // `base` curves the blend between the zoom stops, and the property functions get no base (#2739).
         const zooms = [...new Set(stops.map(s => s[0].zoom as number))].sort((a, b) => a - b);
-        const per = zooms.map(z => legacyFunction({...v, stops: stops.filter(s => s[0].zoom === z).map(s => [s[0].value, s[1]])}, flags, kind, values));
+        const per = zooms.map(z => legacyFunction({...v, base: undefined, stops: stops.filter(s => s[0].zoom === z).map(s => [s[0].value, s[1]])}, flags, kind, values));
         flags.zoom = true;
-        return interpolator(1, zooms, per, c => c.zoom, discrete, undefined, SPACES[v.colorSpace]);
+        return interpolator(v.base ?? 1, zooms, per, c => c.zoom, discrete, undefined, SPACES[v.colorSpace]);
     }
     const outs: Fn[] = stops.map(s => () => s[1]);
     if (v.property === undefined) {
