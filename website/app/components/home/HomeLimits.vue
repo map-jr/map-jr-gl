@@ -13,9 +13,8 @@ const share = (start: string) => {
 };
 const ratio = (value: number) => value.toLocaleString('en', {maximumFractionDigits: 2});
 const missing = [
-    'MapLibre Tiles (MLT) and projections other than Mercator and the globe.',
-    'The expressions <code>within</code> and <code>distance</code>, and <code>text-writing-mode</code>.',
-    'Some paint properties with a value for each feature, such as <code>line-offset</code> and <code>line-blur</code>.',
+    'Projections that a page registers with <code>addProjection</code>. The built-in projections <code>mercator</code>, <code>globe</code>, <code>vertical-perspective</code> and <code>identity</code> are available, and the <code>identity</code> projection does not adapt 3D terrain, custom layers or the scale control.',
+    'The server renderer (<code>renderToSVG</code>, <code>renderToImage</code>) leaves out hillshade, color relief, heatmap layers, hollow lines, image patterns and 3D terrain.',
     'Validation of the style. The library warns about a layer or a property that it cannot draw.',
 ];
 </script>

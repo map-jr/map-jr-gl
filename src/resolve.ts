@@ -44,7 +44,7 @@ export interface SourceInfo {
     /** Contour sources: how to derive lines from their elevation source. */
     contour?: ContourConfig;
     /** GeoJSON sources carry their data; it is handed to the tile workers, which cut tiles from it. */
-    data?: unknown; /** GeoJSON sources: clusters and the id property. */ options?: GeoJSONOptions; tiles: string[]; minzoom: number; maxzoom: number; tileSize: number; attribution?: string; /** A PMTiles archive: its URL and its first bytes (header and root directory). */ head?: {url: string; bytes: Uint8Array}; /** The rows of tiles are counted from the south (`scheme: 'tms'`). */ tms?: boolean; /** Vector sources: the ids of `vector_layers` of the TileJSON (for the compat entry). */ layerIds?: string[]; encoding?: 'terrarium' | 'mapbox' | number[];
+    data?: unknown; /** GeoJSON sources: clusters and the id property. */ options?: GeoJSONOptions; tiles: string[]; minzoom: number; maxzoom: number; tileSize: number; attribution?: string; /** A PMTiles archive: its URL and its first bytes (header and root directory). */ head?: {url: string; bytes: Uint8Array}; /** The rows of tiles are counted from the south (`scheme: 'tms'`). */ tms?: boolean; /** Vector sources: the ids of `vector_layers` of the TileJSON (for the compat entry). */ layerIds?: string[]; encoding?: 'terrarium' | 'mapbox' | number[]; /** A vector source of MapLibre Tiles (`encoding: 'mlt'`). */ mlt?: true;
     /** Vector sources: the property that gives the id of a feature, or such a property for each source layer. */
     promoteId?: string | Record<string, string>;
     /** The area that has tiles: west, south, east, north. A tile outside it is not requested. */
@@ -224,8 +224,9 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
                 if (data === SKIP) return;
             }
             // (`geojsonBuffer` is the buffer of a source that gives none: 128 in the compat entry, as in MapLibre GL JS.)
-            const buffer = raw.buffer ?? geojsonBuffer, tolerance = raw.tolerance;
-            return {type: 'geojson', data, options: raw.cluster || raw.promoteId || raw.filter || raw.generateId || buffer !== undefined || tolerance !== undefined ? {filter: raw.filter, buffer, tolerance, cluster: raw.cluster, clusterRadius: raw.clusterRadius, clusterMaxZoom: raw.clusterMaxZoom, clusterMinPoints: raw.clusterMinPoints, clusterProperties: raw.clusterProperties, promoteId: raw.promoteId, generateId: raw.generateId} : undefined, tiles: [`geojson://${name}/{z}/{x}/{y}`], minzoom: 0, maxzoom: raw.maxzoom ?? 18, tileSize: 512, attribution: raw.attribution};
+            // (The tile workers cut the features in the projection of the map: `identity` is the one other than Mercator.)
+            const buffer = raw.buffer ?? geojsonBuffer, tolerance = raw.tolerance, projection = style.projection?.type === 'identity' ? 'identity' : undefined;
+            return {type: 'geojson', data, options: raw.cluster || raw.promoteId || raw.filter || raw.generateId || buffer !== undefined || tolerance !== undefined || projection ? {projection, filter: raw.filter, buffer, tolerance, cluster: raw.cluster, clusterRadius: raw.clusterRadius, clusterMaxZoom: raw.clusterMaxZoom, clusterMinPoints: raw.clusterMinPoints, clusterProperties: raw.clusterProperties, promoteId: raw.promoteId, generateId: raw.generateId} : undefined, tiles: [`geojson://${name}/{z}/{x}/{y}`], minzoom: 0, maxzoom: raw.maxzoom ?? 18, tileSize: 512, attribution: raw.attribution};
         }
         if ((raw.type === 'image' && raw.url || raw.type === 'video' && raw.urls?.length || raw.type === 'canvas' && raw.canvas) && raw.coordinates?.length === 4) {
             return {type: raw.type, url: raw.url && absolute(raw.url, base), coordinates: raw.coordinates, tiles: [], minzoom: 0, maxzoom: 22, tileSize: 512};
@@ -239,11 +240,6 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
         // An empty tile (HTTP 204, or no tile in a PMTiles archive) is blank, as in MapLibre GL JS 6.17, which does not read
         // `emptyResponse`. The value "missing" warns one time for each source object (#1695).
         if (raw.emptyResponse === 'missing' && !noMissing.has(raw)) { noMissing.add(raw); console.warn(`[map-jr-gl] E1695 The source "${name}": "emptyResponse": "missing" has no effect, and an empty tile draws nothing, as in MapLibre GL JS. Remove "emptyResponse".`); }
-        if (raw.type === 'vector' && raw.encoding === 'mlt') {
-            // MapLibre Tiles are not decoded (#1436): the source is left out, and reported one time for the source object (#1438).
-            badOnce(raw, () => new Error(`[map-jr-gl] E1438 The source "${name}" has encoding "mlt". MapLibre Tiles are not supported; use tiles with encoding "mvt".`));
-            return;
-        }
         let src = raw;
         if (typeof src.url === 'string' && src.url.startsWith(PM_PREFIX)) {
             // A PMTiles archive: its header supplies the zoom range, and tiles are addressed inside the archive.
@@ -271,6 +267,8 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             // the engine checks them, see `setStyle` there.)
             encoding: raw.type !== 'raster-dem' ? undefined : src.encoding === 'custom' ? [src.redFactor ?? 1, src.greenFactor ?? 1, src.blueFactor ?? 1, src.baseShift ?? 0] : src.encoding === 'terrarium' ? 'terrarium' : 'mapbox',
             head: src.head,
+            // (A vector source with `encoding: 'mlt'`, from the source or its TileJSON: the part `mlt` of the worker decodes its tiles; #1436.)
+            mlt: raw.type === 'vector' && src.encoding === 'mlt' || undefined,
             promoteId: raw.type === 'vector' ? raw.promoteId : undefined,
             layerIds: Array.isArray(src.vector_layers) ? src.vector_layers.map((l: any) => String(l?.id)) : undefined,
         };
@@ -361,3 +359,5 @@ export async function loadSprite(url: string, highDensity: boolean, fetchFn: typ
 export function promoteIds(style: ResolvedStyle): Record<string, string | Record<string, string>> {
     return Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.promoteId != null).map(([name, s]) => [name, s.promoteId!]));
 }
+/** The vector sources with `encoding: 'mlt'`, whose tiles are MapLibre Tiles (#1436). */
+export const mltSources = (style: ResolvedStyle) => Object.keys(style.sources).filter(name => style.sources[name].mlt);

@@ -41,7 +41,7 @@ new `key`.
 |---|---|---|---|
 | [`mapStyle`](#mapstyle) **required** | `string \| StylePair \| StyleSpecification` | | The style: a style object, the URL of a style, or `{light, dark}`, of which the map draws the style that matches `colorScheme`. |
 | [`view`](#view) | [`ViewInput`](types.md#viewinput)` \| null` | | The view that the application controls, for `v-model:view`. |
-| `initialView` | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing and pitch, or `bounds` to fit. |
+| `initialView` | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. |
 | `sources` | `Record<string, SourceInput> \| null` | | Sources to add to the style, by id. |
 | `layers` | `LayerInput[] \| null` | | Layers to add to the style. |
 | [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source. |
@@ -62,7 +62,7 @@ new `key`.
 | `locale` | `Record<string, string> \| null` | | The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. |
 | `padding` | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the map that the view keeps free: one number, or `{top, right, bottom, left}`. |
 | `controls` | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
-| `projection` | `ProjectionSpecification \| null` | | The projection, `{type: 'globe'}` or `{type: 'mercator'}`. |
+| `projection` | `ProjectionSpecification \| null` | | The projection, `{type: 'globe'}`, `{type: 'mercator'}` or `{type: 'identity'}`. |
 | `globalState` | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | `transformRequest` | `RequestTransform \| null` | | A function that changes a request before the map sends it, as `transformRequest` of MapLibre GL JS. |
 | `renderer` | `Renderer \| null` | `'auto'` | The thread that renders the map. |

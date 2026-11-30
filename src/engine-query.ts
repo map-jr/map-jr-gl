@@ -7,7 +7,7 @@
 // The functions below run as methods of the engine (src/engine.ts): each is called with `fn.call(this, ...)` and reads
 // the members of the engine, as the functions of 3D terrain do (src/terrain.ts). The build gives each `this.name` the
 // same short name in every file (scripts/private-names.mjs). They answer from tile data, independent of what is drawn.
-import {EXTENT, clamp, mercX, mercY} from './geo.ts';
+import {EXTENT, clamp} from './geo.ts';
 import {pickImage, type Feature} from './expr.ts';
 import {overlaps} from './tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from './style.ts';
@@ -89,12 +89,12 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
                 if (asked.has(key)) continue;
                 const [z, x, y] = key.split('/').map(Number);
                 jobs.push(queryBackend.call(this, name, z, x, y).query(tileURL(src, z, x, y, this.dpr), {
-                    source: name, z, zoom: Math.max(z, Math.floor(this.tr.zoom)), x, y, px: 0, py: 0, radius: 0, box: [-1e6, -1e6, -1e6 + 1, -1e6 + 1], geometry: true,
+                    source: name, proj: this.tr.proj.name, z, zoom: Math.max(z, Math.floor(this.tr.zoom)), x, y, px: 0, py: 0, radius: 0, box: [-1e6, -1e6, -1e6 + 1, -1e6 + 1], geometry: true,
                     sets: [{at, layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: 0, ring: s.ring}],
                 }));
             }
             for (const t of tiles) jobs.push(queryBackend.call(this, name, t.z, t.x, t.y).query(tileURL(src, t.z, t.x, t.y, this.dpr), {
-                source: name, z: t.z, zoom: Math.max(t.z, Math.floor(this.tr.zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, move, t.scale), geometry: c.geometry || exact,
+                source: name, proj: this.tr.proj.name, z: t.z, zoom: Math.max(t.z, Math.floor(this.tr.zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, move, t.scale), geometry: c.geometry || exact,
                 sets: sets.map(s => ({at: wants.get(s.layer)?.get(`${t.z}/${t.x}/${t.y}`) ?? (wants.has(s.layer) ? [] : undefined), layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: s.radius * t.scale, ring: s.ring, size: s.size && (s.radius || s.size.scale) ? {...s.size, scale: t.scale * (s.size.scale ?? 1)} : undefined})),
             }));
         }
@@ -105,7 +105,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
         const L = radii.has(f.layer!) && this.layers.find((l: CompiledLayer) => l.id === f.layer);
         if (L && !underIcon.call(this, L, f, c.box, radii.get(f.layer!)!, shown.get(f.layer!)!)) return false;
         const circle = circles.get(f.layer!);
-        if (circle && !circleCenters(f.geometry!).some(([lng, lat]) => circleTouches(this.tr, ...movedCenter(this.tr, circle, mercX(lng), mercY(lat)), c.box, circleRadius(circle, f, this.states.f[f.source]), circle.pitch!))) return false;
+        if (circle && !circleCenters(f.geometry!).some(([lng, lat]) => circleTouches(this.tr, ...movedCenter(this.tr, circle, this.tr.proj.x(lng, lat), this.tr.proj.y(lng, lat)), c.box, circleRadius(circle, f, this.states.f[f.source]), circle.pitch!))) return false;
         if ((L || circle) && !c.geometry) delete f.geometry;
         const key = featureKey(f);
         return !key || (seen.has(key) ? false : (seen.add(key), true));
@@ -119,7 +119,7 @@ export async function queryFeatures(this: any, c: Extract<Command, {type: 'query
         // The tolerance is given in screen pixels at the queried zoom.
         const radius = c.radius * EXTENT / (512 * 2 ** (zoom - z));
         return queryBackend.call(this, name, z, t.x, t.y).query(tileURL(src, z, t.x, t.y, this.dpr), {
-            source: name, z, x: t.x, y: t.y, px: t.u * EXTENT, py: t.v * EXTENT, radius,
+            source: name, proj: this.tr.proj.name, z, x: t.x, y: t.y, px: t.u * EXTENT, py: t.v * EXTENT, radius,
             sourceLayers: c.sourceLayers, filter: c.filter, geometry: c.geometry,
         });
     });
@@ -206,17 +206,17 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
         const [x, y] = tr.project(lng, lat);
         if (near) return x >= box[0] - radius && x <= box[2] + radius && y >= box[1] - radius && y <= box[3] + radius;
         // (On a tilted map or the globe a near icon is larger and a far icon is smaller, as it is drawn.)
-        const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, mercX(lng) * EXTENT, mercY(lat) * EXTENT)[2] : 0;
+        const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT)[2] : 0;
         const pitch = L.p.textPitch.eval(z, f), align = L.p.textAlign.eval(z, f);
         if (pitch === 'map' || pitch !== 'viewport' && align === 'map') {
-            const [x0, y0, x1, y1] = groundIconBox.call(this, L, f, image.width / image.pixelRatio, image.height / image.pixelRatio, turn, mercX(lng), mercY(lat), depth, align === 'map'), [mx, my] = this.iconMove(L, mercX(lng), mercY(lat), x, y);
+            const [x0, y0, x1, y1] = groundIconBox.call(this, L, f, image.width / image.pixelRatio, image.height / image.pixelRatio, turn, tr.proj.x(lng, lat), tr.proj.y(lng, lat), depth, align === 'map'), [mx, my] = this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y);
             return x0 + mx <= box[2] && x1 + mx >= box[0] && y0 + my <= box[3] && y1 + my >= box[1];
         }
         // (The box has the perspective ratio also for a layer with `icon-offset`, whose icon is drawn without it, as the
         // collision box of MapLibre GL JS has: see `CompiledLayer.fixedSize` (#2168).)
         const k = depth > 0 ? Math.min(4, 0.5 + 0.5 * tr.cameraDistance / depth) : 1, size = L.p.iconSize.eval(z, f) * k;
         // (An icon is found on its collision box, with `icon-padding` times the ratio, as in MapLibre GL JS.)
-        const [x0, y0, x1, y1] = this.iconBox(L, image.width / image.pixelRatio, image.height / image.pixelRatio, size, turn, padBy(L.p.iconPadding.eval(z, f), k), f, this.iconMove(L, mercX(lng), mercY(lat), x, y));
+        const [x0, y0, x1, y1] = this.iconBox(L, image.width / image.pixelRatio, image.height / image.pixelRatio, size, turn, padBy(L.p.iconPadding.eval(z, f), k), f, this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y));
         return x + x0 <= box[2] && x + x1 >= box[0] && y + y0 <= box[3] && y + y1 >= box[1];
     });
 }
@@ -234,7 +234,7 @@ function groundIconBox(this: any, L: CompiledLayer, f: Feature, w: number, h: nu
     const [l, t, r, b] = boxAround(ox * Math.cos(turn) - oy * Math.sin(turn), ox * Math.sin(turn) + oy * Math.cos(turn), w * size, h * size, turn, L.p.iconPadding.eval(z, f));
     // (A pixel on the ground is longer on the globe away from the center, as in `groundFrame` of placement.ts.)
     const k = flatSize(tr, depth) / tr.worldSize * (1 + tr.globeness * (Math.cosh(Math.PI * (1 - 2 * my)) * Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180) - 1));
-    const a = turns ? 0 : tr.bearing * Math.PI / 180, c = Math.cos(a) * k, s = Math.sin(a) * k, out = [Infinity, Infinity, -Infinity, -Infinity];
+    const a = turns ? 0 : tr.turn * Math.PI / 180, c = Math.cos(a) * k, s = Math.sin(a) * k, out = [Infinity, Infinity, -Infinity, -Infinity];
     for (const u of [l, (l + r) / 2, r]) for (const v of [t, (t + b) / 2, b]) {
         const [px, py] = tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, (mx + u * c - v * s) * EXTENT, (my + u * s + v * c) * EXTENT);
         out[0] = Math.min(out[0], px); out[1] = Math.min(out[1], py); out[2] = Math.max(out[2], px); out[3] = Math.max(out[3], py);
@@ -272,7 +272,7 @@ function labelInPolygon(this: any, g: NonNullable<QueriedFeature['geometry']>, b
  */
 function iconReach(this: any, L: CompiledLayer): [number, number, number, number] | null {
     // (The answer is kept while the tiles, the images and the view are the same: a question comes with each move of the pointer.)
-    const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}`, kept = this.reaches.get(L.id);
+    const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}|${tr.roll}`, kept = this.reaches.get(L.id);
     if (kept?.at === at) return kept.reach;
     const names = new Set<string>(), each = L.p.iconAnchor.dd || L.p.iconOffset.dd || L.p.iconRotate.dd || L.p.iconAlign.dd;
     // (`icon-padding` is taken as its largest side on every side.)

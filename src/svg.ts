@@ -330,7 +330,9 @@ export function renderSVG(s: SVGScene): string {
                 continue;
             }
             const rot = turn(l.x, l.y, l.angle, l.frame);
-            shaped.lines.forEach((line, i) => {
+            // Vertical text (`text-writing-mode`): each line is a column, from the right (see `Shaped.columns`).
+            if (shaped.columns) shaped.lines.forEach((line, i) => body.push(`<text x="${num(l.x + (shaped.width / 2 - (i + 0.5) * shaped.lineHeight) * k)}" y="${num(l.y - shaped.height / 2 * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${escapeXML(line.text)}</text>`));
+            else shaped.lines.forEach((line, i) => {
                 const y = l.y + (lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1)) * k;
                 const x = l.x + (l.justify ?? src.justify) * (line.width - shaped.width) / 2 * k;
                 // Images inside the text sit on the line where a glyph would, at their own size, as in the browser (see `iconQuads`).

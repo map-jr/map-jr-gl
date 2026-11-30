@@ -2,7 +2,7 @@
 import {launch, browserName, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
-import {solidPNG} from './png.mjs';
+import {halvesPNG, solidPNG} from './png.mjs';
 
 const browser = await launch();
 const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
@@ -725,6 +725,26 @@ for (const renderer of renderers) {
         check(globeName, globeTerrain.raised > globeTerrain.flat * 1.003 && globeTerrain.ground === 8000, JSON.stringify(globeTerrain));
         }
 
+        // #2718: the relief is drawn at every pitch, as in MapLibre GL JS. The ground is 1000 m everywhere with an exaggeration
+        // of 2, and the height of the center is 2000 m at pitch 0 as well (it was 0 below 10 degrees of pitch).
+        const pitchName = `[${renderer}] 3D terrain is drawn at pitch 0: the height of the center is the height of the ground times the exaggeration (#2718)`;
+        if (!decodes) skip(pitchName, 'no OffscreenCanvas in workers');
+        else {
+        const pitchZero = await page.evaluate(async renderer => {
+            const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(131,232,0)'; g.fillRect(0, 0, 256, 256); // 1000 m in the terrarium encoding
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 6}}, terrain: {source: 'dem', exaggeration: 2}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]};
+            const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 4, pitch: 0}, renderer, attribution: false});
+            await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
+            let ground = 0;
+            for (let i = 0; i < 50 && !ground; i++) { await new Promise(r => setTimeout(r, 100)); ground = Math.round(host._map.getCenterElevation()); }
+            host.destroy(); el.remove();
+            return ground;
+        }, renderer);
+        check(pitchName, pitchZero === 2000, String(pitchZero));
+        }
+
         // `terrain` of the description (#1104): `null` gives a flat map also when the style has a `terrain`, no field or
         // `undefined` gives the terrain of the style, and `patch` goes back and forth. The terrain is read from the style
         // that the map has, so no elevation tile needs to be decoded.
@@ -860,6 +880,30 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] projection: the description replaces the projection of the style, null gives it back, and globe() switches it`,
             JSON.stringify(projection) === JSON.stringify({start: 'globe', cleared: 'vertical-perspective', mercator: 'mercator', again: 'mercator', clicked: 'globe', kept: 'globe', events: ['globe', 'vertical-perspective', 'mercator', 'globe']}), JSON.stringify(projection));
+
+        // 3b1. The projection `identity` of MapLibre GL JS 6 (#1729): x is the longitude and y the latitude, tile 0/0/0
+        // spans -90..90. Two maps on one page, one in `identity` and one in Mercator, each keep their own: a point of a
+        // GeoJSON source is drawn and found where its projection puts it, and the tile workers give its position back.
+        const identity = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [-30, -30]}}]};
+            const style = {version: 8, sources: {g: {type: 'geojson', data}}, layers: [{id: 'bg', type: 'background'}, {id: 'c', type: 'circle', source: 'g', paint: {'circle-radius': 6}}]};
+            const make = projection => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+                return {el, host: t.lib.createMap(el, {style, projection, center: [0, 0], zoom: 0, renderer, attribution: false})};
+            };
+            const maps = [make({type: 'identity'}), make(undefined)];
+            await Promise.all(maps.map(m => new Promise(r => m.host.state.subscribe(s => s.idle, i => i && r()))));
+            for (const [name, {host}] of [['identity', maps[0]], ['mercator', maps[1]]]) {
+                const p = host.project([-30, -30]), found = await host.queryFeatures({x: p.x, y: p.y}, {layers: ['c']});
+                out[name] = [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10, found.length, ...(found[0]?.geometry?.coordinates ?? []).map(v => Math.round(v * 10) / 10)];
+            }
+            for (const m of maps) { m.host.destroy(); m.el.remove(); }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        // (In identity, [-30, -30] is a third of the 512 px world from its west edge and two thirds down: 150 - 512 / 6 and 100 + 512 / 6.)
+        check(`[${renderer}] projection identity: two maps on one page keep their own projection, and a GeoJSON point is drawn and found where identity puts it (#1729)`,
+            JSON.stringify(identity) === JSON.stringify({identity: [64.7, 185.3, 1, -30, -30], mercator: [107.3, 144.8, 1, -30, -30]}), JSON.stringify(identity));
 
         // 3b2. `globalState` of the description (#486): a value replaces the default in `state` of the style, a change in
         // update() changes the paint without a new request of the style, a name left out gives the default back, and a
@@ -1545,6 +1589,28 @@ for (const renderer of renderers) {
             check(`[${renderer}] state.view.bounds follows a move and a new size of the map`,
                 !!moved && moved[0][0] < 30 && moved[1][0] > 30 && !!wider && wider[1][0] - wider[0][0] > 1.9 * (moved[1][0] - moved[0][0]), JSON.stringify({moved, wider}));
         }
+        // 3d. The roll (#1708): `initialView`, `view` and `moveTo` take `roll`, `state.view` has it, the map turns with it, and roll events fire.
+        const rolled = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const events = [];
+            const spec = {style: {version: 8, sources: {}, layers: []}, initialView: {center: [0, 0], zoom: 4, roll: 30}, renderer, attribution: false}, host = t.lib.createMap(el, spec);
+            for (const type of ['rollstart', 'rollend']) host.listen(type, () => events.push(type));
+            await new Promise(r => { host.state.subscribe(s => s.loaded, l => l && r()); setTimeout(r, 5000); });
+            const first = host.state.get().view.roll, east = host.project([5, 0]);
+            const done = new Promise(r => { host.listen('rollend', () => setTimeout(r, 50)); setTimeout(r, 3000); });
+            host.moveTo({roll: -40, duration: 300});
+            await done;
+            const eased = host.state.get().view.roll, easeEvents = events.join();
+            host.update({...spec, view: {center: [0, 0], zoom: 4, roll: 90}});
+            await new Promise(r => setTimeout(r, 300));
+            const viewed = host.state.get().view.roll, up = host.project([5, 0]);
+            host.destroy(); el.remove();
+            return {first, east, eased, viewed, up, easeEvents};
+        }, renderer);
+        // (At a pitch of 0 a roll of 90 puts a place east of the center above it.)
+        check(`[${renderer}] initialView, moveTo and view take roll, state.view.roll follows it, and the map turns with it (#1708)`,
+            rolled.first === 30 && rolled.east?.y < 75 && rolled.eased === -40 && rolled.viewed === 90 && Math.abs(rolled.up?.x - 100) < 1 && rolled.up?.y < 75 - 50
+            && rolled.easeEvents === 'rollstart,rollend', JSON.stringify(rolled));
 
         // 3d. A source of `extend` gets its features from `data`; an owned view with only some fields that equals a reported view does not move the map (#33).
         const extendData = await page.evaluate(async renderer => {
@@ -1949,9 +2015,9 @@ for (const renderer of renderers) {
             const merc = t.lib.createMap(div(), {...base, style: {...t.style, projection: {type: 'mercator'}}});
             await idle(merc);
             const mercSaid = said.length;
-            const other = t.lib.createMap(div(), {...base, style: {...t.style, projection: {type: 'identity'}}});
+            const other = t.lib.createMap(div(), {...base, style: {...t.style, projection: {type: 'EPSG:2193'}}});
             await idle(other);
-            other._map.setStyle({...t.style, projection: {type: 'identity'}});
+            other._map.setStyle({...t.style, projection: {type: 'EPSG:2193'}});
             await idle(other);
             const otherSaid = said.splice(0);
             const globe = t.lib.createMap(div(), {...base, style: {...t.style, projection: {type: 'globe'}}});
@@ -1962,8 +2028,8 @@ for (const renderer of renderers) {
             merc.destroy(); other.destroy(); globe.destroy();
             return {mercSaid, otherSaid, globeSaid: said};
         }, renderer);
-        check(`[${renderer}] a style with the projection "identity" writes one warning, "mercator" none, and "globe" none, also for its buildings`,
-            proj.mercSaid === 0 && proj.otherSaid.length === 1 && proj.otherSaid[0] === '[map-jr-gl] E238 The style has the projection "identity", which is not supported, so the map uses "mercator".'
+        check(`[${renderer}] a style with the projection "EPSG:2193" writes one warning, "mercator" none, and "globe" none, also for its buildings`,
+            proj.mercSaid === 0 && proj.otherSaid.length === 1 && proj.otherSaid[0] === '[map-jr-gl] E238 The style has the projection "EPSG:2193", which is not supported, so the map uses "mercator".'
             && proj.globeSaid.length === 0, JSON.stringify(proj));
 
         // 3b. A description with no style (only the changed fields) throws at once with a message, and the map is not harmed.
@@ -2163,6 +2229,30 @@ for (const renderer of renderers) {
         check(`[${renderer}] a sprite of the description: added to the sprite of the style and named id:name, a sprite that does not load is an error, and the sprite goes with the field`,
             ofSprite === '#80f' && spriteGone.some(e => e.includes('test-sprite-495/missing')) && !withoutSprite.includes('#80f'),
             JSON.stringify({ofSprite, spriteGone, withoutSprite}));
+
+        // #2672: a stretched icon from a sprite sheet does not show a sliver of the next image of the sheet. The sheet has a green
+        // image and a red image side by side, and `icon-text-fit` draws the green one much larger. A pixel that mixes green with red is a sliver.
+        // (`icon-size` is not 1, because an icon of size 1 on a still map reads single texels and has no sliver.)
+        await page.route(/\/test-sprite-2672\//, route => {
+            if (route.request().url().includes('.json')) return route.fulfill({contentType: 'application/json', body: JSON.stringify({a: {x: 0, y: 0, width: 20, height: 20, pixelRatio: 1}, b: {x: 20, y: 0, width: 20, height: 20, pixelRatio: 1}})});
+            route.fulfill({contentType: 'image/png', body: halvesPNG(40, 20, [0x00, 0xc0, 0x00], [0xff, 0x00, 0x00])});
+        });
+        await page.evaluate(() => {
+            const t = window.t, c = t.host.unproject({x: 450, y: 300});
+            t.host.update(t.spec = {...t.spec, style: {...t.style, sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                layers: [...t.style.layers.filter(l => l.type !== 'symbol'), {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'sheet:a', 'icon-text-fit': 'both', 'icon-text-fit-padding': [20, 40, 20, 40], 'icon-size': 1.2,
+                    'text-field': 'Here', 'text-size': 14, 'icon-allow-overlap': true, 'text-allow-overlap': true}}]}, sprite: [{id: 'sheet', url: '/test-sprite-2672/sheet'}]});
+        });
+        await page.waitForTimeout(1500);
+        const sliver = await page.evaluate(async png => {
+            const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
+            c.drawImage(bitmap, 0, 0);
+            let green = 0, red = 0;
+            for (let y = 240; y < 360; y++) { const d = c.getImageData(350, y, 200, 1).data; for (let i = 0; i < d.length; i += 4) { if (d[i] < 80 && d[i + 1] > 120 && d[i + 2] < 80) green++; if (d[i] > 30 && d[i + 1] > 40 && d[i + 2] < 40) red++; } }
+            return {green, red};
+        }, (await page.screenshot()).toString('base64'));
+        check(`[${renderer}] a stretched icon of a sprite sheet shows none of the next image of the sheet at its edge (#2672)`, sliver.green > 2000 && sliver.red === 0, JSON.stringify(sliver));
+        await page.evaluate(() => { const t = window.t, {sprite: _, ...rest} = t.spec; t.host.update(t.spec = {...rest, style: t.style}); });
 
         // #1194: a change of `sprite` alone loads the new sprite files only. The style is not requested again, and a layer that
         // the application added to the map stays (a restyle removes it).
@@ -2390,6 +2480,30 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] a question for drawn features finds a feature of a symbol layer where its icon is drawn: for each anchor, for an icon from a buffer and a placed icon, and for a larger icon`,
             reach.bottom === '1010' && reach.top === '0100' && reach.placed === '1010' && reach.large === '110' && reach.own === '3,1|3,1|||2|', JSON.stringify(reach));
+
+        // Each symbol layer draws its icons and then its text, in the order of the layers, as in MapLibre GL JS (#2750): a
+        // green letter of 20 pixels in an earlier layer is hidden by the square of 40 pixels of a later layer at the same
+        // point, and shows when its layer comes after the icon. (A sort key places the icon with the labels.)
+        const layered = {};
+        for (const text of ['below', 'above']) {
+            await page.evaluate(async text => {
+                const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.spot({'symbol-sort-key': 1}, text);
+                for (const L of style.layers) if (L.id === 'spot-text') { L.layout = {...L.layout, 'text-field': 'x', 'text-size': 20, 'text-allow-overlap': true, 'text-ignore-placement': true}; L.paint = {'text-color': '#0f0'}; }
+                t.host.update(t.spec = {...t.spec, style, images: {square: t.square('#f0f')}});
+                await wait(300); await t.settle();
+            }, text);
+            const png = (await page.screenshot()).toString('base64');
+            layered[text] = await page.evaluate(async png => {
+                const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
+                c.drawImage(bitmap, 0, 0);
+                const d = c.getImageData(0, 0, bitmap.width, bitmap.height).data;
+                let green = 0, magenta = 0;
+                for (let i = 0; i < d.length; i += 4) { if (d[i] < 80 && d[i + 1] > 180 && d[i + 2] < 80) green++; if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] > 200) magenta++; }
+                return {green, magenta};
+            }, png);
+        }
+        check(`[${renderer}] each symbol layer draws its icons and then its text in the order of the layers: the icon of a later layer hides the text of an earlier one, and the text of a later layer is drawn over the icon (#2750)`,
+            layered.below.magenta > 1000 && layered.below.green === 0 && layered.above.magenta > 1000 && layered.above.green > 20, JSON.stringify(layered));
 
         // An icon is found on its collision box, which has `icon-padding` around the picture, as in MapLibre GL JS (#2038).
         // The square of 40 pixels stands on its point: its sides are 20 pixels left and right of the point.
@@ -4262,6 +4376,67 @@ for (const renderer of ['main', 'worker']) {
             out.removed && out.idle && typeof out.features === 'number' && out.features > 0, JSON.stringify(out));
     } catch (e) { check('the test of a map removed during its restart was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
+}
+// `*-layer-blend` (#2758): each value draws the formula B(backdrop, source) of the W3C Compositing specification
+// (https://www.w3.org/TR/compositing-1/#blending). An opaque fill covers one column for each value over an opaque
+// background of another color, so the pixel in the middle of a column is B itself, computed here from the formulas.
+{
+    const lum = c => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    const clip = c => {
+        const l = lum(c), lo = Math.min(...c), hi = Math.max(...c);
+        if (lo < 0) c = c.map(v => l + (v - l) * l / (l - lo));
+        if (hi > 1) c = c.map(v => l + (v - l) * (1 - l) / (hi - l));
+        return c;
+    };
+    const setLum = (c, l) => clip(c.map(v => v + l - lum(c)));
+    const sat = c => Math.max(...c) - Math.min(...c);
+    const setSat = (c, s) => { const lo = Math.min(...c), d = sat(c); return c.map(v => d > 0 ? (v - lo) * s / d : 0); };
+    const each = f => (b, s) => b.map((v, i) => f(v, s[i]));
+    const hard = (b, s) => s <= 0.5 ? 2 * b * s : 1 - 2 * (1 - b) * (1 - s);
+    const modes = {
+        normal: (b, s) => s, multiply: each((b, s) => b * s), screen: each((b, s) => b + s - b * s), overlay: each((b, s) => hard(s, b)),
+        darken: each(Math.min), lighten: each(Math.max), difference: each((b, s) => Math.abs(b - s)), exclusion: each((b, s) => b + s - 2 * b * s),
+        'hard-light': each(hard), 'plus-lighter': each((b, s) => Math.min(1, b + s)),
+        'soft-light': each((b, s) => s <= 0.5 ? b - (1 - 2 * s) * b * (1 - b) : b + (2 * s - 1) * ((b <= 0.25 ? ((16 * b - 12) * b + 4) * b : Math.sqrt(b)) - b)),
+        'color-dodge': each((b, s) => b === 0 ? 0 : s === 1 ? 1 : Math.min(1, b / (1 - s))),
+        'color-burn': each((b, s) => b === 1 ? 1 : s === 0 ? 0 : 1 - Math.min(1, (1 - b) / s)),
+        hue: (b, s) => setLum(setSat(s, sat(b)), lum(b)), saturation: (b, s) => setLum(setSat(b, sat(s)), lum(b)),
+        color: (b, s) => setLum(s, lum(b)), luminosity: (b, s) => setLum(b, lum(s)),
+    };
+    // (The red of the backdrop is below 0.25 and the source has channels above and below 0.5, so that soft-light takes each branch.)
+    const below = [51, 153, 204], above = [204, 102, 77], names = Object.keys(modes);
+    const want = names.map(n => modes[n](below.map(v => v / 255), above.map(v => v / 255)).map(v => Math.round(v * 255)));
+    for (const renderer of renderers) {
+        const page = await browser.newPage({viewport: {width: 640, height: 80}});
+        try {
+            await page.goto(origin + '/bench');
+            await page.evaluate(async ({renderer, names, below, above}) => {
+                const lib = await import('/dist/map-jr-gl.js');
+                const idle = async map => { for (const end = Date.now() + 20000; !map.state.get().idle && Date.now() < end;) await new Promise(r => setTimeout(r, 50)); };
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:640px;height:80px;z-index:9'}));
+                const background = {id: 'bg', type: 'background', paint: {'background-color': `rgb(${below})`}};
+                const spec = {style: {version: 8, sources: {}, layers: [background]}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
+                const map = lib.createMap(el, spec);
+                await idle(map);
+                // One column of 30 pixels for each of the 17 values, 6 pixels apart.
+                const column = i => { const [w, n] = map.unproject({x: 36 * i + 3, y: 10}), [e, s] = map.unproject({x: 36 * i + 33, y: 70}); return [[w, n], [e, n], [e, s], [w, s], [w, n]]; };
+                const sources = Object.fromEntries(names.map((n, i) => [n, {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [column(i)]}}}]));
+                const layers = names.map(n => ({id: n, type: 'fill', source: n, paint: {'fill-color': `rgb(${above})`, 'fill-antialias': false, 'fill-layer-blend': n}}));
+                map.update({...spec, style: {version: 8, sources, layers: [background, ...layers]}});
+                await new Promise(r => setTimeout(r, 300));
+                await idle(map);
+                await new Promise(r => setTimeout(r, 300));
+            }, {renderer, names, below, above});
+            const got = await page.evaluate(async ({png, count}) => {
+                const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
+                c.drawImage(bitmap, 0, 0);
+                return Array.from({length: count}, (_, i) => Array.from(c.getImageData(36 * i + 18, 40, 1, 1).data.slice(0, 3)));
+            }, {png: (await page.screenshot()).toString('base64'), count: names.length});
+            const wrong = names.flatMap((n, i) => want[i].some((v, k) => Math.abs(v - got[i][k]) > 3) ? [`${n}: ${got[i]} (want ${want[i]})`] : []);
+            check(`[${renderer}] each value of *-layer-blend draws the formula of the W3C Compositing specification over an opaque backdrop (#2758)`, !wrong.length, wrong.join('; '));
+        } catch (e) { check(`[${renderer}] the test of the values of *-layer-blend was completed`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
 }
 // A warning about an unsupported expression comes once on the page, not once for each thread that compiles the layer (#1141).
 for (const renderer of renderers) {
@@ -6155,6 +6330,52 @@ if ((only ?? 'main') === 'main') {
         }, b64);
         check('the globe shows no pinholes along the seam between tiles of zoom 2 and zoom 3 (#2558)', holes.n === 0 && holes.gray > 100000, JSON.stringify(holes));
     } catch (e) { check('the seam between tiles of zoom 2 and zoom 3 on the globe was checked', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
+// The cap of the north pole above 85.05° is drawn by each tile of the top row as a fan of long thin triangles to the
+// pole (#2664). At [0, 85], zoom 3, the pole is above the view, and two tiles that meet there left pixels of the page
+// (magenta) between their fans. Each fan of an opaque layer now reaches a little past the sides of its tile. A raster of
+// gray tiles and a background are checked, in both renderers. A raster with raster-opacity 0.5 draws the fans without
+// the overlap, which it would show as darker lines: there the cap must have one color, and its holes are not counted.
+for (const renderer of renderers) for (const kind of ['raster', 'background', 'raster 0.5']) {
+    const page = await browser.newPage({viewport: {width: 800, height: 600}});
+    try {
+        await page.route(/\/pole-cap-2664\/\d+\/\d+\/\d+\.png/, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, [0x88, 0x88, 0x88])}));
+        await page.goto(`${origin}/bench`);
+        await page.evaluate(async ({renderer, kind}) => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:99;background:#f0f'}));
+            const style = kind !== 'background'
+                ? {version: 8, sources: {r: {type: 'raster', tiles: [location.origin + '/pole-cap-2664/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r', paint: {'raster-fade-duration': 0, 'raster-opacity': kind === 'raster' ? 1 : 0.5}}]}
+                : {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#888'}}]};
+            window.host2664 = lib.createMap(el, {style, projection: {type: 'globe'}, initialView: {center: [0, 85], zoom: 3}, renderer, attribution: false});
+            await new Promise(r => { const off = window.host2664.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); setTimeout(r, 15000); });
+        }, {renderer, kind});
+        const b64 = (await page.screenshot({clip: {x: 0, y: 0, width: 800, height: 600}})).toString('base64');
+        const holes = await page.evaluate(async ({b64, kind}) => {
+            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: 800, height: 600}).getContext('2d'); c.drawImage(img, 0, 0);
+            const d = c.getImageData(0, 0, 800, 600).data, back = (x, y) => { const k = (y * 800 + x) * 4; return d[k] > 230 && d[k + 1] < 40 && d[k + 2] > 230; };
+            // A hole is a pixel of the page with a pixel of the globe within 4 px on each of its four sides. Only the
+            // holes in the cap count here (the seams of tiles below 85.05° are #2663).
+            const inCap = (x, y) => window.host2664.unproject({x, y})[1] > 85.06, at = [];
+            for (let y = 5; y < 595; y++) for (let x = 5; x < 795; x++) {
+                if (!back(x, y)) continue;
+                const near = (dx, dy) => [1, 2, 3, 4].some(s => !back(x + dx * s, y + dy * s));
+                if (near(-1, 0) && near(1, 0) && near(0, -1) && near(0, 1) && inCap(x, y)) at.push([x, y]);
+            }
+            // The points of a grid of 10 px in the cap, and those of them that have the color of the cap: gray, or gray
+            // at half opacity over magenta (#c344c3).
+            const want = kind === 'raster 0.5' ? [0xc3, 0x44] : [0x88, 0x88];
+            let cap = 0, gray = 0;
+            for (let y = 5; y < 595; y += 10) for (let x = 5; x < 795; x += 10) if (inCap(x, y)) { const k = (y * 800 + x) * 4; cap++; if (Math.abs(d[k] - want[0]) < 8 && Math.abs(d[k + 1] - want[1]) < 8) gray++; }
+            // The pixels of the cap that a semi-transparent raster drew twice: darker than #c344c3.
+            let twice = 0;
+            if (kind === 'raster 0.5') for (let y = 5; y < 595; y++) for (let x = 5; x < 795; x++) { const k = (y * 800 + x) * 4; if (d[k] < 0xc3 - 12 && d[k + 1] > 0x44 + 12 && inCap(x, y)) twice++; }
+            return {n: kind === 'raster 0.5' ? 0 : at.length, at: at.slice(0, 4), cap, gray, twice};
+        }, {b64, kind});
+        check(`${renderer}: the ${kind} on the globe fills the cap of the pole at [0, 85], zoom 3, once (#2664)`, holes.n === 0 && holes.twice === 0 && holes.cap > 1000 && holes.gray === holes.cap, JSON.stringify(holes));
+    } catch (e) { check(`${renderer}: the cap of the pole on the globe was checked (${kind})`, false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // A text-font stack without glyphs is a CSS family list (#927): each name is tried in order before fontFamily, and a

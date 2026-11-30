@@ -617,6 +617,21 @@ for (const mode of renderers) {
         }, mode);
         check(`[${mode}] compat: the query box of a line icon on a pitched map adds icon-padding on the ground, as MapLibre GL JS (#2638)`,
             linePad.far && linePad.near && Math.abs(linePad.far[0] - 39) <= 1 && Math.abs(linePad.far[1] - 17) <= 1 && Math.abs(linePad.near[0] - 42) <= 1 && Math.abs(linePad.near[1] - 22) <= 1, JSON.stringify(linePad));
+        // A vertical label (`text-writing-mode`) is found at a point inside its column, below and above the point of the
+        // feature, and not beside the column (#1009). The text is 4 ideographs of 24 pixels: a column 24 wide and 96 tall.
+        const column = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:60'}));
+            const map = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {name: 'v'}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': '地図地図', 'text-size': 24, 'text-writing-mode': ['vertical'], 'text-allow-overlap': true}}]}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const c = map.project([0, 0]), hit = async (dx, dy) => (await map.queryRenderedFeatures([c.x + dx, c.y + dy], {layers: ['t']})).length;
+            const out = {below: await hit(0, 40), above: await hit(0, -40), beside: await hit(40, 0)};
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] compat: queryRenderedFeatures finds a vertical label in its column and not beside it (#1009)`, column.below === 1 && column.above === 1 && column.beside === 0, JSON.stringify(column));
         // On a pitched map circle-translate moves the center of a circle in tile units for both anchors, as MapLibre GL JS
         // does: [0, 60] at pitch 60 draws the circle about 32 pixels below its point, not 60 (#644). The places are those
         // that MapLibre GL JS 5 draws (measured): (200, 232.4) at bearing 0 with `map` and at bearing 30 with
@@ -875,7 +890,11 @@ for (const mode of renderers) {
                 ['a pinch whose fingers lift one at a time', l => pinch(l, {lift: true}), log => /\|up1 zoomend moveend \|up idle$/.test(log)],
                 ['a pinch whose center moves, with fingers that lift one at a time', l => pinch(l, {pan: true, lift: true}), log => /\|up1 zoomend \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1').replace('dragend move moveend', 'dragend moveend')],
                 ['a pinch whose fingers lift one at a time, with a drag of the last finger', l => pinch(l, {lift: true, drag: true}), log => /\|up1 zoomend moveend \|drag movestart dragstart move drag( move drag)* \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/drag( move drag)* \|up/, 'drag |up').replace('dragend move moveend', 'dragend moveend')],
-                ['a pinch whose first finger lifts while it zooms fast', l => pinch(l, {fast: true, lift: true}).then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => /\|up1 zoomend( zoomstart move zoom zoomend)? moveend \|up idle$/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
+                // (When Chromium splits a touch move of this case, MapLibre GL JS pans, and its touch pan holds the gesture until
+                // the last finger lifts: its `moveend` comes after `|up`, with no zoom inertia, and leaving out its drag events
+                // does not make that log comparable. MapLibre GL JS then runs the gesture again, up to three times, while its raw
+                // log has `dragstart`. This library is never run again; #2729.)
+                ['a pinch whose first finger lifts while it zooms fast', l => (async () => { let log; for (let i = 0; i < 4 && (!i || l === 'ml' && /\bdragstart\b/.test(log)); i++) log = await pinch(l, {fast: true, lift: true}); return log; })().then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => /\|up1 zoomend( zoomstart move zoom zoomend)? moveend \|up idle$/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
                 ['an easeTo() during a pinch', l => pinch(l, {ease: true})],
                 ['stop() during a pinch', l => pinch(l, {stop: true})],
                 ['stop() during an easeTo() in a pinch', l => pinch(l, {ease: true, stop: true})],
@@ -893,14 +912,13 @@ for (const mode of renderers) {
             const flick = async (turn, pan, pause) => {
                 await setup('ours');
                 const at = i => { const a = i * turn * Math.PI / 180, x = 160 + i * pan; return [{x: x - 60 * Math.cos(a), y: 200 - 60 * Math.sin(a), id: 1}, {x: x + 60 * Math.cos(a), y: 200 + 60 * Math.sin(a), id: 2}]; };
-                await page.evaluate(() => { window.flickPoint = window.gestureMap.unproject([160, 200]); });
                 await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: at(0)});
                 for (let i = 1; i <= 20; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: at(i)}); await frames(1); }
                 if (pause) await page.waitForTimeout(400); else await frames(1);
-                const before = await page.evaluate(() => { const m = window.gestureMap, c = m.getCenter(); return [m.getBearing(), c.lng, c.lat]; });
+                const before = await page.evaluate(([x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.unproject([x, y]); window.flickPoint = p; return [m.getBearing(), c.lng, c.lat]; }, [160 + 20 * pan, 200]);
                 await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
                 await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getBearing(), m.getCenter()]); if (m.isMoving() || s !== window.flickSeen) { window.flickSeen = s; window.flickQuiet = performance.now(); } return performance.now() - window.flickQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
-                return page.evaluate(([before, x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.project(window.flickPoint), out = {gesture: [before[0], before[1] - 10], inertia: [m.getBearing() - before[0], c.lng - before[1], c.lat - before[2]], center: [c.lng - 10, c.lat - 45], slip: Math.hypot(p.x - x, p.y - y)}; m.getContainer().remove(); m.remove(); return out; }, [before, 160, 200]);
+                return page.evaluate(([before, x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.project(window.flickPoint), out = {gesture: [before[0], before[1] - 10], inertia: [m.getBearing() - before[0], c.lng - before[1], c.lat - before[2]], center: [c.lng - 10, c.lat - 45], slip: Math.hypot(p.x - x, p.y - y)}; m.getContainer().remove(); m.remove(); return out; }, [before, 160 + 20 * pan, 200]);
             };
             {
                 const fast = await flick(4, 0, false).catch(e => ({error: String(e)})), still = await flick(4, 0, true).catch(e => ({error: String(e)}));
@@ -1160,6 +1178,30 @@ for (const mode of renderers) {
     const jumpOurs = await jumpEvents('ours'), jumpMl = await jumpEvents('ml');
     check(`[${mode}] maplibre-compat: jumpTo, setZoom and easeTo with duration 0 fire their events during the call, once and in the order of MapLibre GL JS, also during an easeTo (#2340)`,
         jumpOurs.includes('moveend:a |a') && jumpOurs === jumpMl, JSON.stringify({ours: jumpOurs, ml: jumpMl}));
+    // #1708: setRoll, the option roll of jumpTo and easeTo and the root `roll` of the style turn the camera as in MapLibre
+    // GL JS (served at /ml/): the same events, getRoll, the same project and unproject at a pitch, and the end of an ease.
+    const rollOf = lib => page.evaluate(async ([lib, mode]) => {
+        const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+        if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        const m = new mod.Map({container: el, renderer: mode, attributionControl: false, style: {version: 8, center: [5, 40], zoom: 10, roll: 20, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#123'}}]}});
+        const loaded = await Promise.race([new Promise(r => m.once('load', () => r(true))), new Promise(r => setTimeout(() => r(false), 15000))]);
+        const out = {loaded, style: m.getRoll()}, log = [], round = v => Math.round(v * 1e3) / 1e3;
+        for (const a of ['move', 'roll']) for (const s of ['start', '', 'end']) m.on(a + s, e => log.push(a + s + ':' + e.tag));
+        m.setRoll(30, {tag: 'a'});
+        out.events = log.join(' ');
+        m.jumpTo({pitch: 50, bearing: 10, roll: 190});
+        out.jumped = m.getRoll();
+        out.project = [m.project([5.02, 40.01]), m.project([4.99, 39.99])].map(p => [round(p.x), round(p.y)]);
+        out.unproject = [m.unproject([20, 150]), m.unproject([250, 120])].map(p => [round(p.lng * 1e3), round(p.lat * 1e3)]);
+        await new Promise(r => { m.once('moveend', r); m.easeTo({roll: -100, duration: 300}); });
+        out.eased = m.getRoll(); out.moving = m.isMoving();
+        m.remove(); el.remove();
+        return out;
+    }, [lib, mode]);
+    const rollOurs = await rollOf('ours'), rollMl = await rollOf('ml');
+    check(`[${mode}] maplibre-compat: setRoll, the roll of jumpTo and easeTo and of the style turn the camera as in MapLibre GL JS (#1708)`,
+        rollOurs.loaded && rollOurs.events.includes('rollend:a') && JSON.stringify(rollOurs) === JSON.stringify(rollMl), JSON.stringify({ours: rollOurs, ml: rollMl}));
     // #2340: a jumpTo during a pinch, while the reports of the worker come late, leaves `movestart` and `moveend` in pairs
     // (the pinch's late reports still fire their own `move`; its release did not fire a `moveend` with no `movestart`).
     if (mode === 'worker' && browserName === 'chromium') {
@@ -2249,11 +2291,11 @@ for (const mode of renderers) {
     const manager = await page.evaluate(() => {
         const m = window.map, fn = () => ({url: 'x'});
         m.setTransformRequest(fn);
-        const set = m._requestManager?._transformRequestFn === fn;
+        const set = m._requestManager?._transformRequestFn === fn, got = m.getTransformRequest() === fn;
         m.setTransformRequest(null);
-        return {set, cleared: m._requestManager?._transformRequestFn === null};
+        return {set, got, cleared: m._requestManager?._transformRequestFn === null, gotNull: m.getTransformRequest() === null};
     });
-    check(`[${mode}] maplibre-compat: _requestManager._transformRequestFn is the function of setTransformRequest, and null after it is removed (#1830)`, manager.set && manager.cleared, JSON.stringify(manager));
+    check(`[${mode}] maplibre-compat: _requestManager._transformRequestFn and getTransformRequest() are the function of setTransformRequest, and null after it is removed (#1830, #2762)`, manager.set && manager.cleared && manager.got && manager.gotNull, JSON.stringify(manager));
     // A protocol named "pmtiles" (the pmtiles library's) is not used, because the library reads pmtiles:// itself: the
     // development build warns once (#250), and the production build does not warn (#2133).
     const pmWarns = await page.evaluate(async () => {
@@ -2481,13 +2523,13 @@ for (const mode of renderers) {
             await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "the development build warns once for each member of MapLibre GL JS"')), 30000); });
             // (Only the warnings about members, which name the entry: a browser with no WebGL2 adds a warning about the renderer.)
             const member = w => w.includes('in @map-jr/map-jr-gl/maplibre-compat'), usual = warns.filter(member);
-            for (let i = 0; i < 2; i++) { void attribution.styleOwner; void scale.setUnit; void m.transform; void m.cameraHelper; void m.then; void m.$$typeof; void m.__v_skip; void m.toJSON; }
+            for (let i = 0; i < 2; i++) { void attribution.styleOwner; void scale.setUnit; void m.transform; void m.projectedCamera; void m.then; void m.$$typeof; void m.__v_skip; void m.toJSON; }
             return {usual, after: warns.filter(member)};
         } finally { console.warn = warn; m?.remove(); el.remove(); }
     });
     check(`[${mode}] the development build warns once for each member of MapLibre GL JS that a class here does not have, and not in usual use`,
         missing.usual.length === 0 && missing.after.length === 2 && missing.after.every(w => w.startsWith('[map-jr-gl] ')) &&
-        ['AttributionControl.styleOwner', 'map.cameraHelper'].every(n => missing.after.some(w => w.includes(n))) && !missing.after.some(w => w.includes('map.transform')), JSON.stringify(missing));
+        ['AttributionControl.styleOwner', 'map.projectedCamera'].every(n => missing.after.some(w => w.includes(n))) && !missing.after.some(w => w.includes('map.transform')), JSON.stringify(missing));
     // The AbortController that a protocol gets is aborted when the request is no longer wanted: a newer setData, a newer
     // setData that drops the diffs of updateData, and the removal of the map (#92).
     const aborts = await page.evaluate(async mode => {
@@ -4821,6 +4863,37 @@ for (const mode of renderers) {
         }, mode);
         check(`[${mode}] compat: a distance-field image as fill-pattern takes fill-color, also for each feature (#1433)`,
             r.left?.[1] > 200 && r.left[0] < 60 && r.left[2] < 60 && r.right?.[0] > 200 && r.right[1] < 60 && r.right[2] < 60, JSON.stringify(r));
+    }
+    // #2722: an image that is not a distance field ignores fill-color, so a translucent fill-color for each feature does not
+    // fade it, and a fill-opacity for each feature still does (the same image on both halves, over a white background).
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(res => m.once('load', res));
+            const data = new Uint8Array(16 * 16 * 4);
+            for (let i = 0; i < data.length; i += 4) data.set([255, 0, 0, 255], i);
+            await m.addImage('plain', {width: 16, height: 16, data});
+            const box = (x0, x1, a) => ({type: 'Feature', properties: {c: 'rgba(0,0,255,0.2)', a}, geometry: {type: 'Polygon', coordinates: [[[x0, -60], [x1, -60], [x1, 60], [x0, 60], [x0, -60]]]}});
+            m.addSource('l', {type: 'geojson', data: box(-170, 0, 1)});
+            m.addSource('r', {type: 'geojson', data: box(0, 170, 0.5)});
+            m.addLayer({id: 'l', type: 'fill', source: 'l', paint: {'fill-pattern': 'plain', 'fill-color': ['get', 'c']}});
+            m.addLayer({id: 'r', type: 'fill', source: 'r', paint: {'fill-pattern': 'plain', 'fill-color': ['get', 'c'], 'fill-opacity': ['get', 'a']}});
+            let left = null, right = null;
+            for (const t0 = performance.now(); performance.now() - t0 < 30000;) {
+                const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                left = Array.from(g.getImageData(bmp.width >> 2, bmp.height >> 1, 1, 1).data);
+                right = Array.from(g.getImageData(bmp.width * 3 >> 2, bmp.height >> 1, 1, 1).data);
+                if (left[0] > 200 && left[1] < 60 && right[0] > 200 && right[1] > 90 && right[1] < 170) break;
+                await new Promise(res => setTimeout(res, 100));
+            }
+            m.remove(); el.remove();
+            return {left, right};
+        }, mode);
+        check(`[${mode}] compat: an image as fill-pattern ignores a translucent fill-color for each feature and takes fill-opacity for each feature (#2722)`,
+            r.left?.[0] > 200 && r.left[1] < 60 && r.left[2] < 60 && r.right?.[0] > 200 && r.right[1] > 90 && r.right[1] < 170 && r.right[2] > 90 && r.right[2] < 170, JSON.stringify(r));
     }
     // #1469: with fill-antialias true and no fill-outline-color, a fill-pattern layer draws its edges in the pattern,
     // as in MapLibre GL JS (its program fillOutlinePattern). The fill starts 0.3 pixels left of the middle of the canvas,
@@ -7375,6 +7448,60 @@ for (const mode of renderers) {
         const want = {none: 'undefined', first: ['mercator'], same: true, after: 'undefined', events: ['globe', 'vertical-perspective', 'mercator'],
             button: [true, 'Enable globe', 'false'], clicked: ['globe', true, true, false, 'Disable globe', 'true'], back: ['mercator', true], style: {type: 'globe'}, warnings: 0};
         check('[main] maplibre-compat: getProjection, setProjection, projectiontransition and GlobeControl follow MapLibre GL JS, and a globe writes no warning', JSON.stringify(projection) === JSON.stringify(want), JSON.stringify(projection));
+        // The projection `identity` of MapLibre GL JS 6 (#1729): setProjection switches to it and back, fires
+        // projectiontransition with its name, writes no warning, and project, unproject and fitBounds take its grid
+        // (tile 0/0/0 spans -90..90 on both axes, so the center may be at 85.6, past the edge of Mercator).
+        const identity = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => { warnings.push(String(a[0])); warn(...a); };
+            const r = v => Math.round(v * 100) / 100;
+            try {
+                const map = new mod.Map({container: el, renderer: 'main', center: [45, 45], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(res => map.once('load', res));
+                const events = [], out = {};
+                map.on('projectiontransition', e => events.push(e.newProjection));
+                out.mercator = [map.project([0, 0]).x, map.project([0, 0]).y].map(r);
+                map.setProjection({type: 'identity'});
+                out.identity = [map.project([0, 0]).x, map.project([0, 0]).y, map.unproject([256, 128]).lng, map.unproject([256, 128]).lat].map(r);
+                map.jumpTo({center: [-56.667, 85.583], zoom: 11});
+                out.north = [map.getCenter().lat].map(r);
+                const c = map.cameraForBounds([[0, 0], [90, 90]]);
+                out.fit = [c.center.lng, c.center.lat, c.zoom].map(r);
+                map.setProjection(null);
+                out.events = events;
+                out.warnings = warnings.filter(w => w.includes('projection')).length;
+                map.remove();
+                return out;
+            } finally { console.warn = warn; el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: setProjection({type: "identity"}) draws the identity grid of MapLibre GL JS 6 and fires projectiontransition (#1729)',
+            JSON.stringify(identity) === JSON.stringify({mercator: [128, 399.64], identity: [0, 512, 45, 67.5], north: [85.58], fit: [45, 45, 1], events: ['identity', 'mercator'], warnings: 0}), JSON.stringify(identity));
+        // The synchronous results of queryRenderedFeatures and querySourceFeatures for a GeoJSON source are cut and
+        // given back in the projection of the map: on an identity map the point is found at its own place.
+        const identityQuery = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const r = v => Math.round(v * 100) / 100;
+            try {
+                const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {name: 'p'}, geometry: {type: 'Point', coordinates: [40, 10]}}]};
+                const map = new mod.Map({container: el, renderer: 'main', center: [40, 10], zoom: 3, attributionControl: false,
+                    style: {version: 8, sources: {g: {type: 'geojson', data}}, layers: [{id: 'c', type: 'circle', source: 'g'}]}});
+                await new Promise(res => map.once('load', res));
+                const at = () => { const p = map.project([40, 10]); return [[p.x - 5, p.y - 5], [p.x + 5, p.y + 5]]; };
+                // (The page loads the synchronous query on demand: wait until the Mercator map answers at once.)
+                for (let i = 0; i < 100 && !map.queryRenderedFeatures(at(), {layers: ['c']}).length; i++) await new Promise(res => setTimeout(res, 20));
+                const out = {mercator: map.queryRenderedFeatures(at(), {layers: ['c']}).length};
+                map.setProjection({type: 'identity'});
+                out.rendered = [...map.queryRenderedFeatures(at(), {layers: ['c']})].map(f => f.geometry.coordinates.map(r));
+                out.source = [...map.querySourceFeatures('g')].map(f => f.geometry.coordinates.map(r));
+                map.remove();
+                return out;
+            } finally { el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: on an identity map the synchronous queryRenderedFeatures and querySourceFeatures find a GeoJSON point at its place (#1729)',
+            JSON.stringify(identityQuery) === JSON.stringify({mercator: 1, rendered: [[40, 10]], source: [[40, 10]]}), JSON.stringify(identityQuery));
     }
     // getFontFaces() returns null for a style without font-faces, as MapLibre GL JS does (#1244).
     if (mode === 'main') {

@@ -26,6 +26,12 @@ export interface Batch {
     geom: Geom;
     /** Per-feature straight-alpha RGBA, present only when color or opacity is data-driven. */
     color?: Uint8Array;
+    /**
+     * Fills: `fill-opacity` of each feature, one byte (0 to 255), present only when the layer has a `fill-pattern` and
+     * `fill-color` or `fill-opacity` is data-driven. `color` carries the alpha of the color times the opacity, which an
+     * image that is a distance field needs; any other image takes the opacity alone, as in MapLibre GL JS.
+     */
+    opacity?: Uint8Array;
     width?: Float32Array;
     radius?: Float32Array;
     /** The width or radius one zoom level further in, present when it is different: the size then changes smoothly with zoom. */
@@ -70,6 +76,8 @@ export interface Batch {
     sharp?: number;
     /** Fill layers with an explicit outline color. */
     outline?: boolean;
+    /** Fill layers whose outline color depends on the feature (`fill-outline-color`, or `fill-opacity` with an outline color): the outline color of each feature, with its opacity. */
+    edge?: Uint8Array;
     /** False when the style turns edge smoothing off for a fill layer. */
     antialias?: boolean;
     /** Building extrusions: per-feature top and bottom heights in meters. */
@@ -130,6 +138,8 @@ export interface LabelSrc {
     /** `text-keep-upright`: text along a line turns over when it would read upside down. */
     keepUpright: boolean;
     textOptional: boolean; ignore: boolean; varAnchor: string[] | null; radial: number;
+    /** `text-writing-mode` at a point, when it has `vertical`: the writing modes to try in turn, 1 for vertical and 0 for horizontal. */
+    writing?: number[];
     /** `text-variable-anchor-offset`: anchors to try in turn, each with its own offset in ems. */
     varOffset: (string | [number, number])[] | null;
     /** Text along a line: the largest turn between two characters, in degrees (`text-max-angle`). */
@@ -163,7 +173,7 @@ export interface IconBatch {
 export interface TileIR { layers: Record<string, Batch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; /** A build of the layers that read feature state (`TileRequest.state`) for a tile that has none of the changed features: nothing was built. */ same?: boolean; /** When the fetched tile is out of date, and its `ETag` (see `TileFetchState`). */ expires?: number; etag?: string }
 
 export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array} & (
-    | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array}
+    | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge`: for each vertex. */ edge?: Uint8Array}
     | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; idx: Uint32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
     | {type: 'circle'; /** x, y, cornerX, cornerY per vertex */ pos: Int16Array; idx: Uint32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
@@ -263,7 +273,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     maxWidth: p.maxWidth.eval(zs, f), spacing: p.spacing.eval(zs, f), offset: p.offset.eval(zs, f), anchor: p.anchor.eval(zs, f),
                     padding: p.padding.eval(zs, f), overlap: overlaps(p.overlapMode.eval(zs, f), p.overlap.eval(zs, f)), lineHeight: p.lineHeight.eval(zs, f),
                     upright: turns(p.textAlign.eval(zs, f)), flat: flat(p.textPitch.eval(zs, f), p.textAlign.eval(zs, f)), keepUpright: p.keepUpright.eval(zs, f) !== false, textOptional: !!p.textOptional.eval(zs, f), ignore: !!p.ignore.eval(zs, f),
-                    varAnchor: p.varAnchor.eval(zs, f), radial: p.radial.eval(zs, f), varOffset: p.varOffset.eval(zs, f), maxAngle: p.maxAngle.eval(zs, f), justifyAuto: p.justify.eval(zs, f) === 'auto',
+                    varAnchor: p.varAnchor.eval(zs, f), radial: p.radial.eval(zs, f), writing: along ? undefined : vertical(p.writing.eval(zs, f)), varOffset: p.varOffset.eval(zs, f), maxAngle: p.maxAngle.eval(zs, f), justifyAuto: p.justify.eval(zs, f) === 'auto',
                     icon: iconName ? {
                         name: iconName, size: p.iconSize.eval(zs, f), size1: p.iconSize.eval(z1, f), opacity: p.iconOpacity.dd ? p.iconOpacity.eval(zs, f) : 1, anchor: p.iconAnchor.eval(zs, f), color: p.iconColor.eval(zs, f), halo: p.iconHalo.eval(zs, f), haloWidth: p.iconHaloWidth.eval(zs, f), haloBlur: p.iconHaloBlur.eval(zs, f), offset: p.iconOffset.eval(zs, f), rotate: p.iconRotate.eval(zs, f),
                         fit: p.iconFit.eval(zs, f), fitPad: p.iconFitPad.eval(zs, f), overlap: overlaps(p.iconOverlapMode.eval(zs, f), p.iconOverlap.eval(zs, f)), ignore: !!p.iconIgnore.eval(zs, f), padding: p.iconPadding.eval(zs, f),
@@ -302,7 +312,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 }
             }
             for (const {base, ring, type, along, spacing, key} of pieces) {
-                if (!ring.length) continue; // joined to another line
+                // (As in MapLibre GL JS, a point has no anchor along a line: `line` and `line-center` place nothing at it.)
+                if (!ring.length || along && type === 1) continue; // (an empty ring is joined to another line)
                 const text = base.text;
                 // Enough line either side of the anchor to lay the text along it at this tile's own zoom (8 tile units per pixel).
                 const window = along && text && !base.upright ? text.length * Math.max(base.size0, base.size1) * 0.7 * 8 * 0.6 + 200 : 0;
@@ -380,6 +391,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const want = kind === 'fill' ? 3 : kind === 'circle' ? 1 : 0;
             const coords: number[] = [], ringEnds: number[] = [], featEnds: number[] = [];
             const ddColor = p.color.dd || p.opacity.dd;
+            // A fill-pattern that is not a distance field ignores fill-color, so it needs the opacity of each feature alone (see `Batch.opacity`).
+            const ddOpacity = L.type === 'fill' && ddColor && !!(pat || p.pattern.zoom || p.pattern.eval(zs)), opacity: number[] = [];
+            const ddEdge = L.type === 'fill' && (p.outline.dd || p.opacity.dd && p.outline.eval(zs)[3] > 0), edge: number[] = [];
             const color: number[] = [], scalar: number[] = [], scalar1: number[] = [], offset: number[] = [], stroke: number[] = [], sb: number[] = [];
             const circle = L.type === 'circle', ddStroke = circle && (p.strokeColor.dd || p.strokeOpacity.dd), ddSb = circle ? p.strokeWidth.dd || p.blur.dd : heat && p.radius.dd;
             // The numbers of `Batch.feat`: `line-blur` and `line-gap-width` of each feature, and the change to the next zoom
@@ -419,6 +433,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (line) closed.push(f.type === 3 ? 1 : 0);
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
                 if (ddColor) pushColor(color, p.color.dd ? p.color.eval(zs, f) : WHITE, p.opacity.dd ? p.opacity.eval(zs, f) : 1);
+                if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
+                if (ddEdge) pushColor(edge, p.outline.eval(zs, f), p.opacity.dd ? p.opacity.eval(zs, f) : 1);
                 if (scalarProp?.dd) {
                     const now = scalarProp.eval(zs, f), then = scalarProp.eval(z1, f);
                     scalar.push(now); scalar1.push(then);
@@ -450,6 +466,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 geom: {coords: half ? halves(coords) : Int16Array.from(coords, Math.round), ringEnds: Uint32Array.from(ringEnds), featEnds: Uint32Array.from(featEnds), half: half || undefined},
             };
             if (ddColor && !progress) batch.color = Uint8Array.from(color);
+            if (ddOpacity) batch.opacity = Uint8Array.from(opacity);
             if (progress) batch.progress = Float32Array.from(progress);
             if (closed.includes(1)) batch.closed = Uint8Array.from(closed);
             if (caps) batch.caps = Uint8Array.from(caps);
@@ -463,7 +480,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             interleaveFeat(batch, feats);
             if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
             if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; }
-            if (L.type === 'fill') { batch.outline = p.outline.eval(zs)[3] > 0; batch.antialias = p.antialias.eval(zs) !== false; }
+            if (ddEdge) batch.edge = Uint8Array.from(edge);
+            if (L.type === 'fill') { batch.outline = p.outline.dd || p.outline.eval(zs)[3] > 0; batch.antialias = p.antialias.eval(zs) !== false; }
             if (byDash) batch.dash = JSON.parse(pat); else if (pat) batch.pat = pat;
             if (sortKey || line && (pat || p.pattern.zoom || p.pattern.eval(zs))) batch.ordered = true;
             if (heat) batch.heat = true;
@@ -567,6 +585,9 @@ export function unpackLabels(packed: PackedLabels): Record<string, LabelSrc[]> {
 /** `text-overlap` / `icon-overlap` ('never', 'always', 'cooperative') take precedence over the older allow-overlap flags. */
 export const overlaps = (mode: string, allow: unknown) => mode ? mode !== 'never' : !!allow;
 
+/** `text-writing-mode` as the modes to try in turn (1 vertical, 0 horizontal), or undefined when it has no `vertical`. */
+const vertical = (modes: unknown) => Array.isArray(modes) && modes.includes('vertical') ? [...new Set(modes.map(m => +(m === 'vertical')))] : undefined;
+
 /** `text-justify` as a number; `auto` follows the side the text is anchored on. */
 export function justification(justify: string, anchor: string): number {
     const side = justify === 'auto' ? anchor : justify;
@@ -632,7 +653,7 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
     const idx: number[] = [];
     if (b.type === 'fill') {
         if (b.height) return tessellateExtrusion(b, globe, groups);
-        const color = b.color ? new Uint8Array(coords.length * 2) : undefined, pos = b.geom.half ? Float32Array.from(coords, t => t / 2) : coords as Int16Array;
+        const color = b.color ? new Uint8Array(coords.length * 2) : undefined, edge = b.edge ? new Uint8Array(coords.length * 2) : undefined, opacity = b.opacity ? new Uint8Array(coords.length / 2) : undefined, pos = b.geom.half ? Float32Array.from(coords, t => t / 2) : coords as Int16Array;
         for (let f = 0; f < featEnds.length; f++) {
             eachPolygon(b.geom, f, (p0, p1, holes) => {
                 // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
@@ -640,6 +661,8 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
                 const tris = earcut(coords.subarray(p0 * 2, p1 * 2) as any, holes);
                 for (let i = 0; i < tris.length; i++) idx.push(tris[i] + p0);
                 if (color) for (let i = p0; i < p1; i++) color.set(b.color!.subarray(f * 4, f * 4 + 4), i * 4);
+                if (edge) for (let i = p0; i < p1; i++) edge.set(b.edge!.subarray(f * 4, f * 4 + 4), i * 4);
+                opacity?.fill(b.opacity![f], p0, p1);
             });
         }
         if (!idx.length) return null;
@@ -656,7 +679,7 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
             }
             edges = Uint32Array.from(list);
         }
-        return {type: 'fill', pos, idx: Uint32Array.from(idx), color, edges};
+        return {type: 'fill', pos, idx: Uint32Array.from(idx), color, opacity, edges, edge};
     }
 
     return tessellateLine(b, groups);
@@ -710,16 +733,18 @@ function tessellateGlobeFill(b: Batch, globe: GlobeCut): GLBatch | null {
         for (let r = 0; r < rings.ringEnds.length; r++) for (let i = (r ? rings.ringEnds[r - 1] : 0) + 1; i < rings.ringEnds[r]; i++) if (!out(i - 1, i, 0) && !out(i - 1, i, 1)) list.push(base + i - 1, base + i);
         edges = Uint32Array.from(list);
     }
-    let color: Uint8Array | undefined;
-    if (b.color) {
-        color = new Uint8Array(pos.length * 2);
+    // (Each vertex gets the bytes of its feature: `perFeature` is `Batch.color`, `Batch.edge` (4 bytes) or `Batch.opacity` (1 byte).)
+    const spread = (perFeature?: Uint8Array, n = 4) => {
+        if (!perFeature) return;
+        const out = new Uint8Array(pos.length / 2 * n);
         for (let f = 0; f < g.featEnds.length; f++) {
-            const c = b.color.subarray(f * 4, f * 4 + 4);
-            for (let i = cut.featStarts[f], end = cut.featStarts[f + 1] ?? base; i < end; i++) color.set(c, i * 4);
-            if (rings) for (let r = f ? g.featEnds[f - 1] : 0; r < g.featEnds[f]; r++) for (let i = r ? rings.ringEnds[r - 1] : 0; i < rings.ringEnds[r]; i++) color.set(c, (base + i) * 4);
+            const c = perFeature.subarray(f * n, f * n + n);
+            for (let i = cut.featStarts[f], end = cut.featStarts[f + 1] ?? base; i < end; i++) out.set(c, i * n);
+            if (rings) for (let r = f ? g.featEnds[f - 1] : 0; r < g.featEnds[f]; r++) for (let i = r ? rings.ringEnds[r - 1] : 0; i < rings.ringEnds[r]; i++) out.set(c, (base + i) * n);
         }
-    }
-    return {type: 'fill', pos, idx: Uint32Array.from(cut.idx), color, edges};
+        return out;
+    };
+    return {type: 'fill', pos, idx: Uint32Array.from(cut.idx), color: spread(b.color), opacity: spread(b.opacity, 1), edges, edge: spread(b.edge)};
 }
 
 /**

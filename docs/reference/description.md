@@ -29,14 +29,14 @@ const map = createMap('map', {
 | [`layers`](#layers) | `LayerInput[] \| null` | | Layers to add to the style, in order. |
 | [`terrain`](#terrain) | `TerrainSpecification \| null` | | 3D terrain from a raster-dem source, for example `{source: 'dem', exaggeration: 1.5}`, in place of the `terrain` of the style. |
 | [`fonts`](#fonts) | `FontFaces \| null` | | Web fonts for labels, by `text-font` name: a URL, or a list of `{url, 'unicode-range'}` as in `font-faces` of the style specification. |
-| [`initialView`](#initialview) | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing and pitch, or `bounds` to fit. |
+| [`initialView`](#initialview) | [`InitialView`](types.md#initialview)` \| null` | | The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. |
 | [`view`](#view-and-onviewchange) | [`ViewInput`](types.md#viewinput)` \| null` | | A view that the application controls. |
 | [`onViewChange`](#view-and-onviewchange) | `((view: `[`View`](state.md#view)`) => void) \| null` | | Called with the first view once, right after `createMap` returns, and then with the new view at each change of the view. |
 | [`data`](#data) | `Record<string, GeoJSON \| string> \| null` | | GeoJSON data or the URL of GeoJSON, by the id of a GeoJSON source of the style or of `sources`. |
 | [`images`](#images) | `Record<string, ImageInput> \| null` | | Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
-| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection, `{type: 'globe'}` or `{type: 'mercator'}`, in place of the `projection` of the style. |
+| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection, `{type: 'globe'}`, `{type: 'mercator'}` or `{type: 'identity'}`, in place of the `projection` of the style. |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | [`interactiveLayers`](#interactivelayers) | `string[] \| null` | | The ids of the style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
 | [`hoverState`](#hoverstate) | `boolean \| null` | `false` | Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for `feature-state` expressions. |
@@ -446,13 +446,14 @@ See [Controls](controls.md) for the functions and their options.
 
 ## `projection`
 
-`projection` selects whether the map is flat or a globe.
+`projection` selects whether the map is flat or a globe, and which flat grid it uses.
 
 | Value | The map draws |
 |---|---|
 | `{type: 'mercator'}` | The flat map. |
 | `{type: 'globe'}` | A globe, which turns into the flat map between zoom 11 and 12, as in MapLibre GL JS. |
 | `{type: 'vertical-perspective'}` | A globe at every zoom. |
+| `{type: 'identity'}` | The flat map in the built-in projection `identity` of MapLibre GL JS 6, for image-space maps. |
 | `null`, or no field | The projection of the style. |
 
 On a globe:
@@ -461,6 +462,14 @@ On a globe:
 - `maxBounds` has no effect.
 - A move to a new center with no `zoom` keeps the size of the globe on the screen, so the zoom of the view changes
   with the latitude. A `zoom` that is passed is applied unchanged.
+
+In `identity`:
+
+- x is the longitude and y is the latitude, unchanged. Tile 0/0/0 spans -90 to 90 on both axes, so the sources must
+  be cut in that grid.
+- The world has no copies, and the center can reach the latitudes 90 and -90.
+- One unit counts as one meter, so the world at zoom 0 is 180 meters wide. Heights (`fill-extrusion-height`, the
+  elevation of a `raster-dem` source) are in the same units.
 
 ## `globalState`
 

@@ -33,7 +33,9 @@ These differences change the code of most applications:
   higher value is limited to 180 and writes one warning, where MapLibre GL JS throws an error. Above a pitch of 90 the
   camera is below the ground unless the map center has a height: call `setCenterClampedToGround(false)` and then
   `setCenterElevation`, as in MapLibre GL JS.
-- The camera has no roll. `setRoll` has no effect.
+- The camera rolls with `setRoll`, the option `roll` of `jumpTo`, `easeTo` and `flyTo`, and the root `roll` of the
+  style, as in MapLibre GL JS. A drag with Ctrl and the right button does not roll the map, and the map option
+  `rollEnabled` has no effect.
 - The map has no private members of MapLibre GL JS, such as `map.transform` and `map.painter`.
 - The production build does not validate the style. The development build checks the required fields of the layers
   and sources, the types of the values (the values of sources included) and the types of expressions, and fires
@@ -74,7 +76,7 @@ With `strict: true`, the map throws an error in these cases, and otherwise the c
 
 - an option of the list above, with the value that the list names;
 - a method or a member of [`Map`](#map) that has no effect, with a value other than the default of MapLibre GL JS,
-  such as `setRoll(10)` or `showTileBoundaries = true`;
+  such as `showTileBoundaries = true`;
 - `setTransformConstrain` with a function, when the map does not draw on the main thread;
 - a change of the style that the map refuses and reports with an `error` event, such as `addLayer` with a layer id
   that the style has already. Without `strict`, the map fires `error`.
@@ -99,7 +101,7 @@ library" names a member that MapLibre GL JS does not have.
 | `cooperativeGestures` (read only) | `{enable(): void; disable: () => void; isEnabled: () => boolean; isActive: () => boolean; isBypassed: (event: MouseEvent \| PointerEvent \| WheelEvent) => boolean}` | As in MapLibre GL JS: with it on, the wheel zooms only with Ctrl (⌘ on a Mac), and one finger scrolls the page. |
 | `project` | `(lngLat: LngLatLike) => Point` | As in MapLibre, a `Point` with methods (`dist`, `sub`, …), not a plain object. |
 | `version` (read only) | `string` | The version of this library, as the member `version` of a map of MapLibre GL JS. |
-| `setRoll` | `(roll?: number \| undefined) => Map` | Has no effect: the camera has no roll. |
+| `getTransformRequest` | `() => RequestTransform \| null` | The function that `setTransformRequest` or the option `transformRequest` set, or null, as in MapLibre GL JS 6.19. |
 | `coveringTiles` | `(o: {tileSize: number; minzoom?: number; maxzoom?: number; roundZoom?: boolean}) => {canonical: {z: number; x: number; y: number; key: string}; wrap: number; overscaledZ: number; key: string}[]` | Returns the tiles that cover the view as plain objects `{canonical: {z, x, y, key}, wrap, overscaledZ, key}`; MapLibre GL JS returns `OverscaledTileID` objects. |
 | `calculateCameraOptionsFromTo` | `(from: LngLatLike, altitudeFrom: number, to: LngLatLike, altitudeTo?: number \| undefined) => {center: LngLat; elevation: number; zoom: number; pitch: number; bearing: number}` | The camera options that look from `from` at `altitudeFrom` meters to `to` at `altitudeTo` meters, as in MapLibre GL JS. |
 | `calculateCameraOptionsFromCameraLngLatAltRotation` | `(cameraLngLat: LngLatLike, cameraAlt: number, bearing: number, pitch: number, roll?: number \| undefined) => object` | The camera options that put the camera at `cameraLngLat` and `cameraAlt` meters with this rotation, as in MapLibre GL JS. |
@@ -146,6 +148,7 @@ library" names a member that MapLibre GL JS does not have.
 | `setZoom` | `(zoom: number, eventData?: EventData \| undefined) => Map` | Sets the zoom level without an animation, as in MapLibre GL JS. |
 | `setBearing` | `(bearing: number, eventData?: EventData \| undefined) => Map` | Sets the bearing in degrees without an animation, as in MapLibre GL JS. |
 | `setPitch` | `(pitch: number, eventData?: EventData \| undefined) => Map` | Sets the pitch in degrees without an animation, as in MapLibre GL JS. |
+| `setRoll` | `(roll: number, eventData?: EventData \| undefined) => Map` | Sets the roll in degrees (the turn of the camera about its line of sight) without an animation, as in MapLibre GL JS. |
 | `resetNorth` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `resetNorthPitch` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `panTo` | `(center: LngLatLike, o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Moves the map center to a position with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
@@ -155,11 +158,10 @@ library" names a member that MapLibre GL JS does not have.
 | `zoomOut` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Decreases the zoom level by 1 with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `rotateTo` | `(bearing: number, o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Changes the bearing in degrees with an animation of 500 ms unless `o` sets `duration`, as in MapLibre GL JS. |
 | `snapToNorth` | `(o?: {duration?: number}, eventData?: EventData \| undefined) => Map` | Turns the map to bearing 0 when the bearing is less than the option `bearingSnap` (7 degrees by default) from north, as in MapLibre GL JS. |
-| `getRoll` | `() => number` | Returns 0: the camera has no roll. |
 | `getCameraTargetElevation` | `() => number` | Returns the elevation of the ground at the map center in meters, as `getCenterElevation` does. |
 | `isZooming` | `() => boolean` | Whether the zoom level changes now, by the user or by a camera method. |
 | `isRotating` | `() => boolean` | Whether the bearing changes now, by the user or by a camera method. |
-| `isRolling` | `() => boolean` | Returns `false`: the camera has no roll. |
+| `isRolling` | `() => boolean` | Whether the roll changes now, by a camera method. |
 | `isPitching` | `() => boolean` | Whether the pitch changes now, by the user or by a camera method. |
 | `getCanvasContainer` | `() => HTMLElement` | Returns the container of the map. |
 | `remove` | `() => void` | Removes the map and its controls from the page, as in MapLibre GL JS. |
@@ -204,6 +206,7 @@ library" names a member that MapLibre GL JS does not have.
 | `getZoom` | `() => number` | Returns the zoom level. |
 | `getBearing` | `() => number` | Returns the bearing in degrees clockwise from north. |
 | `getPitch` | `() => number` | Returns the pitch in degrees from straight down. |
+| `getRoll` | `() => number` | Returns the roll in degrees: the turn of the camera about its line of sight. |
 | `getMinZoom` | `() => number` | Returns the smallest zoom level that the user can reach. |
 | `getMaxZoom` | `() => number` | Returns the largest zoom level that the user can reach. |
 | `getContainer` | `() => HTMLElement` | Returns the element that holds the map. |
@@ -231,7 +234,7 @@ library" names a member that MapLibre GL JS does not have.
 | `isStyleLoaded` | `() => boolean` | Whether the style has loaded. |
 | `areTilesLoaded` | `() => boolean` | Whether the tiles of the current view have loaded. |
 | `triggerRepaint` | `() => void` | Draws the map again in the next frame. |
-| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style, as MapLibre GL JS does: `{type: 'globe'}`, `{type: 'mercator'}`, or `null` for the default (Mercator). |
+| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style, as MapLibre GL JS does: `{type: 'globe'}`, `{type: 'mercator'}`, `{type: 'identity'}`, or `null` for the default (Mercator). |
 | `getProjection` | `() => ProjectionSpecification \| undefined` | The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. |
 | `removeFeatureState` | `(target: {source: string; sourceLayer?: string; id?: string \| number}, key?: string \| undefined) => Map` | Removes one key of a feature's state, a feature's whole state (no `key`), or all state of a source (no `id`). |
 | `getGlobalState` | `() => Record<string, unknown>` | The values `global-state` expressions read: the style's `state` defaults with anything set since. |
@@ -451,7 +454,7 @@ time. The last table of [Types](maplibre-differences.md#types) says why each gro
 <!-- exports:start -->
 **A type here, not a value** (12): `ErrorEvent`, `MapBoxZoomEvent`, `MapContextEvent`, `MapLibreEvent`, `MapMouseEvent`, `MapMovementEvent`, `MapProjectionEvent`, `MapSourceDataEvent`, `MapStyleDataEvent`, `MapStyleImageMissingEvent`, `MapTouchEvent`, `MapWheelEvent`.
 
-**Not exported** (29): `BoxZoomHandler`, `CooperativeGesturesHandler`, `DoubleClickZoomHandler`, `DragPanHandler`, `DragRotateHandler`, `FullscreenEvent`, `GeolocateErrorEvent`, `GeolocatePositionEvent`, `KeyboardHandler`, `MapStyleLoadEvent`, `MapTerrainEvent`, `MarkerClickEvent`, `MarkerDragEvent`, `PopupEvent`, `ScrollZoomHandler`, `Style`, `TwoFingersTouchPitchHandler`, `TwoFingersTouchRotateHandler`, `TwoFingersTouchZoomHandler`, `TwoFingersTouchZoomRotateHandler`, `addProjection`, `addSourceType`, `getGlobalDispatcher`, `importScriptInWorkers`, `isTimeFrozen`, `now`, `removeProjection`, `restoreNow`, `setNow`.
+**Not exported** (30): `BoxZoomHandler`, `CooperativeGesturesHandler`, `DoubleClickZoomHandler`, `DragPanHandler`, `DragRotateHandler`, `FullscreenEvent`, `GeolocateErrorEvent`, `GeolocatePositionEvent`, `KeyboardHandler`, `MapStyleLoadEvent`, `MapTerrainEvent`, `MarkerClickEvent`, `MarkerDragEvent`, `PopupEvent`, `ScrollZoomHandler`, `Style`, `TwoFingersTouchPitchHandler`, `TwoFingersTouchRotateHandler`, `TwoFingersTouchZoomHandler`, `TwoFingersTouchZoomRotateHandler`, `addProjection`, `addSourceType`, `getGlobalDispatcher`, `importScriptInWorkers`, `isTimeFrozen`, `now`, `removeProjection`, `restoreNow`, `setNow`, `setTrustedTypesPolicy`.
 
 <!-- exports:end -->
 

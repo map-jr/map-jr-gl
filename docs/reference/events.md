@@ -41,6 +41,9 @@ const stop = map.listen('click', event => console.log(event.lngLat));
 | `pitchstart` | [`MapEventBase`](#mapeventbase)`<'pitchstart'>` | The pitch starts to change. |
 | `pitch` | [`MapEventBase`](#mapeventbase)`<'pitch'>` | The pitch changes. |
 | `pitchend` | [`MapEventBase`](#mapeventbase)`<'pitchend'>` | The pitch has stopped changing. |
+| `rollstart` | [`MapEventBase`](#mapeventbase)`<'rollstart'>` | The roll starts to change. |
+| `roll` | [`MapEventBase`](#mapeventbase)`<'roll'>` | The roll changes. |
+| `rollend` | [`MapEventBase`](#mapeventbase)`<'rollend'>` | The roll has stopped changing. |
 | `dragstart` | [`MapDragEvent`](#mapdragevent) | The user starts to drag the map. |
 | `drag` | [`MapDragEvent`](#mapdragevent) | The user drags the map. |
 | `dragend` | [`MapDragEvent`](#mapdragevent) | The user stops dragging the map. |
@@ -95,7 +98,7 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
 - When new data of a GeoJSON source starts to load, `sourcedataloading` and `dataloading` have `sourceId`,
   `isSourceLoaded: false` and `source`. When it has loaded, `sourcedata` and `data` have `isSourceLoaded: true`.
 - `projectiontransition` fires for each new style, and when `projection` of the description or the control `globe`
-  changes the type. `newProjection` is `'mercator'`, `'globe'` or `'vertical-perspective'`. An expression results in
+  changes the type. `newProjection` is `'mercator'`, `'globe'`, `'vertical-perspective'` or `'identity'`. An expression results in
   `'globe'`, and a type that the library does not know results in `'mercator'`.
 - `stats` fires at most once a second while the map renders. `labels` counts the labels and icons that the last frame
   placed. Icons that the map draws from buffers are not counted: see [Markers and popups](../guide/markers-and-popups.md#keep-many-markers-fast).

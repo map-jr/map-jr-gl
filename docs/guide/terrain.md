@@ -179,8 +179,7 @@ document
 
 ## What 3D terrain changes
 
-- When the camera looks straight down, the map is flat. The terrain rises during the first 10 degrees of
-  [pitch](../reference/description.md#initialview).
+- The terrain is drawn at every pitch, also when the camera looks straight down, as in MapLibre GL JS.
 - Labels, symbols, buildings and elements of the page (markers and popups) are drawn at the height of the ground.
 - `e.lngLat` of a pointer event and `unproject` return the position of the ground under the point. `project` returns
   the point of the screen where the ground at a position is drawn.

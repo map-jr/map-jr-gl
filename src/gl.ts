@@ -1,6 +1,6 @@
-import {EXTENT, clamp, latFromMerc, mercX, mercY, tileOrder, type TileID, type Transform} from './geo.ts';
+import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID, type Transform} from './geo.ts';
 import {withFilter, mapTranslate, type CompiledLayer, type Light} from './style.ts';
-import {compileProp, type Prop} from './expr.ts';
+import {compileProp, sizeT, type Prop} from './expr.ts';
 import type {Sky} from './resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
 import {CELL, CELL_HEAD, LINE_VERTEX, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from './tile.ts';
@@ -115,14 +115,19 @@ const FLAT = [1, 0, 0];
 const PATTERN_GLSL = `uniform sampler2D u_img; uniform vec4 u_rect; uniform vec2 u_tex;
 vec4 tile(vec2 p) { return texture(u_img, (u_rect.xy + clamp(fract(p) * u_rect.zw, vec2(0.5), u_rect.zw - 0.5)) / u_tex); }`;
 
+/** The values of `*-layer-blend` that the shader `composite` computes from a copy of the colors underneath (u_mode). */
+const BLEND_MODES = ['overlay', 'color', 'luminosity', 'multiply', 'difference', 'exclusion', 'soft-light', 'hard-light', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hue', 'saturation'];
+
 const BUILTIN = {
     // Draws a whole layer, rendered separately, onto the map in one go (layer-wide opacity and blending).
     composite: [`layout(location=0) in vec2 a_pos; out vec2 v_uv;
 void main() { v_uv = a_pos; gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
 uniform sampler2D u_layer; uniform sampler2D u_below; uniform float u_opacity; uniform int u_mode; in vec2 v_uv; out vec4 o;
 // Blend modes that cannot be expressed as a GPU blend function work from a copy of what is underneath
-// (formulas from the W3C Compositing specification). 1: overlay, 2: color, 3: luminosity.
+// (formulas from the W3C Compositing specification). u_mode is 1 + the index in BLEND_MODES.
 float lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
+float sat(vec3 c) { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
+vec3 setSat(vec3 c, float s) { float lo = min(c.r, min(c.g, c.b)), d = sat(c); return d > 0.0 ? (c - lo) * s / d : vec3(0.0); }
 vec3 setLum(vec3 c, float l) {
   c += l - lum(c);
   float lo = min(c.r, min(c.g, c.b)), hi = max(c.r, max(c.g, c.b)), m = lum(c);
@@ -131,24 +136,43 @@ vec3 setLum(vec3 c, float l) {
   return c;
 }
 vec3 overlay(vec3 b, vec3 s) { return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b)); }
+vec3 mixed(vec3 b, vec3 s) {
+  if (u_mode == 1) return overlay(b, s);
+  if (u_mode == 2) return setLum(s, lum(b));
+  if (u_mode == 3) return setLum(b, lum(s));
+  if (u_mode == 4) return s * b;
+  if (u_mode == 5) return abs(b - s);
+  if (u_mode == 6) return b + s - 2.0 * b * s;
+  if (u_mode == 7) {
+    vec3 d = mix(sqrt(b), ((16.0 * b - 12.0) * b + 4.0) * b, step(b, vec3(0.25)));
+    return mix(b - (1.0 - 2.0 * s) * b * (1.0 - b), b + (2.0 * s - 1.0) * (d - b), step(0.5, s));
+  }
+  if (u_mode == 8) return overlay(s, b);
+  if (u_mode == 9) return min(b, s);
+  if (u_mode == 10) return max(b, s);
+  if (u_mode == 11) return mix(min(vec3(1.0), b / max(1.0 - s, 1e-6)), vec3(0.0), step(b, vec3(0.0)));
+  if (u_mode == 12) return mix(1.0 - min(vec3(1.0), (1.0 - b) / max(s, 1e-6)), vec3(1.0), step(1.0, b));
+  if (u_mode == 13) return setLum(setSat(s, sat(b)), lum(b));
+  return setLum(setSat(b, sat(s)), lum(b));
+}
 void main() {
   vec4 s = texture(u_layer, v_uv) * u_opacity;
   if (u_mode == 0) { o = s; return; }
   vec4 b = texture(u_below, v_uv);
   vec3 sc = s.a > 0.0 ? s.rgb / s.a : vec3(0.0), bc = b.a > 0.0 ? b.rgb / b.a : vec3(0.0);
-  vec3 mixed = u_mode == 1 ? overlay(bc, sc) : u_mode == 2 ? setLum(sc, lum(bc)) : setLum(bc, lum(sc));
-  o = vec4((1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + s.a * b.a * mixed, s.a + b.a - s.a * b.a);
+  o = vec4((1.0 - s.a) * b.rgb + (1.0 - b.a) * s.rgb + s.a * b.a * mixed(bc, sc), s.a + b.a - s.a * b.a);
 }`],
-    // The sky (the `sky` of the style): a quad over the screen. u_sky has the horizon line in device pixels from the
-    // bottom and the height of the band in which sky-color turns into horizon-color; below the line nothing is drawn.
+    // The sky (the `sky` of the style): a quad over the screen. u_sky has the distance of the horizon line in device
+    // pixels along its normal (u_sky.zw, up on the screen, turned by the roll) and the height of the band in which
+    // sky-color turns into horizon-color; below the line nothing is drawn.
     // On the globe (u_globeSky.x, the change to the globe, above 0) it follows MapLibre's sky.fragment.glsl: the
     // distance to the horizon is the angle of the ray of the pixel past the edge of the sphere times the distance of the
     // camera (u_globeSky.y), and the sky fades where the ray misses the atmosphere and as the camera leaves it, times
     // 1 - atmosphere-blend (u_globeSky.z). u_rays, u_cam and u_halo.y are those of the halo (`HALO` in globe.ts).
     sky: [`layout(location=0) in vec2 a_pos; void main() { gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform vec2 u_sky; uniform vec4 u_skyColor; uniform vec4 u_horizonColor; uniform vec3 u_globeSky; uniform mat3 u_rays; uniform vec3 u_cam; uniform vec2 u_halo; uniform vec2 u_view; out vec4 o;
+uniform vec4 u_sky; uniform vec4 u_skyColor; uniform vec4 u_horizonColor; uniform vec3 u_globeSky; uniform mat3 u_rays; uniform vec3 u_cam; uniform vec2 u_halo; uniform vec2 u_view; out vec4 o;
 void main() {
-  float b = gl_FragCoord.y - u_sky.x, a = 1.0;
+  float b = dot(gl_FragCoord.xy, u_sky.zw) - u_sky.x, a = 1.0;
   if (u_globeSky.x > 0.0) {
     vec3 r = normalize(u_rays * vec3(gl_FragCoord.x / u_halo.y, u_view.y - gl_FragCoord.y / u_halo.y, 1.0));
     float d = length(u_cam), c = max(dot(r, -u_cam), 0.0), h = 100.0 / 6371.0;
@@ -167,16 +191,17 @@ void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; o = vec4(c.rgb * c.a
     // Repeating image fill. The image is tiled in world pixels at whole zoom levels, so it stays put while panning
     // and grows with the map between levels, as in MapLibre.
     // A distance-field image (`sdf: true`, fill-pattern only) is drawn in the color of the layer (u_color) and of the
-    // feature (a_color), with its edge at 0.75 of the alpha, as in MapLibre GL JS.
+    // feature (a_color), with its edge at 0.75 of the alpha, as in MapLibre GL JS. Another image ignores a_color and takes
+    // the fill-opacity of each feature (a_opacity).
     pattern: [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; uniform mat3 u_pat; uniform vec2 u_world; out vec2 v_p; out vec2 v_tile; out vec4 v_color; out vec2 v_px;
-void main() { v_tile = unpole(a_pos); v_color = a_color; v_p = (u_pat * vec3(unpole(a_pos), 1.0)).xy; gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
-uniform vec2 u_fade; uniform vec4 u_clip; uniform mat3 u_screen; uniform float u_sdf; uniform vec4 u_color; uniform vec2 u_world; in vec2 v_p; in vec2 v_tile; in vec4 v_color; in vec2 v_px; out vec4 o;
+layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=2) in float a_opacity; uniform mat3 u_pat; uniform vec2 u_world; out float v_opacity; out vec2 v_p; out vec2 v_tile; out vec4 v_color; out vec2 v_px;
+void main() { v_tile = unpole(a_pos); v_color = a_color; v_opacity = a_opacity; v_p = (u_pat * vec3(unpole(a_pos), 1.0)).xy; gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
+uniform vec2 u_fade; uniform vec4 u_clip; uniform mat3 u_screen; uniform float u_sdf; uniform vec4 u_color; uniform vec2 u_world; in float v_opacity; in vec2 v_p; in vec2 v_tile; in vec4 v_color; in vec2 v_px; out vec4 o;
 ${PATTERN_GLSL}
 float edge(float a) { float g = max(fwidth(a) * 0.5, 1.0 / 255.0 / 16.0); return smoothstep(0.75 - g, 0.75 + g, a); }
 void main() {
   ${FS_CLIP_SCREEN} vec4 a = tile(v_p), b = tile(v_p * 2.0);
-  if (u_sdf < 0.5) o = mix(a, b, u_fade.x) * u_fade.y;
+  if (u_sdf < 0.5) o = mix(a, b, u_fade.x) * u_fade.y * v_opacity;
   else { vec4 c = v_color * u_color; float k = mix(edge(a.a), edge(b.a), u_fade.x) * c.a * u_fade.y; o = vec4(c.rgb * k, k); }
   // With u_world set, these are the edges of a fill drawn as lines (fill-antialias without fill-outline-color), as in MapLibre GL JS.
   if (u_world.x > 0.0) o *= 1.0 - smoothstep(0.0, 1.0, length(v_px - gl_FragCoord.xy));
@@ -345,7 +370,10 @@ void main() {
   float d = texture(u_sdf, v_uv).r, g = u_pass ? v_params.z : v_params.y;
   float edge = u_pass ? v_params.x : 0.75;
   vec4 c = u_pass ? v_halo : v_color;
-  float a = c.a * smoothstep(edge - g, edge + g, d);
+  float a = smoothstep(edge - g, edge + g, d);
+  // The halo stops where the glyph starts, as in MapLibre GL JS: the inner cut is the glyph edge, moved out by the blur.
+  if (u_pass) a = min(a, 1.0 - smoothstep(0.75, 0.75 + 2.0 * g, d));
+  a *= c.a;
   o = vec4(c.rgb * a, a);
 }`],
 
@@ -426,7 +454,7 @@ layout(location=0) in vec2 a_pos; uniform vec2 u_corners[4]; uniform vec4 u_q; u
 // (On the globe a_pos is in tile units, on the grid of the globe with rows to the poles; see globeGrid.)
 void main() {
 #ifdef GLOBE
-  vec2 ap = clamp(unpole(a_pos) / ${EXTENT}.0, 0.0, 1.0);
+  vec2 u = unpole(a_pos), ap = clamp(u / ${EXTENT}.0, 0.0, 1.0);
 #else
 #define ap a_pos
 #endif
@@ -441,7 +469,8 @@ void main() {
     w.x * u_corners[0] + w.y * u_corners[1] + w.z * u_corners[2] + w.w * u_corners[3], u_blend);
   v_fold = dot(u_fold, vec3(1.0, ap)); // (see foldOf)
 #ifdef GLOBE
-  gl_Position = toClip(isPole(a_pos) ? vec2(v_tile.x, a_pos.y) : v_tile);
+  // (A point of the rows to the poles past the side of the tile keeps its place and takes the color of the side.)
+  gl_Position = toClip(isPole(a_pos) ? vec2(v_tile.x, a_pos.y) : v_tile + u - clamp(u, 0.0, ${EXTENT}.0));
 #else
   gl_Position = toClip(v_tile);
 #endif
@@ -462,7 +491,7 @@ void main() {
     // Turns encoded elevation into slope (dz/dx, dz/dy), once per tile, so shading can sample it smoothly.
     demPrepare: [`layout(location=0) in vec2 a_pos; out vec2 v_uv;
 void main() { v_uv = a_pos; gl_Position = vec4(a_pos * 2.0 - 1.0, 0.0, 1.0); }`, `
-uniform sampler2D u_dem; uniform float u_zoom; uniform vec4 u_unpack; in vec2 v_uv; out vec4 o;
+uniform sampler2D u_dem; uniform float u_zoom; uniform float u_world; uniform vec4 u_unpack; in vec2 v_uv; out vec4 o;
 float elev(ivec2 p, ivec2 size) {
   vec4 c = texelFetch(u_dem, clamp(p, ivec2(0), size - 1) + 2, 0) * 255.0;
   c.a = -1.0;
@@ -477,7 +506,7 @@ void main() {
   float factor = u_zoom < 2.0 ? 0.4 : u_zoom < 4.5 ? 0.35 : 0.3;
   float exaggeration = u_zoom < 15.0 ? (u_zoom - 15.0) * factor : 0.0;
   // Elevation differences over 8 pixel widths; the mercator world is 2^25.2562 meters wide.
-  vec2 deriv = vec2((c + f + f + i) - (a + d + d + g), (g + h + h + i) - (a + b + b + c)) * float(size.x) / pow(2.0, exaggeration + (28.2562 - u_zoom));
+  vec2 deriv = vec2((c + f + f + i) - (a + d + d + g), (g + h + h + i) - (a + b + b + c)) * float(size.x) / pow(2.0, exaggeration + (u_world - u_zoom));
   // Flat ground is stored as 128/255, which 8 bits hold exactly.
   o = clamp(vec4(deriv / 8.0 + 128.0 / 255.0, 1.0, 1.0), 0.0, 1.0);
 }`],
@@ -505,22 +534,27 @@ void main() {
   bool inside = a_v.x >= u_clip.x && a_v.y >= u_clip.y && a_v.x < u_clip.z && a_v.y < u_clip.w;
   gl_Position = inside && c.w > 0.0 && shown(c) ? vec4((p / u_view * 2.0 - 1.0) * vec2(1.0, -1.0), 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`, `
-uniform sampler2D u_img; uniform vec4 u_color; in vec2 v_uv; in float v_alpha; in float v_sdf; out vec4 o;
+uniform sampler2D u_img; uniform vec4 u_color; uniform vec2 u_tex; uniform float u_nearest; in vec2 v_uv; in float v_alpha; in float v_sdf; out vec4 o;
 void main() {
   vec4 t = texture(u_img, v_uv);
-  if (v_sdf < 0.5) { o = t * v_alpha; return; }
+  // An unscaled, unturned icon on a still, flat map reads single texels, as MapLibre GL JS does. v_sdf is -1 for an image whose pixel ratio is not the map's.
+  if (v_sdf < 0.5) { if (u_nearest > 0.5 && v_sdf > -0.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); o = t * v_alpha; return; }
   float g = max(fwidth(t.a) * 0.7, 0.01), a = smoothstep(0.75 - g, 0.75 + g, t.a) * u_color.a * v_alpha;
   o = vec4(u_color.rgb * a, a);
 }`],
 
     // Icons. A color with alpha >= 0 marks a distance-field icon, drawn in that color with an edge that stays sharp.
     sprite: [`uniform vec2 u_view; uniform vec2 u_tex; layout(location=0) in vec4 a_v; layout(location=1) in float a_alpha; layout(location=2) in vec4 a_color;
-out vec2 v_uv; out float v_alpha; out vec4 v_color;
+out vec2 v_uv; out float v_alpha; flat out vec4 v_color;
 void main() { v_uv = a_v.zw / u_tex; v_alpha = a_alpha; v_color = a_color; vec2 c = a_v.xy / u_view * 2.0 - 1.0; gl_Position = vec4(c.x, -c.y, 0.0, 1.0); }`, `
-uniform sampler2D u_img; in vec2 v_uv; in float v_alpha; in vec4 v_color; out vec4 o;
+uniform sampler2D u_img; uniform vec2 u_tex; in vec2 v_uv; in float v_alpha; flat in vec4 v_color; out vec4 o;
 void main() {
   vec4 t = texture(u_img, v_uv);
-  if (v_color.a < 0.0) { o = t * fract(v_alpha) / 0.999; return; }
+  // A color alpha of -3 marks a stretched image: its color holds the corner of its place in the sheet and its size (width * 4096 + height).
+  // The texture coordinates stay inside the image by half a texel, as the padding of 1 px of MapLibre GL JS does, so that the filter never reads the next image.
+  if (v_color.a < -2.5) { vec2 lo = v_color.rg + 0.5, size = vec2(floor(v_color.b / 4096.0), mod(v_color.b, 4096.0)); o = texture(u_img, clamp(v_uv, lo / u_tex, (lo + size - 1.0) / u_tex)) * fract(v_alpha) / 0.999; return; }
+  // A color alpha of -2 (rather than -1) asks for single texels (see iconNearest).
+  if (v_color.a < 0.0) { if (v_color.a < -1.5) t = texelFetch(u_img, ivec2(floor(v_uv * u_tex)), 0); o = t * fract(v_alpha) / 0.999; return; }
   // The whole part of the alpha value is the blur (above 100) and the reach (below 100) of a halo, in hundredths of
   // the distance field; the rest is the opacity.
   float w = floor(v_alpha), reach = mod(w, 100.0) / 100.0, alpha = fract(v_alpha) / 0.999, edge = 0.75 - reach;
@@ -622,8 +656,8 @@ interface IconBuffers {
     seen?: number; fresh?: boolean;
 }
 interface GLBuffers {
-    type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature. */ stroke?: number; bufs: WebGLBuffer[];
-    edgeVao?: WebGLVertexArrayObject; edgeCount?: number; pat?: string; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.lift`. */ lift?: boolean;
+    type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; /** A fill with a buffer of `Batch.opacity`. */ opacity?: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature. */ stroke?: number; bufs: WebGLBuffer[];
+    edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; pat?: string; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.lift`. */ lift?: boolean;
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). */ grid?: boolean;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
 }
@@ -721,6 +755,8 @@ type IconOf = (name: string) => {x: number; y: number; width: number; height: nu
 
 export class GLRenderer {
     gl: WebGL2RenderingContext;
+    /** The projection of the map, which the slopes of the elevation tiles take (the engine sets it). */
+    proj: Proj = MERCATOR;
     /** Empty until the first program is used: see `ready`. */
     private programs: Partial<Record<ProgramName, Program>> = {};
     /** The globe variants of the programs, linked at their first use (a Mercator map never links them). */
@@ -901,17 +937,21 @@ export class GLRenderer {
                 vertices = b.pos.length / 2;
                 attr(0, b.pos, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT);
                 if (b.color) attr(1, b.color, 4, gl.UNSIGNED_BYTE, true);
+                if (b.opacity) attr(2, b.opacity, 1, gl.UNSIGNED_BYTE, true);
                 index(b.idx);
                 count = b.idx.length;
                 if (b.edges?.length) {
                     // Same vertices, a second index list: edges cost no extra vertex memory.
-                    const [posBuf, colorBuf] = bufs;
+                    const [posBuf, colorBuf] = bufs, opacityBuf = b.opacity ? bufs[b.color ? 2 : 1] : undefined;
                     edgeVao = gl.createVertexArray()!;
                     gl.bindVertexArray(edgeVao);
                     gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
                     gl.enableVertexAttribArray(0);
                     gl.vertexAttribPointer(0, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT, false, 0, 0);
-                    if (b.color) { gl.bindBuffer(gl.ARRAY_BUFFER, colorBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
+                    // (An outline color that depends on the feature has a buffer of its own; see `Batch.edge`.)
+                    if (b.edge) attr(1, b.edge, 4, gl.UNSIGNED_BYTE, true);
+                    else if (b.color) { gl.bindBuffer(gl.ARRAY_BUFFER, colorBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
+                    if (opacityBuf) { gl.bindBuffer(gl.ARRAY_BUFFER, opacityBuf); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.UNSIGNED_BYTE, true, 0, 0); }
                     index(b.edges);
                     gl.bindVertexArray(vao);
                 }
@@ -949,7 +989,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
+            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -995,7 +1035,7 @@ export class GLRenderer {
             const w = m.width / m.pixelRatio, h = m.height / m.pixelRatio, o = i * 4;
             for (let k = 0; k < 4; k++) {
                 const cx = k & 1, cy = k >> 1;
-                v.set([pos[i * 2], pos[i * 2 + 1], m.x + cx * m.width, m.y + cy * m.height, (cx - 0.5) * w, (cy - 0.5) * h, m.sdf ? 1 : 0], (o + k) * ICON_VERTEX);
+                v.set([pos[i * 2], pos[i * 2 + 1], m.x + cx * m.width, m.y + cy * m.height, (cx - 0.5) * w, (cy - 0.5) * h, m.sdf ? 1 : m.pixelRatio === this.dpr ? 0 : -1], (o + k) * ICON_VERTEX);
             }
         }
         gl.bindVertexArray(b.vao);
@@ -1053,7 +1093,7 @@ export class GLRenderer {
                 const p = L.p;
                 // (`symbol-z-order`: these icons may overlap and the layer has no `symbol-sort-key`, so `auto` and
                 // `viewport-y` draw them from the top of the screen down, as `placeLabels` does for placed symbols.)
-                const angle = p.zOrder.eval(zoom) === 'source' ? NaN : -tr.bearing * Math.PI / 180;
+                const angle = p.zOrder.eval(zoom) === 'source' ? NaN : -tr.turn * Math.PI / 180;
                 // (While the map turns, the icons keep their order: it is found again in the first frame in which the
                 // angle is the same as in the frame before, so that a frame of a turn does not sort 100,000 icons.)
                 const differs = Number.isNaN(angle) !== Number.isNaN(b.angle) || Math.abs(angle - b.angle) > 1e-6;
@@ -1065,7 +1105,7 @@ export class GLRenderer {
                     gl.uniform1f(u.u_size, p.iconSize.dd ? 1 : p.iconSize.eval(zoom));
                     gl.uniform1f(u.u_opacity, p.iconOpacity.dd ? 1 : p.iconOpacity.eval(zoom));
                     // (`icon-rotation-alignment`: an icon that is aligned with the map turns with the map.)
-                    gl.uniform1f(u.u_north, p.iconAlign.eval(zoom) === 'map' ? -tr.bearing * Math.PI / 180 : 0);
+                    gl.uniform1f(u.u_north, p.iconAlign.eval(zoom) === 'map' ? -tr.turn * Math.PI / 180 : 0);
                     // (A layer with `icon-offset` has no perspective ratio: see `CompiledLayer.fixedSize`.)
                     gl.uniform1f(u.u_persp, (tr.pitch || tr.globeness) && !L.fixedSize ? tr.cameraDistance : 0);
                     gl.uniform1f(u.u_dpr, this.dpr);
@@ -1074,11 +1114,12 @@ export class GLRenderer {
                     gl.uniform2f(u.u_translate, translate[0], translate[1]);
                     gl.uniform4f(u.u_color, color[0], color[1], color[2], color[3]);
                     gl.uniform1i(u.u_img, 0);
+                    gl.uniform1f(u.u_nearest, this.iconNearest(L, tr, this.turning) ? 1 : 0);
                 }
                 this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                 this.placeTile(u, it.id, moveTile(it, move[0], move[1]), [move[0] / it.scale, move[1] / it.scale]);
                 gl.uniform4fv(u.u_clip, it.clip);
-                gl.uniform1f(u.u_zt, Math.min(1, Math.max(0, zoom - (it.tile.z ?? it.id.z))));
+                gl.uniform1f(u.u_zt, sizeT(p.iconSize, it.tile.z ?? it.id.z, zoom));
                 gl.bindVertexArray(b.vao);
                 // (An attribute without a buffer reads these values: the layer has one value for all its icons.)
                 if (!b.src.rotate) gl.vertexAttrib1f(2, p.iconRotate.eval(zoom) * Math.PI / 180);
@@ -1094,6 +1135,21 @@ export class GLRenderer {
                 });
             }
         }
+    }
+
+    /**
+     * Whether the plain icons of a layer read single texels (NEAREST) instead of filtering: the icons are not scaled or
+     * turned (`icon-size` 1 and `icon-rotate` 0 for the layer, with no zoom function or expression) and the map is still,
+     * flat and not tilted. MapLibre GL JS decides this per draw call in the same way (`atlasInterpolation`). A distance
+     * field is always filtered, and an image whose pixel ratio is not the map's is too (see `fillIcons`).
+     */
+    /** Whether `icon-pitch-alignment` or `text-pitch-alignment` is `map` once `auto` is resolved: it follows the rotation alignment, which is `map` along a line. */
+    private pitchesWithMap(L: CompiledLayer, zoom: number, pitch: unknown, align: unknown) {
+        return pitch === 'map' || pitch !== 'viewport' && (L.p.placement.eval(zoom) !== 'point' ? align !== 'viewport' : align === 'map');
+    }
+    private iconNearest(L: CompiledLayer, tr: Transform, moving?: boolean) {
+        const {iconSize: z, iconRotate: r, iconPitch: pitch, iconAlign: align} = L.p, k = tr.zoom;
+        return !moving && !tr.pitch && !tr.globeness && !this.pitchesWithMap(L, k, pitch.eval(k), align.eval(k)) && !z.dd && !z.zoom && z.eval(k) === 1 && !r.dd && !r.zoom && r.eval(k) === 0;
     }
 
     /** The style's sprite sheet (icons for symbol layers). `scale` is its pixel density. */
@@ -1125,7 +1181,7 @@ export class GLRenderer {
         if (mip) { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST); }
         const tile: GLTile = {uid: ++this.uids, labels: {}, batches: {}, tex, mip};
         if (dem) {
-            const n = 2 ** id.z, slopes = this.newTexture(), u = this.ready('demPrepare');
+            const n = 2 ** id.z, P = this.proj, slopes = this.newTexture(), u = this.ready('demPrepare');
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
             gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, slopes, 0);
@@ -1136,13 +1192,17 @@ export class GLRenderer {
             gl.bindTexture(gl.TEXTURE_2D, tex);
             gl.uniform1i(u.u.u_dem, 0);
             gl.uniform1f(u.u.u_zoom, id.z);
+            // (The log2 of the width of the world at zoom 0 in meters, and 3 for the 8 of the slope kernel. Mercator
+            // keeps the 25.2562 of MapLibre GL JS; another projection takes its own meters, as in MapLibre GL JS 6.)
+            gl.uniform1f(u.u.u_world, P.wraps ? 28.2562 : Math.log2(P.m(0)) + 3);
             gl.uniform4fv(u.u.u_unpack, tile.unpack = demUnpack(encoding!));
             gl.bindVertexArray(this.quad);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null);
             tile.raw = tex; tile.rawSize = image.width; tile.square = image.width === image.height;
             tile.tex = slopes;
-            tile.lat = [latFromMerc(id.y / n), latFromMerc((id.y + 1) / n)];
+            // (The latitudes of the edges undo the stretch of Mercator in the hillshade. A world that does not repeat has none.)
+            tile.lat = P.wraps ? [P.lat(0, id.y / n), P.lat(0, (id.y + 1) / n)] : [0, 0];
         }
         return tile;
     }
@@ -1250,6 +1310,7 @@ export class GLRenderer {
             gl.uniform2f(u.u_world, 0, 0);
             if (sdfColor) gl.uniform4fv(u.u_color, sdfColor);
             gl.vertexAttrib4f(1, 1, 1, 1, 1);
+            gl.vertexAttrib1f(2, 1);
             /** `m` maps the drawn coordinates to world pixels at zoom Z (column-major 3x3). */
             return (m: number[]) => {
                 gl.uniformMatrix3fv(u.u_pat, false, patMatrix(img, m));
@@ -1322,14 +1383,15 @@ export class GLRenderer {
                 const name = L.p.pattern.eval(zoom), place = name != null ? pattern(name, L.p.opacity.eval(zoom)) : null;
                 if (name != null && !place) continue;
                 const u = place ? undefined : use('fill');
-                if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.uniform4fv(u.u_color, color(L)); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
+                const c = color(L);
+                if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.uniform4fv(u.u_color, c); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
                 gl.bindVertexArray(this.globeGrid().vao);
                 const keys = new Set(this.globe.tiles.map(t => `${t.z}/${t.x}/${t.y}`));
                 for (const id of this.globe.tiles) {
                     const px = 512 * 2 ** (Z - id.z), uu = u ?? place!([px / EXTENT, 0, 0, 0, px / EXTENT, 0, id.x * px, id.y * px, 1]);
                     this.placeTile(uu, id, tr.tileMatrix4(id));
-                    gl.uniform4f(uu.u_clip, 0, 0, EXTENT, EXTENT);
-                    this.drawGrid(id, keys);
+                    gl.uniform4f(uu.u_clip, -EXTENT, 0, 2 * EXTENT, EXTENT);
+                    this.drawGrid(id, keys, true, !place && c[3] >= 1);
                 }
                 continue;
             }
@@ -1352,8 +1414,8 @@ export class GLRenderer {
                     continue;
                 }
                 // Screen position -> world pixels at zoom Z, about the map center.
-                const k = 2 ** -fade, b = tr.bearing * Math.PI / 180, cos = Math.cos(b) * k, sin = Math.sin(b) * k, w = tr.width, h = tr.height;
-                const cx = mercX(tr.lng) * 512 * 2 ** Z, cy = mercY(tr.lat) * 512 * 2 ** Z;
+                const k = 2 ** -fade, b = tr.turn * Math.PI / 180, cos = Math.cos(b) * k, sin = Math.sin(b) * k, w = tr.width, h = tr.height;
+                const cx = tr.mx * 512 * 2 ** Z, cy = tr.my * 512 * 2 ** Z;
                 const u = place([cos * w, sin * w, 0, -sin * h, cos * h, 0, cx - (cos * w - sin * h) / 2, cy - (sin * w + cos * h) / 2, 1]);
                 gl.uniformMatrix4fv(u.u_matrix, false, [2, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1]);
                 gl.uniform4f(u.u_clip, -1, -1, 2, 2);
@@ -1365,11 +1427,13 @@ export class GLRenderer {
                 gl.bindVertexArray(this.quad);
                 gl.vertexAttrib4f(1, 1, 1, 1, 1);
                 // Unit square -> the screen below the horizon (all of it unless the pitch is high), or above the line of
-                // `underside` when the camera is below the ground.
-                const under = tr.globeness ? null : tr.underside();
-                const top = under !== null ? 1 : tr.globeness ? 1 : Math.min(1, 1 - 2 * (tr.cy - tr.groundTop()) / tr.height);
-                const bottom = under !== null ? Math.max(-1, 1 - 2 * (tr.cy + under) / tr.height) : -1;
-                gl.uniformMatrix4fv(u.u_matrix, false, [2, 0, 0, 0, 0, bottom - top, 0, 0, 0, 0, 1, 0, -1, top, 0, 1]);
+                // `underside` when the camera is below the ground: a band from v0 to v1 pixels below the map center along
+                // the up of the camera, as wide as the diagonal of the screen on each side, turned by the roll.
+                const under = tr.globeness ? null : tr.underside(), w = tr.width, h = tr.height, D = Math.hypot(w, h);
+                const v0 = under !== null || tr.globeness ? -D : Math.max(-D, -tr.groundTop()), v1 = under ?? D;
+                const r = tr.roll * Math.PI / 180, C = Math.cos(r), S = Math.sin(r);
+                gl.uniformMatrix4fv(u.u_matrix, false, [4 * D * C / w, 4 * D * S / h, 0, 0, 2 * S * (v1 - v0) / w, -2 * C * (v1 - v0) / h, 0, 0, 0, 0, 1, 0,
+                    2 * (tr.cx - C * D + S * v0) / w - 1, 1 - 2 * (tr.cy + C * v0 + S * D) / h, 0, 1]);
                 gl.uniform4f(u.u_clip, -1, -1, 2, 2);
                 gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN);
                 gl.uniform4fv(u.u_color, color(L));
@@ -1388,9 +1452,10 @@ export class GLRenderer {
                 const filter = (p.resampling.eval(zoom) ?? p.rasterResampling?.eval(zoom)) === 'nearest' ? gl.NEAREST : gl.LINEAR;
                 // `raster-fade-duration`: a tile that has just arrived fades in over the tiles that stand in below it (see `fadeIn` in engine.ts).
                 const fadeMs = L.type === 'raster' ? p.fadeDuration.eval(zoom) : 0, now = fadeMs > 0 ? performance.now() : 0;
-                let adjust: ((o: number) => void) | undefined, last = 1;
+                let adjust: ((o: number) => void) | undefined, last = 1, op = 1;
                 if (L.type === 'raster') {
-                    const sat = p.saturation.eval(zoom), con = p.contrast.eval(zoom), op = p.opacity.eval(zoom);
+                    const sat = p.saturation.eval(zoom), con = p.contrast.eval(zoom);
+                    op = p.opacity.eval(zoom);
                     adjust = o => gl.uniform3f(u.u_adjust, op * o, sat > 0 ? 1 - 1 / (1.001 - sat) : -sat, con > 0 ? 1 / (1 - con) : 1 + con);
                     adjust(1);
                     gl.uniform2f(u.u_bright, p.brightnessMin.eval(zoom), p.brightnessMax.eval(zoom));
@@ -1409,8 +1474,8 @@ export class GLRenderer {
                     if (o !== last) { adjust!(o); last = o; }
                     let m = it.matrix4;
                     if (pass === 'all' && !s.moving && !this.globe) {
-                        const a = -tr.bearing * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), xs = tr.width % 2 / 2, ys = tr.height % 2 / 2;
-                        snap ??= [mercX(tr.lng) * tr.worldSize + cos * xs + sin * ys, mercY(tr.lat) * tr.worldSize + cos * ys + sin * xs].map(v => (v -= Math.round(v)) > 0.5 ? v - 1 : v);
+                        const a = -tr.turn * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), xs = tr.width % 2 / 2, ys = tr.height % 2 / 2;
+                        snap ??= [tr.mx * tr.worldSize + cos * xs + sin * ys, tr.my * tr.worldSize + cos * ys + sin * xs].map(v => (v -= Math.round(v)) > 0.5 ? v - 1 : v);
                         const x = snap[0] / it.scale, y = snap[1] / it.scale;
                         m = m.slice(); m[12] += m[0] * x + m[4] * y; m[13] += m[1] * x + m[5] * y;
                     }
@@ -1424,7 +1489,7 @@ export class GLRenderer {
                     // Above the pitch of `setAnisotropicFilterPitch` (20 by default), a tile of a raster source is filtered
                     // anisotropically, as in MapLibre GL JS: the far part of the map is sharper. (0x84FE is TEXTURE_MAX_ANISOTROPY_EXT.)
                     if (it.tile.mip && this.aniso) gl.texParameterf(gl.TEXTURE_2D, 0x84FE, tr.pitch > tr.aniso ? this.aniso : 1);
-                    withFilter(gl, filter, () => this.globe ? this.drawGrid(it.id, keys, !it.corners) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+                    withFilter(gl, filter, () => this.globe ? this.drawGrid(it.id, keys, !it.corners, L.type === 'raster' && op * o >= 1) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
                 }
                 continue;
             }
@@ -1460,7 +1525,7 @@ export class GLRenderer {
             if (patterned) {
                 // The fills of all batches first, then the edges in the pattern, unless the style has an outline color
                 // (drawn by the edge pass below). As in MapLibre GL JS, a later batch does not cover the edges of an earlier one.
-                const own = L.p.outline.eval(zoom)[3] <= 0;
+                const own = !L.p.outline.dd && L.p.outline.eval(zoom)[3] <= 0;
                 for (const edges of own ? [false, true] : [false]) for (const it of items) for (const b of parts(it, L.id)) {
                     if (edges && !b.edgeVao) continue;
                     // (fill-opacity is in u_fade.y; fill-color colors a distance-field image.)
@@ -1628,14 +1693,15 @@ export class GLRenderer {
             if (L.type === 'fill' && L.p.antialias.eval(zoom) !== false) {
                 // Edge pass: the style's outline color if it has one, otherwise the fill's own color as antialiasing. As in
                 // MapLibre GL JS, fill-antialias false draws no edges, also with a fill-outline-color.
-                const oc = L.p.outline.eval(zoom), explicit = oc[3] > 0, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
-                const col = explicit ? [oc[0], oc[1], oc[2], oc[3] * op] : color(L);
+                // An outline color or an opacity that depends on the feature is in the edge colors of the batch (`Batch.edge`).
+                const oc = L.p.outline.eval(zoom), explicit = L.p.outline.dd || oc[3] > 0, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
+                const col = explicit ? [oc[0], oc[1], oc[2], oc[3] * op] : color(L), each = [1, 1, 1, op];
                 for (const it of items) for (const b of parts(it, L.id)) {
                     if (!b.edgeVao || outside?.get(it)?.has(b)) continue;
                     const u = use('edge');
-                    gl.uniform4fv(u.u_color, col);
+                    gl.uniform4fv(u.u_color, b.edge ? each : col);
                     gl.uniform2f(u.u_world, target[0], target[1]);
-                    gl.uniform1f(u.u_attr, b.color && !explicit ? 1 : 0);
+                    gl.uniform1f(u.u_attr, b.edge || b.color && !explicit ? 1 : 0);
                     this.placeTile(u, it.id, moved(it), shift(it));
                     clipTo(u, it);
                     gl.bindVertexArray(b.edgeVao);
@@ -1722,16 +1788,19 @@ export class GLRenderer {
      * Draws a tile on the grid of the globe, with the rows to the poles for a tile at the edge of the world. An image
      * source (`poles` false) ends at its corners, as in MapLibre GL JS: a row to the pole would stretch its edge there.
      * `keys` (`z/x/y`) are the tiles of the layer: a side next to a lower one of them meets its points (`seams` in globe.ts).
+     * `overlap` draws the triangles of the rows to the poles past the sides of the tile too (see globeMesh), only for an
+     * opaque layer: a semi-transparent one would be drawn twice there.
      */
-    private drawGrid(id: TileID, keys: Set<string>, poles = true) {
+    private drawGrid(id: TileID, keys: Set<string>, poles = true, overlap = false) {
         const gl = this.gl, g = this.globeGrid(), n = 2 ** id.z, d = this.globeCode!.seams(id, keys), at = g.main + (this.globeCode!.SEAM + 1) * 4 * g.side;
         if (d.some(v => v)) {
             gl.drawElements(gl.TRIANGLES, g.main, gl.UNSIGNED_SHORT, 0);
             d.forEach((v, s) => gl.drawElements(gl.TRIANGLES, g.side, gl.UNSIGNED_SHORT, (g.main + (v * 4 + s) * g.side) * 2));
         } else gl.drawElements(gl.TRIANGLES, g.main + 4 * g.side, gl.UNSIGNED_SHORT, 0);
         if (!poles) return;
-        if (id.y === 0) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, at * 2);
-        if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, g.pole, gl.UNSIGNED_SHORT, (at + g.pole) * 2);
+        const count = overlap ? g.pole : g.pole - 6;
+        if (id.y === 0) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at * 2);
+        if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, (at + g.pole) * 2);
     }
 
     private compositeLayer(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', L: CompiledLayer, opacity: number, blend: string) {
@@ -1753,7 +1822,7 @@ export class GLRenderer {
         gl.bindTexture(gl.TEXTURE_2D, null);
         this.drawLayers(s, tr, bySource, target, pass, L);
         gl.bindFramebuffer(gl.FRAMEBUFFER, back);
-        const u = this.use('composite', tr), mode = ['overlay', 'color', 'luminosity'].indexOf(blend) + 1;
+        const u = this.use('composite', tr), mode = BLEND_MODES.indexOf(blend) + 1;
         gl.uniform1i(u.u_mode, mode);
         if (mode) {
             // These modes compute the result from the colors underneath, so those are copied and the output replaces them.
@@ -1764,9 +1833,9 @@ export class GLRenderer {
             gl.uniform1i(u.u_below, 1);
             gl.disable(gl.BLEND);
         }
-        // Colors are premultiplied. Multiply is exact over an opaque map, which is what lies beneath in practice.
-        if (blend === 'multiply') gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
-        else if (blend === 'screen') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+        // Colors are premultiplied. Multiply works from the copy too: a blend function (DST_COLOR, ONE_MINUS_SRC_ALPHA)
+        // is exact only over opaque pixels and draws nothing over a transparent backdrop (#2720).
+        if (blend === 'screen') gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
         else if (blend === 'plus-lighter') gl.blendFunc(gl.ONE, gl.ONE);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, t.tex);
@@ -1857,7 +1926,9 @@ export class GLRenderer {
             gl.uniform3fv(u.u_cam, g.cam);
             gl.uniform2f(u.u_halo, 0, k);
         } else gl.uniform3f(u.u_globeSky, 0, 0, 0);
-        gl.uniform2f(u.u_sky, (tr.height - tr.cy + tr.horizon()) * k, Math.max(v.skyBlend, 1e-6) * this.canvas.height / 2);
+        // (The horizon is `horizon()` above the map center along the up of the camera, which the roll turns: as in MapLibre GL JS.)
+        const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), hz = tr.horizon();
+        gl.uniform4f(u.u_sky, ((tr.cx + hz * nx) * nx + (tr.height - tr.cy + hz * ny) * ny) * k, Math.max(v.skyBlend, 1e-6) * this.canvas.height / 2, nx, ny);
         gl.uniform4fv(u.u_skyColor, v.sky);
         gl.uniform4fv(u.u_horizonColor, v.horizon);
         gl.bindVertexArray(this.quad);
@@ -1868,6 +1939,11 @@ export class GLRenderer {
     render(s: Scene): boolean {
         this.iconsBehind = false;
         const gl = this.gl, tr = s.tr;
+        // MapLibre GL JS filters icons while the map zooms or rotates, but not while it pans (`atlasInterpolation`).
+        const zb = tr.zoom + ',' + tr.bearing, now = performance.now();
+        if (zb !== this.zoomBearing) { if (this.zoomBearing) this.turnedAt = now; this.zoomBearing = zb; }
+        // (The engine draws once more when its 200 ms of settling end, and that frame is at rest: the window ends with `s.moving`.)
+        this.turning = !!s.moving && now - this.turnedAt < 200;
         // (Before the first program is linked, so that `halo` links with the others; see `ready`.)
         if (s.globe) SHADERS.halo = (this.globeCode = tr.globe!).HALO;
         this.frame++;
@@ -1951,46 +2027,60 @@ export class GLRenderer {
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
-    /** Draws placed labels: their icons, then their text in one pass for the halos and one for the fill. */
+    /**
+     * Draws placed labels layer by layer, as MapLibre GL JS does: the icons of a layer, then its text in one pass for the
+     * halos and one for the fill, so that an icon of a later layer is drawn over the text of an earlier one (#2750). The
+     * labels come sorted by layer (`Engine`), the icons and the text each go to the GPU in one upload, and each layer
+     * draws its range of them. A program switch happens only where a layer has both kinds or the kind changes.
+     */
     private drawLabels(s: Scene, labels: Placed[]) {
         const gl = this.gl, use = (name: ProgramName) => this.use(name, s.tr), at = (q: Prop) => q.dd ? undefined : q.eval(s.tr.zoom);
         // The paint values of each symbol layer that are the same for the whole layer, at the zoom of the map in this frame,
         // so that they transition as in MapLibre GL JS and a change needs no new tiles (#972). A value for each feature is in the tile.
         this.paint = new Map(s.layers.filter(L => L.type === 'symbol').map(({id, p}) => [id, [at(p.color), at(p.haloColor), at(p.haloWidth), at(p.haloBlur), at(p.opacity),
             at(p.iconColor), at(p.iconHalo), at(p.iconHaloWidth), at(p.iconHaloBlur), at(p.iconOpacity)]]));
-        // Style-sheet icons and images added at runtime live in different textures.
-        for (const custom of [false, true]) {
-            const icons = this.iconQuads(labels, custom, s.icon);
-            if (!icons.length) continue;
-            const u = use('sprite');
-            gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, custom ? this.spriteTex : this.iconTex);
-            gl.uniform2f(u.u_tex, custom ? this.spriteSize : this.iconSize[0], custom ? this.spriteSize : this.iconSize[1]);
-            gl.uniform1i(u.u_img, 0);
-            gl.bindVertexArray(this.spriteVao);
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuf);
-            gl.bufferData(gl.ARRAY_BUFFER, icons, gl.DYNAMIC_DRAW);
-            gl.drawArrays(gl.TRIANGLES, 0, icons.length / 9);
-        }
-
-        if (labels.length) {
-            const quads = this.textQuads(labels, s.tr.pitch); // shaping may add glyphs, so build quads before uploading the atlas
-            if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
-            gl.activeTexture(gl.TEXTURE0);
-            gl.bindTexture(gl.TEXTURE_2D, this.sdfTex);
+        if (!labels.length) return;
+        // The first label of each layer, and the end.
+        const cuts = [0];
+        for (let j = 1; j < labels.length; j++) if (labels[j].layer !== labels[j - 1].layer) cuts.push(j);
+        cuts.push(labels.length);
+        // Style-sheet icons and images added at runtime live in different textures: the first go first in the buffer.
+        // (`plainAt`, `customAt` and `textAt` have the start of the range of each layer, and the end.)
+        const plainAt: number[] = [], customAt: number[] = [], textAt: number[] = [];
+        this.iconQuads(labels, false, s.icon, s, cuts, plainAt);
+        const icons = this.iconQuads(labels, true, s.icon, s, cuts, customAt, plainAt[plainAt.length - 1]);
+        const quads = this.textQuads(labels, s.tr.pitch, cuts, textAt); // shaping may add glyphs, so build quads before uploading the atlas
+        if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
+        if (icons.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuf); gl.bufferData(gl.ARRAY_BUFFER, icons, gl.DYNAMIC_DRAW); }
+        if (quads.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.textBuf); gl.bufferData(gl.ARRAY_BUFFER, quads, gl.DYNAMIC_DRAW); }
+        let tex: WebGLTexture | null = null, kind = '';
+        gl.activeTexture(gl.TEXTURE0);
+        for (let g = 0; g + 1 < cuts.length; g++) {
+            for (const [from, to, custom] of [[plainAt[g], plainAt[g + 1], false], [customAt[g], customAt[g + 1], true]] as [number, number, boolean][]) {
+                if (to <= from) continue;
+                const u = use('sprite'), t = custom ? this.spriteTex : this.iconTex;
+                if (kind !== 'sprite') { gl.bindVertexArray(this.spriteVao); gl.uniform1i(u.u_img, 0); kind = 'sprite'; }
+                if (tex !== t) {
+                    gl.bindTexture(gl.TEXTURE_2D, tex = t);
+                    gl.uniform2f(u.u_tex, custom ? this.spriteSize : this.iconSize[0], custom ? this.spriteSize : this.iconSize[1]);
+                }
+                gl.drawArrays(gl.TRIANGLES, from / 9, (to - from) / 9);
+            }
+            const from = textAt[g], n = textAt[g + 1] - from;
+            if (!n) continue;
             const u = use('text');
-            gl.uniform2f(u.u_tex, s.atlas.width, s.atlas.height);
-            gl.uniform1i(u.u_sdf, 0);
-            gl.bindVertexArray(this.textVao);
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.textBuf);
-            gl.bufferData(gl.ARRAY_BUFFER, quads, gl.DYNAMIC_DRAW);
-            const n = quads.byteLength / 36;
+            if (kind !== 'text') {
+                gl.bindTexture(gl.TEXTURE_2D, tex = this.sdfTex);
+                gl.uniform2f(u.u_tex, s.atlas.width, s.atlas.height);
+                gl.uniform1i(u.u_sdf, 0);
+                gl.bindVertexArray(this.textVao);
+                kind = 'text';
+            }
             gl.uniform1i(u.u_pass, 1);
-            gl.drawArrays(gl.TRIANGLES, 0, n);
+            gl.drawArrays(gl.TRIANGLES, from, n);
             gl.uniform1i(u.u_pass, 0);
-            gl.drawArrays(gl.TRIANGLES, 0, n);
+            gl.drawArrays(gl.TRIANGLES, from, n);
         }
-
     }
 
     /**
@@ -2078,8 +2168,24 @@ export class GLRenderer {
     private paint = new Map<string, any[]>();
     /** Kept between frames and grown when necessary, as `textData` is: icons are built again on each frame. */
     private iconData = new Float32Array(0);
-    private iconQuads(labels: Placed[], custom: boolean, lookup?: Scene['icon']): Float32Array {
-        let f = this.iconData, o = 0;
+    private zoomBearing = '';
+    private turnedAt = -1e9;
+    /** Whether the zoom or the bearing changed in the last 200 ms of a moving map: icons are filtered then. */
+    private turning = false;
+    /**
+     * Writes the icons of `labels` from float `from` of `iconData` on. `cuts` has the first label of each layer and the end
+     * (see `drawLabels`), and `starts` receives the float where each of those layers begins, and the end.
+     */
+    private iconQuads(labels: Placed[], custom: boolean, lookup: Scene['icon'] | undefined, s?: Scene, cuts = [0, labels.length], starts: number[] = [], from = 0): Float32Array {
+        let f = this.iconData, o = from;
+        const layers = new Map((s?.layers ?? []).map(L => [L.id, L])), still = new Map<string, boolean>();
+        /** Whether the icons of a layer, or the images in its text, read single texels (`iconNearest`). */
+        const nearest = (id: string, inText: boolean) => {
+            const L = layers.get(id), key = id + inText;
+            if (!L || !s) return false;
+            if (!still.has(key)) still.set(key, inText ? !this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, this.turning));
+            return still.get(key)!;
+        };
         const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
         /** Makes room for `n` more floats. */
         const room = (n: number) => { if (o + n > f.length) { const g = new Float32Array(Math.max(1024, (o + n) * 2)); g.set(f.subarray(0, o)); f = this.iconData = g; } };
@@ -2101,79 +2207,85 @@ export class GLRenderer {
             }
             for (let k = 1; k + 1 < q.length; k++) for (const v of [q[0], q[k], q[k + 1]]) vertex(v[0], v[1], v[2], v[3], alpha, tint);
         };
-        const plain = [0, 0, 0, -1];
-        for (const {icon: i, opacity, layer, src} of labels) {
-            if (!i || !!i.custom !== custom || !(opacity > 0)) continue;
-            // (The paint values of the layer: see `paint`. In the distance field of a sprite, one image pixel is one eighth of the range.)
-            const P = this.paint.get(layer) ?? [], ic = src.icon!, hc = P[6] ?? ic.halo, haw = P[7] ?? ic.haloWidth, ring = i.color && haw > 0 && hc[3] > 0;
-            // (An icon on the ground of a tilted map has a frame: where one pixel across and one pixel down it go.)
-            const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, [sx, sy, sw, sh] = i.rect;
-            // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
-            const gx = i.gx ?? [0, 0, sw, i.w], gy = i.gy ?? [0, 0, sh, i.h];
-            const col = i.color ? P[5] ?? i.color : plain, hw = i.w / 2, hh = i.h / 2;
-            // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
-            // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
-            // MapLibre GL JS draws it where it falls.
-            const ox = i.angle === 0 && !i.color ? snap(i.x - hw) - (i.x - hw) : 0, oy = i.angle === 0 && !i.color ? snap(i.y - hh) - (i.y - hh) : 0;
-            const x = i.x + ox, y = i.y + oy;
-            // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y and the side.)
-            const gc = i.corners, at = (px: number, py: number) => {
-                const tx = px / i.w + 0.5, ty = py / i.h + 0.5;
-                return [0, 1, 2].map(k => { const top = gc![k] + (gc![3 + k] - gc![k]) * tx; return top + (gc![6 + k] + (gc![9 + k] - gc![6 + k]) * tx - top) * ty; });
-            };
-            room((ring ? 2 : 1) * ((gx.length - 2) >> 1) * ((gy.length - 2) >> 1) * (gc ? 108 : 54));
-            // A halo is the same picture drawn first, in the halo color and out to a lower level of the distance field.
-            for (let pass = ring ? 0 : 1; pass < 2; pass++) {
-                const halo = pass === 0, tint = halo ? hc : col, alpha = Math.min(1, Math.max(0, opacity * i.opacity * (P[9] ?? 1))) * 0.999 + (halo ? Math.round(Math.min(0.7, haw / i.k / 8) * 100) + 100 * Math.round(Math.min(0.99, (P[8] ?? ic.haloBlur) * 1.19 / i.k / 8) * 100) : 0);
-                for (let a = 0; a + 3 < gx.length; a += 2) for (let b = 0; b + 3 < gy.length; b += 2) {
-                    // The two triangles of a cell: corners (0, 0), (1, 0), (0, 1) and (1, 0), (1, 1), (0, 1).
-                    const x0 = gx[a + 1] - hw, x1 = gx[a + 3] - hw, y0 = gy[b + 1] - hh, y1 = gy[b + 3] - hh;
-                    const u0 = sx + gx[a], u1 = sx + gx[a + 2], v0 = sy + gy[b], v1 = sy + gy[b + 2];
-                    if (gc) {
-                        const c = (px: number, py: number, u: number, v: number) => { const [x, y, s] = at(px, py); return [x, y, u, v, s]; };
-                        const c10 = c(x1, y0, u1, v0), c01 = c(x0, y1, u0, v1);
-                        cut([c(x0, y0, u0, v0), c10, c01], alpha, tint); cut([c10, c(x1, y1, u1, v1), c01], alpha, tint);
-                        continue;
+        const plain = [0, 0, 0, -1], still2 = [0, 0, 0, -2];
+        for (let c = 0; c + 1 < cuts.length; c++) {
+            starts.push(o);
+            for (let j = cuts[c]; j < cuts[c + 1]; j++) {
+                const {icon: i, opacity, layer, src} = labels[j];
+                if (!i || !!i.custom !== custom || !(opacity > 0)) continue;
+                // (The paint values of the layer: see `paint`. In the distance field of a sprite, one image pixel is one eighth of the range.)
+                const P = this.paint.get(layer) ?? [], ic = src.icon!, hc = P[6] ?? ic.halo, haw = P[7] ?? ic.haloWidth, ring = i.color && haw > 0 && hc[3] > 0;
+                // (An icon on the ground of a tilted map has a frame: where one pixel across and one pixel down it go.)
+                const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, [sx, sy, sw, sh] = i.rect;
+                // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
+                const gx = i.gx ?? [0, 0, sw, i.w], gy = i.gy ?? [0, 0, sh, i.h];
+                const col = i.color ? P[5] ?? i.color : nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy ? [sx, sy, sw * 4096 + sh, -3] : plain, hw = i.w / 2, hh = i.h / 2;
+                // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
+                // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
+                // MapLibre GL JS draws it where it falls.
+                const ox = i.angle === 0 && !i.color ? snap(i.x - hw) - (i.x - hw) : 0, oy = i.angle === 0 && !i.color ? snap(i.y - hh) - (i.y - hh) : 0;
+                const x = i.x + ox, y = i.y + oy;
+                // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y and the side.)
+                const gc = i.corners, at = (px: number, py: number) => {
+                    const tx = px / i.w + 0.5, ty = py / i.h + 0.5;
+                    return [0, 1, 2].map(k => { const top = gc![k] + (gc![3 + k] - gc![k]) * tx; return top + (gc![6 + k] + (gc![9 + k] - gc![6 + k]) * tx - top) * ty; });
+                };
+                room((ring ? 2 : 1) * ((gx.length - 2) >> 1) * ((gy.length - 2) >> 1) * (gc ? 108 : 54));
+                // A halo is the same picture drawn first, in the halo color and out to a lower level of the distance field.
+                for (let pass = ring ? 0 : 1; pass < 2; pass++) {
+                    const halo = pass === 0, tint = halo ? hc : col, alpha = Math.min(1, Math.max(0, opacity * i.opacity * (P[9] ?? 1))) * 0.999 + (halo ? Math.round(Math.min(0.7, haw / i.k / 8) * 100) + 100 * Math.round(Math.min(0.99, (P[8] ?? ic.haloBlur) * 1.19 / i.k / 8) * 100) : 0);
+                    for (let a = 0; a + 3 < gx.length; a += 2) for (let b = 0; b + 3 < gy.length; b += 2) {
+                        // The two triangles of a cell: corners (0, 0), (1, 0), (0, 1) and (1, 0), (1, 1), (0, 1).
+                        const x0 = gx[a + 1] - hw, x1 = gx[a + 3] - hw, y0 = gy[b + 1] - hh, y1 = gy[b + 3] - hh;
+                        const u0 = sx + gx[a], u1 = sx + gx[a + 2], v0 = sy + gy[b], v1 = sy + gy[b + 2];
+                        if (gc) {
+                            const c = (px: number, py: number, u: number, v: number) => { const [x, y, s] = at(px, py); return [x, y, u, v, s]; };
+                            const c10 = c(x1, y0, u1, v0), c01 = c(x0, y1, u0, v1);
+                            cut([c(x0, y0, u0, v0), c10, c01], alpha, tint); cut([c10, c(x1, y1, u1, v1), c01], alpha, tint);
+                            continue;
+                        }
+                        const p00x = x + x0 * cos + y0 * nx + second(fr, 0, x0, y0), p00y = y + x0 * sin + y0 * ny + second(fr, 1, x0, y0), p10x = x + x1 * cos + y0 * nx + second(fr, 0, x1, y0), p10y = y + x1 * sin + y0 * ny + second(fr, 1, x1, y0);
+                        const p01x = x + x0 * cos + y1 * nx + second(fr, 0, x0, y1), p01y = y + x0 * sin + y1 * ny + second(fr, 1, x0, y1), p11x = x + x1 * cos + y1 * nx + second(fr, 0, x1, y1), p11y = y + x1 * sin + y1 * ny + second(fr, 1, x1, y1);
+                        vertex(p00x, p00y, u0, v0, alpha, tint); vertex(p10x, p10y, u1, v0, alpha, tint); vertex(p01x, p01y, u0, v1, alpha, tint);
+                        vertex(p10x, p10y, u1, v0, alpha, tint); vertex(p11x, p11y, u1, v1, alpha, tint); vertex(p01x, p01y, u0, v1, alpha, tint);
                     }
-                    const p00x = x + x0 * cos + y0 * nx + second(fr, 0, x0, y0), p00y = y + x0 * sin + y0 * ny + second(fr, 1, x0, y0), p10x = x + x1 * cos + y0 * nx + second(fr, 0, x1, y0), p10y = y + x1 * sin + y0 * ny + second(fr, 1, x1, y0);
-                    const p01x = x + x0 * cos + y1 * nx + second(fr, 0, x0, y1), p01y = y + x0 * sin + y1 * ny + second(fr, 1, x0, y1), p11x = x + x1 * cos + y1 * nx + second(fr, 0, x1, y1), p11y = y + x1 * sin + y1 * ny + second(fr, 1, x1, y1);
-                    vertex(p00x, p00y, u0, v0, alpha, tint); vertex(p10x, p10y, u1, v0, alpha, tint); vertex(p01x, p01y, u0, v1, alpha, tint);
-                    vertex(p10x, p10y, u1, v0, alpha, tint); vertex(p11x, p11y, u1, v1, alpha, tint); vertex(p01x, p01y, u0, v1, alpha, tint);
                 }
             }
-        }
-        // Images inside label text (`format` with `image`): each sits on its line where a glyph would, at its own size.
-        if (lookup) for (const l of labels) {
-            const shaped = l.shaped;
-            if (!shaped || l.curve || l.opacity <= 0) continue;
-            // (On the ground of a tilted map the images use the frame of their label, as its glyphs do.)
-            const k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr;
-            shaped.lines.forEach((line, row) => {
-                if (!line.glyphs?.some(g => g.image)) return;
-                const justify = l.justify ?? l.src.justify;
-                let pen = justify < 0 ? -shaped.width / 2 : justify > 0 ? shaped.width / 2 - line.width : -line.width / 2;
-                const mid = lineMiddle(shaped, row);
-                for (const g of line.glyphs) {
-                    const img = g.image ? lookup(g.image) : undefined;
-                    if (img && !!img.custom === custom) {
-                        const w = g.advance * k, h = g.imageHeight! * k, cx = (pen + g.advance / 2) * k, cy = (mid + (g.dy ?? 0)) * k;
-                        const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
-                        room(54);
-                        for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
-                            const dx = x0 + ux * w, dy = y0 + uy * h;
-                            vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, plain);
+            // Images inside label text (`format` with `image`): each sits on its line where a glyph would, at its own size.
+            if (lookup) for (let j = cuts[c]; j < cuts[c + 1]; j++) {
+                const l = labels[j], shaped = l.shaped;
+                if (!shaped || l.curve || l.opacity <= 0) continue;
+                // (On the ground of a tilted map the images use the frame of their label, as its glyphs do.)
+                const near = nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr;
+                shaped.lines.forEach((line, row) => {
+                    if (!line.glyphs?.some(g => g.image)) return;
+                    const justify = l.justify ?? l.src.justify;
+                    let pen = justify < 0 ? -shaped.width / 2 : justify > 0 ? shaped.width / 2 - line.width : -line.width / 2;
+                    const mid = lineMiddle(shaped, row);
+                    for (const g of line.glyphs) {
+                        const img = g.image ? lookup(g.image) : undefined;
+                        if (img && !!img.custom === custom) {
+                            const w = g.advance * k, h = g.imageHeight! * k, cx = (pen + g.advance / 2) * k, cy = (mid + (g.dy ?? 0)) * k;
+                            const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
+                            room(54);
+                            for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
+                                const dx = x0 + ux * w, dy = y0 + uy * h;
+                                vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, near && img.pixelRatio === dpr ? still2 : plain);
+                            }
                         }
+                        pen += g.advance + l.src.spacing * EM;
                     }
-                    pen += g.advance + l.src.spacing * EM;
-                }
-            });
+                });
+            }
         }
+        starts.push(o);
         return f.subarray(0, o);
     }
 
     /** Kept between frames and grown when necessary: text is rebuilt on each frame, and must not make garbage. */
     private textData = new ArrayBuffer(0);
-    private textQuads(labels: Placed[], pitch: number): Uint8Array {
+    /** Writes the glyphs of `labels`. `starts` receives the vertex where each layer of `cuts` begins, and the end (see `iconQuads`). */
+    private textQuads(labels: Placed[], pitch: number, cuts: number[], starts: number[]): Uint8Array {
         let glyphCount = 0;
         for (const l of labels) if (l.shaped) for (const line of l.shaped.lines) glyphCount += line.glyphs!.length;
         if (this.textData.byteLength < glyphCount * 6 * 36) this.textData = new ArrayBuffer(Math.ceil(glyphCount * 1.5) * 6 * 36);
@@ -2203,7 +2315,9 @@ export class GLRenderer {
                 o += 36;
             }
         };
-        for (const l of labels) {
+        for (let j = 0, c = 0; j < labels.length; j++) {
+            const l = labels[j];
+            if (j === cuts[c]) { starts.push(o / 36); c++; }
             if (!l.shaped) continue;
             const shaped = l.shaped;
             // (Text on the ground of a tilted map has a frame in the place of its angle: see `Placed.frame`.)
@@ -2212,7 +2326,7 @@ export class GLRenderer {
             // (A paint value that is the same for the layer is the one of this frame, so that it transitions: see `paint`.)
             const P = this.paint.get(l.layer) ?? [], col = P[0] ?? src.color, halo = P[1] ?? src.halo, a = 255 * l.opacity * (P[4] ?? l.alpha ?? 1);
             hw = P[2] ?? src.haloWidth;
-            hedge = hw > 0 && halo[3] > 0 ? Math.max(0.75 - (B - 0.75) / SDF_RADIUS, 0.75 - hw / s / SDF_RADIUS) : 2;
+            hedge = hw > 0 && halo[3] > 0 ? 0.75 - hw / s / SDF_RADIUS : 2;
             // Text on the ground of a tilted map is shorter across than along, and its edge is wider by 1 / cos(pitch), as in
             // MapLibre GL JS (u_gamma_scale), so that the glyphs keep their weight at a high pitch.
             const tilt = fr || l.ground ? 1 / Math.max(Math.cos(pitch * Math.PI / 180), 0.01) : 1;
@@ -2230,10 +2344,22 @@ export class GLRenderer {
                     // Rich text: this glyph has its own color or size. The label's values come back after it.
                     const keep = [c0, c1, c2, gamma, haloGamma, hedge], gs = g.scale ?? 1;
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                    if (gs !== 1) { gamma /= gs; haloGamma /= gs; if (hedge < 2) hedge = Math.max(0.75 - (B - 0.75) / SDF_RADIUS, 0.75 - hw / (s * gs) / SDF_RADIUS); }
+                    if (gs !== 1) { gamma /= gs; haloGamma /= gs; if (hedge < 2) hedge = 0.75 - hw / (s * gs) / SDF_RADIUS; }
                     glyph(g, l.x + curve[i * 3], l.y + curve[i * 3 + 1], Math.cos(ga) * along, Math.sin(ga) * along, x0, y0, x0 + g.w * k, y0 + g.h * k, l.ground?.[i * 3 + 1], l.ground?.[i * 3 + 2]);
                     [c0, c1, c2, gamma, haloGamma, hedge] = keep;
                 }
+                continue;
+            }
+            if (shaped.columns) {
+                // Vertical text: as in MapLibre GL JS, a line is a column, and an upright glyph is centered in it on a square of one
+                // em. A glyph on its side (`up` false) is drawn as in horizontal text turned a quarter clockwise.
+                shaped.columns.forEach(({at, up}, i) => {
+                    const mid = (i + 0.5) * shaped.lineHeight - shaped.width / 2;
+                    shaped.lines[i].glyphs!.forEach((g, j) => {
+                        const t = at[j] - shaped.height / 2, x0 = ((up[j] ? -mid - g.advance / 2 : t) + g.left - B) * s, y0 = ((up[j] ? t + 10 + EM * BASELINE : mid + EM * BASELINE) - g.top - B) * s;
+                        if (g.w) glyph(g, l.x, l.y, up[j] ? cos : nx, up[j] ? sin : ny, x0, y0, x0 + g.w * s, y0 + g.h * s, up[j] ? nx : -cos, up[j] ? ny : -sin);
+                    });
+                });
                 continue;
             }
             const justify = l.justify ?? src.justify, step = src.spacing * EM;
@@ -2247,7 +2373,7 @@ export class GLRenderer {
                             // Rich text: this glyph has its own size or color. The label's values come back after it.
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
-                            gamma /= k; haloGamma /= k; if (hedge < 2) hedge = Math.max(0.75 - (B - 0.75) / SDF_RADIUS, 0.75 - hw / (s * k) / SDF_RADIUS);
+                            gamma /= k; haloGamma /= k; if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
                             glyph(g, l.x, l.y, cos, sin, x0, y0, x0 + g.w * k * s, y0 + g.h * k * s, nx, ny);
                             [c0, c1, c2, gamma, haloGamma, hedge] = keep;
                         } else {
@@ -2259,6 +2385,7 @@ export class GLRenderer {
                 }
             }
         }
+        starts.push(o / 36);
         return b.subarray(0, o);
     }
 }

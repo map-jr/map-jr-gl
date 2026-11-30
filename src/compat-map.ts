@@ -12,7 +12,7 @@ import {httpError, withCode} from './requests.ts';
 import {defaults as loadDefaults} from './loader.ts';
 import {absolute, LAYER_TYPES} from './resolve.ts';
 import type {SpriteInput} from './host.ts';
-import {mercX, mercY, lngFromMerc, latFromMerc, sides, toLngLat, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from './geo.ts';
+import {sides, toLngLat, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from './geo.ts';
 import {LngLat, LngLatBounds} from './lnglat.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 
@@ -204,6 +204,8 @@ export class Map extends CoreMap {
     declare private added?: Parameters<CoreMap['addControl']>[0][];
     /** The request manager of MapLibre GL JS, with the one member that wrappers read: `@watergis/maplibre-gl-export` passes `_transformRequestFn` to the map that it draws. */
     get _requestManager() { return {_transformRequestFn: this.transformRequest}; }
+    /** The function that `setTransformRequest` or the option `transformRequest` set, or null, as in MapLibre GL JS 6.19. */
+    getTransformRequest() { return this.transformRequest; }
     // ---- Accepted, with no effect ----
     // Frameworks for MapLibre GL JS call these methods when an application sets the option, often with the default
     // value. They are here so that such code does not stop. A value that this library cannot do gives one warning.
@@ -243,8 +245,6 @@ export class Map extends CoreMap {
         this.warned.add(name);
         console.warn(`[map-jr-gl] E32148 ${name}: the result was used without \`await\` and was not complete (${had} of ${has} features). Tile data is in a worker. Change\n    const features = map.${name}(...);\nto\n    const features = await map.${name}(...);\n(this also works in MapLibre GL JS). See "Feature queries" in docs/reference/maplibre-differences.md.`);
     }
-    /** Has no effect: the camera has no roll. */
-    setRoll(roll?: number) { return this.unsupported('setRoll', !roll); }
     /**
      * Returns the tiles that cover the view as plain objects `{canonical: {z, x, y, key}, wrap, overscaledZ, key}`; MapLibre GL JS
      * returns `OverscaledTileID` objects. `minzoom` is 0 and `maxzoom` 30 when they are left out.
@@ -253,12 +253,12 @@ export class Map extends CoreMap {
         return this.tr.tileCover(o.minzoom ?? 0, o.maxzoom ?? 30, o.tileSize, o.roundZoom).map(({z, x, y, w, key}) =>
             ({canonical: {z, x, y, key}, wrap: w, overscaledZ: z, key: `${w}/${key}`}));
     }
-    // The camera math of MapLibre GL JS 6 (mercator). Heights in meters convert to mercator units with the
-    // circumference of MapLibre GL JS (6,371,008.8 m radius), so that the results agree with it.
+    // The camera math of MapLibre GL JS 6 (mercator, and the projection `identity`). Heights in meters convert to world
+    // units with the meters of the projection (in Mercator, the circumference of MapLibre GL JS, 6,371,008.8 m radius).
     /** The camera options that look from `from` at `altitudeFrom` meters to `to` at `altitudeTo` meters, as in MapLibre GL JS. */
     calculateCameraOptionsFromTo(from: LngLatLike, altitudeFrom: number, to: LngLatLike, altitudeTo?: number) {
         altitudeTo ??= this.queryTerrainElevation(to) ?? 0;
-        const [fl, fa] = toLngLat(from), [tl, ta] = toLngLat(to), tx = mercX(tl), ty = mercY(ta);
+        const P = this.tr.proj, [fl, fa] = toLngLat(from), [tl, ta] = toLngLat(to), tx = P.x(tl, ta), ty = P.y(tl, ta);
         if (this.tr.globeness) {
             // On a globe, as MapLibre GL JS: the camera and the target on a sphere of radius 1, the target at sea level, and
             // the way from the target to the camera in the east, north and up of the target.
@@ -270,10 +270,10 @@ export class Map extends CoreMap {
             return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / (TILE_SIZE / 2 / Math.PI / Math.cos(Math.min(Math.abs(ta), 85.051129) * r))),
                 pitch: Math.acos(Math.max(-1, Math.min(1, u / d))) / r, bearing: Math.hypot(e, n) < d * 1e-9 ? this.tr.bearing : Math.atan2(-e, -n) / r};
         }
-        const dx = tx - mercX(fl), dy = ty - mercY(fa), dz = altitudeTo / mercMetres(ta) - altitudeFrom / mercMetres(fa), d = Math.hypot(dx, dy, dz);
+        const dx = tx - P.x(fl, fa), dy = ty - P.y(fl, fa), dz = altitudeTo / P.m(ta) - altitudeFrom / P.m(fa), d = Math.hypot(dx, dy, dz);
         if (!d) throw new Error("Can't calculate camera options with same From and To");
         const pitch = Math.acos(Math.hypot(dx, dy) / d) * 180 / Math.PI;
-        return {center: new LngLat(lngFromMerc(tx), latFromMerc(ty)), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / TILE_SIZE),
+        return {center: new LngLat(tl, ta), elevation: altitudeTo, zoom: Math.log2(this.tr.cameraDistance / d / TILE_SIZE),
             pitch: dz < 0 ? 90 - pitch : 90 + pitch, bearing: Math.atan2(dx, -dy) * 180 / Math.PI};
     }
     /** The camera options that put the camera at `cameraLngLat` and `cameraAlt` meters with this rotation, as in MapLibre GL JS. */
@@ -281,15 +281,15 @@ export class Map extends CoreMap {
         const [lng, lat] = toLngLat(cameraLngLat), p = pitch * Math.PI / 180, b = bearing * Math.PI / 180, down = -Math.cos(p), above = cameraAlt - this.tr.elevation;
         // (A camera that looks away from the ground, or along it, looks at a point 10 km away, as in MapLibre GL JS.)
         const far = down * above >= 0 || Math.abs(down) < Math.cos(89.25 * Math.PI / 180), dist = far ? 1e4 : -above / down;
-        const x = mercX(lng), y = mercY(lat), sx = Math.sin(p) * Math.sin(b), sy = -Math.sin(p) * Math.cos(b);
+        const P = this.tr.proj, x = P.x(lng, lat), y = P.y(lng, lat), sx = Math.sin(p) * Math.sin(b), sy = -Math.sin(p) * Math.cos(b);
         // The scale changes with the latitude of the center, which is not known yet: each pass takes the scale at the last center.
-        let m = mercMetres(lat), dm = dist / m, cy = y + sy * dm, step = Infinity;
+        let m = P.m(lat), dm = dist / m, cy = y + sy * dm, step = Infinity;
         for (let pass = 1; pass < 10; pass++) {
-            const next = mercMetres(latFromMerc(cy)), change = Math.abs(next - m);
+            const next = P.m(P.lat(x, cy)), change = Math.abs(next - m);
             if (change <= 1e-12 * m || change >= step) break;
             step = change; m = next; dm = dist / m; cy = y + sy * dm;
         }
-        return {center: new LngLat(lngFromMerc(x + sx * dm), latFromMerc(cy)), elevation: far ? cameraAlt + dist * down : this.tr.elevation,
+        return {center: new LngLat(...this.tr.toLngLat(x + sx * dm, cy)), elevation: far ? cameraAlt + dist * down : this.tr.elevation,
             zoom: Math.log2(this.tr.cameraDistance / dm / TILE_SIZE), bearing, pitch, roll};
     }
     /** The center and zoom that put `anchorLocation` at `anchorScreenPoint`, at `zoom` (default: the zoom of the map), as in MapLibre GL JS. */
@@ -390,10 +390,10 @@ export class Map extends CoreMap {
     private cameraFrame() {
         const fn = this.cameraUpdate;
         return fn ? (t: typeof this.tr) => {
-            const r = fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, padding: this.getPadding(), elevation: t.elevation});
+            const r = fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: this.getPadding(), elevation: t.elevation});
             if (!r || typeof r != 'object') return;
             const c = r.center as LngLatLike | undefined;
-            t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch);
+            t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch, r.roll);
             this.drawn = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
         } : null;
     }
@@ -411,7 +411,7 @@ export class Map extends CoreMap {
         if (this.mainThread && this.drawn?.every((v, i) => v === [now.lng, now.lat, now.zoom, now.bearing, now.pitch][i])) return;
         recent.unshift(now); recent.length = Math.min(recent.length, 8);
         let r: CameraChanges | undefined;
-        try { r = fn({center, zoom: now.zoom, bearing: now.bearing, pitch: now.pitch, padding: this.getPadding(), elevation: 0}); } catch { return; }
+        try { r = fn({center, zoom: now.zoom, bearing: now.bearing, pitch: now.pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}); } catch { return; }
         if (!__DEV__ || this.mainThread || !r || typeof r != 'object' || this.warned.has('setTransformCameraUpdate')) return;
         const c = r.center as {lng?: number; lat?: number} | number[] | undefined, lng = Array.isArray(c) ? c[0] : c?.lng, lat = Array.isArray(c) ? c[1] : c?.lat;
         const same = (a: number | undefined, b: number) => typeof a != 'number' || Math.abs(a - b) < 1e-9;
@@ -571,6 +571,8 @@ export class Map extends CoreMap {
         // (Labels here always fade for a fixed time, and a drag with the right button always turns and tilts the map.)
         this.unsupported('The option fadeDuration', o.fadeDuration === undefined || o.fadeDuration === 300);
         this.unsupported('The option pitchWithRotate: false', o.pitchWithRotate !== false);
+        // (A drag with Ctrl and the right button does not roll the map: it turns and tilts it.)
+        this.unsupported('The option rollEnabled', !o.rollEnabled);
         this.bySource = o.crossSourceCollisions === false;
         this.keepExpired = o.refreshExpiredTiles === false;
         if (o.anisotropicFilterPitch != null) this.setAnisotropicFilterPitch(o.anisotropicFilterPitch);
@@ -814,11 +816,11 @@ export class Map extends CoreMap {
         // As in MapLibre GL JS, the events of the jump fire during the call (#2340). A movement that runs ends first, with
         // its end events, unless it is a gesture. A jump of easeTo or flyTo (with no duration) fires the start events of
         // zoom, rotate and pitch before `move`, as a movement of MapLibre GL JS does; jumpTo fires each one after `move`.
-        const ease = this.nested, data = ease ? this.moveData : eventData, cam = () => [this.tr.lng, this.tr.lat, this.tr.zoom, this.tr.bearing, this.tr.pitch], was = cam(), parts = ['start', '', 'end'];
+        const ease = this.nested, data = ease ? this.moveData : eventData, cam = () => [this.tr.lng, this.tr.lat, this.tr.zoom, this.tr.bearing, this.tr.pitch, this.tr.roll], was = cam(), parts = ['start', '', 'end'];
         // (During a gesture, an ease ends and the gesture goes on, as in MapLibre GL JS, #2529.)
         if (!this.gesturing?.()) this.halt(); else this.endEase();
         this.camera(eventData, () => super.jumpTo(this.snapped(o)));
-        const now = this.hushedAt = cam(), axes = ['zoom', 'rotate', 'pitch'].filter((_, i) => was[i + 2] !== now[i + 2]);
+        const now = this.hushedAt = cam(), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
         this.moveData = undefined;
@@ -832,7 +834,7 @@ export class Map extends CoreMap {
      */
     override stop() {
         super.stop();
-        this.hushed = this.jumped; this.seen = undefined; this.hushedAt = [this.tr.lng, this.tr.lat, this.tr.zoom, this.tr.bearing, this.tr.pitch];
+        this.hushed = this.jumped; this.seen = undefined; this.hushedAt = [this.tr.lng, this.tr.lat, this.tr.zoom, this.tr.bearing, this.tr.pitch, this.tr.roll];
         if (this.gesturing?.()) this.endGesture(); else this.halt();
         return this;
     }
@@ -843,7 +845,7 @@ export class Map extends CoreMap {
     private hushedAt?: number[];
     protected override loud(e: Extract<EngineEvent, {type: 'camera'}>) {
         if (!super.loud(e)) return false;
-        const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch];
+        const at = [e.lng, e.lat, e.zoom, e.bearing, e.pitch, e.roll];
         if (this.hushed <= this.jumped && e.seq! <= this.hushed || this.hushedAt?.every((v, i) => v === at[i])) return false;
         this.hushedAt = undefined;
         return true;
@@ -939,6 +941,8 @@ export class Map extends CoreMap {
     setBearing(bearing: number, eventData?: EventData) { return this.jumpTo({bearing}, eventData); }
     /** Sets the pitch in degrees without an animation, as in MapLibre GL JS. */
     setPitch(pitch: number, eventData?: EventData) { return this.jumpTo({pitch}, eventData); }
+    /** Sets the roll in degrees (the turn of the camera about its line of sight) without an animation, as in MapLibre GL JS. */
+    setRoll(roll: number, eventData?: EventData) { return this.jumpTo({roll}, eventData); }
     /** Turns the map to bearing 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. */
     resetNorth(o: {duration?: number} = {}, eventData?: EventData) { return this.easeTo({bearing: 0, duration: 1000, ...o}, eventData); }
     /** Turns the map to bearing 0 and pitch 0 with an animation of 1000 ms unless `o` sets `duration`, as in MapLibre GL JS. */
@@ -964,16 +968,14 @@ export class Map extends CoreMap {
      * north, as in MapLibre GL JS.
      */
     snapToNorth(o: {duration?: number} = {}, eventData?: EventData) { return Math.abs(this.tr.bearing) < this.bearingSnap ? this.resetNorth(o, eventData) : this; }
-    /** Returns 0: the camera has no roll. */
-    getRoll() { return 0; }
     /** Returns the elevation of the ground at the map center in meters, as `getCenterElevation` does. */
     getCameraTargetElevation() { return this.tr.elevation; }
     /** Whether the zoom level changes now, by the user or by a camera method. */
     isZooming() { return this.zooming; }
     /** Whether the bearing changes now, by the user or by a camera method. */
     isRotating() { return this.rotating; }
-    /** Returns `false`: the camera has no roll. */
-    isRolling() { return false; }
+    /** Whether the roll changes now, by a camera method. */
+    isRolling() { return this.rolling; }
     /** Whether the pitch changes now, by the user or by a camera method. */
     isPitching() { return this.pitching; }
     /** Returns the container of the map. MapLibre GL JS returns an element inside the container, which this library does not have. */
@@ -1004,7 +1006,7 @@ export class Map extends CoreMap {
     /** For wrappers that read the private `transform` of MapLibre GL JS: `center`, `zoom`, `bearing`, `pitch`, `roll`, `elevation` and `isPaddingEqual`, as a copy of the camera. */
     get transform() {
         const tr = this.tr, padding = this.getPadding();
-        return {center: new LngLat(tr.lng, tr.lat), zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: 0, elevation: tr.elevation, padding,
+        return {center: new LngLat(tr.lng, tr.lat), zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, padding,
             isPaddingEqual: (p: PaddingInput) => { const [t, r, b, l] = sides(p); return t === padding.top && r === padding.right && b === padding.bottom && l === padding.left; }};
     }
     /** The camera that wrappers compare their state with (`transform`); MapLibre GL JS 6 has this name, and 5 has `_getTransformForUpdate`. */
@@ -1253,7 +1255,7 @@ export class Map extends CoreMap {
     private sourceEvents = new globalThis.Map<string, Evented>();
     private questionKey(box: number[], sets?: {layer: string; also?: unknown}[]) {
         const t = this.tr;
-        return JSON.stringify([t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.width, t.height, box, sets ? sets.map(s => [s.layer, s.also]) : 0]);
+        return JSON.stringify([t.lng, t.lat, t.zoom, t.bearing, t.pitch, t.roll, t.width, t.height, box, sets ? sets.map(s => [s.layer, s.also]) : 0]);
     }
     /** (`turn` counts the changes of data by the page. An answer to a question from before such a change is not kept.) */
     private turn = 0;
@@ -1326,7 +1328,7 @@ export class Map extends CoreMap {
         // The `eventData` of the camera call that made this move (see `jumpTo`). The move's own fields win.
         // User input starts a move of the user's: kept eventData (of a call that did not move the camera) is not on it.
         if (/^(mousedown|touchstart|wheel|dragstart|dblclick)$/.test(type)) this.moveData = undefined;
-        if (this.moveData && /^(move|zoom|rotate|pitch)(start|end)?$/.test(type)) {
+        if (this.moveData && /^(move|zoom|rotate|pitch|roll)(start|end)?$/.test(type)) {
             data = {...this.moveData, ...data};
             if (type === 'moveend') this.moveData = undefined;
         }
@@ -1372,9 +1374,7 @@ export class Map extends CoreMap {
     }
 }
 
-/** Meters in one mercator unit at a latitude, with the earth of MapLibre GL JS. */
-const mercMetres = (lat: number) => EARTH_CIRCUMFERENCE * Math.cos(lat * Math.PI / 180);
 /** What `setTransformCameraUpdate` gives its function, as in MapLibre GL JS (a part of the transform). */
-type CameraLike = {center: {lng: number; lat: number}; zoom: number; bearing: number; pitch: number; padding: unknown; elevation: number};
+type CameraLike = {center: {lng: number; lat: number}; zoom: number; bearing: number; pitch: number; roll: number; padding: unknown; elevation: number};
 /** What the function of `setTransformCameraUpdate` returns: the parts of the camera to change. */
-type CameraChanges = {center?: unknown; zoom?: number; bearing?: number; pitch?: number; elevation?: number};
+type CameraChanges = {center?: unknown; zoom?: number; bearing?: number; pitch?: number; roll?: number; elevation?: number};

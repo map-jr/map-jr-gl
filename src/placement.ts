@@ -3,6 +3,7 @@ import {mapTranslate, type CompiledLayer, type SpriteIcon} from './style.ts';
 import {anchors as lineAnchors, justification, type LabelSrc} from './tile.ts';
 import {BASELINE, EM, type Shaped, type Shaper} from './text.ts';
 import {CollisionGrid} from './collision.ts';
+import {sizeT} from './expr.ts';
 
 /** One tile (or part of one) scheduled for drawing this frame. */
 export interface RenderItem<T> {
@@ -67,7 +68,8 @@ export interface Placed {
     curve?: number[];
     /**
      * Text following a line on a tilted map lies on the ground. For each glyph: the length on the screen of one pixel of
-     * text along the line, and the direction on the screen of one pixel of text across it (scale, x, y triples).
+     * text along the line, and the direction on the screen of one pixel of text across it (scale, x, y triples). The
+     * scale is 0 for a glyph behind the horizon of the globe, which is not drawn.
      */
     ground?: number[];
     /**
@@ -560,9 +562,9 @@ export function placeLabels(
     items = [...items].sort(tileOrder);
     let itemNo = 0;
     const cover = new Map<number, TileID[]>(), keys = new Map<string, number>();
-    const twins = new Map<string, {layer: string; group?: string; box: Box; x: number; y: number; justify?: number}>();
+    const twins = new Map<string, {layer: string; group?: string; box: Box; x: number; y: number; justify?: number; columns?: boolean}>();
     const margin = 100;
-    const north = -tr.bearing * Math.PI / 180; // the angle on the screen of the direction that is up on the map
+    const north = -tr.turn * Math.PI / 180; // the angle on the screen of the direction that is up on the map (with the roll)
     const grids = new Map<string | undefined, CollisionGrid>();
     for (let li = layers.length - 1; li >= 0; li--) {
         const L = layers[li];
@@ -608,7 +610,8 @@ export function placeLabels(
             runs = all.sort((a, b) => { const p = order.get(a.labels[0])!, q = order.get(b.labels[0])!; return p[0] - q[0] || -byY(a.labels[0], b.labels[0]); });
         }
         for (const {it, labels, no: itemNo} of runs) {
-            const t = Math.min(1, Math.max(0, tr.zoom - (it.tile.z ?? it.id.z)));
+            // (How far each size for each feature is from the zoom of the tile to the next zoom: see `sizeT`.)
+            const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
             for (const l of labels) {
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
                 const [ax, ay, depth] = tr.projectTile(it.id, l.x, l.y);
@@ -634,17 +637,24 @@ export function placeLabels(
                 let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * (flat ? flatSize(tr, depth) : persp), s = size / EM;
                 const alpha = L.p.opacity.dd ? 1 : L.p.opacity.eval(tr.zoom);
                 const meta = l.icon ? icons?.(l.icon.name) : undefined;
-                const shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
-                if (shaped?.wait) continue; // its glyph file is on its way
-                let w = shaped ? shaped.width * s : 0, h = shaped ? shaped.height * s : 0;
-                const hasText = w > 0;
+                let shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
+                // `text-writing-mode` with `vertical`: the text in columns too, as in MapLibre GL JS (see `Shaped.columns`). Text
+                // that lies on the ground of a tilted map stays horizontal.
+                const vshaped = l.writing && !flat && shaped ? shaper.vertical?.(l.text, l.font, l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
+                if (shaped?.wait || vshaped?.wait) continue; // its glyph file is on its way
+                // A negative `text-letter-spacing` can take the width below 0: it is clamped there and the text is still drawn, as in MapLibre (#2694).
+                let w = shaped ? Math.max(0, shaped.width * s) : 0, h = shaped ? shaped.height * s : 0;
+                // The size of the horizontal text and of the columns, and the first candidate of the columns (see below).
+                const hd = vshaped ? [w, h] : [], vd = vshaped ? [vshaped.width * s, vshaped.height * s] : hd;
+                let vstart = Infinity;
+                const hasText = !!shaped && (w > 0 || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
                 if (!hasText && !meta) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.
                 let lineAngle = 0;
                 if (line) { const [bx, by] = tr.projectTile(it.id, l.x + Math.cos(l.angle!) * 64, l.y + Math.sin(l.angle!) * 64); lineAngle = Math.atan2(by - ay, bx - ax); }
 
                 // Where the text could go: along the line, at one of several anchors, or at its fixed anchor.
-                let twin: {layer: string; group?: string; box: Box; x: number; y: number; justify?: number} | undefined, twinKey = '';
+                let twin: {layer: string; group?: string; box: Box; x: number; y: number; justify?: number; columns?: boolean} | undefined, twinKey = '';
                 let flatFrames: number[][] | undefined, flatSizes: number[] = [], ground: [number, number][] = [], textAngle = 0, candidates: [number, number][] = [], frame: number[] | undefined;
                 /** Text that follows its line (placed already). */
                 let bent: Placed | undefined, bentBoxes: Circle[] = [];
@@ -698,17 +708,35 @@ export function placeLabels(
                             const [sx, sy] = shift(a, tpad), near = a.includes('top') ? -7 / 24 : a.includes('bottom') ? 7 / 24 : 0;
                             anchors.push(a); candidates.push([sx + ox * size, sy + (oy + near) * size]);
                         };
-                        if (l.varOffset?.length) {
-                            for (let i = 0; i + 1 < l.varOffset.length; i += 2) { const o = l.varOffset[i + 1] as [number, number]; add(l.varOffset[i] as string, o[0], o[1]); }
-                        } else for (const a of l.varAnchor!) {
-                            if (l.radial) { const [rx, ry] = side(a, rx_(a, Math.max(0, l.radial))); add(a, rx, ry); }
-                            else add(a, side(a, Math.abs(l.offset[0]))[0], side(a, Math.abs(l.offset[1]))[1]);
-                        }
+                        const all = () => {
+                            if (l.varOffset?.length) {
+                                for (let i = 0; i + 1 < l.varOffset.length; i += 2) { const o = l.varOffset[i + 1] as [number, number]; add(l.varOffset[i] as string, o[0], o[1]); }
+                            } else for (const a of l.varAnchor!) {
+                                if (l.radial) { const [rx, ry] = side(a, rx_(a, Math.max(0, l.radial))); add(a, rx, ry); }
+                                else add(a, side(a, Math.abs(l.offset[0]))[0], side(a, Math.abs(l.offset[1]))[1]);
+                            }
+                        };
+                        all();
+                        // The columns try the same anchors with their own size, as in MapLibre GL JS.
+                        if (vshaped) { vstart = candidates.length; [w, h] = vd; all(); }
                     }
                     else {
                         const [sx, sy] = line ? [0, 0] : shift(l.anchor, 0);
-                        candidates = [[l.offset[0] * size + sx, l.offset[1] * size + sy]];
+                        if (l.radial && !line) {
+                            // A fixed `text-anchor` takes `text-radial-offset` as the first of `text-variable-anchor` does, also with the
+                            // 7/24 em of the baseline at a top or bottom anchor (`evaluateVariableOffset` in MapLibre GL JS, #2699).
+                            const a = l.anchor, r = rx_(a, Math.max(0, l.radial));
+                            candidates = [[(a.includes('left') ? r : a.includes('right') ? -r : 0) * size + sx, ((a.includes('top') ? r : a.includes('bottom') ? -r : 0) + (a.includes('top') ? -7 / 24 : a.includes('bottom') ? 7 / 24 : 0)) * size + sy]];
+                        } else candidates = [[l.offset[0] * size + sx, l.offset[1] * size + sy]];
+                        if (vshaped) {
+                            // MapLibre GL JS lays out the columns as a line of text with `text-anchor` and `text-offset`, and turns
+                            // that line a quarter clockwise: the anchor and the offset turn with it ("left" is "top" then).
+                            vstart = 1; [w, h] = vd;
+                            const [vx, vy] = shift(l.anchor.replace(/left|right|top|bottom/g, a => ({left: 'top', top: 'right', right: 'bottom', bottom: 'left'})[a]!), 0);
+                            candidates.push([-l.offset[1] * size + vx, l.offset[0] * size + vy]);
+                        }
                     }
+                    if (vshaped) [w, h] = hd;
                     // At a point, text that is aligned with the map turns with the map (an arrow keeps its direction on the ground).
                     const turned = l.rotate + (l.upright ? 0 : north);
                     if (flat) {
@@ -746,7 +774,7 @@ export function placeLabels(
                 const n = 2 ** it.id.z, q = 2 ** 22;
                 const key = `${L.id}|${l.text}|${l.icon?.name ?? ''}|${Math.round((it.id.x + l.x / EXTENT) / n * q)},${Math.round((it.id.y + l.y / EXTENT) / n * q)},${it.id.w}`;
                 const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
-                const isize = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * t : L.p.iconSize.eval(tr.zoom)) * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) : 0;
+                const isize = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) : 0;
                 // Where the icon goes and its size, for text centered at (tx, ty).
                 const sprite = meta, move = ic ? translateAt(tr, it.id, l.x, l.y, ax, ay, itt) : [0, 0], icon0 = isize;
                 // (`tw`, `th`: the size of the text; `isize`: the size of the icon. On the ground both have their size there.)
@@ -786,6 +814,13 @@ export function placeLabels(
                     }
                     return {ix: ix + move[0], iy: iy + move[1], iw, ih, gx, gy};
                 };
+                // Around vertical text, as in MapLibre GL JS, the icon is fitted to the text before the text turns a quarter
+                // clockwise into columns, and it turns with the text (`up`).
+                const fitAt = (fit: string, tx: number, ty: number, up: boolean) => {
+                    if (!up || fit === 'none') return iconAt(fit, tx, ty);
+                    const f = iconAt(fit, ax + ty - ay, ay - tx + ax, h, w), px = f.ix - move[0] - ax, py = f.iy - move[1] - ay;
+                    return {...f, ix: ax + move[0] - py, iy: ay + move[1] + px};
+                };
                 /**
                  * The box on the ground of an icon of `bw` by `bh` pixels on the ground whose center is (`dx`, `dy`) from the anchor
                  * before `icon-rotate`. As in MapLibre GL JS, `icon-padding` is added on the ground (times `flatSize`), the box turns
@@ -808,25 +843,33 @@ export function placeLabels(
                 };
                 let textBox: Box | null = null, tx = ax, ty = ay;
                 let justify: number | undefined, anchor: string | undefined, chosen = -1;
-                if (twin) { textBox = twin.box; tx = twin.x; ty = twin.y; justify = twin.justify; }
+                if (twin) { textBox = twin.box; tx = twin.x; ty = twin.y; justify = twin.justify; if (twin.columns && vshaped) { shaped = vshaped; [w, h] = vd; } }
                 else {
                     // As in MapLibre GL JS: the anchor of the previous placement first, then every anchor where nothing
                     // is in the way, and only then, when the text may overlap, every anchor again with overlap. With
                     // `icon-text-fit`, the icon that follows the text must fit too.
-                    const before = anchors.length ? anchors.indexOf(prev?.(key) ?? '') : -1;
-                    const fitted = anchors.length && ic && ic.fit !== 'none' && !ic.overlap;
-                    const tries: number[] = before < 0 ? [] : [before];
-                    for (let i = 0; i < candidates.length; i++) tries.push(i);
-                    if (l.overlap) for (let i = 0; i < candidates.length; i++) tries.push(i + candidates.length);
+                    // With `text-writing-mode`, the writing modes are tried in its order, each with all of its anchors (and the
+                    // anchor of the previous placement in the first only).
+                    const fitted = anchors.length && ic && ic.fit !== 'none' && !ic.overlap, n = candidates.length, tries: number[] = [];
+                    let last = anchors.length ? prev?.(key) ?? '' : '';
+                    for (const [a, b] of vstart < n ? l.writing!.map(m => m ? [vstart, n] : [0, vstart]) : [[0, n]]) {
+                        const i = anchors.indexOf(last, a);
+                        if (last && i >= a && i < b) tries.push(i);
+                        last = '';
+                        for (let i = a; i < b; i++) tries.push(i);
+                        if (l.overlap) for (let i = a; i < b; i++) tries.push(i + n);
+                    }
                     for (const k of tries) {
-                        const i = k % candidates.length, overlap = k >= candidates.length;
+                        const i = k % n, overlap = k >= n;
+                        if (vstart < n) [w, h] = i < vstart ? hd : vd;
                         const [dx, dy] = candidates[i], box = flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, flatSizes[0], flatSizes[1], tpad) : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn);
                         if (!overlap && grid.hits(...box)) continue;
                         if (fitted && !overlap) {
-                            const f = iconAt(ic.fit, ax + dx, ay + dy);
-                            if (grid.hits(...(flat ? fittedBox(ic.fit, i) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn, ipad!, bturn)))) continue;
+                            const up = i >= vstart, f = fitAt(ic.fit, ax + dx, ay + dy, up);
+                            if (grid.hits(...(flat ? fittedBox(ic.fit, i) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn + (up ? Math.PI / 2 : 0), ipad!, bturn)))) continue;
                         }
                         textBox = box; tx = ax + dx; ty = ay + dy; chosen = i;
+                        if (i >= vstart) shaped = vshaped!;
                         if (flatFrames) { frame = flatFrames[i]; textAngle = Math.atan2(frame[1], frame[0]); }
                         anchor = anchors[i];
                         if (anchor && l.justifyAuto) justify = justification('auto', anchors[i]);
@@ -834,16 +877,20 @@ export function placeLabels(
                     }
                 }
                 if (hasText && !textBox && !bent && !(meta && l.textOptional)) continue;
+                if (!textBox && vstart < Infinity) [w, h] = hd;
 
                 let icon: PlacedIcon | undefined, iconBox: Box | null = null;
-                // (An icon that is fitted to text is not drawn where there is no text, as in MapLibre.)
-                if (ic && (hasText || ic.fit === 'none')) {
+                // As in MapLibre GL JS, an icon that is fitted to text has its own size where the feature has no text. In a layer
+                // with `text-variable-anchor` (or `text-variable-anchor-offset`) MapLibre GL JS places that icon and does not
+                // draw it, because it moves the icon with the anchor of the text: its box keeps other labels away (#2673).
+                const unseen = !!ic && !hasText && ic.fit !== 'none' && !!(l.varAnchor?.length || l.varOffset?.length);
+                if (ic) {
                     const fit = hasText && (textBox || bent) ? ic.fit : 'none';
-                    const {ix, iy, iw, ih, gx, gy} = iconAt(fit, tx, ty);
+                    const up = fit !== 'none' && shaped === vshaped, {ix, iy, iw, ih, gx, gy} = fitAt(fit, tx, ty, up);
                     // (An icon that is fitted to text on a line turns over with the text when `text-keep-upright` keeps the text
                     // upright. Another icon turns over by `icon-keep-upright`.)
                     const along = (fit !== 'none' ? l.keepUpright : ic.keepUpright) && Math.abs(lineAngle) > Math.PI / 2 ? lineAngle + Math.PI : lineAngle;
-                    let angle = (ic.upright ? 0 : line ? along : north) + ic.rotate * Math.PI / 180;
+                    let angle = (ic.upright ? 0 : line ? along : north) + ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0);
                     // (The icon turned to `ang` on the screen, which is `ga` from the x axis of the tile on the ground: its center,
                     // its size and its angle on the screen, and on the ground its frame.)
                     const turnTo = (ang: number, ga: number) => {
@@ -871,7 +918,7 @@ export function placeLabels(
                         return {bx, by, bw, bh, ang, iframe, merc};
                     };
                     // (Along a line, the angle from the line on the screen becomes the angle from the line on the ground.)
-                    const rot = ic.rotate * Math.PI / 180, drawn = turnTo(angle, angle - (line && !ic.upright ? lineAngle - l.angle! : north));
+                    const rot = ic.rotate * Math.PI / 180 + (up ? Math.PI / 2 : 0), drawn = turnTo(angle, angle - (line && !ic.upright ? lineAngle - l.angle! : north));
                     const {bx, by, iframe, merc} = drawn;
                     angle = drawn.ang;
                     // As in MapLibre GL JS, the collision box of an icon along a line is not turned with the line: it is the box
@@ -926,8 +973,9 @@ export function placeLabels(
                     }
                 }
                 if (bent) { bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (const b of bentBoxes) grid.insert(...b); if (iconBox && !l.icon!.ignore) grid.insert(...iconBox); out.push(bent); continue; }
+                if (unseen) { if (iconBox && !l.icon!.ignore) grid.insert(...iconBox); continue; }
                 if (!textBox && !icon) continue;
-                if (textBox && twinKey && !twin) twins.set(twinKey, {layer: L.id, group: L.group, box: textBox, x: tx, y: ty, justify});
+                if (textBox && twinKey && !twin) twins.set(twinKey, {layer: L.id, group: L.group, box: textBox, x: tx, y: ty, justify, columns: !!vshaped && shaped === vshaped});
                 if (textBox && !l.ignore && !twin) grid.insert(...textBox);
                 if (iconBox && !l.icon!.ignore) grid.insert(...iconBox);
                 if (textBox && !line) seen.add(l.text, ax, ay, itemNo);
@@ -1001,26 +1049,36 @@ function followLine(
     const cum = [0], k = flat && it.scale * g, size = flat || s;
     for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (k ? Math.hypot(us[i] - us[i - 1], vs[i] - vs[i - 1]) * k : Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])));
     w *= size / s;
-    const start = cum[anchorIndex] - w / 2, spacing = l.spacing * EM * size;
+    // (`text-anchor` left or right puts the text after or before the anchor on the line, as `shapeText` of MapLibre GL JS does with its horizontal alignment, #2698.)
+    const start = cum[anchorIndex] - w * (l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5), spacing = l.spacing * EM * size;
     // (Not enough line for the text at this zoom: the center of the first or of the last glyph is beyond an end of the line.)
     let lastStart = start;
     for (let i = 0; i < ad.length - 1; i++) lastStart += ad[i] * size + spacing;
     if (start + ad[0] * size / 2 < 0 || lastStart + ad[ad.length - 1] * size / 2 > cum[n - 1]) return null;
-    // On the globe, text with a glyph behind the horizon is hidden, as in MapLibre GL JS (#1996). MapLibre tests the
-    // vertices of the label line, which it divides on the globe into steps of 64 tile units, so the test of the point
-    // under each glyph (in the tile, at its place along the piece) gives nearly the same result without the division.
+    // On the globe, text on the screen with a glyph behind the horizon is hidden, as in MapLibre GL JS (#1996). MapLibre
+    // tests the vertices of the label line, which it divides on the globe into steps of 64 tile units, so the test of the
+    // point under each glyph (in the tile, at its place along the piece) gives nearly the same result without the
+    // division. Text on the ground is placed also when some of its glyphs are behind the horizon, as in MapLibre GL JS
+    // (#2669): it takes space only with the longest run of glyphs in front, and the glyphs behind are not drawn.
     const z = 2 ** it.id.z, behind = (u: number, v: number) => !!tr.globeness && tr.globe!.hidden(tr, (it.id.x + u / EXTENT) / z, (it.id.y + v / EXTENT) / z);
     // (The baseline drops so that the text is centered on the line. It is a part of the glyph, which is `fit` times as
     // large; `text-offset` is a part of the spacing, as in MapLibre GL JS.)
     const shift = l.offset[1] * EM * size, drop = BASELINE * EM * size;
     const curve: number[] = [], ground: number[] = [], mids: number[] = [];
-    let seg = 1, pen = start, last = NaN, bx = 0, by = 0;
+    // (The first glyph and the length of the longest run of glyphs in front of the horizon, and of the current run.)
+    let seg = 1, pen = start, last = NaN, bx = 0, by = 0, from = 0, most = 0, run = 0;
+    // (The turns between neighboring glyphs within the window of `text-max-angle`: where each is, and its angle.)
+    const turns: number[] = [];
+    let bend = 0;
     for (const advance of line.advances) {
         const a = advance * size, mid = pen + a / 2;
         while (seg < n - 1 && cum[seg] < mid) seg++;
         const len = cum[seg] - cum[seg - 1] || 1, t = mid - cum[seg - 1];
         let dx = (xs[seg] - xs[seg - 1]) / len, dy = (ys[seg] - ys[seg - 1]) / len, cx = xs[seg - 1] + dx * t, cy = ys[seg - 1] + dy * t;
-        if (tr.globeness && behind(us[seg - 1] + (us[seg] - us[seg - 1]) * t / len, vs[seg - 1] + (vs[seg] - vs[seg - 1]) * t / len)) return null;
+        const hidden = !!tr.globeness && behind(us[seg - 1] + (us[seg] - us[seg - 1]) * t / len, vs[seg - 1] + (vs[seg] - vs[seg - 1]) * t / len);
+        if (hidden && !k) return null;
+        run = hidden ? 0 : run + 1;
+        if (run > most) most = run, from = mids.length / 2 - run + 1;
         if (k) {
             // Text on the ground: the place of the glyph on the ground, and where one step along the line and one step
             // across it go on the screen from there. (The perspective changes along a piece of the line: one size for
@@ -1033,18 +1091,24 @@ function followLine(
             cx = px; cy = py; dx = (fx - px) * f; dy = (fy - py) * f; bx = (qx - px) * f; by = (qy - py) * f;
         }
         const angle = Math.atan2(dy, dx);
-        // A sharp bend inside the text makes it unreadable. The limit is `text-max-angle`: 45 degrees by default,
-        // for which a turn of 0.6 radians between neighbors gives the results nearest to MapLibre's.
-        if (!Number.isNaN(last)) { let d = angle - last; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > 0.6 * (l.maxAngle ?? 45) / 45) return null; }
+        // A sharp bend inside the text makes it unreadable. As in MapLibre GL JS (`checkMaxAngle`), the turns within
+        // 3/5 em along the line add up, and the text is not placed where they exceed `text-max-angle` (45 degrees by default).
+        if (!Number.isNaN(last)) {
+            let d = angle - last; d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+            turns.push(mid, d); bend += d;
+            while (mid - turns[0] > 0.6 * EM * size) { bend -= turns[1]; turns.splice(0, 2); }
+            if (bend > (l.maxAngle ?? 45) * Math.PI / 180) return null;
+        }
         last = angle;
         if (!k) { bx = -dy; by = dx; }
         curve.push(cx + bx * shift + (bx * drop - dx * a / 2) * fit - ax, cy + by * shift + (by * drop - dy * a / 2) * fit - ay, angle);
-        if (k) ground.push(Math.hypot(dx, dy), bx, by);
+        if (k) ground.push(hidden ? 0 : Math.hypot(dx, dy), bx, by);
         mids.push(cx, cy);
         pen += a + spacing;
     }
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
-    const boxes = lineCircles(mids, h / 2 + l.padding);
+    if (!most) return null;
+    const shown = mids.slice(from * 2, (from + most) * 2), boxes = lineCircles(most > 1 ? shown : shown.concat(shown), h / 2 + l.padding);
     return {curve, ground: k ? ground : undefined, boxes};
 }
 

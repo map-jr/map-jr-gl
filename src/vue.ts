@@ -303,7 +303,7 @@ const MapJrComponent = defineComponent({
         mapStyle: {type: [String, Object] as PropType<MapDescription['style']>, required: true},
         /** The view that the application controls, for `v-model:view`. Without it, the map starts at `initialView` and the user moves it. */
         view: Object as PropType<ViewInput | null>,
-        /** The view when the map is created: a center, zoom, bearing and pitch, or `bounds` to fit. */
+        /** The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. */
         initialView: Object as PropType<InitialView | null>,
         /** Sources to add to the style, by id. A source here overrides the source of the style that has the same id. */
         sources: Object as PropType<MapDescription['sources']>,
@@ -369,7 +369,7 @@ const MapJrComponent = defineComponent({
         padding: [Number, Object] as PropType<MapDescription['padding']>,
         /** Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. */
         controls: Array as PropType<ControlSpec[] | null>,
-        /** The projection, `{type: 'globe'}` or `{type: 'mercator'}`. It overrides the `projection` of the style. */
+        /** The projection, `{type: 'globe'}`, `{type: 'mercator'}` or `{type: 'identity'}`. It overrides the `projection` of the style. */
         projection: Object as PropType<MapDescription['projection']>,
         /** Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. */
         globalState: Object as PropType<MapDescription['globalState']>,

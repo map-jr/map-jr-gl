@@ -265,7 +265,7 @@ const forms: Record<string, (e: any[], x: Ctx) => N | null> = {
         if (how[0] === 'exponential') { if (typeof how[1] !== 'number') return fail(x, 'Exponential interpolation requires a numeric base.', 1, 1); }
         else if (how[0] === 'cubic-bezier') {
             if (how.length !== 5 || how.slice(1).some(t => typeof t !== 'number' || t < 0 || t > 1)) return fail(x, 'Cubic bezier interpolation requires four numeric arguments with values between 0 and 1.', 1);
-        } else if (how[0] !== 'linear') return fail(x, `Unknown interpolation type ${String(how[0])}`, 1, 0);
+        } else if (how[0] !== 'linear') return fail(x, `Unknown interpolation type ${typeof how[0] === 'string' ? how[0] : JSON.stringify(how[0])}`, 1, 0);
         if (e.length - 1 < 4) return fail(x, `Expected at least 4 arguments, but found only ${e.length - 1}.`);
         if ((e.length - 1) % 2 !== 0) return fail(x, 'Expected an even number of arguments.');
         const input = parse(e[2], at(x, 2, 'number'));
@@ -344,7 +344,7 @@ const forms: Record<string, (e: any[], x: Ctx) => N | null> = {
         return node('value', [], {x: true});
     },
 };
-forms['interpolate-hcl'] = forms['interpolate-lab'] = forms.interpolate;
+forms['interpolate-hcl'] = forms['interpolate-lab'] = forms['interpolate-oklab'] = forms['interpolate-oklch'] = forms.interpolate;
 for (const t of ['string', 'number', 'boolean', 'object']) forms[t] = (e, x) => e.length < 2 ? fail(x, 'Expected at least one argument.') : assertion(e, x, t, 1);
 for (const t of ['boolean', 'color', 'number', 'string']) forms['to-' + t] = (e, x) => {
     if (e.length < 2) return fail(x, 'Expected at least one argument.');

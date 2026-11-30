@@ -20,6 +20,16 @@ BSD-3-Clause.
   `within.ts`, `distance.ts` and `geometry_util.ts` of the MapLibre style specification (BSD-3-Clause), and their
   distances of `cheap_ruler.ts` there, which comes from [cheap-ruler](https://github.com/mapbox/cheap-ruler) (ISC,
   Mapbox). `THIRD-PARTY-LICENSES.md` has both license texts.
+- Vertical text (`text-writing-mode`, in `src/text.ts`, `src/placement.ts` and `src/gl.ts`) follows the shaping and the
+  placement of vertical text of MapLibre GL JS 6.17 (BSD-3-Clause): the table of vertical punctuation
+  (`verticalizedCharacterMap`) and the code point ranges of upright and neutral characters
+  (`codePointHasUprightVerticalOrientation`, `codePointHasNeutralVerticalOrientation`) are copied from it, and the
+  offsets of the glyphs in a column follow `getGlyphQuads`. `THIRD-PARTY-LICENSES.md` has its license text. The code is new.
+- The colors `oklab()` and `oklch()`, the expressions `interpolate-oklab` and `interpolate-oklch`, and the `colorSpace`
+  values `oklab` and `oklch` of legacy functions (`src/expr.ts`) follow `parse_css_color.ts`, `color_spaces.ts` and
+  `Color.interpolate` of the MapLibre style specification (BSD-3-Clause): the grammar of the two colors, the matrices
+  between sRGB and OKLab (the products of its matrices, rounded to eight digits), the limit of the chroma, and the
+  interpolation with premultiplied alpha and the shorter hue. `THIRD-PARTY-LICENSES.md` has its license text. The code is new.
 - A layer with the legacy property `ref` takes the keys of the layer that it names as `derefLayers` of the MapLibre style specification (BSD-3-Clause) does, with the same list of keys. The code in `src/resolve.ts` is new.
 - The workers send the page's URL as the referrer of their requests, because a worker that starts from a `blob:` URL
   sends none. This follows `getReferrer` of `util/ajax.ts` in MapLibre GL JS (BSD-3-Clause). The code is new.
@@ -37,6 +47,9 @@ BSD-3-Clause.
   label on the line and the largest bend under it. The code in `src/placement.ts` is new.
 - `vertical-align` in `format` text follows the method of `shapeTextSection` and `shapeImageSection` of MapLibre GL JS (BSD-3-Clause): a section moves within the height of the largest text or image of its line. The code in `src/text.ts` is new.
 - The sky and the fog of the root property `sky` follow the formulas of MapLibre GL JS (BSD-3-Clause; the shaders `sky` and `terrain` and `fog` in `shaders/_prelude_fog`). The code in `src/gl.ts` is new; the sky on the globe follows the blend of `u_sky_blend` in `sky.fragment.glsl` and `skyUniformValues`. The atmosphere on the globe is a close translation of `atmosphere.fragment.glsl` of MapLibre GL JS (BSD-3-Clause), changed, and follows its `drawAtmosphere`, `getSunPos` and `getAtmosphereAltitudeBlend`; the notice is in `THIRD-PARTY-LICENSES.md`.
+- The blend modes of `fill-layer-blend`, `line-layer-blend` and `raster-layer-blend` use the formulas of the W3C
+  Compositing and Blending specification, from a copy of the colors underneath, as `draw_layer_composite.ts` of
+  MapLibre GL JS 6.20 (BSD-3-Clause) does. The shader `composite` in `src/gl.ts` is new.
 - The prelude that custom layers get on the globe (`src/custom-layers.ts`) is a close translation of `_projection_globe.vertex.glsl` of MapLibre GL JS 6.17 (BSD-3-Clause), shortened; the notice is in `THIRD-PARTY-LICENSES.md`.
 - The placement of `text-variable-anchor` and `text-variable-anchor-offset` follows `placeLayerBucketPart` and `attemptAnchorPlacement` of MapLibre GL JS 6.17 (BSD-3-Clause): the anchor of the previous placement first, then every anchor without overlap, then every anchor with overlap, and an icon of `icon-text-fit` tested at each anchor. The code is new.
 - A query of rendered features tests a line with `line-offset` at the line moved along the bisector of its corners, as `offsetLine` of MapLibre GL JS 6.17 (BSD-3-Clause) does. The code in `src/query.ts` is new.
@@ -138,8 +151,12 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
 
 ## Libraries in the built files
 
-- [earcut](https://github.com/mapbox/earcut) (ISC, Mapbox) triangulates polygons. It is the only library
-  that the built files contain.
+- [earcut](https://github.com/mapbox/earcut) (ISC, Mapbox) triangulates polygons.
+- [@maplibre/mlt](https://github.com/maplibre/maplibre-tile-spec) (MIT OR Apache-2.0, MapLibre contributors) decodes
+  MapLibre Tiles, for a vector source with `encoding: 'mlt'`. It is the decoder that MapLibre GL JS uses, and it is in
+  the part of the worker `map-jr-gl-worker-mlt.js` (`src/mlt.ts`), in the worker inside the standalone files and in the
+  server renderer. Map Jr. GL uses it under the MIT license. It contains
+  [@mapbox/point-geometry](https://github.com/mapbox/point-geometry) (ISC, Mapbox).
 - [Material Symbols](https://github.com/google/material-design-icons) (Apache-2.0, Google): the button of the
   compact attribution of the main API draws the icon "info i" (rounded). Its path is copied unchanged, in the form
   on a grid of 24 by 24 units. The license text is in `THIRD-PARTY-LICENSES.md`.

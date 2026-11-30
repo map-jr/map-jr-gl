@@ -1161,6 +1161,14 @@ setCenterElevation(): the map center is clamped to the ground, which replaces th
 tileZoomOffset: <dz> is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.
 ```
 
+## E1009
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "text-writing-mode" has "vertical", and this library draws the text horizontal <why>. See docs/reference/maplibre-differences.md.
+```
+
 ## E1020
 
 `Warning` `Compat entry`
@@ -1361,7 +1369,27 @@ setMinPitch(<p>): the pitch must be between 0 and the largest pitch, <maxPitch>.
 the server render draws no image "<imageName>", because <cause>. The map loads it in the browser.
 ```
 
+## E1436
+
+`Error` `Both entries`
+
+The decoder of MapLibre Tiles rejected the bytes of a tile, which are cut off or not in the encoding "mlt". The tile is not drawn, and the other tiles of the source are not affected.
+
+`Production build`
+
+```text
+[map-jr-gl] E1436 https://map-jr.org/e/1436 source=… reason=…
+```
+
+`Development build`
+
+```text
+The source "<source>" has a tile that is not valid MapLibre Tiles (<reason>). The map skips this tile. Check that the tiles of the source are in the encoding "mlt".
+```
+
 ## E1438
+
+Removed after 0.11.0.
 
 `Error` `Both entries`
 
@@ -1694,7 +1722,7 @@ style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, w
 `Development build`
 
 ```text
-workerUrl: the parts of the worker (map-jr-gl-worker-*.js) have no URL, because neither workerUrl nor the module of the library is a URL of a folder. A map with a GeoJSON, contour or PMTiles source, with 3D terrain, with a globe or with a heatmap, hillshade or color-relief layer cannot draw it, and no map can answer a query of features. Set workerUrl to an http(s) URL of map-jr-gl-worker.js, with the parts in the same folder.
+workerUrl: the parts of the worker (map-jr-gl-worker-*.js) have no URL, because neither workerUrl nor the module of the library is a URL of a folder. A map with a GeoJSON, contour, PMTiles or MLT source, with 3D terrain, with a globe or with a heatmap, hillshade or color-relief layer cannot draw it, and no map can answer a query of features. Set workerUrl to an http(s) URL of map-jr-gl-worker.js, with the parts in the same folder.
 ```
 
 ## E1855

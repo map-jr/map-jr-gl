@@ -78,6 +78,40 @@ test('colours: common CSS forms parse', () => {
     assert.equal(parseColor('not-a-colour'), null);
 });
 
+test('colours: oklab() and oklch() parse, and interpolate-oklab and interpolate-oklch mix in OKLab, as in maplibre-style-spec (#2759)', () => {
+    // The values are those of the expression fixtures of maplibre-style-spec (to-color/oklab, to-color/oklch,
+    // interpolate-oklab/*, interpolate-oklch/*), which give colors with alpha premultiplied.
+    const close = (got: any, want: number[], what: string) => {
+        assert.ok(Array.isArray(got), `${what}: got ${JSON.stringify(got)}`);
+        const pre = [got[0] * got[3], got[1] * got[3], got[2] * got[3], got[3]];
+        assert.ok(pre.every((v, i) => Math.abs(v - want[i]) < 1e-5), `${what}: got ${JSON.stringify(pre)}, want ${JSON.stringify(want)}`);
+    };
+    close(parseColor('oklab(70% 0.086603 0.05)'), [0.836736, 0.526625, 0.475198, 1], 'oklab()');
+    close(parseColor('oklab(62.8% 0.225 0.126)'), [1, 0, 0, 1], 'oklab() of red');
+    close(parseColor('oklch(70% 0.1 30)'), [0.836736, 0.526626, 0.475198, 1], 'oklch()');
+    close(parseColor('OKLCH(60% 0.1 90DEG)'), [0.593718, 0.490827, 0.190116, 1], 'oklch() with a unit');
+    close(parseColor('oklch(0.6 0.1 0.25turn)'), [0.593718, 0.490827, 0.190116, 1], 'oklch() in turns');
+    close(parseColor('oklch(0.6\t0.1\n90 /\t50%)'), [0.296859, 0.245413, 0.095058, 0.5], 'oklch() with alpha');
+    close(parseColor('oklch(0.6 0.1 none)'), [0.692324, 0.39884, 0.492791, 1], 'oklch() with none');
+    close(parseColor('oklch(0.6 1e110 90)'), [0, 1, 0, 1], 'oklch() with a huge chroma');
+    for (const bad of ['oklch(0.6, 0.1, 90)', 'oklch(0.6 0.1)', 'oklch(0.6 0.1 90%)', 'oklch(0.6deg 0.1 90)', 'oklch(0.6 0.1 1e999)', 'oklab(0.5 0.1 0.1deg)']) assert.equal(parseColor(bad), null, bad);
+
+    const mix = (op: string, from: string, to: string, t: number) => compileExpr([op, ['linear'], ['get', 't'], 0, from, 1, to], {dd: true, zoom: false})({zoom: 0, f: {type: 1, properties: {t}}});
+    close(mix('interpolate-oklab', 'red', 'blue', 0.5), [0.550441, 0.32562, 0.6365, 1], 'interpolate-oklab');
+    close(mix('interpolate-oklab', 'oklab(0.7 0.1 0.05 / 0.2)', 'oklab(0.55 -0.05 -0.1)', 0.5), [0.200665, 0.291582, 0.391546, 0.6], 'interpolate-oklab with premultiplied alpha');
+    close(mix('interpolate-oklab', 'oklab(0.7 -0.3 0.3)', 'oklab(0.4 0.1 -0.3)', 0.45), [0, 0.54957, 0.395254, 1], 'interpolate-oklab outside sRGB');
+    close(mix('interpolate-oklch', 'oklch(0.6 0.15 350)', 'oklch(0.7 0.12 20)', 0.5), [0.822271, 0.409867, 0.517731, 1], 'interpolate-oklch takes the shorter hue');
+    close(mix('interpolate-oklch', '#808080', 'oklch(0.6 0.15 250)', 0.5), [0.365422, 0.516648, 0.673155, 1], 'interpolate-oklch from a gray');
+    close(mix('interpolate-oklch', 'transparent', 'oklch(0.7 0.1 150)', 0.5), [0.218129, 0.345293, 0.245365, 0.5], 'interpolate-oklch from transparent');
+    // A color outside sRGB interpolates with its channels before the clip, in each space (values of Color.interpolate
+    // of maplibre-style-spec at 25d61cf).
+    close(mix('interpolate', 'oklch(0.7 0.3 140)', '#0000ff', 0.5), [0, 0.385793, 0.347264, 1], 'interpolate from a color outside sRGB');
+    close(mix('interpolate-lab', 'oklch(0.7 0.3 140)', '#0000ff', 0.5), [0.437113, 0.463563, 0.430876, 1], 'interpolate-lab from a color outside sRGB');
+    close(mix('interpolate-oklab', 'oklch(0.7 0.3 140)', '#0000ff', 0.5), [0, 0.562386, 0.62869, 1], 'interpolate-oklab from a color outside sRGB');
+    const legacy = compileProp({type: 'exponential', property: 'p', stops: [[0, 'black'], [1, 'white']], colorSpace: 'oklch'}, 'color', null);
+    close(legacy.eval(0, {type: 1, properties: {p: 0.5}}), [0.388572, 0.388572, 0.388572, 1], 'colorSpace "oklch" of a legacy function');
+});
+
 test('expressions: data, zoom and legacy forms evaluate', () => {
     const f = {type: 2, properties: {class: 'primary', lanes: 3}};
     assert.equal(compileExpr(['match', ['get', 'class'], ['primary', 'trunk'], 'big', 'small'], {dd: false, zoom: false})({zoom: 0, f}), 'big');

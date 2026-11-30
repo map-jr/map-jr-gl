@@ -42,8 +42,8 @@ const frames = new WeakMap<Transform, {key: number[]; f: GlobeFrame}>();
 /** The globe of a transform as it is now (kept until the camera or the size changes). */
 export function frame(tr: Transform): GlobeFrame {
     const p = tr.padding, kept = frames.get(tr), k = kept?.key;
-    if (k && k[0] === tr.width && k[1] === tr.height && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom && k[5] === tr.bearing && k[6] === tr.pitch && k[7] === tr.elevation && k[8] === p[0] && k[9] === p[1] && k[10] === p[2] && k[11] === p[3]) return kept!.f;
-    const key = [tr.width, tr.height, tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.elevation, p[0], p[1], p[2], p[3]];
+    if (k && k[0] === tr.width && k[1] === tr.height && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom && k[5] === tr.bearing && k[6] === tr.pitch && k[7] === tr.elevation && k[8] === p[0] && k[9] === p[1] && k[10] === p[2] && k[11] === p[3] && k[12] === tr.roll) return kept!.f;
+    const key = [tr.width, tr.height, tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.elevation, p[0], p[1], p[2], p[3], tr.roll];
     // The radius in pixels: the scale at the center of the view is that of Mercator at the same zoom (as in MapLibre).
     // (Past the edge of Mercator the radius stays that of 85.05°, as MapLibre's planetScaleAtLatitude does.)
     const R = tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * RAD)), d = tr.cameraDistance, w = tr.width, h = tr.height;
@@ -51,7 +51,7 @@ export function frame(tr: Transform): GlobeFrame {
     const proj = [2 * d / w, 0, 0, 0, 0, 2 * d / h, 0, 0, -(tr.cx - w / 2) * 2 / w, (tr.cy - h / 2) * 2 / h, -1, -1, 0, 0, 0, 0];
     // With 3D terrain the camera looks at the ground under the center: the sphere moves down by its height (`elevation`).
     const lift = 1 + tr.elevation / 6371008.8;
-    const view = [move(-d), rot(0, -tr.pitch * RAD), rot(2, tr.bearing * RAD), move(-R * lift), rot(0, tr.lat * RAD), rot(1, -tr.lng * RAD), [R, 0, 0, 0, 0, R, 0, 0, 0, 0, R, 0, 0, 0, 0, 1]].reduce(mul);
+    const view = [move(-d), rot(2, tr.roll * RAD), rot(0, -tr.pitch * RAD), rot(2, tr.bearing * RAD), move(-R * lift), rot(0, tr.lat * RAD), rot(1, -tr.lng * RAD), [R, 0, 0, 0, 0, R, 0, 0, 0, 0, R, 0, 0, 0, 0, 1]].reduce(mul);
     // The camera: the inverse of the view applied to the origin, in radii.
     let cam: number[] = [0, 0, d / R];
     cam = turn(rot(0, tr.pitch * RAD), cam); cam = turn(rot(2, -tr.bearing * RAD), cam); cam[2] += lift;
@@ -115,7 +115,7 @@ export function bounds(tr: Transform, [x0, y0, x1, y1] = [0, 0, tr.width, tr.hei
 /** The direction of the ray through a screen point, in the space of the sphere. */
 /** A vector of the camera's view in the space of the sphere. */
 const view = (tr: Transform, v: number[]) => {
-    v = turn(rot(0, tr.pitch * RAD), v); v = turn(rot(2, -tr.bearing * RAD), v);
+    v = turn(rot(0, tr.pitch * RAD), turn(rot(2, -tr.roll * RAD), v)); v = turn(rot(2, -tr.bearing * RAD), v);
     return turn(rot(1, tr.lng * RAD), turn(rot(0, -tr.lat * RAD), v));
 };
 
@@ -413,7 +413,7 @@ export function haloSun(tr: Transform, rays: number[], az: number, polar: number
     // The sun in view space (x right, y up, z toward the camera), as MapLibre's getSunPos.
     const sun = [-Math.cos(a) * Math.sin(p), -Math.sin(a) * Math.sin(p), -Math.cos(p)];
     const turn = (i: number, j: number, t: number) => { const c = Math.cos(t), n = Math.sin(t), u = sun[i], w = sun[j]; sun[i] = c * u - n * w; sun[j] = n * u + c * w; };
-    if (onMap) { turn(2, 0, -tr.lng * R); turn(1, 2, tr.lat * R); turn(0, 1, tr.bearing * R); turn(1, 2, -tr.pitch * R); }
+    if (onMap) { turn(2, 0, -tr.lng * R); turn(1, 2, tr.lat * R); turn(0, 1, tr.bearing * R); turn(1, 2, -tr.pitch * R); turn(0, 1, tr.roll * R); }
     const r = rays, d = tr.cameraDistance, ax = [0, 1, 2].map(i => r[i] * d), ay = [0, 1, 2].map(i => -r[3 + i] * d), az2 = [0, 1, 2].map(i => -r[6 + i] - tr.cx * r[i] - tr.cy * r[3 + i]);
     return [0, 1, 2].map(i => ax[i] * sun[0] + ay[i] * sun[1] + az2[i] * sun[2]);
 }
@@ -445,7 +445,15 @@ export function globeMesh(gl: WebGL2RenderingContext): {vao: WebGLVertexArrayObj
     const main = idx.length;
     for (let d = 0; d <= SEAM; d++) for (let s = 1; s <= 4; s++) for (const t of tris[s]) idx.push(...t.map(p => at(sideOf(p) !== s ? p : s & 1 ? [p[0] >> d << d, p[1]] : [p[0], p[1] >> d << d])));
     const quad = (y: number) => { for (let x = 0; x < N; x++) { const i = y * (N + 1) + x; idx.push(i, i + 1, i + N + 1, i + 1, i + N + 2, i + N + 1); } };
-    quad(0); quad(N + 1);
+    // Each row to a pole also reaches 8 tile units past the two sides of the tile (a thin triangle on each side), so that
+    // it overlaps the row of the tile next to it, as the borders of MapLibre GL JS do (64 units there, with a stencil).
+    // The long thin triangles of two tiles that meet at a pole above the view leave holes between them otherwise (#2664;
+    // 1 unit still left some, 2 left none). These two triangles are the last 6 indices of each row, and the renderer
+    // draws them only for an opaque layer, because a semi-transparent one would be drawn twice there (drawGrid in gl.ts).
+    const v = pos.length / 2, o = 8;
+    pos.push(-o, 0, EXTENT + o, 0, -o, EXTENT, EXTENT + o, EXTENT);
+    quad(0); idx.push(at([0, -1]), at([0, 0]), v, at([N, -1]), v + 1, at([N, 0]));
+    quad(N + 1); idx.push(v + 2, at([0, N]), at([0, N + 1]), at([N, N]), v + 3, at([N, N + 1]));
     const vao = gl.createVertexArray()!;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -454,7 +462,7 @@ export function globeMesh(gl: WebGL2RenderingContext): {vao: WebGLVertexArrayObj
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
-    return {vao, main, side: tris[1].length * 3, pole: N * 6};
+    return {vao, main, side: tris[1].length * 3, pole: N * 6 + 6};
 }
 
 /** The highest seam of `globeMesh`: the grid has 32 = 2^5 cells a side. A neighbor more levels lower is rare. */

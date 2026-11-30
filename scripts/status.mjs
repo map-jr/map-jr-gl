@@ -31,7 +31,9 @@ const page = bytes('dist/', upFront('map-jr-gl.js')), compat = bytes('dist/', up
 const ml = JSON.parse(readFileSync(root + 'node_modules/maplibre-gl/package.json', 'utf8')).version;
 const mlPage = bytes('node_modules/maplibre-gl/dist/', ['maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl.css']), mlWorker = bytes('node_modules/maplibre-gl/dist/', ['maplibre-gl-worker.mjs']);
 
-const exprPass = num(expr, /(\d+) pass/), exprAll = num(expr, /of (\d+)/);
+// A fixture that expects a compile error passes when the development build gives MapLibre's error: the production
+// build does not check expressions (the owner, 2026-11-16; #2702).
+const exprPass = num(expr, /(\d+) pass/) + num(expr, /Development build: (\d+) of/), exprAll = num(expr, /of (\d+) \(/);
 // The results of the plugin tests are in docs/ecosystem.md (see test/conformance/plugins.mjs and ecosystem.mjs).
 const eco = existsSync(root + 'docs/ecosystem.md') ? readFileSync(root + 'docs/ecosystem.md', 'utf8') : '';
 const ran = /\*\*(\d+) of (\d+) scenarios pass/.exec(eco), audited = /\*\*(\d+) of (\d+) packages\*\*/.exec(eco), pages = /\*\*(\d+) of (\d+) pages work/.exec(eco);
@@ -42,7 +44,7 @@ const speed = (() => {
     const show = file => { try { return execSync(`git show origin/bench-results:${file}`, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8}); } catch { return null; } };
     try { execSync('git fetch -q origin +bench-results:refs/remotes/origin/bench-results', {cwd: root, stdio: 'ignore', timeout: 60000}); } catch { /* without a network, the results that are there are used */ }
     const systems = {darwin: 'macOS', linux: 'Linux', win32: 'Windows'}, browsers = {chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit'}, rows = [];
-    let commit = '', date = '';
+    let commit = '', date = '', maplibre = '';
     for (const os in systems) for (const b in browsers) {
         const text = show(`${os}-${b}.json`), r = text && JSON.parse(text);
         // (The page of #29 has one entry for each scenario and library, with the median of each measure as a field.)
@@ -51,10 +53,11 @@ const speed = (() => {
         const pair = (scenario, field) => { const a = at(scenario, 'maplibre')?.[field], c = renderer && at(scenario, renderer)?.[field]; return a && c ? {maplibre: a, mapJr: c} : null; };
         const load = pair('load', 'load');
         if (!load) continue;
-        if (r.date > date) { date = r.date; commit = r.commit; }
+        // (The run names the MapLibre GL JS it measured in `env`, which can differ from the one installed here: #2765.)
+        if (r.date > date) { date = r.date; commit = r.commit; maplibre = /MapLibre GL JS (\S+)/.exec(r.env ?? '')?.[1] ?? ''; }
         rows.push({system: systems[os], browser: browsers[b], renderer, load, moving: pair('camera', 'panFps'), markers: pair('markers10000', 'panFps')});
     }
-    return rows.length ? {date, commit, rows} : null;
+    return rows.length ? {date, commit, ...maplibre ? {maplibre} : {}, rows} : null;
 })();
 const jsonFile = root + 'docs/status.json', before = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8')) : {};
 const figures = {

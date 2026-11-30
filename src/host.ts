@@ -124,6 +124,8 @@ export interface View {
     bearing: number;
     /** The pitch in degrees from straight down. */
     pitch: number;
+    /** The roll in degrees, the turn of the camera about its line of sight; a positive roll turns the picture counterclockwise on the screen. */
+    roll: number;
     /** The smallest box that contains the visible map, `[[west, south], [east, north]]`. */
     bounds: [[number, number], [number, number]];
 }
@@ -137,8 +139,13 @@ export interface ViewInput {
     bearing?: number;
     /** The pitch in degrees from straight down. */
     pitch?: number;
+    /**
+     * The roll in degrees, the turn of the camera about its line of sight; a positive roll turns the picture counterclockwise on the screen, as in MapLibre GL JS.
+     * @default 0
+     */
+    roll?: number;
 }
-/** A view to go to, for `initialView` and `moveTo`: a center, zoom, bearing and pitch, or a box to fit. */
+/** A view to go to, for `initialView` and `moveTo`: a center, zoom, bearing, pitch and roll, or a box to fit. */
 export interface InitialView extends ViewInput {
     /** A box to fit into the map. It overrides `center` and `zoom`. */
     bounds?: Bounds;
@@ -255,7 +262,7 @@ export interface MapDescription extends MapSetup {
      * style specification. A name here overrides the same name in the `font-faces` of the style.
      */
     fonts?: FontFaces | null;
-    /** The view when the map is created: a center, zoom, bearing and pitch, or `bounds` to fit. `view` overrides it, and with `hash` a view in the URL of the page overrides both. */
+    /** The view when the map is created: a center, zoom, bearing, pitch and roll, or `bounds` to fit. `view` overrides it, and with `hash` a view in the URL of the page overrides both. */
     initialView?: InitialView | null;
     /**
      * A view that the application controls. Set it together with `onViewChange`, and pass each view that `onViewChange`
@@ -287,8 +294,10 @@ export interface MapDescription extends MapSetup {
     /** Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. */
     controls?: ControlSpec[] | null;
     /**
-     * The projection, `{type: 'globe'}` or `{type: 'mercator'}`, in place of the `projection` of the style. Without
-     * this field, the map uses the projection of the style. A globe changes to Mercator between zoom 11 and 12.
+     * The projection, `{type: 'globe'}`, `{type: 'mercator'}` or `{type: 'identity'}`, in place of the `projection` of
+     * the style. Without this field, the map uses the projection of the style. A globe changes to Mercator between zoom
+     * 11 and 12. `identity` is the built-in projection of MapLibre GL JS 6 for image-space maps: x is the longitude and y
+     * the latitude, tile 0/0/0 spans -90..90 on both axes, and the world has no copies.
      */
     projection?: ProjectionSpecification | null;
     /**
@@ -603,6 +612,12 @@ export interface MapEvents {
     pitch: MapEventBase<'pitch'>;
     /** The pitch has stopped changing. */
     pitchend: MapEventBase<'pitchend'>;
+    /** The roll starts to change. */
+    rollstart: MapEventBase<'rollstart'>;
+    /** The roll changes. */
+    roll: MapEventBase<'roll'>;
+    /** The roll has stopped changing. */
+    rollend: MapEventBase<'rollend'>;
     /** The user starts to drag the map. A pinch fires it once the center of its fingers moves, as in MapLibre GL JS. */
     dragstart: MapDragEvent;
     /** The user drags the map. */
@@ -660,8 +675,8 @@ export interface MapEvents {
     /** The terrain changed. */
     terrain: MapEventBase<'terrain'> & {terrain: {source: string; exaggeration?: number} | null};
     /**
-     * The projection was applied, by a new style or a change of the projection type. `newProjection` is `mercator`, `globe`
-     * or `vertical-perspective`.
+     * The projection was applied, by a new style or a change of the projection type. `newProjection` is `mercator`, `globe`,
+     * `vertical-perspective` or `identity`.
      */
     projectiontransition: MapEventBase<'projectiontransition'> & {newProjection: string};
     /** The geolocate control of `@map-jr/map-jr-gl/controls` received a position. */
@@ -834,7 +849,7 @@ export interface MapInstance {
 }
 
 // (A field that `a` does not have is not compared: an owned view such as `{center, zoom}` equals a full view that the map reported.)
-const same = (a: ViewInput | undefined, b: ViewInput | undefined) => !!a && !!b && (['zoom', 'bearing', 'pitch'] as const).every(k => a[k] === undefined || a[k] === b[k]) && (!a.center || (a.center[0] === b.center?.[0] && a.center[1] === b.center?.[1]));
+const same = (a: ViewInput | undefined, b: ViewInput | undefined) => !!a && !!b && (['zoom', 'bearing', 'pitch', 'roll'] as const).every(k => a[k] === undefined || a[k] === b[k]) && (!a.center || (a.center[0] === b.center?.[0] && a.center[1] === b.center?.[1]));
 
 
 /** Stops a description with no style, with a message that says what to write (a caller in JavaScript has no type check). */
@@ -892,7 +907,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     if (typeof container === 'string' && !document.getElementById(container)) throw new Error(`[map-jr-gl] E10065 createMap(): no element with the id "${container}".`);
     const {bounds, fitPadding, fitMaxZoom, ...first} = {...spec.initialView, ...spec.view} as InitialView & {bounds?: unknown};
     const options: MapOptions = {
-        container, style: spec.style, center: first.center, zoom: first.zoom, bearing: first.bearing, pitch: first.pitch,
+        container, style: spec.style, center: first.center, zoom: first.zoom, bearing: first.bearing, pitch: first.pitch, roll: first.roll,
         // (A `view` from the state has `bounds` too: it is a view, and only `initialView` gives a box to fit.)
         startPadding: spec.padding as PaddingInput | undefined, bounds: spec.view ? undefined : bounds as LngLatBoundsInput, fitBoundsOptions: {padding: fitPadding, maxZoom: fitMaxZoom}, renderer: spec.renderer, fontFamily: spec.fontFamily, interactive: spec.interactive !== false, ...gestureFlags(spec.interactive), antialias: spec.antialias, hash: spec.hash, nonce: spec.nonce,
         attributionControl: spec.attribution, minZoom: spec.minZoom, maxZoom: spec.maxZoom, maxPitch: spec.maxPitch, renderWorldCopies: spec.renderWorldCopies,
@@ -1014,7 +1029,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     restyle(spec);
     // (The height of the container is read after a second, so that a container which gets its height a moment later gives no warning.)
     setTimeout(() => check(0, name), 1000);
-    const viewOf = (): View => { const c = map.getCenter(), b = map.getBounds().toArray() as View['bounds']; return {center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), bounds: b}; };
+    const viewOf = (): View => { const c = map.getCenter(), b = map.getBounds().toArray() as View['bounds']; return {center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), roll: map.getRoll(), bounds: b}; };
     const state = createStore<MapState>({loaded: false, idle: false, moving: false, view: viewOf(), hover: [], pointer: null, renderer: undefined, colorScheme: 'light'});
     const controls = new globalThis.Map<string, ReturnType<ControlSpec['create']>>(), placed = new globalThis.Map<string, ControlSpec['position']>();
     // `colorScheme`: the class `map-jr-dark` on the container. With `'auto'`, a listener of the media query, which `destroy()` removes.
