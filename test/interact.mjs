@@ -952,6 +952,50 @@ for (const mode of renderers) {
                 const fast = await flick(0, 5, false).catch(e => ({error: String(e)})), still = await flick(0, 5, true).catch(e => ({error: String(e)}));
                 check(`[${mode}] a pinch released while its center moves goes on moving in its direction, and one released after a pause does not (#2650)`, fast.inertia?.[1] * fast.gesture[1] > 0.005 && Math.abs(fast.inertia[0]) < 1e-6 && Math.abs(still.inertia?.[1]) < 1e-3, JSON.stringify({fast, still}));
             }
+            // A pinch around a point away from the center of an Equal Earth map keeps the place under the middle of the fingers
+            // there, through the gesture and its inertia, at zoom 2 and at zoom 6 (in the change to Mercator; #2810). CDP sends
+            // each finger of a touch move as its own pointer event, as a phone does: the move of the first finger moves the center
+            // of the fingers, and the move of the second brings it back. Each view that the map reports during the pinch, and
+            // during a zoom by a drag after a double tap, follows from the one before and leads to the one after: no frame shows
+            // another view (#2809).
+            const zoomAt = async (zoom, gesture) => {
+                await page.evaluate(async ([renderer, zoom]) => {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                    const m = window.gestureMap = new mod.Map({container: el, renderer, center: [10, 30], zoom, attributionControl: false, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                    await new Promise(r => m.once('idle', r));
+                    const at = window.zoomPlace = m.unproject([280, 140]), views = window.zoomViews = [];
+                    m.on('move', () => { const p = m.project(at); views.push([m.getZoom(), p.x, p.y]); });
+                }, [mode, zoom]);
+                const f = d => [{x: 280 - d, y: 140, id: 1}, {x: 280 + d, y: 140, id: 2}];
+                if (gesture === 'drag') {
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 280, y: 140, id: 1}]}); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                    await page.waitForTimeout(80);
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 280, y: 140, id: 1}]});
+                    for (let i = 1; i <= 15; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: 280, y: 140 + i * 8, id: 1}]}); await frames(1); }
+                } else {
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: f(30)});
+                    for (let i = 1; i <= 15; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: f(30 + i * 6)}); await frames(1); }
+                    if (gesture === 'pinch') await page.waitForTimeout(400);
+                }
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getZoom(), m.getCenter()]); if (m.isMoving() || s !== window.zoomSeen) { window.zoomSeen = s; window.zoomQuiet = performance.now(); } return performance.now() - window.zoomQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
+                return page.evaluate(() => {
+                    const m = window.gestureMap, p = m.project(window.zoomPlace), v = window.zoomViews;
+                    // The distance between two views: the zoom, and the place of the point in hundreds of pixels.
+                    const d = (a, b) => Math.abs(a[0] - b[0]) + Math.hypot(a[1] - b[1], a[2] - b[2]) / 100;
+                    let flash = 0;
+                    for (let i = 1; i < v.length - 1; i++) flash = Math.max(flash, Math.min(d(v[i], v[i - 1]), d(v[i], v[i + 1])) - d(v[i - 1], v[i + 1]));
+                    const out = {zoom: +m.getZoom().toFixed(3), slip: +Math.hypot(p.x - 280, p.y - 140).toFixed(1), frames: v.length, flash: +flash.toFixed(3)};
+                    m.getContainer().remove(); m.remove();
+                    return out;
+                });
+            };
+            for (const zoom of [2, 6]) {
+                const still = await zoomAt(zoom, 'pinch').catch(e => ({error: String(e)})), fast = await zoomAt(zoom, 'fast').catch(e => ({error: String(e)})), drag = await zoomAt(zoom, 'drag').catch(e => ({error: String(e)}));
+                check(`[${mode}] a pinch of an Equal Earth map at zoom ${zoom} keeps the place under the fingers there, through its inertia (#2810)`, still.zoom > zoom + 1 && still.slip < 3 && fast.zoom > zoom + 1 && fast.slip < 3, JSON.stringify({still, fast}));
+                check(`[${mode}] a pinch and a drag zoom of an Equal Earth map at zoom ${zoom} show no frame of another view (#2809)`, [still, fast, drag].every(r => r.frames > 5 && r.flash < 0.3) && drag.zoom > zoom + 0.5, JSON.stringify({still, fast, drag}));
+            }
         }
         // resize() fires movestart, move, resize and moveend inside the call, also for an unchanged size, and the observer of
         // the container fires them once more after a change of the size, as in MapLibre GL JS (#2395).
