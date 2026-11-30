@@ -1,12 +1,11 @@
 # Flat projections drawn from Mercator tiles on the client (#2771)
 
-This is the design of a prototype, not of a shipped feature. The prototype is `src/reproject.ts` and its hooks on the
-branch `claude/upbeat-wozniak-1pfjnf`. It answers one question: can the library draw the projections that
+This is the design of the flat projections of pull request #2772. The code is `src/reproject.ts` and its hooks. It answers one question: can the library draw the projections that
 [discussion 491 of MapLibre](https://github.com/maplibre/maplibre/discussions/491) proposes (Equal Earth and
 equirectangular, from the usual Mercator tiles) with a part that loads on demand, at the speed of the globe? The
-measurements below say yes. The open points at the end need the owner before a pull request ships anything.
+measurements below say yes. The decisions of the owner and the open points are at the end.
 
-## What the prototype does
+## What the code does
 
 A style or a description with `projection: {type: 'equal-earth'}` or `{type: 'equirectangular'}` draws the map in that
 projection, in both entries. The tiles, the sources and the style are those of a Mercator map. Positions in the API
@@ -16,9 +15,9 @@ stay longitude and latitude, and the zoom stays the Mercator zoom.
   or west turns the world inside its outline, as a globe turns. The world has no edge to stop at.
 - The scale is that of the globe: a radius of the sphere has as many pixels as at the center of a Mercator map of the
   same zoom. A pan to the north or south changes the zoom so that the world keeps its size, as on the globe.
-- Between zoom 11 and 12 the map turns into Mercator, as the globe does. Past zoom 12 the map is a Mercator map with
-  the usual programs. A style can move the change with the expression that MapLibre has for the globe:
-  `{type: ['interpolate', ['linear'], ['zoom'], 4, 'equal-earth', 8, 'mercator']}`.
+- Between zoom 4 and 8 the map turns into Mercator by default (the globe does between zoom 11 and 12). Past zoom 8 the
+  map is a Mercator map with the usual programs. A style can move the change with the expression that MapLibre has for
+  the globe: `{type: ['interpolate', ['linear'], ['zoom'], a, 'equal-earth', b, 'mercator']}`.
 - The area outside the world is transparent.
 
 ## How it works
@@ -126,10 +125,10 @@ with a test that fails without the fix.
 | With `renderWorldCopies: false` a quarter of the world was missing at the center 90. | Fixed in `tileCover`. |
 | `fill-extrusion` was drawn past the edge of the world. | Fixed with `horizonSide`. 3D terrain takes the same path and did not run. |
 | A drag that started outside the world made the map jump (to zoom -2 in one case). | Fixed: such a drag moves the map as a drag at the center does, and a place that cannot come under the pointer leaves the center where it was. |
-| Text on the ground and text along a line are stretched: 2 times as wide in equirectangular at latitude 60, and 1.3 times as wide and 0.77 times as tall in Equal Earth. | Open. `globeStep` and `followLine` of `src/placement.ts` and `src/engine-query.ts` take the scale of the sphere for both directions. |
-| `fitBounds` and `initialView.bounds` fit the box in Mercator: the box [100, -50, 150, -10] reaches 70 px past the top in Equal Earth. The globe is off by up to 21 px. | Open. |
-| The shape of the map changes fast between zoom 11 and 12, because the plane is not conformal: by 2 times in equirectangular and about 1.7 times in Equal Earth at latitude 60. | Open, for the owner. A style can widen the change with the zoom expression. |
-| Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the maths of the sphere. | Open (read, not run). |
+| Text on the ground and text along a line are stretched: 2 times as wide in equirectangular at latitude 60, and 1.3 times as wide and 0.77 times as tall in Equal Earth. | Open: #2775. `globeStep` and `followLine` of `src/placement.ts` and `src/engine-query.ts` take the scale of the sphere for both directions. |
+| `fitBounds` and `initialView.bounds` fit the box in Mercator: the box [100, -50, 150, -10] reaches 70 px past the top in Equal Earth. The globe is off by up to 21 px. | Open: #2776. |
+| The shape of the map changes fast between zoom 11 and 12, because the plane is not conformal: by 2 times in equirectangular and about 1.7 times in Equal Earth at latitude 60. | Decided on 2026-11-30: the default range is zoom 4 to 8, and a style can change it with the zoom expression. |
+| Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the maths of the sphere. | Open: #2777 (read, not run). |
 
 The reviewer found these sound: the formulas in JavaScript and GLSL, views at the center ±180 and across the
 antimeridian, zoom -2 to 11.5, pitch 60 with bearing 30, canvases of 20 by 20 and 3000 by 200 pixels, padding, every
@@ -137,10 +136,10 @@ order of changes between the projections with a part delayed by 1.5 seconds, `de
 that fails to load, four maps on one page, the standalone build and the compat entry (`setProjection`,
 `getProjection`, `projectiontransition`, `getBounds`).
 
-## What the prototype does not do
+## What the code does not do
 
-- It has no documentation, no example, no render test of its own, and no message for a mistake.
-- The faults that the table above has as open.
+- It has no render test of its own and no message for a mistake.
+- The faults that the table above has as open (#2775, #2776, #2777).
 - 3D terrain, `heatmap`, `hillshade` and `color-relief` have their GLSL, and none of them ran.
 - The `sky` of the style is not drawn.
 - A fling and a pan with the keys use the speed of the globe (`Transform.panned`), which is off by the scale of the
@@ -153,29 +152,26 @@ that fails to load, four maps on one page, the standalone build and the compat e
 
 The formulas of Equal Earth are those of Šavrič, Patterson and Jenny, "The Equal Earth map projection" (2018). The
 code is new. The method of the mix with Mercator and of the scale is that of the globe of this library, which follows
-MapLibre GL JS (BSD-3-Clause, named in `ACKNOWLEDGEMENTS.md`). A pull request that ships this adds the paper to
-`ACKNOWLEDGEMENTS.md`.
+MapLibre GL JS (BSD-3-Clause, named in `ACKNOWLEDGEMENTS.md`). The paper is in `ACKNOWLEDGEMENTS.md`.
 
 ## Decisions and open points
 
 The owner decided these on 2026-11-30 (#2771):
 
-- The prototype goes into a draft pull request. It does not merge as it is.
+- The pull request #2772 merges with the faults #2775, #2776 and #2777 open.
 - The built-in names ship first. A projection that a page registers gets its own issue, after #1729 has settled how
   the workers import a script. The object `{f, glsl}` is all that a projection is, but the function `f` cannot be sent
   to the engine in a worker.
 - The tiles take the level of the mean scale of a tile, as measured above.
-
 - The central meridian follows the center of the view.
+- The map turns into Mercator between zoom 4 and 8 by default, so the shape changes slowly, and the map is
+  equal-area only below that range. The range cannot end past zoom 12: the positions lose precision there, as on the
+  globe. A style moves the range with the zoom expression.
 
 These are open:
 
-1. **Where the map turns into Mercator.** The prototype takes zoom 11 to 12, as the globe does, and the shape of the
-   map changes fast there. A wider range (zoom 4 to 8, for example) makes the change slow, and the map is then
-   equal-area only below the range. The range cannot end past zoom 12: the positions lose precision there, as on the
-   globe.
-2. **The names.** MapLibre has not settled them: the proposal names `equal-earth` and `equirectangular`, and the issue
+1. **The names.** MapLibre has not settled them: the proposal names `equal-earth` and `equirectangular`, and the issue
    of the style specification (maplibre-style-spec 1623) is open. A name that ships here can differ from the one that
    MapLibre ships later.
-3. **The second part.** A flat map loads the part `globe` only for `globeMesh` and `seams`. They can move to a module
+2. **The second part.** A flat map loads the part `globe` only for `globeMesh` and `seams`. They can move to a module
    that both parts contain.
