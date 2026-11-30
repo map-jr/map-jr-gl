@@ -14,7 +14,8 @@ const transform = (name: string, center: [number, number], zoom: number, bearing
 };
 
 test('reproject: the names of the flat projections are those that the style reads, and each draws by the path of the globe', () => {
-    for (const name of names) { assert.equal(flatName(name), name); assert.deepEqual(globeStops(name), [11, 1, 12, 0]); }
+    for (const name of names) { assert.equal(flatName(name), name); assert.deepEqual(globeStops(name), [4, 1, 8, 0]); }
+    assert.deepEqual(globeStops('globe'), [11, 1, 12, 0]);
     // An expression on the zoom has the name of its flat projection, and its stops say where the map turns into Mercator.
     const wide = ['interpolate', ['linear'], ['zoom'], 4, 'equal-earth', 8, 'mercator'];
     assert.equal(flatName(wide), 'equal-earth');
@@ -74,8 +75,8 @@ for (const name of names) {
         assert.ok(Math.hypot(x - 420, y - 390) < 0.01, `after the zoom the place is at ${x},${y}`);
     });
 
-    test(`reproject ${name}: in the change to Mercator (zoom 11 to 12), a point of the screen and a drag agree with what is drawn`, () => {
-        const tr = transform(name, [10, 48], 11.5);
+    test(`reproject ${name}: in the change to Mercator (zoom 4 to 8), a point of the screen and a drag agree with what is drawn`, () => {
+        const tr = transform(name, [10, 48], 6);
         assert.ok(tr.globeness > 0 && tr.globeness < 1);
         for (const [px, py] of [[100, 100], [900, 500], [500, 320]]) {
             const [lng, lat] = tr.unproject(px, py), [x, y] = tr.project(lng, lat);
@@ -130,7 +131,7 @@ for (const name of names) {
     test(`reproject ${name}: the bounds of a view of the whole world are the world, and a zoomed view has the center inside`, () => {
         const world = transform(name, [50, 0], 0.3).globe!.bounds(transform(name, [50, 0], 0.3));
         assert.ok(Math.abs(world[0] + 130) < 1e-6 && Math.abs(world[2] - 230) < 1e-6 && world[1] < -89 && world[3] > 89, `the bounds are ${world}`);
-        const tr = transform(name, [10, 48], 6), b = tr.globe!.bounds(tr);
-        assert.ok(b[0] < 10 && b[2] > 10 && b[1] < 48 && b[3] > 48 && b[2] - b[0] < 40, `the bounds are ${b}`);
+        const tr = transform(name, [10, 48], 3.5), b = tr.globe!.bounds(tr);
+        assert.ok(b[0] < 10 && b[2] > 10 && b[1] < 48 && b[3] > 48 && b[2] - b[0] < 80, `the bounds are ${b}`);
     });
 }

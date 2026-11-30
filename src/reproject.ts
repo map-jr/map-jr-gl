@@ -8,7 +8,7 @@
  *
  * The central meridian is the longitude of the center of the view, so north is up at the center and a pan to the east
  * or west turns the world inside its outline, as a globe turns. The scale is that of the globe: a radius of the
- * sphere is as many pixels as at the center of a Mercator map of the same zoom. Between zoom 11 and 12 the position
+ * sphere is as many pixels as at the center of a Mercator map of the same zoom. Between zoom 4 and 8 (by default) the position
  * mixes with the Mercator position in clip space, as on the globe. The plane has x to the east and y to the north, in
  * radii of the sphere.
  *
@@ -149,7 +149,7 @@ export function of(name: string) {
         const c = [0, 1, 3].map(r => m[8 + r] * z + m[12 + r]), a0 = m[0] - nx * m[3], b0 = m[4] - nx * m[7], a1 = m[1] - ny * m[3], b1 = m[5] - ny * m[7];
         const e0 = nx * c[2] - c[0], e1 = ny * c[2] - c[1], det = a0 * b1 - a1 * b0;
         let [l, p] = inverse(P, (e0 * b1 - e1 * b0) / det, (a0 * e1 - a1 * e0) / det).map(v => v / RAD);
-        // While the map turns into Mercator (zoom 11 to 12), a pixel shows the mix of the two positions, and the two differ
+        // While the map turns into Mercator (zoom 4 to 8 by default), a pixel shows the mix of the two positions, and the two differ
         // away from the center because the plane is not conformal: the place is found by Newton's method on the mix.
         for (let i = 0; i < 8 && tr.globeness < 1; i++) {
             const h = 1e-6, s = screenOf(tr, tr.lng + l, p), a = screenOf(tr, tr.lng + l + h, p), b = screenOf(tr, tr.lng + l, p + h), ex = px - s[0], ey = py - s[1];

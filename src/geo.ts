@@ -140,11 +140,15 @@ export const flatName = (type: unknown): string | undefined => Array.isArray(typ
 
 /**
  * How much of a globe the projection `type` of a style draws, as stops [zoom, globeness, ...] (1 is the globe, 0 is
- * Mercator), or null for Mercator. `globe` turns into Mercator between zoom 11 and 12, as in MapLibre GL JS. An
- * `interpolate` on `zoom` between the names gives its stops; another expression gives the stops of `globe`.
+ * Mercator), or null for Mercator. `globe` turns into Mercator between zoom 11 and 12, as in MapLibre GL JS. The flat
+ * projections `equal-earth` and `equirectangular` turn into Mercator between zoom 4 and 8, as
+ * `['interpolate', ['linear'], ['zoom'], 4, name, 8, 'mercator']` does, because their shape differs more from
+ * Mercator than the globe's does at zoom 11 (#2771). An `interpolate` on `zoom` between the names gives its stops;
+ * another expression gives the stops of `globe`.
  */
 export function globeStops(type: unknown): number[] | null {
-    if (type === 'globe' || typeof type == 'string' && flatName(type)) return [11, 1, 12, 0];
+    if (type === 'globe') return [11, 1, 12, 0];
+    if (typeof type == 'string' && flatName(type)) return [4, 1, 8, 0];
     if (type === 'vertical-perspective') return [0, 1];
     if (!Array.isArray(type)) return null;
     if (type[0] === 'interpolate' && type[2]?.[0] === 'zoom') {
