@@ -1517,7 +1517,7 @@
 "text-letter-spacing/function-far": "match",
 "text-letter-spacing/literal": "match",
 "text-letter-spacing/property-function": "match",
-"text-letter-spacing/zoom-and-property-function": "differ",
+"text-letter-spacing/zoom-and-property-function": "match",
 "text-line-height/literal": "match",
 "text-local-glyphs/cjk": "near",
 "text-local-glyphs/complex-script": "near",

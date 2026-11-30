@@ -2,15 +2,23 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EstimateShaper} from '../../src/text.ts';
 
-const lines = (text: string, maxWidthEm: number, images = false) => {
+const lines = (text: string, maxWidthEm: number, images = false, spacingEm = 0) => {
     const s = new EstimateShaper();
     if (images) s.images = () => ({width: 24, height: 24, pixelRatio: 1});
-    return s.shape(text, '400|Open Sans', maxWidthEm, 0, 1.2, 24).lines.map(l => l.text);
+    return s.shape(text, '400|Open Sans', maxWidthEm, spacingEm, 1.2, 24).lines.map(l => l.text);
 };
 
 test('a label breaks after a hyphen and after a slash, as in MapLibre (#2593, #1794)', () => {
     assert.deepEqual(lines('Aaaaaa-Bbbbbb-Cccccc-Dddddd', 5), ['Aaaaaa-', 'Bbbbbb-', 'Cccccc-', 'Dddddd']);
     assert.deepEqual(lines('Aaaaaa/Bbbbbb/Cccccc/Dddddd', 5), ['Aaaaaa/', 'Bbbbbb/', 'Cccccc/', 'Dddddd']);
+});
+
+test('the widths that choose line breaks count the letter spacing after each glyph, as in MapLibre (#2695)', () => {
+    // With 1 em of spacing the text is 13.6 em wide in MapLibre GL JS (8 letters of 0.54 em, a space of 0.3 em, and 9
+    // spacings), wider than the limit of 13 em, so it breaks into two lines. Without the spacing after the last glyph
+    // it is 12.6 em wide and stays on one line.
+    assert.deepEqual(lines('aaaa aaaa', 13, false, 1), ['aaaa', 'aaaa']);
+    assert.deepEqual(lines('aaaa aaaa', 14, false, 1), ['aaaa aaaa']);
 });
 
 test('a label breaks before an opening bracket that does not end it (#2593)', () => {
