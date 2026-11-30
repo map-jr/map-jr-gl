@@ -219,8 +219,8 @@ the scheme opposite to that of the system, and the next click sets `'auto'` agai
 
 ## `styles()`
 
-Creates a button that opens a list of styles. Each entry shows a picture of its style with its label on top, and a
-choice sets the style of the map. Until a picture is drawn, and when the style of an entry fails to load, the entry
+Creates a button that opens a list of styles. Each entry shows a square picture of its style with its label below
+it, and a choice sets the style of the map. Until a picture is drawn, and when the style of an entry fails to load, the entry
 shows a generic placeholder image. A new picture fades in over the old one, except with `prefers-reduced-motion`.
 
 ```ts
@@ -362,7 +362,7 @@ An application that passes `style` itself, as a component of Vue, React or Svelt
 the old style again. A new `onStyleChange` function in a later description replaces the earlier one, and the map
 keeps the control.
 
-The pictures are 120 × 80 CSS pixels. Small maps, hidden from the page, draw them one after the other with
+The pictures are 96 × 96 CSS pixels. Small maps, hidden from the page, draw them one after the other with
 [`toBlob`](map.md#toblob), one map for each picture, and are then removed. They start when the map is first idle, so
 that they do not delay the map, or at the first click on the button if that comes earlier. The list opens with the
 labels at once and shows each picture when it is ready.
@@ -377,7 +377,9 @@ The picture of an entry shows its `terrain`, and its `globalState` over the `glo
   the current picture and starts again at the next open.
 - **Removal.** Removing the control, or the map, removes the hidden map at once.
 
-The list opens toward the middle of the map. The arrow keys move between the entries. Escape, a choice, a click
+The list opens toward the middle of the map. Its entries form one column that scrolls when it is taller than the
+map. When the map has room for fewer than three entries in its height and has more room across, the entries form one
+row that scrolls instead. The arrow keys move between the entries. Escape, a choice, a click
 outside the control or focus that leaves the control closes the list, and Escape and a choice return the focus to the
 button. The control uses the variables `--map-control-background`, `--map-control-radius` and `--map-control-focus`
 of [Change the look of the controls](../guide/controls.md#change-the-look-of-the-controls). The control works only
@@ -386,7 +388,8 @@ in `controls` of a map of `createMap`; the compat entry does not have it.
 ### An entry with a light and a dark form
 
 An entry has two forms when its `style` is `{light, dark}`, or when it has `colorSchemes: true`. The list then shows
-the label of the entry above two pictures, one drawn with `colorScheme: 'light'` and one with `colorScheme: 'dark'`.
+the label of the entry above two pictures, one drawn with `colorScheme: 'light'` and one with `colorScheme: 'dark'`,
+which follow each other in the column or the row.
 
 A choice of a picture sets `style`, `terrain`, `globalState` and `colorScheme` of the description with one `patch`,
 calls `onStyleChange` when the entry changed, and calls `onColorSchemeChange` of the description when the scheme changed. A choice of the other

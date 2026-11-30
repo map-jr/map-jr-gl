@@ -12,24 +12,28 @@ import {applySSROverrides} from './style.ts';
 import type {LayerJSON} from './resolve.ts';
 import {styleFor} from './markers.ts';
 
-const W = 120, H = 80;
+/** The side of a square picture, in CSS pixels. */
+const S = 96;
 const CSS = `.map-jr-styles{position:relative}
-.map-jr-styles-list{position:absolute;display:flex;flex-direction:column;gap:6px;padding:6px;margin:0;overflow-y:auto;box-sizing:border-box;background:var(--map-control-background,#fff);color:inherit;--map-jr-sr:var(--map-control-radius,8px);border-radius:var(--map-jr-sr);box-shadow:0 0 0 1px rgb(0 0 0/.1),0 2px 6px rgb(0 0 0/.12),0 6px 18px rgb(0 0 0/.1);font:12px/1.3 system-ui,sans-serif;z-index:3}
+.map-jr-styles-list{position:absolute;display:flex;flex-direction:column;gap:6px;padding:6px;margin:0;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--map-control-background,#fff);color:inherit;--map-jr-sr:var(--map-control-radius,8px);border-radius:var(--map-jr-sr);box-shadow:0 0 0 1px rgb(0 0 0/.1),0 2px 6px rgb(0 0 0/.12),0 6px 18px rgb(0 0 0/.1);font:12px/1.3 system-ui,sans-serif;z-index:3}
+.map-jr-styles-list.map-jr-styles-row{flex-direction:row;align-items:flex-end}
+.map-jr-styles-list>*{flex:none}
 .map-jr-dark .map-jr-styles-list{background:var(--map-control-background,#2b2b2b)}
 .map-jr-styles-list[hidden]{display:none}
-.map-jr-styles-list button{position:relative;display:block;width:${W}px;height:${H}px;padding:0;border:0;border-radius:max(0px,calc(var(--map-jr-sr) - 6px));overflow:hidden;background:none;color:#fff;font:inherit;font-weight:600;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.map-jr-styles-list button[aria-pressed=true]::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 2px var(--map-control-focus,#2f7fd1)}
-.map-jr-styles-list button:focus-visible{outline:2px solid var(--map-control-focus,#2f7fd1);outline-offset:1px}
+.map-jr-styles-list button{display:flex;flex-direction:column;align-items:center;gap:3px;width:${S}px;padding:0;border:0;background:none;color:inherit;font:inherit;font-weight:600;text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.map-jr-styles-list button>span+span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.map-jr-styles-list button[aria-pressed=true] .map-jr-styles-pic::after{content:"";position:absolute;inset:0;z-index:1;border-radius:inherit;box-shadow:inset 0 0 0 2px var(--map-control-focus,#2f7fd1)}
+.map-jr-styles-list button:focus-visible{outline:none}
+.map-jr-styles-list button:focus-visible .map-jr-styles-pic{outline:2px solid var(--map-control-focus,#2f7fd1);outline-offset:1px}
 @media (hover:hover){.map-jr-styles-list button:hover .map-jr-styles-pic img{filter:brightness(1.08)}}
-.map-jr-styles-pic{position:absolute;inset:0;background:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 80' fill='none' stroke='%23888' stroke-opacity='.4' stroke-linecap='round'><path stroke-width='4' d='M-4 58C30 48 52 22 124 26'/><path stroke-width='2.5' d='M38-4 54 84M-4 18h56m30 0 4 66'/></svg>") center/cover,color-mix(in oklab,#888 18%,transparent)}
+.map-jr-styles-pic{position:relative;display:block;width:${S}px;height:${S}px;border-radius:max(0px,calc(var(--map-jr-sr) - 6px));overflow:hidden;background:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96' fill='none' stroke='%23888' stroke-opacity='.4' stroke-linecap='round'><path stroke-width='4' d='M-4 70C26 58 44 26 100 31'/><path stroke-width='2.5' d='M30-4 44 100M-4 22h46m24 0 4 78'/></svg>") center/cover,color-mix(in oklab,#888 18%,transparent)}
 .map-jr-styles-pic img{position:absolute;inset:0;width:100%;height:100%;max-width:none;margin:0;padding:0;border:0;opacity:1;filter:none;transition:none;object-fit:cover}
 .map-jr-styles-pic .map-jr-styles-in{animation:map-jr-styles-in .3s ease-out}
 @keyframes map-jr-styles-in{from{opacity:0}}
 @media (prefers-reduced-motion:reduce){.map-jr-styles-pic .map-jr-styles-in{animation:none}}
-.map-jr-styles-list button>span+span{position:absolute;left:4px;bottom:4px;max-width:calc(100% - 20px);padding:2px 6px;border-radius:max(3px,calc(var(--map-jr-sr) - 10px));background:rgb(0 0 0/.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@supports (backdrop-filter:blur(1px)){.map-jr-styles-list button>span+span{background:rgb(0 0 0/.55);backdrop-filter:blur(6px)}
-.map-jr-glass .map-jr-styles-list{--map-jr-sr:var(--map-jr-rr);background:var(--map-control-background,var(--map-jr-bg));box-shadow:var(--map-jr-shadow);backdrop-filter:blur(5px)}}
-.map-jr-styles-pair{display:grid;grid-template-columns:auto auto;gap:4px 6px}.map-jr-styles-pair>span{grid-column:1/-1;padding:0 2px;font-weight:600}
+@supports (backdrop-filter:blur(1px)){.map-jr-glass .map-jr-styles-list{--map-jr-sr:var(--map-jr-rr);background:var(--map-control-background,var(--map-jr-bg));box-shadow:var(--map-jr-shadow);backdrop-filter:blur(5px)}}
+.map-jr-styles-pair{display:flex;flex-direction:column;gap:6px}.map-jr-styles-pair>span{padding:0 2px;font-weight:600;text-align:start}
+.map-jr-styles-row .map-jr-styles-pair{display:grid;grid-template-columns:auto auto;gap:4px 6px}.map-jr-styles-row .map-jr-styles-pair>span{grid-column:1/-1}
 @media (forced-colors:active){.map-jr-styles-list{border:1px solid CanvasText}}`;
 /** A URL of the style made absolute against the URL of the style; the braces of a template (`{z}`, `{fontstack}`) stay. */
 const abs = (u: unknown, base: string) => typeof u !== 'string' || /^[a-z][a-z\d+.-]*:/i.test(u) ? u : new URL(u, base).href.replace(/%7B/gi, '{').replace(/%7D/gi, '}');
@@ -105,8 +109,8 @@ type Scheme = 'light' | 'dark';
  * A button that opens a list of styles with a picture of each. A choice applies the style, the terrain and the global
  * state of the entry with one `patch`, so the camera stays, and calls `onStyleChange` with the entry. The pictures are made once the map is first idle, or at the first
  * click if that comes earlier; without `preview`, they show the view of the map and are made again when the list opens
- * on a view that has changed. The label lies on the picture; an entry without a picture, or whose picture failed, shows
- * a placeholder.
+ * on a view that has changed. Each picture is a square with the label below it; an entry without a picture, or whose
+ * picture failed, shows a placeholder. The entries form one column, or one row when the column does not fit.
  */
 export class StylesControl implements Control {
     private el?: HTMLElement;
@@ -188,6 +192,9 @@ export class StylesControl implements Control {
         const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !list.hidden) { e.stopPropagation(); this.close(true); } };
         const outside = (e: PointerEvent) => { if (!list.hidden && !el.contains(e.target as Node)) this.close(false); };
         el.addEventListener('keydown', key);
+        // A press on an entry keeps the focus where it is. Safari, and Firefox on macOS, do not focus a button that is
+        // pressed: the focus would leave the control, and the list would close before the click of the choice.
+        list.addEventListener('mousedown', e => { if ((e.target as Element).closest('button')) e.preventDefault(); });
         // Focus that leaves the control (Tab, or a click elsewhere) closes the list.
         el.addEventListener('focusout', e => { if (!list.hidden && !el.contains(e.relatedTarget as Node | null)) this.close(false); });
         document.addEventListener('pointerdown', outside, true);
@@ -214,8 +221,18 @@ export class StylesControl implements Control {
         // The list opens toward the middle of the map, and fits in its height.
         const box = el.getBoundingClientRect(), map = (el.closest('.map-jr-map') ?? el.parentElement!).getBoundingClientRect();
         const left = box.left + box.width / 2 < map.left + map.width / 2, top = box.top + box.height / 2 < map.top + map.height / 2;
-        list.style.cssText = `${left ? 'left' : 'right'}:calc(100% + 8px);${top ? 'top' : 'bottom'}:0;max-height:${Math.max(H + 40, top ? map.bottom - box.top - 10 : box.bottom - map.top - 10)}px`;
+        // The entries form one column that scrolls. When the height has room for fewer than three entries and the
+        // map has more room across, they form one row that scrolls instead.
+        const high = Math.max(S + 40, top ? map.bottom - box.top - 10 : box.bottom - map.top - 10);
+        const wide = Math.max(S + 40, left ? map.right - box.right - 18 : box.left - map.left - 18);
+        const at = `${left ? 'left' : 'right'}:calc(100% + 8px);${top ? 'top' : 'bottom'}:0;`;
+        list.classList.remove('map-jr-styles-row');
+        list.style.cssText = at + `max-height:${high}px`;
         list.hidden = false;
+        if (list.scrollHeight > high && high < 3 * (S + 24) && wide > high) {
+            list.classList.add('map-jr-styles-row');
+            list.style.cssText = at + `max-width:${wide}px`;
+        }
         this.trigger!.setAttribute('aria-expanded', 'true');
         (this.items.find(b => b.getAttribute('aria-pressed') === 'true') ?? this.items[0])?.focus();
         this.draw(instance);
@@ -296,7 +313,7 @@ export class StylesControl implements Control {
     /** `again`: the pictures exist and only the view changed; the drawing then stops when the list closes. */
     private async paint(instance: MapInstance, view: ViewInput, again: boolean) {
         const box = document.body.appendChild(document.createElement('div'));
-        box.style.cssText = `position:fixed;left:-${W * 4}px;top:0;width:${W}px;height:${H}px;pointer-events:none`;
+        box.style.cssText = `position:fixed;left:-${S * 4}px;top:0;width:${S}px;height:${S}px;pointer-events:none`;
         box.setAttribute('aria-hidden', 'true');
         const slots = this.slots, own = this.own(instance.description);
         let failed = false;
@@ -354,8 +371,7 @@ export class StylesControl implements Control {
         // (The class of the fade goes after it ran, so that the next opening of the list does not run it again.)
         img.className = 'map-jr-styles-in';
         for (const e of ['animationend', 'animationcancel']) img.addEventListener(e, () => img.removeAttribute('class'));
-        img.width = W;
-        img.height = H;
+        img.width = img.height = S;
         const was = this.urls[i];
         img.src = this.urls[i] = URL.createObjectURL(blob);
         frame.appendChild(img);
