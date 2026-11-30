@@ -1,6 +1,6 @@
 # Show the world in Equal Earth
 
-This example shows the world in the Equal Earth projection with a vector style. A dropdown switches
+This example shows the world in the Equal Earth projection with a vector style. A dropdown below the map switches
 between `mercator`, `globe`, `equal-earth` and `equirectangular`. The globe turns into Mercator between zoom 11 and
 12, and the two flat projections between zoom 4 and 8.
 
