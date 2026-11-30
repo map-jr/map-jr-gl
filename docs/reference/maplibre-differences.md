@@ -629,7 +629,7 @@ Layers that the server renderer does not draw:
 Other:
 
 - Projections that a page registers with `addProjection` and `importScriptInWorkers` of MapLibre GL JS 6. The built-in projections `mercator`, `globe`, `vertical-perspective` and `identity` are available in both entries.
-- Parts of the projection `identity`. The expression `within` tests positions in Mercator, the scale control measures the meters of Mercator at the center, and 3D terrain and custom layers are not adapted to it. Nothing warns.
+- Parts of the projection `identity`. The expression `within` tests positions in Mercator, and 3D terrain and custom layers are not adapted to it. Nothing warns.
 - The map option `terrainSkirtLength` of `@map-jr/map-jr-gl/maplibre-compat` has no effect. MapLibre GL JS 6.17 reads it (`"auto"` by default, `"none"` or a length in meters) for the skirts at the edges of terrain tiles.
 - An option of `new Map()` of `@map-jr/map-jr-gl/maplibre-compat` that is not an option of MapLibre GL JS 6.17 or of this library has no effect. The development build suggests the known name for a misspelled option, and it says nothing for a name that is not close to one (wrappers pass their own props).
 - The right-to-left text plugin. The browser draws right-to-left text correctly without it, so `setRTLTextPlugin` is accepted and does nothing. This is a decision and will stay.

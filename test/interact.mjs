@@ -7651,6 +7651,35 @@ for (const mode of renderers) {
         check('[main] maplibre-compat: the ScaleControl bar has the width of MapLibre GL JS (#1039)',
             ml.length === 3 && ours.every((o, i) => o[1] === ml[i][1] && Math.abs(o[0] - ml[i][0]) < 0.01), JSON.stringify({ours, ml}));
     }
+    // The bar of ScaleControl measures the distance between the positions at its two ends, as MapLibre GL JS does, so it
+    // agrees under the projection `identity` and on the globe, where the Mercator formula at the center is wrong (#2751).
+    if (mode === 'main') {
+        const run = lib => page.evaluate(async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            await new Promise(r => m.once('load', r));
+            m.addControl(new mod.ScaleControl({maxWidth: 200}));
+            // (The globe loads on demand the first time a map has it; a bar that is read before then is not the one to compare.)
+            m.setProjection({type: 'globe'});
+            await new Promise(r => setTimeout(r, 1000));
+            const out = [];
+            for (const [type, lng, lat, zoom] of [['identity', 0, 0, 3], ['identity', 60, 40, 2], ['globe', 0, 60, 2], ['globe', 0, 0, 4]]) {
+                m.setProjection({type});
+                await new Promise(r => setTimeout(r, 300));
+                m.jumpTo({center: [lng, lat], zoom});
+                await new Promise(r => setTimeout(r, 100));
+                const bar = el.querySelector('.maplibregl-ctrl-scale');
+                out.push([type, parseFloat(bar.style.width), bar.textContent]);
+            }
+            m.remove(); el.remove();
+            return out;
+        }, lib).catch(e => [String(e)]);
+        const ours = await run('ours'), ml = await run('ml');
+        check('[main] maplibre-compat: the ScaleControl bar has the width of MapLibre GL JS under identity and on the globe (#2751)',
+            ml.length === 4 && ours.every((o, i) => o[2] === ml[i][2] && Math.abs(o[1] - ml[i][1]) < 0.5), JSON.stringify({ours, ml}));
+    }
     // react-map-gl 8 gives every map a function with setTransformCameraUpdate (#210). With the worker renderer the map
     // warns only when the function changes the camera; on the main thread it draws the camera that the function returns,
     // as MapLibre GL JS does (#1711): no move event, and so no frame, has a latitude past the limit.

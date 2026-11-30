@@ -2,7 +2,6 @@
 // They are a file of their own, so that a page that does not use them does not load them.
 import type {Map} from './map.ts';
 import {Evented} from './evented.ts';
-import {EARTH_CIRCUMFERENCE} from './geo.ts';
 import {cls, ui, toggleClass, type Control, type ControlPosition} from './controls.ts';
 
 export const svg = (path: string, extra = '') => `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" ${extra}>${path}</svg>`;
@@ -151,7 +150,14 @@ export class ScaleControl implements Control {
         el.className = cls('ctrl', 'ctrl-scale');
         const maxWidth = this.options.maxWidth ?? 100;
         this.update = () => {
-            const metresPerPixel = EARTH_CIRCUMFERENCE * Math.cos(map.getCenter().lat * Math.PI / 180) / (512 * 2 ** map.getZoom());
+            // As in MapLibre GL JS: the distance between the positions at the two ends of a bar at the center of the map, which
+            // is right for the globe and for `identity` too.
+            const box = map.getContainer(), y = box.clientHeight / 2, x = box.clientWidth / 2;
+            const left = map.unproject([x - maxWidth / 2, y]), right = map.unproject([x + maxWidth / 2, y]);
+            // (The bar is not longer than the globe or the container.)
+            const barWidth = Math.min(maxWidth, Math.round(map.project(right).x - map.project(left).x), box.clientWidth);
+            const metresPerPixel = left.distanceTo(right) / barWidth;
+            if (!(metresPerPixel > 0 && isFinite(metresPerPixel))) return;
             // Pick the unit, then the largest 1/2/3/5 x 10^n distance that fits.
             let max = metresPerPixel * maxWidth, unit = 'Meters', perUnit = 1;
             if (this.unit === 'imperial') { max *= 3.28084; unit = 'Feet'; perUnit = 1 / 3.28084; if (max > 5280) { max /= 5280; unit = 'Miles'; perUnit = 1609.344; } } else if (this.unit === 'nautical') { max /= 1852; unit = 'NauticalMiles'; perUnit = 1852; } else if (max >= 1000) { max /= 1000; unit = 'Kilometers'; perUnit = 1000; }
@@ -162,10 +168,11 @@ export class ScaleControl implements Control {
             el.textContent = `${nice >= 1 ? nice : +nice.toPrecision(1)}\u00a0${ui(map, 'ScaleControl.' + unit, units[unit])}`;
         };
         map.on('move', this.update);
+        map.on('projectiontransition', this.update);
         this.update();
         return el;
     }
-    onRemove(map: Map) { map.off('move', this.update); this.el?.remove(); }
+    onRemove(map: Map) { map.off('move', this.update); map.off('projectiontransition', this.update); this.el?.remove(); }
 }
 
 /**
