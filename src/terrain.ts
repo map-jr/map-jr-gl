@@ -44,11 +44,11 @@ export function groundChanged(this: any, id: TileID, version: number) {
     return false;
 }
 
-/** The cells of the terrain mesh across a tile: 128, as in MapLibre GL JS, so that draped lines sit where they do there (#2723). */
-const M = 128;
+/** The cells of the terrain mesh across a tile (MapLibre GL JS has 128; a variant measured for #2723). */
+const M = 96;
 
 /**
- * Heights at the 129 x 129 corners of a ground tile's mesh. Nearly all of them lie inside one elevation tile's grid
+ * Heights at the (M + 1) x (M + 1) corners of a ground tile's mesh. Nearly all of them lie inside one elevation tile's grid
  * and are read straight from it; only points on the far edges (which belong to the neighboring tiles) and tiles
  * with no single grid under them go through the general lookup.
  */
@@ -223,7 +223,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     return out;
 }
 
-/** A 128 x 128 grid over a tile plus a skirt hanging from its edges, which hides the cracks between neighboring tiles. */
+/** A grid of M x M cells over a tile plus a skirt hanging from its edges, which hides the cracks between neighboring tiles. */
 export function terrainGrid(this: any) {
     if (this.grid) return this.grid;
     const gl = this.gl, N = M, pos: number[] = [], idx: number[] = [];
