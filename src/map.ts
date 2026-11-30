@@ -456,12 +456,9 @@ export class Map {
         // As in MapLibre, a style may carry its own starting camera. It is used only when the options give no part of
         // the camera: with a zoom in the options and no center, the center is [0, 0], not that of the style.
         const sc = this.rawStyle;
-        // (A projection of `addProjection` is made by code that loads on demand: see projection-stubs.ts.)
-        const crs = crsWait(sc.projection?.type);
-        if (crs) { await crs; if (this.removed) { giveBack(); return; } }
         this.tr.proj = projectionOf(sc.projection?.type);
         if (o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
-        const restyled = this.restyled, [first] = await Promise.all([resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, undefined, this.sourceFailed, this.geojsonBuffer()), this.globeReady()]);
+        const restyled = this.restyled, [first] = await Promise.all([this.resolveNow(), this.globeReady()]);
         // (Values set before the style was there.)
         if (Object.keys(this.globalState).length) first.state = {...first.state, ...this.globalState};
         // A globe is not kept inside the height of the world as Mercator is, and the world of `identity` reaches the
@@ -1559,8 +1556,7 @@ export class Map {
         const partial = this.newStyle || !this.resolved ? undefined : {late: () => { if (this.rawStyle) this.restyle(true); }, fail: this.sourceFailed};
         const reuse = this.reuse && this.resolved;
         this.reuse = false;
-        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer()), wait = crsWait(this.rawStyle.projection?.type);
-        Promise.all([reuse || (wait ? wait.then(resolve) : resolve()), this.globeReady()]).then(([style]) => {
+        Promise.all([reuse || this.resolveNow(partial), this.globeReady()]).then(([style]) => {
             if (turn !== this.restyles) return;
             this.warnUnsupported(style.unsupported);
             const reload = this.reloadPending;
@@ -1591,6 +1587,11 @@ export class Map {
             this.newStyle = false;
         }, err => { this.fire('error', {error: err}); if (turn === this.restyles) { this.restyled = turn; this.sendGeo(); this.post({type: 'repaint'}); } });
     }
+    /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
+    private resolveNow(partial?: Parameters<typeof resolveStyle>[3]) {
+        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer()), wait = crsWait(this.rawStyle.projection?.type);
+        return wait ? wait.then(resolve) : resolve();
+    }
     /**
      * The globe (globe.ts) for `project`, `unproject` and the overlays on this thread, loaded with the first style that
      * draws a globe (#463). A map without a globe never loads it. (The engine has the same code built in.)
@@ -1600,7 +1601,7 @@ export class Map {
         this.tr.globeStops = stops;
         this.setProj(type);
         const wait = crsWait(type);
-        if (wait) return wait.then(() => this.removed || this.setProj(type));
+        if (wait) return wait.then(() => this.removed || this.setProj(type, true));
         if (!stops || this.tr.globe) return Promise.resolve();
         return import('./globe.ts').then(m => { if (!this.removed) this.tr.globe = m; }, error => this.fire('error', {error}));
     }
@@ -1637,7 +1638,6 @@ export class Map {
             if (projection) s.projection = projection; else delete s.projection;
             // (`project` and `unproject` take the new projection at once, as in MapLibre GL JS.)
             this.setProj(s.projection?.type, true);
-            crsWait(s.projection?.type)?.then(() => this.removed || this.setProj(s.projection?.type, true));
             if (name !== was) this.fire('projectiontransition', {newProjection: name});
             // (The tile workers cut the tiles of the globe with the part `subdivide`: the page fetches it once for all of them, #2075.)
             if (globeStops(s.projection?.type) && this.tilePool) { prefetchParts(this.options, s, false); this.tilePool.parts(); }

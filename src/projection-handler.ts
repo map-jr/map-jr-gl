@@ -6,6 +6,8 @@
 // `importScriptInWorkers` or at its first GeoJSON source in such a projection.
 import {projections, type ProjectionConverter, type TileMatrixSet} from './geo.ts';
 import {crsProj} from './crs.ts';
+// (The projection of a CRS is in the file of this part: see `partOwn` in build.mjs.)
+export * from './crs.ts';
 import {warnOnce} from './expr.ts';
 
 let handler: ((definition: string) => ProjectionConverter) | null = null;

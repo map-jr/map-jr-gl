@@ -260,7 +260,7 @@ export function workerReady(w: Worker, timeout = 8000): Promise<Worker> {
 }
 
 /** What crs-page.ts does with the tile workers of a new pool: it runs the scripts of `importScriptInWorkers` there. */
-export const poolStarts: {f?: (workers: Worker[]) => void} = {};
+export const poolStarts: {f?: (workers: Worker[], parts?: Record<string, string>) => void} = {};
 /** The tile workers of the page, while a pool exists. */
 export const poolWorkers = () => pool?.workers;
 
@@ -275,7 +275,7 @@ export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): Me
     if (!pool || pool.key !== key) {
         const count = o.tileWorkers ?? defaults.tileWorkers ?? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
         // (The scripts of `importScriptInWorkers` run in each new worker before its first tile.)
-        const mine = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o))).then(ws => (poolStarts.f?.(ws), ws))};
+        const mine = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o))).then(ws => (poolStarts.f?.(ws, partUrls(o)), ws))};
         mine.workers.catch(() => { if (pool === mine) pool = null; });
     }
     const mine = pool, workers = await mine.workers;

@@ -1714,7 +1714,7 @@ style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, w
 `Development build`
 
 ```text
-addProjection(): the name <projection> has no colon, or a projection of that name is registered already. Name the projection like "EPSG:3413" (names without a colon are for the built-in projections), and call removeProjection() before you register a name again.
+addProjection(): the name <projection> has no colon. Name the projection like "EPSG:3413" or "custom:floor-plan": names without a colon are for the built-in projections.
 ```
 
 ## E1748
@@ -2477,8 +2477,6 @@ server render: the options have "zoom" but no "center", and no "bounds". Pass "c
 
 ## E11729
 
-Removed after 0.11.0.
-
 `Error` `Both entries`
 
 `Production build`
@@ -2730,7 +2728,7 @@ server render: the options have "center" but no "zoom", and no "bounds". Pass "c
 `Development build`
 
 ```text
-addProjection(): the projection <projection> needs a converter "projection" with forward() and inverse(), as proj4('EPSG:4326', <projection>) gives, and a "tileMatrixSet" with an "origin" [x, y] and an "extentAtZoom0" above 0. The projection is not registered.
+addProjection(): the projection <projection> needs a converter "projection" with forward() and inverse(), as proj4('EPSG:4326', <projection>) gives, and a "tileMatrixSet" with an "origin" [x, y] and an "extentAtZoom0" above 0.
 ```
 
 ## E21846
@@ -2829,24 +2827,6 @@ MapImage "<image name>" has no image: its content has no <svg> element. Write an
 renderElement(): "<attribute name>" is not the name of an attribute. Give names such as "id", "class" or "style".
 ```
 
-## E31729
-
-Removed after 0.11.0.
-
-`Error` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E31729 https://map-jr.org/e/31729 projection=…
-```
-
-`Development build`
-
-```text
-addProjection(): the projection <projection> needs a "tileMatrixSet" with an "origin" [x, y] and an "extentAtZoom0" above 0, in the units of the CRS.
-```
-
 ## E31846
 
 `Error` `Both entries`
@@ -2909,24 +2889,6 @@ The image "<image>" cannot be drawn with the values of its slots (<message>). Ch
 
 ```text
 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: <cause>
-```
-
-## E41729
-
-Removed after 0.11.0.
-
-`Warning` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E41729 https://map-jr.org/e/41729 source=… projection=…
-```
-
-`Development build`
-
-```text
-The GeoJSON source "<source name>" is drawn in the wrong place: the projection "<projection name>" has no "definition" for the tile workers. Pass "definition" to addProjection() and set a projection handler with importScriptInWorkers().
 ```
 
 ## E50025
@@ -3018,8 +2980,6 @@ importScriptInWorkers(): the tile workers could not run <url> (<error>). Check t
 ```
 
 ## E81729
-
-Removed after 0.11.0.
 
 `Error` `Both entries`
 

@@ -41,9 +41,9 @@ const map = createMap('map', {
 | [`removeProtocol`](#removeprotocol) | `(name: string) => void` | Removes a protocol that `addProtocol` added. |
 | [`supported`](#supported) | `() => boolean` | Whether this browser can show a map: it needs WebGL2. |
 | [`configure`](#configure) | `(options: `[`LoadOptions`](#loadoptions)`) => void` | Sets how the library loads its workers, for the maps that are created after the call. |
-| [`importScriptInWorkers`](#importscriptinworkers) | `(url: string \| URL) => Promise<void>` | Runs a script in each tile worker of the page, as `importScriptInWorkers` of MapLibre GL JS 6, and in each tile worker that starts later. |
 | [`addProjection`](#addprojection) | `(crs: `[`ProjectionCRS`](#projectioncrs)`) => void` | Registers a coordinate reference system as a projection, as `addProjection` of MapLibre GL JS 6. |
 | [`removeProjection`](#removeprojection) | `(name: string) => void` | Removes a projection that `addProjection` registered, as `removeProjection` of MapLibre GL JS 6. |
+| [`importScriptInWorkers`](#importscriptinworkers) | `(url: string \| URL) => Promise<void>` | Runs a script in each tile worker of the page, as `importScriptInWorkers` of MapLibre GL JS 6, and in each tile worker that starts later. |
 <!-- ref:MainExports:end -->
 
 ## `points`
@@ -280,14 +280,20 @@ registry is the same for every map of the page.
   renders in a worker moves to the main thread when its style gets such a projection.
 - The tile workers cut a GeoJSON source in the projection only when the projection has `definition` and a script of
   [`importScriptInWorkers`](#importscriptinworkers) sets a projection handler. Without them, the source is drawn in
-  the wrong place, and the map warns once for each source.
+  the wrong place, and the tile workers warn once.
 - The scale control uses the meters of the tile grid, which are the same everywhere in the map.
 
 The name needs a colon (`EPSG:3413`, `custom:floor-plan`): names without a colon are for the built-in projections.
-`addProjection` throws for a name without a colon, for a name that is registered already, for a converter without
-`forward` and `inverse`, and for a `tileMatrixSet` without an `origin` or with an `extentAtZoom0` that is not above 0.
 3D terrain, the expression `within` and custom layers are not adapted to such a projection (see
 [Differences from MapLibre GL JS](maplibre-differences.md)).
+
+The code of projections loads on demand at the first call of `addProjection`, `removeProjection` or
+`importScriptInWorkers`, and a map whose style names a recorded projection waits for it. So `addProjection` does not
+throw where MapLibre GL JS throws. Each of these mistakes writes an error, and the projection is not registered:
+
+- a name without a colon, or a name that is registered already;
+- a converter without `forward` and `inverse`;
+- a `tileMatrixSet` without an `origin`, or with an `extentAtZoom0` that is not above 0.
 
 ```js
 import proj4 from 'proj4';

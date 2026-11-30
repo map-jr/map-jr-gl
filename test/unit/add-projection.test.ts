@@ -32,22 +32,24 @@ test('addProjection: a registered name is a projection of the style; a mistake t
     assert.equal(P.wraps, false);
     assert.equal(projectionName(NAME), NAME);
     assert.equal(projectionName('EPSG:9999'), 'mercator');
-    assert.throws(() => addProjection({name: 'polar', projection: polar, tileMatrixSet: grid}), /E1729 addProjection\(\): the name "polar" has no colon/);
-    assert.throws(() => addProjection({name: NAME, projection: polar, tileMatrixSet: grid}), /E1729 .*registered already/);
-    // (The converter and the grid are checked by the code that loads on demand: an error, and no projection.)
+    // (The code that loads on demand checks each call, writes an error for a mistake, and registers nothing then.)
     const error = console.error, said: string[] = [];
     console.error = (m: string) => said.push(m);
     try {
+        addProjection({name: 'polar', projection: polar, tileMatrixSet: grid});
+        addProjection({name: NAME, projection: polar, tileMatrixSet: grid});
         addProjection({name: 'test:y', projection: {} as ProjectionConverter, tileMatrixSet: grid});
         addProjection({name: 'test:z', projection: polar, tileMatrixSet: {origin: [0, 0], extentAtZoom0: 0}});
-        (await crsLoaded()).sync();
+        removeProjection('identity');
     } finally { console.error = error; }
-    assert.equal(said.filter(m => /E21729 addProjection\(\): the projection "test:[yz]" needs a converter/.test(m)).length, 2);
+    assert.match(said[0], /E1729 addProjection\(\): the name "polar" has no colon/);
+    assert.match(said[1], /E11729 addProjection\(\): a projection named "test:polar" is registered already/);
+    assert.match(said[2], /E21729 addProjection\(\): the projection "test:y" needs a converter/);
+    assert.match(said[3], /E21729 addProjection\(\): the projection "test:z" needs a converter/);
+    assert.match(said[4], /E81729 removeProjection\(\): the name "identity" has no colon/);
     assert.equal(projectionOf('test:y'), MERCATOR);
-    removeProjection('identity');
     assert.equal(projectionOf('identity').name, 'identity', 'a built-in projection stays');
     addProjection({name: 'test:x', projection: polar, tileMatrixSet: grid});
-    (await crsLoaded()).sync();
     assert.notEqual(projectionOf('test:x'), MERCATOR);
     removeProjection('test:x');
     assert.equal(projectionOf('test:x'), MERCATOR);
