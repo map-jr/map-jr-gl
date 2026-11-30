@@ -28,7 +28,7 @@ export default function StyleSwitcher() {
   // keeps the chosen style.
   const [entry, setEntry] = useState(entries[0]);
   const [shown, setShown] = useState(true);
-  const controls = useMemo(() => [navigation(), styles({entries, onStyleChange: setEntry})], []);
+  const controls = useMemo(() => [styles({entries, onStyleChange: setEntry}), navigation()], []);
   const layers = useMemo(() => shown ? [sightsLayer] : [], [shown]);
 
   return <>

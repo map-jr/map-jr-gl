@@ -45,7 +45,7 @@ export type Command =
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
     | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; snap?: number}
-    | {type: 'rotate'; delta: number; pitch?: number}
+    | {type: 'rotate'; delta: number; pitch?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
     | {type: 'limits'; minZoom: number; maxZoom: number; maxPitch: number; minPitch?: number; maxBounds?: [number, number, number, number] | null; worldCopies?: boolean; keep?: boolean; /** See `Transform.aniso`. */ aniso: number}
@@ -1018,7 +1018,13 @@ export class Engine {
                 this.wheel = {...(fresh ? {} : w), delta: (fresh ? 0 : w!.delta) + c.delta, kind: c.kind, x: c.x, y: c.y, snap: c.snap, lastEvent: now, doneAt: undefined};
                 break;
             }
-            case 'rotate': tr.set(undefined, undefined, tr.bearing + c.delta, tr.pitch + (c.pitch ?? 0)); break;
+            case 'rotate': {
+                // With a point (the center of the fingers of a pinch) the turn keeps the place under that point, as MapLibre GL JS does (#2678).
+                const at = c.x === undefined ? undefined : tr.unproject(c.x, c.y!);
+                tr.set(undefined, undefined, tr.bearing + c.delta, tr.pitch + (c.pitch ?? 0));
+                if (at) tr.setLocationAt(at[0], at[1], c.x!, c.y!);
+                break;
+            }
             case 'fling': {
                 // Inertia: carry on at a fraction of the release speed and decelerate steadily.
                 const dist = Math.hypot(c.dx, c.dy), linearity = 0.3;

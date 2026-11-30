@@ -37,10 +37,10 @@
   map.layers = [sightsLayer];
   // Store the chosen style on the element. Otherwise the next change of a property passes the attribute map-style
   // again, and the map shows the first style again.
-  map.controls = [navigation(), styles({entries, onStyleChange: entry => {
+  map.controls = [styles({entries, onStyleChange: entry => {
     map.mapStyle = entry.style;
     readout.textContent = `Style: ${entry.label}`;
-  }})];
+  }}), navigation()];
   toggle.addEventListener('click', () => {
     shown = !shown;
     toggle.textContent = shown ? 'Hide sights' : 'Show sights';
