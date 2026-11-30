@@ -130,3 +130,20 @@ test('renderToSVG draws a pitch that is not a number as 0 and warns once (#395)'
 test('firstViewOptions passes the pitch of the description to the render (#2513)', () => {
     assert.equal(firstViewOptions({style, initialView: {center: [0, 0], zoom: 1, pitch: 30}} as any).pitch, 30);
 });
+
+test('the render takes maxPitch of the description: a pitch above 60 is drawn up to it, and above it at it (#2564)', async () => {
+    assert.equal(firstViewOptions({style, maxPitch: 80, initialView: {center: [0, 0], zoom: 1, pitch: 75}} as any).maxPitch, 80);
+    const first = async (pitch: number, maxPitch?: number) => {
+        const {svg} = await renderToSVG({style, ...view, pitch, maxPitch, fetch});
+        return [...svg.matchAll(/<circle cx="([^"]*)" cy="([^"]*)"/g)].map(m => [+m[1], +m[2]]);
+    };
+    const expected = (pitch: number) => {
+        const t = new Transform();
+        t.width = view.width; t.height = view.height; t.maxPitch = 90; t.set(view.center, view.zoom, view.bearing, pitch);
+        return dots.map(([lng, lat]) => t.project(lng, lat));
+    };
+    const same = (got: number[][], want: number[][]) => got.length === want.length && want.every(([px, py]) => got.some(([x, y]) => Math.hypot(x - px, y - py) < 0.5));
+    assert.ok(same(await first(75, 80), expected(75)), 'a pitch of 75 with maxPitch 80 is drawn at 75');
+    assert.ok(same(await first(75, 70), expected(70)), 'a pitch of 75 with maxPitch 70 is drawn at 70');
+    assert.ok(same(await first(75), expected(60)), 'without maxPitch the pitch stops at 60');
+});
