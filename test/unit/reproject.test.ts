@@ -2,7 +2,7 @@
 // camera on the page, which must agree with the GLSL of the same file.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, flatName, globeStops} from '../../src/geo.ts';
+import {Transform, flatName, flatY, globeStops} from '../../src/geo.ts';
 import {PROJECTIONS, of} from '../../src/reproject.ts';
 
 const names = Object.keys(PROJECTIONS);
@@ -101,6 +101,32 @@ for (const name of names) {
         for (let i = 0; i < 20; i++) tr.globe!.drag(tr, 500 + i * 3, top, 503 + i * 3, top);
         assert.ok(Math.abs(tr.lat - lat0) < 0.5, `the center moved from the latitude ${lat0} to ${tr.lat}`);
         assert.ok(Math.abs(((tr.unproject(560, top)[0] - lng) % 360 + 540) % 360 - 180) < 0.5, 'the place left the pointer');
+    });
+
+    test(`reproject ${name}: the view stays on the world as on Mercator, and the world keeps its size (#2815, #2816)`, () => {
+        for (const p of [0, 0.3, 1, 1.5]) assert.ok(Math.abs(flatY(name, p * 180 / Math.PI) - PROJECTIONS[name].f(0, p)[1]) < 1e-12);
+        const make = (center: [number, number], zoom: number) => {
+            const tr = new Transform();
+            tr.width = 390; tr.height = 700; tr.minZoom = -2; tr.globeStops = globeStops(name); tr.flat = name; tr.globe = of(name) as unknown as Transform['globe'];
+            tr.set(center, zoom);
+            return tr;
+        };
+        // The radius of the sphere in pixels, which `frame` of reproject.ts takes.
+        const radius = (tr: Transform) => tr.worldSize / (2 * Math.PI * Math.cos(tr.lat * Math.PI / 180));
+        // A world less tall than the view has the center at the equator, with the zoom that is passed, and a drag down
+        // leaves the zoom (it went to -2).
+        const low = make([10, 30], 0), r0 = radius(low);
+        assert.equal(low.lat, 0);
+        assert.ok(low.zoom === 0 && Math.abs(r0 - 512 / (2 * Math.PI)) < 1e-6, `the radius is ${r0}`);
+        for (let i = 0; i < 10; i++) { low.globe!.drag(low, 195, 240 + i * 20, 195, 260 + i * 20); low.constrain(); }
+        assert.ok(low.lat === 0 && Math.abs(radius(low) - r0) < 1e-6, `after the drag the view is at ${low.lat} with a radius of ${radius(low)}`);
+        // At minZoom the world is that of the equator, wherever the center was.
+        for (const lat of [0, 60, -80]) { const tr = make([10, lat], -5); assert.ok(tr.zoom === -2 && tr.lat === 0, `from ${lat}: ${tr.zoom}, ${tr.lat}`); }
+        // A world taller than the view: the top of the world stops at the top of the view, with the size of the world kept.
+        const tall = make([10, 20], 3), r1 = radius(tall);
+        for (let i = 0; i < 40; i++) { tall.globe!.drag(tall, 195, 200, 195, 260); tall.constrain(); }
+        const room = flatY(name, 90) - tall.height / 2 / radius(tall);
+        assert.ok(tall.lat > 20 && Math.abs(flatY(name, tall.lat) - room) < 1e-6 && Math.abs(radius(tall) / r1 - 1) < 1e-6, `the view is at ${tall.lat}, zoom ${tall.zoom}`);
     });
 
     test(`reproject ${name}: without copies of the world, the tiles still cover each longitude`, () => {

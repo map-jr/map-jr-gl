@@ -220,6 +220,8 @@ export interface CompiledLayer {
     visible: boolean; /** Built also while it is not visible. */ keep?: boolean; filter: Fn | null; p: Record<string, Prop>;
     /** The paint values as JSON, as they were when the layer was compiled (the page can change the style object in place). */
     paint: Record<string, string>;
+    /** Fill layers: the style sets `fill-outline-color` (also to a transparent color, which draws no edges). Unset, the edges take the fill color. */
+    outlined?: boolean;
     ssr?: SSROverrides;
     /** Heatmap layers: the color for each density (see colorRamp). Line layers: the colors of `line-gradient` along the line. */
     ramp?: Uint8Array;
@@ -322,6 +324,7 @@ export function compileLayer(l: LayerJSON): CompiledLayer | null {
         // `visibility` can be an expression of the global state (as in MapLibre GL JS); a change of that state compiles the layers again.
         visible: (Array.isArray(l.layout?.visibility) ? compileProp(l.layout.visibility, 'string', 'visible').eval(0) : l.layout?.visibility) !== 'none', keep: l.keep, filter: own && extra ? c => own(c) && extra(c) : own ?? extra, p,
         paint: Object.fromEntries(Object.entries(l.paint ?? {}).map(([k, v]) => [k, JSON.stringify(v)])),
+        outlined: l.type === 'fill' && l.paint?.['fill-outline-color'] != null,
     };
 }
 
@@ -355,10 +358,12 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
         const o = {duration: 300, delay: 0, ...root, ...json.paint?.[name + '-transition']}, begin = now + (+o.delay || 0), span = +o.duration || 0, end = begin + span;
         if (end <= now) continue;
         last = Math.max(last, end);
+        // An outline color that the style did not set was the fill color (as in MapLibre GL JS), so it changes from that color.
+        const start = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
         l.p[k] = {dd: false, zoom: true, tokens: to.tokens, end, to, eval(zoom, f) {
             const t = performance.now();
             if (t >= end) return to.eval(zoom, f);
-            const a = from.eval(zoom, f);
+            const a = start.eval(zoom, f);
             return t < begin ? a : blend(a, to.eval(zoom, f), ease((t - begin) / span), kind === 'color' || kind === 'colorArray');
         }} as Prop;
     }

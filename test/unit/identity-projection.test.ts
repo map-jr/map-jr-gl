@@ -31,6 +31,19 @@ test('identity: the center reaches past the latitudes of Mercator, and the world
     assert.ok(merc.lat < 85.06, 'Mercator keeps its limit');
 });
 
+test('identity: a view larger than the world square keeps its zoom, and only the center stays inside the square (#2796)', () => {
+    // As MapLibre's constrainToWorldSquare: the 512 px world at zoom 0 is narrower than an 800 px view, and less tall than 600 px.
+    const tr = Object.assign(new Transform(), {width: 800, height: 600, proj: IDENTITY});
+    tr.set([0, 0], 0);
+    near([tr.lng, tr.lat, tr.zoom], [0, 0, 0]);
+    near(tr.project(-90, 90), [144, 44]);
+    tr.set([120, -100], -1);
+    near([tr.lng, tr.lat, tr.zoom], [90, -90, -1]);
+    const merc = Object.assign(new Transform(), {width: 800, height: 600});
+    merc.set([0, 0], 0);
+    assert.ok(merc.zoom > 0.2, 'Mercator keeps the world as tall as the view');
+});
+
 test('identity: meters count as world units, 180 to the world at zoom 0', () => {
     const tr = view(IDENTITY);
     tr.set([10, 60], 0);

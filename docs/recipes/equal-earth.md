@@ -1,69 +1,88 @@
 # Show the world in Equal Earth
 
-This example shows the world in the Equal Earth projection with a vector style, and names the projection below the
-map. Zoom in past zoom 8 and the map is Mercator.
+This example shows the world in the Equal Earth projection with a vector style. A dropdown below the map switches
+between `mercator`, `globe`, `equal-earth` and `equirectangular`. The globe turns into Mercator between zoom 11 and
+12, and the two flat projections between zoom 4 and 8.
 
 <!-- example:equal-earth:start -->
 **Map Jr**
 
 ```js [Map Jr]
 // The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A line of text below the map names the projection.
+// 500px"></div>. A dropdown below the map switches the projection.
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
 
 const container = document.getElementById('map');
-const readout = document.createElement('p');
-container.after(readout);
+const select = document.createElement('select');
+select.ariaLabel = 'Projection';
+for (const name of projections) {
+  const option = document.createElement('option');
+  option.value = name;
+  option.textContent = name;
+  select.append(option);
+}
+select.value = 'equal-earth';
+container.after(select);
 
-const map = createMap(container, {
-  style,
-  // Equal Earth turns into Mercator between zoom 4 and 8. A style moves that
-  // range with an interpolate expression of the zoom between 'equal-earth' and
-  // 'mercator'.
-  projection: {type: 'equal-earth'},
+// Equal Earth and equirectangular turn into Mercator between zoom 4 and 8, and
+// the globe between zoom 11 and 12. A style moves the range of the flat
+// projections with an interpolate expression of the zoom between the two names.
+const describe = type => ({
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  projection: {type},
   initialView: {center: [10, 30], zoom: 1},
   controls: [navigation()],
   attribution: {compact: true},
 });
 
-map.listen('projectiontransition', e => {
-  readout.textContent = `Projection: ${e.newProjection}`;
-});
-readout.textContent = 'Projection: equal-earth';
+const map = createMap(container, describe(select.value));
+
+// update() takes the complete description and applies what is different.
+// initialView only sets the first view.
+select.addEventListener('change', () => map.update(describe(select.value)));
 ```
 
 **MapLibre**
 
 ```js [MapLibre]
 // The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A line of text below the map names the projection.
+// 500px"></div>. A dropdown below the map switches the projection.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
-const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
 
 const map = new Map({
   container: 'map',
-  style,
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
   center: [10, 30],
   zoom: 1,
   attributionControl: {compact: true},
 });
-const readout = document.createElement('p');
-map.getContainer().after(readout);
+
+const select = document.createElement('select');
+select.ariaLabel = 'Projection';
+for (const name of projections) {
+  const option = document.createElement('option');
+  option.value = name;
+  option.textContent = name;
+  select.append(option);
+}
+select.value = 'equal-earth';
+map.getContainer().after(select);
 
 map.addControl(new NavigationControl());
 
 // As in MapLibre GL JS, the projection is set when the style has loaded.
-// MapLibre GL JS does not know the name 'equal-earth'. Here the map turns into
-// Mercator between zoom 4 and 8.
-map.on('style.load', () => map.setProjection({type: 'equal-earth'}));
-map.on('projectiontransition', e => {
-  readout.textContent = `Projection: ${e.newProjection}`;
-});
-readout.textContent = 'Starting';
+// MapLibre GL JS does not know the names 'equal-earth' and 'equirectangular'.
+// Equal Earth and equirectangular turn into Mercator between zoom 4 and 8, and
+// the globe between zoom 11 and 12.
+map.on('style.load', () => map.setProjection({type: select.value}));
+select.addEventListener('change', () =>
+  map.setProjection({type: select.value}),
+);
 ```
 
 **Vue**
@@ -76,20 +95,23 @@ import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
 const projection = ref('equal-earth');
 </script>
 
 <template>
-  <!-- Equal Earth turns into Mercator between zoom 4 and 8. -->
+  <!-- Equal Earth and equirectangular turn into Mercator between zoom 4 and 8,
+       and the globe between zoom 11 and 12. -->
   <MapJr
     :map-style="style"
-    :projection="{type: 'equal-earth'}"
+    :projection="{type: projection}"
     :initial-view="{center: [10, 30], zoom: 1}"
     :controls="[navigation()]"
     :attribution="{compact: true}"
-    @projectiontransition="e => (projection = e.newProjection)"
   >
-    <p class="note">Projection: {{ projection }}</p>
+    <select v-model="projection" aria-label="Projection">
+      <option v-for="name in projections" :key="name">{{ name }}</option>
+    </select>
   </MapJr>
 </template>
 ```
@@ -103,20 +125,23 @@ const projection = ref('equal-earth');
 // parent a height.
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
 const projection = ref('equal-earth');
 </script>
 
 <template>
-  <!-- Equal Earth turns into Mercator between zoom 4 and 8. -->
+  <!-- Equal Earth and equirectangular turn into Mercator between zoom 4 and 8,
+       and the globe between zoom 11 and 12. -->
   <MapJr
     :map-style="style"
-    :projection="{type: 'equal-earth'}"
+    :projection="{type: projection}"
     :initial-view="{center: [10, 30], zoom: 1}"
     :controls="[navigationControl()]"
     :attribution="{compact: true}"
-    @projectiontransition="e => (projection = e.newProjection)"
   >
-    <p class="note">Projection: {{ projection }}</p>
+    <select v-model="projection" aria-label="Projection">
+      <option v-for="name in projections" :key="name">{{ name }}</option>
+    </select>
   </MapJr>
 </template>
 ```
@@ -130,21 +155,31 @@ import {MapJr} from '@map-jr/map-jr-gl/react';
 import {navigation} from '@map-jr/map-jr-gl/controls';
 
 const style = 'https://styles.map-jr.org/1/elevation-zero.json';
+const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
+const initialView = {center: [10, 30], zoom: 1};
 const controls = [navigation()];
 
 export default function EqualEarth() {
   const [projection, setProjection] = useState('equal-earth');
-  // Equal Earth turns into Mercator between zoom 4 and 8.
+  // Equal Earth and equirectangular turn into Mercator between zoom 4 and 8,
+  // and the globe between zoom 11 and 12.
   return (
     <MapJr
       mapStyle={style}
-      projection={{type: 'equal-earth'}}
-      initialView={{center: [10, 30], zoom: 1}}
+      projection={{type: projection}}
+      initialView={initialView}
       controls={controls}
       attribution={{compact: true}}
-      onProjectiontransition={e => setProjection(e.newProjection)}
     >
-      <p className="note">Projection: {projection}</p>
+      <select
+        aria-label="Projection"
+        value={projection}
+        onChange={e => setProjection(e.target.value)}
+      >
+        {projections.map(name => (
+          <option key={name}>{name}</option>
+        ))}
+      </select>
     </MapJr>
   );
 }
@@ -157,22 +192,27 @@ export default function EqualEarth() {
   import {mapJr} from '@map-jr/map-jr-gl/svelte';
   import {navigation} from '@map-jr/map-jr-gl/controls';
 
-  const description = {
+  const projections = ['mercator', 'globe', 'equal-earth', 'equirectangular'];
+  let projection = $state('equal-earth');
+
+  // A new object when `projection` changes, so the action passes it to the map.
+  // Equal Earth and equirectangular turn into Mercator between zoom 4 and 8,
+  // and the globe between zoom 11 and 12.
+  const description = $derived({
     style: 'https://styles.map-jr.org/1/elevation-zero.json',
-    // Equal Earth turns into Mercator between zoom 4 and 8.
-    projection: {type: 'equal-earth'},
+    projection: {type: projection},
     initialView: {center: [10, 30], zoom: 1},
     controls: [navigation()],
     attribution: {compact: true},
-  };
-  let projection = $state('equal-earth');
-
-  const ready = map =>
-    map.listen('projectiontransition', e => (projection = e.newProjection));
+  });
 </script>
 
-<div use:mapJr={{description, ready}} style="height: 500px"></div>
-<p>Projection: {projection}</p>
+<div use:mapJr={{description}} style="height: 500px"></div>
+<select bind:value={projection} aria-label="Projection">
+  {#each projections as name}
+    <option>{name}</option>
+  {/each}
+</select>
 ```
 
 **`<map-jr>`**
@@ -180,12 +220,14 @@ export default function EqualEarth() {
 ```html [<map-jr>]
 <!doctype html>
 <meta charset="utf-8" />
-<title>The world in the Equal Earth projection</title>
+<title>The world in four projections</title>
 <!--
-  A line of text below the map
-  names the projection. Equal
-  Earth turns into Mercator
-  between zoom 4 and 8.
+  The dropdown below the map
+  switches the projection. Equal
+  Earth and equirectangular turn
+  into Mercator between zoom 4 and
+  8, and the globe between zoom 11
+  and 12.
 -->
 <map-jr
   id="map"
@@ -195,18 +237,26 @@ export default function EqualEarth() {
   zoom="1"
   style="height: 500px"
 ></map-jr>
-<p id="readout">Projection: equal-earth</p>
+<select id="projection" aria-label="Projection">
+  <option>mercator</option>
+  <option>globe</option>
+  <option selected>equal-earth</option>
+  <option>equirectangular</option>
+</select>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
   import {navigation} from '@map-jr/map-jr-gl/controls';
 
   const map = document.getElementById('map');
-  const readout = document.getElementById('readout');
+  const select = document.getElementById('projection');
   map.controls = [navigation()];
   map.attribution = {compact: true};
 
-  map.addEventListener('map-projectiontransition', event => {
-    readout.textContent = `Projection: ${event.detail.newProjection}`;
+  // The attribute projection
+  // takes the name of the
+  // projection.
+  select.addEventListener('change', () => {
+    map.setAttribute('projection', select.value);
   });
 </script>
 ```
@@ -223,11 +273,11 @@ export default function EqualEarth() {
   `{type: ['interpolate', ['linear'], ['zoom'], 2, 'equal-earth', 6, 'mercator']}`.
 - The central meridian is the longitude of the center of the view.
 - The event `projectiontransition` fires when the projection is applied.
+- `fitBounds` and `initialView.bounds` fit the box as the map draws it, in the middle of the area inside the padding.
 - Text and icons on the ground, and text along a line, keep their shape and their size on the sphere, as on the globe.
 
 ## Limits
 
-- `fitBounds` and `initialView.bounds` fit the box in Mercator.
 - Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere.
 
 ## See also

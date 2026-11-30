@@ -10,6 +10,7 @@ import {
     type DragRotateOptions, type AroundCenterOptions, type GeoJSONSourceDiff, type GeoJSONFeatureDiff, type GeoJSONFeatureId,
     type GetClusterOptions, type SetClusterOptions, type Coordinates, type UpdateImageOptions, type CanvasSourceSpecification,
     type CustomLayerInterface, type StyleImageInterface, type StyleImageData, type MissingStyleImageResolver,
+    type StyleImageWebGLData, type StyleImageWebGLTarget,
     type TransformStyleFunction, type StyleOptions, type MapSourceDataType, type MapSourceDataEvent, type ResourceType,
     type AddProtocolAction, type CustomLayerProjectionData, type ProjectionData, type GeoJSONSource, type ImageSource,
     type MapMouseEvent, type Geometry,
@@ -84,8 +85,12 @@ const dataType: MapSourceDataType = 'content';
 map.on('sourcedata', (e: MapSourceDataEvent) => e.sourceDataType === dataType);
 
 // Images and the style.
-const pixels: StyleImageInterface = {width: 2, height: 2, data: new Uint8Array(16)};
+const pixels = {width: 2, height: 2, data: new Uint8Array(16)} satisfies StyleImageInterface;
 map.addImage('dot', pixels);
+// An image that draws itself with WebGL into its place in the texture of the images (#2784).
+const drawTriangle = (target: StyleImageWebGLTarget) => target.gl.viewport(target.x, target.y, target.width, target.height);
+const triangle: StyleImageWebGLData = {renderWithWebGL: drawTriangle};
+map.addImage('triangle', {width: 64, height: 64, data: triangle, render: () => true}, {pixelRatio: 2});
 const stored: StyleImageData = {data: pixels};
 const resolver: MissingStyleImageResolver = async name => { await map.addImage(name, pixels); };
 map.setMissingStyleImageResolver(resolver);

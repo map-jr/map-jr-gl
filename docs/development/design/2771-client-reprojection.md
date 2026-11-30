@@ -15,6 +15,10 @@ stay longitude and latitude, and the zoom stays the Mercator zoom.
   or west turns the world inside its outline, as a globe turns. The world has no edge to stop at.
 - The scale is that of the globe: a radius of the sphere has as many pixels as at the center of a Mercator map of the
   same zoom. A pan to the north or south changes the zoom so that the world keeps its size, as on the globe.
+- The view stays on the world as on Mercator (#2815, #2816): while the world is less tall than the view the center
+  stays at the equator, and otherwise the top and the bottom of the world stop at the edges of the view.
+  `constrain` of `Transform` does this from the stops and `flatY` of `src/geo.ts`, before the part has loaded, and it
+  keeps the size of the world when it moves the center (a zoom that is passed stays as it is).
 - Between zoom 4 and 8 the map turns into Mercator by default (the globe does between zoom 11 and 12). Past zoom 8 the
   map is a Mercator map with the usual programs. A style can move the change with the expression that MapLibre has for
   the globe: `{type: ['interpolate', ['linear'], ['zoom'], a, 'equal-earth', b, 'mercator']}`.
@@ -126,7 +130,7 @@ with a test that fails without the fix.
 | `fill-extrusion` was drawn past the edge of the world. | Fixed with `horizonSide`. 3D terrain takes the same path and did not run. |
 | A drag that started outside the world made the map jump (to zoom -2 in one case). | Fixed: such a drag moves the map as a drag at the center does, and a place that cannot come under the pointer leaves the center where it was. |
 | Text on the ground and text along a line are stretched: 2 times as wide in equirectangular at latitude 60, and 1.3 times as wide and 0.77 times as tall in Equal Earth. | Fixed in #2775: `stretch` of `src/reproject.ts` gives the shape of the plane at a point, and `groundSteps` of `src/placement.ts` takes the steps of a symbol on the ground through its inverse, so that text, icons and the query boxes of icons keep their shape and their size on the sphere. |
-| `fitBounds` and `initialView.bounds` fit the box in Mercator: the box [100, -50, 150, -10] reaches 70 px past the top in Equal Earth. The globe is off by up to 21 px. | Open: #2776. |
+| `fitBounds` and `initialView.bounds` fit the box in Mercator: the box [100, -50, 150, -10] reaches 70 px past the top in Equal Earth. The globe is off by up to 21 px. | Fixed in #2776: `fit` of `src/reproject.ts` fits the box as the map draws it, and the map fits `bounds` of its options again once the code of the projection has loaded. The globe was off from MapLibre GL JS (by 33.8 px for `[-10, 50, 30, 70]` with a padding of 50), and `fit` of `src/globe.ts` now fits it as `GlobeCameraHelper` of MapLibre GL JS 6.17 does. |
 | The shape of the map changes fast between zoom 11 and 12, because the plane is not conformal: by 2 times in equirectangular and about 1.7 times in Equal Earth at latitude 60. | Decided on 2026-11-30: the default range is zoom 4 to 8, and a style can change it with the zoom expression. |
 | Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere. | Open: #2777 (read, not run). |
 
@@ -139,7 +143,7 @@ that fails to load, four maps on one page, the standalone build and the compat e
 ## What the code does not do
 
 - It has no render test of its own and no message for a mistake.
-- The faults that the table above has as open (#2776, #2777).
+- The fault that the table above has as open (#2777).
 - 3D terrain, `heatmap`, `hillshade` and `color-relief` have their GLSL, and none of them ran.
 - The `sky` of the style is not drawn.
 - A fling and a pan with the keys use the speed of the globe (`Transform.panned`), which is off by the scale of the

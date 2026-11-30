@@ -29,6 +29,8 @@ export class AJAXError extends Error {
     }
 }
 /** Makes the error of a failed request an `AJAXError`: the same object, so its message stays. Another error stays as it is. */
+/** The image draws itself with WebGL: its `data` is a `StyleImageWebGLData` (#2784). */
+const webgl = (image: unknown) => typeof (image as {data?: {renderWithWebGL?: unknown}} | undefined)?.data?.renderWithWebGL == 'function';
 const ajax = (e: any) => typeof e?.status == 'number' && !(e instanceof AJAXError) ? Object.assign(Object.setPrototypeOf(e, AJAXError.prototype), {statusText: '', body: new Blob()}) : e;
 
 /**
@@ -630,10 +632,11 @@ export class Map extends CoreMap {
     private styleImageNames = new Set<string>();
     private resolver: Parameters<CoreMap['setMissingStyleImageResolver']>[0] = null;
     setMissingStyleImageResolver(resolver: Parameters<CoreMap['setMissingStyleImageResolver']>[0]) { this.resolver = resolver; return this; }
-    addImage(...args: Parameters<CoreMap['addImage']>) {
-        const [name, image] = args;
+    /** Makes an image available to `icon-image` under `name`, and returns a promise of the map; MapLibre GL JS returns the map. The image can be a `StyleImageInterface` whose `data` is a `StyleImageWebGLData`, as in MapLibre GL JS. */
+    addImage(name: string, image: Parameters<CoreMap['addImage']>[1] | StyleImageInterface, options?: Parameters<CoreMap['addImage']>[2]) {
+        const args = [name, image as Parameters<CoreMap['addImage']>[1], options] as const;
         // (Before `onAdd` and the state: as MapLibre GL JS, a mismatch throws at once and changes nothing; #2233.)
-        this.checkPixels(name, image);
+        this.checkPixels(name, args[1]);
         this.styleImageNames.delete(name);
         this.dropAnimated(name);
         // An image with `render` (StyleImageInterface; #1746) gets `onAdd`, and `render` at each frame that the map draws while a tile
@@ -641,21 +644,36 @@ export class Map extends CoreMap {
         // returns true, its `data` is sent again. On the main renderer it runs before the frame and the pixels show in it, as
         // in MapLibre GL JS; the worker renderer does not wait, and they show a frame later (#2128). As in MapLibre GL JS, this
         // does not repaint. A map without such images has no hook.
-        if (typeof (image as StyleImageInterface).render == 'function') {
+        // An image whose `data` has `renderWithWebGL` (#2784) draws into the WebGL context of the map, which only the engine
+        // on this thread shares: the map moves there as for a custom layer. The image gets a transparent place of its size,
+        // and its code draws into that place before a frame (custom-layers.ts, loaded with the first such image).
+        const gl = webgl(image);
+        if (gl || typeof (image as StyleImageInterface).render == 'function') {
             if (!this.animated.size) this.setBeforeFrame(this.renderImages);
             this.animated.set(name, image as StyleImageInterface);
             (image as StyleImageInterface).onAdd?.(this as never, name);
         }
-        return super.addImage(...args);
+        if (!gl) return super.addImage(...args);
+        if (!this.webglImages) {
+            const moved = this.mainThread || this.toMainThread();
+            this.mainThread = true;
+            this.webglImages = Promise.resolve(moved).then(() => import('./custom-layers.ts')).then(m => { this.drawImages = m.webglImages(this, this.animated, () => this.ask(id => ({type: 'glImages', id}))); }, error => this.fire('error', {error}));
+        }
+        const {width, height} = image as StyleImageInterface;
+        return super.addImage(name, {width, height, data: new Uint8Array(width * height * 4)}, options);
     }
+    private webglImages?: Promise<unknown>;
+    private drawImages?: (used: string[]) => void;
     /** Replaces the pixels of an image added earlier and keeps its options. An image of another size, or a name that has no image, fires an `error` event and changes nothing, as in MapLibre GL JS. Returns a promise of the map; MapLibre GL JS returns the map. */
-    updateImage(name: string, image: Parameters<CoreMap['addImage']>[1]) {
+    updateImage(name: string, image: Parameters<CoreMap['addImage']>[1] | StyleImageInterface) {
         // (An unknown name fires an `error` with the text of MapLibre GL JS and changes nothing; the main API throws; #2417.)
         if (!this.imageInputs.has(name)) { this.fire('error', {error: new Error('The map has no image with that id. If you are adding a new image use `map.addImage(...)` instead.')}); return Promise.resolve(this); }
+        // (An image that draws with WebGL, before or after, takes a new place: addImage gives it, with the options of the old image.)
+        if (webgl(image) || webgl(this.animated.get(name))) return this.addImage(name, image, this.imageInputs.get(name)?.[1]);
         const size = (i?: unknown) => { const {width, height, naturalWidth, naturalHeight} = (i ?? {}) as Record<string, number>; return [naturalWidth ?? width, naturalHeight ?? height]; };
         const [width, height] = size(this.imageInputs.get(name)?.[0]), [newWidth, newHeight] = size(image);
         if (width >= 0 && newWidth >= 0 && (width !== newWidth || height !== newHeight)) { this.fire('error', {error: ((method: string) => new Error(`[map-jr-gl] E2242 ${method}("${name}"): the image is ${width}×${height}, but the new one is ${newWidth}×${newHeight}. Pass an image of the same size, or call removeImage() and then addImage().`))('updateImage')}); return Promise.resolve(this); }
-        return super.updateImage(name, image);
+        return super.updateImage(name, image as Parameters<CoreMap['addImage']>[1]);
     }
     removeImage(name: string) { this.dropAnimated(name); return super.removeImage(name); }
     private animated = new globalThis.Map<string, StyleImageInterface>();
@@ -669,10 +687,11 @@ export class Map extends CoreMap {
     private renderImages = (used: string[]) => {
         // (Only the images that the tiles in view or a pattern of a layer use, as in MapLibre GL JS; #2236.)
         // (Pixels that did not change are not sent: the copy and the upload would be wasted.)
+        this.drawImages?.(used);
         for (const name of used) {
             const image = this.animated.get(name);
-            if (!image?.render?.() || !this.hasImage(name)) continue;
-            const data = image.data, last = this.sentPixels.get(name);
+            if (webgl(image) || !image?.render?.() || !this.hasImage(name)) continue;
+            const data = image!.data as Uint8Array, last = this.sentPixels.get(name);
             if (last && last.length === data.length && last.every((v, i) => v === data[i])) continue;
             this.sentPixels.set(name, data.slice());
             this.updateImage(name, image);
