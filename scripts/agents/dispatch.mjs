@@ -164,6 +164,7 @@ export function sessionId(body) {
 export function prAction(pr) {
     if (pr.mergeable_state === 'dirty') return 'merge main';
     if (pr.ci.startsWith('failed')) return 'send the failure to its author';
+    if (pr.queued) return 'in the merge queue';
     if (pr.ci === 'green' && !pr.auto_merge) return 'read the diff and turn on auto-merge';
     if (pr.ci === 'green') return 'in the queue (auto-merge on)';
     return 'wait for CI';
@@ -172,11 +173,13 @@ export function prAction(pr) {
 function plan(repo) {
     const gh = path => JSON.parse(execFileSync('gh', ['api', path], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20}));
     const api = path => gh(`repos/${repo}/${path}`);
+    // A pull request in the merge queue has `auto_merge: null` again, but the queue has a branch for it (#2630).
+    const queued = new Set(api('git/matching-refs/heads/gh-readonly-queue/main/').map(r => +/\/pr-(\d+)-/.exec(r.ref)?.[1]));
     const prs = api('pulls?state=open&per_page=100').map(p => {
         const one = api(`pulls/${p.number}`);
         const files = api(`pulls/${p.number}/files?per_page=100`).map(f => f.filename);
         const ci = headState(p.head.sha, api).text;
-        const pr = {number: p.number, title: p.title, branch: p.head.ref, sha: p.head.sha, ci, auto_merge: !!p.auto_merge, mergeable_state: one.mergeable_state, session: sessionId(p.body), files, body: p.body ?? ''};
+        const pr = {number: p.number, title: p.title, branch: p.head.ref, sha: p.head.sha, ci, auto_merge: !!p.auto_merge, queued: queued.has(p.number), mergeable_state: one.mergeable_state, session: sessionId(p.body), files, body: p.body ?? ''};
         return {...pr, action: prAction(pr)};
     });
     const issues = [];
@@ -211,7 +214,7 @@ function plan(repo) {
 
 function text(p) {
     const out = [`Open pull requests (${p.prs.length}):`];
-    for (const r of p.prs) out.push(`  #${r.number} ${r.branch} ${r.sha.slice(0, 8)} ${r.ci.startsWith("CI") ? r.ci : `CI ${r.ci}`}; auto-merge ${r.auto_merge ? 'on' : 'off'}; ${r.mergeable_state}; ${r.files.length} files; session ${r.session ?? 'unknown'} -> ${r.action}`);
+    for (const r of p.prs) out.push(`  #${r.number} ${r.branch} ${r.sha.slice(0, 8)} ${r.ci.startsWith("CI") ? r.ci : `CI ${r.ci}`}; ${r.queued ? 'in the merge queue' : `auto-merge ${r.auto_merge ? 'on' : 'off'}`}; ${r.mergeable_state}; ${r.files.length} files; session ${r.session ?? 'unknown'} -> ${r.action}`);
     const ready = p.clusters.filter(c => c.ready);
     out.push('', `Cluster issues (${p.clusters.length}, ${ready.length} ready); share of CI ${p.share}, ${p.free} may start now:`);
     for (const c of ready) out.push(`  ready #${c.number} ${c.title} (${c.created.slice(0, 10)}; model ${c.model}; ${c.files.join(', ') || 'no files'})`);

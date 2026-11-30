@@ -76,6 +76,8 @@ test('the action of a pull request', () => {
     assert.equal(prAction({mergeable_state: 'dirty', ci: 'green', auto_merge: false}), 'merge main');
     assert.equal(prAction({mergeable_state: 'blocked', ci: 'failed: render', auto_merge: true}), 'send the failure to its author');
     assert.equal(prAction({mergeable_state: 'clean', ci: 'green', auto_merge: false}), 'read the diff and turn on auto-merge');
+    // A pull request in the merge queue has no auto_merge field, and it gets no action (#2630).
+    assert.equal(prAction({mergeable_state: 'clean', ci: 'green', auto_merge: false, queued: true}), 'in the merge queue');
 });
 
 test('the session id of the worker comes from the line "Session:" of the pull request body', () => {
