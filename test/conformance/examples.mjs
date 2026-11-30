@@ -12,6 +12,14 @@ import {launch} from '../launch.mjs';
 import {examplesBlock} from './report.mjs';
 import {ensureCheckout} from './maplibre-checkout.mjs';
 
+const known = /^--(filter|renderer)=|^--(write|again)$/;
+const bad = process.argv.slice(2).filter(a => a.startsWith('-') && !known.test(a));
+if (bad.length) {
+    const usage = readFileSync(import.meta.filename, 'utf8').split('\n').slice(2, 5).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
+    console.log(`${/^(--help|-h)$/.test(bad[0]) ? '' : `Unknown option ${bad[0]}.\n`}${usage}`);
+    process.exit(/^(--help|-h)$/.test(bad[0]) ? 0 : 1);
+}
+
 const root = path.resolve(import.meta.dirname, '../..'), pages = path.join(ensureCheckout(), 'test/examples');
 const out = process.argv.slice(2).find(a => !a.startsWith('--')) ?? path.join(root, '.cache/examples');
 const filter = new RegExp(process.argv.find(a => a.startsWith('--filter='))?.slice(9) ?? '');
