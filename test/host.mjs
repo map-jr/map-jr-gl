@@ -3541,6 +3541,35 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] preview.style and the default preview.ssr of styles() change the style of the pictures only, preview.ssr false draws the full style, and a style of a URL comes to preview.style with absolute URLs`,
             pictureOnly.count === 3 && pictureOnly.colors === 'rb' && pictureOnly.off === 'g' && pictureOnly.seen === 'Hidden:1,Blue:1,URL:true' && pictureOnly.mapColor === '#ff0000' && pictureOnly.entryColor === '#ff0000', JSON.stringify(pictureOnly));
+        // Without preview, a picture of styles() shows the area of the shorter side of the map, not a small window at its center (#2822).
+        const area = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:100'}));
+            const center = [-74.0065, 40.7085], view = {center, zoom: 12};
+            const until = async (f, ms = 30000) => { for (const end = Date.now() + ms; !f() && Date.now() < end;) await new Promise(r => setTimeout(r, 30)); return f(); };
+            const mk = (point) => ({version: 8, sources: {dot: {type: 'geojson', data: {type: 'Point', coordinates: point}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 5, 'circle-color': '#ff0000'}}]});
+            // The point lies 30 px inside the top left corner of the square of the shorter side (x 100 to 500, y 0 to 400 of the 600 x 400 map).
+            const probe = t.lib.createMap(el, {style: mk(center), initialView: view, renderer, attribution: false});
+            await until(() => probe.state.get().idle);
+            const point = probe._map.unproject([130, 30]).toArray();
+            probe.destroy();
+            el.replaceChildren();
+            const entries = [{label: 'Dot', style: mk(point)}];
+            const host = t.lib.createMap(el, {style: mk(center), initialView: view, renderer, attribution: false, controls: [styles({entries})]});
+            await until(() => el.querySelector('.map-jr-styles-pic img'));
+            const img = el.querySelector('.map-jr-styles-pic img');
+            await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: 80, height: 80}), g = c.getContext('2d');
+            g.drawImage(img, 0, 0, 80, 80);
+            const d = g.getImageData(0, 0, 80, 80).data;
+            let n = 0, sx = 0, sy = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 90 && d[i + 2] < 90) { n++; sx += (i / 4) % 80; sy += Math.floor(i / 4 / 80); }
+            host.destroy();
+            el.remove();
+            return {n, x: n ? Math.round(sx / n) : -1, y: n ? Math.round(sy / n) : -1};
+        }, renderer);
+        check(`[${renderer}] without preview, a picture of styles() shows the area of the shorter side of the map: a point near a corner of that area is near the corner of the picture`,
+            area.n > 4 && area.x >= 0 && area.x < 16 && area.y >= 0 && area.y < 16, JSON.stringify(area));
         // A picture of styles() that fails warns once for its entry, and the later pictures still draw (#1507): preview.style
         // that throws or returns no style, an HTTP error, and a style URL that never answers. A style of a protocol of
         // addProtocol loads through the request path of the map. A preview with center and no zoom warns.
