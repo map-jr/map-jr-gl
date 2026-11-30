@@ -1077,10 +1077,11 @@ export class GLRenderer {
 
     /**
      * Draws the icons of the layers `from` to `to` (not `to` itself) that the tiles have in buffers. With 3D terrain an
-     * icon stands on the ground, and ground in front of it does not hide it.
+     * icon stands on the ground, and ground in front of it does not hide it. Returns true if it drew some.
      */
     private drawIcons(s: Scene, tr: Transform, from: number, to: number) {
         const gl = this.gl, zoom = tr.zoom;
+        let drew = false;
         for (let li = from; li < to; li++) {
             const L = s.layers[li];
             if (L.type !== 'symbol' || !L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
@@ -1133,8 +1134,10 @@ export class GLRenderer {
                     gl.uniform2f(u!.u_tex, w as number, h as number);
                     gl.drawElements(gl.TRIANGLES, b.counts[g], gl.UNSIGNED_INT, g ? b.counts[0] * 4 : 0);
                 });
+                drew = true;
             }
         }
+        return drew;
     }
 
     /**
@@ -1974,8 +1977,7 @@ export class GLRenderer {
         s.layers.forEach((L, i) => { if (L.type === 'symbol' && shown(L) && s.items.get(L.source!)?.some(it => it.tile.labels[L.id]?.length)) { above = i + 1; if (first < 0) first = i; } });
         if (s.terrain) {
             s.terrain.code.drawTerrain.call(this, s); s.terrain.code.terrainDepth.call(this, s); this.drawLayers(s, tr, s.items, target, 'buildings');
-            this.drawIcons(s, tr, 0, above);
-            this.drawLabels(s, s.labels);
+            this.drawLabels(s, s.labels, 0, above);
         } else {
             // The starts of the parts: each visible layer of another type after the first symbol layer with labels.
             const cuts = [0];
@@ -1988,8 +1990,7 @@ export class GLRenderer {
             }
             for (let k = 0; k + 1 < cuts.length; k++) {
                 this.drawLayers(s, tr, s.items, target, 'all', undefined, cuts[k], cuts[k + 1]);
-                this.drawIcons(s, tr, cuts[k], cuts[k + 1]);
-                this.drawLabels(s, part ? s.labels.filter(l => (part.get(l.layer) ?? cuts.length - 2) === k) : s.labels);
+                this.drawLabels(s, part ? s.labels.filter(l => (part.get(l.layer) ?? cuts.length - 2) === k) : s.labels, cuts[k], cuts[k + 1]);
             }
         }
 
@@ -2031,15 +2032,17 @@ export class GLRenderer {
      * Draws placed labels layer by layer, as MapLibre GL JS does: the icons of a layer, then its text in one pass for the
      * halos and one for the fill, so that an icon of a later layer is drawn over the text of an earlier one (#2750). The
      * labels come sorted by layer (`Engine`), the icons and the text each go to the GPU in one upload, and each layer
-     * draws its range of them. A program switch happens only where a layer has both kinds or the kind changes.
+     * draws its range of them. A program switch happens only where a layer has both kinds or the kind changes. The
+     * icons that the tiles of the layers `start` to `end` (not `end` itself) have in buffers are drawn in the same order,
+     * before the labels of their layer, so that they too cover the labels of earlier layers (#2754).
      */
-    private drawLabels(s: Scene, labels: Placed[]) {
+    private drawLabels(s: Scene, labels: Placed[], start: number, end: number) {
         const gl = this.gl, use = (name: ProgramName) => this.use(name, s.tr), at = (q: Prop) => q.dd ? undefined : q.eval(s.tr.zoom);
         // The paint values of each symbol layer that are the same for the whole layer, at the zoom of the map in this frame,
         // so that they transition as in MapLibre GL JS and a change needs no new tiles (#972). A value for each feature is in the tile.
         this.paint = new Map(s.layers.filter(L => L.type === 'symbol').map(({id, p}) => [id, [at(p.color), at(p.haloColor), at(p.haloWidth), at(p.haloBlur), at(p.opacity),
             at(p.iconColor), at(p.iconHalo), at(p.iconHaloWidth), at(p.iconHaloBlur), at(p.iconOpacity)]]));
-        if (!labels.length) return;
+        if (!labels.length) { this.drawIcons(s, s.tr, start, end); return; }
         // The first label of each layer, and the end.
         const cuts = [0];
         for (let j = 1; j < labels.length; j++) if (labels[j].layer !== labels[j - 1].layer) cuts.push(j);
@@ -2053,9 +2056,13 @@ export class GLRenderer {
         if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
         if (icons.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuf); gl.bufferData(gl.ARRAY_BUFFER, icons, gl.DYNAMIC_DRAW); }
         if (quads.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.textBuf); gl.bufferData(gl.ARRAY_BUFFER, quads, gl.DYNAMIC_DRAW); }
-        let tex: WebGLTexture | null = null, kind = '';
+        let tex: WebGLTexture | null = null, kind = '', next = start;
+        // (The icons from buffers of the layers up to `last`, which change the program, the texture and the vertex array.)
+        const buffered = (last: number) => { last = Math.min(last, end); if (last > next && this.drawIcons(s, s.tr, next, last)) { tex = null; kind = ''; } next = Math.max(next, last); };
+        const index = new Map(s.layers.map((L, i) => [L.id, i]));
         gl.activeTexture(gl.TEXTURE0);
         for (let g = 0; g + 1 < cuts.length; g++) {
+            buffered((index.get(labels[cuts[g]].layer) ?? -1) + 1);
             for (const [from, to, custom] of [[plainAt[g], plainAt[g + 1], false], [customAt[g], customAt[g + 1], true]] as [number, number, boolean][]) {
                 if (to <= from) continue;
                 const u = use('sprite'), t = custom ? this.spriteTex : this.iconTex;
@@ -2081,6 +2088,7 @@ export class GLRenderer {
             gl.uniform1i(u.u_pass, 0);
             gl.drawArrays(gl.TRIANGLES, from, n);
         }
+        buffered(end);
     }
 
     /**
