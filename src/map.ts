@@ -2473,7 +2473,7 @@ export class Map {
             afterPinch = false;
             if (pointers.size === 1) touches = {two: false, t: now};
             else touches.two = true;
-            rotating = e.button === 2 || e.ctrlKey;
+            rotating = e.button === 2 || (e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
             moved = 0; samples = []; aim = {b: this.tr.bearing, p: this.tr.pitch}; pinch = null; this.held = null; this.turned = 0;
             if (pointerEvent('start', e)) inert = true;
             if (inert) return;

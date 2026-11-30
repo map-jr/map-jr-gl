@@ -5225,6 +5225,31 @@ for (const mode of renderers) {
             off.length === 0 && pOff.join() === p0.join() && pDrag[0] !== p0[0] && pWheel[2] > pDrag[2], JSON.stringify({off, p0, pOff, pDrag, pWheel}));
         check(`[${mode}] interactive: false still fires click, mousemove and the click of a layer (#253)`, seen.join() === 'click,click sq,mousemove', JSON.stringify(seen));
     }
+    // #2764: a drag with Ctrl held pans the map when `dragRotate` is off, and rotates it when `dragRotate` is on, as in MapLibre GL JS.
+    {
+        await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.ctEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:1000'}));
+            const m = window.ctMap = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 2, dragRotate: false, style: {version: 8, sources: {}, layers: []}});
+            await new Promise(r => m.once('load', r));
+        }, mode);
+        const pose = () => page.evaluate(() => { const c = window.ctMap.getCenter(); return [c.lng, window.ctMap.getBearing()]; });
+        const ctrlDrag = async () => {
+            await page.mouse.move(200, 150); await page.keyboard.down('Control'); await page.mouse.down();
+            for (let i = 1; i <= 8; i++) await page.mouse.move(200 + i * 10, 150, {steps: 1});
+            await page.mouse.up(); await page.keyboard.up('Control'); await page.waitForTimeout(600);
+        };
+        const p0 = await pose();
+        await ctrlDrag();
+        await page.waitForFunction(x => window.ctMap.getCenter().lng !== x, p0[0], {timeout: 5000, polling: 50}).catch(() => {});
+        const pPan = await pose();
+        await page.evaluate(() => window.ctMap.dragRotate.enable());
+        await ctrlDrag();
+        const pRot = await pose();
+        await page.evaluate(() => { window.ctMap.remove(); window.ctEl.remove(); });
+        check(`[${mode}] compat: Ctrl + drag pans when dragRotate is disabled and rotates when it is enabled (#2764)`,
+            pPan[0] !== p0[0] && pPan[1] === 0 && pRot[1] !== 0, JSON.stringify({p0, pPan, pRot}));
+    }
     // #998: a `visibility` that is an expression of the global state hides a hillshade layer and a line layer together, as the Elevation style of map-jr-styles does. The
     // raster-dem source requests no tiles and the line is not found by a query until setGlobalStateProperty shows them.
     {
