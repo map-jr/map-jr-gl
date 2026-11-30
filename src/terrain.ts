@@ -44,15 +44,18 @@ export function groundChanged(this: any, id: TileID, version: number) {
     return false;
 }
 
-/** The cells of the terrain mesh across a tile (MapLibre GL JS has 128; a variant measured for #2723). */
-const M = 96;
+/**
+ * The cells of the terrain mesh across a tile: 128 for the tiles of the finest level in view, as in MapLibre GL JS
+ * (draped lines then sit where they do there, #2723), and 64 for the coarser tiles further away.
+ */
+const FINE = 128, COARSE = 64;
 
 /**
  * Heights at the (M + 1) x (M + 1) corners of a ground tile's mesh. Nearly all of them lie inside one elevation tile's grid
  * and are read straight from it; only points on the far edges (which belong to the neighboring tiles) and tiles
  * with no single grid under them go through the general lookup.
  */
-export function fillMesh(this: any, data: Float32Array, id: TileID) {
+export function fillMesh(this: any, data: Float32Array, id: TileID, M: number) {
     const n = 2 ** id.z, G = HEIGHT_GRID, src = this.style.sources[this.style.terrain!.source];
     let grid: Float32Array | undefined, gz = Math.min(id.z, src.maxzoom);
     for (; gz >= src.minzoom && !grid; gz--) grid = this.heights.get(`${gz}/${id.x >> (id.z - gz)}/${id.y >> (id.z - gz)}`);
@@ -152,7 +155,8 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     // lit relief is, see updateDrapes), as MapLibre GL JS draws its pictures again for a new zoom.
     const zt0 = Math.floor(tr.zoom) + 0.75, moved = this.layers.filter((l: CompiledLayer) => moves(l, zt0));
     const shift = moved.length ? `${tr.zoom}|${moved.some((l: CompiledLayer) => l.p.translateAnchor.eval(zt0) === 'viewport') ? tr.bearing : ''}` : '';
-    for (const id of tr.tileCover(0, 22, TILE_SIZE).slice(0, 96)) { // nearest first; a cap keeps odd views affordable
+    const cover = tr.tileCover(0, 22, TILE_SIZE).slice(0, 96), top = Math.max(...cover.map((t: TileID) => t.z));
+    for (const id of cover) { // nearest first; a cap keeps odd views affordable
         // Each tile's picture is drawn once for a whole level of zoom: with the style as it is three quarters of the way
         // through the level of the map, and stretched as the map zooms inside that level. A ground tile can be of a
         // coarser level than the map (far ground, and with a steep tilt also the ground at the center) or of a finer one
@@ -209,9 +213,10 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         let mesh = this.meshHeights.get(tkey);
         // A mesh that the new elevation data does not touch is up to date as it is.
         if (mesh && mesh.checked !== this.demVersion && !groundChanged.call(this, id, mesh.checked)) mesh.checked = this.demVersion;
-        if (!mesh || (mesh.checked !== this.demVersion && meshBudget-- > 0)) {
-            const data = mesh?.data ?? new Float32Array((M + 1) * (M + 1));
-            fillMesh.call(this, data, id);
+        const cells = id.z === top ? FINE : COARSE, size = (cells + 1) ** 2;
+        if (!mesh || mesh.data.length !== size || (mesh.checked !== this.demVersion && meshBudget-- > 0)) {
+            const data = mesh?.data.length === size ? mesh.data : new Float32Array(size);
+            fillMesh.call(this, data, id, cells);
             this.meshHeights.set(tkey, mesh = {data, version: this.demVersion, checked: this.demVersion, used: 0});
         }
         if (mesh.checked !== this.demVersion) this.meshBehind = true;
@@ -223,10 +228,11 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     return out;
 }
 
-/** A grid of M x M cells over a tile plus a skirt hanging from its edges, which hides the cracks between neighboring tiles. */
-export function terrainGrid(this: any) {
-    if (this.grid) return this.grid;
-    const gl = this.gl, N = M, pos: number[] = [], idx: number[] = [];
+/** A grid of N x N cells over a tile plus a skirt hanging from its edges, which hides the cracks between neighboring tiles. */
+export function terrainGrid(this: any, N: number) {
+    const grids = this.grid ??= new Map();
+    if (grids.has(N)) return grids.get(N);
+    const gl = this.gl, pos: number[] = [], idx: number[] = [];
     for (let y = 0; y <= N; y++) for (let x = 0; x <= N; x++) pos.push(x / N, y / N, 0);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * (N + 1) + x; idx.push(i, i + 1, i + N + 1, i + 1, i + N + 2, i + N + 1); }
     const skirt: number[] = [];
@@ -258,7 +264,9 @@ export function terrainGrid(this: any) {
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
-    return this.grid = {vao, count, pole: N * 6, skirt};
+    const grid = {vao, count, pole: N * 6, skirt};
+    grids.set(N, grid);
+    return grid;
 }
 
 
@@ -360,12 +368,10 @@ export function updateDrapes(this: any, s: Scene) {
 
 /** 3D terrain, step two: draw the ground tiles as raised meshes, with depth so near slopes hide far ones. */
 export function drawTerrain(this: any, s: Scene) {
-    const gl = this.gl, grid = terrainGrid.call(this), u = this.use('terrain', s.tr);
+    const gl = this.gl, u = this.use('terrain', s.tr);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.bindVertexArray(grid.vao);
-    gl.enableVertexAttribArray(1);
     gl.uniform1i(u.u_drape, 0);
     gl.uniform1f(u.u_exag, s.terrain!.exaggeration);
     // Fog only where the style has a sky, and not on the globe.
@@ -383,12 +389,16 @@ export function drawTerrain(this: any, s: Scene) {
         }
         if (!d) continue;
         gl.uniform3f(u.u_part, part[0], part[1], part[2]);
+        const grid = terrainGrid.call(this, Math.round(Math.sqrt(t.heights.length)) - 1);
+        gl.bindVertexArray(grid.vao);
+        gl.enableVertexAttribArray(1);
         // The tile's heights, uploaded when they change.
         let mh = this.meshHeights.get(t.key);
         if (!mh) this.meshHeights.set(t.key, mh = {buffer: gl.createBuffer()!, version: -1, used: 0});
         mh.used = this.frame;
         gl.bindBuffer(gl.ARRAY_BUFFER, mh.buffer);
-        if (mh.version !== t.heightsVersion) {
+        if (mh.version !== t.heightsVersion || mh.size !== t.heights.length) { // (a mesh of another size is new too)
+            mh.size = t.heights.length;
             const all = new Float32Array(t.heights.length + grid.skirt.length);
             all.set(t.heights);
             grid.skirt.forEach((from: number, k: number) => { all[t.heights.length + k] = from < 0 ? 0 : t.heights[from]; });

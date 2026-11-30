@@ -697,7 +697,7 @@ export interface TerrainTile {
     /** Whether everything the picture needs has loaded; a finished picture is not replaced by a partial one. */
     complete: boolean;
     /**
-     * Ground heights in meters at the corners of a grid of 96 x 96 cells over the tile (97 x 97 values, row by row), and a
+     * Ground heights in meters at the corners of a grid of 128 x 128 or 64 x 64 cells over the tile (129 x 129 or 65 x 65 values, row by row), and a
      * number that changes when they do. They come from data shared between tiles, so neighbors agree along their edges.
      */
     heights: Float32Array; heightsVersion: number;
@@ -1898,7 +1898,7 @@ export class GLRenderer {
     private drapes = new Map<string, {tex: WebGLTexture; size: number; signature: string; used: number; /** When the picture was last made. */ at?: number; light?: number; shift?: string; /** Made at half the size while the camera moved. */ rough?: boolean}>();
     private frame = 0;
     private grid?: {vao: WebGLVertexArrayObject; count: number; /** For each skirt vertex, the grid vertex it hangs from. */ skirt: number[]};
-    private meshHeights = new Map<string, {buffer: WebGLBuffer; version: number; used: number}>();
+    private meshHeights = new Map<string, {buffer: WebGLBuffer; version: number; size?: number; used: number}>();
 
 
     /** Ground textures that are not in use, by size, to be used again. */
