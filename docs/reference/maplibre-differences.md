@@ -422,8 +422,8 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 
 ### `addImage` with an image that draws with WebGL
 
-- MapLibre GL JS accepts an image whose `data` has `renderWithWebGL` (`StyleImageWebGLData`).
-- **This library:** Not supported. The promise rejects with an error that names the image, and the map keeps working.
+- **MapLibre GL JS:** An image whose `data` has `renderWithWebGL` (`StyleImageWebGLData`) draws `width` × `height` premultiplied pixels at `x`, `y` of the texture of the icons, with the WebGL context of the map. The call comes before the first frame that uses the image, and again when `render()` returns `true`.
+- **This library (`@map-jr/map-jr-gl/maplibre-compat`):** The same, with the WebGL context of the map and the texture of the images that `addImage` added. The GL state before the call is that of a custom layer, and the map restores its own state after the call. The image needs the renderer on the main thread: a map that draws in a worker starts again on the main thread at the first such image, as it does at its first custom layer (see [Custom layers](#custom-layers)). The code for these images is a file that loads with the first one. The call comes before the first frame after the image gets its place in the texture, also when no layer uses it, and again when `render()` returns `true` while a layer uses the image. A lost WebGL context calls `onRemove()` of the image, and the restored context calls `onAdd(map, id)` and draws the image again. `updateImage` with such an image, or with pixels for such an image, replaces the image as `addImage` does: `onRemove()` of the old image and `onAdd(map, id)` of the new one run. `getImage` returns transparent pixels of the size of the image. The main entry (`@map-jr/map-jr-gl`) does not accept such an image: `addImage` rejects with E464.
 
 ### `updateImage`
 
@@ -747,7 +747,7 @@ These types differ from MapLibre GL JS:
 | `DragPanOptions`, `DragRotateOptions`, `AroundCenterOptions` | They have no effect and warn once: `enable(options)` of a handler turns it on, and an object as the option `dragPan` or `dragRotate` of `new Map()` counts as `true`. |
 | `UpdateImageOptions` | It has `url` and `coordinates`, and no `image`. |
 | `CanvasSourceSpecification` | The type exists. The library draws canvas sources (see `canvas` in "Source methods"). |
-| `StyleImageInterface` | `data` is RGBA pixels. With the worker renderer, the pixels of `render` show one frame later. See [Images that draw themselves](#images-that-draw-themselves). |
+| `StyleImageInterface` | With the worker renderer, the pixels of `render` show one frame later. See [Images that draw themselves](#images-that-draw-themselves) and [`addImage` with an image that draws with WebGL](#addimage-with-an-image-that-draws-with-webgl). |
 | `StyleImageData` | It has only `data`, which is what `map.addImage` accepts. |
 | `StyleOptions` | `localIdeographFontFamily` and `globalState` have no effect in `map.setStyle`. For `localIdeographFontFamily`, this is a decision and will stay. `validate` works only in the development build. |
 | `ResourceType` | It is a union of strings and not a `const enum`. It also has `Font`. |
@@ -764,6 +764,6 @@ The entry does not export these names of MapLibre GL JS:
 - **`AJAXError`, `EdgeInsets`, `GeolocateEvent` as the classes of the library's own objects**: The three classes exist for `new` and `instanceof`, and a failed request gives an `AJAXError` with `status` and `url` (the URL before `transformRequest`, where MapLibre GL JS has the URL after it), but with an empty `statusText`, an empty `body` and the message of this library, and `instanceof GeolocateEvent` tests only the `type` of the event. `EdgeInsets` has only its four fields and none of the methods. `prewarm` and `clearPrewarmedResources` are accepted and do nothing, because the workers start with the first map. They do not warn, unlike other names that have no effect, because `@maptiler/sdk` calls `prewarm()` in every map constructor and a warning would reach every user of the SDK.
 - **`Handler`, `HandlerResult`, `BoxZoomHandlerOptions`, `BoxZoomEndHandler`**: The library has no custom handlers, and its handlers have only `enable`, `disable`, `isEnabled` and `isActive`.
 - **`AnchoredCameraOptions`, `CameraUpdateTransformFunction`, `TransformConstrainFunction`**: `setTransformCameraUpdate` works with `renderer: 'main'` (see [`setTransformCameraUpdate`](#settransformcameraupdate)), and `setTransformConstrain` works too. The package does not export these types.
-- **`StyleImage`, `StyleImageSource`, `StyleImageWebGLData`, `StyleImageWebGLTarget`, `CustomTerrainRenderInput`, `TerrainHeightMapTarget`, `ImageSourceImage`, `ImageSourceWarp`**: Images that draw themselves with WebGL, custom layers that draw into the height map of the terrain, and the `image` and `warp` of an image source are not available.
+- **`StyleImage`, `StyleImageSource`, `CustomTerrainRenderInput`, `TerrainHeightMapTarget`, `ImageSourceImage`, `ImageSourceWarp`**: The images of the style of the renderer, custom layers that draw into the height map of the terrain, and the `image` and `warp` of an image source are not available.
 - **`AddProtocolResponseData`, `GetResourceResponse`, `ExpiryData`**: A protocol function returns `{data}`. Use `ProtocolFunction` or `AddProtocolAction`.
 - **`Complete`, `RequireAtLeastOne`, `DistributiveKeys`, `DistributiveOmit`**: They are helper types for the declarations of MapLibre GL JS.
