@@ -3585,6 +3585,40 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] removing the control styles() while a picture is drawn removes the hidden map at once`,
             removedWhileDrawing.drawing && removedWhileDrawing.after === 0, JSON.stringify(removedWhileDrawing));
+        // Without preview, the pictures of styles() follow the view of the map once the map has been idle for 2 s, also
+        // while the list is closed, and only when the view differs visibly: a pan of a few pixels draws nothing.
+        const followed = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.js'), mk = c => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': c}}]});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const host = t.lib.createMap(el, {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 14}, renderer, attribution: false, controls: [styles({entries: [{label: 'Red', style: mk('#f00')}, {label: 'Blue', style: mk('#00f')}]})]});
+            const until = async (f, ms = 30000) => { for (const end = Date.now() + ms; !f() && Date.now() < end;) await new Promise(r => setTimeout(r, 30)); return f(); };
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const hidden = () => document.querySelectorAll('body > div[aria-hidden="true"]').length;
+            const srcs = () => [...el.querySelectorAll('.map-jr-styles-pic img')].map(i => i.src).join();
+            await until(() => el.querySelectorAll('.map-jr-styles-pic img').length === 2 && !hidden());
+            const first = srcs(), out = {};
+            // (A pan of about 2 pixels of a picture.)
+            host._map.jumpTo({center: [-74.0064, 40.7085]});
+            await until(() => host.state.get().idle);
+            let drew = 0;
+            const watch = setInterval(() => { drew = Math.max(drew, hidden()); }, 20);
+            await wait(3000);
+            out.small = `${drew}/${srcs() === first}`;
+            // (A zoom by one level: nothing before the quiet time, new pictures after it, and the list stays closed.)
+            host._map.jumpTo({zoom: 15});
+            await until(() => host.state.get().idle);
+            drew = 0;
+            await wait(1000);
+            out.early = drew;
+            out.redrawn = await until(() => srcs() !== first && !el.querySelectorAll('.map-jr-styles-pic img:not(:last-child)').length && !hidden(), 15000);
+            out.closed = el.querySelector('.map-jr-styles-list').hidden;
+            clearInterval(watch);
+            host.destroy();
+            el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] the pictures of styles() follow a new view of the map after 2 s of idle while the list is closed, and a pan of a few pixels draws nothing`,
+            followed.small === '0/true' && followed.early === 0 && followed.redrawn === true && followed.closed === true, JSON.stringify(followed));
         // An entry of styles() with a light and a dark form (#1506), as a pair of styles or as a style that reads the global
         // state `color-scheme`: a picture of each form, and a choice of a form sets the style and the scheme.
         await page.emulateMedia({colorScheme: 'light'});

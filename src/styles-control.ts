@@ -13,7 +13,7 @@ import type {LayerJSON} from './resolve.ts';
 import {styleFor} from './markers.ts';
 
 /** The side of a square picture, in CSS pixels. */
-const S = 96;
+const S = 80;
 const CSS = `.map-jr-styles{position:relative}
 .map-jr-styles-list{position:absolute;display:flex;flex-direction:column;gap:6px;padding:6px;margin:0;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--map-control-background,#fff);color:inherit;--map-jr-sr:var(--map-control-radius,8px);border-radius:var(--map-jr-sr);box-shadow:0 0 0 1px rgb(0 0 0/.1),0 2px 6px rgb(0 0 0/.12),0 6px 18px rgb(0 0 0/.1);font:12px/1.3 system-ui,sans-serif;z-index:3}
 .map-jr-styles-list.map-jr-styles-row{flex-direction:row}
@@ -26,7 +26,7 @@ const CSS = `.map-jr-styles{position:relative}
 .map-jr-styles-list button:focus-visible{outline:none}
 .map-jr-styles-list button:focus-visible .map-jr-styles-pic{outline:2px solid var(--map-control-focus,#2f7fd1);outline-offset:1px}
 @media (hover:hover){.map-jr-styles-list button:hover .map-jr-styles-pic img{filter:brightness(1.08)}}
-.map-jr-styles-pic{position:relative;display:block;width:${S}px;height:${S}px;border-radius:max(0px,calc(var(--map-jr-sr) - 6px));overflow:hidden;background:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96' fill='none' stroke='%23888' stroke-opacity='.4' stroke-linecap='round'><path stroke-width='4' d='M-4 70C26 58 44 26 100 31'/><path stroke-width='2.5' d='M30-4 44 100M-4 22h46m24 0 4 78'/></svg>") center/cover,color-mix(in oklab,#888 18%,transparent)}
+.map-jr-styles-pic{position:relative;display:block;width:${S}px;height:${S}px;border-radius:max(0px,calc(var(--map-jr-sr) - 6px));overflow:hidden;background:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80' fill='none' stroke='%23888' stroke-opacity='.4' stroke-linecap='round'><path stroke-width='4' d='M-4 58C22 48 37 22 84 26'/><path stroke-width='2.5' d='M25-4 37 84M-4 18h38m20 0 4 66'/></svg>") center/cover,color-mix(in oklab,#888 18%,transparent)}
 .map-jr-styles-pic img{position:absolute;inset:0;width:100%;height:100%;max-width:none;margin:0;padding:0;border:0;opacity:1;filter:none;transition:none;object-fit:cover}
 .map-jr-styles-pic .map-jr-styles-in{animation:map-jr-styles-in .3s ease-out}
 @keyframes map-jr-styles-in{from{opacity:0}}
@@ -36,6 +36,19 @@ const CSS = `.map-jr-styles{position:relative}
 @media (forced-colors:active){.map-jr-styles-list{border:1px solid CanvasText}}`;
 /** A URL of the style made absolute against the URL of the style; the braces of a template (`{z}`, `{fontstack}`) stay. */
 const abs = (u: unknown, base: string) => typeof u !== 'string' || /^[a-z][a-z\d+.-]*:/i.test(u) ? u : new URL(u, base).href.replace(/%7B/gi, '{').replace(/%7D/gi, '}');
+/** How long the map stays idle before the pictures follow a new view, in milliseconds. */
+const QUIET = 2000;
+/**
+ * Whether the pictures of view `a` differ visibly from those of view `b`: the center moved by a quarter of a picture,
+ * the zoom by half a level, or the bearing or the pitch by 10 degrees.
+ */
+function moved(a: ViewInput, b?: ViewInput) {
+    if (!b) return true;
+    const y = (lat: number) => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / (2 * Math.PI);
+    const [x0, y0] = a.center as [number, number], [x1, y1] = b.center as [number, number], world = 512 * 2 ** (b.zoom ?? 0);
+    return Math.abs((a.zoom ?? 0) - (b.zoom ?? 0)) >= .5 || Math.abs(((a.bearing ?? 0) - (b.bearing ?? 0) + 540) % 360 - 180) >= 10
+        || Math.abs((a.pitch ?? 0) - (b.pitch ?? 0)) >= 10 || Math.hypot((x0 - x1) / 360, y(y0) - y(y1)) * world >= S / 4;
+}
 /** How long a picture may take, its style included; after that the next picture starts. */
 const WAIT = 20000;
 /** Whether `s` is a style object: `version`, `sources` and `layers`. */
@@ -107,8 +120,8 @@ type Scheme = 'light' | 'dark';
 /**
  * A button that opens a list of styles with a picture of each. A choice applies the style, the terrain and the global
  * state of the entry with one `patch`, so the camera stays, and calls `onStyleChange` with the entry. The pictures are made once the map is first idle, or at the first
- * click if that comes earlier; without `preview`, they show the view of the map and are made again when the list opens
- * on a view that has changed. Each picture is a square with the label below it; an entry without a picture, or whose
+ * click if that comes earlier; without `preview`, they show the view of the map and are made again when the map has
+ * been idle for a while on a view that differs visibly, and when the list opens on such a view. Each picture is a square with the label below it; an entry without a picture, or whose
  * picture failed, shows a placeholder. The entries form one column, or one row when the column does not fit.
  */
 export class StylesControl implements Control {
@@ -120,7 +133,10 @@ export class StylesControl implements Control {
     private slots: {entry: StyleEntry; scheme?: Scheme}[] = [];
     private urls: string[] = [];
     private drawing?: Promise<void>;
-    private drawn = '';
+    /** The view of the pictures that were drawn or are being drawn; none after a drawing that stopped early. */
+    private drawn?: ViewInput;
+    /** The timer of the drawing that follows a new view of the map once the map is quiet. */
+    private quiet?: ReturnType<typeof setTimeout>;
     /** The index of the entry of the last choice. */
     private chosen?: StyleEntry;
     /** The values that the application had for the terrain and the names of global state that the entry of the last choice set. */
@@ -202,7 +218,13 @@ export class StylesControl implements Control {
         this.stops.push(() => document.removeEventListener('pointerdown', outside, true));
         // The pictures come after the first idle of the map, so that they do not delay it.
         const idle = instance.state.subscribe(s => s.idle, on => { if (on) { idle(); setTimeout(() => this.draw(instance)); } });
-        this.stops.push(idle, instance.state.subscribe(s => s.colorScheme, () => { if (!list.hidden) this.pressed(instance); }));
+        // Without `preview`, the pictures follow the view of the map: once the map has been idle for QUIET
+        // milliseconds on a view that differs visibly from the pictures, in a page that is visible.
+        const follow = instance.state.subscribe(s => s.idle, on => {
+            clearTimeout(this.quiet);
+            if (on && !this.fixed()) this.quiet = setTimeout(() => { if (!document.hidden && instance.state.get().idle) this.draw(instance, true); }, QUIET);
+        });
+        this.stops.push(idle, follow, () => clearTimeout(this.quiet), instance.state.subscribe(s => s.colorScheme, () => { if (!list.hidden) this.pressed(instance); }));
         if (instance.state.get().idle) { idle(); setTimeout(() => this.draw(instance)); }
         return el;
     }
@@ -294,25 +316,35 @@ export class StylesControl implements Control {
         if (to) desc.onColorSchemeChange?.(to);
     }
 
+    /** Whether `preview` gives the view of the pictures. */
+    private fixed() { const p = this.options.preview; return !!p?.center && p.zoom !== undefined; }
+
     /** The view of the pictures: `preview`, or the view of the map. */
     private view(instance: MapInstance): ViewInput {
         const p = this.options.preview, v = instance.state.get().view;
-        return p?.center && p.zoom !== undefined ? {center: p.center, zoom: p.zoom} : {center: v.center, zoom: v.zoom, bearing: v.bearing, pitch: v.pitch};
+        return this.fixed() ? {center: p!.center!, zoom: p!.zoom} : {center: v.center, zoom: v.zoom, bearing: v.bearing, pitch: v.pitch};
     }
 
-    /** Draws the pictures one after the other with one hidden map, unless they show the view already. */
-    private draw(instance: MapInstance): Promise<void> {
-        const view = this.view(instance), at = JSON.stringify(view);
-        if (this.drawing || at === this.drawn || this.removed || !this.slots.length) return this.drawing ?? Promise.resolve();
-        this.drawn = at;
-        return this.drawing = this.paint(instance, view, !!this.urls.length).finally(() => {
+    /**
+     * Draws the pictures one after the other with one hidden map, unless they show the view already. `quiet`: the
+     * drawing follows a new view while the map is idle, and it stops when the map moves.
+     */
+    private draw(instance: MapInstance, quiet = false): Promise<void> {
+        const view = this.view(instance);
+        if (this.drawing || this.removed || !this.slots.length || this.drawn && (this.fixed() || !moved(view, this.drawn))) return this.drawing ?? Promise.resolve();
+        this.drawn = view;
+        const again = !!this.urls.length, list = this.list!;
+        // (A drawing again stops when the list closes, unless it follows the quiet map; the quiet drawing stops when
+        // the map moves. The next opening or the next quiet idle draws the pictures that are left.)
+        const stop = () => again && (quiet ? !instance.state.get().idle : !!list.hidden);
+        return this.drawing = this.paint(instance, view, stop).finally(() => {
             this.drawing = undefined;
-            if (!this.list?.hidden) this.draw(instance); // the view changed while the list was open
+            if (!list.hidden) this.draw(instance); // the view changed while the list was open
         });
     }
 
-    /** `again`: the pictures exist and only the view changed; the drawing then stops when the list closes. */
-    private async paint(instance: MapInstance, view: ViewInput, again: boolean) {
+    /** `stop`: whether the drawing stops before the next picture. */
+    private async paint(instance: MapInstance, view: ViewInput, stop: () => boolean) {
         const box = document.body.appendChild(document.createElement('div'));
         box.style.cssText = `position:fixed;left:-${S * 4}px;top:0;width:${S}px;height:${S}px;pointer-events:none`;
         box.setAttribute('aria-hidden', 'true');
@@ -327,7 +359,7 @@ export class StylesControl implements Control {
         const base: MapDescription = {style: slots[0].entry.style, initialView: view, interactive: false, attribution: false, colorScheme: instance.state.get().colorScheme, transformRequest: instance.description.transformRequest, onError};
         try {
             for (let i = 0; i < slots.length && !this.removed; i++) {
-                if (again && this.list!.hidden) { this.drawn = ''; break; } // drawn again at the next open
+                if (stop()) { this.drawn = undefined; break; }
                 failed = false;
                 slot = slots[i];
                 // (The picture shows the terrain and the global state that the entry sets, over the global state of the application.)

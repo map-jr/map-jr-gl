@@ -362,7 +362,7 @@ An application that passes `style` itself, as a component of Vue, React or Svelt
 the old style again. A new `onStyleChange` function in a later description replaces the earlier one, and the map
 keeps the control.
 
-The pictures are 96 × 96 CSS pixels. Small maps, hidden from the page, draw them one after the other with
+The pictures are 80 × 80 CSS pixels. Small maps, hidden from the page, draw them one after the other with
 [`toBlob`](map.md#toblob), one map for each picture, and are then removed. They start when the map is first idle, so
 that they do not delay the map, or at the first click on the button if that comes earlier. The list opens with the
 labels at once and shows each picture when it is ready.
@@ -372,9 +372,13 @@ The picture of an entry shows its `terrain`, and its `globalState` over the `glo
 - **A style that fails.** An error before the style of an entry has loaded, such as a failed request or an answer that
   is not a style, ends its picture at once. A picture that takes more than 20 seconds also ends. The entry then has no
   picture and stays usable.
-- **A new view.** Without `preview`, opening the list on a view that has changed since the pictures were drawn draws
-  them again. The old pictures stay until the new ones replace them. When the list closes, this drawing stops after
-  the current picture and starts again at the next open.
+- **A new view.** Without `preview`, the pictures follow the view of the map. They are drawn again when the map has
+  been idle for 2 seconds on a new view, in a page that is visible, and when the list opens on a new view. A view is
+  new when it differs visibly from the view of the pictures: the center moved by a quarter of a picture, the zoom by
+  half a level, or the bearing or the pitch by 10 degrees.
+- **Drawing again.** The old pictures stay until the new ones replace them. The drawing stops after the current
+  picture when the map moves, or when the list closes if the opening started it. It starts again at the next idle or
+  the next opening.
 - **Removal.** Removing the control, or the map, removes the hidden map at once.
 
 - **Place.** The controls of a corner stack in the order of `controls`. Write `styles()` first to put its button at
