@@ -3,6 +3,7 @@
 // the expression compiler or the text shaper: those are for the engine and the tile workers.
 import {httpError} from './requests.ts';
 import type {GeoJSONOptions} from './geojson.ts';
+import {MERCATOR, projectionOf, type TileMatrixSet} from './geo.ts';
 // (The reader for PMTiles archives is loaded only for a style that has one: the page script stays small.)
 const PM_PREFIX = 'pmtiles://';
 /** A URL of a custom protocol (`addProtocol`), which can have another URL inside: `cog://https://example.com/a.tif`. */
@@ -141,6 +142,8 @@ export function derefLayers(layers: any[]) {
 
 /** What the network gave for a source of a style (its TileJSON, its GeoJSON, the header of its archive), by source object. */
 const told = new WeakSet<object>();
+// GeoJSON sources that were warned about for a projection without `definition`, one time for each source object.
+const noDefinition = new WeakSet<object>();
 // Contour sources that were warned about for a missing `thresholds`, one time for each source object (#1229).
 const noThresholds = new WeakSet<object>();
 const noMissing = new WeakSet<object>();
@@ -224,9 +227,12 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
                 if (data === SKIP) return;
             }
             // (`geojsonBuffer` is the buffer of a source that gives none: 128 in the compat entry, as in MapLibre GL JS.)
-            // (The tile workers cut the features in the projection of the map: `identity` is the one other than Mercator.)
-            const buffer = raw.buffer ?? geojsonBuffer, tolerance = raw.tolerance, projection = style.projection?.type === 'identity' ? 'identity' : undefined;
-            return {type: 'geojson', data, options: raw.cluster || raw.promoteId || raw.filter || raw.generateId || buffer !== undefined || tolerance !== undefined || projection ? {projection, filter: raw.filter, buffer, tolerance, cluster: raw.cluster, clusterRadius: raw.clusterRadius, clusterMaxZoom: raw.clusterMaxZoom, clusterMinPoints: raw.clusterMinPoints, clusterProperties: raw.clusterProperties, promoteId: raw.promoteId, generateId: raw.generateId} : undefined, tiles: [`geojson://${name}/{z}/{x}/{y}`], minzoom: 0, maxzoom: raw.maxzoom ?? 18, tileSize: 512, attribution: raw.attribution};
+            // (The tile workers cut the features in the projection of the map. A projection of `addProjection` goes with its
+            // `definition`, from which the projection handler of the workers makes it; without one the workers cut in Mercator.)
+            const P = projectionOf(style.projection?.type), crs = P.c, projection = P === MERCATOR ? undefined : P.name;
+            if (crs && !crs.definition && !noDefinition.has(raw)) { noDefinition.add(raw); console.warn(`[map-jr-gl] E41729 The GeoJSON source "${name}" is drawn in the wrong place: the projection "${P.name}" has no "definition" for the tile workers. Pass "definition" to addProjection() and set a projection handler with importScriptInWorkers().`); }
+            const buffer = raw.buffer ?? geojsonBuffer, tolerance = raw.tolerance;
+            return {type: 'geojson', data, options: raw.cluster || raw.promoteId || raw.filter || raw.generateId || buffer !== undefined || tolerance !== undefined || projection ? {projection, crs: crs?.definition ? crs : undefined, filter: raw.filter, buffer, tolerance, cluster: raw.cluster, clusterRadius: raw.clusterRadius, clusterMaxZoom: raw.clusterMaxZoom, clusterMinPoints: raw.clusterMinPoints, clusterProperties: raw.clusterProperties, promoteId: raw.promoteId, generateId: raw.generateId} : undefined, tiles: [`geojson://${name}/{z}/{x}/{y}`], minzoom: 0, maxzoom: raw.maxzoom ?? 18, tileSize: 512, attribution: raw.attribution};
         }
         if ((raw.type === 'image' && raw.url || raw.type === 'video' && raw.urls?.length || raw.type === 'canvas' && raw.canvas) && raw.coordinates?.length === 4) {
             return {type: raw.type, url: raw.url && absolute(raw.url, base), coordinates: raw.coordinates, tiles: [], minzoom: 0, maxzoom: 22, tileSize: 512};
@@ -316,16 +322,19 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     return {layers, sources, unsupported: [...unsupported], sprite, own, glyphs, fonts, terrain, state, light: (style as any).light, sky: (style as any).sky, transition: (style as any).transition, projection: (style as any).projection, waiting: partial && Object.keys(style.sources ?? {}).some(id => !sources[id] && fetched.get(style.sources[id]) && !fetched.get(style.sources[id])!.err)};
 }
 
-export function tileURL(src: SourceInfo, z: number, x: number, y: number, ratio = 1) {
+/** The URL of a tile. `grid` is the tile grid of a projection of `addProjection`, in which `{bbox}` is given. */
+export function tileURL(src: SourceInfo, z: number, x: number, y: number, ratio = 1, grid?: TileMatrixSet) {
     // `{bbox-epsg-3857}` is for WMS servers: the edges of the tile in meters of Web Mercator (west, south, east, north).
-    const edge = (v: number) => (v / 2 ** z - 0.5) * 40075016.68557849;
+    // `{bbox}` is the same in the projection of the map, as in MapLibre GL JS 6: in the units of a CRS of `addProjection`.
+    const edge = (v: number) => (v / 2 ** z - 0.5) * 40075016.68557849, merc = () => [edge(x), -edge(y + 1), edge(x + 1), -edge(y)].join();
+    const crs = ({origin: [ox, oy], extentAtZoom0: e}: TileMatrixSet, s = e / 2 ** z) => [ox + x * s, oy - (y + 1) * s, ox + (x + 1) * s, oy - y * s].join();
     // The scheme `tms` counts the rows from the south. `{quadkey}` is the tile as one number in base 4 (Bing Maps).
     // `{prefix}` is two hex digits from the column and the row, and `{ratio}` is `@2x` on a screen with a pixel ratio
     // above 1, for every kind of source; both follow MapLibre GL JS (`CanonicalTileID.url`).
     return src.tiles[(x + y) % src.tiles.length].replace(/{prefix}/g, (x % 16).toString(16) + (y % 16).toString(16))
         .replace(/{z}/g, String(z)).replace(/{x}/g, String(x)).replace(/{y}/g, String(src.tms ? 2 ** z - 1 - y : y))
         .replace(/{ratio}/g, ratio > 1 ? '@2x' : '')
-        .replace(/{bbox-epsg-3857}/g, () => [edge(x), -edge(y + 1), edge(x + 1), -edge(y)].join())
+        .replace(/{bbox-epsg-3857}/g, merc).replace(/{bbox}/g, () => grid ? crs(grid) : merc())
         .replace(/{quadkey}/g, () => { let key = ''; for (let i = z; i > 0; i--) key += (x >> i - 1 & 1) + (y >> i - 1 & 1) * 2; return key; });
 }
 

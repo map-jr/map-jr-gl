@@ -2,7 +2,7 @@ import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '.
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from './lnglat.ts';
 import type {FilterSpecification} from './compat-types.ts';
-import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
+import {MAX_PITCH, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
 import type {PreparedSource} from './geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from './resolve.ts';
 import {layerRules} from './rules.ts';
@@ -467,6 +467,8 @@ export class Map {
             const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
             if (c.center !== undefined || c.zoom !== undefined) this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
         }
+        // (A marker that was added before the style has its place in Mercator: the projection of the style moves it.)
+        if (this.tr.proj !== MERCATOR) for (const place of this.overlays) place();
         if (this.removed) { giveBack(); return; }
         // (A change of the style during that step has its own result, which is newer. The engine gets it after its start.)
         if (restyled === this.restyled) this.resolved = first;
@@ -487,8 +489,9 @@ export class Map {
         if (this.removed) { giveBack(); return; }
         this.tilePool = tiles || undefined;
         const ports = this.tilePool?.connect() ?? [];
-        // (An engine in a worker needs the tile workers: without them the engine runs on this thread.)
-        if (!ports.length) { engineWorker?.terminate(); engineWorker = null; }
+        // (An engine in a worker needs the tile workers: without them the engine runs on this thread. A projection of
+        // `addProjection` runs its converter, a function of this page, so its map draws on this thread too.)
+        if (!ports.length || this.tr.proj.c) { engineWorker?.terminate(); engineWorker = null; }
         if (engineWorker) {
             const off = this.canvas.transferControlToOffscreen(), w = engineWorker;
             this.workers.push(w);
@@ -1590,21 +1593,30 @@ export class Map {
     private globeReady(): Promise<unknown> {
         const type = this.rawStyle?.projection?.type, stops = globeStops(type);
         this.tr.globeStops = stops;
-        this.tr.proj = projectionOf(type);
+        this.setProj(type);
         if (!stops || this.tr.globe) return Promise.resolve();
         return import('./globe.ts').then(m => { if (!this.removed) this.tr.globe = m; }, error => this.fire('error', {error}));
+    }
+    /** Sets the projection of the camera on this thread (and keeps the camera in its world with `fit`), and moves the markers and popups when it changes. */
+    private setProj(type: unknown, fit?: boolean) {
+        const P = projectionOf(type), was = this.tr.proj;
+        this.tr.proj = P;
+        if (fit) this.tr.constrain();
+        if (P !== was) for (const place of this.overlays) place();
     }
     private projectionWarned = new Set<string>();
     /** Warns once per map for a projection that the library does not draw (it draws Mercator). */
     private checkProjection() {
         const t = this.rawStyle?.projection?.type, said = this.projectionWarned;
-        if (t === undefined || t === 'mercator' || t === 'identity' || globeStops(t) || said.has('name')) return;
+        // (A map in a worker moves to this thread for a projection of `addProjection`, as for a custom layer.)
+        if (projectionOf(t).c && this.renderer === 'worker' && this.ready && !this.restarting) void this.toMainThread();
+        if (t === undefined || t === 'mercator' || projectionOf(t) !== MERCATOR || globeStops(t) || said.has('name')) return;
         said.add('name');
         console.warn(`[map-jr-gl] E238 The style has the projection ${JSON.stringify(t)}, which is not supported, so the map uses "mercator".`);
     }
     /**
-     * Sets the projection of the style, as MapLibre GL JS does: `{type: 'globe'}`, `{type: 'mercator'}`,
-     * `{type: 'identity'}`, or `null` for the default (Mercator). Fires `projectiontransition` when the name of the projection changes.
+     * Sets the projection of the style, as MapLibre GL JS does: `{type: 'globe'}`, `{type: 'identity'}`, a name of
+     * `addProjection`, or `null` for the default (Mercator). Fires `projectiontransition` when the name of the projection changes.
      */
     setProjection(projection?: ProjectionSpecification | null) {
         const name = projectionName(projection?.type);
@@ -1617,8 +1629,7 @@ export class Map {
             const was = projectionName(s.projection?.type);
             if (projection) s.projection = projection; else delete s.projection;
             // (`project` and `unproject` take the new projection at once, as in MapLibre GL JS.)
-            this.tr.proj = projectionOf(s.projection?.type);
-            this.tr.constrain();
+            this.setProj(s.projection?.type, true);
             if (name !== was) this.fire('projectiontransition', {newProjection: name});
             // (The tile workers cut the tiles of the globe with the part `subdivide`: the page fetches it once for all of them, #2075.)
             if (globeStops(s.projection?.type) && this.tilePool) { prefetchParts(this.options, s, false); this.tilePool.parts(); }
@@ -2866,7 +2877,7 @@ const sheets = new WeakMap<Document, CSSStyleSheet>();
  * `vertical-perspective` or `identity`, and `globe` for an expression (MapLibre makes a globe of each expression). A name that it
  * does not know is `mercator`, which it draws then.
  */
-export const projectionName = (type: unknown): string => Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || type === 'identity' ? type : 'mercator';
+export const projectionName = (type: unknown): string => Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' ? type : projectionOf(type).name;
 /** A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. */
 function plain<T>(v: T): T { try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); } }
 

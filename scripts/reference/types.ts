@@ -49,6 +49,8 @@ export type ClusterFeature = host.ClusterFeature;
 export type Readable = store.Readable<unknown>;
 export type Store = store.Store<object>;
 export type LoadOptions = loader.LoadOptions;
+export type ProjectionCRS = index.ProjectionCRS;
+export type TileMatrixSet = index.TileMatrixSet;
 export type PointsOptions = pointsModule.PointsOptions<unknown>;
 /** The functions that `@map-jr/map-jr-gl` exports. */
 export type MainExports = typeof index;

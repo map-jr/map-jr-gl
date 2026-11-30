@@ -1,4 +1,4 @@
-import {EXTENT, projectionOf, type Proj} from './geo.ts';
+import {EXTENT, projectionOf, type Proj, type TileMatrixSet} from './geo.ts';
 import {compileExpr, compileFilter} from './expr.ts';
 
 /**
@@ -59,6 +59,8 @@ export interface GeoJSONOptions {
     tolerance?: number;
     /** The name of the projection of the map (`projection.type`), in which the features are cut: Mercator without it. */
     projection?: string;
+    /** For a projection of `addProjection`: its `definition` and tile grid, from which a tile worker makes it (projection-handler.ts). */
+    crs?: {definition?: string; tileMatrixSet: TileMatrixSet};
 }
 
 interface ClusterNode { x: number; y: number; count: number; id: number; props: Record<string, unknown>; children?: ClusterNode[]; taken: number; leaf?: Prepared }
