@@ -44,12 +44,14 @@ export function sizesBlock(f) {
 
 /**
  * The speed block of the README: one table for each measure, with one number in each cell.
- * @param speed `date`, `commit` and `rows`. A row has `system`, `browser` and, for each key of `speedMeasures`, the
+ * @param speed `date`, `commit`, `maplibre` (the version that the run measured, when it recorded one) and `rows`. A row has `system`, `browser` and, for each key of `speedMeasures`, the
  * pair `{maplibre, mapJr}` or null when the run has no result for it.
- * @param maplibre the version of MapLibre GL JS.
+ * @param installed the version of MapLibre GL JS in node_modules, for a run that recorded none.
  * @param options `page: true` for docs/guide/size-and-speed.md, whose first sentence has no date and no commit.
  */
-export function speedBlock(speed, maplibre, {page = false} = {}) {
+export function speedBlock(speed, installed, {page = false} = {}) {
+    // The version that the run measured, or the installed one for results of a run that did not record it (#2765).
+    const maplibre = speed.maplibre ?? installed;
     const number = (n, digits = 0) => typeof n === 'number' && isFinite(n) ? n.toFixed(digits) : '';
     // The page of the user docs names the run in a sentence of its own, and links to nothing of the repository.
     return ['<!-- speed:start -->', page

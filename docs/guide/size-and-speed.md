@@ -12,9 +12,9 @@ Sizes in KB, compressed with gzip, next to MapLibre GL JS 6.20.0. The page scrip
 |---|---:|---:|---:|
 | Page script of `@map-jr/map-jr-gl` | 52.6 | 306.6 | 17.2% |
 | Page script of `@map-jr/map-jr-gl/maplibre-compat` | 62.6 | 306.6 | 20.4% |
-| Worker file | 90.6 | 156.6 | 57.8% |
-| Page script and worker file of `@map-jr/map-jr-gl` | 143.3 | 463.2 | 30.9% |
-| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 153.2 | 463.2 | 33.1% |
+| Worker file | 90.9 | 156.6 | 58.0% |
+| Page script and worker file of `@map-jr/map-jr-gl` | 143.5 | 463.2 | 31.0% |
+| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 153.4 | 463.2 | 33.1% |
 | Hard line for the page script and the worker file | 154.4 | 463.2 | 33.3% |
 | Server renderer | 87.2 |  |  |
 <!-- sizes:end -->
@@ -34,7 +34,7 @@ building outlines, no small roads) make a page of 245 KB into one of 115 KB. The
 ## Speed in browsers
 
 <!-- speed:start -->
-The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with both libraries after each change, next to MapLibre GL JS 6.20.0. These figures are from the run of 2026-11-29, for commit 005f7af. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
+The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with both libraries after each change, next to MapLibre GL JS 6.17.0. These figures are from the run of 2026-11-29, for commit 005f7af. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
 
 Load to idle, in milliseconds. A ratio below 1 means that Map Jr. GL is faster.
 

@@ -1,33 +1,33 @@
 {
   "maplibre": "6.20.0",
   "unitTests": {
-    "pass": 756,
+    "pass": 757,
     "fail": 0
   },
   "sizes": [
     {
       "file": "Page script of `@map-jr/map-jr-gl`",
-      "bytes": 53912,
+      "bytes": 53910,
       "maplibreBytes": 313965
     },
     {
       "file": "Page script of `@map-jr/map-jr-gl/maplibre-compat`",
-      "bytes": 64062,
+      "bytes": 64058,
       "maplibreBytes": 313965
     },
     {
       "file": "Worker file",
-      "bytes": 92779,
+      "bytes": 93062,
       "maplibreBytes": 160400
     },
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl`",
-      "bytes": 146691,
+      "bytes": 146972,
       "maplibreBytes": 474365
     },
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`",
-      "bytes": 156841,
+      "bytes": 157120,
       "maplibreBytes": 474365
     },
     {
@@ -137,6 +137,7 @@
   "speed": {
     "date": "2026-11-29T22:26:30.472Z",
     "commit": "005f7af45e3f29ad30572172c523038b8a4d6dd8",
+    "maplibre": "6.17.0",
     "rows": [
       {
         "system": "macOS",
