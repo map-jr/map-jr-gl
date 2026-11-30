@@ -1,10 +1,11 @@
 // The layers of the type "custom" of the entry `@map-jr/map-jr-gl/maplibre-compat` (`CustomLayerInterface` of
-// MapLibre GL JS). The compat map loads this file with its first custom layer, and only for a map made with
-// `renderer: 'main'`, because the code of the user draws into the WebGL context of the map.
+// MapLibre GL JS), and the images that draw themselves with WebGL (`StyleImageWebGLData`). The compat map loads this
+// file with its first custom layer or such image, after it has moved to the main-thread renderer, because the code of
+// the user draws into the WebGL context of the map.
 import {mercX, mercY, EARTH_CIRCUMFERENCE as EARTH, type Transform} from './geo.ts';
 import type {Scene} from './gl.ts';
 import type {Map} from './compat-map.ts';
-import type {CustomLayerInterface, CustomRenderMethodInput, ProjectionData} from './compat-types.ts';
+import type {CustomLayerInterface, CustomRenderMethodInput, ProjectionData, StyleImageInterface, StyleImageWebGLData} from './compat-types.ts';
 
 /** The units of a tile in MapLibre GL JS (`getProjectionData`) for each unit of a tile here (`tileMatrix4`). */
 const UNIT = 4096 / 8192;
@@ -200,4 +201,31 @@ export function customLayers(map: Map, connect: (draw: (id: string, s: Scene) =>
     start();
     /** `setStyle` with `diff: false`: the layers leave the map without `onRemove`, as in MapLibre GL JS. */
     return {forget() { added = new globalThis.Map(); }};
+}
+
+/** The context, the texture of the images, and the place of the image in it: x, y, width, height, and the entry of the engine (a new one for each `addImage`). */
+type Slot = [WebGL2RenderingContext, WebGLTexture, number, number, number, number, object];
+/**
+ * Draws the images whose `data` has `renderWithWebGL` (#2784). `images` has the images with `render` or WebGL data of the
+ * map, by name; `connect` answers with the function that gives the place of an image, again after a restored context.
+ * The function that this returns runs before each frame with the names of the images in use. As in MapLibre GL JS
+ * (`patchUpdatedImage`), an image draws when it has a new place, and when it is in use and `render()` returns true.
+ */
+export function webglImages(map: Map, images: globalThis.Map<string, StyleImageInterface>, connect: () => Promise<(name: string) => Slot | undefined>) {
+    let slot: ((name: string) => Slot | undefined) | undefined;
+    const drawn = new WeakMap<object, unknown[]>(), report = (error: unknown) => map.fire('error', {error});
+    const each = (fn: (image: StyleImageInterface, name: string) => void) => { for (const [name, image] of images) if (typeof (image.data as StyleImageWebGLData).renderWithWebGL == 'function') try { fn(image, name); } catch (error) { report(error); } };
+    const start = () => connect().then(s => { slot = s; map.triggerRepaint(); }, () => {});
+    // (As in MapLibre GL JS, a lost context removes the images and the restored one adds them again; their GL objects are gone.)
+    map.on('webglcontextlost', () => { slot = undefined; each(image => image.onRemove?.()); });
+    map.on('webglcontextrestored', () => { each((image, name) => image.onAdd?.(map, name)); start(); });
+    start();
+    return (used: string[]) => each((image, name) => {
+        const at = slot?.(name), changed = used.includes(name) && image.render?.();
+        if (!at) return;
+        const [gl, texture, x, y, width, height, entry] = at, last = drawn.get(entry);
+        if (!changed && last?.[0] === texture && last[1] === x && last[2] === y) return;
+        drawn.set(entry, [texture, x, y]);
+        try { base(gl, 4); (image.data as StyleImageWebGLData).renderWithWebGL({gl, texture, x, y, width, height}); } finally { base(gl, 1); }
+    });
 }

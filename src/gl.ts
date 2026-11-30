@@ -1263,6 +1263,9 @@ export class GLRenderer {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y + h, w, 1, gl.RGBA, gl.UNSIGNED_BYTE, zero);
     }
 
+    /** The texture of the images that are added at runtime, for the images of the compat entry that draw with WebGL (#2784). */
+    spriteTexture() { return this.spriteTex; }
+
     /** Moves images to new places in a new texture of the runtime images, each move [x, y, new x, new y, w, h], on the GPU. */
     moveSprites(moves: number[][], size: number) {
         const gl = this.gl, old = this.spriteTex, fb = gl.createFramebuffer(), back = gl.getParameter(gl.FRAMEBUFFER_BINDING);
