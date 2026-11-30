@@ -132,12 +132,23 @@ export const touches = (a: TileID, b: TileID) => {
 
 
 /**
+ * The name of the projection `type` of a style when it is a flat projection that the map draws from Mercator tiles
+ * (reproject.ts), which uses the path of the globe. An `interpolate` on `zoom` between such a name and `mercator` has
+ * that name, and its stops say where the map turns into Mercator (see `globeStops`).
+ */
+export const flatName = (type: unknown): string | undefined => Array.isArray(type) ? type.map(flatName).find(v => v) : type === 'equal-earth' || type === 'equirectangular' ? type : undefined;
+
+/**
  * How much of a globe the projection `type` of a style draws, as stops [zoom, globeness, ...] (1 is the globe, 0 is
- * Mercator), or null for Mercator. `globe` turns into Mercator between zoom 11 and 12, as in MapLibre GL JS. An
- * `interpolate` on `zoom` between the names gives its stops; another expression gives the stops of `globe`.
+ * Mercator), or null for Mercator. `globe` turns into Mercator between zoom 11 and 12, as in MapLibre GL JS. The flat
+ * projections `equal-earth` and `equirectangular` turn into Mercator between zoom 4 and 8, as
+ * `['interpolate', ['linear'], ['zoom'], 4, name, 8, 'mercator']` does, because their shape differs more from
+ * Mercator than the globe's does at zoom 11 (#2771). An `interpolate` on `zoom` between the names gives its stops;
+ * another expression gives the stops of `globe`.
  */
 export function globeStops(type: unknown): number[] | null {
     if (type === 'globe') return [11, 1, 12, 0];
+    if (typeof type == 'string' && flatName(type)) return [4, 1, 8, 0];
     if (type === 'vertical-perspective') return [0, 1];
     if (!Array.isArray(type)) return null;
     if (type[0] === 'interpolate' && type[2]?.[0] === 'zoom') {
@@ -666,7 +677,8 @@ export class Transform {
     /** `tileSize` shifts the zoom level chosen: 256px tiles are fetched one level deeper than 512px ones. */
     tileCover(minzoom: number, maxzoom: number, tileSize = TILE_SIZE, round = false, lod?: number[]): TileID[] {
         const all = this.cover(minzoom, maxzoom, tileSize, round, lod);
-        return this.copies ? all : all.filter(t => !t.w);
+        // (With a flat projection of reproject.ts, a tile of another world is the part of the world past the meridian opposite the center, and not a copy.)
+        return this.copies || this.globeness ? all : all.filter(t => !t.w);
     }
     private cover(minzoom: number, maxzoom: number, tileSize: number, round: boolean, lod?: number[]): TileID[] {
         // Image tiles switch level at the half-way point (as MapLibre does) so they are never stretched more than about 1.4x.

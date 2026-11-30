@@ -18,6 +18,11 @@ The [status table](../../README.md#status) gives the current test results.
 
 ## What this library adds
 
+### Equal Earth and equirectangular projections
+
+- **MapLibre GL JS:** The projection `type` has `mercator`, `globe`, `vertical-perspective` and `identity`. It does not know `equal-earth` or `equirectangular`, so it ignores them and draws Mercator.
+- **This library:** The two names draw the Mercator tiles in the new projection, in both entries, and turn into Mercator between zoom 4 and 8 by default. See [`projection`](description.md#projection).
+
 ### Worker rendering
 
 The renderer can run in a worker. The option is `renderer: 'auto'`, `'worker'` or `'main'`.

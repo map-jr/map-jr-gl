@@ -2,7 +2,7 @@ import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '.
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from './lnglat.ts';
 import type {FilterSpecification} from './compat-types.ts';
-import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
+import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
 import type {PreparedSource} from './geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from './resolve.ts';
 import {layerRules} from './rules.ts';
@@ -1591,9 +1591,17 @@ export class Map {
         const type = this.rawStyle?.projection?.type, stops = globeStops(type);
         this.tr.globeStops = stops;
         this.tr.proj = projectionOf(type);
-        if (!stops || this.tr.globe) return Promise.resolve();
-        return import('./globe.ts').then(m => { if (!this.removed) this.tr.globe = m; }, error => this.fire('error', {error}));
+        // (A flat projection that the map draws from Mercator tiles has its own code, reproject.ts. The page calls only
+        // the functions of the camera, which that code has: the renderer takes the rest from globe.ts.)
+        const flat = flatName(type), code = stops ? flat ?? 'globe' : this.globeName;
+        if (code === this.globeName) return this.globeLoad;
+        this.globeName = code; this.tr.globe = undefined;
+        return this.globeLoad = (flat ? import('./reproject.ts').then(m => m.of(flat) as unknown as typeof import('./globe.ts')) : import('./globe.ts'))
+            .then(m => { if (!this.removed && this.globeName === code) this.tr.globe = m; }, error => this.fire('error', {error}));
     }
+    /** The code that `tr.globe` has or waits for (`globe`, or the name of a flat projection), and its load. */
+    private globeName?: string;
+    private globeLoad: Promise<unknown> = Promise.resolve();
     private projectionWarned = new Set<string>();
     /** Warns once per map for a projection that the library does not draw (it draws Mercator). */
     private checkProjection() {
@@ -1603,8 +1611,9 @@ export class Map {
         console.warn(`[map-jr-gl] E238 The style has the projection ${JSON.stringify(t)}, which is not supported, so the map uses "mercator".`);
     }
     /**
-     * Sets the projection of the style, as MapLibre GL JS does: `{type: 'globe'}`, `{type: 'mercator'}`,
-     * `{type: 'identity'}`, or `null` for the default (Mercator). Fires `projectiontransition` when the name of the projection changes.
+     * Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'` or `'equirectangular'`.
+     * As in MapLibre GL JS, `null` is the default (Mercator), and the call fires `projectiontransition` when the name of
+     * the projection changes. MapLibre GL JS does not have `equal-earth` and `equirectangular`.
      */
     setProjection(projection?: ProjectionSpecification | null) {
         const name = projectionName(projection?.type);
@@ -2866,7 +2875,7 @@ const sheets = new WeakMap<Document, CSSStyleSheet>();
  * `vertical-perspective` or `identity`, and `globe` for an expression (MapLibre makes a globe of each expression). A name that it
  * does not know is `mercator`, which it draws then.
  */
-export const projectionName = (type: unknown): string => Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || type === 'identity' ? type : 'mercator';
+export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || type === 'identity' ? type : 'mercator');
 /** A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. */
 function plain<T>(v: T): T { try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); } }
 

@@ -176,6 +176,11 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   compat entry has the names and results of its methods. The code in this library is new.
 - [maplibre-contour](https://github.com/onthegomap/maplibre-contour) (BSD-3-Clause): the form of the `thresholds`
   option of a contour source is the same as in this plugin. The code in this library is new.
+- Šavrič, Patterson and Jenny, "The Equal Earth map projection", International Journal of Geographical Information
+  Science 33 (2019; published online 2018): the formulas and the coefficients of the projection `equal-earth`
+  (`src/reproject.ts`). A published formula is not protected by copyright, and the paper has no license that
+  restricts its use. The code is new and copies no code of d3-geo, PROJ or another library. The inverse is a Newton
+  iteration of this library.
 
 ## Tools and data for development, tests and the examples
 
