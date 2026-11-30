@@ -103,9 +103,10 @@ export type PaddingInput = number | Partial<Record<'top' | 'right' | 'bottom' | 
  * The center and zoom that fit the box [west, south, east, north] into a view of `width` by `height` pixels, less
  * `pad` ([top, right, bottom, left]) on each side, as `cameraForBoxAndBearing` of MapLibre GL JS 6.17 does in Mercator.
  * The box is turned by `bearing` (degrees) before it is fitted. `shift` is the part of the padding that moves the
- * center, and `offset` ([x, y] in CSS pixels at the end) moves it further.
+ * center, and `offset` ([x, y] in CSS pixels at the end) moves it further. On a globe and in a flat projection of
+ * reproject.ts, `fitDrawn` takes the result further.
  */
-export function fitBox([w, s, e, n]: number[], width: number, height: number, pad: number[], shift: number[], maxZoom: number, bearing = 0, [ox, oy] = [0, 0], P = MERCATOR) {
+export function fitBox([w, s, e, n]: number[], width: number, height: number, pad: number[], shift: number[], maxZoom: number, bearing = 0, [ox, oy]: number[] = [0, 0], P = MERCATOR) {
     // An east edge west of the west edge crosses the antimeridian: the box goes one world further east.
     const x0 = P.x(w, n), x1 = P.x(e < w ? e + 360 : e, s), y0 = P.y(w, n), y1 = P.y(e, s), dx = x1 - x0, dy = y1 - y0;
     const r = bearing * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r), ac = Math.abs(c), as = Math.abs(sn);
@@ -114,6 +115,39 @@ export function fitBox([w, s, e, n]: number[], width: number, height: number, pa
     const world = 512 * 2 ** zoom, px = (shift[3] - shift[1]) / 2, py = (shift[0] - shift[2]) / 2;
     const cx = (x0 + x1) / 2 - (ox + c * px - sn * py) / world, cy = (y0 + y1) / 2 - (oy + sn * px + c * py) / world;
     return {center: {lng: P.lng(cx, cy), lat: P.lat(cx, cy)}, zoom};
+}
+/**
+ * The fit `fit` of `fitBox` (with the same arguments) on the globe or the flat projection of the transform `tr`, where
+ * the box is not a rectangle of Mercator (#2776). The zoom changes until points along the edges of the box, as the map
+ * draws them at a pitch of 0, reach the area inside `pad` and stay in it. On the globe the center stays, as in MapLibre
+ * GL JS 6.17 (`GlobeCameraHelper.cameraForBoxAndBearing`). In a flat projection (`move`) the center moves too, so that
+ * the box fills the area and its middle is where the fit in Mercator puts the middle of the box.
+ */
+export function fitDrawn(tr: Transform, [w, s, e, n]: number[], fit: {center: {lng: number; lat: number}; zoom: number}, pad: number[], shift: number[], maxZoom: number, bearing = 0, [ox, oy]: number[] = [0, 0], move = false) {
+    const t: Transform = Object.assign(new Transform(), tr), N = 8, r = bearing * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r), W = tr.width, H = tr.height;
+    // (The middle of the box on the screen in Mercator: the center of the view, moved by `shift` and by `offset`.)
+    const ax = tr.cx + (shift[3] - shift[1]) / 2 + c * ox + sn * oy, ay = tr.cy + (shift[0] - shift[2]) / 2 - sn * ox + c * oy;
+    if (e < w) e += 360;
+    t.elevation = 0; t.heightAt = undefined;
+    let {lng, lat} = fit.center, zoom = fit.zoom;
+    for (let i = 0; i < 8; i++) {
+        t.set([lng, lat], zoom, bearing, 0, 0);
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (let k = 0; k <= N; k++) for (const [a, b] of [[w + (e - w) * k / N, n], [w + (e - w) * k / N, s], [w, s + (n - s) * k / N], [e, s + (n - s) * k / N]]) {
+            const [x, y] = t.project(a, b);
+            x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        }
+        // The scale that the box needs: of its size, or about the center for each side that it reaches past the center.
+        const cx = t.cx, cy = t.cy, side = (room: number, d: number) => d > 1e-9 ? Math.max(room, 1e-9) / d : Infinity;
+        const k = move ? Math.min(Math.max(1, W - pad[1] - pad[3]) / Math.max(x1 - x0, 1e-9), Math.max(1, H - pad[0] - pad[2]) / Math.max(y1 - y0, 1e-9))
+            : Math.min(side(cx - pad[3], cx - x0), side(W - pad[1] - cx, x1 - cx), side(cy - pad[0], cy - y0), side(H - pad[2] - cy, y1 - cy));
+        const dz = Math.min(maxZoom, t.zoom + Math.log2(k)) - t.zoom, dx = move ? (x0 + x1) / 2 - ax : 0, dy = move ? (y0 + y1) / 2 - ay : 0;
+        const [l, p] = move ? t.unproject(cx + dx, cy + dy) : [lng, lat];
+        if (!Number.isFinite(dz + l + p)) break;
+        [lng, lat, zoom] = [l, p, t.zoom + dz];
+        if (Math.abs(dz) < 1e-4 && Math.hypot(dx, dy) < 0.05) break;
+    }
+    return {center: {lng, lat}, zoom};
 }
 /** `PaddingInput` as [top, right, bottom, left]. */
 export const sides = (p: PaddingInput = 0) => typeof p === 'number' ? [p, p, p, p] : [p.top ?? 0, p.right ?? 0, p.bottom ?? 0, p.left ?? 0];

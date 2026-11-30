@@ -2,7 +2,7 @@ import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '.
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from './lnglat.ts';
 import type {FilterSpecification} from './compat-types.ts';
-import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
+import {MAX_PITCH, Transform, bezier, fitBox, fitDrawn, addTurnSample, turnInertia, flatName, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
 import type {PreparedSource} from './geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from './resolve.ts';
 import {layerRules} from './rules.ts';
@@ -467,6 +467,8 @@ export class Map {
             const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
             if (c.center !== undefined || c.zoom !== undefined) this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
         }
+        // (`bounds` on a globe or in a flat projection fits again, now in the projection that the map draws: #2776.)
+        if (this.tr.globe && !this.restarting && o.bounds) { const fit = this.cameraForBounds(o.bounds, {bearing: o.bearing, ...o.fitBoundsOptions}); this.tr.set([fit.center.lng, fit.center.lat], fit.zoom, o.bearing ?? 0, o.pitch ?? 0); }
         if (this.removed) { giveBack(); return; }
         // (A change of the style during that step has its own result, which is newer. The engine gets it after its start.)
         if (restyled === this.restyled) this.resolved = first;
@@ -1327,8 +1329,13 @@ export class Map {
      */
     cameraForBounds(bounds: LngLatBoundsInput, o: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} = {}) {
         // The map's own padding already moves the center; padding given here is on top of it.
-        const pad = sides(o.padding), own = this.tr.padding, bearing = o.bearing || 0, off = o.offset;
-        return {...fitBox(LngLatBounds.convert(bounds).toArray().flat(), this.tr.width, this.tr.height, pad.map((v, i) => v + own[i]), pad, o.maxZoom ?? this.tr.maxZoom, bearing, off ? Array.isArray(off) ? off : [off.x, off.y] : undefined, this.tr.proj), bearing};
+        const pad = sides(o.padding), own = this.tr.padding, bearing = o.bearing || 0, off = o.offset, tr = this.tr;
+        const box = LngLatBounds.convert(bounds).toArray().flat(), all = pad.map((v, i) => v + own[i]), max = o.maxZoom ?? tr.maxZoom, by = off ? Array.isArray(off) ? off : [off.x, off.y] : undefined;
+        const fit = fitBox(box, tr.width, tr.height, all, pad, max, bearing, by, tr.proj);
+        // In a flat projection of reproject.ts, and on a globe that the map draws now (as MapLibre GL JS decides), the fit
+        // is that of the box as the map draws it (#2776).
+        const flat = this.globeName !== 'globe';
+        return {...tr.globe && tr.globeStops && (flat || tr.globeness) ? fitDrawn(tr, box, fit, all, pad, max, bearing, by, flat) : fit, bearing};
     }
     fitBounds(bounds: Parameters<Map['cameraForBounds']>[0], o: Parameters<Map['cameraForBounds']>[1] & {duration?: number} = {}) {
         return this.easeTo({...this.cameraForBounds(bounds, o), duration: o.duration ?? 800});

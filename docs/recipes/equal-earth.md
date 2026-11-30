@@ -223,11 +223,11 @@ export default function EqualEarth() {
   `{type: ['interpolate', ['linear'], ['zoom'], 2, 'equal-earth', 6, 'mercator']}`.
 - The central meridian is the longitude of the center of the view.
 - The event `projectiontransition` fires when the projection is applied.
+- `fitBounds` and `initialView.bounds` fit the box as the map draws it, in the middle of the area inside the padding.
 
 ## Limits
 
 - Text on the ground and text along a line is stretched.
-- `fitBounds` and `initialView.bounds` fit the box in Mercator.
 - Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere.
 
 ## See also

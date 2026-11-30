@@ -126,7 +126,7 @@ with a test that fails without the fix.
 | `fill-extrusion` was drawn past the edge of the world. | Fixed with `horizonSide`. 3D terrain takes the same path and did not run. |
 | A drag that started outside the world made the map jump (to zoom -2 in one case). | Fixed: such a drag moves the map as a drag at the center does, and a place that cannot come under the pointer leaves the center where it was. |
 | Text on the ground and text along a line are stretched: 2 times as wide in equirectangular at latitude 60, and 1.3 times as wide and 0.77 times as tall in Equal Earth. | Open: #2775. `globeStep` and `followLine` of `src/placement.ts` and `src/engine-query.ts` take the scale of the sphere for both directions. |
-| `fitBounds` and `initialView.bounds` fit the box in Mercator: the box [100, -50, 150, -10] reaches 70 px past the top in Equal Earth. The globe is off by up to 21 px. | Open: #2776. |
+| `fitBounds` and `initialView.bounds` fit the box in Mercator: the box [100, -50, 150, -10] reaches 70 px past the top in Equal Earth. The globe is off by up to 21 px. | Fixed in #2776: `fitDrawn` of `src/geo.ts` fits the box as the map draws it, and the map fits `bounds` of its options again once the code of the projection has loaded. |
 | The shape of the map changes fast between zoom 11 and 12, because the plane is not conformal: by 2 times in equirectangular and about 1.7 times in Equal Earth at latitude 60. | Decided on 2026-11-30: the default range is zoom 4 to 8, and a style can change it with the zoom expression. |
 | Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere. | Open: #2777 (read, not run). |
 
@@ -139,7 +139,7 @@ that fails to load, four maps on one page, the standalone build and the compat e
 ## What the code does not do
 
 - It has no render test of its own and no message for a mistake.
-- The faults that the table above has as open (#2775, #2776, #2777).
+- The faults that the table above has as open (#2775, #2777).
 - 3D terrain, `heatmap`, `hillshade` and `color-relief` have their GLSL, and none of them ran.
 - The `sky` of the style is not drawn.
 - A fling and a pan with the keys use the speed of the globe (`Transform.panned`), which is off by the scale of the
