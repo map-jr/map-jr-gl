@@ -8,7 +8,7 @@
 import {EXTENT, TILE_SIZE, type Transform} from './geo.ts';
 import {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, type GLTile, type Scene} from './gl.ts';
 import {SPEC, LIGHT_PROPS, type CompiledLayer} from './style.ts';
-import {parseColor, warnOnce, type Prop} from './expr.ts';
+import {paintT, parseColor, warnOnce, type Prop} from './expr.ts';
 import type {RenderItem} from './placement.ts';
 
 /** The most lights that a `hillshade` layer with the method `multidirectional` draws. */
@@ -30,14 +30,14 @@ Object.assign(SHADERS, {
     // Heatmap, step one: every point adds a soft bump (a Gaussian, scaled by its weight) to a density picture.
     heat: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec2 a_corner; layout(location=2) in vec2 a_pos; layout(location=3) in float a_weight; layout(location=5) in float a_weight1; layout(location=6) in vec2 a_radius;
-uniform float u_zt; uniform float u_weight; uniform float u_intensity; uniform float u_radius; uniform vec4 u_clip; uniform float u_scale; uniform float u_corner;
+uniform vec2 u_zt; uniform float u_weight; uniform float u_intensity; uniform float u_radius; uniform vec4 u_clip; uniform float u_scale; uniform float u_corner;
 out vec2 v_ex; out float v_w;
 void main() {
-  v_w = mix(a_weight, a_weight1, u_zt) * u_weight;
+  v_w = mix(a_weight, a_weight1, u_zt.x) * u_weight; // u_zt: the factors of heatmap-weight and heatmap-radius (see paintT)
   // The bump is drawn out to where it falls below what the picture can store, and no further.
   float s = sqrt(max(0.0, -2.0 * log(${(1 / 255 / 16).toFixed(8)} / max(v_w * u_intensity * 0.3989422804, 1e-9)))) / 3.0;
   v_ex = s * a_corner * u_corner;
-  float r = u_radius + a_radius.x + u_zt * a_radius.y; // a radius for each feature is a_radius, and u_radius is then 0
+  float r = u_radius + a_radius.x + u_zt.y * a_radius.y; // a radius for each feature is a_radius, and u_radius is then 0
   bool inside = a_pos.x >= u_clip.x && a_pos.y >= u_clip.y && a_pos.x < u_clip.z && a_pos.y < u_clip.w;
   // The bump lies on the map, as in MapLibre GL JS: r is in pixels at the center of the view, so at pitch the bump is
   // foreshortened and shrinks with distance. On the globe it lies on the sphere (see tessellate). With 3D terrain the
@@ -211,7 +211,8 @@ function heatPass(this: any, L: CompiledLayer, tr: Transform, items: RenderItem<
         gl.uniform4fv(u.u_clip, it.clip);
         gl.uniform1f(u.u_scale, it.scale);
         gl.uniform1f(u.u_corner, b.grid ? 1 / 7 : 1);
-        gl.uniform1f(u.u_zt, Math.min(1, Math.max(0, zoom - (it.tile.z ?? it.id.z))));
+        const tz = it.tile.z ?? it.id.z;
+        gl.uniform2f(u.u_zt, paintT(L.p.weight, tz, zoom), paintT(L.p.radius, tz, zoom));
         gl.bindVertexArray(b.vao);
         if (!b.scalar) { gl.vertexAttrib1f(3, 1); gl.vertexAttrib1f(5, 1); }
         if (!b.stroke) gl.vertexAttrib1f(6, 0);
