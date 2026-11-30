@@ -424,6 +424,7 @@ export class Engine {
         Object.assign(this.tr, {minZoom: o.minZoom ?? -2, maxZoom: o.maxZoom ?? 22, maxPitch: o.maxPitch ?? 60, worldCopies: o.worldCopies ?? true});
         // (The projection decides how the camera is kept on the map: a globe is not kept inside the height of the world.)
         this.tr.globeStops = globeStops(o.style.projection?.type);
+        this.tr.flat = flatName(o.style.projection?.type);
         this.tr.proj = this.renderer.proj = projectionOf(o.style.projection?.type);
         this.tr.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
         if (o.requests) { this.rules = o.requests; for (const b of backends) b.setRequests(o.requests, this.ask); }
@@ -729,6 +730,7 @@ export class Engine {
         // thread; #2006), and frames wait for it (see `frame`).
         // A switch from Mercator to the globe waits until the tiles that the globe draws are cut (see `holdGlobe`).
         const stops = globeStops(style.projection?.type);
+        this.tr.flat = flatName(style.projection?.type);
         if (stops && !this.tr.globeStops && this.tiles.size) {
             // (A frame comes at the end of the wait also when no tile arrives, so that the map switches then.)
             if (!this.globeWait) setTimeout(() => this.invalidate(), 1010);

@@ -218,7 +218,9 @@ export function of(name: string) {
         const lng0 = tr.lng, lat0 = tr.lat, zoom0 = tr.zoom;
         const at = (l: number, p: number) => {
             tr.lng = l; tr.lat = clamp(p, -MAX_LAT, MAX_LAT);
-            if (keep) tr.zoom = clamp(zoom0 + keepSize(lat0, tr.lat), tr.minZoom, tr.maxZoom);
+            // (Below minZoom too: `constrain` keeps the world in view and moves the center back from the pole, and with it
+            // the zoom, before it applies the floor. A floor here would make the world larger with each step; #2816.)
+            if (keep) tr.zoom = Math.min(zoom0 + keepSize(lat0, tr.lat), tr.maxZoom);
             const s = screenOf(tr, lng, lat);
             return [s[0] - px, s[1] - py];
         };

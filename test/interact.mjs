@@ -730,6 +730,55 @@ for (const mode of renderers) {
         const edgeOurs = await edgeDrag('ours'), edgeMl = await edgeDrag('ml');
         check(`[${mode}] the globe: the pointer moves of one frame turn the globe once, and a drag near its edge ends where MapLibre GL JS ends (#479)`,
             edgeOurs.length === 2 && edgeMl.length === 2 && Math.hypot(edgeOurs[0] - edgeMl[0], edgeOurs[1] - edgeMl[1]) < 0.1, JSON.stringify({edgeOurs, edgeMl}));
+        // A flat projection keeps the world in view as Mercator does, on a map as tall as a phone. A drag down by 200 px
+        // at zoom 0 and 1, by mouse and by touch, leaves the zoom as it is (#2816: it went to -2, and the world grew). A
+        // zoom out by wheel and by pinch from zoom 2, several times and after a pan, ends with the world as small as at
+        // minZoom at the equator (#2815: the center went toward a pole, where the world at minZoom is up to 11 times as large).
+        {
+            await page.evaluate(async renderer => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:390px;height:680px;z-index:99'}));
+                const m = window.flatLow = new mod.Map({container: el, renderer, center: [10, 30], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            }, mode);
+            const cdp = browserName === 'chromium' && await page.context().newCDPSession(page);
+            const rest = async () => { await page.waitForTimeout(300); await page.waitForFunction(() => !window.flatLow.isMoving(), null, {polling: 50, timeout: 10000}); };
+            const state = () => page.evaluate(() => [+window.flatLow.getZoom().toFixed(3), +window.flatLow.getCenter().lat.toFixed(2)]);
+            const jump = zoom => page.evaluate(zoom => window.flatLow.jumpTo({center: [10, 30], zoom}), zoom);
+            const touch = async (from, to) => {
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: from(0)});
+                for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: to(i / 10)}); await page.waitForTimeout(16); }
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+            };
+            const drags = {};
+            for (const zoom of [0, 1]) for (const by of cdp ? ['mouse', 'touch'] : ['mouse']) {
+                await jump(zoom); await rest();
+                const before = await state();
+                if (by === 'mouse') { await page.mouse.move(195, 240); await page.mouse.down(); await page.mouse.move(195, 440, {steps: 10}); await page.mouse.up(); }
+                else await touch(() => [{x: 195, y: 240}], t => [{x: 195, y: 240 + 200 * t}]);
+                await rest();
+                drags[`${by} at zoom ${zoom}`] = [before, await state()];
+            }
+            const pan = async () => { await page.mouse.move(195, 340); await page.mouse.down(); await page.mouse.move(235, 400, {steps: 5}); await page.mouse.up(); await rest(); };
+            const outs = {};
+            for (const by of cdp ? ['wheel', 'pinch'] : ['wheel']) {
+                await jump(2); await rest();
+                outs[by] = [];
+                for (let k = 0; k < 3; k++) {
+                    // (The wheel turns over a point near the top, which moved the center toward the south pole.)
+                    if (by === 'wheel') { await page.mouse.move(195, 60); for (let i = 0; i < 15; i++) { await page.mouse.wheel(0, 200); await page.waitForTimeout(30); } }
+                    else for (let i = 0; i < 3; i++) { await touch(() => [{x: 45, y: 340, id: 1}, {x: 345, y: 340, id: 2}], t => [{x: 45 + 130 * t, y: 340, id: 1}, {x: 345 - 130 * t, y: 340, id: 2}]); await rest(); }
+                    await rest();
+                    outs[by].push(await state());
+                    await pan();
+                }
+            }
+            await page.evaluate(() => { const el = window.flatLow.getContainer(); window.flatLow.remove(); el.remove(); });
+            check(`[${mode}] Equal Earth: a drag down at zoom 0 and 1 does not change the zoom (#2816)`, Object.values(drags).every(([a, b]) => Math.abs(a[0] - b[0]) < 0.01), JSON.stringify(drags));
+            // (The world has the size of minZoom at the equator: a radius has 2 ** zoom / cos(lat) times the pixels of zoom 0.)
+            check(`[${mode}] Equal Earth: a zoom out by wheel and by pinch reaches minZoom and the smallest world each time, also after a pan (#2815)`,
+                Object.values(outs).every(s => s.every(([zoom, lat]) => zoom === -2 && Math.abs(Math.log2(Math.cos(lat * Math.PI / 180))) < 0.01)), JSON.stringify(outs));
+        }
         // stop() during an easeTo ends the movement inside the call, with moveend and no move, as in MapLibre GL JS (#2393).
         const stopOrder = lib => page.evaluate(async ([lib, renderer]) => {
             const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
