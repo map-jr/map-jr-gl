@@ -226,10 +226,9 @@ export default function EqualEarth() {
 
 ## Limits
 
-- Text on the ground and text along a line is stretched (see the [open issue](https://github.com/map-jr/map-jr-gl/issues/2775)).
-- `fitBounds` and `initialView.bounds` fit the box in Mercator (see the [open issue](https://github.com/map-jr/map-jr-gl/issues/2776)).
-- Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere
-  (see the [open issue](https://github.com/map-jr/map-jr-gl/issues/2777)).
+- Text on the ground and text along a line is stretched.
+- `fitBounds` and `initialView.bounds` fit the box in Mercator.
+- Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere.
 
 ## See also
 
