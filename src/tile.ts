@@ -432,7 +432,11 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 featEnds.push(ringEnds.length);
                 if (line) closed.push(f.type === 3 ? 1 : 0);
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
-                if (ddColor) pushColor(color, p.color.dd ? p.color.eval(zs, f) : WHITE, p.opacity.dd ? p.opacity.eval(zs, f) : 1);
+                if (ddColor && L.type === 'fill-extrusion') {
+                    // As in MapLibre GL JS, the alpha of the color is multiplied into the color, and the opacity stays the alpha.
+                    const c = p.color.dd ? p.color.eval(zs, f) : WHITE;
+                    pushColor(color, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], p.opacity.dd ? p.opacity.eval(zs, f) : 1);
+                } else if (ddColor) pushColor(color, p.color.dd ? p.color.eval(zs, f) : WHITE, p.opacity.dd ? p.opacity.eval(zs, f) : 1);
                 if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
                 if (ddEdge) pushColor(edge, p.outline.eval(zs, f), p.opacity.dd ? p.opacity.eval(zs, f) : 1);
                 if (scalarProp?.dd) {
