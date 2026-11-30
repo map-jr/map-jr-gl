@@ -15,6 +15,11 @@ const transform = (name: string, center: [number, number], zoom: number, bearing
 
 test('reproject: the names of the flat projections are those that the style reads, and each draws by the path of the globe', () => {
     for (const name of names) { assert.equal(flatName(name), name); assert.deepEqual(globeStops(name), [11, 1, 12, 0]); }
+    // An expression on the zoom has the name of its flat projection, and its stops say where the map turns into Mercator.
+    const wide = ['interpolate', ['linear'], ['zoom'], 4, 'equal-earth', 8, 'mercator'];
+    assert.equal(flatName(wide), 'equal-earth');
+    assert.deepEqual(globeStops(wide), [4, 1, 8, 0]);
+    assert.equal(flatName(['interpolate', ['linear'], ['zoom'], 10, 'vertical-perspective', 12, 'mercator']), undefined);
     assert.equal(flatName('globe'), undefined);
     assert.equal(flatName('mercator'), undefined);
 });
@@ -67,6 +72,43 @@ for (const name of names) {
         tr.setLocationAt(lng, lat, 420, 390);
         [x, y] = tr.project(lng, lat);
         assert.ok(Math.hypot(x - 420, y - 390) < 0.01, `after the zoom the place is at ${x},${y}`);
+    });
+
+    test(`reproject ${name}: in the change to Mercator (zoom 11 to 12), a point of the screen and a drag agree with what is drawn`, () => {
+        const tr = transform(name, [10, 48], 11.5);
+        assert.ok(tr.globeness > 0 && tr.globeness < 1);
+        for (const [px, py] of [[100, 100], [900, 500], [500, 320]]) {
+            const [lng, lat] = tr.unproject(px, py), [x, y] = tr.project(lng, lat);
+            assert.ok(Math.hypot(x - px, y - py) < 0.01, `the point ${px},${py} comes back at ${x},${y}`);
+        }
+        const [lng, lat] = tr.unproject(150, 120);
+        tr.globe!.drag(tr, 150, 120, 200, 145);
+        const [x, y] = tr.project(lng, lat);
+        assert.ok(Math.hypot(x - 200, y - 145) < 0.01, `after the drag the place is at ${x},${y}`);
+    });
+
+    test(`reproject ${name}: a drag that starts outside the world, or on the rows to the poles, moves the map by the drag`, () => {
+        // (The world is about 450 pixels wide at zoom 0.5: the point 500, 20 is above it.)
+        const out = transform(name, [10, 0], 0.5);
+        out.globe!.drag(out, 500, 20, 560, 20);
+        assert.ok(Math.abs(out.lat) < 1 && out.lng < 10 && out.lng > -90 && Math.abs(out.zoom - 0.5) < 0.01, `the view is now ${out.lng},${out.lat} at zoom ${out.zoom}`);
+        // A place past the latitudes of Mercator stays under the pointer along a drag to the east.
+        const tr = transform(name, [0, 70], 2), top = tr.project(0, 85)[1] - 4;
+        const [lng, lat] = tr.unproject(500, top);
+        assert.ok(lat > 85.1, `the point is at the latitude ${lat}`);
+        const lat0 = tr.lat;
+        for (let i = 0; i < 20; i++) tr.globe!.drag(tr, 500 + i * 3, top, 503 + i * 3, top);
+        assert.ok(Math.abs(tr.lat - lat0) < 0.5, `the center moved from the latitude ${lat0} to ${tr.lat}`);
+        assert.ok(Math.abs(((tr.unproject(560, top)[0] - lng) % 360 + 540) % 360 - 180) < 0.5, 'the place left the pointer');
+    });
+
+    test(`reproject ${name}: without copies of the world, the tiles still cover each longitude`, () => {
+        const tr = transform(name, [90, 10], 0.3);
+        tr.worldCopies = false;
+        const tiles = tr.tileCover(0, 14, 512);
+        let degrees = 0;
+        for (const t of tiles) { const n = 2 ** t.z, west = (t.x / n + t.w) * 360 - 180 - 90; if (t.y === 0) degrees += Math.min(west + 360 / n, 180) - Math.max(west, -180); }
+        assert.ok(Math.abs(degrees - 360) < 1e-9, `the top row of tiles has ${degrees} degrees`);
     });
 
     test(`reproject ${name}: the tiles of a view of the whole world cover each longitude once`, () => {

@@ -17,7 +17,8 @@ stay longitude and latitude, and the zoom stays the Mercator zoom.
 - The scale is that of the globe: a radius of the sphere has as many pixels as at the center of a Mercator map of the
   same zoom. A pan to the north or south changes the zoom so that the world keeps its size, as on the globe.
 - Between zoom 11 and 12 the map turns into Mercator, as the globe does. Past zoom 12 the map is a Mercator map with
-  the usual programs.
+  the usual programs. A style can move the change with the expression that MapLibre has for the globe:
+  `{type: ['interpolate', ['linear'], ['zoom'], 4, 'equal-earth', 8, 'mercator']}`.
 - The area outside the world is transparent.
 
 ## How it works
@@ -41,7 +42,9 @@ on `f`, so a projection needs no inverse formula. Equal Earth is 5 lines and equ
 
 The changes outside the part are small:
 
-- `src/geo.ts`: `flatName` knows the two names, and `globeStops` gives them the stops of the globe.
+- `src/geo.ts`: `flatName` knows the two names, also inside an `interpolate` on `zoom`, and `globeStops` gives a name
+  the stops of the globe. `tileCover` keeps the tiles of another world when `renderWorldCopies` is `false`, because
+  they are the far side of the cut.
 - `src/engine.ts` and `src/map.ts`: the code of `Transform.globe` is chosen by the name of the projection, and it is
   loaded again when the name changes. `projectionName` passes the two names, so that a change to Mercator is a change.
 - `src/gl.ts`: the programs of the globe are linked again when the code changes. `lineScale` gets the direction of
@@ -54,7 +57,9 @@ The world is cut at the meridian opposite the center, and that meridian moves wi
 is in the tile cover twice, one world apart (`TileID.w`, as the copies of the world in Mercator). The vertex shader
 writes the longitude from the central meridian, in half turns, into clip-space z, so the GPU clips each copy at the
 cut. The flat layers do not use the depth buffer, so z is free for this, as it is for the horizon of the globe. No
-fragment shader changes, and the tile workers do not know where the cut is.
+fragment shader changes, and the tile workers do not know where the cut is. `fill-extrusion` and 3D terrain use z
+for depth, so `horizonSide` is below zero past the cut and their fragment shaders discard there, as they do behind the
+horizon of the globe.
 
 ### Line widths
 
@@ -69,18 +74,19 @@ Sizes are bytes gzip from `pnpm test:size`, before (2b092b5) and after.
 
 | File | Before | After | Change |
 |---|---|---|---|
-| Page script, up front | 53910 | 54056 | +146 |
-| Page script of maplibre-compat, up front | 64058 | 64197 | +139 |
-| `map-jr-gl-worker.js` | 93062 | 93261 | +199 |
-| `map-jr-gl-worker-reproject.js`, on demand | | 3546 | new |
+| Page script, up front | 53910 | 54074 | +164 |
+| Page script of maplibre-compat, up front | 64058 | 64219 | +161 |
+| `map-jr-gl-worker.js` | 93062 | 93281 | +219 |
+| `map-jr-gl-worker-reproject.js`, on demand | | 3822 | new |
 | `map-jr-gl-worker-globe.js`, on demand | 5606 | 5611 | +5 |
-| Download of a map, under the target | 11150 | 10805 | |
-| Download of a map with maplibre-compat, under the target | 1002 | 664 | |
+| Download of a map, under the target | 11150 | 10767 | |
+| Download of a map with maplibre-compat, under the target | 1002 | 622 | |
 
 A map with a flat projection downloads the part `reproject`, the part `globe` (for the grid of the image tiles) and
 the part `subdivide`. A Mercator map downloads nothing more than before.
 
-Speed is from Chromium with software WebGL on the development machine (no GPU), the renderer on the main thread, a map
+The speed was measured at the first commit of the pull request (1bda700), before the fixes of the review, and not
+again. It is from Chromium with software WebGL on the development machine (no GPU), the renderer on the main thread, a map
 of 1000 by 640 pixels with the style `liberty` of OpenFreeMap, and the median of 5 loads. The script time of a frame is
 `ScriptDuration` of the browser over the frames of a pan of 3 seconds. The numbers are relative, and they move from
 run to run: in an earlier run of 3 loads, Mercator and the globe took 2.6 and 3.2 ms at the world view, and Equal
@@ -105,24 +111,43 @@ takes the level of the mean scale of a tile: 2 vector tiles of zoom 0 and 14 ima
 asks for 4 and 4. With the level of the most stretched part of a tile (5 vector tiles of zoom 1 and 31 image tiles)
 a frame took 6.9 ms of script in place of 3.2 ms.
 
-Checks that ran: `pnpm test` (769 unit tests, 12 of them new in `test/unit/reproject.test.ts`), the 135 render tests
-of `projection/` with their lines unchanged, and a script that drags, zooms with the wheel and changes the projection
+Checks that ran: `pnpm test` (775 unit tests, 18 of them new in `test/unit/reproject.test.ts`), the 135 render tests
+of `projection/` with their lines unchanged, and scripts that drag, zoom with the wheel and change the projection
 between `mercator`, `globe` and the two new names in Chromium, in the worker and on the main thread.
+
+## The review of 2026-11-30
+
+An independent reviewer reproduced these faults in the first commit. The second commit fixes the first four, each
+with a test that fails without the fix.
+
+| Fault | State |
+|---|---|
+| Between zoom 11 and 12, `unproject`, a drag, a wheel zoom and `queryFeatures` were off by 15 px (Equal Earth) to 66 px (equirectangular) at 100, 100 of a map at 10, 48: the page inverted the plane and not the mix with Mercator. | Fixed: `place` finds the place by Newton's method on the mix. |
+| With `renderWorldCopies: false` a quarter of the world was missing at the center 90. | Fixed in `tileCover`. |
+| `fill-extrusion` was drawn past the edge of the world. | Fixed with `horizonSide`. 3D terrain takes the same path and did not run. |
+| A drag that started outside the world made the map jump (to zoom -2 in one case). | Fixed: such a drag moves the map as a drag at the center does, and a place that cannot come under the pointer leaves the center where it was. |
+| Text on the ground and text along a line are stretched: 2 times as wide in equirectangular at latitude 60, and 1.3 times as wide and 0.77 times as tall in Equal Earth. | Open. `globeStep` and `followLine` of `src/placement.ts` and `src/engine-query.ts` take the scale of the sphere for both directions. |
+| `fitBounds` and `initialView.bounds` fit the box in Mercator: the box [100, -50, 150, -10] reaches 70 px past the top in Equal Earth. The globe is off by up to 21 px. | Open. |
+| The shape of the map changes fast between zoom 11 and 12, because the plane is not conformal: by 2 times in equirectangular and about 1.7 times in Equal Earth at latitude 60. | Open, for the owner. A style can widen the change with the zoom expression. |
+| Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the maths of the sphere. | Open (read, not run). |
+
+The reviewer found these sound: the formulas in JavaScript and GLSL, views at the center ±180 and across the
+antimeridian, zoom -2 to 11.5, pitch 60 with bearing 30, canvases of 20 by 20 and 3000 by 200 pixels, padding, every
+order of changes between the projections with a part delayed by 1.5 seconds, `destroy()` while the part loads, a part
+that fails to load, four maps on one page, the standalone build and the compat entry (`setProjection`,
+`getProjection`, `projectiontransition`, `getBounds`).
 
 ## What the prototype does not do
 
 - It has no documentation, no example, no render test of its own, and no message for a mistake.
-- Custom layers get the matrices of the globe. 3D terrain, `fill-extrusion`, `heatmap`, `hillshade` and
-  `color-relief` have their GLSL, and none of them ran.
+- The faults that the table above has as open.
+- 3D terrain, `heatmap`, `hillshade` and `color-relief` have their GLSL, and none of them ran.
 - The `sky` of the style is not drawn.
 - A fling and a pan with the keys use the speed of the globe (`Transform.panned`), which is off by the scale of the
   projection at the center.
 - A label of a tile that is drawn twice is placed twice at the same position, and the second is hidden by the first.
-- Text on the ground and text along a line take the scale of the sphere (`globeStep` in `src/placement.ts`). That is
-  the mean scale of an equal-area projection, and it is off in equirectangular at high latitudes.
 - The edge of the world is not smoothed.
-- `fitBounds` and the queries of features did not run with a flat projection.
-- Nothing ran on a GPU, on a phone or in Safari.
+- Nothing ran on a GPU, on a phone, in Firefox or in Safari.
 
 ## Sources
 
@@ -141,11 +166,14 @@ The owner decided these on 2026-11-30 (#2771):
   to the engine in a worker.
 - The tiles take the level of the mean scale of a tile, as measured above.
 
+- The central meridian follows the center of the view.
+
 These are open:
 
-1. **The central meridian.** The prototype follows the center of the view. The other choice is a fixed meridian
-   (0, or a field of `projection`), which gives the usual world map at every center and makes a zoomed view slant
-   away from the meridian.
+1. **Where the map turns into Mercator.** The prototype takes zoom 11 to 12, as the globe does, and the shape of the
+   map changes fast there. A wider range (zoom 4 to 8, for example) makes the change slow, and the map is then
+   equal-area only below the range. The range cannot end past zoom 12: the positions lose precision there, as on the
+   globe.
 2. **The names.** MapLibre has not settled them: the proposal names `equal-earth` and `equirectangular`, and the issue
    of the style specification (maplibre-style-spec 1623) is open. A name that ships here can differ from the one that
    MapLibre ships later.

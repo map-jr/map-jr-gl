@@ -94,9 +94,10 @@ vec4 toClipTurn(vec2 t, vec2 o, float h) {
   s.xy += o * u_tileMerc.zw * vec2(2.0, -2.0) * GLOBE_PI * u_cosLat;
   return mixClip(u_matrix * vec4(t + o, h, 1.0), s, h);
 }
-// Buildings get a depth that grows with the distance, from a near plane at u_horizon.y pixels.
+// Buildings get a depth that grows with the distance, from a near plane at u_horizon.y pixels. Their z is then not
+// the longitude, so the fragment shader cuts them at the meridian opposite the center: horizonSide is below zero past it.
 vec4 toClip3D(vec2 t, float h) { vec4 r = toClip3(t, h); r.z = r.w - u_horizon.y; return r; }
-#define horizonSide(t) 1.0
+float horizonSide(vec2 t) { return 1.0 - abs(toPlane(t).z); }
 // The pixels of a tile unit along e change over the plane, and with the direction where the projection is not
 // conformal: a line is extruded by as much more or less, so that it keeps its width.
 float lineScale(vec2 t, vec2 e) {
@@ -146,8 +147,27 @@ export function of(name: string) {
         const m = frame(tr).m, z = meters / EARTH, nx = px / tr.width * 2 - 1, ny = 1 - py / tr.height * 2;
         // The point of the plane under the pixel: clip x = nx · w and clip y = ny · w, two linear equations in x and y.
         const c = [0, 1, 3].map(r => m[8 + r] * z + m[12 + r]), a0 = m[0] - nx * m[3], b0 = m[4] - nx * m[7], a1 = m[1] - ny * m[3], b1 = m[5] - ny * m[7];
-        const e0 = nx * c[2] - c[0], e1 = ny * c[2] - c[1], det = a0 * b1 - a1 * b0, [l, p] = inverse(P, (e0 * b1 - e1 * b0) / det, (a0 * e1 - a1 * e0) / det);
-        return [l / RAD, p / RAD];
+        const e0 = nx * c[2] - c[0], e1 = ny * c[2] - c[1], det = a0 * b1 - a1 * b0;
+        let [l, p] = inverse(P, (e0 * b1 - e1 * b0) / det, (a0 * e1 - a1 * e0) / det).map(v => v / RAD);
+        // While the map turns into Mercator (zoom 11 to 12), a pixel shows the mix of the two positions, and the two differ
+        // away from the center because the plane is not conformal: the place is found by Newton's method on the mix.
+        for (let i = 0; i < 8 && tr.globeness < 1; i++) {
+            const h = 1e-6, s = screenOf(tr, tr.lng + l, p), a = screenOf(tr, tr.lng + l + h, p), b = screenOf(tr, tr.lng + l, p + h), ex = px - s[0], ey = py - s[1];
+            const j00 = (a[0] - s[0]) / h, j10 = (a[1] - s[1]) / h, j01 = (b[0] - s[0]) / h, j11 = (b[1] - s[1]) / h, d = j00 * j11 - j01 * j10;
+            if (!d || Math.hypot(ex, ey) < 1e-4) break;
+            l += (ex * j11 - ey * j01) / d; p = clamp(p + (ey * j00 - ex * j10) / d, -MAX_LAT, MAX_LAT);
+        }
+        return [l, p];
+    }
+    /**
+     * A place to screen pixels as the map draws it. Where the map is all flat projection, also a place past the
+     * latitudes of Mercator (the rows to the poles); in the mix with Mercator, the latitude stops at that of Mercator.
+     */
+    function screenOf(tr: Transform, lng: number, lat: number): number[] {
+        const l = wrap(lng - tr.lng);
+        if (tr.globeness < 1) return tr.mercToScreen(mercX(tr.lng + l), mercY(clamp(lat, -MAX_LAT, MAX_LAT)));
+        const c = clipOf(frame(tr), l, lat, tr.elevation / EARTH);
+        return [(c[0] / c[2] + 1) / 2 * tr.width, (1 - c[1] / c[2]) / 2 * tr.height];
     }
     function toLngLat(tr: Transform, px: number, py: number, meters?: number): V2 {
         const [l, p] = place(tr, px, py, meters);
@@ -163,11 +183,11 @@ export function of(name: string) {
      * change of latitude changes the zoom so that the world keeps its size, when `keep` is set (as on the globe).
      */
     function turnTo(tr: Transform, lng: number, lat: number, px: number, py: number, keep = true) {
-        const lat0 = tr.lat, zoom0 = tr.zoom, mx = mercX(lng), my = mercY(clamp(lat, -MAX_LAT, MAX_LAT));
+        const lng0 = tr.lng, lat0 = tr.lat, zoom0 = tr.zoom;
         const at = (l: number, p: number) => {
             tr.lng = l; tr.lat = clamp(p, -MAX_LAT, MAX_LAT);
             if (keep) tr.zoom = clamp(zoom0 + keepSize(lat0, tr.lat), tr.minZoom, tr.maxZoom);
-            const s = tr.mercToScreen(mx, my);
+            const s = screenOf(tr, lng, lat);
             return [s[0] - px, s[1] - py];
         };
         let l = tr.lng, p = tr.lat;
@@ -178,12 +198,19 @@ export function of(name: string) {
             // (A step is at most a quarter turn, so that a start far from the place does not leave the world.)
             l += clamp(-(e[0] * j11 - e[1] * j01) / det, -90, 90); p = clamp(p + clamp(-(e[1] * j00 - e[0] * j10) / det, -45, 45), -MAX_LAT, MAX_LAT);
         }
-        at(wrap(l), p);
+        // (A place that cannot come under the point, as a point of the edge of the world for a pointer outside it, leaves the center where it was.)
+        const e = at(wrap(l), p);
+        if (!(Math.hypot(e[0], e[1]) < 1)) { tr.lng = lng0; tr.lat = lat0; tr.zoom = zoom0; }
     }
 
-    /** One step of a drag from the pointer at (x0, y0) to (x1, y1): the place under the old pointer comes under the new one. */
+    /**
+     * One step of a drag from the pointer at (x0, y0) to (x1, y1): the place under the old pointer comes under the new
+     * one. A pointer outside the world moves it as a drag of the same length at the center of the view does, as on the globe.
+     */
     function drag(tr: Transform, x0: number, y0: number, x1: number, y1: number) {
-        const [lng, lat] = toLngLat(tr, x0, y0);
+        let [lng, lat] = toLngLat(tr, x0, y0);
+        const s = screenOf(tr, lng, lat);
+        if (!(Math.hypot(s[0] - x0, s[1] - y0) < 1)) { [lng, lat] = toLngLat(tr, tr.cx - (x1 - x0), tr.cy - (y1 - y0)); x1 = tr.cx; y1 = tr.cy; }
         turnTo(tr, lng, lat, x1, y1);
     }
 

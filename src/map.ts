@@ -2874,7 +2874,7 @@ const sheets = new WeakMap<Document, CSSStyleSheet>();
  * `vertical-perspective` or `identity`, and `globe` for an expression (MapLibre makes a globe of each expression). A name that it
  * does not know is `mercator`, which it draws then.
  */
-export const projectionName = (type: unknown): string => Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || type === 'identity' ? type : flatName(type) ?? 'mercator';
+export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || type === 'identity' ? type : 'mercator');
 /** A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. */
 function plain<T>(v: T): T { try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); } }
 
