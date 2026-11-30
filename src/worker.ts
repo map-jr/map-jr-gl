@@ -10,7 +10,7 @@ import {part, setPartLoader, type PartName} from './parts.ts';
 export {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, projectionOf, touches} from './geo.ts';
 export {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, opaque, skyValues} from './gl.ts';
 export {boxAround, flatSize, lineCircles, padBy, perspective, quadBox, renderItems} from './placement.ts';
-export {compileExpr, compileFilter, compileProp, parseColor, pickImage, warnOnce} from './expr.ts';
+export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './expr.ts';
 export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style.ts';
 export {decodeElevation} from './elevation.ts';
 export {decodePixels} from './exact-pixels.ts';

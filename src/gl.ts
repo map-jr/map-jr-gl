@@ -1,6 +1,6 @@
 import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID, type Transform} from './geo.ts';
 import {withFilter, mapTranslate, type CompiledLayer, type Light} from './style.ts';
-import {compileProp, sizeT, type Prop} from './expr.ts';
+import {compileProp, paintT, sizeT, type Prop} from './expr.ts';
 import type {Sky} from './resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
 import {CELL, CELL_HEAD, LINE_VERTEX, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from './tile.ts';
@@ -218,17 +218,19 @@ void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; float a = c.a * (1.0
     line: [`${VS_COMMON}
 layout(location=0) in vec4 a_packed; layout(location=1) in vec4 a_color; layout(location=2) in float a_side; layout(location=3) in float a_width; layout(location=4) in float a_dist; layout(location=5) in float a_width1; layout(location=6) in float a_offset; layout(location=7) in float a_blur; layout(location=8) in float a_gap;
 layout(location=9) in float a_offset1; layout(location=10) in float a_blur1; layout(location=11) in float a_gap1;
-uniform float u_width; uniform float u_scale; uniform float u_gap; uniform float u_offset; uniform float u_zt; uniform float u_floorWidth;
+uniform float u_width; uniform float u_scale; uniform float u_gap; uniform float u_offset; uniform vec4 u_zt; uniform float u_floorWidth;
 uniform float u_dpr;
 out vec4 v_color; out vec2 v_tile; out float v_d; out float v_hw; out float v_w; out float v_dist; out float v_persp; out float v_fw; out float v_blur; out float v_gap; out float v_aa;
 void main() {
   vec4 a_v = vec4(a_packed.xy * 0.5, a_packed.zw / 8192.0); /* positions in halves of a tile unit: see tessellateLine */ vec2 a_sd = vec2(a_side, a_dist);
-  float w = mix(a_width, a_width1, u_zt) * u_width; // a width for each feature changes smoothly between zoom levels
-  v_blur = a_blur + u_zt * a_blur1; v_fw = a_width * u_floorWidth; // dashes are sized by the width at the whole zoom level, as in MapLibre
+  // A value for each feature changes between zoom levels along its zoom curve: u_zt has the factor of each of
+  // line-width, line-blur, line-gap-width and line-offset (see paintT).
+  float w = mix(a_width, a_width1, u_zt.x) * u_width;
+  v_blur = a_blur + u_zt.y * a_blur1; v_fw = a_width * u_floorWidth; // dashes are sized by the width at the whole zoom level, as in MapLibre
   // With a gap the line is two strokes of width w either side of an empty middle. A gap for each feature is a_gap.
   // As in MapLibre GL JS (ANTIALIASING), the soft edge is one device pixel wide and reaches half a device pixel out.
   v_aa = 1.0 / u_dpr;
-  v_gap = u_gap + a_gap + u_zt * a_gap1; v_hw = (v_gap > 0.0 ? v_gap * 0.5 + w : w * 0.5) + 0.5 * v_aa; float sa = abs(a_sd.x), side = sign(a_sd.x), c = sa > 1.5 && sa < 15360.5 ? (sa - 2.0) / 4096.0 - 2.0 : 0.0, k = 2.0 / max(length(a_v.zw), 2.0), t = (sa - 24575.0) / 8191.0 * 3.1415927; v_d = side * v_hw; v_w = w; v_dist = a_sd.y;
+  v_gap = u_gap + a_gap + u_zt.z * a_gap1; v_hw = (v_gap > 0.0 ? v_gap * 0.5 + w : w * 0.5) + 0.5 * v_aa; float sa = abs(a_sd.x), side = sign(a_sd.x), c = sa > 1.5 && sa < 15360.5 ? (sa - 2.0) / 4096.0 - 2.0 : 0.0, k = 2.0 / max(length(a_v.zw), 2.0), t = (sa - 24575.0) / 8191.0 * 3.1415927; v_d = side * v_hw; v_w = w; v_dist = a_sd.y;
   // (As in MapLibre, a line thinner than a pixel is not made fainter for its width: the soft edge does that. A line of no width is not drawn.)
   v_color = vec4(a_color.rgb, w > 0.0 ? a_color.a : 0.0);
   // line-offset moves the whole stroke sideways: along the same normal, whichever side of the line this vertex is on.
@@ -237,7 +239,7 @@ void main() {
   // A vertex of a miter longer than 2 moves twice the offset along the miter, as with MAX_OFFSET_MITER_LENGTH of MapLibre GL JS (#2217).
   // A vertex of a flipbevel moves k times the offset along its normal, and 1 - k times twice the offset along the
   // bisector: see the flipbevel of tessellateLine.
-  float off = u_offset + a_offset / 8.0 + u_zt * a_offset1;
+  float off = u_offset + a_offset / 8.0 + u_zt.w * a_offset1;
   if (sa > 15360.5 && sa < 16383.5) { float u = sa - 15872.0; k = (abs(u) - 1.0) / 510.0; c = sign(u) * (1.0 - k) * 2.0 / length(a_v.zw); }
   float ls = lineScale(a_v.xy) / u_scale;
   vec2 e = sa > 16383.5 ? vec2(cos(t), sin(t)) : a_v.zw * abs(side), o = a_v.xy + (a_v.zw * (side == 0.0 ? k : side * k) + c * vec2(a_v.w, -a_v.z)) * off * ls;
@@ -319,14 +321,15 @@ void main() {
     circle: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec2 a_corner; layout(location=1) in vec4 a_color; layout(location=2) in vec2 a_pos; layout(location=3) in float a_radius; layout(location=5) in float a_radius1;
 layout(location=4) in vec4 a_stroke; layout(location=6) in vec2 a_sb; layout(location=9) in float a_strokeWidth1; layout(location=10) in vec4 a_stroke1; layout(location=11) in float a_blur1;
-uniform float u_zt; uniform float u_radius; uniform float u_strokeWidth; uniform float u_blur; uniform vec4 u_stroke; uniform vec4 u_clip; uniform vec2 u_translate;
+uniform vec4 u_zt; uniform float u_radius; uniform float u_strokeWidth; uniform float u_blur; uniform vec4 u_stroke; uniform vec4 u_clip; uniform vec2 u_translate;
 uniform float u_scale; uniform float u_cam; uniform vec2 u_pitch; uniform float u_lift; uniform highp sampler2D u_depth;
 out vec4 v_color; out vec4 v_stroke; out vec2 v_off; out float v_r; out vec2 v_sb;
 void main() {
   // A stroke and blur for each feature (a_stroke, a_sb) combine with the values of the layer: a property that is the
   // same for every feature has its value in the uniform, and the attribute reads 1 for the color and 0 for the rest.
-  // Their change to the next zoom is a_strokeWidth1, a_blur1 and a_stroke1 (the color at the next zoom), mixed by u_zt.
-  v_r = mix(a_radius, a_radius1, u_zt) * u_radius; v_color = a_color; v_stroke = mix(a_stroke, a_stroke1, u_zt) * u_stroke; v_sb = a_sb + u_zt * vec2(a_strokeWidth1, a_blur1) + vec2(u_strokeWidth, u_blur);
+  // Their change to the next zoom is a_strokeWidth1, a_blur1 and a_stroke1 (the color at the next zoom), mixed by u_zt,
+  // which has the factor of each of circle-radius, circle-stroke-width, circle-blur and the stroke color (see paintT).
+  v_r = mix(a_radius, a_radius1, u_zt.x) * u_radius; v_color = a_color; v_stroke = mix(a_stroke, a_stroke1, u_zt.w) * u_stroke; v_sb = a_sb + u_zt.yz * vec2(a_strokeWidth1, a_blur1) + vec2(u_strokeWidth, u_blur);
   float ext = v_r + v_sb.x + 1.0;
   v_off = a_corner * ext;
   bool inside = a_pos.x >= u_clip.x && a_pos.y >= u_clip.y && a_pos.x < u_clip.z && a_pos.y < u_clip.w;
@@ -1657,8 +1660,13 @@ export class GLRenderer {
                 // A number of `Batch.feat` that the batch does not have reads 0. (A custom layer can leave another value
                 // at these locations. An attribute with a buffer does not read the value.)
                 if (b.type === 'line' || b.type === 'circle') {
-                    const t = Math.min(1, Math.max(0, zoom - (it.tile.z ?? it.id.z)));
-                    if (t !== zt) gl.uniform1f(u.u_zt, zt = t);
+                    // (The factors depend on the zoom of the tile alone in a frame: see paintT.)
+                    const tz = it.tile.z ?? it.id.z, p = L.p;
+                    if (tz !== zt) {
+                        zt = tz;
+                        if (b.type === 'line') gl.uniform4f(u.u_zt, paintT(p.width, tz, zoom), paintT(p.blur, tz, zoom), paintT(p.gap, tz, zoom), paintT(p.offset, tz, zoom));
+                        else gl.uniform4f(u.u_zt, paintT(p.radius, tz, zoom), paintT(p.strokeWidth, tz, zoom), paintT(p.blur, tz, zoom), paintT(p.strokeColor.dd ? p.strokeColor : p.strokeOpacity, tz, zoom));
+                    }
                     if (!zero7) { for (let l = 7; l < 12; l++) gl.vertexAttrib1f(l, 0); zero7 = true; }
                 }
                 if (b.type === 'circle' && !(b.stroke! & 1) && !ones10) { gl.vertexAttrib4f(10, 1, 1, 1, 1); ones10 = true; }
