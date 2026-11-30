@@ -1593,7 +1593,7 @@ export class Map {
         this.tr.proj = projectionOf(type);
         // (A flat projection that the map draws from Mercator tiles has its own code, reproject.ts. The page calls only
         // the functions of the camera, which that code has: the renderer takes the rest from globe.ts.)
-        const flat = flatName(type), code = stops ? flat ?? 'globe' : this.globeName;
+        const flat = this.tr.flat = flatName(type), code = stops ? flat ?? 'globe' : this.globeName;
         if (code === this.globeName) return this.globeLoad;
         this.globeName = code; this.tr.globe = undefined;
         return this.globeLoad = (flat ? import('./reproject.ts').then(m => m.of(flat) as unknown as typeof import('./globe.ts')) : import('./globe.ts'))

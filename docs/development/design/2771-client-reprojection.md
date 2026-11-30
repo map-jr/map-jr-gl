@@ -15,6 +15,10 @@ stay longitude and latitude, and the zoom stays the Mercator zoom.
   or west turns the world inside its outline, as a globe turns. The world has no edge to stop at.
 - The scale is that of the globe: a radius of the sphere has as many pixels as at the center of a Mercator map of the
   same zoom. A pan to the north or south changes the zoom so that the world keeps its size, as on the globe.
+- The view stays on the world as on Mercator (#2815, #2816): while the world is less tall than the view the center
+  stays at the equator, and otherwise the top and the bottom of the world stop at the edges of the view.
+  `constrain` of `Transform` does this from the stops and `flatY` of `src/geo.ts`, before the part has loaded, and it
+  keeps the size of the world when it moves the center (a zoom that is passed stays as it is).
 - Between zoom 4 and 8 the map turns into Mercator by default (the globe does between zoom 11 and 12). Past zoom 8 the
   map is a Mercator map with the usual programs. A style can move the change with the expression that MapLibre has for
   the globe: `{type: ['interpolate', ['linear'], ['zoom'], a, 'equal-earth', b, 'mercator']}`.
