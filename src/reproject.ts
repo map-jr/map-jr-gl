@@ -110,6 +110,38 @@ bool shown(vec4 c) { return abs(c.z) <= c.w; }
 /** What one frame needs: see `GlobeFrame` of globe.ts. `horizon` has the central meridian in radians and the near plane of buildings in pixels. */
 interface Frame { m: number[]; cam: [number, number, number]; horizon: [number, number, number, number]; radius: number }
 
+/** A camera of a fit: the center and the zoom. */
+type Fit = {center: {lng: number; lat: number}; zoom: number};
+
+/**
+ * The fit `fit` of `fitBox` of geo.ts (with the same arguments) in a flat projection, where the box is not a rectangle
+ * of Mercator (#2776): the zoom and the center move until points along the edges of the box, as the map draws them at
+ * a pitch of 0, fill the area inside `pad`, with their middle where the fit in Mercator puts the middle of the box.
+ */
+function fit(tr: Transform, [w, s, e, n]: number[], fit: Fit, pad: number[], shift: number[], maxZoom: number, bearing = 0, [ox, oy]: number[] = [0, 0]): Fit {
+    const t = Object.assign(Object.create(Object.getPrototypeOf(tr)), tr) as Transform, N = 8, r = bearing * RAD, c = Math.cos(r), sn = Math.sin(r);
+    // (The middle of the box on the screen in Mercator: the center of the view, moved by `shift` and by `offset`.)
+    const ax = tr.cx + (shift[3] - shift[1]) / 2 + c * ox + sn * oy, ay = tr.cy + (shift[0] - shift[2]) / 2 - sn * ox + c * oy;
+    const aw = Math.max(1, tr.width - pad[1] - pad[3]), ah = Math.max(1, tr.height - pad[0] - pad[2]);
+    if (e < w) e += 360;
+    t.elevation = 0; t.heightAt = undefined;
+    let {lng, lat} = fit.center, zoom = fit.zoom;
+    for (let i = 0; i < 8; i++) {
+        t.set([lng, lat], zoom, bearing, 0, 0);
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (let k = 0; k <= N; k++) for (const [a, b] of [[w + (e - w) * k / N, n], [w + (e - w) * k / N, s], [w, s + (n - s) * k / N], [e, s + (n - s) * k / N]]) {
+            const [x, y] = t.project(a, b);
+            x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        }
+        const dz = Math.min(maxZoom, t.zoom + Math.log2(Math.min(aw / Math.max(x1 - x0, 1e-9), ah / Math.max(y1 - y0, 1e-9)))) - t.zoom, dx = (x0 + x1) / 2 - ax, dy = (y0 + y1) / 2 - ay;
+        const [l, p] = t.unproject(t.cx + dx, t.cy + dy);
+        if (!Number.isFinite(dz + l + p)) break;
+        [lng, lat, zoom] = [l, p, t.zoom + dz];
+        if (Math.abs(dz) < 1e-4 && Math.hypot(dx, dy) < 0.05) break;
+    }
+    return {center: {lng, lat}, zoom};
+}
+
 /** The functions of globe.ts for the flat projection of the name `name` (a key of `PROJECTIONS`), for one map. */
 export function of(name: string) {
     const P = PROJECTIONS[name], frames = new WeakMap<Transform, {key: number[]; f: Frame}>();
@@ -261,7 +293,7 @@ export function of(name: string) {
     }
 
     return {
-        frame, toScreen, toLngLat, toMerc, turnTo, drag, bounds, covering, GLOBE_GLSL: glslOf(P),
+        frame, toScreen, toLngLat, toMerc, turnTo, drag, bounds, covering, fit, GLOBE_GLSL: glslOf(P),
         /** A plane has no far side. */
         side: () => 1, hidden: () => false,
         /** A plane has no atmosphere: the rays of the screen are not used. */
