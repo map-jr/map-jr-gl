@@ -260,8 +260,20 @@ export function of(name: string) {
         return out.sort((a, b) => a.near - b.near).slice(0, cap).map(({near: _, ...t}) => t);
     }
 
+    /**
+     * The shape of the plane at the Mercator position (mx, my), for a symbol on the ground (#2775): the matrix
+     * [a, b, c, d] (by rows) that takes a step east and a step south on the sphere to the plane (x east, y south), in
+     * radii. The plane is not conformal, and `groundSteps` of placement.ts undoes this shape, so that a symbol keeps its
+     * shape and its size on the sphere.
+     */
+    function stretch(tr: Transform, mx: number, my: number): number[] {
+        const l = wrap(lngFromMerc(mx) - tr.lng) * RAD, p = clamp(latFromMerc(my), -MAX_LAT, MAX_LAT) * RAD, h = 1e-6, c = Math.cos(p) * h;
+        const a = P.f(l, p), e = P.f(l + h, p), n = P.f(l, p + h);
+        return [(e[0] - a[0]) / c, (a[0] - n[0]) / h, (a[1] - e[1]) / c, (n[1] - a[1]) / h];
+    }
+
     return {
-        frame, toScreen, toLngLat, toMerc, turnTo, drag, bounds, covering, GLOBE_GLSL: glslOf(P),
+        frame, toScreen, toLngLat, toMerc, turnTo, drag, bounds, covering, stretch, GLOBE_GLSL: glslOf(P),
         /** A plane has no far side. */
         side: () => 1, hidden: () => false,
         /** A plane has no atmosphere: the rays of the screen are not used. */

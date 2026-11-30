@@ -473,8 +473,9 @@ In `equal-earth` and `equirectangular`:
   `{type: ['interpolate', ['linear'], ['zoom'], a, 'equal-earth', b, 'mercator']}`, where `a` and `b` are the zooms.
 - The central meridian is the longitude of the center of the view, so north is up at the center. A pan to the east or
   west turns the world inside its outline.
-- Text on the ground and text along a line is stretched.
-  `fitBounds` and `initialView.bounds` fit the box in Mercator. Custom layers and `calculateCameraOptionsFromTo` of the
+- Text and icons on the ground, and text along a line, keep their shape and their size on the sphere, as on the globe.
+  The plane itself is not conformal: equirectangular at latitude 60 is twice as wide as on the sphere.
+- `fitBounds` and `initialView.bounds` fit the box in Mercator. Custom layers and `calculateCameraOptionsFromTo` of the
   compat entry use the math of the sphere.
 
 In `identity`:

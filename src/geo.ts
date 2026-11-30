@@ -229,7 +229,10 @@ export class Transform {
     lowUnder?: number;
 
     /** The globe (globe.ts) once it has loaded, and the stops of the projection (see `globeStops`). */
-    globe?: typeof import('./globe.ts');
+    globe?: typeof import('./globe.ts') & {
+        /** In a flat projection (reproject.ts): the shape of the plane at a Mercator position, for symbols on the ground (`groundSteps` of placement.ts). */
+        stretch?(tr: Transform, mx: number, my: number): number[];
+    };
     globeStops: number[] | null = null;
     /** How much of a globe is drawn at this zoom: 1 is the globe, 0 is Mercator (and always 0 until globe.ts has loaded). */
     get globeness() { return this.globe ? globenessAt(this.globeStops, this.zoom) : 0; }

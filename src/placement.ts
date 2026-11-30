@@ -140,11 +140,36 @@ const heightAt = (tr: Transform, it: RenderItem<unknown>, x: number, y: number) 
 /** How much longer a step at the row `y` of the tile is on the globe than in Mercator: see `groundFrame`. */
 const globeStep = (tr: Transform, it: RenderItem<unknown>, y: number) =>
     1 + tr.globeness * (Math.cosh(Math.PI * (1 - 2 * (it.id.y + y / EXTENT) / 2 ** it.id.z)) * Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180) - 1);
+/**
+ * In a flat projection of reproject.ts, which is not conformal, the shape of the plane at the Mercator position
+ * (mx, my), mixed with Mercator by the globeness, as [a, b, c, d] by rows (see `stretch` of reproject.ts). Undefined in
+ * Mercator and on the globe.
+ */
+export const stretchAt = (tr: Transform, mx: number, my: number) => {
+    const g = tr.globeness, A = g ? tr.globe!.stretch?.(tr, mx, my) : undefined;
+    return A && [1 - g + g * A[0], g * A[1], g * A[2], 1 - g + g * A[3]];
+};
+/** `stretchAt` at the point (x, y) of the tile of `it`. */
+const stretchIn = (tr: Transform, it: RenderItem<unknown>, x: number, y: number) => {
+    const n = 2 ** it.id.z;
+    return stretchAt(tr, (it.id.x + x / EXTENT) / n, (it.id.y + y / EXTENT) / n);
+};
+/**
+ * The steps in the tile for one pixel of a symbol on the ground, along the unit direction (c, s) of the tile and across
+ * it: [ux, uy, vx, vy]. They are (c, s) and (-s, c), or with the shape `m` of `stretchAt`, steps whose images on the
+ * plane are as long as (c, s) is on the sphere and at a right angle, so that the symbol keeps its shape and its size on
+ * the sphere, as on the globe (#2775). The step along keeps its direction.
+ */
+export const groundSteps = (m: number[] | undefined, c: number, s: number): number[] => {
+    const x = m ? m[0] * c + m[1] * s : 0, y = m ? m[2] * c + m[3] * s : 0, det = m ? m[0] * m[3] - m[1] * m[2] : 0, k = 1 / Math.hypot(x, y);
+    // (Across: the image of the step along on the plane, turned by a right angle and taken back through `m`.)
+    return m && det > 0 ? [c * k, s * k, -(m[3] * y + m[1] * x) / det * k, (m[2] * y + m[0] * x) / det * k] : [c, s, -s, c];
+};
 function groundFrame(tr: Transform, it: RenderItem<unknown>, x: number, y: number, ax: number, ay: number, angle: number): number[] {
     // On the globe a step in the tile is shorter on the sphere by the cosine of the latitude: as in MapLibre GL JS
     // (`getPitchedTextCorrection`), the step grows by the cosine at the center over that at (x, y), mixed by the globeness.
-    const e = 16, d = e / it.scale * globeStep(tr, it, y), c = Math.cos(angle) * d, s = Math.sin(angle) * d, m = heightAt(tr, it, x, y);
-    const P = (u: number, v: number) => tr.projectTile(it.id, x + u * c - v * s, y + u * s + v * c, m), [fx, fy] = P(1, 0), [qx, qy] = P(0, 1);
+    const e = 16, d = e / it.scale * globeStep(tr, it, y), [ux, uy, wx, wy] = groundSteps(stretchIn(tr, it, x, y), Math.cos(angle), Math.sin(angle)), m = heightAt(tr, it, x, y);
+    const P = (u: number, v: number) => tr.projectTile(it.id, x + (u * ux + v * wx) * d, y + (u * uy + v * wy) * d, m), [fx, fy] = P(1, 0), [qx, qy] = P(0, 1);
     const f = [(fx - ax) / e, (fy - ay) / e, (qx - ax) / e, (qy - ay) / e];
     if (!tr.globeness) return f;
     // On the globe each corner of a symbol goes through the sphere at its own place, as in MapLibre GL JS (#2194): the
@@ -907,8 +932,9 @@ export function placeLabels(
                                 const [g, px, py] = frameAt(groundFrame(tr, it, l.x, l.y, ax, ay, ga), ox, oy);
                                 if (tr.globeness) {
                                     // (A pixel of the icon is that many units of the tile along the angle `ga`, as in `groundFrame`.)
-                                    const n = 2 ** it.id.z, k = globeStep(tr, it, l.y) / it.scale / EXTENT / n, cx = Math.cos(ga) * k, sx = Math.sin(ga) * k;
-                                    merc = [(it.id.x + l.x / EXTENT) / n + ox * cx - oy * sx, (it.id.y + l.y / EXTENT) / n + ox * sx + oy * cx, cx, sx, -sx, cx];
+                                    // (In a flat projection the steps keep the shape of the icon: see `groundSteps`.)
+                                    const n = 2 ** it.id.z, k = globeStep(tr, it, l.y) / it.scale / EXTENT / n, [ux, uy, vx, vy] = groundSteps(stretchIn(tr, it, l.x, l.y), Math.cos(ga), Math.sin(ga)).map(v => v * k);
+                                    merc = [(it.id.x + l.x / EXTENT) / n + ox * ux + oy * vx, (it.id.y + l.y / EXTENT) / n + ox * uy + oy * vy, ux, uy, vx, vy];
                                 }
                                 iframe = [a, b, c, d] = g;
                                 ang = Math.atan2(b, a); bw = iw * Math.hypot(a, b); bh = ih * Math.hypot(c, d);
@@ -1028,6 +1054,13 @@ function followLine(
     // (`cosLat`: the cosine of the latitude of a y in the tile.)
     const cosLat = (v: number) => 1 / Math.cosh(Math.PI * (1 - 2 * (it.id.y + v / EXTENT) / 2 ** it.id.z)), round = flat ? tr.globeness : 0, anchorCos = cosLat(l.y);
     const g = round ? 1 + round * (anchorCos / Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180) - 1) : 1;
+    // In a flat projection the glyphs on the ground keep their shape (see `groundSteps`), with the shape of the plane
+    // where each one is: a length on the ground along the line is its length in the tile over the length of the step
+    // along. (`reach`, the largest singular value of the shape at the anchor, is about the most that this can lengthen
+    // the line, for the first test of the length.)
+    const sm = flat ? stretchIn(tr, it, l.x, l.y) : undefined, q = sm ? sm[0] ** 2 + sm[1] ** 2 + sm[2] ** 2 + sm[3] ** 2 : 0;
+    const reach = sm ? Math.sqrt((q + Math.sqrt(Math.max(0, q * q - 4 * (sm[0] * sm[3] - sm[1] * sm[2]) ** 2))) / 2) : 1;
+    const onGround = (u: number, v: number, du: number, dv: number) => { const d = Math.hypot(du, dv), [ux, uy] = sm && d ? groundSteps(stretchIn(tr, it, u + du / 2, v + dv / 2), du / d, dv / d) : [1, 0]; return d / Math.hypot(ux, uy); };
     // Most text that comes here does not fit its line at this zoom, so the length is tested first, before the points
     // are projected. The length on the screen (or on the ground, for a tilted map or the globe) is the length in the
     // tile times `it.scale` (and `g`). (The exact test below decides the cases within a thousandth of a pixel.) As in
@@ -1036,7 +1069,7 @@ function followLine(
     let before = 0, total = 0;
     for (let i = 1; i < n; i++) { const d = Math.hypot(path[i * 2] - path[i * 2 - 2], path[i * 2 + 1] - path[i * 2 - 1]); total += d; if (i <= l.pathIndex!) before += d; }
     const ad = line.advances, edge = Math.min(ad[0], ad[ad.length - 1]) * s;
-    if (Math.min(before, total - before) * it.scale * g < (w - edge) * (flat || s) / s / 2 - 1e-3) return null;
+    if (Math.min(before, total - before) * it.scale * g * reach < (w - edge) * (flat || s) / s / 2 - 1e-3) return null;
     // The points of the line: on the screen, and in the tile (for lengths on the ground).
     let xs: number[] = [], ys: number[] = [], us: number[] = [], vs: number[] = [];
     for (let i = 0; i < n; i++) { const u = path[i * 2], v = path[i * 2 + 1], [x, y] = tr.projectTile(it.id, u, v); xs.push(x); ys.push(y); us.push(u); vs.push(v); }
@@ -1047,7 +1080,7 @@ function followLine(
     // Distances along the line. Flat text is measured on the ground, in pixels of the map without tilt: each glyph then
     // takes the length on the screen that its piece of ground has.
     const cum = [0], k = flat && it.scale * g, size = flat || s;
-    for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (k ? Math.hypot(us[i] - us[i - 1], vs[i] - vs[i - 1]) * k : Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])));
+    for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (k ? onGround(us[i - 1], vs[i - 1], us[i] - us[i - 1], vs[i] - vs[i - 1]) * k : Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])));
     w *= size / s;
     // (`text-anchor` left or right puts the text after or before the anchor on the line, as `shapeText` of MapLibre GL JS does with its horizontal alignment, #2698.)
     const start = cum[anchorIndex] - w * (l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5), spacing = l.spacing * EM * size;
@@ -1083,8 +1116,11 @@ function followLine(
             // Text on the ground: the place of the glyph on the ground, and where one step along the line and one step
             // across it go on the screen from there. (The perspective changes along a piece of the line: one size for
             // the whole piece made the size of the letters jump at each point of the line.)
-            const tu = (us[seg] - us[seg - 1]) / len, tv = (vs[seg] - vs[seg - 1]) / len, pu = us[seg - 1] + tu * t, pv = vs[seg - 1] + tv * t, e = 16;
-            const m = heightAt(tr, it, pu, pv), [px, py] = tr.projectTile(it.id, pu, pv, m), [fx, fy] = tr.projectTile(it.id, pu + tu * e, pv + tv * e, m), [qx, qy] = tr.projectTile(it.id, pu - tv * e, pv + tu * e, m);
+            // (Across the line the step is that of `groundSteps`, as long as the step along on the plane. In a flat projection
+            // the steps are short, because the shape of the plane changes with the latitude faster than the sphere does.)
+            const tu = (us[seg] - us[seg - 1]) / len, tv = (vs[seg] - vs[seg - 1]) / len, pu = us[seg - 1] + tu * t, pv = vs[seg - 1] + tv * t, e = sm ? 1 : 16, tl = Math.hypot(tu, tv);
+            const [ux, uy, vx, vy] = groundSteps(sm && stretchIn(tr, it, pu, pv), tu / (tl || 1), tv / (tl || 1)), j = tl && tl / Math.hypot(ux, uy) * e;
+            const m = heightAt(tr, it, pu, pv), [px, py] = tr.projectTile(it.id, pu, pv, m), [fx, fy] = tr.projectTile(it.id, pu + tu * e, pv + tv * e, m), [qx, qy] = tr.projectTile(it.id, pu + vx * j, pv + vy * j, m);
             // (On the globe a step in the tile is shorter on the sphere where the latitude is higher. Each glyph keeps the
             // size at the anchor, as in MapLibre GL JS, also when the text spans many degrees of latitude.)
             const f = round ? (1 + round * (anchorCos / cosLat(pv) - 1)) / e : 1 / e;
