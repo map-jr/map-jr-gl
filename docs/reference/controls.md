@@ -240,7 +240,6 @@ const map = createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
   initialView: {center: [8.33, 47.03], zoom: 11},
   controls: [
-    navigation(),
     styles({
       entries: [
         {label: 'Elevation', style: 'https://styles.map-jr.org/1/elevation-zero.json'},
@@ -249,6 +248,7 @@ const map = createMap('map', {
       ],
       onStyleChange: entry => console.log('The map shows', entry.label),
     }),
+    navigation(),
   ],
 });
 ```
@@ -377,13 +377,17 @@ The picture of an entry shows its `terrain`, and its `globalState` over the `glo
   the current picture and starts again at the next open.
 - **Removal.** Removing the control, or the map, removes the hidden map at once.
 
-The list opens toward the middle of the map. Its entries form one column that scrolls when it is taller than the
-map. When the map has room for fewer than three entries in its height and has more room across, the entries form one
-row that scrolls instead. The arrow keys move between the entries. Escape, a choice, a click
-outside the control or focus that leaves the control closes the list, and Escape and a choice return the focus to the
-button. The control uses the variables `--map-control-background`, `--map-control-radius` and `--map-control-focus`
-of [Change the look of the controls](../guide/controls.md#change-the-look-of-the-controls). The control works only
-in `controls` of a map of `createMap`; the compat entry does not have it.
+- **Place.** The controls of a corner stack in the order of `controls`. Write `styles()` first to put its button at
+  the top of a top corner, as the examples do.
+- **Layout.** The list opens toward the middle of the map. Its entries form one column that scrolls when it is taller
+  than the map. When the map has room for fewer than three entries in its height and has more room across, the
+  entries form one row that scrolls instead.
+- **Keys and closing.** The arrow keys move between the entries. Escape, a choice, a click outside the control or
+  focus that leaves the control closes the list, and Escape and a choice return the focus to the button.
+
+The control uses the variables `--map-control-background`, `--map-control-radius` and `--map-control-focus` of
+[Change the look of the controls](../guide/controls.md#change-the-look-of-the-controls). The control works only in
+`controls` of a map of `createMap`; the compat entry does not have it.
 
 ### An entry with a light and a dark form
 

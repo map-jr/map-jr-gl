@@ -28,7 +28,7 @@ const sightsLayer = {id: 'sights', type: 'circle', source: 'sights',
 const entry = shallowRef(entries[0]);
 const shown = ref(true);
 const layers = computed(() => shown.value ? [sightsLayer] : []);
-const controls = [navigation(), styles({entries, onStyleChange: chosen => { entry.value = chosen; }})];
+const controls = [styles({entries, onStyleChange: chosen => { entry.value = chosen; }}), navigation()];
 </script>
 
 <template>

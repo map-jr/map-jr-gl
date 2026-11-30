@@ -24,7 +24,7 @@
   // map keeps the chosen style.
   let entry = $state.raw(entries[0]);
   let shown = $state(true);
-  const controls = [navigation(), styles({entries, onStyleChange: chosen => entry = chosen})];
+  const controls = [styles({entries, onStyleChange: chosen => entry = chosen}), navigation()];
   const description = $derived({
     style: entry.style,
     initialView: {center: [8.32, 47.054], zoom: 13.5},
