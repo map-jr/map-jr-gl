@@ -177,7 +177,7 @@ export function renderSVG(s: SVGScene): string {
         }
         // A layer that draws nothing at this zoom writes nothing (a data-driven value is checked per feature below).
         if (opacity <= 0 && L.type !== 'circle' || L.type === 'line' && (!p.width.dd && p.width.eval(zoom) <= 0 || uniform && uniform[3] <= 0)) continue;
-        if (L.type === 'fill' && uniform && uniform[3] <= 0 && !((p.outline?.eval(zoom) as RGBA | undefined)?.[3]! > 0)) continue;
+        if (L.type === 'fill' && uniform && uniform[3] <= 0 && !p.outline?.dd && !((p.outline?.eval(zoom) as RGBA | undefined)?.[3]! > 0)) continue;
         for (const it of s.items.get(L.source!) ?? []) {
             if ('href' in it.tile) {
                 if (L.type === 'raster') {
@@ -233,7 +233,11 @@ export function renderSVG(s: SVGScene): string {
                 const fill = b.type === 'fill';
                 const gap = fill ? 0 : p.gap.eval(zoom), dash = fill ? null : b.dash ? (b.dash.length ? b.dash : null) : p.dash.eval(zoom) as number[] | null;
                 const oc = fill && p.outline ? p.outline.eval(zoom) as RGBA : null;
-                const outline = oc && oc[3] > 0 ? ` stroke="${hex(oc)}" stroke-width="1"${alpha('stroke-opacity', oc[3] * opacity)}` : '';
+                // The outline of a feature: its own color and opacity in `Batch.edge` when either depends on the feature (as the map draws it).
+                const outlineOf = (f: number) => {
+                    const e = b.edge, [c, a] = e ? [hex(e.subarray(f * 4, f * 4 + 3), 1), e[f * 4 + 3] / 255] : oc ? [hex(oc), oc[3]] : ['', 0];
+                    return a > 0 ? ` stroke="${c}" stroke-width="1"${alpha('stroke-opacity', a * opacity)}` : '';
+                };
                 if (gap > 0) { if (!hollow.has(L.id)) { hollow.add(L.id); s.skipped?.(L.id, 'hollow lines (line-gap-width)'); } continue; } // a hollow stroke has no simple SVG equivalent; rare enough to leave to the client
                 // The viewport in path units (plus a margin for stroke widths), to skip what is off screen. In a tilted view a path unit is
                 // 1 / Q pixel on the screen, and otherwise Q units of this tile.
@@ -244,7 +248,7 @@ export function renderSVG(s: SVGScene): string {
                     Math.max(...corners.map(p => p[0])) + pad, Math.max(...corners.map(p => p[1])) + pad];
                 const minSize = (L.ssr?.minSize ?? 0.8) * unitsPerPx, tol = (L.ssr?.simplify ?? 0.6) * unitsPerPx;
                 for (let f = 0; f < n; f++) {
-                    const [col, a] = styleOf(f), w = fill ? 0 : b.width ? b.width[f] : p.width.eval(zoom);
+                    const [col, a] = styleOf(f), w = fill ? 0 : b.width ? b.width[f] : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
                     if (fill ? a <= 0 && !outline : a <= 0 || w <= 0) continue;
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
@@ -261,7 +265,7 @@ export function renderSVG(s: SVGScene): string {
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}>`);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
-                else if (d) body.push(`<path ${attrs}${fill && !outline ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
+                else if (d) body.push(`<path ${attrs}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');
             }
         }
