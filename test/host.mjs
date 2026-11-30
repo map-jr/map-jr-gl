@@ -2504,6 +2504,27 @@ for (const renderer of renderers) {
         }
         check(`[${renderer}] each symbol layer draws its icons and then its text in the order of the layers: the icon of a later layer hides the text of an earlier one, and the text of a later layer is drawn over the icon (#2750)`,
             layered.below.magenta > 1000 && layered.below.green === 0 && layered.above.magenta > 1000 && layered.above.green > 20, JSON.stringify(layered));
+        // An icon that the tiles have in buffers (no sort key) is drawn in the order of its layer too (#2754): a label of a
+        // third layer, 200 pixels to the right, puts the layer of the square among the layers with labels.
+        await page.evaluate(async () => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.spot({'icon-ignore-placement': true}, 'below');
+            for (const L of style.layers) if (L.id === 'spot-text') { L.layout = {...L.layout, 'text-field': 'x', 'text-size': 20, 'text-allow-overlap': true, 'text-ignore-placement': true}; L.paint = {'text-color': '#0f0'}; }
+            style.sources.far = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: t.host.unproject({x: 650, y: 300})}}};
+            style.layers.push({id: 'far-text', type: 'symbol', source: 'far', layout: {'text-field': 'Far', 'text-size': 14}});
+            t.host.update(t.spec = {...t.spec, style, images: {square: t.square('#f0f')}});
+            await wait(300); await t.settle();
+        });
+        const bufferedPng = (await page.screenshot()).toString('base64');
+        const bufferedCount = await page.evaluate(async png => {
+            const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
+            c.drawImage(bitmap, 0, 0);
+            const d = c.getImageData(0, 0, bitmap.width, bitmap.height).data;
+            let green = 0, magenta = 0;
+            for (let i = 0; i < d.length; i += 4) { if (d[i] < 80 && d[i + 1] > 180 && d[i + 2] < 80) green++; if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] > 200) magenta++; }
+            return {green, magenta};
+        }, bufferedPng);
+        check(`[${renderer}] an icon that the tiles have in buffers hides the text of an earlier layer when a later layer has labels (#2754)`,
+            bufferedCount.magenta > 1000 && bufferedCount.green === 0, JSON.stringify(bufferedCount));
 
         // An icon is found on its collision box, which has `icon-padding` around the picture, as in MapLibre GL JS (#2038).
         // The square of 40 pixels stands on its point: its sides are 20 pixels left and right of the point.
