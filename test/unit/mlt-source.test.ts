@@ -12,6 +12,7 @@ import {resolveStyle, mltSources} from '../../src/resolve.ts';
 import {decodeVectorTile} from '../../src/mvt.ts';
 import {TileBuilder, type TileRequest} from '../../src/tiles.ts';
 import {toGL} from '../../src/tile.ts';
+import {fetchWith} from '../../src/requests.ts';
 
 // (The files of `@maplibre/mlt` import each other without the extension `.js`, which a bundler adds and Node does not.)
 register('data:text/javascript,' + encodeURIComponent("export async function resolve(s, c, next) { try { return await next(s, c); } catch (e) { if (/^\\.\\.?\\//.test(s) && c.parentURL?.includes('/@maplibre/mlt/')) return next(s + '.js', c); throw e; } }"));
@@ -102,6 +103,33 @@ test('mlt: a tile of an MLT source is built as the same tile of an MVT source', 
     const a = toGL(await builder(mvt, false).loadIR(req)).tile, b = toGL(await builder(mlt, true).loadIR(req)).tile;
     assert.deepEqual(Object.keys(b.layers).sort(), ['poi', 'roads', 'tall', 'water']);
     assert.deepEqual(b, a);
+});
+
+// #2712: MapLibre GL JS asks for `application/vnd.maplibre-tile` in the request of each tile of an MLT source, so that a server
+// that chooses the format by the header does not answer with MVT. The header of `transformRequest` replaces it.
+test('mlt: the request of a tile of an MLT source has the header Accept of MapLibre Tiles, and one of an MVT source has none', async () => {
+    const seen: (HeadersInit | undefined)[] = [];
+    const run = async (bytes: Uint8Array, mltSource: boolean) => {
+        const b = new TileBuilder((async (_u: unknown, init?: RequestInit) => { seen.push(init?.headers); return new Response(bytes.slice()); }) as unknown as typeof fetch);
+        b.setStyle(layers);
+        b.setContours({}, {}, mltSource ? ['s'] : []);
+        await b.loadIR(req);
+    };
+    await run(mlt, true);
+    await run(mvt, false);
+    assert.deepEqual(seen, [{Accept: 'application/vnd.maplibre-tile'}, undefined]);
+});
+
+test('mlt: an Accept header of transformRequest replaces the default of an MLT tile, whatever its case', async () => {
+    const real = globalThis.fetch, sent: unknown[] = [];
+    globalThis.fetch = (async (_u: unknown, init?: RequestInit) => { sent.push(init?.headers); return new Response(''); }) as typeof fetch;
+    try {
+        const ask = async () => ({url: 'https://example.com/t', headers: {accept: 'application/x-custom'}});
+        await fetchWith(() => ({transform: true, protocols: []}), ask)('https://example.com/t', {headers: {Accept: 'application/vnd.maplibre-tile'}});
+        const keep = async () => ({url: 'https://example.com/t', headers: {Authorization: 'x'}});
+        await fetchWith(() => ({transform: true, protocols: []}), keep)('https://example.com/t', {headers: {Accept: 'application/vnd.maplibre-tile'}});
+    } finally { globalThis.fetch = real; }
+    assert.deepEqual(sent, [{accept: 'application/x-custom'}, {Authorization: 'x', Accept: 'application/vnd.maplibre-tile'}]);
 });
 
 test('mlt: a query of features of an MLT source finds what it finds in the MVT tile', async () => {

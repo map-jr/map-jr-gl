@@ -17,18 +17,19 @@ export const heads = new Map<string, Uint8Array>();
 
 /**
  * Fetches a tile by URL, wherever it lives: an ordinary tile URL, or `pmtiles://<archive>/{z}/{x}/{y}` for a tile
- * inside an archive (the PMTiles reader is a part, see parts.ts). Returns null for tiles that do not exist.
+ * inside an archive (the PMTiles reader is a part, see parts.ts). Returns null for tiles that do not exist. `accept` is the
+ * `Accept` header of the request (the tiles of an MLT source ask for `application/vnd.maplibre-tile`, as MapLibre GL JS does).
  */
-export async function fetchTile(url: string, fetchFn?: Fetch, signal?: AbortSignal, state?: TileFetchState): Promise<Uint8Array | null>;
+export async function fetchTile(url: string, fetchFn?: Fetch, signal?: AbortSignal, state?: TileFetchState, image?: false, accept?: string): Promise<Uint8Array | null>;
 /** With `image`, the tile is an image (`raster`, `raster-dem`): a custom protocol can return it decoded, as an `ImageBitmap`. */
 export async function fetchTile(url: string, fetchFn: Fetch | undefined, signal: AbortSignal | undefined, state: TileFetchState | undefined, image: true): Promise<Uint8Array | ImageBitmap | null>;
-export async function fetchTile(url: string, fetchFn: Fetch = (...a) => fetch(...a), signal?: AbortSignal, state?: TileFetchState, image?: boolean): Promise<Uint8Array | ImageBitmap | null> {
+export async function fetchTile(url: string, fetchFn: Fetch = (...a) => fetch(...a), signal?: AbortSignal, state?: TileFetchState, image?: boolean, accept?: string): Promise<Uint8Array | ImageBitmap | null> {
     if (url.startsWith(PM_PREFIX)) {
         const m = /^pmtiles:\/\/(.+)\/(\d+)\/(\d+)\/(\d+)$/.exec(url);
         if (!m) throw new Error(`Malformed PMTiles tile address: ${url}`);
         return (await part('pmtiles')).archive(m[1], fetchFn).tile(+m[2], +m[3], +m[4], signal, fetchFn);
     }
-    const res: Response & {image?: ImageBitmap} = await fetchFn(url, image ? {signal, image} as RequestInit : {signal});
+    const res: Response & {image?: ImageBitmap} = await fetchFn(url, image ? {signal, image} as RequestInit : accept ? {signal, headers: {Accept: accept}} : {signal});
     // 404: the server does not have the tile (`state.missing`). 204: the server has the tile, and the tile is empty.
     if (res.status === 404 || res.status === 204) { if (state) state.missing = res.status > 204; return null; }
     const cc = res.headers?.get('cache-control'), age = cc && +/max-age="?(\d+)/i.exec(cc)?.[1]!, exp = !cc && res.headers?.get('expires');
