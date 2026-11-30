@@ -358,10 +358,12 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
         const o = {duration: 300, delay: 0, ...root, ...json.paint?.[name + '-transition']}, begin = now + (+o.delay || 0), span = +o.duration || 0, end = begin + span;
         if (end <= now) continue;
         last = Math.max(last, end);
+        // An outline color that the style did not set was the fill color (as in MapLibre GL JS), so it changes from that color.
+        const start = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
         l.p[k] = {dd: false, zoom: true, tokens: to.tokens, end, to, eval(zoom, f) {
             const t = performance.now();
             if (t >= end) return to.eval(zoom, f);
-            const a = from.eval(zoom, f);
+            const a = start.eval(zoom, f);
             return t < begin ? a : blend(a, to.eval(zoom, f), ease((t - begin) / span), kind === 'color' || kind === 'colorArray');
         }} as Prop;
     }
