@@ -905,6 +905,23 @@ for (const renderer of renderers) {
         check(`[${renderer}] projection identity: two maps on one page keep their own projection, and a GeoJSON point is drawn and found where identity puts it (#1729)`,
             JSON.stringify(identity) === JSON.stringify({identity: [64.7, 185.3, 1, -30, -30], mercator: [107.3, 144.8, 1, -30, -30]}), JSON.stringify(identity));
 
+        // 3b1a. In `identity` the world square is not stretched to fill a view that is larger (#2796): at zoom 0 the
+        // 512 px world sits in the middle of an 800 by 300 px view, and the background is drawn on the square only, as in
+        // MapLibre GL JS. (The pixels are read 20 px from the west edge of the view and in its middle, at the device ratio.)
+        const square = await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:800px;height:300px'}));
+            const host = window.t.lib.createMap(el, {style: {version: 8, projection: {type: 'identity'}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}]}, center: [0, 0], zoom: 0, renderer, attribution: false});
+            await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+            const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            const k = bmp.width / 800, red = x => g.getImageData(Math.round(x * k), Math.round(150 * k), 1, 1).data[0];
+            const out = {zoom: host.state.get().view.zoom, outside: red(20) > 200, inside: red(400) > 200};
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] projection identity: a view larger than the world square keeps zoom 0, and the background is drawn on the square only (#2796)`,
+            JSON.stringify(square) === JSON.stringify({zoom: 0, outside: false, inside: true}), JSON.stringify(square));
+
         // 3b2. `globalState` of the description (#486): a value replaces the default in `state` of the style, a change in
         // update() changes the paint without a new request of the style, a name left out gives the default back, and a
         // new style gets the values.

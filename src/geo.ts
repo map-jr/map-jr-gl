@@ -264,7 +264,8 @@ export class Transform {
     }
 
     /** The lowest zoom: `minZoom`, or the zoom at which the world is as tall as the view (not on a globe, which can be smaller than the view). */
-    get zoomFloor() { return globenessAt(this.globeStops, this.minZoom) ? this.minZoom : Math.max(this.minZoom, Math.log2(this.height / TILE_SIZE)); }
+    // (A world that does not repeat, as that of `identity`, can be less tall than the view, as in MapLibre GL JS.)
+    get zoomFloor() { return globenessAt(this.globeStops, this.minZoom) || !this.proj.wraps ? this.minZoom : Math.max(this.minZoom, Math.log2(this.height / TILE_SIZE)); }
 
     /** Keeps the view on the map, and inside `maxBounds` if there are any (as MapLibre GL JS does). */
     /** A function that replaces this constraint (`setTransformConstrain` of the compat entry). */
@@ -288,7 +289,15 @@ export class Transform {
             this.lat = clamp(this.lat, -max, max);
             return;
         }
-        const P = this.proj, L = P.maxLat, half = Math.min(0.5, this.height / 2 / this.worldSize), y = P.y(this.lng, this.lat = clamp(this.lat, -L, L)), inside = clamp(y, half, 1 - half);
+        const P = this.proj, L = P.maxLat;
+        // A world that does not repeat (`identity`) only keeps the center inside its square when there are no bounds,
+        // and the view can show the space around the square, as MapLibre's constrainToWorldSquare does.
+        if (!P.wraps && !this.maxBounds) {
+            const x = this.mx, y = this.my, cx = clamp(x, 0, 1), cy = clamp(y, 0, 1);
+            if (cx !== x || cy !== y) [this.lng, this.lat] = this.toLngLat(cx, cy);
+            return;
+        }
+        const half = Math.min(0.5, this.height / 2 / this.worldSize), y = P.y(this.lng, this.lat = clamp(this.lat, -L, L)), inside = clamp(y, half, 1 - half);
         if (inside !== y) this.lat = P.lat(this.mx, inside);
         // (Without copies, the world of the projection: -180..180 in Mercator.)
         const W = P.lng(1, 0.5) - 1e-10, b = this.maxBounds ?? (this.copies ? null : [-W, -L, W, L]);

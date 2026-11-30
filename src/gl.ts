@@ -1396,19 +1396,22 @@ export class GLRenderer {
                 continue;
             }
             // A background-pattern that is set but names no image (also "") draws nothing; only an unset one draws the color.
-            if (L.type === 'background' && L.p.pattern.eval(zoom) != null) {
-                const place = pattern(L.p.pattern.eval(zoom), L.p.opacity.eval(zoom));
-                if (!place) continue;
+            if (L.type === 'background' && L.p.pattern.eval(zoom) != null || L.type === 'background' && !this.proj.wraps) {
+                const name = L.p.pattern.eval(zoom), place = name != null ? pattern(name, L.p.opacity.eval(zoom)) : null;
+                if (name != null && !place) continue;
                 gl.bindVertexArray(this.quad);
-                if (tr.pitch > 0) {
-                    // On a pitched map the pattern lies on the ground in perspective: it is drawn tile by tile over the
-                    // tiles that cover the view, as in MapLibre GL JS. (The unit quad is scaled to a tile.)
+                // A world that does not repeat (`identity`) has its background on the world square only, as in MapLibre
+                // GL JS: it is drawn tile by tile over the tiles of the view, as on a pitched map.
+                if (tr.pitch > 0 || !this.proj.wraps) {
+                    const u = place ? undefined : use('fill'), c = color(L);
+                    if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.uniform4fv(u.u_color, c); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
+                    // (On a pitched map the pattern lies on the ground in perspective. The unit quad is scaled to a tile.)
                     for (const id of tr.tileCover(0, Z)) {
                         const px = 512 * 2 ** (Z - id.z), m = tr.tileMatrix4(id);
                         for (let i = 0; i < 8; i++) m[i] *= EXTENT;
-                        const u = place([px, 0, 0, 0, px, 0, id.x * px, id.y * px, 1]);
-                        gl.uniformMatrix4fv(u.u_matrix, false, m);
-                        gl.uniform4f(u.u_clip, -1, -1, 2, 2);
+                        const uu = u ?? place!([px, 0, 0, 0, px, 0, id.x * px, id.y * px, 1]);
+                        gl.uniformMatrix4fv(uu.u_matrix, false, m);
+                        gl.uniform4f(uu.u_clip, -1, -1, 2, 2);
                         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
                     }
                     continue;
@@ -1416,7 +1419,7 @@ export class GLRenderer {
                 // Screen position -> world pixels at zoom Z, about the map center.
                 const k = 2 ** -fade, b = tr.turn * Math.PI / 180, cos = Math.cos(b) * k, sin = Math.sin(b) * k, w = tr.width, h = tr.height;
                 const cx = tr.mx * 512 * 2 ** Z, cy = tr.my * 512 * 2 ** Z;
-                const u = place([cos * w, sin * w, 0, -sin * h, cos * h, 0, cx - (cos * w - sin * h) / 2, cy - (sin * w + cos * h) / 2, 1]);
+                const u = place!([cos * w, sin * w, 0, -sin * h, cos * h, 0, cx - (cos * w - sin * h) / 2, cy - (sin * w + cos * h) / 2, 1]);
                 gl.uniformMatrix4fv(u.u_matrix, false, [2, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1]);
                 gl.uniform4f(u.u_clip, -1, -1, 2, 2);
                 gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
