@@ -128,7 +128,7 @@ with a test that fails without the fix.
 | Text on the ground and text along a line are stretched: 2 times as wide in equirectangular at latitude 60, and 1.3 times as wide and 0.77 times as tall in Equal Earth. | Open: #2775. `globeStep` and `followLine` of `src/placement.ts` and `src/engine-query.ts` take the scale of the sphere for both directions. |
 | `fitBounds` and `initialView.bounds` fit the box in Mercator: the box [100, -50, 150, -10] reaches 70 px past the top in Equal Earth. The globe is off by up to 21 px. | Open: #2776. |
 | The shape of the map changes fast between zoom 11 and 12, because the plane is not conformal: by 2 times in equirectangular and about 1.7 times in Equal Earth at latitude 60. | Decided on 2026-11-30: the default range is zoom 4 to 8, and a style can change it with the zoom expression. |
-| Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the maths of the sphere. | Open: #2777 (read, not run). |
+| Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere. | Open: #2777 (read, not run). |
 
 The reviewer found these sound: the formulas in JavaScript and GLSL, views at the center ±180 and across the
 antimeridian, zoom -2 to 11.5, pitch 60 with bearing 30, canvases of 20 by 20 and 3000 by 200 pixels, padding, every
