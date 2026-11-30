@@ -2909,10 +2909,11 @@ const MAX_VARIANTS = 1000;
 const sheets = new WeakMap<Document, CSSStyleSheet>();
 /**
  * The name of a projection as MapLibre GL JS gives it in `projectiontransition`: `mercator`, `globe`,
- * `vertical-perspective` or `identity`, and `globe` for an expression (MapLibre makes a globe of each expression). A name that it
- * does not know is `mercator`, which it draws then.
+ * `vertical-perspective`, `identity` or the name of a projection of `addProjection` (also while its code loads), and
+ * `globe` for an expression (MapLibre makes a globe of each expression). A name that it does not know is `mercator`,
+ * which it draws then.
  */
-export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' ? type : projectionOf(type).name);
+export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || crsWait(type) ? type as string : projectionOf(type).name);
 /** A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. */
 function plain<T>(v: T): T { try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); } }
 
