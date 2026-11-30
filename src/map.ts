@@ -2,7 +2,7 @@ import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '.
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from './lnglat.ts';
 import type {FilterSpecification} from './compat-types.ts';
-import {MAX_PITCH, Transform, bezier, fitBox, fitDrawn, addTurnSample, turnInertia, flatName, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
+import {MAX_PITCH, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
 import type {PreparedSource} from './geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from './resolve.ts';
 import {layerRules} from './rules.ts';
@@ -1330,12 +1330,10 @@ export class Map {
     cameraForBounds(bounds: LngLatBoundsInput, o: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} = {}) {
         // The map's own padding already moves the center; padding given here is on top of it.
         const pad = sides(o.padding), own = this.tr.padding, bearing = o.bearing || 0, off = o.offset, tr = this.tr;
-        const box = LngLatBounds.convert(bounds).toArray().flat(), all = pad.map((v, i) => v + own[i]), max = o.maxZoom ?? tr.maxZoom, by = off ? Array.isArray(off) ? off : [off.x, off.y] : undefined;
+        const box = LngLatBounds.convert(bounds).toArray().flat(), all = pad.map((v, i) => v + own[i]), max = o.maxZoom ?? tr.maxZoom, by = off ? Array.isArray(off) ? off as [number, number] : [off.x, off.y] as [number, number] : undefined;
         const fit = fitBox(box, tr.width, tr.height, all, pad, max, bearing, by, tr.proj);
-        // In a flat projection of reproject.ts, and on a globe that the map draws now (as MapLibre GL JS decides), the fit
-        // is that of the box as the map draws it (#2776).
-        const flat = this.globeName !== 'globe';
-        return {...tr.globe && tr.globeStops && (flat || tr.globeness) ? fitDrawn(tr, box, fit, all, pad, max, bearing, by, flat) : fit, bearing};
+        // On the globe and in a flat projection, the part that draws it takes the fit further (`fit` of globe.ts and reproject.ts, #2776).
+        return {...tr.globe && tr.globeStops ? tr.globe.fit(tr, box, fit, all, pad, max, bearing, by) : fit, bearing};
     }
     fitBounds(bounds: Parameters<Map['cameraForBounds']>[0], o: Parameters<Map['cameraForBounds']>[1] & {duration?: number} = {}) {
         return this.easeTo({...this.cameraForBounds(bounds, o), duration: o.duration ?? 800});
