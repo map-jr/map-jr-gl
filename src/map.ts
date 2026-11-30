@@ -3,7 +3,7 @@ import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from './lnglat.ts';
 import type {FilterSpecification} from './compat-types.ts';
 import {crsWait} from './projection-stubs.ts';
-import {MAX_PITCH, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
+import {MAX_PITCH, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
 import type {PreparedSource} from './geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from './resolve.ts';
 import {layerRules} from './rules.ts';
@@ -468,6 +468,8 @@ export class Map {
             const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
             if (c.center !== undefined || c.zoom !== undefined) this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
         }
+        // (`bounds` on a globe, in a flat projection or in a projection of `addProjection` fits again, now in the projection that the map draws: #2776.)
+        if ((this.tr.globe || this.tr.proj.c) && !this.restarting && o.bounds) { const fit = this.cameraForBounds(o.bounds, {bearing: o.bearing, ...o.fitBoundsOptions}); this.tr.set([fit.center.lng, fit.center.lat], fit.zoom, o.bearing ?? 0, o.pitch ?? 0); }
         // (A marker that was added before the style has its place in Mercator: the projection of the style moves it.)
         if (this.tr.proj !== MERCATOR) for (const place of this.overlays) place();
         if (this.removed) { giveBack(); return; }
@@ -648,15 +650,15 @@ export class Map {
 
     /** The engine of the last start has drawn a frame. */
     private drew = false;
-    /** The number of the last `ping` that the engine has answered with a frame. */
+    /** The number of the last `ping` that the engine has answered. */
     private pong = 0;
     private lostAt = 0;
     private watchTurn = 0;
     /**
      * Watches a new engine. With `limit`, the engine must show for that many seconds that it draws: it reports its first
-     * frame, and it answers the question of each second (`ping`) with a frame. An engine that has no first frame at the
-     * end, or has not answered the question that it got 3 seconds before the end, counts as an engine without a WebGL
-     * context. (Safari on a machine without a GPU: a worker draws one frame and then takes no messages and draws
+     * frame, and it answers the question of each second (`ping`) in an animation frame, which draws nothing when the
+     * map is at rest (#2562). An engine that has no first frame at the end, or has not answered the question that it got
+     * 3 seconds before the end, counts as an engine without a WebGL context. (Safari on a machine without a GPU: a worker draws one frame and then takes no messages and draws
      * nothing, and no event says so.)
      *
      * A second counts only while the page is visible and the map has a size, because an engine draws no frame without
@@ -731,6 +733,7 @@ export class Map {
         if (this.rulesSent) this.sendRequestRules();
         if (this.wantsFrames) this.post({type: 'frames', on: true});
         if (this.wantsTiles) this.post({type: 'tileLoads', on: true});
+        if (this.beforeFrame) this.post({type: 'beforeFrames', on: true});
         if (this.videos) this.videos.frame();
         for (const source of Object.keys(this.featureStates)) this.post({type: 'featureState', source, states: this.featureStates[source], replace: true});
         // (The padding of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
@@ -1331,8 +1334,11 @@ export class Map {
      */
     cameraForBounds(bounds: LngLatBoundsInput, o: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} = {}) {
         // The map's own padding already moves the center; padding given here is on top of it.
-        const pad = sides(o.padding), own = this.tr.padding, bearing = o.bearing || 0, off = o.offset;
-        return {...fitBox(LngLatBounds.convert(bounds).toArray().flat(), this.tr.width, this.tr.height, pad.map((v, i) => v + own[i]), pad, o.maxZoom ?? this.tr.maxZoom, bearing, off ? Array.isArray(off) ? off : [off.x, off.y] : undefined, this.tr.proj), bearing};
+        const pad = sides(o.padding), own = this.tr.padding, bearing = o.bearing || 0, off = o.offset, tr = this.tr;
+        const box = LngLatBounds.convert(bounds).toArray().flat(), all = pad.map((v, i) => v + own[i]), max = o.maxZoom ?? tr.maxZoom, by = off ? Array.isArray(off) ? off as [number, number] : [off.x, off.y] as [number, number] : undefined;
+        const fit = fitBox(box, tr.width, tr.height, all, pad, max, bearing, by, tr.proj);
+        // On the globe and in a flat projection, the part that draws it takes the fit further (`fit` of globe.ts and reproject.ts, #2776).
+        return {...tr.globe && tr.globeStops ? tr.globe.fit(tr, box, fit, all, pad, max, bearing, by) : fit, bearing};
     }
     fitBounds(bounds: Parameters<Map['cameraForBounds']>[0], o: Parameters<Map['cameraForBounds']>[1] & {duration?: number} = {}) {
         return this.easeTo({...this.cameraForBounds(bounds, o), duration: o.duration ?? 800});
@@ -1600,12 +1606,24 @@ export class Map {
         const type = this.rawStyle?.projection?.type, stops = globeStops(type);
         this.tr.globeStops = stops;
         this.setProj(type);
+        // (A projection of `addProjection` waits for its code. A newer projection of the style replaces it meanwhile.)
         const wait = crsWait(type);
-        if (wait) return wait.then(() => this.removed || this.setProj(type, true));
-        if (!stops || this.tr.globe) return Promise.resolve();
-        return import('./globe.ts').then(m => { if (!this.removed) this.tr.globe = m; }, error => this.fire('error', {error}));
+        if (wait) return wait.then(() => { if (!this.removed && this.rawStyle?.projection?.type === type) this.setProj(type, true); });
+        // (A flat projection that the map draws from Mercator tiles has its own code, reproject.ts. The page calls only
+        // the functions of the camera, which that code has: the renderer takes the rest from globe.ts.)
+        const flat = flatName(type), code = stops ? flat ?? 'globe' : this.globeName;
+        if (code === this.globeName) return this.globeLoad;
+        this.globeName = code; this.tr.globe = undefined;
+        return this.globeLoad = (flat ? import('./reproject.ts').then(m => m.of(flat) as unknown as typeof import('./globe.ts')) : import('./globe.ts'))
+            .then(m => { if (!this.removed && this.globeName === code) this.tr.globe = m; }, error => this.fire('error', {error}));
     }
-    /** Sets the projection of the camera on this thread (and keeps the camera in its world with `fit`), and moves the markers and popups when it changes. */
+    /** The code that `tr.globe` has or waits for (`globe`, or the name of a flat projection), and its load. */
+    private globeName?: string;
+    private globeLoad: Promise<unknown> = Promise.resolve();
+    /**
+     * Sets the projection of the camera on this thread (and keeps the camera in its world with `fit`), and moves the
+     * markers and popups when it changes.
+     */
     private setProj(type: unknown, fit?: boolean) {
         const P = projectionOf(type), was = this.tr.proj;
         this.tr.proj = P;
@@ -1623,8 +1641,10 @@ export class Map {
         console.warn(`[map-jr-gl] E238 The style has the projection ${JSON.stringify(t)}, which is not supported, so the map uses "mercator".`);
     }
     /**
-     * Sets the projection of the style, as MapLibre GL JS does: `{type: 'globe'}`, `{type: 'identity'}`, a name of
-     * `addProjection`, or `null` for the default (Mercator). Fires `projectiontransition` when the name of the projection changes.
+     * Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'`
+     * or the name of a projection of `addProjection`. As in MapLibre GL JS, `null` is the default (Mercator), and the
+     * call fires `projectiontransition` when the name of the projection changes. MapLibre GL JS does not have
+     * `equal-earth` and `equirectangular`.
      */
     setProjection(projection?: ProjectionSpecification | null) {
         const name = projectionName(projection?.type);
@@ -1637,7 +1657,12 @@ export class Map {
             const was = projectionName(s.projection?.type);
             if (projection) s.projection = projection; else delete s.projection;
             // (`project` and `unproject` take the new projection at once, as in MapLibre GL JS.)
-            this.setProj(s.projection?.type, true);
+            // (The code of a globe, of a flat projection or of a projection of `addProjection` loads on demand: `move` fires
+            // when it has, because `project` and `unproject` change then and a control that reads them, as the scale
+            // control does, must read them again.)
+            const type = s.projection?.type, crs = crsWait(type), load = this.globeReady(), code = this.globeName;
+            if (crs || this.tr.globeStops && !this.tr.globe) load.then(() => { if (!this.removed && (crs ? this.rawStyle?.projection?.type === type : this.tr.globe && this.globeName === code)) this.fire('move'); });
+            this.tr.constrain();
             if (name !== was) this.fire('projectiontransition', {newProjection: name});
             // (The tile workers cut the tiles of the globe with the part `subdivide`: the page fetches it once for all of them, #2075.)
             if (globeStops(s.projection?.type) && this.tilePool) { prefetchParts(this.options, s, false); this.tilePool.parts(); }
@@ -2457,7 +2482,7 @@ export class Map {
         // Touch gestures, matching MapLibre's set: one-finger pan, pinch to zoom and (past a threshold) rotate,
         // two fingers moving vertically together to tilt, double-tap to zoom in, two-finger tap to zoom out, and
         // double-tap-then-drag to zoom with one hand.
-        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; start: {x: number; y: number}[]; t0: number; travel: number} | null = null;
+        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; start: {x: number; y: number}[]; t0: number; travel: number} | null = null;
         let lastTap = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
         // With `cooperativeGestures`, a touch that stays one finger is blocked and reported (the hint). The report waits
         // 150 ms from the first finger, because a hand puts its two fingers down one after the other (iOS, #1687), and a
@@ -2492,7 +2517,7 @@ export class Map {
             afterPinch = false;
             if (pointers.size === 1) touches = {two: false, t: now};
             else touches.two = true;
-            rotating = e.button === 2 || e.ctrlKey;
+            rotating = e.button === 2 || (e.ctrlKey && this.dragRotate.isEnabled()); // as in MapLibre GL JS, Ctrl + drag pans when rotation is off
             moved = 0; samples = []; aim = {b: this.tr.bearing, p: this.tr.pitch}; pinch = null; this.held = null; this.turned = 0;
             if (pointerEvent('start', e)) inert = true;
             if (inert) return;
@@ -2578,10 +2603,12 @@ export class Map {
                 if (g.mode === 'pitch') { if (this.touchPitch.isEnabled()) { this.touchPitch.active = true; this.post({type: 'rotate', delta: 0, pitch: -(f.mid.y - g.mid.y) * 0.5}); } }
                 else if (g.mode === 'pinch' && this.touchZoomRotate.isEnabled()) {
                     // (As in MapLibre GL JS, whose touch pan runs together with the pinch, and moves the map and fires the drag
-                    // events while the center of the fingers is 3 px or more from where it began, its `clickTolerance`.)
+                    // events while the center of the fingers is 3 px or more from where it began, its `clickTolerance`.) Once the
+                    // pan has begun, every move of the center pans: the fingers of one touch move arrive one at a time, and the
+                    // move of the second finger brings the center back (#2810).
                     this.touchZoomRotate.active = true; this.dragPan.active = this.dragPan.isEnabled();
                     g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
-                    if (Math.hypot(g.sum.x, g.sum.y) >= 3) this.post({type: 'pan', dx: f.mid.x - g.mid.x, dy: f.mid.y - g.mid.y, x: f.mid.x, y: f.mid.y});
+                    if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) this.post({type: 'pan', dx: f.mid.x - g.mid.x, dy: f.mid.y - g.mid.y, x: f.mid.x, y: f.mid.y});
                     if (f.dist > 0 && g.dist > 0) { const delta = Math.log2(f.dist / g.dist); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
                     let turn = f.angle - g.angle;
                     turn = Math.atan2(Math.sin(turn), Math.cos(turn));
@@ -2885,7 +2912,7 @@ const sheets = new WeakMap<Document, CSSStyleSheet>();
  * `vertical-perspective` or `identity`, and `globe` for an expression (MapLibre makes a globe of each expression). A name that it
  * does not know is `mercator`, which it draws then.
  */
-export const projectionName = (type: unknown): string => Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' ? type : projectionOf(type).name;
+export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' ? type : projectionOf(type).name);
 /** A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. */
 function plain<T>(v: T): T { try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); } }
 

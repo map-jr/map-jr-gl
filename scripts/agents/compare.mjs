@@ -79,7 +79,7 @@ const maps = {};
 let syncing = false;
 for (const [which, lib] of Object.entries(libs)) {
   const tiles = window.compare.tiles[which] = {};
-  const map = maps[which] = new lib.Map({container: which, style: style(which), ...camera, hash: false,
+  const map = maps[which] = new lib.Map({container: which, style: style(which), ...camera, maxPitch: 85, hash: false,
     transformRequest(url, type) { if (type === 'Tile') { const z = /\\/(\\d{1,2})\\/\\d+\\/\\d+(?:\\.\\w+)?(?:[?#]|$)/.exec(url)?.[1] ?? '?'; tiles[z] = (tiles[z] ?? 0) + 1; } return {url}; }});
   map.addControl(new lib.NavigationControl());
   if (q.get('projection') === 'globe') map.on('style.load', () => map.setProjection({type: 'globe'}));

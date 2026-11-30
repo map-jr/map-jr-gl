@@ -4,7 +4,7 @@
  */
 import type {Renderer} from './host.ts';
 import {LOSE_CONTEXT, RARE_LAYERS} from './gl-names.ts';
-import {globeStops} from './geo.ts';
+import {flatName, globeStops} from './geo.ts';
 
 declare const __WORKER_SRC__: string; // the worker's source, embedded only in the standalone build
 declare const __VERSION__: string; // the version of package.json, set by the build
@@ -101,6 +101,7 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         pmtiles: at('pmtiles', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-pmtiles.js?no-inline', import.meta.url)),
         within: at('within', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-within.js?no-inline', import.meta.url)),
         globe: at('globe', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-globe.js?no-inline', import.meta.url)),
+        reproject: at('reproject', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-reproject.js?no-inline', import.meta.url)),
         subdivide: at('subdivide', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-subdivide.js?no-inline', import.meta.url)),
         layers: at('layers', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-layers.js?no-inline', import.meta.url)),
         query: at('query', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-query.js?no-inline', import.meta.url)),
@@ -136,7 +137,7 @@ export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {
     if (style?.terrain && engineWorker) names.push('dem');
     if (engineWorker && Array.isArray(style?.layers) && style.layers.some(l => RARE_LAYERS.test(l?.type))) names.push('layers');
     // (The tile workers cut the tiles of a globe with the part `subdivide`, also when the engine is on the page.)
-    if (globeStops(style?.projection?.type)) names.push('subdivide', ...engineWorker ? ['globe'] : []);
+    if (globeStops(style?.projection?.type)) names.push('subdivide', ...engineWorker ? ['globe', ...flatName(style?.projection?.type) ? ['reproject'] : []] : []);
     for (const name of names) {
         const url = urls[name];
         if (!url || partCode.has(url)) continue;

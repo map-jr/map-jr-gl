@@ -149,6 +149,15 @@ test('legacy identity functions give their default for a value of the wrong type
     assert.equal(composite.eval(0.5, {type: 1, properties: {p: '0'}} as any), -1);
 });
 
+test('legacy functions: the base of a zoom-and-property function curves the zoom and not the property (#2739)', () => {
+    const p = compileProp({base: 2, property: 'p', stops: [[{zoom: 0, value: 0}, 0], [{zoom: 0, value: 10}, 100], [{zoom: 10, value: 0}, 0], [{zoom: 10, value: 10}, 200]]}, 'number', 5);
+    const at = (zoom: number, v: number) => p.eval(zoom, {type: 1, properties: {p: v}} as any);
+    // The values of createFunction of @maplibre/maplibre-gl-style-spec 26.11.0.
+    assert.ok(Math.abs(at(5, 10) - 103.0303) < 1e-3, `zoom 5, p 10: ${at(5, 10)}`);
+    assert.equal(at(0, 5), 50);
+    assert.ok(Math.abs(at(8, 3) - 37.4780) < 1e-3, `zoom 8, p 3: ${at(8, 3)}`);
+});
+
 test('expressions: conversions, type checks and options give the results of the style specification (#562)', () => {
     const run = (e: unknown, properties: Record<string, unknown> = {}, state?: Record<string, unknown>) => compileExpr(e, {dd: false, zoom: false})({zoom: 0, f: {type: 1, properties, state}});
     // An array that is not a colour already has its channels from 0 to 255.

@@ -225,7 +225,7 @@ export class TileBuilder {
             let bytes = req.again && this.recent.get(key) || null;
             const st: TileFetchState = {};
             if (!bytes) {
-                const p = fetchTile(req.url, this.fetchFn, ac.signal, st);
+                const p = fetchTile(req.url, this.fetchFn, ac.signal, st, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined);
                 this.loading.set(key, p);
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
             }

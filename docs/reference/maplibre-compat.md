@@ -126,8 +126,8 @@ library" names a member that MapLibre GL JS does not have.
 | `setEventedParent` | `(parent?: {fire(e: object): unknown; listens?(type: string): boolean} \| null \| undefined, data?: object \| (() => object) \| undefined) => Map` | As in MapLibre GL JS: each event of the map also goes to `parent.fire`, as one object with the fields of `data` (or of what the function `data` returns), while `parent.listens(type)` is true. |
 | `fire` | `(type: string \| {type: string}, data?: Record<string, unknown>) => void \| PromiseLike<unknown>` | Calls the listeners of the event `type` with `data` as the event, as in MapLibre GL JS. |
 | `setMissingStyleImageResolver` | `(resolver: ((id: string) => void \| Promise<void>) \| null) => Map` | Sets a function that supplies images on demand, as in MapLibre GL JS. |
-| [`addImage`](#addimage) | `(name: string, source: string \| ImageData \| object \| CanvasImageSource, options?: ImageOptions \| undefined) => Promise<Map>` | Makes an image available to `icon-image` under `name`, and returns a promise of the map; MapLibre GL JS returns the map. The `object` has the members `width`, `height` and `data`. |
-| `updateImage` | `(name: string, image: string \| ImageData \| {width: number; height: number; data: Uint8Array<ArrayBufferLike> \| Uint8ClampedArray<ArrayBufferLike>} \| CanvasImageSource) => Promise<Map>` | Replaces the pixels of an image added earlier and keeps its options. |
+| [`addImage`](#addimage) | `(name: string, image: string \| ImageData \| StyleImageInterface \| object \| CanvasImageSource, options?: ImageOptions \| undefined) => Promise<Map>` | Makes an image available to `icon-image` under `name`, and returns a promise of the map; MapLibre GL JS returns the map. The `object` has the members `width`, `height` and `data`. |
+| `updateImage` | `(name: string, image: string \| ImageData \| StyleImageInterface \| object \| CanvasImageSource) => Promise<Map>` | Replaces the pixels of an image added earlier and keeps its options. The `object` has the members `width`, `height` and `data`. |
 | `removeImage` | `(name: string) => Map` | Removes an image that `addImage` added. |
 | `addControl` | `(control: Control, position?: ControlPosition \| undefined) => Map` | Adds a control to a corner of the map, as in MapLibre GL JS. |
 | `addLayer` | `(layer: AddLayerObject, beforeId?: string \| undefined) => Map` | Adds a style layer below the layer `beforeId`, or on top when `beforeId` is left out, as in MapLibre GL JS. |
@@ -234,7 +234,7 @@ library" names a member that MapLibre GL JS does not have.
 | `isStyleLoaded` | `() => boolean` | Whether the style has loaded. |
 | `areTilesLoaded` | `() => boolean` | Whether the tiles of the current view have loaded. |
 | `triggerRepaint` | `() => void` | Draws the map again in the next frame. |
-| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style, as MapLibre GL JS does: `{type: 'globe'}`, `{type: 'identity'}`, a name of `addProjection`, or `null` for the default (Mercator). |
+| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'` or the name of a projection of `addProjection`. |
 | `getProjection` | `() => ProjectionSpecification \| undefined` | The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. |
 | `removeFeatureState` | `(target: {source: string; sourceLayer?: string; id?: string \| number}, key?: string \| undefined) => Map` | Removes one key of a feature's state, a feature's whole state (no `key`), or all state of a source (no `id`). |
 | `getGlobalState` | `() => Record<string, unknown>` | The values `global-state` expressions read: the style's `state` defaults with anything set since. |
@@ -364,7 +364,10 @@ map.on('load', async () => {
 });
 ```
 
-An image that draws itself with WebGL (`renderWithWebGL`) is not supported, and the promise rejects.
+An image whose `data` has `renderWithWebGL` (`StyleImageWebGLData`) draws itself with WebGL into its place in the
+texture of the images, as in MapLibre GL JS. Such an image needs the WebGL context of the map, so a map that draws in a
+worker starts again on the main thread at the first such image, as it does for a custom layer (see
+[`addImage` with an image that draws with WebGL](./maplibre-differences.md#addimage-with-an-image-that-draws-with-webgl)).
 
 ## Video and canvas sources
 

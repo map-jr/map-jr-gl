@@ -1,5 +1,5 @@
 import type {LngLatBoundsInput} from './lnglat.ts';
-import {Transform, fitBox, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo.ts';
+import {MAX_PITCH, Transform, fitBox, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style.ts';
 import {TileBuilder} from './tiles.ts';
 import type {TileImage, TileIR} from './tile.ts';
@@ -59,10 +59,15 @@ export interface RenderOptionsBase {
      */
     bearing?: number;
     /**
-     * The pitch of the view in degrees, from 0 to 60. A larger value is drawn at 60, the default `maxPitch` of the map.
+     * The pitch of the view in degrees, from 0 to `maxPitch`. A larger value is drawn at `maxPitch`.
      * @default 0
      */
     pitch?: number;
+    /**
+     * The largest pitch in degrees, as `maxPitch` of the description. A `pitch` above it is drawn at it, and the limit is at most 180.
+     * @default 60
+     */
+    maxPitch?: number | null;
     /**
      * The roll of the view in degrees: the turn of the camera about its line of sight.
      * @default 0
@@ -312,6 +317,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const layers = style.layers.map(compileLayer).filter((l): l is CompiledLayer => !!l);
     const tr = new Transform();
     tr.width = o.width; tr.height = o.height;
+    tr.maxPitch = Math.min(MAX_PITCH, o.maxPitch ?? 60);
     // A pitch that is not a number would leave the view with a pitch of NaN and draw nothing.
     let pitch = o.pitch;
     if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; console.warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }
@@ -550,7 +556,7 @@ export function firstViewOptions(description: MapDescription, options: Descripti
         bounds: fit ? fit as LngLatBoundsInput : undefined, padding: d.initialView?.fitPadding, fitMaxZoom: d.initialView?.fitMaxZoom, width, height,
         images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: d.terrain, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily,
         attribution: d.attribution === false ? false : attribution, colorScheme: d.colorScheme ?? 'light', globalState: d.globalState as Record<string, unknown> | null | undefined,
-        controls: (d.controls ?? []) as ControlSpec[], locale: d.locale, label: rest.label ?? d.locale?.['Map.Title'], nonce: d.nonce, minZoom: d.minZoom, maxZoom: d.maxZoom, projection: d.projection as {type?: unknown} | null | undefined,
+        controls: (d.controls ?? []) as ControlSpec[], locale: d.locale, label: rest.label ?? d.locale?.['Map.Title'], nonce: d.nonce, minZoom: d.minZoom, maxZoom: d.maxZoom, maxPitch: d.maxPitch, projection: d.projection as {type?: unknown} | null | undefined,
         attributionOptions: d.attribution === false ? undefined : d.attribution as AttributionOptions | undefined};
 }
 

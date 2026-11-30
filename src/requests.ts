@@ -42,9 +42,15 @@ function fetchRules(rules: () => RequestRules | undefined, ask: Ask, kind: strin
         if (a.error) throw Object.assign(new Error(r.protocols.includes(url.slice(0, url.indexOf(':'))) ? `the protocol rejected it: ${a.error}` : `transformRequest threw: ${a.error}`), {final: true});
         // (A response cannot hold an image that a protocol returned: `fetchTile` reads it from the member `image`.)
         if (a.data) return a.data instanceof ArrayBuffer ? new Response(a.data) : Object.assign(new Response(), {image: a.data});
-        return fetch(a.url ?? url, {...init, headers: {...a.headers, ...(init?.headers as Record<string, string> | undefined)}, credentials: a.credentials, referrerPolicy: a.referrerPolicy ?? init?.referrerPolicy});
+        return fetch(a.url ?? url, {...init, headers: withHeaders(a.headers, init?.headers as Record<string, string> | undefined), credentials: a.credentials, referrerPolicy: a.referrerPolicy ?? init?.referrerPolicy});
     };
 }
+
+/** The headers of `transformRequest` and of the request itself. The header `Accept` of the request is a default, as in MapLibre GL JS: the one of `transformRequest` replaces it, whatever its case. */
+const withHeaders = (own?: Record<string, string>, init?: Record<string, string>) => {
+    const set = own && Object.keys(own).some(k => k.toLowerCase() === 'accept');
+    return {...own, ...(set && init ? Object.fromEntries(Object.entries(init).filter(([k]) => k.toLowerCase() !== 'accept')) : init)};
+};
 
 /**
  * A `fetch` that fails when the response, its body included, has not arrived after `ms` milliseconds. The request is

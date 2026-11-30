@@ -275,13 +275,15 @@ registry is the same for every map of the page.
   units of the CRS.
 - Markers, popups, `project`, `unproject` and the queries take lng/lat as on any other map, and the map converts them
   with `projection`.
-- The map has no copies of the world, and the camera stays inside the square of tile 0/0/0.
+- The map has no copies of the world. The center of the map stays inside the square of tile 0/0/0, and the view can
+  show the space around it, as in MapLibre GL JS. With `maxBounds`, the view stays inside the bounds.
 - A map in such a projection renders on the main thread, because the converter is a function of the page. A map that
   renders in a worker moves to the main thread when its style gets such a projection.
 - The tile workers cut a GeoJSON source in the projection only when the projection has `definition` and a script of
   [`importScriptInWorkers`](#importscriptinworkers) sets a projection handler. Without them, the source is drawn in
   the wrong place, and the tile workers warn once.
-- The scale control uses the meters of the tile grid, which are the same everywhere in the map.
+- The scale control measures the distance on the ground between the two ends of its bar at the center of the map, as
+  in MapLibre GL JS.
 
 The name needs a colon (`EPSG:3413`, `custom:floor-plan`): names without a colon are for the built-in projections.
 3D terrain, the expression `within` and custom layers are not adapted to such a projection (see

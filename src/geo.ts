@@ -160,12 +160,23 @@ export const touches = (a: TileID, b: TileID) => {
 
 
 /**
+ * The name of the projection `type` of a style when it is a flat projection that the map draws from Mercator tiles
+ * (reproject.ts), which uses the path of the globe. An `interpolate` on `zoom` between such a name and `mercator` has
+ * that name, and its stops say where the map turns into Mercator (see `globeStops`).
+ */
+export const flatName = (type: unknown): string | undefined => Array.isArray(type) ? type.map(flatName).find(v => v) : type === 'equal-earth' || type === 'equirectangular' ? type : undefined;
+
+/**
  * How much of a globe the projection `type` of a style draws, as stops [zoom, globeness, ...] (1 is the globe, 0 is
- * Mercator), or null for Mercator. `globe` turns into Mercator between zoom 11 and 12, as in MapLibre GL JS. An
- * `interpolate` on `zoom` between the names gives its stops; another expression gives the stops of `globe`.
+ * Mercator), or null for Mercator. `globe` turns into Mercator between zoom 11 and 12, as in MapLibre GL JS. The flat
+ * projections `equal-earth` and `equirectangular` turn into Mercator between zoom 4 and 8, as
+ * `['interpolate', ['linear'], ['zoom'], 4, name, 8, 'mercator']` does, because their shape differs more from
+ * Mercator than the globe's does at zoom 11 (#2771). An `interpolate` on `zoom` between the names gives its stops;
+ * another expression gives the stops of `globe`.
  */
 export function globeStops(type: unknown): number[] | null {
     if (type === 'globe') return [11, 1, 12, 0];
+    if (typeof type == 'string' && flatName(type)) return [4, 1, 8, 0];
     if (type === 'vertical-perspective') return [0, 1];
     if (!Array.isArray(type)) return null;
     if (type[0] === 'interpolate' && type[2]?.[0] === 'zoom') {
@@ -281,7 +292,8 @@ export class Transform {
     }
 
     /** The lowest zoom: `minZoom`, or the zoom at which the world is as tall as the view (not on a globe, which can be smaller than the view). */
-    get zoomFloor() { return globenessAt(this.globeStops, this.minZoom) ? this.minZoom : Math.max(this.minZoom, Math.log2(this.height / TILE_SIZE)); }
+    // (A world that does not repeat, as that of `identity`, can be less tall than the view, as in MapLibre GL JS.)
+    get zoomFloor() { return globenessAt(this.globeStops, this.minZoom) || !this.proj.wraps ? this.minZoom : Math.max(this.minZoom, Math.log2(this.height / TILE_SIZE)); }
 
     /** Keeps the view on the map, and inside `maxBounds` if there are any (as MapLibre GL JS does). */
     /** A function that replaces this constraint (`setTransformConstrain` of the compat entry). */
@@ -305,8 +317,17 @@ export class Transform {
             this.lat = clamp(this.lat, -max, max);
             return;
         }
-        const P = this.proj, L = P.maxLat, half = Math.min(0.5, this.height / 2 / this.worldSize), y = P.y(this.lng, this.lat = clamp(this.lat, -L, L)), inside = clamp(y, half, 1 - half);
-        // (In a CRS the latitude alone does not move the center along y: the box below keeps it inside the world.)
+        const P = this.proj, L = P.maxLat;
+        // A world that does not repeat (`identity`, a projection of `addProjection`) only keeps the center inside its
+        // square when there are no bounds, and the view can show the space around the square, as MapLibre's
+        // constrainToWorldSquare does.
+        if (!P.wraps && !this.maxBounds) {
+            const x = this.mx, y = this.my, cx = clamp(x, 0, 1), cy = clamp(y, 0, 1);
+            if (cx !== x || cy !== y) [this.lng, this.lat] = this.toLngLat(cx, cy);
+            return;
+        }
+        const half = Math.min(0.5, this.height / 2 / this.worldSize), y = P.y(this.lng, this.lat = clamp(this.lat, -L, L)), inside = clamp(y, half, 1 - half);
+        // (In a CRS the latitude alone does not move the center along y: the box of `maxBounds` below keeps it inside.)
         if (inside !== y && !P.c) this.lat = P.lat(this.mx, inside);
         // (Without copies, the world of the projection: -180..180 in Mercator.)
         const W = P.lng(1, 0.5) - 1e-10, b = this.maxBounds ?? (this.copies ? null : [-W, -L, W, L]);
@@ -318,10 +339,9 @@ export class Transform {
         // As in MapLibre, both edges are wrapped into one world, and an east edge west of the west edge (bounds that
         // cross the antimeridian) lies one world further east. The center is then wrapped to the copy nearest the bounds.
         const ws = this.worldSize, wrap = (v: number, lo: number) => { const r = ((v - lo) % ws + ws) % ws + lo; return r === lo ? lo + ws : r; };
-        let x0 = wrap(P.x(b[0], b[3]) * ws, 0), y0 = P.y(b[0], b[3]) * ws, y1 = P.y(b[2], b[1]) * ws, x1 = wrap(P.x(b[2], b[1]) * ws, 0);
+        const x0 = wrap(P.x(b[0], b[3]) * ws, 0), y0 = P.y(b[0], b[3]) * ws, y1 = P.y(b[2], b[1]) * ws;
+        let x1 = wrap(P.x(b[2], b[1]) * ws, 0);
         if (x1 <= x0) x1 += ws;
-        // (The world of a CRS is its square, whose edges are not lines of longitude and latitude.)
-        if (P.c && !this.maxBounds) x0 = y0 = 0, x1 = y1 = ws;
         const sx = x1 - x0 < vw ? vw / (x1 - x0) : 0, sy = y1 - y0 < vh ? vh / (y1 - y0) : 0;
         const xw = this.copies ? wrap(this.mx * ws, (x0 + x1 - ws) / 2) : this.mx * ws;
         let x = xw, y2 = this.my * ws;
@@ -696,7 +716,8 @@ export class Transform {
     /** `tileSize` shifts the zoom level chosen: 256px tiles are fetched one level deeper than 512px ones. */
     tileCover(minzoom: number, maxzoom: number, tileSize = TILE_SIZE, round = false, lod?: number[]): TileID[] {
         const all = this.cover(minzoom, maxzoom, tileSize, round, lod);
-        return this.copies ? all : all.filter(t => !t.w);
+        // (With a flat projection of reproject.ts, a tile of another world is the part of the world past the meridian opposite the center, and not a copy.)
+        return this.copies || this.globeness ? all : all.filter(t => !t.w);
     }
     private cover(minzoom: number, maxzoom: number, tileSize: number, round: boolean, lod?: number[]): TileID[] {
         // Image tiles switch level at the half-way point (as MapLibre does) so they are never stretched more than about 1.4x.
