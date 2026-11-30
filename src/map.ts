@@ -644,15 +644,15 @@ export class Map {
 
     /** The engine of the last start has drawn a frame. */
     private drew = false;
-    /** The number of the last `ping` that the engine has answered with a frame. */
+    /** The number of the last `ping` that the engine has answered. */
     private pong = 0;
     private lostAt = 0;
     private watchTurn = 0;
     /**
      * Watches a new engine. With `limit`, the engine must show for that many seconds that it draws: it reports its first
-     * frame, and it answers the question of each second (`ping`) with a frame. An engine that has no first frame at the
-     * end, or has not answered the question that it got 3 seconds before the end, counts as an engine without a WebGL
-     * context. (Safari on a machine without a GPU: a worker draws one frame and then takes no messages and draws
+     * frame, and it answers the question of each second (`ping`) in an animation frame, which draws nothing when the
+     * map is at rest (#2562). An engine that has no first frame at the end, or has not answered the question that it got
+     * 3 seconds before the end, counts as an engine without a WebGL context. (Safari on a machine without a GPU: a worker draws one frame and then takes no messages and draws
      * nothing, and no event says so.)
      *
      * A second counts only while the page is visible and the map has a size, because an engine draws no frame without
