@@ -1525,7 +1525,7 @@ export class GLRenderer {
             if (patterned) {
                 // The fills of all batches first, then the edges in the pattern, unless the style has an outline color
                 // (drawn by the edge pass below). As in MapLibre GL JS, a later batch does not cover the edges of an earlier one.
-                const own = !L.p.outline.dd && L.p.outline.eval(zoom)[3] <= 0;
+                const own = !L.outlined;
                 for (const edges of own ? [false, true] : [false]) for (const it of items) for (const b of parts(it, L.id)) {
                     if (edges && !b.edgeVao) continue;
                     // (fill-opacity is in u_fade.y; fill-color colors a distance-field image.)
@@ -1694,10 +1694,10 @@ export class GLRenderer {
                 // Edge pass: the style's outline color if it has one, otherwise the fill's own color as antialiasing. As in
                 // MapLibre GL JS, fill-antialias false draws no edges, also with a fill-outline-color.
                 // An outline color or an opacity that depends on the feature is in the edge colors of the batch (`Batch.edge`).
-                const oc = L.p.outline.eval(zoom), explicit = L.p.outline.dd || oc[3] > 0, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
+                const oc = L.p.outline.eval(zoom), explicit = L.outlined, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
                 const col = explicit ? [oc[0], oc[1], oc[2], oc[3] * op] : color(L), each = [1, 1, 1, op];
                 for (const it of items) for (const b of parts(it, L.id)) {
-                    if (!b.edgeVao || outside?.get(it)?.has(b)) continue;
+                    if (!b.edgeVao || outside?.get(it)?.has(b) || explicit && !b.edge && col[3] <= 0) continue;
                     const u = use('edge');
                     gl.uniform4fv(u.u_color, b.edge ? each : col);
                     gl.uniform2f(u.u_world, target[0], target[1]);
