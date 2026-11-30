@@ -84,7 +84,7 @@ export type Command =
     | {type: 'frames'; on: boolean}
     /** Asks for a `beforeFrame` event before each frame (images with `render()`, #2128). The frame does not wait for the page. */
     | {type: 'beforeFrames'; on: boolean}
-    /** Asks for a `pong` event with the same number after the next frame that the engine has drawn to its end. */
+    /** Asks for a `pong` event with the same number: in the next animation frame when the engine has drawn and has no frame planned, otherwise after the next frame that it has drawn to its end. */
     | {type: 'ping'; n: number}
     /** In a worker: answers with the next frame that is drawn, encoded as an image (a Blob), taken in the same task as the frame (#965). */
     | {type: 'snapshot'; id: number; mime: string; quality?: number}
@@ -120,7 +120,7 @@ export type EngineEvent =
     | {type: 'beforeFrame'; images: string[]}
     /** The tile workers have indexed the data of the last `geojson` command for this source. The page sends the next data then. */
     | {type: 'geojsonDone'; source: string}
-    /** The engine has drawn a frame to its end after the `ping` command with this number. */
+    /** The engine still takes commands and runs its animation frames, and has its context, after the `ping` command with this number. */
     | {type: 'pong'; n: number}
     /** The browser took the WebGL context away (for example, a phone that needs the memory). The page starts the map again. */
     | {type: 'contextlost'}
@@ -1152,7 +1152,14 @@ export class Engine {
                 return;
             case 'frames': this.reportFrames = c.on; break;
             case 'beforeFrames': this.preFrames = c.on; break;
-            case 'ping': this.pinged = c.n; break; // (and a frame follows)
+            case 'ping':
+                // An engine that has drawn and has no frame planned answers in its next animation frame, with no new
+                // drawing: the answer shows that the worker still takes messages, runs its animation frames and has its
+                // context, and a map at rest draws no frame for it (#2562). Otherwise the next frame answers.
+                this.pinged = c.n;
+                if (!this.drew || this.scheduled) break;
+                raf(() => this.pong());
+                return;
             case 'snapshot': this.shots.push(c); break;
             case 'requests': this.rules = c.rules; for (const b of this.backends) b.setRequests(c.rules, this.ask); break;
             case 'resourceResult': this.asked.get(c.id)?.(c); this.asked.delete(c.id); break;
@@ -1257,6 +1264,10 @@ export class Engine {
      * A repaint for any other reason (a command, a tile that arrives, a timer) makes the planned frame a usual one, which
      * calls `render()`, as MapLibre GL JS does in every frame (#2315).
      */
+    /** Answers the last `ping` while the context is there. */
+    private pong() {
+        if (this.pinged && !this.removed && !this.renderer.gl.isContextLost()) { this.emit({type: 'pong', n: this.pinged}); this.pinged = 0; }
+    }
     private extraFrame() { if (!this.scheduled) { this.repaint(); this.skipPreFrame = true; } }
     repaint() {
         this.skipPreFrame = false;
@@ -2132,7 +2143,7 @@ export class Engine {
         if (!this.renderer.gl.isContextLost()) {
             if (this.reportFrames || !this.drew) { this.drew = true; this.emit({type: 'frame'}); }
             // (The answer to `ping`: this worker still takes messages and still draws.)
-            if (this.pinged) { this.emit({type: 'pong', n: this.pinged}); this.pinged = 0; }
+            this.pong();
             // (The bitmap is copied when `convertToBlob` is called, before the drawing buffer goes to the page and is cleared.
             // WebKit gives blank pixels for the canvas of the page whose control went to a worker; #965.)
             for (const c of this.shots.splice(0)) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})

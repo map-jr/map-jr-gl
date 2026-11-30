@@ -6103,6 +6103,33 @@ for (const renderer of ['worker', 'main']) {
     } catch (e) { check('the frames of a map at rest with slow page frames were counted', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
+// The worker renderer asks its engine each second for 5 s after the start whether it still draws (`ping`, for Safari;
+// #146). An engine at rest answers in an animation frame with no drawing (#2562): before, each question drew a frame.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const out = await page.evaluate(async () => {
+            const record = window.__mapJrDebug = [], wait = ms => new Promise(r => setTimeout(r, ms));
+            const lib = await import('/dist/map-jr-gl.dev.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const map = lib.createMap(el, {style, renderer: 'worker', attribution: false});
+            await new Promise(r => { const off = map.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); });
+            let n = 0;
+            map.listen('render', () => n++);
+            await wait(300);
+            n = 0;
+            await wait(5000);
+            const renderer = map.state.get().renderer, pongs = record.filter(e => e[1] === 'engine: pong').map(e => e[2]);
+            map.destroy(); delete window.__mapJrDebug;
+            return {renderer, renders: n, pongs};
+        });
+        check('the worker renderer at rest draws no frame for the questions of its first 5 s, and answers each of them (#2562)',
+            out.renderer === 'main' /* a browser that cannot draw in a worker */ || (out.renderer === 'worker' && out.renders <= 1 && out.pongs.length >= 5), JSON.stringify(out));
+    } catch (e) { check('the frames of a worker map at rest during the questions of its first 5 s were counted', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // The style sheet goes into the root node of the container (#47): a map in a shadow root has styled controls, also when
 // its container is attached to the shadow root after the map is made. A page with `style-src 'nonce-x'` and the option
 // `nonce: 'x'` has styled controls, with a constructed style sheet and with a `<style>` element (no adoptedStyleSheets).
