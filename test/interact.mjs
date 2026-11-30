@@ -1462,10 +1462,43 @@ for (const mode of renderers) {
     check(`[${mode}] attribution links keep the colour of the control under a page rule for a`, !!linkColour.link && linkColour.link === linkColour.control, JSON.stringify(linkColour));
     const img = await page.evaluate(() => window.map.addImage('star', '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="gold"/></svg>').then(() => true, e => String(e)));
     check(`[${mode}] addImage accepts an SVG`, img === true, String(img));
-    const gl = await page.evaluate(() => Promise.resolve().then(() => window.map.addImage('gl', {width: 1, height: 1, data: {renderWithWebGL() {}}})).then(() => 'resolved', e => String(e.message)));
     const arr = await page.evaluate(() => window.map.addImage('arr', {width: 1, height: 1, data: [255, 0, 0, 255]}).then(() => true, e => String(e)));
     check(`[${mode}] addImage accepts a plain array of pixels (#442)`, arr === true, String(arr));
-    check(`[${mode}] addImage with an image that draws with WebGL rejects with a clear error (#442)`, gl === '[map-jr-gl] E464 https://map-jr.org/e/464 image="gl"', gl);
+    // #2784: an image whose data has renderWithWebGL (StyleImageWebGLData) draws into its place in the texture of the images
+    // with the context of the map, as in MapLibre GL JS; the map moves to the main renderer for it. (A map of its own: the
+    // move starts the map again.) The image paints its place red; the icon covers the center of a black map.
+    const webgl = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'}));
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}, {id: 'icon', type: 'symbol', source: 'p', layout: {'icon-image': 'gl'}}]}});
+        const idle = what => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle within 30 s ${what} in the check "an image that draws with WebGL"`)), 30000); });
+        await idle('at the start');
+        const log = {targets: [], renders: 0, error: ''};
+        m.on('error', e => { log.error = String(e.error?.message ?? e.error); });
+        await m.addImage('gl', {width: 32, height: 32, render() { log.renders++; return false; }, data: {renderWithWebGL({gl, texture, x, y, width, height}) {
+            log.targets.push({x, y, width, height, context: gl.canvas === m.getCanvas(), texture: gl.isTexture(texture)});
+            const fb = gl.createFramebuffer();
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+            gl.enable(gl.SCISSOR_TEST); gl.scissor(x, y, width, height);
+            gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.disable(gl.SCISSOR_TEST); gl.deleteFramebuffer(fb);
+        }}});
+        const t0 = performance.now();
+        while (!log.targets.length && performance.now() - t0 < 20000) { m.triggerRepaint(); await new Promise(r => setTimeout(r, 100)); }
+        m.triggerRepaint();
+        await idle('after addImage');
+        const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+        g.drawImage(bmp, 0, 0);
+        const at = (fx, fy) => [...g.getImageData(Math.round(bmp.width * fx), Math.round(bmp.height * fy), 1, 1).data.slice(0, 3)];
+        const result = {renderer: m.renderer, center: at(0.5, 0.5), corner: at(0.1, 0.1), ...log, targets: log.targets.slice(0, 2), drawn: log.targets.length};
+        m.remove(); el.remove();
+        return result;
+    }, mode).catch(e => ({error: String(e.message)}));
+    check(`[${mode}] an image that draws with WebGL (renderWithWebGL) draws into its place with the context of the map (#2784)`, webgl.renderer === 'main' && !webgl.error && webgl.renders >= 1
+        && webgl.targets?.[0]?.width === 32 && webgl.targets[0].height === 32 && webgl.targets[0].context && webgl.targets[0].texture
+        && webgl.center[0] > 200 && webgl.center[1] < 40 && webgl.corner.every(v => v < 40), JSON.stringify(webgl));
     // #2236: render() runs only for an image that a layer uses, as in MapLibre GL JS. The checks below use each image in a
     // transparent background layer (`useImage`).
     const unused = await page.evaluate(async () => {
@@ -1529,6 +1562,26 @@ for (const mode of renderers) {
         return {first: r0, renders: renders - r0, frames};
     }, mode);
     check(`[${mode}] new pixels of render() do not repaint the map (#2279)`, still.first >= 1 && still.renders <= 3, JSON.stringify(still));
+    // #2784: render() runs in the frame after the first frame that draws the image, so that an image whose render() calls
+    // triggerRepaint() animates without another cause of frames (the event before a frame names the images of the frame
+    // before it). The image comes before the layer that shows it, as on the example page "Animate an icon on the GPU".
+    const starts = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'}));
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: []}});
+        await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "render() of a new image runs"')), 30000); });
+        // (Slow frames, as with WebGL in software on a large map: with them, the main renderer called render() of an image
+        // that a new tile shows not once before this fix.)
+        m.on('render', () => { for (const t = performance.now(); performance.now() - t < 120;); });
+        let renders = 0;
+        await m.addImage('pulse', {width: 2, height: 2, data: new Uint8Array(16), render() { renders++; m.triggerRepaint(); return false; }});
+        m.addSource('p', {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}});
+        m.addLayer({id: 'icon', type: 'symbol', source: 'p', layout: {'icon-image': 'pulse'}});
+        await new Promise(r => setTimeout(r, 2000));
+        m.remove(); el.remove();
+        return renders;
+    }, mode).catch(e => String(e.message));
+    check(`[${mode}] render() of an image that a new tile shows starts to run without another repaint (#2784)`, starts >= 3, String(starts));
     // #2128: on the main renderer render() of an image runs before the frame, as in MapLibre GL JS, so that its pixels are in
     // that frame (the worker renderer does not wait, by the decision on #2128). (The listener of `render` is added before the
     // image: a hook on `render` would run after it.)

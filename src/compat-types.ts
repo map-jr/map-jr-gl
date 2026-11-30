@@ -354,12 +354,22 @@ export type CanvasSourceSpecification = {type: 'canvas'; coordinates: Coordinate
  * returns true and the pixels changed, the map reads `data` again and draws it in the next frame. As in MapLibre GL JS, this does not repaint:
  * call `map.triggerRepaint()` to animate. Unlike MapLibre GL JS, `render` runs after a frame and not before it, so new
  * pixels show one frame later; it runs also while no layer uses the image; and `setStyle` keeps the image with `diff` and
- * drops it with `diff: false`, and neither calls `onRemove`. A `data` that is not pixels (the WebGL form of MapLibre GL JS) is not supported.
+ * drops it with `diff: false`, and neither calls `onRemove`. A `data` with `renderWithWebGL` (`StyleImageWebGLData`) draws the
+ * image with WebGL into its place in the texture of the images: the map moves to the main-thread renderer for it.
  */
 export interface StyleImageInterface {
-    width: number; height: number; data: Uint8Array | Uint8ClampedArray;
+    width: number; height: number; data: Uint8Array | Uint8ClampedArray | StyleImageWebGLData;
     render?: () => boolean; onAdd?: (map: Map, id: string) => void; onRemove?: () => void;
 }
+/** Where `renderWithWebGL` draws: the WebGL context of the map, the texture of the images, and the place of the image in it, in pixels (`x` and `y` count from the first row of the texture). */
+export type StyleImageWebGLTarget = {gl: WebGL2RenderingContext; texture: WebGLTexture; x: number; y: number; width: number; height: number};
+/**
+ * The `data` of a `StyleImageInterface` that draws itself with WebGL, as in MapLibre GL JS. `renderWithWebGL` draws
+ * `width` × `height` premultiplied pixels at `x`, `y` of `texture`. It runs before the first frame after the image gets
+ * its place in the texture, and again when `render()` returns `true`. The GL state is that of a custom layer, and the
+ * map restores its own state after the call.
+ */
+export type StyleImageWebGLData = {renderWithWebGL: (target: StyleImageWebGLTarget) => void};
 /**
  * The `data` of what `map.getImage` returns. An image that was added as pixels, a canvas, an image element or a bitmap
  * has `{width, height, data}` with RGBA pixels. An image that was added as a URL or as SVG text has that string.

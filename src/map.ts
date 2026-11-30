@@ -467,6 +467,8 @@ export class Map {
             const c = o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined ? sc : o;
             if (c.center !== undefined || c.zoom !== undefined) this.tr.set(c.center ?? [0, 0], c.zoom ?? 0, c.bearing ?? 0, c.pitch ?? 0, c.roll as number | undefined ?? 0);
         }
+        // (`bounds` on a globe or in a flat projection fits again, now in the projection that the map draws: #2776.)
+        if (this.tr.globe && !this.restarting && o.bounds) { const fit = this.cameraForBounds(o.bounds, {bearing: o.bearing, ...o.fitBoundsOptions}); this.tr.set([fit.center.lng, fit.center.lat], fit.zoom, o.bearing ?? 0, o.pitch ?? 0); }
         if (this.removed) { giveBack(); return; }
         // (A change of the style during that step has its own result, which is newer. The engine gets it after its start.)
         if (restyled === this.restyled) this.resolved = first;
@@ -644,15 +646,15 @@ export class Map {
 
     /** The engine of the last start has drawn a frame. */
     private drew = false;
-    /** The number of the last `ping` that the engine has answered with a frame. */
+    /** The number of the last `ping` that the engine has answered. */
     private pong = 0;
     private lostAt = 0;
     private watchTurn = 0;
     /**
      * Watches a new engine. With `limit`, the engine must show for that many seconds that it draws: it reports its first
-     * frame, and it answers the question of each second (`ping`) with a frame. An engine that has no first frame at the
-     * end, or has not answered the question that it got 3 seconds before the end, counts as an engine without a WebGL
-     * context. (Safari on a machine without a GPU: a worker draws one frame and then takes no messages and draws
+     * frame, and it answers the question of each second (`ping`) in an animation frame, which draws nothing when the
+     * map is at rest (#2562). An engine that has no first frame at the end, or has not answered the question that it got
+     * 3 seconds before the end, counts as an engine without a WebGL context. (Safari on a machine without a GPU: a worker draws one frame and then takes no messages and draws
      * nothing, and no event says so.)
      *
      * A second counts only while the page is visible and the map has a size, because an engine draws no frame without
@@ -727,6 +729,7 @@ export class Map {
         if (this.rulesSent) this.sendRequestRules();
         if (this.wantsFrames) this.post({type: 'frames', on: true});
         if (this.wantsTiles) this.post({type: 'tileLoads', on: true});
+        if (this.beforeFrame) this.post({type: 'beforeFrames', on: true});
         if (this.videos) this.videos.frame();
         for (const source of Object.keys(this.featureStates)) this.post({type: 'featureState', source, states: this.featureStates[source], replace: true});
         // (The padding of the camera, the fonts of `addFonts` and the report of the benchmark page are set by calls; #1050.)
@@ -1327,8 +1330,11 @@ export class Map {
      */
     cameraForBounds(bounds: LngLatBoundsInput, o: {padding?: PaddingInput; maxZoom?: number; bearing?: number; offset?: PointLike} = {}) {
         // The map's own padding already moves the center; padding given here is on top of it.
-        const pad = sides(o.padding), own = this.tr.padding, bearing = o.bearing || 0, off = o.offset;
-        return {...fitBox(LngLatBounds.convert(bounds).toArray().flat(), this.tr.width, this.tr.height, pad.map((v, i) => v + own[i]), pad, o.maxZoom ?? this.tr.maxZoom, bearing, off ? Array.isArray(off) ? off : [off.x, off.y] : undefined, this.tr.proj), bearing};
+        const pad = sides(o.padding), own = this.tr.padding, bearing = o.bearing || 0, off = o.offset, tr = this.tr;
+        const box = LngLatBounds.convert(bounds).toArray().flat(), all = pad.map((v, i) => v + own[i]), max = o.maxZoom ?? tr.maxZoom, by = off ? Array.isArray(off) ? off as [number, number] : [off.x, off.y] as [number, number] : undefined;
+        const fit = fitBox(box, tr.width, tr.height, all, pad, max, bearing, by, tr.proj);
+        // On the globe and in a flat projection, the part that draws it takes the fit further (`fit` of globe.ts and reproject.ts, #2776).
+        return {...tr.globe && tr.globeStops ? tr.globe.fit(tr, box, fit, all, pad, max, bearing, by) : fit, bearing};
     }
     fitBounds(bounds: Parameters<Map['cameraForBounds']>[0], o: Parameters<Map['cameraForBounds']>[1] & {duration?: number} = {}) {
         return this.easeTo({...this.cameraForBounds(bounds, o), duration: o.duration ?? 800});

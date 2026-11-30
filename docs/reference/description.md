@@ -477,8 +477,8 @@ In `equal-earth` and `equirectangular`:
   equator. Otherwise the top and the bottom of the world do not come inside the view, and `minZoom` gives the same
   size of the world at any center. A pan to the north or south keeps the size of the world, so the zoom of the view
   changes with the latitude, as on the globe. A `zoom` that is passed is applied unchanged.
-- Text on the ground and text along a line is stretched.
-  `fitBounds` and `initialView.bounds` fit the box in Mercator. Custom layers and `calculateCameraOptionsFromTo` of the
+- `fitBounds` and `initialView.bounds` fit the box as the map draws it, in the middle of the area inside the padding.
+- Text on the ground and text along a line is stretched. Custom layers and `calculateCameraOptionsFromTo` of the
   compat entry use the math of the sphere.
 
 In `identity`:
