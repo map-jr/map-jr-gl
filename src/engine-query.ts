@@ -270,7 +270,7 @@ function labelInPolygon(this: any, g: NonNullable<QueriedFeature['geometry']>, b
  * now, and it is the reach of the largest one in each direction: a question asks the tiles with it, and tests each
  * feature that comes back with its own icon. Null: the tiles have no icon of the layer.
  */
-function iconReach(this: any, L: CompiledLayer): [number, number, number, number] | null {
+export function iconReach(this: any, L: CompiledLayer): [number, number, number, number] | null {
     // (The answer is kept while the tiles, the images and the view are the same: a question comes with each move of the pointer.)
     const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}|${tr.roll}`, kept = this.reaches.get(L.id);
     if (kept?.at === at) return kept.reach;
@@ -288,7 +288,9 @@ function iconReach(this: any, L: CompiledLayer): [number, number, number, number
     if (w) {
         // (A tilted map can draw an icon up to four times larger. With an anchor, an offset or a turn for each
         // feature, an icon can reach as far as its corner and its offset in each direction.)
-        size *= tr.pitch || tr.globeness ? 4 : 1;
+        // (The collision box grows with the same ratio: its `icon-padding` too, see `padBy` in placement.ts.)
+        const k = tr.pitch || tr.globeness ? 4 : 1;
+        size *= k; pad *= k;
         // (On the globe or a pitched map icon-translate moves each icon by its own amount on the screen (see
         // `iconMove`): the reach covers no move, twice the move in pixels and, on a pitched map, the move at the
         // bottom corners of the view, where the ground is nearest and a move is largest.)
