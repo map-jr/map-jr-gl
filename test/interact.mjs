@@ -918,11 +918,17 @@ for (const mode of renderers) {
                 const before = await page.evaluate(([x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.unproject([x, y]); window.flickPoint = p; return [m.getBearing(), c.lng, c.lat]; }, [160 + 20 * pan, 200]);
                 await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
                 await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getBearing(), m.getCenter()]); if (m.isMoving() || s !== window.flickSeen) { window.flickSeen = s; window.flickQuiet = performance.now(); } return performance.now() - window.flickQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
-                return page.evaluate(([before, x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.project(window.flickPoint), out = {gesture: [before[0], before[1] - 10], inertia: [m.getBearing() - before[0], c.lng - before[1], c.lat - before[2]], slip: Math.hypot(p.x - x, p.y - y)}; m.getContainer().remove(); m.remove(); return out; }, [before, 160 + 20 * pan, 200]);
+                return page.evaluate(([before, x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.project(window.flickPoint), out = {gesture: [before[0], before[1] - 10], inertia: [m.getBearing() - before[0], c.lng - before[1], c.lat - before[2]], center: [c.lng - 10, c.lat - 45], slip: Math.hypot(p.x - x, p.y - y)}; m.getContainer().remove(); m.remove(); return out; }, [before, 160 + 20 * pan, 200]);
             };
             {
                 const fast = await flick(4, 0, false).catch(e => ({error: String(e)})), still = await flick(4, 0, true).catch(e => ({error: String(e)}));
                 check(`[${mode}] a pinch released while it turns goes on turning in its direction, around the fingers, and one released after a pause does not (#2650)`, fast.inertia?.[0] * fast.gesture[0] > 0.1 && fast.slip < 3 && Math.abs(still.inertia?.[0]) < 0.05, JSON.stringify({fast, still}));
+            }
+            {
+                // A turn of two fingers 40 px from the center of the map keeps the place under the fingers: the center of the map
+                // moves, and the point under the middle of the fingers stays where it was (#2678). The fingers are released after a pause.
+                const turned = await flick(4, 0, true).catch(e => ({error: String(e)}));
+                check(`[${mode}] a pinch that turns moves the center of the map around the fingers and not around its own center (#2678)`, Math.hypot(...(turned.center || [0, 0])) > 0.5 && turned.slip < 3, JSON.stringify(turned));
             }
             {
                 const fast = await flick(0, 5, false).catch(e => ({error: String(e)})), still = await flick(0, 5, true).catch(e => ({error: String(e)}));
