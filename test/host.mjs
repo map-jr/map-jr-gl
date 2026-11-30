@@ -3438,8 +3438,12 @@ for (const renderer of renderers) {
                 window.pressMap = t.lib.createMap(el, {style: entries[0].style, renderer, attribution: false, controls: [styles({entries, onStyleChange: e => window.pressCalls.push(e.label)})]});
                 for (const end = Date.now() + 10000; !el.querySelector('.map-jr-ctrl-styles') && Date.now() < end;) await new Promise(r => setTimeout(r, 30));
             }, [renderer, height]);
+            // (A second press on the button closes the list, and a third opens it.)
             await page.click('.map-jr-ctrl-styles');
-            const line = await page.evaluate(() => {
+            await page.click('.map-jr-ctrl-styles');
+            const shut = await page.evaluate(() => window.pressEl.querySelector('.map-jr-styles-list').hidden);
+            await page.click('.map-jr-ctrl-styles');
+            const line = (shut ? 'shut:' : 'open:') + await page.evaluate(() => {
                 const list = window.pressEl.querySelector('.map-jr-styles-list'), r = [...list.querySelectorAll('.map-jr-styles-pic')].map(f => f.getBoundingClientRect());
                 return `${r.every(b => b.left === r[0].left) ? 'column' : r.every(b => b.top === r[0].top) ? 'row' : 'grid'}:${list.scrollHeight > list.clientHeight || list.scrollWidth > list.clientWidth}`;
             });
@@ -3452,8 +3456,8 @@ for (const renderer of renderers) {
                 return r;
             });
         }
-        check(`[${renderer}] a press of the mouse on an entry of styles() chooses it when the browser does not focus the button (Safari), and the entries form one column on a tall map and one row on a short map`,
-            press[600] === 'column:true/#0f0/#0f0' && press[260] === 'row:true/#0f0/#0f0', JSON.stringify(press));
+        check(`[${renderer}] a press of the mouse on an entry of styles() chooses it, and a press on the open button closes the list, when the browser does not focus a pressed button (Safari), and the entries form one column on a tall map and one row on a short map`,
+            press[600] === 'shut:column:true/#0f0/#0f0' && press[260] === 'shut:row:true/#0f0/#0f0', JSON.stringify(press));
         // With prefers-reduced-motion a new picture does not fade in (#1528); the sheet of the control stays on the page.
         await page.emulateMedia({reducedMotion: 'reduce'});
         const stillFade = await page.evaluate(() => {
@@ -3598,6 +3602,8 @@ for (const renderer of renderers) {
             const trigger = el.querySelector('.map-jr-ctrl-styles'), list = el.querySelector('.map-jr-styles-list'), out = {};
             const buttons = () => [...list.querySelectorAll('button')];
             out.names = buttons().map(b => b.getAttribute('aria-label') ?? b.textContent).join(',');
+            // (Each button shows the label of its entry, also each form of an entry with two forms.)
+            out.shown = buttons().map(b => b.querySelector('span + span').textContent).join(',');
             await until(() => list.querySelectorAll('img').length === 5, 30000);
             const c = Object.assign(document.createElement('canvas'), {width: 4, height: 4}), g = c.getContext('2d');
             out.colors = [];
@@ -3641,7 +3647,7 @@ for (const renderer of renderers) {
             return out;
         }, renderer);
         check(`[${renderer}] an entry of styles() with a light and a dark form, a pair or a style that reads the global state color-scheme, has a picture of each form, and a choice of a form sets the style and colorScheme and calls onStyleChange and onColorSchemeChange`,
-            forms.names === 'Plain,Pair, Light,Pair, Dark,Reads, Light,Reads, Dark' && forms.colors === 'white,red,blue,green,blue' && forms.dark === 'true/dark/dark'
+            forms.names === 'Plain,Pair, Light,Pair, Dark,Reads, Light,Reads, Dark' && forms.shown === 'Plain,Pair,Pair,Reads,Reads' && forms.colors === 'white,red,blue,green,blue' && forms.dark === 'true/dark/dark'
             && forms.pressed === 'false,false,true,false,false' && forms.light === 'true/light' && forms.calls === 'Pair/dark,light'
             && forms.live === 'false,false,true,false,false' && forms.auto === 'auto/0/dark/dark/auto', JSON.stringify(forms));
         // The same with 'auto' and the system in dark: the dark form keeps 'auto', the light form sets 'light', and the

@@ -382,8 +382,9 @@ The picture of an entry shows its `terrain`, and its `globalState` over the `glo
 - **Layout.** The list opens toward the middle of the map. Its entries form one column that scrolls when it is taller
   than the map. When the map has room for fewer than three entries in its height and has more room across, the
   entries form one row that scrolls instead.
-- **Keys and closing.** The arrow keys move between the entries. Escape, a choice, a click outside the control or
-  focus that leaves the control closes the list, and Escape and a choice return the focus to the button.
+- **Keys and closing.** The arrow keys move between the entries. Escape, a choice, a click on the button, a click
+  outside the control or focus that leaves the control closes the list. Escape, a choice and a click on the button
+  return the focus to the button.
 
 The control uses the variables `--map-control-background`, `--map-control-radius` and `--map-control-focus` of
 [Change the look of the controls](../guide/controls.md#change-the-look-of-the-controls). The control works only in
@@ -392,8 +393,9 @@ The control uses the variables `--map-control-background`, `--map-control-radius
 ### An entry with a light and a dark form
 
 An entry has two forms when its `style` is `{light, dark}`, or when it has `colorSchemes: true`. The list then shows
-the label of the entry above two pictures, one drawn with `colorScheme: 'light'` and one with `colorScheme: 'dark'`,
-which follow each other in the column or the row.
+two entries one after the other, one drawn with `colorScheme: 'light'` and one with `colorScheme: 'dark'`. Both show
+the label of the entry, and a sun or a moon on the picture marks the form. Their accessible names add the form, for
+example "Paper, Dark", with the texts `StylesControl.Light` and `StylesControl.Dark` of `locale`.
 
 A choice of a picture sets `style`, `terrain`, `globalState` and `colorScheme` of the description with one `patch`,
 calls `onStyleChange` when the entry changed, and calls `onColorSchemeChange` of the description when the scheme changed. A choice of the other

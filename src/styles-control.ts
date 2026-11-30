@@ -16,7 +16,7 @@ import {styleFor} from './markers.ts';
 const S = 96;
 const CSS = `.map-jr-styles{position:relative}
 .map-jr-styles-list{position:absolute;display:flex;flex-direction:column;gap:6px;padding:6px;margin:0;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--map-control-background,#fff);color:inherit;--map-jr-sr:var(--map-control-radius,8px);border-radius:var(--map-jr-sr);box-shadow:0 0 0 1px rgb(0 0 0/.1),0 2px 6px rgb(0 0 0/.12),0 6px 18px rgb(0 0 0/.1);font:12px/1.3 system-ui,sans-serif;z-index:3}
-.map-jr-styles-list.map-jr-styles-row{flex-direction:row;align-items:flex-end}
+.map-jr-styles-list.map-jr-styles-row{flex-direction:row}
 .map-jr-styles-list>*{flex:none}
 .map-jr-dark .map-jr-styles-list{background:var(--map-control-background,#2b2b2b)}
 .map-jr-styles-list[hidden]{display:none}
@@ -32,8 +32,7 @@ const CSS = `.map-jr-styles{position:relative}
 @keyframes map-jr-styles-in{from{opacity:0}}
 @media (prefers-reduced-motion:reduce){.map-jr-styles-pic .map-jr-styles-in{animation:none}}
 @supports (backdrop-filter:blur(1px)){.map-jr-glass .map-jr-styles-list{--map-jr-sr:var(--map-jr-rr);background:var(--map-control-background,var(--map-jr-bg));box-shadow:var(--map-jr-shadow);backdrop-filter:blur(5px)}}
-.map-jr-styles-pair{display:flex;flex-direction:column;gap:6px}.map-jr-styles-pair>span{padding:0 2px;font-weight:600;text-align:start}
-.map-jr-styles-row .map-jr-styles-pair{display:grid;grid-template-columns:auto auto;gap:4px 6px}.map-jr-styles-row .map-jr-styles-pair>span{grid-column:1/-1}
+.map-jr-styles-list button{position:relative}.map-jr-styles-scheme{position:absolute;top:4px;right:4px;z-index:2;display:flex;padding:3px;border-radius:50%;background:rgb(0 0 0/.55);color:#fff}.map-jr-styles-scheme svg{display:block;width:12px;height:12px}
 @media (forced-colors:active){.map-jr-styles-list{border:1px solid CanvasText}}`;
 /** A URL of the style made absolute against the URL of the style; the braces of a template (`{z}`, `{fontstack}`) stay. */
 const abs = (u: unknown, base: string) => typeof u !== 'string' || /^[a-z][a-z\d+.-]*:/i.test(u) ? u : new URL(u, base).href.replace(/%7B/gi, '{').replace(/%7D/gi, '}');
@@ -163,13 +162,20 @@ export class StylesControl implements Control {
         const p = this.options.preview;
         if (p && (p.center === undefined) !== (p.zoom === undefined)) console.warn(p.center === undefined ? '[map-jr-gl] E11560 styles(): preview has "zoom" without "center", so the pictures show the view of the map. Give both "center" and "zoom", or neither.' : '[map-jr-gl] E21560 styles(): preview has "center" without "zoom", so the pictures show the view of the map. Give both "center" and "zoom", or neither.');
         if (!entries.length) console.warn('[map-jr-gl] E11519 styles(): "entries" is empty. Write styles({entries: [{label: "Streets", style: "https://…/style.json"}, …]}).');
-        const add = (parent: HTMLElement, entry: StyleEntry, text: string, scheme?: Scheme) => {
-            const b = parent.appendChild(document.createElement('button')), i = this.items.length;
+        // Each button shows the label of its entry. The two forms of an entry with a light and a dark form have a
+        // sun or a moon on the picture, and their accessible names add the form.
+        const add = (entry: StyleEntry, scheme?: Scheme) => {
+            const b = list.appendChild(document.createElement('button')), i = this.items.length;
             b.type = 'button';
             const pic = b.appendChild(document.createElement('span'));
             pic.className = 'map-jr-styles-pic';
-            b.appendChild(document.createElement('span')).textContent = text;
-            if (scheme) b.setAttribute('aria-label', `${entry.label}, ${text}`);
+            b.appendChild(document.createElement('span')).textContent = entry.label;
+            if (scheme) {
+                b.setAttribute('aria-label', `${entry.label}, ${scheme === 'dark' ? ui(map, 'StylesControl.Dark', 'Dark') : ui(map, 'StylesControl.Light', 'Light')}`);
+                const mark = b.appendChild(document.createElement('span'));
+                mark.className = 'map-jr-styles-scheme';
+                mark.innerHTML = svg(scheme === 'dark' ? '<path d="M14 10.5A6 6 0 0 1 7.500 4 6 6 0 1 0 14 10.500z"/>' : '<circle cx="9" cy="9" r="3"/><path d="M9 1.500v2m0 11v2M1.500 9h2m11 0h2M3.700 3.700l1.400 1.400m7.800 7.800 1.400 1.400m0-10.600-1.400 1.400m-7.800 7.800-1.400 1.400"/>');
+            }
             b.addEventListener('click', () => this.choose(instance, entry, scheme));
             b.addEventListener('keydown', e => {
                 const to = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? i - 1 : -2;
@@ -179,22 +185,17 @@ export class StylesControl implements Control {
             this.slots.push({entry, scheme});
         };
         for (const entry of entries) {
-            if (!twoForms(entry)) { add(list, entry, entry.label); continue; }
-            const pair = list.appendChild(document.createElement('div'));
-            pair.className = 'map-jr-styles-pair';
-            pair.setAttribute('role', 'group');
-            pair.setAttribute('aria-label', entry.label);
-            pair.appendChild(document.createElement('span')).textContent = entry.label;
-            add(pair, entry, ui(map, 'StylesControl.Light', 'Light'), 'light');
-            add(pair, entry, ui(map, 'StylesControl.Dark', 'Dark'), 'dark');
+            if (!twoForms(entry)) add(entry);
+            else { add(entry, 'light'); add(entry, 'dark'); }
         }
         addSheet(map.getContainer(), instance.description.nonce);
         const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !list.hidden) { e.stopPropagation(); this.close(true); } };
         const outside = (e: PointerEvent) => { if (!list.hidden && !el.contains(e.target as Node)) this.close(false); };
         el.addEventListener('keydown', key);
-        // A press on an entry keeps the focus where it is. Safari, and Firefox on macOS, do not focus a button that is
-        // pressed: the focus would leave the control, and the list would close before the click of the choice.
-        list.addEventListener('mousedown', e => { if ((e.target as Element).closest('button')) e.preventDefault(); });
+        // A press on a button of the control keeps the focus where it is. Safari, and Firefox on macOS, do not focus a
+        // button that is pressed: the focus would leave the control, and the list would close before the click, which
+        // then did not choose the entry, or opened the list again from the button.
+        el.addEventListener('mousedown', e => { if ((e.target as Element).closest('button')) e.preventDefault(); });
         // Focus that leaves the control (Tab, or a click elsewhere) closes the list.
         el.addEventListener('focusout', e => { if (!list.hidden && !el.contains(e.relatedTarget as Node | null)) this.close(false); });
         document.addEventListener('pointerdown', outside, true);
