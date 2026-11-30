@@ -1,4 +1,4 @@
-# Show the world in the Equal Earth projection
+# Show the world in Equal Earth
 
 This example shows the world in the Equal Earth projection with a vector style, and names the projection below the
 map. Zoom in past zoom 8 and the map is Mercator.
