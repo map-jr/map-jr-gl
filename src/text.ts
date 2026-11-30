@@ -132,7 +132,8 @@ function splitWords(para: string): string[] {
 /**
  * Breaks text into lines the way MapLibre does: not by filling each line, but by choosing the breaks that leave the
  * lines closest to one even width (so a label is a balanced block rather than a long line and a stub). A short last
- * line is penalized less, a long one more. Widths ignore the spaces themselves, as MapLibre's do.
+ * line is penalized less, a long one more. Widths ignore the spaces themselves, as MapLibre's do, and `measure` gives
+ * a width with the letter spacing after every glyph.
  */
 function wrap(text: string, maxWidth: number, measure: (s: string) => number): string[] {
     // C0 controls and DEL have no glyph and would draw as a box, so they go before shaping (the line break stays).
@@ -206,7 +207,8 @@ abstract class BaseShaper implements Shaper {
             this.imageScale = EM / sizePx;
             if (hasImages) text = text.replace(/\uE000([^\uE001]*)\uE001/g, (_, name) => this.images ? String.fromCharCode(IMAGE_CHAR + this.inline.push(name) - 1) : '');
             if (hasStyles) text = this.markStyles(text);
-            const lines = wrap(text, maxWidthEm * EM, t => this.line(t, font, spacing).width).map(t => this.line(t, font, spacing));
+            // (For line breaking, each glyph counts with its letter spacing, also the last one, as in MapLibre.)
+            const lines = wrap(text, maxWidthEm * EM, t => { const l = this.line(t, font, spacing); return l.width + (l.chars.length && spacing); }).map(t => this.line(t, font, spacing));
             let height = lines.length * LINE_HEIGHT;
             if (hasStyles || hasImages) {
                 // A line is as tall as its largest text, as in MapLibre. An image taller than that text adds its excess
