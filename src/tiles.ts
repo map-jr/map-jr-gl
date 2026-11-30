@@ -11,7 +11,6 @@ import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
 import {decodePixels, type ImageDecoder} from './exact-pixels.ts';
 import {part, type PartName, type Parts} from './parts.ts';
-import {crsReady} from './projection-handler.ts';
 
 /**
  * Builds a tile, cut for the globe with the code of the part `subdivide`, which loads on demand. When the part does not
@@ -155,7 +154,7 @@ export class TileBuilder {
     /** (The part of the GeoJSON code loads first: a tile of the source that is asked for later waits for this data, see `part`.) */
     /** (In a projection of `addProjection`, the worker first makes the projection, see projection-handler.ts. A tile waits for that too.) */
     async setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number) {
-        const g = await part('geojson'), crs = options?.crs && crsReady(options.projection!, options.crs);
+        const g = await part('geojson'), crs = options?.crs && part('crs').then(p => p.crsReady(options.projection!, options.crs!));
         if (crs) { this.crsWaits.set(source, crs); await crs; }
         this.geojson.set(source, g.prepareSource(data, options, maxzoom));
     }

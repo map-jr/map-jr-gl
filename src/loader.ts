@@ -106,6 +106,7 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         query: at('query', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-query.js?no-inline', import.meta.url)),
         colors: at('colors', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-colors.js?no-inline', import.meta.url)),
         mlt: at('mlt', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-mlt.js?no-inline', import.meta.url)),
+        crs: at('crs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-crs.js?no-inline', import.meta.url)),
     };
     if (!out.geojson && !warnedParts) {
         warnedParts = true;
@@ -258,36 +259,10 @@ export function workerReady(w: Worker, timeout = 8000): Promise<Worker> {
     });
 }
 
-/** The URLs of `importScriptInWorkers`, for the tile workers that start later. */
-const workerScripts = new Set<string>();
-/** Runs the script at `url` in the worker `w`, and resolves when it has run there. */
-function importIn(w: Worker, url: string) {
-    return new Promise<void>((resolve, reject) => {
-        const id = ++channels, answer = (e: MessageEvent) => {
-            if (e.data?.imported !== id) return;
-            w.removeEventListener('message', answer);
-            if (e.data.error) reject(new Error(`[map-jr-gl] E71729 importScriptInWorkers(): the tile workers could not run ${url} (${e.data.error}). Check the URL, and that the script calls only self.setProjectionHandler() of the workers.`)); else resolve();
-        };
-        w.addEventListener('message', answer);
-        w.postMessage({role: 'import', url, id});
-    });
-}
-const warnImport = (err: Error) => console.error(err.message);
-/**
- * Runs a script in each tile worker of the page, as `importScriptInWorkers` of MapLibre GL JS 6, and in each tile worker
- * that starts later. The script can call `self.setProjectionHandler(fn)`, where `fn` turns the `definition` of a
- * projection of `addProjection` into its converter, so that the workers can cut GeoJSON sources in that projection.
- * A file `.mjs`, or a script with a line that starts with `import` or `export`, runs as a module.
- * @param url The URL of the script, which can be a `blob:` URL.
- * @returns A promise that resolves when each tile worker that runs now has run the script, and rejects when one could
- * not. Before the first map, no tile worker runs, and the promise resolves at once: a failure then writes an error.
- */
-export async function importScriptInWorkers(url: string | URL): Promise<void> {
-    const href = new URL(url, location.href).href;
-    workerScripts.add(href);
-    const ws = pool ? await pool.workers.catch(() => []) : [];
-    await Promise.all(ws.map(w => importIn(w, href)));
-}
+/** What crs-page.ts does with the tile workers of a new pool: it runs the scripts of `importScriptInWorkers` there. */
+export const poolStarts: {f?: (workers: Worker[]) => void} = {};
+/** The tile workers of the page, while a pool exists. */
+export const poolWorkers = () => pool?.workers;
 
 /** Tile workers are shared by every map on the page: a dozen maps should not mean four dozen workers. */
 /** Numbers the channels to the tile workers, so a tile worker can close the end of one; unique on the page. */
@@ -300,7 +275,7 @@ export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): Me
     if (!pool || pool.key !== key) {
         const count = o.tileWorkers ?? defaults.tileWorkers ?? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
         // (The scripts of `importScriptInWorkers` run in each new worker before its first tile.)
-        const mine = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o))).then(ws => { for (const url of workerScripts) for (const w of ws) importIn(w, url).catch(warnImport); return ws; })};
+        const mine = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o))).then(ws => (poolStarts.f?.(ws), ws))};
         mine.workers.catch(() => { if (pool === mine) pool = null; });
     }
     const mine = pool, workers = await mine.workers;

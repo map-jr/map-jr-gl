@@ -2,6 +2,7 @@ import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '.
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from './lnglat.ts';
 import type {FilterSpecification} from './compat-types.ts';
+import {crsWait} from './projection-stubs.ts';
 import {MAX_PITCH, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
 import type {PreparedSource} from './geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from './resolve.ts';
@@ -455,6 +456,9 @@ export class Map {
         // As in MapLibre, a style may carry its own starting camera. It is used only when the options give no part of
         // the camera: with a zoom in the options and no center, the center is [0, 0], not that of the style.
         const sc = this.rawStyle;
+        // (A projection of `addProjection` is made by code that loads on demand: see projection-stubs.ts.)
+        const crs = crsWait(sc.projection?.type);
+        if (crs) { await crs; if (this.removed) { giveBack(); return; } }
         this.tr.proj = projectionOf(sc.projection?.type);
         if (o.center === undefined && o.zoom === undefined && o.bearing === undefined && o.pitch === undefined && o.roll === undefined && !o.bounds) this.tr.set(sc.center, sc.zoom, sc.bearing, sc.pitch, sc.roll as number | undefined);
         const restyled = this.restyled, [first] = await Promise.all([resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, undefined, this.sourceFailed, this.geojsonBuffer()), this.globeReady()]);
@@ -1555,7 +1559,8 @@ export class Map {
         const partial = this.newStyle || !this.resolved ? undefined : {late: () => { if (this.rawStyle) this.restyle(true); }, fail: this.sourceFailed};
         const reuse = this.reuse && this.resolved;
         this.reuse = false;
-        Promise.all([reuse || resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer()), this.globeReady()]).then(([style]) => {
+        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer()), wait = crsWait(this.rawStyle.projection?.type);
+        Promise.all([reuse || (wait ? wait.then(resolve) : resolve()), this.globeReady()]).then(([style]) => {
             if (turn !== this.restyles) return;
             this.warnUnsupported(style.unsupported);
             const reload = this.reloadPending;
@@ -1594,6 +1599,8 @@ export class Map {
         const type = this.rawStyle?.projection?.type, stops = globeStops(type);
         this.tr.globeStops = stops;
         this.setProj(type);
+        const wait = crsWait(type);
+        if (wait) return wait.then(() => this.removed || this.setProj(type));
         if (!stops || this.tr.globe) return Promise.resolve();
         return import('./globe.ts').then(m => { if (!this.removed) this.tr.globe = m; }, error => this.fire('error', {error}));
     }
@@ -1630,6 +1637,7 @@ export class Map {
             if (projection) s.projection = projection; else delete s.projection;
             // (`project` and `unproject` take the new projection at once, as in MapLibre GL JS.)
             this.setProj(s.projection?.type, true);
+            crsWait(s.projection?.type)?.then(() => this.removed || this.setProj(s.projection?.type, true));
             if (name !== was) this.fire('projectiontransition', {newProjection: name});
             // (The tile workers cut the tiles of the globe with the part `subdivide`: the page fetches it once for all of them, #2075.)
             if (globeStops(s.projection?.type) && this.tilePool) { prefetchParts(this.options, s, false); this.tilePool.parts(); }

@@ -142,8 +142,6 @@ export function derefLayers(layers: any[]) {
 
 /** What the network gave for a source of a style (its TileJSON, its GeoJSON, the header of its archive), by source object. */
 const told = new WeakSet<object>();
-// GeoJSON sources that were warned about for a projection without `definition`, one time for each source object.
-const noDefinition = new WeakSet<object>();
 // Contour sources that were warned about for a missing `thresholds`, one time for each source object (#1229).
 const noThresholds = new WeakSet<object>();
 const noMissing = new WeakSet<object>();
@@ -228,11 +226,10 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             }
             // (`geojsonBuffer` is the buffer of a source that gives none: 128 in the compat entry, as in MapLibre GL JS.)
             // (The tile workers cut the features in the projection of the map. A projection of `addProjection` goes with its
-            // `definition`, from which the projection handler of the workers makes it; without one the workers cut in Mercator.)
+            // `definition`, from which the projection handler of the workers makes it: see projection-handler.ts.)
             const P = projectionOf(style.projection?.type), crs = P.c, projection = P === MERCATOR ? undefined : P.name;
-            if (crs && !crs.definition && !noDefinition.has(raw)) { noDefinition.add(raw); console.warn(`[map-jr-gl] E41729 The GeoJSON source "${name}" is drawn in the wrong place: the projection "${P.name}" has no "definition" for the tile workers. Pass "definition" to addProjection() and set a projection handler with importScriptInWorkers().`); }
             const buffer = raw.buffer ?? geojsonBuffer, tolerance = raw.tolerance;
-            return {type: 'geojson', data, options: raw.cluster || raw.promoteId || raw.filter || raw.generateId || buffer !== undefined || tolerance !== undefined || projection ? {projection, crs: crs?.definition ? crs : undefined, filter: raw.filter, buffer, tolerance, cluster: raw.cluster, clusterRadius: raw.clusterRadius, clusterMaxZoom: raw.clusterMaxZoom, clusterMinPoints: raw.clusterMinPoints, clusterProperties: raw.clusterProperties, promoteId: raw.promoteId, generateId: raw.generateId} : undefined, tiles: [`geojson://${name}/{z}/{x}/{y}`], minzoom: 0, maxzoom: raw.maxzoom ?? 18, tileSize: 512, attribution: raw.attribution};
+            return {type: 'geojson', data, options: raw.cluster || raw.promoteId || raw.filter || raw.generateId || buffer !== undefined || tolerance !== undefined || projection ? {projection, crs, filter: raw.filter, buffer, tolerance, cluster: raw.cluster, clusterRadius: raw.clusterRadius, clusterMaxZoom: raw.clusterMaxZoom, clusterMinPoints: raw.clusterMinPoints, clusterProperties: raw.clusterProperties, promoteId: raw.promoteId, generateId: raw.generateId} : undefined, tiles: [`geojson://${name}/{z}/{x}/{y}`], minzoom: 0, maxzoom: raw.maxzoom ?? 18, tileSize: 512, attribution: raw.attribution};
         }
         if ((raw.type === 'image' && raw.url || raw.type === 'video' && raw.urls?.length || raw.type === 'canvas' && raw.canvas) && raw.coordinates?.length === 4) {
             return {type: raw.type, url: raw.url && absolute(raw.url, base), coordinates: raw.coordinates, tiles: [], minzoom: 0, maxzoom: 22, tileSize: 512};

@@ -60,8 +60,6 @@ const placeholderNames = [
     ['host.ts', 'Object.keys(next ?? {})[0]', null, 'field'],
     ['control-specs.ts', 'name', /The control "/, 'control name'],
     ['engine.ts', 'name', /The source "/, 'source name'],
-    ['resolve.ts', 'name', /The GeoJSON source "/, 'source name'],
-    ['resolve.ts', 'P.name', null, 'projection name'],
     ['engine.ts', 'f.name', null, 'font name'],
     ['expr.ts', 'JSON.stringify({ locale: l, "min-fraction-digits": mn, "max-fraction-digits": mx, currency: cur, unit: u })', null, 'options'],
     ['loader.ts', 'v', /The worker file is version/, 'worker version'],

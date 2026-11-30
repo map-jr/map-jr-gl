@@ -1714,7 +1714,7 @@ style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, w
 `Development build`
 
 ```text
-addProjection(): the name <projection> has no colon. Name the projection like "EPSG:3413" or "custom:floor-plan": names without a colon are for the built-in projections.
+addProjection(): the name <projection> has no colon, or a projection of that name is registered already. Name the projection like "EPSG:3413" (names without a colon are for the built-in projections), and call removeProjection() before you register a name again.
 ```
 
 ## E1748
@@ -2477,6 +2477,8 @@ server render: the options have "zoom" but no "center", and no "bounds". Pass "c
 
 ## E11729
 
+Removed after 0.11.0.
+
 `Error` `Both entries`
 
 `Production build`
@@ -2728,7 +2730,7 @@ server render: the options have "center" but no "zoom", and no "bounds". Pass "c
 `Development build`
 
 ```text
-addProjection(): the projection <projection> has no converter with forward() and inverse(). Pass one as "projection", for example proj4('EPSG:4326', <projection>).
+addProjection(): the projection <projection> needs a converter "projection" with forward() and inverse(), as proj4('EPSG:4326', <projection>) gives, and a "tileMatrixSet" with an "origin" [x, y] and an "extentAtZoom0" above 0. The projection is not registered.
 ```
 
 ## E21846
@@ -2829,6 +2831,8 @@ renderElement(): "<attribute name>" is not the name of an attribute. Give names 
 
 ## E31729
 
+Removed after 0.11.0.
+
 `Error` `Both entries`
 
 `Production build`
@@ -2909,6 +2913,8 @@ renderElement(): the server render failed, and the element has no first view. Th
 
 ## E41729
 
+Removed after 0.11.0.
+
 `Warning` `Both entries`
 
 `Production build`
@@ -2968,7 +2974,7 @@ renderElement(): "<attribute name>" is not the name of an attribute that the ele
 `Development build`
 
 ```text
-GeoJSON sources in the projection "<projection>" are drawn in the wrong place: the tile workers have no projection handler. Load a script that calls self.setProjectionHandler() with importScriptInWorkers() before the map is created.
+GeoJSON sources in the projection "<projection>" are drawn in the wrong place: the projection has no "definition", or the tile workers have no projection handler. Pass "definition" to addProjection(), and load a script that calls self.setProjectionHandler() with importScriptInWorkers() before the map is created.
 ```
 
 ## E60025
@@ -3012,6 +3018,8 @@ importScriptInWorkers(): the tile workers could not run <url> (<error>). Check t
 ```
 
 ## E81729
+
+Removed after 0.11.0.
 
 `Error` `Both entries`
 

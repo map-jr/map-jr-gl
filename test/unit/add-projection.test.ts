@@ -3,11 +3,14 @@
 // out here, in the tile grid of NASA GIBS for EPSG:3413 (the example pages of MapLibre GL JS use proj4 for the same).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {MERCATOR, Transform, addProjection, projectionOf, projections, removeProjection, type ProjectionConverter} from '../../src/geo.ts';
+import {MERCATOR, Transform, projectionOf, projections, type ProjectionConverter} from '../../src/geo.ts';
+import {addProjection, crsLoaded, removeProjection} from '../../src/projection-stubs.ts';
 import {resolveStyle, tileURL, type SourceInfo} from '../../src/resolve.ts';
 import {prepareSource} from '../../src/geojson.ts';
 import {fromWorld} from '../../src/query.ts';
-import {crsReady, setProjectionHandler} from '../../src/projection-handler.ts';
+import {crsReady} from '../../src/projection-handler.ts';
+
+const setProjectionHandler = (fn: ((d: string) => ProjectionConverter) | null) => (globalThis as any).setProjectionHandler(fn);
 import {projectionName} from '../../src/map.ts';
 
 const R = 6378137, L0 = -45 * Math.PI / 180, rad = Math.PI / 180;
@@ -18,21 +21,34 @@ const polar: ProjectionConverter = {
 const grid = {origin: [-4194304, 4194304], extentAtZoom0: 8388608};
 const NAME = 'test:polar';
 addProjection({name: NAME, projection: polar, tileMatrixSet: grid, definition: '+proj=stere +lat_0=90'});
+// (The projection is made by code that loads on demand at the first call.)
+await crsLoaded();
 const near = (a: number[], b: number[], eps = 1e-6) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < eps, `${a} is not ${b}`));
 const view = () => Object.assign(new Transform(), {width: 800, height: 500, proj: projectionOf(NAME)});
 
-test('addProjection: a registered name is a projection of the style; a mistake throws a message', () => {
+test('addProjection: a registered name is a projection of the style; a mistake throws a message', async () => {
     const P = projectionOf(NAME);
     assert.notEqual(P, MERCATOR);
     assert.equal(P.wraps, false);
     assert.equal(projectionName(NAME), NAME);
     assert.equal(projectionName('EPSG:9999'), 'mercator');
     assert.throws(() => addProjection({name: 'polar', projection: polar, tileMatrixSet: grid}), /E1729 addProjection\(\): the name "polar" has no colon/);
-    assert.throws(() => addProjection({name: NAME, projection: polar, tileMatrixSet: grid}), /E11729 .*registered already/);
-    assert.throws(() => addProjection({name: 'test:x', projection: {} as ProjectionConverter, tileMatrixSet: grid}), /E21729 /);
-    assert.throws(() => addProjection({name: 'test:x', projection: polar, tileMatrixSet: {origin: [0, 0], extentAtZoom0: 0}}), /E31729 /);
-    assert.throws(() => removeProjection('identity'), /E81729 /);
+    assert.throws(() => addProjection({name: NAME, projection: polar, tileMatrixSet: grid}), /E1729 .*registered already/);
+    // (The converter and the grid are checked by the code that loads on demand: an error, and no projection.)
+    const error = console.error, said: string[] = [];
+    console.error = (m: string) => said.push(m);
+    try {
+        addProjection({name: 'test:y', projection: {} as ProjectionConverter, tileMatrixSet: grid});
+        addProjection({name: 'test:z', projection: polar, tileMatrixSet: {origin: [0, 0], extentAtZoom0: 0}});
+        (await crsLoaded()).sync();
+    } finally { console.error = error; }
+    assert.equal(said.filter(m => /E21729 addProjection\(\): the projection "test:[yz]" needs a converter/.test(m)).length, 2);
+    assert.equal(projectionOf('test:y'), MERCATOR);
+    removeProjection('identity');
+    assert.equal(projectionOf('identity').name, 'identity', 'a built-in projection stays');
     addProjection({name: 'test:x', projection: polar, tileMatrixSet: grid});
+    (await crsLoaded()).sync();
+    assert.notEqual(projectionOf('test:x'), MERCATOR);
     removeProjection('test:x');
     assert.equal(projectionOf('test:x'), MERCATOR);
 });
@@ -65,7 +81,7 @@ test('addProjection: {bbox} gives the edges of the tile in the tile grid of the 
     assert.equal(tileURL(src, 1, 1, 0), 'https://example.com/wms?BBOX=0,0,20037508.342789244,20037508.342789244&B3857=0,0,20037508.342789244,20037508.342789244');
 });
 
-test('addProjection: a GeoJSON source goes to the tile workers with the definition of the projection, and warns without one', async () => {
+test('addProjection: a GeoJSON source goes to the tile workers with the definition of the projection, and a worker warns without one', async () => {
     const data = {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [15.63, 78.22]}};
     const style = {version: 8, projection: {type: NAME}, sources: {places: {type: 'geojson', data}}, layers: []};
     const r = await resolveStyle(style as any, fetch);
@@ -73,11 +89,11 @@ test('addProjection: a GeoJSON source goes to the tile workers with the definiti
     assert.deepEqual(r.sources.places.options?.crs, {definition: '+proj=stere +lat_0=90', tileMatrixSet: grid});
     const P = projectionOf(NAME), cut = prepareSource(data, r.sources.places.options);
     near([...cut.features[0].rings[0]], [P.x(15.63, 78.22), P.y(15.63, 78.22)]);
-    addProjection({name: 'test:bare', projection: polar, tileMatrixSet: grid});
+    // (Without a definition, a tile worker cannot make the projection, and says so.)
     const warn = console.warn, said: string[] = [];
     console.warn = (m: string) => said.push(m);
-    try { await resolveStyle({...style, projection: {type: 'test:bare'}} as any, fetch); } finally { console.warn = warn; removeProjection('test:bare'); }
-    assert.match(said.join('\n'), /E41729 The GeoJSON source "places" is drawn in the wrong place: the projection "test:bare" has no "definition"/);
+    try { await crsReady('test:bare', {tileMatrixSet: grid}); } finally { console.warn = warn; }
+    assert.match(said.join('\n'), /E51729 GeoJSON sources in the projection "test:bare" are drawn in the wrong place: the projection has no "definition"/);
 });
 
 test('addProjection: a tile worker makes the projection from its definition with the projection handler', async () => {

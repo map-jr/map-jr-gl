@@ -5,8 +5,9 @@ export {points, type PointsOptions, type PointFeature, type PointCollection} fro
 export {defaultPin} from './overlays.ts';
 export {createStore, type Readable, type Store} from './store.ts';
 export {addProtocol, removeProtocol, type ProtocolFunction} from './protocols.ts';
-export {configure, importScriptInWorkers, supported, type LoadOptions} from './loader.ts';
-export {addProjection, removeProjection, type ProjectionCRS, type ProjectionConverter, type TileMatrixSet} from './geo.ts';
+export {configure, supported, type LoadOptions} from './loader.ts';
+export {addProjection, importScriptInWorkers, removeProjection} from './projection-stubs.ts';
+export type {ProjectionCRS, ProjectionConverter, TileMatrixSet} from './geo.ts';
 export type {FlyOptions, ImageOptions, RenderedFeature, RequestTransform, StyleLayer} from './map.ts';
 export type {LngLatBounds, LngLatBoundsInput, LngLatInput} from './lnglat.ts';
 export type {Anchor} from './markers.ts';

@@ -62,8 +62,6 @@ const walk = (node, fn, parent = null) => {
  */
 const valueNames = [
     ['compat-map.ts', 2145, 'name', 'member'],
-    ['resolve.ts', 41729, 'name', 'source'],
-    ['resolve.ts', 41729, 'P.name', 'projection'],
     ['compat-map.ts', 32148, 'name', 'method'],
     ['compat-map.ts', 1855, 'name', 'option'],
     ['compat-map.ts', 208, 'name', 'method'],

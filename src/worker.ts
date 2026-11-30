@@ -4,11 +4,10 @@ declare const __VERSION__: string; // the version of package.json, set by the bu
 import {PortBackend, serveTiles} from './tiles.ts';
 import {browserColors, relayWarnings, useColorNames, warnOnce} from './expr.ts';
 import {part, setPartLoader, type PartName} from './parts.ts';
-import {addScriptLoad, setProjectionHandler} from './projection-handler.ts';
 
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
-export {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, projectionOf, touches} from './geo.ts';
+export {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, projectionOf, projections, touches} from './geo.ts';
 export {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, opaque, skyValues} from './gl.ts';
 export {boxAround, flatSize, lineCircles, padBy, perspective, quadBox, renderItems} from './placement.ts';
 export {compileExpr, compileFilter, compileProp, parseColor, pickImage, warnOnce} from './expr.ts';
@@ -60,22 +59,6 @@ const fromUrl = async (partName: PartName) => {
     return scope.MapJrPart;
 };
 
-// What a script of `importScriptInWorkers` can call, as in the workers of MapLibre GL JS 6.
-(self as unknown as {setProjectionHandler: typeof setProjectionHandler}).setProjectionHandler = setProjectionHandler;
-/** The scripts of `importScriptInWorkers` by URL: each runs once, and one that failed loads again at the next call. */
-const scripts = new Map<string, Promise<unknown>>();
-/**
- * Runs a script of `importScriptInWorkers`, as MapLibre GL JS 6 does: a module (a file `.mjs`, or one with a line that
- * starts with `import` or `export`) with `import()`, and a classic script with `importScripts`.
- */
-async function runScript(url: string) {
-    if (/\.mjs([?#]|$)/.test(url)) return import(/* @vite-ignore */ url);
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const code = await res.text(), blob = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
-    try { if (/^[ \t]*(import|export)\s/m.test(code)) await import(/* @vite-ignore */ blob); else scope.importScripts(blob); } finally { URL.revokeObjectURL(blob); }
-}
-
 /** The URL and the referrer policy of the page that started this worker (see `ref` below). */
 let referrer = '', policy = '' as ReferrerPolicy;
 /** The ports of the maps that this worker serves tiles for, by the id that the page gave each. */
@@ -103,11 +86,7 @@ scope.onmessage = e => {
     for (const name of m.coming ?? []) given(name);
     if (m.role === 'part') given(m.name).done(m.code);
     // (The page waits for the answer of each worker: `importScriptInWorkers` in loader.ts.)
-    if (m.role === 'import') {
-        let run = scripts.get(m.url);
-        if (!run) { scripts.set(m.url, run = runScript(m.url)); run.catch(() => scripts.delete(m.url)); addScriptLoad(run); }
-        run.then(() => scope.postMessage({imported: m.id}), (err: Error) => scope.postMessage({imported: m.id, error: String(err?.message ?? err)}));
-    }
+    if (m.role === 'import') part('crs').then(p => p.run(m.url)).then(() => scope.postMessage({imported: m.id}), (err: Error) => scope.postMessage({imported: m.id, error: String(err?.message ?? err)}));
     // A warning goes through the port of any map that is still open: the page prints each once, whichever map it came from.
     if (m.role === 'tiles') {
         const port = m.port;
