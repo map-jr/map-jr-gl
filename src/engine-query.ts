@@ -12,7 +12,7 @@ import {pickImage, type Feature} from './expr.ts';
 import {overlaps} from './tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from './style.ts';
 import {VARIANT} from './markers.ts';
-import {boxAround, flatSize, padBy} from './placement.ts';
+import {boxAround, flatSize, groundSteps, padBy, stretchAt} from './placement.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, type FoundFeature, type QueriedFeature} from './query.ts';
 import type {Command} from './engine.ts';
 
@@ -237,9 +237,10 @@ function groundIconBox(this: any, L: CompiledLayer, f: Feature, w: number, h: nu
     const [l, t, r, b] = boxAround(ox * Math.cos(turn) - oy * Math.sin(turn), ox * Math.sin(turn) + oy * Math.cos(turn), w * size, h * size, turn, L.p.iconPadding.eval(z, f));
     // (A pixel on the ground is longer on the globe away from the center, as in `groundFrame` of placement.ts.)
     const k = flatSize(tr, depth) / tr.worldSize * (1 + tr.globeness * (Math.cosh(Math.PI * (1 - 2 * my)) * Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180) - 1));
-    const a = turns ? 0 : tr.turn * Math.PI / 180, c = Math.cos(a) * k, s = Math.sin(a) * k, out = [Infinity, Infinity, -Infinity, -Infinity];
+    // (In a flat projection the box keeps its shape on the plane, as the icon does: see `groundSteps`.)
+    const a = turns ? 0 : tr.turn * Math.PI / 180, [ux, uy, vx, vy] = groundSteps(stretchAt(tr, mx, my), Math.cos(a), Math.sin(a)).map(v => v * k), out = [Infinity, Infinity, -Infinity, -Infinity];
     for (const u of [l, (l + r) / 2, r]) for (const v of [t, (t + b) / 2, b]) {
-        const [px, py] = tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, (mx + u * c - v * s) * EXTENT, (my + u * s + v * c) * EXTENT);
+        const [px, py] = tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, (mx + u * ux + v * vx) * EXTENT, (my + u * uy + v * vy) * EXTENT);
         out[0] = Math.min(out[0], px); out[1] = Math.min(out[1], py); out[2] = Math.max(out[2], px); out[3] = Math.max(out[3], py);
     }
     return out;
