@@ -463,7 +463,7 @@ export default function StyleSwitcher() {
   of the style.
 - The entry `Elevation flat` has `terrain: null`, which turns off the terrain of the style, and
   `globalState: {relief: false}`, which turns off the hillshade and the labels of peaks. With both, the map loads no
-  elevation tiles, and it draws as the style Elevation zero. When the user chooses `Elevation` again, the control
+  elevation tiles, and it draws as the style Elevation · zero. When the user chooses `Elevation` again, the control
   sets `terrain` and `relief` back to what they were before the flat choice, so the entry needs no `relief: true`. An entry without `terrain` leaves `terrain` as it is, unless the entry before
   set it.
 - The control calls `onStyleChange` with the chosen entry and `onColorSchemeChange` of the description with the chosen
