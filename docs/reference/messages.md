@@ -1802,7 +1802,7 @@ setAnisotropicFilterPitch(<pitch>): the pitch is not from 0 to 180. Pass degrees
 `Development build`
 
 ```text
-The layer "<id>": "ref" names "<ref>", which is no layer without "ref". Name such a layer, or give "type" and "source".
+The layer "<id>": "ref" names "<ref>", which is not a layer that has no "ref" of its own. Name such a layer, or give "type" and "source".
 ```
 
 ## E2040
@@ -2994,7 +2994,7 @@ The projection handler of the tile workers failed for the projection "<projectio
 `Development build`
 
 ```text
-importScriptInWorkers(): the tile workers could not run <url> (<error>). Check the URL, and that the script calls only self.setProjectionHandler() of the workers.
+importScriptInWorkers(): the tile workers could not run <url> (<error>). Check that the URL answers with a script that runs without an error in a worker. A worker has no window or document, so the script can use only what a worker has, such as self.setProjectionHandler().
 ```
 
 ## E81729
