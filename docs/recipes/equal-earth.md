@@ -274,10 +274,10 @@ export default function EqualEarth() {
 - The central meridian is the longitude of the center of the view.
 - The event `projectiontransition` fires when the projection is applied.
 - `fitBounds` and `initialView.bounds` fit the box as the map draws it, in the middle of the area inside the padding.
+- Text and icons on the ground, and text along a line, keep their shape and their size on the sphere, as on the globe.
 
 ## Limits
 
-- Text on the ground and text along a line is stretched.
 - Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere.
 
 ## See also

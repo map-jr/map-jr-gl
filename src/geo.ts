@@ -239,7 +239,10 @@ export class Transform {
     lowUnder?: number;
 
     /** The globe (globe.ts) once it has loaded, and the stops of the projection (see `globeStops`). */
-    globe?: typeof import('./globe.ts');
+    globe?: typeof import('./globe.ts') & {
+        /** In a flat projection (reproject.ts): the shape of the plane at a Mercator position, for symbols on the ground (`groundSteps` of placement.ts). */
+        stretch?(tr: Transform, mx: number, my: number): number[];
+    };
     globeStops: number[] | null = null;
     /** The name of the flat projection of the style (`flatName`), which `constrain` keeps in view. */
     flat?: string;
