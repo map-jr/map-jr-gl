@@ -173,7 +173,7 @@ export function renderSVG(s: SVGScene): string {
         if (L.type === 'background' ? L.p.pattern.eval(zoom) != null : (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion') && L.p.pattern.eval(zoom)) { s.skipped?.(L.id, 'image patterns'); continue; } // image patterns are not drawn in SVG output
         if (L.type === 'background') {
             // A world that does not repeat (`identity`) has its background on the world square only, as in MapLibre GL JS and the map.
-            const square = tr.proj.wraps ? '<rect width="100%" height="100%"' : `<path d="M${[[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => tr.mercToScreen(x, y).map(v => +v.toFixed(2)).join(' ')).join('L')}z"`;
+            const square = tr.proj.wraps ? '<rect width="100%" height="100%"' : `<path d="M${[[0, 0], [EXTENT, 0], [EXTENT, EXTENT], [0, EXTENT]].map(([x, y]) => tr.projectTile({z: 0, x: 0, y: 0, w: 0} as TileID, x, y).slice(0, 2).map(v => +v.toFixed(2)).join(' ')).join('L')}z"`;
             if (opacity > 0 && uniform![3] > 0) body.push(`${square} fill="${hex(uniform!)}"${alpha('fill-opacity', uniform![3] * opacity)}/>`);
             continue;
         }
