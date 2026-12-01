@@ -1043,6 +1043,9 @@ for (const mode of renderers) {
             for (const zoom of [2, 6]) {
                 const still = await zoomAt(zoom, 'pinch').catch(e => ({error: String(e)})), fast = await zoomAt(zoom, 'fast').catch(e => ({error: String(e)})), drag = await zoomAt(zoom, 'drag').catch(e => ({error: String(e)}));
                 check(`[${mode}] a pinch of an Equal Earth map at zoom ${zoom} keeps the place under the fingers there, through its inertia (#2810)`, still.zoom > zoom + 1 && still.slip < 3 && fast.zoom > zoom + 1 && fast.slip < 3, JSON.stringify({still, fast}));
+                // The inertia of a pinch released while it moves goes on from the zoom that the engine has, which an Equal Earth map
+                // keeps below the sum of the zooms of the moves (3.89 against 4.0), and it adds a few hundredths at most (#2812).
+                check(`[${mode}] the inertia of a pinch of an Equal Earth map at zoom ${zoom} goes on from the zoom of the map and does not jump to the sum of the moves (#2812)`, Math.abs(fast.zoom - still.zoom) < 0.05, JSON.stringify({still, fast}));
                 check(`[${mode}] a pinch and a drag zoom of an Equal Earth map at zoom ${zoom} show no frame of another view (#2809)`, [still, fast, drag].every(r => r.frames > 5 && r.flash < 0.3) && drag.zoom > zoom + 0.5, JSON.stringify({still, fast, drag}));
             }
         }
