@@ -11,7 +11,7 @@ export const BASELINE = 0.38;
 
 import {cssFamilies, fontKey, splitFontKey} from './resolve.ts';
 import {Pbf} from './mvt.ts';
-import {pickImage} from './expr.ts';
+import {pickImage, warnOnce} from './expr.ts';
 
 export const EM = 24;
 export {DEFAULT_FONT} from './resolve.ts';
@@ -179,6 +179,38 @@ function wrap(text: string, maxWidth: number, measure: (s: string) => number): s
     return lines.length ? lines : [''];
 }
 
+/**
+ * The most characters of a label (#2732). Breaking a paragraph into lines takes time that grows with the square of its
+ * words, and a word of CJK text is one character, so a text of 10,000 characters takes about 240 ms. No real label
+ * comes near 1000 characters: the longest place name (the full name of Bangkok) has 168.
+ */
+export const MAX_TEXT = 1000;
+/**
+ * The first `MAX_TEXT` characters of the text. An image in the text (`\uE000name\uE001`) counts as one character and the
+ * mark of a style section (`\uE002...\uE003`) as none; neither is cut, and neither is the pair of a surrogate.
+ */
+export function capText(text: string): string {
+    if (text.length <= MAX_TEXT) return text;
+    let n = 0;
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        if (c >= 0xDC00 && c <= 0xDFFF) continue;
+        if (c === 0xE002 || c === 0xE000) {
+            const end = text.indexOf(String.fromCharCode(c + 1), i);
+            if (end > 0) { if (c === 0xE002) { i = end; continue; } if (n === MAX_TEXT) return cut(text, i); n++; i = end; continue; }
+        }
+        if (n === MAX_TEXT) return cut(text, i);
+        n++;
+    }
+    return text;
+}
+function cut(text: string, at: number): string {
+    // E2732: The map draws the first 1000 characters of a label, because the time to break a text into lines grows with
+    // the square of its length. MapLibre GL JS shapes the whole text.
+    warnOnce('E2732 text-field: a label has more than 1000 characters, so the map draws its first 1000. Shorten the text that "text-field" gives.');
+    return text.slice(0, at);
+}
+
 abstract class BaseShaper implements Shaper {
     private cache = new Map<string, Shaped>();
     generation = 0;
@@ -196,6 +228,7 @@ abstract class BaseShaper implements Shaper {
     protected styles: TextStyle[] = [];
 
     shape(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped {
+        text = capText(text);
         const hasImages = text.includes('\uE000'), hasStyles = text.includes('\uE002');
         const key = `${this.upright ? 'v' : ''}${font}|${maxWidthEm}|${spacingEm}|${lineHeightEm}|${hasImages ? sizePx : ''}|${text}`, LINE_HEIGHT = lineHeightEm * EM;
         let s = this.cache.get(key);
@@ -242,6 +275,7 @@ abstract class BaseShaper implements Shaper {
     protected rtl = false;
     vertical(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped | null {
         // (Text with images or with styles of its own stays horizontal.)
+        text = capText(text);
         if (!verticalText(text) || /[\uE000\uE002]/.test(text)) return null;
         // As in MapLibre GL JS, the lines break where they break in horizontal text. In a column an upright glyph takes one
         // em, and a glyph on its side its advance.
