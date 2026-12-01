@@ -1,64 +1,47 @@
 # Switch between map styles
 
-This example adds a control that lets the user choose one of three styles, and keeps the chosen style while a button
-hides and shows four sights of Lucerne.
+This example adds a control that lets the user choose between four pictures of the style Elevation: with and without
+3D terrain, each in a light and a dark form. The map shows the Matterhorn at a pitch of 72 degrees.
 
 <!-- example:styles:start -->
 **Map Jr**
 
 ```js [Map Jr]
 // The module script of a page that has <div id="map" style="height:
-// 500px"></div>. A button of the map opens a list of three styles. Below the
-// map, a line of text names the chosen style, and a button hides and shows four
-// sights.
+// 500px"></div>. A button of the map opens a list of four pictures: the style
+// Elevation with and without 3D terrain, each in a light and a dark form. Below
+// the map, a line of text names the choice.
 import {createMap} from '@map-jr/map-jr-gl';
 import {navigation, styles} from '@map-jr/map-jr-gl/controls';
 
-const base = 'https://styles.map-jr.org/1/';
+const elevation = 'https://styles.map-jr.org/1/elevation.json';
+// `colorSchemes` gives an entry a light and a dark picture. `terrain: null` and
+// `relief: false` turn off the terrain, the hillshade and the labels of peaks
+// of the style, so that the map loads no elevation tiles.
 const entries = [
-  {label: 'Elevation', style: base + 'elevation-zero.json'},
-  {label: 'Positron', style: base + 'openfreemap-positron.json'},
-  {label: 'Dark', style: base + 'openfreemap-dark.json'},
-];
-const sights = {
-  type: 'FeatureCollection',
-  features: [
-    ['Chapel Bridge', 8.3077, 47.0516],
-    ['Lion Monument', 8.3103, 47.0584],
-    ['KKL Luzern', 8.3125, 47.0502],
-    ['Swiss Museum of Transport', 8.3357, 47.0527],
-  ].map(([name, lng, lat]) => ({
-    type: 'Feature',
-    properties: {name},
-    geometry: {type: 'Point', coordinates: [lng, lat]},
-  })),
-};
-const sightsLayer = {
-  id: 'sights',
-  type: 'circle',
-  source: 'sights',
-  paint: {
-    'circle-radius': 7,
-    'circle-color': '#d6453d',
-    'circle-stroke-color': '#fff',
-    'circle-stroke-width': 2,
+  {label: 'Elevation', style: elevation, colorSchemes: true},
+  {
+    label: 'Elevation flat',
+    style: elevation,
+    terrain: null,
+    globalState: {relief: false},
+    colorSchemes: true,
   },
-};
+];
 
 const container = document.getElementById('map');
 const readout = document.createElement('p');
-const toggle = document.createElement('button');
-container.after(readout, toggle);
+container.after(readout);
 
 let entry = entries[0],
-  shown = true;
+  scheme = 'auto';
 const show = () => {
-  readout.textContent = `Style: ${entry.label}`;
-  toggle.textContent = shown ? 'Hide sights' : 'Show sights';
+  readout.textContent = `${entry.label}, ${scheme}`;
 };
-// The control sets the style of a choice on the map. `onStyleChange` keeps the
-// entry, so that the next description passes the chosen style and not the first
-// one.
+// The control sets the style, the terrain, the global state and `colorScheme`
+// of a choice on the map. `onStyleChange` and `onColorSchemeChange` keep the
+// choice, so that a later `map.update(describe())` does not set the first entry
+// again.
 const controls = [
   styles({
     entries,
@@ -71,19 +54,18 @@ const controls = [
 ];
 const describe = () => ({
   style: entry.style,
-  initialView: {center: [8.32, 47.054], zoom: 13.5},
-  data: {sights},
-  layers: shown ? [sightsLayer] : [],
+  terrain: entry.terrain,
+  globalState: entry.globalState,
+  colorScheme: scheme,
+  onColorSchemeChange: value => {
+    scheme = value;
+    show();
+  },
+  initialView: {center: [7.6586, 45.9763], zoom: 11.8, pitch: 72, bearing: 30},
   controls,
   attribution: {compact: true},
 });
 const map = createMap(container, describe());
-
-toggle.onclick = () => {
-  shown = !shown;
-  show();
-  map.update(describe());
-};
 show();
 ```
 
@@ -92,31 +74,20 @@ show();
 ```js [MapLibre]
 // The module script of a page that has <div id="map" style="height:
 // 500px"></div>. The compat entry has no control for styles, so a control of
-// your own in the top left corner has a list of three styles and calls
-// setStyle. Below the map, a line of text names the chosen style, and a button
-// hides and shows four sights.
+// your own in the top left corner has a list of four choices: the style
+// Elevation with and without 3D terrain, each in a light and a dark form. Below
+// the map, a line of text names the choice.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
-const base = 'https://styles.map-jr.org/1/';
-const entries = [
-  {label: 'Elevation', style: base + 'elevation-zero.json'},
-  {label: 'Positron', style: base + 'openfreemap-positron.json'},
-  {label: 'Dark', style: base + 'openfreemap-dark.json'},
+const choices = [
+  {label: 'Elevation, light', terrain: true, scheme: 'light'},
+  {label: 'Elevation, dark', terrain: true, scheme: 'dark'},
+  {label: 'Elevation flat, light', terrain: false, scheme: 'light'},
+  {label: 'Elevation flat, dark', terrain: false, scheme: 'dark'},
 ];
-const sights = {
-  type: 'FeatureCollection',
-  features: [
-    ['Chapel Bridge', 8.3077, 47.0516],
-    ['Lion Monument', 8.3103, 47.0584],
-    ['KKL Luzern', 8.3125, 47.0502],
-    ['Swiss Museum of Transport', 8.3357, 47.0527],
-  ].map(([name, lng, lat]) => ({
-    type: 'Feature',
-    properties: {name},
-    geometry: {type: 'Point', coordinates: [lng, lat]},
-  })),
-};
-let shown = true;
+// The terrain of the style Elevation, which setTerrain sets again after a flat
+// choice.
+const terrain = {source: 'terrarium', exaggeration: 0.5};
 
 // A control of MapLibre GL JS: an object with onAdd, which returns the element
 // of the control, and onRemove.
@@ -128,16 +99,18 @@ class StylesControl {
     this.container.className = 'maplibregl-ctrl';
     const select = this.container.appendChild(document.createElement('select'));
     select.setAttribute('aria-label', 'Style');
-    for (const entry of entries)
-      select.append(
-        Object.assign(document.createElement('option'), {
-          textContent: entry.label,
-          value: entry.style,
-        }),
-      );
+    for (const [index, choice] of choices.entries())
+      select.append(new Option(choice.label, index));
     select.addEventListener('change', () => {
-      map.setStyle(select.value);
-      readout.textContent = `Style: ${select.selectedOptions[0].text}`;
+      const choice = choices[select.value];
+      // The compat entry does not set `color-scheme`, which the style reads as
+      // global state.
+      map.setGlobalStateProperty('color-scheme', choice.scheme);
+      map.setTerrain(choice.terrain ? terrain : null);
+      // `relief: false` also turns off the hillshade and the labels of peaks,
+      // so that the map loads no elevation tiles.
+      map.setGlobalStateProperty('relief', choice.terrain);
+      readout.textContent = choice.label;
     });
     return this.container;
   }
@@ -148,42 +121,19 @@ class StylesControl {
 
 const map = new Map({
   container: 'map',
-  style: entries[0].style,
-  center: [8.32, 47.054],
-  zoom: 13.5,
+  style: 'https://styles.map-jr.org/1/elevation.json',
+  center: [7.6586, 45.9763],
+  zoom: 11.8,
+  pitch: 72,
+  bearing: 30,
   attributionControl: {compact: true},
 });
 map.addControl(new NavigationControl());
 map.addControl(new StylesControl(), 'top-left');
 
-// setStyle replaces the whole style, with the sources and layers that addSource
-// and addLayer added. They are added again each time a style has loaded.
-map.on('style.load', () => {
-  map.addSource('sights', {type: 'geojson', data: sights});
-  map.addLayer({
-    id: 'sights',
-    type: 'circle',
-    source: 'sights',
-    layout: {visibility: shown ? 'visible' : 'none'},
-    paint: {
-      'circle-radius': 7,
-      'circle-color': '#d6453d',
-      'circle-stroke-color': '#fff',
-      'circle-stroke-width': 2,
-    },
-  });
-});
-
 const readout = document.createElement('p');
-const toggle = document.createElement('button');
-map.getContainer().after(readout, toggle);
-readout.textContent = `Style: ${entries[0].label}`;
-toggle.textContent = 'Hide sights';
-toggle.onclick = () => {
-  shown = !shown;
-  toggle.textContent = shown ? 'Hide sights' : 'Show sights';
-  map.setLayoutProperty('sights', 'visibility', shown ? 'visible' : 'none');
-};
+map.getContainer().after(readout);
+readout.textContent = choices[0].label;
 ```
 
 **Vue**
@@ -191,48 +141,30 @@ toggle.onclick = () => {
 ```vue [Vue]
 <script setup>
 // The map fills its parent element, so give the parent a height.
-import {computed, ref, shallowRef} from 'vue';
+import {ref, shallowRef} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 import {navigation, styles} from '@map-jr/map-jr-gl/controls';
 
-const base = 'https://styles.map-jr.org/1/';
+const elevation = 'https://styles.map-jr.org/1/elevation.json';
+// `colorSchemes` gives an entry a light and a dark picture. `terrain: null` and
+// `relief: false` turn off the terrain, the hillshade and the labels of peaks
+// of the style, so that the map loads no elevation tiles.
 const entries = [
-  {label: 'Elevation', style: base + 'elevation-zero.json'},
-  {label: 'Positron', style: base + 'openfreemap-positron.json'},
-  {label: 'Dark', style: base + 'openfreemap-dark.json'},
-];
-const sights = {
-  type: 'FeatureCollection',
-  features: [
-    ['Chapel Bridge', 8.3077, 47.0516],
-    ['Lion Monument', 8.3103, 47.0584],
-    ['KKL Luzern', 8.3125, 47.0502],
-    ['Swiss Museum of Transport', 8.3357, 47.0527],
-  ].map(([name, lng, lat]) => ({
-    type: 'Feature',
-    properties: {name},
-    geometry: {type: 'Point', coordinates: [lng, lat]},
-  })),
-};
-const data = {sights};
-const sightsLayer = {
-  id: 'sights',
-  type: 'circle',
-  source: 'sights',
-  paint: {
-    'circle-radius': 7,
-    'circle-color': '#d6453d',
-    'circle-stroke-color': '#fff',
-    'circle-stroke-width': 2,
+  {label: 'Elevation', style: elevation, colorSchemes: true},
+  {
+    label: 'Elevation flat',
+    style: elevation,
+    terrain: null,
+    globalState: {relief: false},
+    colorSchemes: true,
   },
-};
+];
 
-// The component passes `map-style` again at each change of another prop.
-// `onStyleChange` keeps the chosen entry, so that the map keeps the chosen
-// style.
+// The component passes `map-style`, `terrain` and `global-state` again at each
+// change of another prop. `onStyleChange` keeps the chosen entry, and v-model
+// writes the chosen scheme into `scheme`, so that the map keeps both.
 const entry = shallowRef(entries[0]);
-const shown = ref(true);
-const layers = computed(() => (shown.value ? [sightsLayer] : []));
+const scheme = ref('auto');
 const controls = [
   styles({
     entries,
@@ -247,16 +179,19 @@ const controls = [
 <template>
   <MapJr
     :map-style="entry.style"
-    :initial-view="{center: [8.32, 47.054], zoom: 13.5}"
-    :data="data"
-    :layers="layers"
+    :terrain="entry.terrain"
+    :global-state="entry.globalState"
+    v-model:color-scheme="scheme"
+    :initial-view="{
+      center: [7.6586, 45.9763],
+      zoom: 11.8,
+      pitch: 72,
+      bearing: 30,
+    }"
     :controls="controls"
     :attribution="{compact: true}"
   />
-  <p>Style: {{ entry.label }}</p>
-  <button @click="shown = !shown">
-    {{ shown ? 'Hide sights' : 'Show sights' }}
-  </button>
+  <p>{{ entry.label }}, {{ scheme }}</p>
 </template>
 ```
 
@@ -268,44 +203,26 @@ const controls = [
 // ['@map-jr/map-jr-gl/nuxt']. The map fills its parent element, so give the
 // parent a height.
 
-const base = 'https://styles.map-jr.org/1/';
+const elevation = 'https://styles.map-jr.org/1/elevation.json';
+// `colorSchemes` gives an entry a light and a dark picture. `terrain: null` and
+// `relief: false` turn off the terrain, the hillshade and the labels of peaks
+// of the style, so that the map loads no elevation tiles.
 const entries = [
-  {label: 'Elevation', style: base + 'elevation-zero.json'},
-  {label: 'Positron', style: base + 'openfreemap-positron.json'},
-  {label: 'Dark', style: base + 'openfreemap-dark.json'},
-];
-const sights = {
-  type: 'FeatureCollection',
-  features: [
-    ['Chapel Bridge', 8.3077, 47.0516],
-    ['Lion Monument', 8.3103, 47.0584],
-    ['KKL Luzern', 8.3125, 47.0502],
-    ['Swiss Museum of Transport', 8.3357, 47.0527],
-  ].map(([name, lng, lat]) => ({
-    type: 'Feature',
-    properties: {name},
-    geometry: {type: 'Point', coordinates: [lng, lat]},
-  })),
-};
-const data = {sights};
-const sightsLayer = {
-  id: 'sights',
-  type: 'circle',
-  source: 'sights',
-  paint: {
-    'circle-radius': 7,
-    'circle-color': '#d6453d',
-    'circle-stroke-color': '#fff',
-    'circle-stroke-width': 2,
+  {label: 'Elevation', style: elevation, colorSchemes: true},
+  {
+    label: 'Elevation flat',
+    style: elevation,
+    terrain: null,
+    globalState: {relief: false},
+    colorSchemes: true,
   },
-};
+];
 
-// The component passes `map-style` again at each change of another prop.
-// `onStyleChange` keeps the chosen entry, so that the map keeps the chosen
-// style.
+// The component passes `map-style`, `terrain` and `global-state` again at each
+// change of another prop. `onStyleChange` keeps the chosen entry, and v-model
+// writes the chosen scheme into `scheme`, so that the map keeps both.
 const entry = shallowRef(entries[0]);
-const shown = ref(true);
-const layers = computed(() => (shown.value ? [sightsLayer] : []));
+const scheme = ref('auto');
 const controls = [
   stylesControl({
     entries,
@@ -320,16 +237,19 @@ const controls = [
 <template>
   <MapJr
     :map-style="entry.style"
-    :initial-view="{center: [8.32, 47.054], zoom: 13.5}"
-    :data="data"
-    :layers="layers"
+    :terrain="entry.terrain"
+    :global-state="entry.globalState"
+    v-model:color-scheme="scheme"
+    :initial-view="{
+      center: [7.6586, 45.9763],
+      zoom: 11.8,
+      pitch: 72,
+      bearing: 30,
+    }"
     :controls="controls"
     :attribution="{compact: true}"
   />
-  <p>Style: {{ entry.label }}</p>
-  <button @click="shown = !shown">
-    {{ shown ? 'Hide sights' : 'Show sights' }}
-  </button>
+  <p>{{ entry.label }}, {{ scheme }}</p>
 </template>
 ```
 
@@ -341,64 +261,53 @@ import {useMemo, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {navigation, styles} from '@map-jr/map-jr-gl/controls';
 
-const base = 'https://styles.map-jr.org/1/';
+const elevation = 'https://styles.map-jr.org/1/elevation.json';
+// `colorSchemes` gives an entry a light and a dark picture. `terrain: null` and
+// `relief: false` turn off the terrain, the hillshade and the labels of peaks
+// of the style, so that the map loads no elevation tiles.
 const entries = [
-  {label: 'Elevation', style: base + 'elevation-zero.json'},
-  {label: 'Positron', style: base + 'openfreemap-positron.json'},
-  {label: 'Dark', style: base + 'openfreemap-dark.json'},
-];
-const sights = {
-  type: 'FeatureCollection',
-  features: [
-    ['Chapel Bridge', 8.3077, 47.0516],
-    ['Lion Monument', 8.3103, 47.0584],
-    ['KKL Luzern', 8.3125, 47.0502],
-    ['Swiss Museum of Transport', 8.3357, 47.0527],
-  ].map(([name, lng, lat]) => ({
-    type: 'Feature',
-    properties: {name},
-    geometry: {type: 'Point', coordinates: [lng, lat]},
-  })),
-};
-const data = {sights};
-const sightsLayer = {
-  id: 'sights',
-  type: 'circle',
-  source: 'sights',
-  paint: {
-    'circle-radius': 7,
-    'circle-color': '#d6453d',
-    'circle-stroke-color': '#fff',
-    'circle-stroke-width': 2,
+  {label: 'Elevation', style: elevation, colorSchemes: true},
+  {
+    label: 'Elevation flat',
+    style: elevation,
+    terrain: null,
+    globalState: {relief: false},
+    colorSchemes: true,
   },
+];
+const initialView = {
+  center: [7.6586, 45.9763],
+  zoom: 11.8,
+  pitch: 72,
+  bearing: 30,
 };
-const initialView = {center: [8.32, 47.054], zoom: 13.5};
 
 export default function StyleSwitcher() {
-  // The component passes `mapStyle` again at each render. `onStyleChange` keeps
-  // the chosen entry, so that the map keeps the chosen style.
+  // The component passes `mapStyle`, `terrain`, `globalState` and `colorScheme`
+  // again at each render. `onStyleChange` and `onColorSchemeChange` keep the
+  // choice, so that the map keeps it.
   const [entry, setEntry] = useState(entries[0]);
-  const [shown, setShown] = useState(true);
+  const [scheme, setScheme] = useState('auto');
   const controls = useMemo(
     () => [styles({entries, onStyleChange: setEntry}), navigation()],
     [],
   );
-  const layers = useMemo(() => (shown ? [sightsLayer] : []), [shown]);
 
   return (
     <>
       <MapJr
         mapStyle={entry.style}
+        terrain={entry.terrain}
+        globalState={entry.globalState}
+        colorScheme={scheme}
+        onColorSchemeChange={setScheme}
         initialView={initialView}
-        data={data}
-        layers={layers}
         controls={controls}
         attribution={{compact: true}}
       />
-      <p>Style: {entry.label}</p>
-      <button onClick={() => setShown(!shown)}>
-        {shown ? 'Hide sights' : 'Show sights'}
-      </button>
+      <p>
+        {entry.label}, {scheme}
+      </p>
     </>
   );
 }
@@ -411,60 +320,49 @@ export default function StyleSwitcher() {
   import {mapJr} from '@map-jr/map-jr-gl/svelte';
   import {navigation, styles} from '@map-jr/map-jr-gl/controls';
 
-  const base = 'https://styles.map-jr.org/1/';
+  const elevation = 'https://styles.map-jr.org/1/elevation.json';
+  // `colorSchemes` gives an entry a light and a dark picture. `terrain: null`
+  // and `relief: false` turn off the terrain, the hillshade and the labels of
+  // peaks of the style, so that the map loads no elevation tiles.
   const entries = [
-    {label: 'Elevation', style: base + 'elevation-zero.json'},
-    {label: 'Positron', style: base + 'openfreemap-positron.json'},
-    {label: 'Dark', style: base + 'openfreemap-dark.json'},
-  ];
-  const sights = {
-    type: 'FeatureCollection',
-    features: [
-      ['Chapel Bridge', 8.3077, 47.0516],
-      ['Lion Monument', 8.3103, 47.0584],
-      ['KKL Luzern', 8.3125, 47.0502],
-      ['Swiss Museum of Transport', 8.3357, 47.0527],
-    ].map(([name, lng, lat]) => ({
-      type: 'Feature',
-      properties: {name},
-      geometry: {type: 'Point', coordinates: [lng, lat]},
-    })),
-  };
-  const sightsLayer = {
-    id: 'sights',
-    type: 'circle',
-    source: 'sights',
-    paint: {
-      'circle-radius': 7,
-      'circle-color': '#d6453d',
-      'circle-stroke-color': '#fff',
-      'circle-stroke-width': 2,
+    {label: 'Elevation', style: elevation, colorSchemes: true},
+    {
+      label: 'Elevation flat',
+      style: elevation,
+      terrain: null,
+      globalState: {relief: false},
+      colorSchemes: true,
     },
-  };
+  ];
 
-  // A change is a new description, which passes `style` again. `onStyleChange`
-  // keeps the chosen entry, so that the map keeps the chosen style.
+  // A change is a new description, which passes `style`, `terrain`,
+  // `globalState` and `colorScheme` again. `onStyleChange` and
+  // `onColorSchemeChange` keep the choice, so that the map keeps it.
   let entry = $state.raw(entries[0]);
-  let shown = $state(true);
+  let scheme = $state('auto');
   const controls = [
     styles({entries, onStyleChange: chosen => (entry = chosen)}),
     navigation(),
   ];
   const description = $derived({
     style: entry.style,
-    initialView: {center: [8.32, 47.054], zoom: 13.5},
-    data: {sights},
-    layers: shown ? [sightsLayer] : [],
+    terrain: entry.terrain,
+    globalState: entry.globalState,
+    colorScheme: scheme,
+    onColorSchemeChange: value => (scheme = value),
+    initialView: {
+      center: [7.6586, 45.9763],
+      zoom: 11.8,
+      pitch: 72,
+      bearing: 30,
+    },
     controls,
     attribution: {compact: true},
   });
 </script>
 
 <div use:mapJr={{description}} style="height: 500px"></div>
-<p>Style: {entry.label}</p>
-<button onclick={() => (shown = !shown)}
-  >{shown ? 'Hide sights' : 'Show sights'}</button
->
+<p>{entry.label}, {scheme}</p>
 ```
 
 **`<map-jr>`**
@@ -475,82 +373,77 @@ export default function StyleSwitcher() {
 <title>Switch between styles</title>
 <!--
   A button of the map opens a list
-  of three styles. Below the map,
-  a line of text names the chosen
-  style, and a button hides and
-  shows four sights.
+  of four pictures: the style
+  Elevation with and without 3D
+  terrain, each in a light and a
+  dark form. Below the map, a line
+  of text names the choice.
 -->
 <map-jr
   id="map"
-  map-style="https://styles.map-jr.org/1/elevation-zero.json"
-  center="8.32,47.054"
-  zoom="13.5"
+  map-style="https://styles.map-jr.org/1/elevation.json"
+  center="7.6586,45.9763"
+  zoom="11.8"
+  pitch="72"
+  bearing="30"
+  color-scheme="auto"
   attribution-compact
   style="height: 500px"
 ></map-jr>
-<p id="readout">Style: Elevation</p>
-<button id="toggle">Hide sights</button>
+<p id="readout">Elevation, auto</p>
 <script type="module">
   import '@map-jr/map-jr-gl/element';
   import {navigation, styles} from '@map-jr/map-jr-gl/controls';
 
-  const base = 'https://styles.map-jr.org/1/';
+  const elevation = 'https://styles.map-jr.org/1/elevation.json';
+  // `colorSchemes` gives an entry
+  // a light and a dark picture.
+  // `terrain: null` and `relief:
+  // false` turn off the terrain,
+  // the hillshade and the labels
+  // of peaks of the style, so
+  // that the map loads no
+  // elevation tiles.
   const entries = [
-    {label: 'Elevation', style: base + 'elevation-zero.json'},
-    {label: 'Positron', style: base + 'openfreemap-positron.json'},
-    {label: 'Dark', style: base + 'openfreemap-dark.json'},
-  ];
-  const sights = {
-    type: 'FeatureCollection',
-    features: [
-      ['Chapel Bridge', 8.3077, 47.0516],
-      ['Lion Monument', 8.3103, 47.0584],
-      ['KKL Luzern', 8.3125, 47.0502],
-      ['Swiss Museum of Transport', 8.3357, 47.0527],
-    ].map(([name, lng, lat]) => ({
-      type: 'Feature',
-      properties: {name},
-      geometry: {type: 'Point', coordinates: [lng, lat]},
-    })),
-  };
-  const sightsLayer = {
-    id: 'sights',
-    type: 'circle',
-    source: 'sights',
-    paint: {
-      'circle-radius': 7,
-      'circle-color': '#d6453d',
-      'circle-stroke-color': '#fff',
-      'circle-stroke-width': 2,
+    {label: 'Elevation', style: elevation, colorSchemes: true},
+    {
+      label: 'Elevation flat',
+      style: elevation,
+      terrain: null,
+      globalState: {relief: false},
+      colorSchemes: true,
     },
-  };
+  ];
 
   const map = document.getElementById('map');
   const readout = document.getElementById('readout');
-  const toggle = document.getElementById('toggle');
-  let shown = true;
-  map.data = {sights};
-  map.layers = [sightsLayer];
-  // Store the chosen style on the
+  let label = entries[0].label;
+  const show = () => {
+    readout.textContent = `${label}, ${map.colorScheme ?? 'auto'}`;
+  };
+  // Store the choice on the
   // element. Otherwise the next
   // change of a property passes
-  // the attribute map-style
-  // again, and the map shows the
-  // first style again.
+  // the attributes map-style and
+  // color-scheme again, and the
+  // map shows the first entry
+  // again.
   map.controls = [
     styles({
       entries,
       onStyleChange: entry => {
         map.mapStyle = entry.style;
-        readout.textContent = `Style: ${entry.label}`;
+        map.terrain = entry.terrain;
+        map.globalState = entry.globalState;
+        label = entry.label;
+        show();
       },
     }),
     navigation(),
   ];
-  toggle.addEventListener('click', () => {
-    shown = !shown;
-    toggle.textContent = shown ? 'Hide sights' : 'Show sights';
-    map.layers = shown ? [sightsLayer] : [];
+  map.addEventListener('map-colorschemechange', event => {
+    map.colorScheme = event.detail;
+    show();
   });
 </script>
 ```
@@ -559,33 +452,45 @@ export default function StyleSwitcher() {
 ## How it works
 
 - The control [`styles()`](../reference/controls.md#styles) of `@map-jr/map-jr-gl/controls` is a button that opens a
-  list of the `entries`, with a picture of each style. A choice sets `style` with one
+  list of the `entries`, with a picture of each choice. A choice sets `style`, `terrain`, `globalState` and `colorScheme` with one
   [`patch`](../reference/map.md#patch), so the camera stays.
-- The control calls `onStyleChange` with the chosen entry, and the example keeps that entry in its own state. Each
-  new description sets `style` again: the button of the Map Jr example calls [`update`](../reference/map.md#update),
-  and the Vue and React components and the Svelte action pass the style again when another prop changes. Without the kept entry,
-  the next description sets the first style again.
-- The `<map-jr>` example stores the chosen style in the property [`mapStyle`](../reference/element.md#mapjrelement),
-  which overrides the attribute `map-style`.
-- The sights are a GeoJSON source of [`data`](../reference/description.md#data) and a circle layer of
-  [`layers`](../reference/description.md#layers). The map adds both to each style that the user chooses, above the
-  layers of the style.
+- `colorSchemes: true` on an entry says that its style reads the global state `color-scheme`, as the official styles
+  of `https://styles.map-jr.org/1/` do. The list then shows the entry twice, with a light and with a dark picture.
+  Without `colorSchemes`, an entry has one picture. The default is `false`.
+- `terrain` and `globalState` on an entry set the terrain and the global state of the choice. `elevation.json` has a
+  3D terrain of its own with an exaggeration of 0.5, and a global state `relief` with the default `true`, which draws
+  the hillshade and the labels of peaks. The entry `Elevation` sets neither, so it shows the terrain and the relief
+  of the style.
+- The entry `Elevation flat` has `terrain: null`, which turns off the terrain of the style, and
+  `globalState: {relief: false}`, which turns off the hillshade and the labels of peaks. With both, the map loads no
+  elevation tiles, and it draws as the style Elevation zero. When the user chooses `Elevation` again, the control
+  sets `terrain` and `relief` back to what they were before the flat choice, so the entry needs no `relief: true`. An entry without `terrain` leaves `terrain` as it is, unless the entry before
+  set it.
+- The control calls `onStyleChange` with the chosen entry and `onColorSchemeChange` of the description with the chosen
+  scheme, and the example keeps both. Each new description sets `style`, `terrain`, `globalState` and `colorScheme` again: a later
+  [`update`](../reference/map.md#update) of the Map Jr example does, and the Vue and React components and the Svelte
+  action pass them again when another prop changes. Without the kept choice, the next description sets the first
+  entry and the scheme of the description again.
+- The `<map-jr>` example stores the choice in the properties [`mapStyle`](../reference/element.md#mapjrelement),
+  `terrain`, `globalState` and `colorScheme`, which override the attributes `map-style` and `color-scheme`. The event
+  `map-colorschemechange` carries the chosen scheme.
+- Because every entry has a light and a dark form, the control also does the work of
+  [`colorScheme()`](../reference/controls.md#colorscheme), and the map needs only one of the two.
 
-The compat entry `@map-jr/map-jr-gl/maplibre-compat` has no control for styles. The compat example adds a control of
-its own with a `<select>`, which calls `setStyle` with the URL of the chosen style. `setStyle` replaces the whole
-style, including the sources and layers that `addSource` and `addLayer` added, so the example adds the source and the
-layer of the sights again at each `style.load`.
+The compat entry `@map-jr/map-jr-gl/maplibre-compat` has no control for styles and does not set `color-scheme`. The
+compat example adds a control of its own with a `<select>` of four choices. A choice calls `setGlobalStateProperty`
+with `color-scheme` and with `relief`, and `setTerrain` with the terrain of the style or `null`.
 
 ## Variations
 
-Each variation replaces `entries` and `describe` of the Map Jr example, and the other names (`base`, `entry`,
-`shown`, `sights`, `sightsLayer`, `controls`) are those of that example.
+Each variation replaces `entries` of the Map Jr example, and `elevation` is the name in that example.
 
-### Offer a light and a dark form of each style
+### Offer two styles as the light and the dark form of one entry
 
 ```js
+const base = 'https://styles.map-jr.org/1/';
 const entries = [
-  {label: 'Elevation', style: base + 'elevation-zero.json', colorSchemes: true},
+  {label: 'Elevation', style: elevation, colorSchemes: true},
   {
     label: 'Positron and Dark',
     style: {
@@ -594,47 +499,10 @@ const entries = [
     },
   },
 ];
-let scheme = 'auto';
-const describe = () => ({
-  style: entry.style,
-  colorScheme: scheme,
-  onColorSchemeChange: value => {
-    scheme = value;
-  },
-  initialView: {center: [8.32, 47.054], zoom: 13.5},
-  data: {sights},
-  layers: shown ? [sightsLayer] : [],
-  controls,
-  attribution: {compact: true},
-});
 ```
 
-Each entry then shows a light and a dark picture. When a choice changes the scheme, the control sets
-[`colorScheme`](../reference/description.md#colorscheme-and-oncolorschemechange) and calls `onColorSchemeChange` of
-the description, and `scheme` keeps the value as `entry` keeps the style.
-
-### Show one style with and without 3D terrain
-
-```js
-const elevation = base + 'elevation.json';
-const entries = [
-  {label: 'Elevation 3D', style: elevation},
-  {label: 'Elevation flat', style: elevation, terrain: null},
-  {label: 'Positron', style: base + 'openfreemap-positron.json'},
-];
-const describe = () => ({
-  style: entry.style,
-  terrain: entry.terrain,
-  initialView: {center: [8.32, 47.054], zoom: 13.5},
-  data: {sights},
-  layers: shown ? [sightsLayer] : [],
-  controls,
-  attribution: {compact: true},
-});
-```
-
-An entry with `terrain: null` overrides the terrain of the style and shows a flat map. An entry without `terrain`
-shows the terrain of its style.
+The entry `Positron and Dark` shows `light` in its light picture and `dark` in its dark picture. A choice of either
+picture also sets `colorScheme`.
 
 ## See also
 

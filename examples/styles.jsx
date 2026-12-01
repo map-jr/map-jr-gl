@@ -3,38 +3,25 @@ import {useMemo, useState} from 'react';
 import {MapJr} from '@map-jr/map-jr-gl/react';
 import {navigation, styles} from '@map-jr/map-jr-gl/controls';
 
-const base = 'https://styles.map-jr.org/1/';
+const elevation = 'https://styles.map-jr.org/1/elevation.json';
+// `colorSchemes` gives an entry a light and a dark picture. `terrain: null` and `relief: false` turn off the terrain,
+// the hillshade and the labels of peaks of the style, so that the map loads no elevation tiles.
 const entries = [
-  {label: 'Elevation', style: base + 'elevation-zero.json'},
-  {label: 'Positron', style: base + 'openfreemap-positron.json'},
-  {label: 'Dark', style: base + 'openfreemap-dark.json'},
+  {label: 'Elevation', style: elevation, colorSchemes: true},
+  {label: 'Elevation flat', style: elevation, terrain: null, globalState: {relief: false}, colorSchemes: true},
 ];
-const sights = {
-  type: 'FeatureCollection',
-  features: [
-    ['Chapel Bridge', 8.3077, 47.0516],
-    ['Lion Monument', 8.3103, 47.0584],
-    ['KKL Luzern', 8.3125, 47.0502],
-    ['Swiss Museum of Transport', 8.3357, 47.0527],
-  ].map(([name, lng, lat]) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [lng, lat]}})),
-};
-const data = {sights};
-const sightsLayer = {id: 'sights', type: 'circle', source: 'sights',
-  paint: {'circle-radius': 7, 'circle-color': '#d6453d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2}};
-const initialView = {center: [8.32, 47.054], zoom: 13.5};
+const initialView = {center: [7.6586, 45.9763], zoom: 11.8, pitch: 72, bearing: 30};
 
 export default function StyleSwitcher() {
-  // The component passes `mapStyle` again at each render. `onStyleChange` keeps the chosen entry, so that the map
-  // keeps the chosen style.
+  // The component passes `mapStyle`, `terrain`, `globalState` and `colorScheme` again at each render. `onStyleChange` and
+  // `onColorSchemeChange` keep the choice, so that the map keeps it.
   const [entry, setEntry] = useState(entries[0]);
-  const [shown, setShown] = useState(true);
+  const [scheme, setScheme] = useState('auto');
   const controls = useMemo(() => [styles({entries, onStyleChange: setEntry}), navigation()], []);
-  const layers = useMemo(() => shown ? [sightsLayer] : [], [shown]);
 
   return <>
-    <MapJr mapStyle={entry.style} initialView={initialView} data={data} layers={layers} controls={controls}
-      attribution={{compact: true}} />
-    <p>Style: {entry.label}</p>
-    <button onClick={() => setShown(!shown)}>{shown ? 'Hide sights' : 'Show sights'}</button>
+    <MapJr mapStyle={entry.style} terrain={entry.terrain} globalState={entry.globalState} colorScheme={scheme} onColorSchemeChange={setScheme}
+      initialView={initialView} controls={controls} attribution={{compact: true}} />
+    <p>{entry.label}, {scheme}</p>
   </>;
 }
