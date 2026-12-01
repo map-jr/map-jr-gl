@@ -1604,14 +1604,14 @@ export class Map {
      */
     private globeReady(): Promise<unknown> {
         const type = this.rawStyle?.projection?.type, stops = globeStops(type);
-        this.tr.globeStops = stops;
+        this.tr.globeStops = stops; this.tr.flat = flatName(type);
         this.setProj(type);
         // (A projection of `addProjection` waits for its code. A newer projection of the style replaces it meanwhile.)
         const wait = crsWait(type);
         if (wait) return wait.then(() => { if (!this.removed && this.rawStyle?.projection?.type === type) this.setProj(type, true); });
         // (A flat projection that the map draws from Mercator tiles has its own code, reproject.ts. The page calls only
         // the functions of the camera, which that code has: the renderer takes the rest from globe.ts.)
-        const flat = flatName(type), code = stops ? flat ?? 'globe' : this.globeName;
+        const flat = this.tr.flat, code = stops ? flat ?? 'globe' : this.globeName;
         if (code === this.globeName) return this.globeLoad;
         this.globeName = code; this.tr.globe = undefined;
         return this.globeLoad = (flat ? import('./reproject.ts').then(m => m.of(flat) as unknown as typeof import('./globe.ts')) : import('./globe.ts'))

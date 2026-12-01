@@ -3,7 +3,7 @@
 // is that of MapLibre GL JS 6.17.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, fitBox, globeStops} from '../../src/geo.ts';
+import {Transform, fitBox, flatY, globeStops} from '../../src/geo.ts';
 import * as globe from '../../src/globe.ts';
 import {of} from '../../src/reproject.ts';
 
@@ -11,6 +11,8 @@ const W = 1000, H = 640;
 const transform = (name: string) => {
     const tr = new Transform();
     tr.width = W; tr.height = H; tr.globeStops = globeStops(name);
+    // (A map sets `flat` with the stops, and `constrain` then keeps the view on the world: #2815.)
+    if (name !== 'globe') tr.flat = name;
     tr.globe = (name === 'globe' ? globe : of(name)) as unknown as Transform['globe'];
     return tr;
 };
@@ -37,6 +39,15 @@ for (const name of ['equal-earth', 'equirectangular']) {
             const tr = transform(name), fit = tr.globe!.fit(tr, box, fitBox(box, W, H, pad, pad, 22, bearing, [0, 0], tr.proj), pad, pad, 22, bearing);
             const [l, t, r, b] = drawn(tr, box[2] < box[0] ? [box[0], box[1], box[2] + 360, box[3]] : box, fit, bearing);
             const at = `${name}, ${box} with padding ${pad} at bearing ${bearing}: the box is drawn at ${[l, t, r, b].map(v => v.toFixed(1))}`;
+            // A fit whose view would show past the top or the bottom of the world moves until the edge of the world is at
+            // the edge of the view, with the zoom of the fit, as a fit on Mercator moves. The box is then in the view. (It
+            // can be a little smaller than the area: the scale of the plane follows the latitude of the center.)
+            if (Math.abs(tr.lat - fit.center.lat) > 1e-9) {
+                const radius = tr.worldSize / (2 * Math.PI * Math.cos(tr.lat * Math.PI / 180));
+                assert.ok(Math.abs(Math.abs(flatY(name, tr.lat)) + H / 2 / radius - flatY(name, 90)) < 1e-6 && Math.abs(tr.zoom - fit.zoom) < 1e-9, at);
+                assert.ok(l >= -2 && t >= -2 && r <= W + 2 && b <= H + 2, at);
+                continue;
+            }
             assert.ok(l >= pad[3] - 2 && t >= pad[0] - 2 && r <= W - pad[1] + 2 && b <= H - pad[2] + 2, at);
             // (It fills the area in one direction, and is in the middle of it.)
             assert.ok(Math.abs(r - l - (W - pad[1] - pad[3])) < 2 || Math.abs(b - t - (H - pad[0] - pad[2])) < 2, at);

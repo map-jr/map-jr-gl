@@ -319,10 +319,17 @@ export class StylesControl implements Control {
     /** Whether `preview` gives the view of the pictures. */
     private fixed() { const p = this.options.preview; return !!p?.center && p.zoom !== undefined; }
 
-    /** The view of the pictures: `preview`, or the view of the map. */
+    /**
+     * The view of the pictures: `preview`, or the view of the map with the zoom lowered so that a picture shows the area
+     * of the shorter side of the map (#2822), but not below the minimum zoom of the map. The check for a new drawing
+     * compares views of this kind, so the picture zoom is compared with the picture zoom.
+     */
     private view(instance: MapInstance): ViewInput {
         const p = this.options.preview, v = instance.state.get().view;
-        return this.fixed() ? {center: p!.center!, zoom: p!.zoom} : {center: v.center, zoom: v.zoom, bearing: v.bearing, pitch: v.pitch};
+        if (this.fixed()) return {center: p!.center!, zoom: p!.zoom};
+        const map = (instance as unknown as {_map: Map})._map, c = map.getContainer(), side = Math.min(c.clientWidth, c.clientHeight);
+        const zoom = side > S ? Math.min(v.zoom, Math.max(v.zoom - Math.log2(side / S), map.getMinZoom())) : v.zoom;
+        return {center: v.center, zoom, bearing: v.bearing, pitch: v.pitch};
     }
 
     /**

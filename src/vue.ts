@@ -369,7 +369,7 @@ const MapJrComponent = defineComponent({
         padding: [Number, Object] as PropType<MapDescription['padding']>,
         /** Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. */
         controls: Array as PropType<ControlSpec[] | null>,
-        /** The projection, `{type: 'globe'}`, `{type: 'mercator'}`, `{type: 'identity'}` or the name of a projection of `addProjection`. It overrides the `projection` of the style. */
+        /** The projection, `{type: 'globe'}`, `{type: 'mercator'}`, `{type: 'equal-earth'}`, `{type: 'equirectangular'}`, `{type: 'identity'}` or the name of a projection of `addProjection`. It overrides the `projection` of the style. */
         projection: Object as PropType<MapDescription['projection']>,
         /** Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. */
         globalState: Object as PropType<MapDescription['globalState']>,

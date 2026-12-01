@@ -265,7 +265,7 @@ const map = createMap('map', {
 
 | Name | Type | Description |
 |---|---|---|
-| `center`, `zoom` | `Position`, `number` | The center and the zoom of the pictures, both together. Without them, the pictures show the center, the zoom, the bearing and the pitch of the map. |
+| `center`, `zoom` | `Position`, `number` | The center and the zoom of the pictures, both together. Without them, the pictures show the area of the shorter side of the map around its center: see "What the pictures show" below. |
 | `style` | `(style: StyleSpecification, entry: StyleEntry) => StyleSpecification \| void` | Changes the style of a picture only. It gets a copy of the style of the entry with absolute URLs, and changes it in place or returns another style. The map keeps the style of the entry. |
 | `ssr` | `boolean` | Applies the overrides of `metadata["map-jr:ssr"]` of each layer to the pictures, before `style`: `hidden`, `filter`, `minzoom`, `maxzoom`, `paint` and `layout`. Default `true`. |
 
@@ -372,10 +372,14 @@ The picture of an entry shows its `terrain`, and its `globalState` over the `glo
 - **A style that fails.** An error before the style of an entry has loaded, such as a failed request or an answer that
   is not a style, ends its picture at once. A picture that takes more than 20 seconds also ends. The entry then has no
   picture and stays usable.
+- **What the pictures show.** Without `preview`, a picture has the center, the bearing and the pitch of the map. Its
+  zoom is the zoom of the map minus log2 of the shorter side of the map divided by the side of a picture, and not below
+  the `minZoom` of the map. A 600 × 400 map with 80 px pictures lowers the zoom by 2.3 levels, so a picture shows
+  the 400 × 400 px area at the center of the map, with labels at their usual size.
 - **A new view.** Without `preview`, the pictures follow the view of the map. They are drawn again when the map has
   been idle for 2 seconds on a new view, in a page that is visible, and when the list opens on a new view. A view is
-  new when it differs visibly from the view of the pictures: the center moved by a quarter of a picture, the zoom by
-  half a level, or the bearing or the pitch by 10 degrees.
+  new when it differs visibly from the view of the pictures, which has the lowered zoom: the center moved by a quarter
+  of a picture, the zoom by half a level, or the bearing or the pitch by 10 degrees.
 - **Drawing again.** The old pictures stay until the new ones replace them. The drawing stops after the current
   picture when the map moves, or when the list closes if the opening started it. It starts again at the next idle or
   the next opening.
