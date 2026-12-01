@@ -51,7 +51,7 @@ const style = {
 };
 
 // The center is lng/lat, as on any other map.
-createMap('map', {
+const map = createMap('map', {
   style,
   initialView: {center: [-40, 78], zoom: 1.2},
   controls: [navigation()],
