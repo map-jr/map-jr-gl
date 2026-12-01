@@ -33,7 +33,7 @@ function importIn(w: Worker, url: string) {
         const id = ++asked, answer = (e: MessageEvent) => {
             if (e.data?.imported !== id) return;
             w.removeEventListener('message', answer);
-            if (e.data.error) reject(new Error(`[map-jr-gl] E71729 importScriptInWorkers(): the tile workers could not run ${url} (${e.data.error}). Check the URL, and that the script calls only self.setProjectionHandler() of the workers.`)); else resolve();
+            if (e.data.error) reject(new Error(`[map-jr-gl] E71729 importScriptInWorkers(): the tile workers could not run ${url} (${e.data.error}). Check that the URL answers with a script that runs without an error in a worker. A worker has no window or document, so the script can use only what a worker has, such as self.setProjectionHandler().`)); else resolve();
         };
         w.addEventListener('message', answer);
         w.postMessage({role: 'import', url, id, parts});
