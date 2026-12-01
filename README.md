@@ -29,8 +29,7 @@ uses the same renderer and has its own tests in a browser.
 
 - **It is small.** A page with a map transfers the page script and the worker file, which together are about a third
   of what MapLibre GL JS transfers (page script, worker and CSS, gzip). The table of sizes in [Status](#status) has
-  the current numbers for each entry. The smaller size does not include other projections than Mercator and the globe, sky, fog and the other items in
-  [What is not available](docs/reference/maplibre-differences.md#what-is-not-available). Custom layers are in the entry
+  the current numbers for each entry. [What is not available](docs/reference/maplibre-differences.md#what-is-not-available) lists what MapLibre GL JS has and this library does not. Custom layers are in the entry
   `@map-jr/map-jr-gl/maplibre-compat` and draw on the main thread: a map that draws in a worker moves to the main
   thread at its first custom layer. Their code loads with the first custom layer.
 - **It does not block your page.** The map draws in a worker. Your page stays responsive while the map moves.
@@ -42,7 +41,7 @@ uses the same renderer and has its own tests in a browser.
   elevation source. You do not need a plugin.
 - **It answers questions about the data.** `querySource` reads the tile data of a source directly. You do not
   need a style layer.
-- **Fonts as the style gives them.** Text uses the glyph files of the style, as MapLibre GL JS does. A style without `glyphs` uses the fonts of the browser and makes no requests for fonts.
+- **Fonts as the style gives them.** Text uses the glyph files of the style, as MapLibre GL JS does. A style without `glyphs` uses the fonts of the browser and requests no glyph files.
 - **It is easy to change to.** Most MapLibre GL JS code works after you change the import to
   `@map-jr/map-jr-gl/maplibre-compat`.
 - **It works with MapLibre plugins.** mapbox-gl-draw, terra-draw, the compare and sync-move plugins and others run

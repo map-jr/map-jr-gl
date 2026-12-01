@@ -177,7 +177,7 @@ onMounted(() => {
       </div>
       <div class="home-card-text">
         <h3>{{ percent(sizes.total / home.sizes.maplibre.total) }} of the download</h3>
-        <p>A map with <code>{{ entryName }}</code> downloads the page script and the worker file. The build of the library fails when the two are more than a third of the download of MapLibre GL JS.</p>
+        <p>A map with <code>{{ entryName }}</code> downloads the page script and the worker file. The library aims at a third of the download of MapLibre GL JS, and its size check fails above 40%.</p>
         <UButton to="/guide/size-and-speed" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Size and speed</UButton>
       </div>
     </article>

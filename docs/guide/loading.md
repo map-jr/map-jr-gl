@@ -5,7 +5,7 @@ Content Security Policy and TypeScript for the library.
 
 ## The files that a map loads
 
-A production build needs no setting of the bundler. In development, Vite needs one setting: see
+A production build needs no setting of the bundler. In development, Vite can need a setting: see
 [Vite in development](#vite-in-development). The page script finds the worker file next to itself with
 `new URL('./map-jr-gl-worker.js', import.meta.url)`, and Vite, webpack 5, Rollup and Parcel copy the worker file
 into the build when they read that line. The page script names the parts of the worker in the same way, so the
@@ -15,7 +15,7 @@ bundler copies them too.
 |---|---|
 | The page script: the file of the entry and the files that it imports, called its parts | When the page imports the entry |
 | `map-jr-gl-worker.js` | When the map is created, together with the style. The same file starts the worker of the renderer and the tile workers. |
-| `map-jr-gl-worker-<name>.js`, where `<name>` is `geojson`, `dem`, `pmtiles`, `within`, `globe`, `subdivide` or `layers` | The parts of the worker. A worker loads each one once, when a map needs it (see [Serve the worker files yourself](#serve-the-worker-files-yourself)). |
+| `map-jr-gl-worker-<name>.js`, one file for each part in the table of [Serve the worker files yourself](#serve-the-worker-files-yourself) | The parts of the worker. A worker loads each one once, when a map needs it. |
 | `map-jr-gl-engine-entry-<hash>.js` | Only when the map draws on the main thread: with `renderer: 'main'`, or when a worker cannot draw |
 | `map-jr-gl-custom-layers-<hash>.js` | Only in `@map-jr/map-jr-gl/maplibre-compat`, when `addLayer` adds the first custom layer |
 | `map-jr-gl-standalone.js` | Only when the page imports the one-file build instead of the entry |
@@ -106,6 +106,8 @@ when a map needs it, from the folder of the worker file.
 | `map-jr-gl-worker-within.js` | The expressions `within` and `distance` |
 | `map-jr-gl-worker-mlt.js` | A vector source with `encoding: 'mlt'` (MapLibre Tiles) |
 | `map-jr-gl-worker-globe.js` | A style whose `projection` draws a globe. With `renderer: 'main'`, the page loads the globe as a chunk of the library instead. |
+| `map-jr-gl-worker-reproject.js` | A style whose `projection` is `'equal-earth'` or `'equirectangular'` |
+| `map-jr-gl-worker-crs.js` | A map whose `projection` is a name of `addProjection`, such as `'EPSG:3413'`, and a script that `importScriptInWorkers` runs in the workers |
 | `map-jr-gl-worker-subdivide.js` | A style whose `projection` draws a globe: the tile workers cut the tiles along the grid of the globe with it |
 | `map-jr-gl-worker-layers.js` | A style with a layer of the type `heatmap`, `hillshade` or `color-relief`. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |
 | `map-jr-gl-worker-query.js` | The queries of features. A map loads it after its first `idle`, or at a query before that. With `renderer: 'main'`, the page loads it as a chunk of the library instead. |

@@ -298,7 +298,7 @@ These functions are available. Each one also accepts `position`.
 | `styles({entries})` | A button that opens a list of styles with a picture of each, and sets the chosen style: see [`styles()`](../reference/controls.md#styles) | `entries` (required): `{label, style, colorSchemes}` for each style, with `terrain` and `globalState` where an entry sets them; `preview`, `onStyleChange` |
 | `custom({key, element})` | A control of your own: see [Add a control of your own](#add-a-control-of-your-own) | |
 
-See [Controls](controls.md) for what each option does.
+See [Controls](../reference/controls.md) for what each option does.
 
 ## Change or remove a control
 
@@ -897,7 +897,7 @@ method of a map of MapLibre GL JS. A control that calls another method, such as 
 
 - [`controls`](../reference/description.md#controls), [`locale`](../reference/description.md#locale) and
   [`attribution`](../reference/description.md#attribution) in the reference of the description.
-- [Controls](controls.md) for every option of each control.
+- [Controls](../reference/controls.md) for every option of each control.
 - [Light and dark maps](color-scheme.md) for the colors of the controls in a dark map.
 - [Switch between map styles](../recipes/styles.md) for a style control in each variant, with the chosen style kept
   in the description.

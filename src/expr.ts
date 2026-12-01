@@ -74,6 +74,14 @@ function parseColorUncached(s: string): RGBA | null {
         const c = Math.max(v[1], 0), h = v[2] % 360 * Math.PI / 180;
         return fromOklab([Math.min(1, Math.max(0, v[0])), lch ? c * Math.cos(h) : v[1], lch ? c * Math.sin(h) : v[2], Math.min(1, Math.max(0, v[3]))]);
     }
+    const p3 = P3_COLOR.exec(s);
+    if (p3) {
+        // A percentage is of 1, `none` is 0, a channel is limited to 1e6, and alpha to 0 to 1, as in MapLibre GL JS.
+        const v = p3.slice(1).map((p = '1') => p === 'none' ? 0 : p.endsWith('%') ? parseFloat(p) / 100 : parseFloat(p));
+        if (!v.every(Number.isFinite)) return null;
+        const l = v.slice(0, 3).map(x => toLinear(Math.min(1e6, Math.max(-1e6, x))));
+        return clip([0, 3, 6].map(i => fromLinearRaw(P3[i] * l[0] + P3[i + 1] * l[1] + P3[i + 2] * l[2])).concat(Math.min(1, Math.max(0, v[3]))));
+    }
     const m = /^(rgba?|hsla?)\(([^)]*)\)$/.exec(s);
     if (!m) return null;
     const parts = m[2].split(/[\s,/]+/).filter(Boolean);
@@ -182,6 +190,7 @@ const SURROGATE = /[\ud800-\udfff]/;
 const XN = 0.96422, ZN = 0.82521, T0 = 4 / 29, T1 = 6 / 29, T2 = 3 * T1 * T1, T3 = T1 * T1 * T1;
 // (A color outside sRGB, from OKLab, has channels below 0 or above 1: the sign is kept.)
 const toLinear = (v: number) => Math.abs(v) <= 0.04045 ? v / 12.92 : Math.sign(v) * ((Math.abs(v) + 0.055) / 1.055) ** 2.4;
+const fromLinearRaw = (v: number) => Math.abs(v) > 0.0031308 ? Math.sign(v) * (1.055 * Math.abs(v) ** (1 / 2.4) - 0.055) : 12.92 * v;
 const fromLinear = (v: number) => Math.min(1, Math.max(0, v <= 0.00304 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055));
 const labF = (t: number) => t > T3 ? Math.cbrt(t) : t / T2 + T0, labInv = (t: number) => t > T1 ? t * t * t : T2 * (t - T0);
 function toLab(c: RGBA): number[] {
@@ -198,7 +207,11 @@ function fromLab([l, a, b, alpha]: number[]): RGBA {
 
 // Colors in the OKLab space (#2759), with the matrices of maplibre-style-spec: linear sRGB to LMS, LMS to OKLab, and back.
 const OK_NUMBER = '([+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?(?:%|deg|grad|rad|turn)?|none)';
+const P3_NUMBER = '([+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?%?|none)';
 const OK_COLOR = RegExp(`^ok(?:lab|(lch))\\(\\s*${OK_NUMBER}\\s+${OK_NUMBER}\\s+${OK_NUMBER}\\s*(?:\\/\\s*${OK_NUMBER}\\s*)?\\)$`);
+// color(display-p3 r g b / a) (#2767): linear Display P3 to linear sRGB (the two matrices of maplibre-style-spec multiplied).
+const P3_COLOR = RegExp(`^color\\(\\s*display-p3\\s+${P3_NUMBER}\\s+${P3_NUMBER}\\s+${P3_NUMBER}\\s*(?:\\/\\s*${P3_NUMBER}\\s*)?\\)$`);
+const P3 = [1.2249402, -0.22494018, 0, -0.042056955, 1.042057, 0, -0.019637555, -0.078636046, 1.0982736];
 const ANGLE = {deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360};
 const OK = [
     0.41222147, 0.53633254, 0.051445993, 0.2119035, 0.68069955, 0.10739695, 0.088302459, 0.28171884, 0.6299787,

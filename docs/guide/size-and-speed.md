@@ -23,7 +23,7 @@ Sizes in KB, compressed with gzip, next to MapLibre GL JS 6.20.0. The page scrip
   says which other files a map loads and when.
 - The server renderer is the file of `@map-jr/map-jr-gl/server`. A page in the browser does not load it.
 
-The file `vue.js` of `@map-jr/map-jr-gl/vue` and what it imports up front are about 3.7 KB. The code of the map loads
+The file `vue.js` of `@map-jr/map-jr-gl/vue` and what it imports up front are about 3.9 KB. The code of the map loads
 when `MapJr` is mounted.
 
 A server render of a city as SVG can be some hundred KB. Three overrides of the server render (no buildings, no

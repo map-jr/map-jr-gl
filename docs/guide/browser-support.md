@@ -30,7 +30,7 @@ if (supported()) {
 ```
 
 `@map-jr/map-jr-gl/maplibre-compat` exports `supported()` too. See
-[A browser without WebGL2](getting-started.md#show-other-content-in-a-browser-without-webgl2) to change the text that the map shows.
+[A browser without WebGL2](../reference/create-map.md#a-browser-without-webgl2) to change the text that the map shows.
 
 ## What each renderer needs
 
@@ -43,7 +43,7 @@ The worker renderer draws the map in a worker, and the main-thread renderer draw
 | Worker renderer | `transferControlToOffscreen` on a canvas, and WebGL2 in a worker | The map draws on the main thread. |
 | Main-thread renderer | WebGL2 on the page | The container shows "This browser cannot show the map." (a bar over the first view, when the page has one). |
 | Tile workers | A page that is allowed to start workers | The map builds the tiles on the main thread and writes a warning. |
-| 3D terrain | `OffscreenCanvas` in a worker | The terrain is flat: in WebKit on Windows, the height at the center of the benchmark page is 0 m, and 8 m elsewhere. Elevation queries still return heights. |
+| 3D terrain | `OffscreenCanvas` in a worker | The terrain is flat. Elevation queries still return heights. |
 | CSS color names in tile workers, such as `"red"` in a style or in the properties of a feature | `OffscreenCanvas` with a 2d context in a worker | Each tile worker loads the table of the names, `map-jr-gl-worker-colors.js`, before it builds its first tile. The colors are the same. |
 
 The map also changes to the main thread after it started, when the worker loses its WebGL context before its first
@@ -84,11 +84,11 @@ test.
 > [!NOTE]
 > The WebKit of Playwright is not Safari.
 
-Safari itself is not checked by the workflow that runs after each change.
+The workflow runs Safari itself only when someone starts it by hand, on a macOS runner with no real GPU. No result of that run is a statement of support.
 
 ## Browsers that no test covers
 
-No test runs in these browsers. Their support is not known:
+No regular test runs in these browsers. Their support is not known:
 
 - Safari on macOS and iOS, a real iPhone or iPad, and Android in any browser;
 - Safari before 16.4, which has no `OffscreenCanvas` in workers;
