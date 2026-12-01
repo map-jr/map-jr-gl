@@ -30,10 +30,11 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
   load each one ([#1846], [#1879], [#1972], [#2023], [#2081], [#2250], [#2445], [#2447], [#2710]).
 - Both entries: each message has a code after the prefix, as in `[map-jr-gl] E2106 The source "osm": …`, and
   [Messages](docs/reference/messages.md) explains each code ([#2196], [#2298]). The production build prints the code,
-  the link `https://map-jr.org/e/<code>` and the values of the message instead of its text; the development build
-  prints the text ([#2229], [#2257], [#2485]). The warnings for mistakes and for options that have no effect are in
-  the development build only ([#2145], [#2164]). Code that compares the text of a message must compare the code
-  instead. A thrown error has the code in its field `code` ([#2280]).
+  the link `https://map-jr.org/e/<code>` and the values of the message instead of its text; the development build prints
+  the text ([#2229], [#2257], [#2485]). The warnings for mistakes and for options that have no effect are in the
+  development build only ([#2145], [#2164]).
+- Both entries: Code that compares the text of a message must compare the code instead. A thrown error has the code in
+  its field `code` ([#2280]).
 - `@map-jr/map-jr-gl/maplibre-compat`: `on` of the map, of a `Marker`, of a `Popup` and of the controls returns a
   `Subscription`, as in MapLibre GL JS. Code that chains `map.on(…).on(…)` or `popup.on('close', f).addTo(map)` no
   longer compiles and throws a `TypeError`: write each call on its own line ([#1900], [#1947]).
@@ -77,6 +78,16 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
   `GeometryCollection`, so a `switch` that must be exhaustive needs that case ([#2407]). `data` of a
   `StyleImageInterface` can be `StyleImageWebGLData`, so a value of that type no longer passes where only pixels are
   accepted ([#2801]).
+- `@map-jr/map-jr-gl/maplibre-compat`: a raster layer fades its tiles in over 300 ms when it does not set
+  `raster-fade-duration`, as in MapLibre GL JS. A map with raster tiles becomes idle up to 300 ms later, and code that
+  reads the canvas right after a tile arrives sees a partly faded tile. Set `raster-fade-duration: 0` to turn the fade
+  off ([#1895]).
+- `@map-jr/map-jr-gl/maplibre-compat`: with `strict: true`, the production build throws for the options
+  `terrainSkirtLength` and `localIdeographFontFamily`, and the development build throws for a misspelled option
+  of `new Map()` and for an option of the drag handlers. Remove these options, or remove `strict` ([#1855], [#2363], [#2480]).
+- Both entries: a pinch whose center does not move fires no `dragstart`, `drag` or `dragend`, and a pinch whose center
+  moves fires them once a frame. A listener that relied on these events for a pinch must read `movestart`,
+  `move` or `moveend` instead ([#2600]).
 - `@map-jr/map-jr-gl/maplibre-compat`: the option `container` of `FullscreenControl` is the element that goes
   fullscreen, as in MapLibre GL JS. Before, the option had no effect and the container of the map went fullscreen
   ([#1898]).
@@ -103,11 +114,11 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
   and `MapErrorInfo` of the description ([#2371], [#2405]).
 - `@map-jr/map-jr-gl/server`: `firstViewOptions(description)` gives the options of `renderFirstView` for a description
   ([#2517]). A first view with a pitch is drawn with the projection of the map, up to `maxPitch` of the description,
-  and the server render warns for a pitch other than 0 ([#2533], [#2563], [#2792]). The SVG groups each layer in an
+  ([#2563], [#2792]). The SVG groups each layer in an
   element with `data-layer` ([#2388]).
 - Both entries: the map reads `text-writing-mode` (CJK labels in columns, [#2728]), the blend modes of style
   specification 26.11 in `*-layer-blend` ([#2768]), the colors `oklab()` and `oklch()` and the expressions
-  `interpolate-oklab` and `interpolate-oklch` ([#2766]), `raster-fade-duration` ([#1895]), `vertical-align` of
+  `interpolate-oklab` and `interpolate-oklch` ([#2766]), `raster-fade-duration` ([#1895], the default fade is in the breaking changes), `vertical-align` of
   `format` ([#2167]), the expressions `within` and `distance` ([#1972]), and the legacy layer property `ref`
   ([#2033]).
 - Both entries: a vector source with `encoding: 'mlt'` draws MapLibre Tiles, and its tile requests send
@@ -131,13 +142,14 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
   loads again ([#2048], [#2132]).
 - `@map-jr/map-jr-gl/maplibre-compat`: the entry has more members of MapLibre GL JS: `getTransformRequest` ([#2769]),
   `cooperativeGestures.isBypassed(event)` ([#1837]), `setPadding` and `padding` of `Popup` ([#2197]),
-  `setSubpixelPositioning` and `subpixelPositioning` of `Marker` ([#2159]), `setAnisotropicFilterPitch` ([#2011]),
-  the exports `AJAXError`, `EdgeInsets`, `GeolocateEvent`, `prewarm` and `clearPrewarmedResources` ([#1920]), the
-  source classes and `Event` as values for `instanceof` and `new` ([#1908]), every method of `Point` ([#1934]), and
-  `_requestManager._transformRequestFn`, which the export plugin reads ([#2453]). `setVerticalFieldOfView` sets the
-  field of view of the camera ([#1857]), `crossSourceCollisions: false` gives each source its own collision grid
-  ([#2665]), `GeolocateControl` reads `zoomToUserAccuracy` and all of `fitBoundsOptions` ([#1891], [#1937]), and a
-  failed request gives an `AJAXError` with `status` and `url` ([#2415]).
+  `setSubpixelPositioning` and `subpixelPositioning` of `Marker` ([#2159]), `setAnisotropicFilterPitch` ([#2011]), the
+  exports `AJAXError`, `EdgeInsets`, `GeolocateEvent`, `prewarm` and `clearPrewarmedResources` ([#1920]), the source
+  classes and `Event` as values for `instanceof` and `new` ([#1908]), every method of `Point` ([#1934]), and
+  `_requestManager._transformRequestFn`, which the export plugin reads ([#2453]).
+- `@map-jr/map-jr-gl/maplibre-compat`: `setVerticalFieldOfView` sets the field of view of the camera ([#1857]),
+  `crossSourceCollisions: false` gives each source its own collision grid ([#2665]), `GeolocateControl` reads
+  `zoomToUserAccuracy` and all of `fitBoundsOptions` ([#1891], [#1937]), and a failed request gives an `AJAXError` with
+  `status` and `url` ([#2415]).
 - `@map-jr/map-jr-gl/maplibre-compat`: the development build checks the style as MapLibre GL JS does: the required
   fields, the types of the values and of the expressions, the sources, the filters, `text-font`, `clusterProperties`,
   function stops, canvas sources and the values of `icon-image`, `text-field` and `text-variable-anchor-offset`
@@ -146,44 +158,48 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
 ### Fixed
 
 - Both entries, labels and icons: placement agrees more closely with MapLibre GL JS. Labels are drawn in the order of
-  their layers, with the icons and then the text of each layer ([#2748], [#2753], [#2800]). The collision
-  boxes follow MapLibre GL JS for padding, rotation, `icon-offset`, the bearing, the pitch and the globe, and boxes that
-  touch collide ([#2031], [#2125], [#2155], [#2186], [#2456], [#2475], [#2504], [#2510], [#2521], [#2572], [#2622],
-  [#2653], [#2657], [#2788]). Labels of two tiles are placed in the tile order of MapLibre GL JS ([#2549]).
+  their layers, with the icons and then the text of each layer ([#2748], [#2753], [#2800]). The collision boxes follow
+  MapLibre GL JS for padding, rotation, `icon-offset`, the bearing, the pitch and the globe, and boxes that touch
+  collide ([#2031], [#2125], [#2155], [#2186], [#2456], [#2475], [#2504], [#2510], [#2521], [#2572], [#2622], [#2653],
+  [#2657], [#2788]).
+- Both entries, labels and icons: Labels of two tiles are placed in the tile order of MapLibre GL JS ([#2549]).
 - Both entries, labels along a line: the anchors of an over-zoomed tile and on the globe ([#1878], [#1945], [#2506]),
   the spacing of labels with the same text ([#1884]), `text-max-angle` over 3/5 em ([#2654], [#2713]), `line-center`
-  ([#2654]), `text-anchor` ([#2717]), the space that the text takes ([#2497]), `text-translate` ([#2518], [#2539]),
-  the glyph size at a pitch ([#2645]), the text color and size of format sections ([#2433]), and an icon with text on
-  a curved line ([#1964]). A line label on the globe is hidden when its line reaches behind the horizon, and placed
-  as MapLibre GL JS places it near the horizon and the poles ([#2183], [#2556], [#2684]).
-- Both entries, text: line breaks follow MapLibre GL JS after hyphens, slashes and images, between Thai words, and
-  with the letter spacing ([#2599], [#2786]). A label keeps an empty line and drops control characters ([#2607]). A
-  tall image in a formatted text makes room ([#2706]), a coalesce of images in a format section draws the image
-  ([#2112]), a negative `text-letter-spacing` draws ([#2708]), `text-radial-offset` applies to a fixed `text-anchor`
-  ([#2726]), and the point label of a line is anchored at its first point ([#2670]). The halo, the edge of the glyphs
-  on the ground and the composite text and icon sizes are drawn as in MapLibre GL JS ([#2671], [#2727], [#2737]).
-  Glyphs are drawn on the GPU, so Firefox no longer stops the map while the page thread is busy ([#1853]).
-- Both entries, icons: `icon-offset` turns with the icon ([#2056]), a fitted icon keeps its fixed parts and is placed
-  as in MapLibre GL JS ([#2655], [#2687]), a stretched sprite icon no longer reads the next image ([#2689]), plain
-  icons of a still map are sharp ([#2666]), map-aligned icons and text lie on the sphere of the globe ([#2156],
-  [#2191], [#2290], [#2296], [#2305], [#2335]), and the shape of text and icons on the ground stays in the flat
-  projections ([#2808]). Symbol translates move in tile units on a pitched map ([#2150]).
+  ([#2654]), `text-anchor` ([#2717]), the space that the text takes ([#2497]), `text-translate` ([#2518], [#2539]), the
+  glyph size at a pitch ([#2645]), the text color and size of format sections ([#2433]), and an icon with text on a
+  curved line ([#1964]).
+- Both entries, labels along a line: A line label on the globe is hidden when its line reaches behind the horizon, and
+  placed as MapLibre GL JS places it near the horizon and the poles ([#2183], [#2556], [#2684]).
+- Both entries, text: line breaks follow MapLibre GL JS after hyphens, slashes and images, between Thai words, and with
+  the letter spacing ([#2599], [#2786]). A label keeps an empty line and drops control characters ([#2607]). A tall
+  image in a formatted text makes room ([#2706]), a coalesce of images in a format section draws the image ([#2112]), a
+  negative `text-letter-spacing` draws ([#2708]), `text-radial-offset` applies to a fixed `text-anchor` ([#2726]), and
+  the point label of a line is anchored at its first point ([#2670]).
+- Both entries, text: The halo, the edge of the glyphs on the ground and the composite text and icon sizes are drawn as
+  in MapLibre GL JS ([#2671], [#2727], [#2737]). The GPU computes the distance fields of glyphs, so Firefox no longer
+  stops the map while the page thread is busy ([#1853]).
+- Both entries, icons: `icon-offset` turns with the icon ([#2056]), a fitted icon keeps its fixed parts and is placed as
+  in MapLibre GL JS ([#2655], [#2687]), a stretched sprite icon no longer reads the next image ([#2689]), plain icons of
+  a still map are sharp ([#2666]), map-aligned icons and text lie on the sphere of the globe ([#2156], [#2191], [#2290],
+  [#2296], [#2305], [#2335]), and the shape of text and icons on the ground stays in the flat projections ([#2808]).
+- Both entries, icons: Symbol translates move in tile units on a pitched map ([#2150]).
 - Both entries, lines: joins, caps, dashes, gaps, offsets and edges are drawn as in MapLibre GL JS ([#1980], [#2059],
   [#2074], [#2113], [#2139], [#2172], [#2184], [#2216], [#2285], [#2306], [#2317], [#2442], [#2531]). `line-pattern`
   spans the whole stroke ([#2565]), a `line-gradient` with `step` keeps hard steps ([#2540]), and `line-progress` is
   measured along the full line ([#2036]). A data expression applies to each feature for `line-offset`,
   `line-gap-width`, `line-blur`, `line-cap` and `line-dasharray` ([#1883], [#1903], [#1939], [#2537], [#2641]).
 - Both entries, fills, circles and other layers: a data-driven `fill-outline-color` is drawn for each feature, and a
-  transparent one draws no edges ([#2734], [#2779]). `fill-pattern` takes the `fill-opacity` of each feature, its
-  edges come after all its fills, and a sort key keeps the order of patterns ([#2040], [#2107], [#2742]).
+  transparent one draws no edges ([#2734], [#2779]). `fill-pattern` takes the `fill-opacity` of each feature, its edges
+  come after all its fills, and a sort key keeps the order of patterns ([#2040], [#2107], [#2742]).
   `fill-extrusion-opacity` for each feature makes a building translucent ([#2785]), and an extrusion draws only the
-  outside of its walls and is left out when it lies wholly in the buffer of a tile ([#2320], [#2471]). A data
-  expression applies to each feature for the circle stroke and blur and for `heatmap-radius` ([#1943], [#1965],
-  [#1990]). A heatmap on a pitched map lies on the map ([#2482], [#2631]), a `background-pattern` lies on the ground
-  ([#2528]), the multiply blend shows over transparent pixels ([#2741]), and `anchor` of `light` takes a zoom
-  expression ([#1874]). Composite paint values and properties of zoom and feature follow their zoom curve between
-  whole zooms, and a zoom-and-property function applies its base ([#2062], [#2783], [#2790]). An over-zoomed tile
-  evaluates properties at its own zoom ([#2028]).
+  outside of its walls and is left out when it lies wholly in the buffer of a tile ([#2320], [#2471]).
+- Both entries, fills, circles and other layers: A data expression applies to each feature for the circle stroke and
+  blur and for `heatmap-radius` ([#1943], [#1965], [#1990]). A heatmap on a pitched map lies on the map ([#2482],
+  [#2631]), a `background-pattern` lies on the ground ([#2528]), the multiply blend shows over transparent pixels
+  ([#2741]), and `anchor` of `light` takes a zoom expression ([#1874]).
+- Both entries, fills, circles and other layers: Composite paint values and properties of zoom and feature follow their
+  zoom curve between whole zooms, and a zoom-and-property function applies its base ([#2062], [#2783], [#2790]). An
+  over-zoomed tile evaluates properties at its own zoom ([#2028]).
 - Both entries, expressions and filters: a `step` or `interpolate` input that is not a number gives the default of the
   property ([#1905]). Legacy filters read the feature id for `$id` in `has`, always pass `$type` there, and compare
   `null` and mixed types as MapLibre GL JS does ([#1913], [#1978]).
@@ -197,48 +213,53 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
   drawn as in MapLibre GL JS ([#2103], [#2192]).
 - Both entries, 3D terrain: the terrain mesh has 128 cells ([#2797]), the elevation textures have a border from their
   neighbors ([#2325]), the drape is filtered anisotropically ([#2503]), and the terrain is drawn when the center has no
-  elevation tile ([#2270]). A failed or slow elevation tile of the center no longer holds the map or drops draped
-  layers ([#2615]), and an elevation tile that cannot be decoded or answers 404 is final ([#2122], [#2146]). Fills,
-  lines and extrusions stand on the ground ([#2182], [#2542]), `getBounds` takes the corners on the plane of the
-  center ([#1918]), the far plane takes the lowest ground ([#2311]), and a rotate drag turns around the point that the
-  camera looks at ([#2066]).
+  elevation tile ([#2270]). A failed or slow elevation tile of the center no longer holds the map or drops draped layers
+  ([#2615]), and an elevation tile that cannot be decoded or answers 404 is final ([#2122], [#2146]).
+- Both entries, 3D terrain: Fills, lines and extrusions stand on the ground ([#2182], [#2542]), `getBounds` takes the
+  corners on the plane of the center ([#1918]), the far plane takes the lowest ground ([#2311]), and a rotate drag turns
+  around the point that the camera looks at ([#2066]).
 - Both entries, globe: the tile levels are those of MapLibre GL JS 6.17 ([#1906]). The pole caps are filled, also with
   3D terrain, and the seams between tiles of two zooms are closed ([#2143], [#2535], [#2660], [#2683]). `unproject`
   gives the latitude of the sphere past 85.05° ([#2111], [#2142]). `*-translate` applies ([#2010]), circles with
-  `circle-pitch-alignment: map` lie in the tangent plane ([#1896]), and an image source ends at its corners
-  ([#1979]). The compat camera functions follow the sphere ([#2009]). A fit of bounds is the one that the map draws on
-  the globe and in the flat projections, and it takes the bearing ([#2367], [#2807]).
-- Both entries, queries: `queryRenderedFeatures` finds a feature where it is drawn, as MapLibre GL JS does. Symbols
-  are found on the collision boxes of placement, and hidden labels and icons are not found ([#1892], [#1956],
-  [#2065], [#2084], [#2097], [#2227], [#2283], [#2322], [#2479], [#2489], [#2543], [#2602], [#2224]). Lines are found
-  within half their width, with their own width, gap and offset, and a default width of 1 pixel ([#1999], [#2067],
-  [#2093], [#2147], [#2390]). Circles, lines and fills are found where `*-translate` and a size from the data draw
-  them, also past the edge of a tile and on a tilted map ([#1909], [#1940], [#1974], [#2086], [#2127], [#2166],
-  [#2178], [#2239], [#2264], [#2288], [#2292], [#2437], [#2647]). On the globe the tiles of a query cover the
-  rectangle, and text on a line is found where its glyphs are drawn ([#2076], [#2493]). The query keeps the old visibility and filter of a layer until `idle` ([#2534]).
-  The compat array at once takes symbol layers from the engine's answer, and a style change keeps the kept answers
-  ([#2361], [#2617]). `off()` and `unsubscribe()` of a layer listener remove the first match ([#2440]).
-- Both entries, gestures: a pinch turns around the center of the fingers, keeps panning, continues with inertia and
-  ends at the lift of its first finger ([#2674], [#2677], [#2682], [#2811]). A drag applies its moves once per frame,
-  inertia is measured per frame and turns north within `bearingSnap`, and a rotate drag ends once ([#1845], [#1869],
-  [#1912], [#1952], [#2137]). Ctrl + drag pans when `dragRotate` is disabled ([#2782]). The start events of each axis
-  come before the first move ([#2640]), and a gesture ends once ([#2659]). The worker renderer follows each drag, puts
-  the camera where it ended, and snaps north from the current bearing ([#2161], [#2199], [#2219], [#2228], [#2380]). A
-  `jumpTo` from a drag listener continues the drag from the new camera ([#2204]).
+  `circle-pitch-alignment: map` lie in the tangent plane ([#1896]), and an image source ends at its corners ([#1979]).
+  The compat camera functions follow the sphere ([#2009]).
+- Both entries, globe: A fit of bounds is the one that the map draws on the globe and in the flat projections, and it
+  takes the bearing ([#2367], [#2807]).
+- Both entries, queries: `queryRenderedFeatures` finds a feature where it is drawn, as MapLibre GL JS does. Symbols are
+  found on the collision boxes of placement, and hidden labels and icons are not found ([#1892], [#1956], [#2065],
+  [#2084], [#2097], [#2227], [#2283], [#2322], [#2479], [#2489], [#2543], [#2602], [#2224]). Lines are found within half
+  their width, with their own width, gap and offset, and a default width of 1 pixel ([#1999], [#2067], [#2093], [#2147],
+  [#2390]).
+- Both entries, queries: Circles, lines and fills are found where `*-translate` and a size from the data draw them, also
+  past the edge of a tile and on a tilted map ([#1909], [#1940], [#1974], [#2086], [#2127], [#2166], [#2178], [#2239],
+  [#2264], [#2288], [#2292], [#2437], [#2647]). On the globe the tiles of a query cover the rectangle, and text on a
+  line is found where its glyphs are drawn ([#2076], [#2493]). The query keeps the old visibility and filter of a layer
+  until `idle` ([#2534]).
+- Both entries, queries: The compat array at once takes symbol layers from the engine's answer, and a style change keeps
+  the kept answers ([#2361], [#2617]). `off()` and `unsubscribe()` of a layer listener remove the first match ([#2440]).
+- Both entries, gestures: a pinch turns around the center of the fingers, keeps panning, continues with inertia and ends
+  at the lift of its first finger ([#2674], [#2677], [#2682], [#2811]). A drag applies its moves once per frame, inertia
+  is measured per frame and turns north within `bearingSnap`, and a rotate drag ends once ([#1845], [#1869], [#1912],
+  [#1952], [#2137]). Ctrl + drag pans when `dragRotate` is disabled ([#2782]).
+- Both entries, gestures: The start events of each axis come before the first move ([#2640]), and a gesture ends once
+  ([#2659]). The worker renderer follows each drag, puts the camera where it ended, and snaps north from the current
+  bearing ([#2161], [#2199], [#2219], [#2228], [#2380]). A `jumpTo` from a drag listener continues the drag from the new
+  camera ([#2204]).
 - `@map-jr/map-jr-gl/maplibre-compat`, the camera: `bearingSnap` is read in `snapToNorth` and at the end of a rotate
   gesture ([#1832], [#2117], [#2248]). `isActive()` of the handlers follows MapLibre GL JS ([#1833]). A gesture and a
-  camera move during it end with the events of MapLibre GL JS ([#2600]), and an `easeTo` or `flyTo` during a drag
-  fires `movestart` and `moveend` ([#2525]). `setVerticalFieldOfView` keeps a running movement ([#2123]),
-  `setTransformCameraUpdate` applies before each frame and is called only when the camera changes ([#1946],
-  [#2213]), and an `easeTo` cut by a lost WebGL context ends at its target ([#2399], [#2514]). `Marker` rounds its
-  position as MapLibre GL JS does ([#2225], [#2639]), `pitchAlignment: 'map'` lays it on the ground ([#1971]), and a
-  bare left or right popup anchor is chosen as in MapLibre GL JS ([#2214]).
+  camera move during it end with the events of MapLibre GL JS ([#2600]), and an `easeTo` or `flyTo` during a drag fires
+  `movestart` and `moveend` ([#2525]).
+- `@map-jr/map-jr-gl/maplibre-compat`, the camera: `setVerticalFieldOfView` keeps a running movement ([#2123]),
+  `setTransformCameraUpdate` applies before each frame and is called only when the camera changes ([#1946], [#2213]),
+  and an `easeTo` cut by a lost WebGL context ends at its target ([#2399], [#2514]). `Marker` rounds its position as
+  MapLibre GL JS does ([#2225], [#2639]), `pitchAlignment: 'map'` lays it on the ground ([#1971]), and a bare left or
+  right popup anchor is chosen as in MapLibre GL JS ([#2214]).
 - Both entries, tiles: a failed tile fires one `error`, at its first failed request, and a failed reload fires one
   `error` with its source ([#2071], [#2083]). A raster tile error has the prefix and the source, a tile that cannot be
-  decoded is final, and a reload that answers 404 marks the tile missing ([#2106], [#2195]). Raster tiles are decoded
-  in the tile workers and sent to the GPU within the budget of a frame, so a fast zoom no longer holds frames in
-  WebKit ([#2082], [#2085]). A contour tile with too many crossings has no lines and warns ([#2073]). The compat map
-  fires no tile `sourcedata` for the overview tile ([#2205]).
+  decoded is final, and a reload that answers 404 marks the tile missing ([#2106], [#2195]).
+- Both entries, tiles: Raster tiles are decoded in the tile workers and sent to the GPU within the budget of a frame, so
+  a fast zoom no longer holds frames in WebKit ([#2082], [#2085]). A contour tile with too many crossings has no lines
+  and warns ([#2073]). The compat map fires no tile `sourcedata` for the overview tile ([#2205]).
 - Both entries, frames: the renderer draws only the parts of a tile that are in view ([#2583]). A map at rest stops
   drawing after the extra frame ([#2559], [#2799]), and the first `idle` after a custom layer waits for a frame that
   drew it ([#2207]).
@@ -246,34 +267,37 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
   `metadata["map-jr:images"]` is read against the URL of the style ([#2832]), each image of a coalesce of images is
   requested ([#2835]), and a `var` in the params of an image is replaced by its `let` ([#2831]). `hasImage` and
   `listImages` count the icons of the sprites ([#2436]). A change of `sprite` in `update()` loads the new sprite only
-  ([#2379]). `addImage` with pixels of the wrong length throws (compat) or rejects with E2233, and so does an image of
-  the description ([#2240], [#2352]). A relative URL of the compat `fonts` is read against the page ([#2444]), and the
-  faces of the fonts are given to the browser in their order ([#2495]).
+  ([#2379]).
+- Both entries, images: `addImage` with pixels of the wrong length throws (compat) or rejects with E2233, and so does an
+  image of the description ([#2240], [#2352]). A relative URL of the compat `fonts` is read against the page ([#2444]),
+  and the faces of the fonts are given to the browser in their order ([#2495]).
 - `@map-jr/map-jr-gl/server`: a relative style image URL is read against the style ([#2837]). The renderer applies
-  `line-offset`, `circle-stroke-opacity`, the `line-cap` and the `fill-outline-color` of each feature and the square
-  cap of dashed lines as MapLibre GL JS does ([#2176], [#2291], [#2370], [#2376], [#2646], [#2781]). It overlaps raster
+  `line-offset`, `circle-stroke-opacity`, the `line-cap` and the `fill-outline-color` of each feature and the square cap
+  of dashed lines as MapLibre GL JS does ([#2176], [#2291], [#2370], [#2376], [#2646], [#2781]). It overlaps raster
   tiles to remove seams ([#2382]), warns for each layer that it leaves out (hillshade, heatmap, color-relief, patterns)
-  ([#2465], [#2472]), and rejects a style without layers with a message ([#2365]). `renderElement` writes each
-  attribute once and merges a `style` attribute of any letter case ([#2402], [#2408]). The first view has no `style`
-  attribute when a nonce is set ([#2541]), and it stays visible in a browser without WebGL2 ([#2387]).
-- `@map-jr/map-jr-gl/controls` and the compat controls: the pictures of `styles()` show the area of the map, clicks
-  work in Safari, and the list has square pictures with the name below ([#2774], [#2823]). The control sheet goes to
-  the root of the map and replaces a sheet that `style-src` blocked ([#2515], [#2536]). Controls follow page CSS for
-  `.maplibregl-ctrl-icon` that loads later and set the state classes `ctrl-shrink` and `ctrl-terrain-enabled`
-  ([#1839], [#1860]). The label of `TerrainControl` follows `setTerrain` and `setStyle` ([#1835]). `ScaleControl`
-  measures between two unprojected positions and writes a no-break space before the unit ([#2039], [#2789]). The scale
-  bar and the heights of terrain and extrusions use the earth radius of MapLibre GL JS, which makes them 0.11% larger
-  ([#1989]).
+  ([#2465], [#2472]), and rejects a style without layers with a message ([#2365]).
+- `@map-jr/map-jr-gl/server`: `renderElement` writes each attribute once and merges a `style` attribute of any letter
+  case ([#2402], [#2408]). The first view has no `style` attribute when a nonce is set ([#2541]), and it stays visible
+  in a browser without WebGL2 ([#2387]).
+- `@map-jr/map-jr-gl/controls` and the compat controls: the pictures of `styles()` show the area of the map, clicks work
+  in Safari, and the list has square pictures with the name below ([#2774], [#2823]). The control sheet goes to the root
+  of the map and replaces a sheet that `style-src` blocked ([#2515], [#2536]). Controls follow page CSS for
+  `.maplibregl-ctrl-icon` that loads later and set the state classes `ctrl-shrink` and `ctrl-terrain-enabled` ([#1839],
+  [#1860]). The label of `TerrainControl` follows `setTerrain` and `setStyle` ([#1835]).
+- `@map-jr/map-jr-gl/controls` and the compat controls: `ScaleControl` measures between two unprojected positions and
+  writes a no-break space before the unit ([#2039], [#2789]). The scale bar and the heights of terrain and extrusions
+  use the earth radius of MapLibre GL JS, which makes them 0.11% larger ([#1989]).
 - `@map-jr/map-jr-gl/vue`: removing a `MapOverlay` no longer throws an `insertBefore` error ([#2410]).
-- Messages: a mistake that had no message gets one in the development build. These are `update()` with the
-  description object that the map has ([#2466]), a paint property in `layout` or a layout property in `paint`
-  ([#2384]), the zoom curves and the `before` of the layers of an edited style ([#2353], [#2406]), a
-  `color-relief-color` that is not `interpolate` or has more than 2048 stops ([#1932]), style properties that have no
-  effect ([#1871], [#1882], [#1897], [#1973]), and an unknown option or an option of the drag handlers of the compat
-  `new Map()` ([#1855], [#2363]). `symbol-avoid-edges` has no effect, as in MapLibre GL JS ([#1882]). `strict: true`
-  throws in the production build for `terrainSkirtLength` and `localIdeographFontFamily` ([#2480]).
-- Size: the worker and the page scripts are smaller, and code that only some maps need loads on demand ([#1797],
-  [#1960], [#2043], [#2153], [#2389], [#2398]).
+- Messages: a mistake that had no message gets one in the development build. These are `update()` with the description
+  object that the map has ([#2466]), a paint property in `layout` or a layout property in `paint` ([#2384]), the zoom
+  curves and the `before` of the layers of an edited style ([#2353], [#2406]), a `color-relief-color` that is not
+  `interpolate` or has more than 2048 stops ([#1932]), and style properties that have no effect ([#1871], [#1897],
+  [#1973]).
+- Messages: the compat `new Map()` warns in the development build for a misspelled option and for an option of the drag
+  handlers ([#1855], [#2363]).
+- `symbol-avoid-edges` has no effect, as in MapLibre GL JS, and the development build says so ([#1882]).
+- Size: the worker file, the page scripts and `server.js` are smaller ([#1797], [#1960], [#2043], [#2389], [#2398]).
+  A GeoJSON tile of a long ring is built faster ([#2153]).
 
 [#1797]: https://github.com/map-jr/map-jr-gl/pull/1797
 [#1831]: https://github.com/map-jr/map-jr-gl/pull/1831
@@ -575,7 +599,6 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
 [#2526]: https://github.com/map-jr/map-jr-gl/pull/2526
 [#2528]: https://github.com/map-jr/map-jr-gl/pull/2528
 [#2531]: https://github.com/map-jr/map-jr-gl/pull/2531
-[#2533]: https://github.com/map-jr/map-jr-gl/pull/2533
 [#2534]: https://github.com/map-jr/map-jr-gl/pull/2534
 [#2535]: https://github.com/map-jr/map-jr-gl/pull/2535
 [#2536]: https://github.com/map-jr/map-jr-gl/pull/2536
