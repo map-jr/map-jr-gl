@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   site:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 35
     permissions:
       contents: read
