@@ -568,3 +568,22 @@ export function drawHalo(this: any, s: Scene) {
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
+
+/**
+ * Draws a tile on the grid of the globe, with the rows to the poles for a tile at the edge of the world. An image
+ * source (`poles` false) ends at its corners, as in MapLibre GL JS: a row to the pole would stretch its edge there.
+ * `keys` (`z/x/y`) are the tiles of the layer: a side next to a lower one of them meets its points (`seams` in globe.ts).
+ * `overlap` draws the triangles of the rows to the poles past the sides of the tile too (see globeMesh), only for an
+ * opaque layer: a semi-transparent one would be drawn twice there.
+ */
+export function drawGrid(this: any, id: TileID, keys: Set<string>, poles = true, overlap = false) {
+    const gl = this.gl, g = this.globeGrid(), n = 2 ** id.z, d = seams(id, keys), at = g.main + (SEAM + 1) * 4 * g.side;
+    if (d.some(v => v)) {
+        gl.drawElements(gl.TRIANGLES, g.main, gl.UNSIGNED_SHORT, 0);
+        d.forEach((v, s) => gl.drawElements(gl.TRIANGLES, g.side, gl.UNSIGNED_SHORT, (g.main + (v * 4 + s) * g.side) * 2));
+    } else gl.drawElements(gl.TRIANGLES, g.main + 4 * g.side, gl.UNSIGNED_SHORT, 0);
+    if (!poles) return;
+    const count = overlap ? g.pole : g.pole - 6;
+    if (id.y === 0) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at * 2);
+    if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, (at + g.pole) * 2);
+}
