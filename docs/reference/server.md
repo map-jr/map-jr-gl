@@ -280,9 +280,9 @@ labels of the first view are where the map draws them when it takes over. These 
 renderFirstView(options: FirstViewOptions): Promise<FirstViewResult>
 ```
 
-Returns an object with `html` and `tiles` (see [`FirstViewResult`](#firstviewresult)). `html` is the first view of a map: the SVG of `renderToSVG`, and the attribution in a box at the bottom
-right. With `controls`, it also returns the controls of the map and their style sheet. Put the HTML into the
-element of the map, which needs a `position` that is not `static`.
+Returns a [`FirstViewResult`](#firstviewresult). Its `html` is the first view of a map: the SVG of `renderToSVG`, and
+the attribution in a box at the bottom right. With `controls`, it also has the controls of the map and their style
+sheet. Put `html` into the element of the map, which needs a `position` that is not `static`.
 
 The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and both have the attribute
 `data-map-jr-ssr`. The SVG is centered in the element and placed as follows:
@@ -294,13 +294,6 @@ The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and b
   bounds to an element of the shape of the render.
 
 The guide [Server rendering](../guide/server-rendering.md) shows the cases.
-
-### `FirstViewResult`
-
-| Name | Type | Description |
-|---|---|---|
-| `html` | `string` | The HTML of the first view, for the element of the map. |
-| `tiles` | `string[]` | The URLs of the tiles of the view, as `tiles` of [`RenderResult`](#renderresult). Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. |
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -339,7 +332,15 @@ Without `controls`, the HTML has the credits in a plain box and no controls. Wit
 The buttons of the markup do nothing until the map takes over. The
 [guide](../guide/server-rendering.md#controls-in-the-first-view) shows an example.
 
-**Returns** a promise of the HTML as a string. The promise rejects in the cases of [`renderToSVG`](#rendertosvg).
+**Returns** a promise of a [`FirstViewResult`](#firstviewresult). The promise rejects in the cases of
+[`renderToSVG`](#rendertosvg).
+
+### `FirstViewResult`
+
+| Name | Type | Description |
+|---|---|---|
+| `html` | `string` | The HTML of the first view, for the element of the map. |
+| `tiles` | `string[]` | The URLs of the tiles of the view, as `tiles` of [`RenderResult`](#renderresult). Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. |
 
 ## `firstViewOptions`
 
@@ -517,7 +518,7 @@ the first view, writes the error to the console of the server, and emits it as `
 The prop `:attribution="false"` overrides `attribution` and shows none.
 
 The render uses the props `map-style`, `initial-view`, `view`, `sources`, `layers`, `terrain`, `sprite`, `data`,
-`images`, `font-family`, `color-scheme`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`,
+`images`, `font-family`, `color-scheme`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`, `max-pitch`,
 `projection` and `attribution`, including `fitPadding` and `fitMaxZoom` of `initial-view`.
 
 The React component of `@map-jr/map-jr-gl/react` has the prop `firstView`: `html` of the result of `renderFirstView`. The

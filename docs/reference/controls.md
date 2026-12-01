@@ -43,7 +43,7 @@ The map shows the controls of the last description, and each item of `controls` 
   that a later description adds goes after the controls that the corner has.
 - **Loading.** Each control except [`custom`](#custom) appears a moment after the map adds it, because the map
   loads the code of the controls then. When that code does not load, the console shows the error
-  `[map-jr-gl] E160 The control "<name>" could not be loaded`, and the map works without the control. Serve every file of
+  `[map-jr-gl] E160 The control "<name>" could not be loaded` (the production build prints the code and the name only: see [Messages](messages.md#e160)), and the map works without the control. Serve every file of
   `dist/` of the package from the folder of the file that the page imports.
 - **Texts.** A change of [`locale`](description.md#locale) removes every control and adds it again with the new
   texts. See [The texts of the controls](#the-texts-of-the-controls).
@@ -220,8 +220,7 @@ the scheme opposite to that of the system, and the next click sets `'auto'` agai
 ## `styles()`
 
 Creates a button that opens a list of styles. Each entry shows a square picture of its style with its label below
-it, and a choice sets the style of the map. Until a picture is drawn, and when the style of an entry fails to load, the entry
-shows a generic placeholder image. A new picture fades in over the old one, except with `prefers-reduced-motion`.
+it, and a choice sets the style of the map. Until a picture is drawn, and when the style of an entry fails to load, the entry shows a generic placeholder image. A new picture fades in over the old one, except with `prefers-reduced-motion`.
 
 ```ts
 styles(options: {
@@ -384,7 +383,6 @@ The picture of an entry shows its `terrain`, and its `globalState` over the `glo
   picture when the map moves, or when the list closes if the opening started it. It starts again at the next idle or
   the next opening.
 - **Removal.** Removing the control, or the map, removes the hidden map at once.
-
 - **Place.** The controls of a corner stack in the order of `controls`. Write `styles()` first to put its button at
   the top of a top corner, as the examples do.
 - **Layout.** The list opens toward the middle of the map. Its entries form one column that scrolls when it is taller
