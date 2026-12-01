@@ -78,6 +78,25 @@ test('colours: common CSS forms parse', () => {
     assert.equal(parseColor('not-a-colour'), null);
 });
 
+test('colours: color(display-p3 ...) parses as in maplibre-style-spec (#2767)', () => {
+    // The values come from Color.parse of maplibre-style-spec 26.11, which gives colors with alpha premultiplied.
+    const cases: [string, number[]][] = [
+        ['color(display-p3 1 0 0)', [1, 0, 0, 1]],
+        ['color(display-p3 0 1 0)', [0, 1, 0, 1]],
+        ['COLOR(display-p3 0.5 0.25 0.75 / 50%)', [0.26891591, 0.11606594, 0.38852845, 0.5]],
+        ['color(display-p3 100% 50% none)', [1, 0.46253291, 0, 1]],
+        ['color(display-p3 1 1 1 / none)', [0, 0, 0, 0]],
+        ['color(display-p3 2 -1 0.3)', [1, 0, 0.27572835, 1]],
+    ];
+    for (const [input, want] of cases) {
+        const got = parseColor(input);
+        assert.ok(Array.isArray(got), input);
+        const pre = [got![0] * got![3], got![1] * got![3], got![2] * got![3], got![3]];
+        assert.ok(pre.every((v, i) => Math.abs(v - want[i]) < 1e-5), `${input}: got ${JSON.stringify(pre)}`);
+    }
+    for (const bad of ['color(display-p3 1 0)', 'color(srgb 1 0 0)', 'color(display-p3 1, 0, 0)', 'color(display-p3 1 0 0deg)']) assert.equal(parseColor(bad), null, bad);
+});
+
 test('colours: oklab() and oklch() parse, and interpolate-oklab and interpolate-oklch mix in OKLab, as in maplibre-style-spec (#2759)', () => {
     // The values are those of the expression fixtures of maplibre-style-spec (to-color/oklab, to-color/oklch,
     // interpolate-oklab/*, interpolate-oklch/*), which give colors with alpha premultiplied.
