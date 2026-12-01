@@ -378,13 +378,67 @@ A value (`ImageInput`) is one of these:
 
 An SVG file from a URL is read as text, up to 200 000 bytes, so that it has the size of an SVG document given as a
 string. A longer SVG file has the size that the browser gives it, which is 150 × 150 CSS pixels in Chromium when the
-file has no `width` and `height`. An SVG file from a URL is not a template, and its slots are not filled.
+file has no `width` and `height`.
 
-An SVG document with slots (`{{name}}`) is a template: each feature fills the slots from its properties. See
-[An image that is a template](description.md#images) for the parameters and the limits.
+An SVG document with slots (`{{name}}`) is a template: each feature fills the slots. See
+[An image that is a template](#an-image-that-is-a-template).
 
 To replace a bitmap or a canvas, pass a new object. The map reports an image that does not load to `onError`, with
 the name of the image, and draws the layer without it.
+
+### An image that is a template
+
+An SVG document that contains slots, written `{{name}}`, is a template. The map draws one image for each different
+set of values of the slots, and each feature gets the image with its own values. A template is an SVG document as a
+string in `images`, in `metadata["map-jr:images"]` of the style, or in `addImage` of the compat entry
+(`@map-jr/map-jr-gl/maplibre-compat`). An SVG file from a URL is not a template, and its slots are not filled.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+const dot = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="{{color}}" stroke="#000"/></svg>';
+
+createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.006, 40.7128], zoom: 12},
+  images: {dot},
+  data: {
+    places: {
+      type: 'FeatureCollection',
+      features: [
+        {type: 'Feature', properties: {kind: 'school'}, geometry: {type: 'Point', coordinates: [-74.006, 40.7128]}},
+        {type: 'Feature', properties: {kind: 'park'}, geometry: {type: 'Point', coordinates: [-73.996, 40.7158]}},
+      ],
+    },
+  },
+  layers: [
+    {
+      id: 'places',
+      type: 'symbol',
+      source: 'places',
+      layout: {
+        'icon-image': ['image', 'dot', {params: {color: ['match', ['get', 'kind'], 'school', '#d6453d', '#2e7d32']}}],
+      },
+    },
+  ],
+});
+```
+
+- A slot name has letters, digits, `_` and `-`. Spaces inside the braces are allowed, so `{{ color }}` is the slot
+  `color`. A slot can stand anywhere in the text of the SVG, in an attribute or in the content of an element.
+- The value of a slot comes from `params` of the `image` expression: `['image', name, {params: {slot: value}}]`. Each
+  value is an expression. It can use `get`, `match` and the variables of a `let` around the `image` expression. A
+  slot that `params` does not name takes the property of the feature with the same name.
+- The map converts each value to text as `to-string` does and escapes the characters of XML, so a value cannot add
+  elements or attributes.
+- A slot with no value is empty. An attribute with an empty value is ignored, so `fill="{{color}}"` with no value
+  draws black, the default of SVG. To set another default, write it in `params`:
+  `{params: {color: ['coalesce', ['get', 'color'], '#888']}}`.
+- A template has at most 1000 different sets of values. The map reports the first set beyond the limit to `onError`,
+  and the features with a further set have no image. All images share one texture: when it is full, the map reports
+  it to `onError` and does not draw the images that do not fit. Give slots values from a small set, such as one
+  color for each category.
+- MapLibre GL JS has no `params`, and it does not draw a layer whose `image` expression has them.
 
 ## `sprite`
 

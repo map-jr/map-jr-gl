@@ -536,7 +536,7 @@ An image is an SVG document as a string, the URL of an image, an `ImageBitmap`, 
 - In `update` and `patch`, an image as a string is compared by its content. To replace a bitmap or a canvas, pass a
   new object.
 
-See [An image that is a template](../reference/description.md#images) for the parameters and the limits of slots.
+See [An image that is a template](../reference/description.md#an-image-that-is-a-template) for the parameters and the limits of slots.
 
 ## Use the images of a sprite
 
@@ -1541,5 +1541,5 @@ sans-serif`. The map reads it only when it is created: to change it, destroy the
 - [`images`](../reference/description.md#images), [`sprite`](../reference/description.md#sprite) and
   [`fonts`](../reference/description.md#fonts) in the reference of the description.
 - [Markers and popups](markers-and-popups.md) for markers drawn with an image.
-- [An image that is a template](../reference/description.md#images) for images whose colors each feature sets.
+- [An image that is a template](../reference/description.md#an-image-that-is-a-template) for images whose colors each feature sets.
 - [Server rendering](server-rendering.md) for images and fonts in an image that a server renders.
