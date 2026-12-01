@@ -22,6 +22,7 @@ The [status table](../../README.md#status) gives the current test results.
 
 - **MapLibre GL JS:** The projection `type` has `mercator`, `globe`, `vertical-perspective` and `identity`. It does not know `equal-earth` or `equirectangular`, so it ignores them and draws Mercator.
 - **This library:** The two names draw the Mercator tiles in the new projection, in both entries, and turn into Mercator between zoom 4 and 8 by default. See [`projection`](description.md#projection).
+- **This library:** `addFlatProjection` of both entries registers another flat projection from a function and its GLSL, which the map draws in the same way. See [`addFlatProjection`](exports.md#addflatprojection).
 
 ### Worker rendering
 

@@ -2,6 +2,7 @@
 // script. They record their input; the code that only maps in such a projection need (the projection of a CRS, and
 // the scripts of the tile workers) loads on demand at the first call (crs-page.ts, and the part `crs` of the workers).
 import {projections, type ProjectionCRS} from './geo.ts';
+import type {FlatProjection} from './flat-projections.ts';
 
 /** The calls of `addProjection` (a CRS) and `removeProjection` (a name) that crs-page.ts has not done yet. */
 export const crsCalls: (ProjectionCRS | string)[] = [];
@@ -9,8 +10,16 @@ let crsPart: Promise<typeof import('./crs-page.ts')> | undefined, crsModule: typ
 /** Loads crs-page.ts, which does the calls of `addProjection` and `removeProjection`: those before it loaded, and each later one at once. */
 export const crsLoaded = () => crsPart ??= import('./crs-page.ts').then(m => (crsModule = m, m.sync(), m));
 const call = (c: ProjectionCRS | string) => { crsCalls.push(c); if (crsModule) crsModule.sync(); else void crsLoaded(); };
-/** A promise while crs-page.ts has calls to do and the projection `type` of a style (a name with a colon) is not made yet, so that a map waits for it. */
-export const crsWait = (type: unknown) => crsCalls.length && typeof type == 'string' && type.includes(':') && !projections.has(type) ? crsLoaded() : undefined;
+/** The calls of `addFlatProjection` that flat-projections.ts has not checked yet. */
+export const flatCalls: FlatProjection[] = [];
+let flatPart: Promise<void> | undefined, flatSync: (() => void) | undefined;
+const flatLoaded = () => flatPart ??= import('./flat-projections.ts').then(m => { (flatSync = m.sync)(); });
+/**
+ * A promise while the projection `type` of a style is not made yet, so that a map waits for it: a name with a colon
+ * while crs-page.ts has calls to do, or a name (also in an expression) of a call of `addFlatProjection` that is not checked yet.
+ */
+export const projectionWait = (type: unknown) => crsCalls.length && typeof type == 'string' && type.includes(':') && !projections.has(type) ? crsLoaded()
+    : flatCalls.some(p => p?.name === type || Array.isArray(type) && type.includes(p?.name)) ? flatLoaded() : undefined;
 
 /**
  * Registers a coordinate reference system as a projection, as `addProjection` of MapLibre GL JS 6. A style then
@@ -42,3 +51,15 @@ export function removeProjection(name: string): void { call(name); }
  * not. Before the first map, no tile worker runs, and the promise resolves at once: a failure then writes an error.
  */
 export function importScriptInWorkers(url: string | URL): Promise<void> { return crsLoaded().then(m => m.importScriptInWorkers(url)); }
+
+/**
+ * Registers a flat projection that the map draws from Mercator tiles, as it draws `equal-earth` and `equirectangular`.
+ * A style then names it in `projection.type`, alone or in an `interpolate` on `zoom` with `mercator`. The registry is
+ * the same for every map of the page. A map in such a projection renders on the main thread, because `project` is a
+ * function of the page. The code that checks the projection loads on demand at the first call, and a map whose style
+ * names the projection waits for it.
+ * @param projection The name, the function `project` and its GLSL. A name with a colon, a name of a built-in projection
+ * or one that is registered already, a `project` that does not give two finite numbers, or a `glsl` that does not
+ * compile writes an error, and the projection is not registered.
+ */
+export function addFlatProjection(projection: FlatProjection): void { flatCalls.push(projection); if (flatSync) flatSync(); else void flatLoaded(); }

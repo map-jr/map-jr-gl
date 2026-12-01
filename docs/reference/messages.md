@@ -2013,6 +2013,22 @@ The map draws the first 1000 characters of a label, because the time to break a 
 text-field: a label has more than 1000 characters, so the map draws its first 1000. Shorten the text that "text-field" gives.
 ```
 
+## E2825
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E2825 https://map-jr.org/e/2825 quoted=…
+```
+
+`Development build`
+
+```text
+addFlatProjection(): the name <quoted> is not a name for a flat projection. Give a string without a colon that is not the name of a built-in projection, like "mollweide": a name with a colon is for addProjection().
+```
+
 ## E10017
 
 `Warning` `Both entries`
@@ -2557,6 +2573,22 @@ The contour source "<source>" has a tile whose lines cross the cells of its grid
 Unsupported filter "<op>"
 ```
 
+## E12825
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E12825 https://map-jr.org/e/12825 quoted=…
+```
+
+`Development build`
+
+```text
+addFlatProjection(): a flat projection named <quoted> is registered already. Use another name.
+```
+
 ## E20017
 
 `Error` `Both entries`
@@ -2781,6 +2813,22 @@ The worker could not load map-jr-gl-worker-<partName>.js, the part of the worker
 Workers are unavailable (<message>); running on the main thread. If the worker file is not next to the library, pass `workerUrl` or `createWorker`, or use the standalone build.
 ```
 
+## E22825
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E22825 https://map-jr.org/e/22825 quoted=…
+```
+
+`Development build`
+
+```text
+addFlatProjection(): the projection <quoted> needs a function "project" (lambda, phi in radians to [x, y]) and a string "glsl" with the body of the same function in GLSL.
+```
+
 ## E30017
 
 `Error` `Both entries`
@@ -2877,6 +2925,22 @@ The worker could not load <url>, the part of the worker for <partName>. Serve ma
 <method>: the result was used without `await` and was not complete (<had> of <has> features). Tile data is in a worker. Change const features = map.<method>(...); to const features = await map.<method>(...); (this also works in MapLibre GL JS). See "Feature queries" in docs/reference/maplibre-differences.md.
 ```
 
+## E32825
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E32825 https://map-jr.org/e/32825 quoted=… longitude=… latitude=…
+```
+
+`Development build`
+
+```text
+addFlatProjection(): project() of the projection <quoted> does not give two finite numbers at the longitude <longitude> and the latitude <latitude> (degrees). It must give [x, y] for each longitude from -π to π and each latitude from -π/2 to π/2, in radians.
+```
+
 ## E40025
 
 `Error` `Server renderer`
@@ -2907,6 +2971,22 @@ The image "<image>" cannot be drawn with the values of its slots (<message>). Ch
 
 ```text
 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: <cause>
+```
+
+## E42825
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E42825 https://map-jr.org/e/42825 quoted=… log=…
+```
+
+`Development build`
+
+```text
+addFlatProjection(): the GLSL of the projection <quoted> does not compile: <log> Write the body of a function that reads the floats lambda and phi and returns a vec2.
 ```
 
 ## E50025
@@ -2955,6 +3035,22 @@ renderElement(): "<attribute name>" is not the name of an attribute that the ele
 
 ```text
 GeoJSON sources in the projection "<projection>" are drawn in the wrong place: the projection has no "definition", or the tile workers have no projection handler. Pass "definition" to addProjection(), and load a script that calls self.setProjectionHandler() with importScriptInWorkers() before the map is created.
+```
+
+## E52825
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E52825 https://map-jr.org/e/52825 quoted=… error=…
+```
+
+`Development build`
+
+```text
+addFlatProjection(): project() of the projection <quoted> threw "<error>". It must give [x, y] for each longitude from -π to π and each latitude from -π/2 to π/2, in radians.
 ```
 
 ## E60025

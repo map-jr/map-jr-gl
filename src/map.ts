@@ -2,8 +2,8 @@ import {fetchWith, httpError, withCode, withTimeout, type RequestAnswer} from '.
 import {protocolListeners, protocols, toBytes} from './protocols.ts';
 import {LngLat, LngLatBounds, type LngLatBoundsInput} from './lnglat.ts';
 import type {FilterSpecification} from './compat-types.ts';
-import {crsWait} from './projection-stubs.ts';
-import {MAX_PITCH, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
+import {projectionWait} from './projection-stubs.ts';
+import {MAX_PITCH, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInertia, flatName, flats, globeStops, groundHeight, inertiaSpan, pinchInertia, heightsChanged, mercX, mercY, projectionOf, sides, toLngLat, type LngLatLike} from './geo.ts';
 import type {PreparedSource} from './geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from './resolve.ts';
 import {layerRules} from './rules.ts';
@@ -496,8 +496,8 @@ export class Map {
         this.tilePool = tiles || undefined;
         const ports = this.tilePool?.connect() ?? [];
         // (An engine in a worker needs the tile workers: without them the engine runs on this thread. A projection of
-        // `addProjection` runs its converter, a function of this page, so its map draws on this thread too.)
-        if (!ports.length || this.tr.proj.c) { engineWorker?.terminate(); engineWorker = null; }
+        // `addProjection` or `addFlatProjection` runs functions of this page, so its map draws on this thread too.)
+        if (!ports.length || this.tr.proj.c || flats.has(this.tr.flat)) { engineWorker?.terminate(); engineWorker = null; }
         if (engineWorker) {
             const off = this.canvas.transferControlToOffscreen(), w = engineWorker;
             this.workers.push(w);
@@ -1599,7 +1599,7 @@ export class Map {
     }
     /** The style resolved for the engine. A projection of `addProjection` comes first: its code loads on demand (projection-stubs.ts). */
     private resolveNow(partial?: Parameters<typeof resolveStyle>[3]) {
-        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer()), wait = crsWait(this.rawStyle.projection?.type);
+        const resolve = () => resolveStyle(this.rawStyle, this.fetchAs('Source'), this.styleBase, partial, this.sourceFailed, this.geojsonBuffer()), wait = projectionWait(this.rawStyle.projection?.type);
         return wait ? wait.then(resolve) : resolve();
     }
     /**
@@ -1610,15 +1610,15 @@ export class Map {
         const type = this.rawStyle?.projection?.type, stops = globeStops(type);
         this.tr.globeStops = stops; this.tr.flat = flatName(type);
         this.setProj(type);
-        // (A projection of `addProjection` waits for its code. A newer projection of the style replaces it meanwhile.)
-        const wait = crsWait(type);
-        if (wait) return wait.then(() => { if (!this.removed && this.rawStyle?.projection?.type === type) this.setProj(type, true); });
+        // (A projection of `addProjection` or `addFlatProjection` waits for its code. A newer projection of the style replaces it meanwhile.)
+        const wait = projectionWait(type);
+        if (wait) return wait.then(() => { if (!this.removed && this.rawStyle?.projection?.type === type) return flatName(type) ? this.globeReady() : this.setProj(type, true); });
         // (A flat projection that the map draws from Mercator tiles has its own code, reproject.ts. The page calls only
         // the functions of the camera, which that code has: the renderer takes the rest from globe.ts.)
         const flat = this.tr.flat, code = stops ? flat ?? 'globe' : this.globeName;
         if (code === this.globeName) return this.globeLoad;
         this.globeName = code; this.tr.globe = undefined;
-        return this.globeLoad = (flat ? import('./reproject.ts').then(m => m.of(flat) as unknown as typeof import('./globe.ts')) : import('./globe.ts'))
+        return this.globeLoad = (flat ? import('./reproject.ts').then(m => m.of(flat, flats.get(flat)) as unknown as typeof import('./globe.ts')) : import('./globe.ts'))
             .then(m => { if (!this.removed && this.globeName === code) this.tr.globe = m; }, error => this.fire('error', {error}));
     }
     /** The code that `tr.globe` has or waits for (`globe`, or the name of a flat projection), and its load. */
@@ -1638,15 +1638,15 @@ export class Map {
     /** Warns once per map for a projection that the library does not draw (it draws Mercator). */
     private checkProjection() {
         const t = this.rawStyle?.projection?.type, said = this.projectionWarned;
-        // (A map in a worker moves to this thread for a projection of `addProjection`, as for a custom layer.)
-        if (projectionOf(t).c && this.renderer === 'worker' && this.ready && !this.restarting) void this.toMainThread();
+        // (A map in a worker moves to this thread for a projection of `addProjection` or `addFlatProjection`, as for a custom layer.)
+        if ((projectionOf(t).c || flats.has(flatName(t))) && this.renderer === 'worker' && this.ready && !this.restarting) void this.toMainThread();
         if (t === undefined || t === 'mercator' || projectionOf(t) !== MERCATOR || globeStops(t) || said.has('name')) return;
         said.add('name');
         console.warn(`[map-jr-gl] E238 The style has the projection ${JSON.stringify(t)}, which is not supported, so the map uses "mercator".`);
     }
     /**
      * Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'`
-     * or the name of a projection of `addProjection`. As in MapLibre GL JS, `null` is the default (Mercator), and the
+     * or the name of a projection of `addProjection` or `addFlatProjection`. As in MapLibre GL JS, `null` is the default (Mercator), and the
      * call fires `projectiontransition` when the name of the projection changes. MapLibre GL JS does not have
      * `equal-earth` and `equirectangular`.
      */
@@ -1664,7 +1664,7 @@ export class Map {
             // (The code of a globe, of a flat projection or of a projection of `addProjection` loads on demand: `move` fires
             // when it has, because `project` and `unproject` change then and a control that reads them, as the scale
             // control does, must read them again.)
-            const type = s.projection?.type, crs = crsWait(type), load = this.globeReady(), code = this.globeName;
+            const type = s.projection?.type, crs = projectionWait(type), load = this.globeReady(), code = this.globeName;
             if (crs || this.tr.globeStops && !this.tr.globe) load.then(() => { if (!this.removed && (crs ? this.rawStyle?.projection?.type === type : this.tr.globe && this.globeName === code)) this.fire('move'); });
             this.tr.constrain();
             if (name !== was) this.fire('projectiontransition', {newProjection: name});
@@ -2927,7 +2927,7 @@ const sheets = new WeakMap<Document, CSSStyleSheet>();
  * `globe` for an expression (MapLibre makes a globe of each expression). A name that it does not know is `mercator`,
  * which it draws then.
  */
-export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || crsWait(type) ? type as string : projectionOf(type).name);
+export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || projectionWait(type) ? type as string : projectionOf(type).name);
 /** A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. */
 function plain<T>(v: T): T { try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); } }
 

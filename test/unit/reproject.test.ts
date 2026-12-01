@@ -2,10 +2,17 @@
 // camera on the page, which must agree with the GLSL of the same file.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, flatName, flatY, globeStops} from '../../src/geo.ts';
-import {PROJECTIONS, of} from '../../src/reproject.ts';
+import {Transform, flatName, flatY, flats, globeStops} from '../../src/geo.ts';
+import {PROJECTIONS, of as builtIn} from '../../src/reproject.ts';
+import {addFlatProjection} from '../../src/projection-stubs.ts';
+import {MOLLWEIDE} from '../fixtures/mollweide.mjs';
 
-const names = Object.keys(PROJECTIONS);
+// (A projection of addFlatProjection runs each test of the built-in ones: Mollweide, which has no closed inverse. The
+// check loads on demand, and it has no WebGL here, so the GLSL is not compiled.)
+addFlatProjection(MOLLWEIDE);
+for (let i = 0; i < 100 && !flats.has('mollweide'); i++) await new Promise(r => setTimeout(r, 10));
+const names = [...Object.keys(PROJECTIONS), 'mollweide'];
+const of = (name: string) => builtIn(name, PROJECTIONS[name] ?? flats.get(name));
 const transform = (name: string, center: [number, number], zoom: number, bearing = 0, pitch = 0) => {
     const tr = new Transform();
     tr.width = 1000; tr.height = 640; tr.globeStops = globeStops(name); tr.globe = of(name) as unknown as Transform['globe'];
@@ -104,7 +111,7 @@ for (const name of names) {
     });
 
     test(`reproject ${name}: the view stays on the world as on Mercator, and the world keeps its size (#2815, #2816)`, () => {
-        for (const p of [0, 0.3, 1, 1.5]) assert.ok(Math.abs(flatY(name, p * 180 / Math.PI) - PROJECTIONS[name].f(0, p)[1]) < 1e-12);
+        for (const p of [0, 0.3, 1, 1.5]) assert.ok(Math.abs(flatY(name, p * 180 / Math.PI) - (PROJECTIONS[name] ?? flats.get(name)!).f(0, p)[1]) < 1e-12);
         const make = (center: [number, number], zoom: number) => {
             const tr = new Transform();
             tr.width = 390; tr.height = 700; tr.minZoom = -2; tr.globeStops = globeStops(name); tr.flat = name; tr.globe = of(name) as unknown as Transform['globe'];

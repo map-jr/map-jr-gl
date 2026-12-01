@@ -87,6 +87,7 @@ The map accepts six built-in projections, and the projections that the page regi
 | `'equal-earth'`, `'equirectangular'` | The whole world as a flat map in that projection, which turns into Mercator between zoom 4 and 8: see [Equal Earth and equirectangular](../recipes/equal-earth.md). |
 | `'identity'` | The flat map in the projection `identity` of MapLibre GL JS 6, for image-space maps: see [`projection`](../reference/description.md#projection). |
 | A name with a colon, such as `'EPSG:3413'` | The flat map in a coordinate reference system that the page registered with [`addProjection`](../reference/exports.md#addprojection). |
+| A name of [`addFlatProjection`](../reference/exports.md#addflatprojection), such as `'mollweide'` | The whole world as a flat map in a projection that the page registered, drawn as `'equal-earth'` is. |
 
 `type` can also be an `interpolate` expression of `["zoom"]` between `'mercator'`, `'globe'` and
 `'vertical-perspective'`, as in the MapLibre style specification.

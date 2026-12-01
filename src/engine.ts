@@ -1,5 +1,5 @@
 import {heightsChanged} from './geo.ts';
-import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, flatName, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
+import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
 import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, sizeT, type Feature, type MapStates} from './expr.ts';
 import {VARIANT, variantName} from './markers.ts';
 import {layerRules} from './rules.ts';
@@ -745,7 +745,7 @@ export class Engine {
         const flat = flatName(style.projection?.type), code = stops ? flat ?? 'globe' : this.globeName;
         if (code !== this.globeName) {
             this.globeName = code; this.tr.globe = undefined;
-            Promise.all([part('globe'), flat && part('reproject')]).then(([g, r]) => { if (this.globeName === code) { this.tr.globe = r ? {...g, ...r.of(flat!)} : g; this.repaint(); } }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
+            Promise.all([part('globe'), flat && part('reproject')]).then(([g, r]) => { if (this.globeName === code) { this.tr.globe = r ? {...g, ...r.of(flat!, flats.get(flat))} : g; this.repaint(); } }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
         }
         data ??= Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.type === 'geojson').map(([name, s]) => [name, s.data]));
         style = {...style, sources: Object.fromEntries(Object.entries(style.sources).map(([name, s]) => [name, s.type === 'geojson' ? {...s, data: undefined} : s]))};

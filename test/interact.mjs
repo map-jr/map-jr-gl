@@ -4,6 +4,7 @@ import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
 import {checkCustomLayers} from './custom-layers.mjs';
 import {solidPNG} from './png.mjs';
+import {readFileSync} from 'node:fs';
 const out = process.argv[2] || '.cache/shots'; // (the directory for the screenshots; Playwright creates it)
 const browser = await launch();
 const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
@@ -778,6 +779,53 @@ for (const mode of renderers) {
             // (The world has the size of minZoom at the equator: a radius has 2 ** zoom / cos(lat) times the pixels of zoom 0.)
             check(`[${mode}] Equal Earth: a zoom out by wheel and by pinch reaches minZoom and the smallest world each time, also after a pan (#2815)`,
                 Object.values(outs).every(s => s.every(([zoom, lat]) => zoom === -2 && Math.abs(Math.log2(Math.cos(lat * Math.PI / 180))) < 0.01)), JSON.stringify(outs));
+        }
+        // A flat projection of addFlatProjection (#2825), Mollweide, on a page of its own (the registry is per page): the
+        // main entry draws its outline (the ellipse x² / 8 + y² / 2 = 1 in radii) on the main thread, also when the map
+        // asks for a worker, and `project` gives the point of the formula, which `unproject` takes back. GLSL that does not
+        // compile writes the log of the compiler. In the compat entry, setProjection after the load takes the projection.
+        {
+            const own = await browser.newPage({viewport: {width: 1000, height: 700}}), said = [];
+            own.on('console', m => { if (m.type() === 'error') said.push(m.text()); });
+            await own.goto(`${origin}/?renderer=${mode}`);
+            const mollweide = readFileSync(new URL('./fixtures/mollweide.mjs', import.meta.url), 'utf8').replace('export const MOLLWEIDE =', 'window.MOLLWEIDE =');
+            const flat = await own.evaluate(async ([renderer, fixture]) => {
+                (0, eval)(fixture);
+                const {createMap, addFlatProjection} = await import('/dist/map-jr-gl.js'), r = v => Math.round(v * 1000) / 1000;
+                addFlatProjection(window.MOLLWEIDE);
+                addFlatProjection({name: 'broken', project: (l, p) => [l, p], glsl: 'return vec2(nope);'});
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
+                const m = createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 0}, projection: {type: 'mollweide'},
+                    style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}]}});
+                await new Promise(res => { m.state.subscribe(s => { if (s.idle) res(); }); setTimeout(res, 15000); });
+                const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600, cv = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), cg = cv.getContext('2d', {willReadFrequently: true});
+                cg.drawImage(bmp, 0, 0);
+                const red = (x, y) => { const d = cg.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data; return d[0] > 128 && d[3] > 128; };
+                // (The radius of the sphere at zoom 0 is 512 / 2π pixels: the semi-axes of the outline are 2√2 and √2 radii.)
+                const R = 512 / (2 * Math.PI), a = 2 * Math.SQRT2 * R, b = Math.SQRT2 * R;
+                const out = {renderer: m.state.get().renderer, inside: [red(300, 200), red(300 + 0.95 * a, 200), red(300, 200 - 0.95 * b)], outside: [red(300 + 0.75 * a, 200 - 0.75 * b), red(300 + 1.05 * a, 200)]};
+                const [x, y] = window.MOLLWEIDE.project(30 * Math.PI / 180, 40 * Math.PI / 180), p = m.project([30, 40]);
+                out.project = [r(p.x - 300 - x * R), r(p.y - 200 + y * R)];
+                out.back = [[30, 40], [-120, -60], [170, 10]].map(ll => m.unproject(m.project(ll)).map((v, i) => r(v - ll[i])));
+                m.destroy(); el.remove();
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                mod.addFlatProjection(window.MOLLWEIDE);
+                const box = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:600px;height:400px'}));
+                const c = new mod.Map({container: box, renderer, center: [0, 0], zoom: 0, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(res => c.once('load', res));
+                const events = [];
+                c.on('projectiontransition', e => events.push(e.newProjection));
+                c.setProjection({type: 'mollweide'});
+                for (let i = 0; i < 500 && c.renderer !== 'main'; i++) await new Promise(res => setTimeout(res, 20));
+                for (let i = 0; i < 100 && Math.abs(c.project([30, 40]).x - 300 - x * R) > 0.01; i++) await new Promise(res => setTimeout(res, 20));
+                out.compat = {renderer: c.renderer, events, project: r(c.project([30, 40]).x - 300 - x * R)};
+                c.remove(); box.remove();
+                return out;
+            }, [mode, mollweide]).catch(e => ({error: String(e)}));
+            await own.close();
+            check(`[${mode}] addFlatProjection: Mollweide draws its outline on the main thread, project gives the point of its formula and unproject takes it back, and GLSL that does not compile writes the log (#2825)`,
+                flat.renderer === 'main' && flat.inside?.every(v => v) && flat.outside?.every(v => !v) && flat.project.every(v => Math.abs(v) < 0.01) && flat.back.flat().every(v => Math.abs(v) < 0.001)
+                && said.some(t => t.includes('E42825') && t.includes('nope')) && flat.compat?.renderer === 'main' && JSON.stringify(flat.compat.events) === '["mollweide"]' && Math.abs(flat.compat.project) < 0.01, JSON.stringify({flat, said}));
         }
         // stop() during an easeTo ends the movement inside the call, with moveend and no move, as in MapLibre GL JS (#2393).
         const stopOrder = lib => page.evaluate(async ([lib, renderer]) => {

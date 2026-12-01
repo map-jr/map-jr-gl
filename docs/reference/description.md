@@ -36,7 +36,7 @@ const map = createMap('map', {
 | [`images`](#images) | `Record<string, ImageInput> \| null` | | Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
-| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity` or a name of `addProjection` (`EPSG:3413`). |
+| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is a built-in name, such as `equal-earth`, or a name of `addProjection` or `addFlatProjection`. |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | [`interactiveLayers`](#interactivelayers) | `string[] \| null` | | The ids of the style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
 | [`hoverState`](#hoverstate) | `boolean \| null` | `false` | Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for `feature-state` expressions. |
@@ -517,6 +517,7 @@ See [Controls](controls.md) for the functions and their options.
 | `{type: 'equirectangular'}` | The world with longitude as x and latitude as y, which turns into Mercator between zoom 4 and 8. |
 | `{type: 'identity'}` | The flat map in the built-in projection `identity` of MapLibre GL JS 6, for image-space maps. |
 | `{type: 'EPSG:3413'}` | The flat map in a projection that the page registered with [`addProjection`](exports.md#addprojection) under that name. |
+| `{type: 'mollweide'}` | The world in a flat projection that the page registered with [`addFlatProjection`](exports.md#addflatprojection) under that name, which turns into Mercator between zoom 4 and 8. |
 | `null`, or no field | The projection of the style. |
 
 On a globe:
@@ -526,9 +527,9 @@ On a globe:
 - A move to a new center with no `zoom` keeps the size of the globe on the screen, so the zoom of the view changes
   with the latitude. A `zoom` that is passed is applied unchanged.
 
-In `equal-earth` and `equirectangular`:
+In `equal-earth`, `equirectangular` and a projection of `addFlatProjection`:
 
-- The map draws the Mercator tiles of the sources on the client. MapLibre GL JS 6 does not have these two names. The
+- The map draws the Mercator tiles of the sources on the client. MapLibre GL JS 6 does not have these projections. The
   code loads on demand when a map uses one of them, as the file `map-jr-gl-worker-reproject.js`.
 - The map turns into Mercator between zoom 4 and 8 by default. A style changes the range with
   `{type: ['interpolate', ['linear'], ['zoom'], a, 'equal-earth', b, 'mercator']}`, where `a` and `b` are the zooms.

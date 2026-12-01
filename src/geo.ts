@@ -164,7 +164,20 @@ export const touches = (a: TileID, b: TileID) => {
  * (reproject.ts), which uses the path of the globe. An `interpolate` on `zoom` between such a name and `mercator` has
  * that name, and its stops say where the map turns into Mercator (see `globeStops`).
  */
-export const flatName = (type: unknown): string | undefined => Array.isArray(type) ? type.map(flatName).find(v => v) : type === 'equal-earth' || type === 'equirectangular' ? type : undefined;
+export const flatName = (type: unknown): string | undefined => Array.isArray(type) ? type.map(flatName).find(v => v) : type === 'equal-earth' || type === 'equirectangular' || flats.has(type) ? type as string : undefined;
+
+/**
+ * A flat projection. `f` takes the longitude from the central meridian `l` and the latitude `p`, in radians, to x and
+ * y on the plane in radii. `glsl` is the body of the same function in GLSL: it reads the floats `l` and `p` and returns
+ * a vec2.
+ */
+export interface Flat { f(l: number, p: number): number[]; glsl: string }
+/**
+ * The flat projections that the page registered with `addFlatProjection` and that flat-projections.ts has checked, by
+ * name, for every map of the page. The built-in ones are `PROJECTIONS` of reproject.ts. A tile worker and an engine in a
+ * worker have none: a map in such a projection draws on the main thread.
+ */
+export const flats = new Map<unknown, Flat>();
 
 /**
  * The y of the latitude `lat` (degrees) on the plane of the flat projection `name` (see `flatName`), in radii of the
@@ -172,8 +185,8 @@ export const flatName = (type: unknown): string | undefined => Array.isArray(typ
  * that part has loaded.
  */
 export const flatY = (name: string, lat: number) => {
-    const p = lat * Math.PI / 180, t = Math.asin(Math.sqrt(3) / 2 * Math.sin(p)), q = t * t;
-    return name === 'equirectangular' ? p : t * (1.340264 - 0.081106 * q + q * q * q * (0.000893 + 0.003796 * q));
+    const p = lat * Math.PI / 180, t = Math.asin(Math.sqrt(3) / 2 * Math.sin(p)), q = t * t, own = flats.get(name);
+    return own ? own.f(0, p)[1] : name === 'equirectangular' ? p : t * (1.340264 - 0.081106 * q + q * q * q * (0.000893 + 0.003796 * q));
 };
 
 /**

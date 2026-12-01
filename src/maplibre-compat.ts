@@ -152,14 +152,15 @@ import {NavigationControl as Navigation, ScaleControl as Scale, GeolocateControl
 declare const __DEV__: boolean;
 if (__DEV__) watchMembers({Map: CompatMap, Marker, Popup, FullscreenControl, GlobeControl, NavigationControl: Navigation, ScaleControl: Scale, GeolocateControl: Geolocate, TerrainControl: Terrain, AttributionControl: Attribution, LogoControl: Empty});
 export {configure, supported, type LoadOptions} from './loader.ts';
-export {addProjection, importScriptInWorkers, removeProjection} from './projection-stubs.ts';
+export {addFlatProjection, addProjection, importScriptInWorkers, removeProjection} from './projection-stubs.ts';
+export type {FlatProjection} from './flat-projections.ts';
 export type {ProjectionCRS, ProjectionConverter, TileMatrixSet} from './geo.ts';
 export type * from './compat-types.ts';
 
 // Functions that code for MapLibre GL JS calls on the module. Here they set the same things through `configure`, or
 // they do nothing because the library has no need of them.
 import {configure as set, supported} from './loader.ts';
-import {addProjection, importScriptInWorkers, removeProjection} from './projection-stubs.ts';
+import {addFlatProjection, addProjection, importScriptInWorkers, removeProjection} from './projection-stubs.ts';
 import {protocols} from './protocols.ts';
 declare const __VERSION__: string; // the version of package.json, set by the build
 let workerUrl = '', workerCount = 0, imageRequests = 16;
@@ -285,7 +286,7 @@ export default {
     GeoJSONSource, VectorTileSource, RasterTileSource, RasterDEMTileSource, ImageSource, VideoSource, CanvasSource, Event,
     GeolocateEvent, AJAXError, EdgeInsets, prewarm, clearPrewarmedResources,
     AttributionControl, NavigationControl, ScaleControl, FullscreenControl, GeolocateControl, TerrainControl, LogoControl, GlobeControl,
-    addProjection, removeProjection, importScriptInWorkers,
+    addProjection, removeProjection, importScriptInWorkers, addFlatProjection,
     supported, getVersion, setWorkerUrl, getWorkerUrl, setWorkerCount, getWorkerCount, setMaxParallelImageRequests, getMaxParallelImageRequests, setRTLTextPlugin, getRTLTextPluginStatus,
 };
 export {createTileMesh, type CreateTileMeshOptions, type TileMesh, type IndicesType} from './tile-mesh.ts';

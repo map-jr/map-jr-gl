@@ -17,19 +17,14 @@
  *
  * The formulas of Equal Earth are those of Šavrič, Patterson and Jenny (2018). The code is new.
  */
-import {EXTENT, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, type TileID, type Transform} from './geo.ts';
+import {EXTENT, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, type Flat, type TileID, type Transform} from './geo.ts';
 
 type V2 = [number, number];
 const PI = Math.PI, RAD = PI / 180, EARTH = 6371008.8, MAX_LAT = 85.051129;
 /** Degrees of longitude from the central meridian, from -180 to 180 (180 is excluded). */
 const wrap = (d: number) => ((d + 180) % 360 + 360) % 360 - 180;
 
-/**
- * A flat projection. `f` takes the longitude from the central meridian `l` and the latitude `p`, in radians, to x and
- * y on the plane in radii. `glsl` is the body of the same function in GLSL: it reads the floats `l` and `p` and returns
- * a vec2. Its local names have one or two letters, so that the build does not rename them.
- */
-export interface Flat { f(l: number, p: number): V2; glsl: string }
+/** The built-in flat projections (see `Flat` of geo.ts). The local names of their GLSL have one or two letters, so that the build does not rename them. */
 
 const A1 = 1.340264, A2 = -0.081106, A3 = 0.000893, A4 = 0.003796, M = Math.sqrt(3) / 2;
 export const PROJECTIONS: Record<string, Flat> = {
@@ -56,7 +51,7 @@ const rot = (axis: 0 | 2, a: number) => {
 };
 
 /** The longitude and latitude in radians of the point x, y of the plane, by Newton's method on `P.f`: outside the outline of the world, a point of its edge. */
-function inverse(P: Flat, x: number, y: number): V2 {
+export function inverse(P: Flat, x: number, y: number): V2 {
     let l = clamp(x, -PI, PI), p = clamp(y, -PI / 2, PI / 2);
     for (let i = 0; i < 24; i++) {
         const h = 1e-6, a = P.f(l, p), b = P.f(l + h, p), c = P.f(l, p - Math.sign(p || 1) * h), g = -Math.sign(p || 1) * h;
@@ -142,9 +137,12 @@ function fit(tr: Transform, [w, s, e, n]: number[], fit: Fit, pad: number[], shi
     return {center: {lng, lat}, zoom};
 }
 
-/** The functions of globe.ts for the flat projection of the name `name` (a key of `PROJECTIONS`), for one map. */
-export function of(name: string) {
-    const P = PROJECTIONS[name], frames = new WeakMap<Transform, {key: number[]; f: Frame}>();
+/**
+ * The functions of globe.ts for the flat projection of the name `name` (a key of `PROJECTIONS`), for one map. A
+ * projection of `addFlatProjection` comes as `P` (`flats` of geo.ts, which the caller reads: this part has no copy of it in a worker).
+ */
+export function of(name: string, P = PROJECTIONS[name]) {
+    const frames = new WeakMap<Transform, {key: number[]; f: Frame}>();
 
     /** The matrix from the plane to clip space for the transform as it is now (kept until the camera or the size changes). */
     function frame(tr: Transform): Frame {

@@ -44,6 +44,7 @@ const map = createMap('map', {
 | [`addProjection`](#addprojection) | `(crs: `[`ProjectionCRS`](#projectioncrs)`) => void` | Registers a coordinate reference system as a projection, as `addProjection` of MapLibre GL JS 6. |
 | [`removeProjection`](#removeprojection) | `(name: string) => void` | Removes a projection that `addProjection` registered, as `removeProjection` of MapLibre GL JS 6. |
 | [`importScriptInWorkers`](#importscriptinworkers) | `(url: string \| URL) => Promise<void>` | Runs a script in each tile worker of the page, as `importScriptInWorkers` of MapLibre GL JS 6, and in each tile worker that starts later. |
+| [`addFlatProjection`](#addflatprojection) | `(projection: `[`FlatProjection`](#flatprojection)`) => void` | Registers a flat projection that the map draws from Mercator tiles, as it draws `equal-earth` and `equirectangular`. |
 <!-- ref:MainExports:end -->
 
 ## `points`
@@ -452,6 +453,104 @@ const map = createMap('map', {
   initialView: {center: [-40, 78], zoom: 1.2},
 });
 ```
+
+## `addFlatProjection`
+
+<!-- ref:MainExports.addFlatProjection:start -->
+```ts
+addFlatProjection(projection: FlatProjection): void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `projection` **required** | [`FlatProjection`](#flatprojection) | | The name, the function `project` and its GLSL. |
+
+**Returns:** `void`.
+<!-- ref:MainExports.addFlatProjection:end -->
+
+`addFlatProjection` registers a flat projection of the whole world under a name. The map draws the Mercator tiles of
+the sources in it, as it draws [`equal-earth` and `equirectangular`](../recipes/equal-earth.md): a style names it in the
+root property `projection` (`{type: 'mollweide'}`), and the field [`projection`](description.md#projection) of the
+description and `setProjection` of the compat entry take it too. MapLibre GL JS has no such function.
+
+A projection is one object with a function and the same function in GLSL:
+
+- `project(lambda, phi)` takes the longitude from the central meridian and the latitude, in radians, and returns
+  `[x, y]` on a sphere of radius 1, with y to the north. The map runs it for the camera, `project`, `unproject`,
+  the tiles of the view and the labels. It finds the inverse by Newton's method, so the projection needs no inverse.
+- `glsl` is the body of the same function in GLSL ES 3.00. It reads the floats `lambda` and `phi` and returns a
+  `vec2`. It can declare local variables and use loops and the functions of GLSL, but it cannot declare functions or
+  read anything else. The GPU runs it for each vertex. The library does not compare it with `project`: where the two
+  differ, labels, queries and `unproject` miss what the map draws.
+
+The map then behaves as in `equal-earth`. The central meridian is the longitude of the center of the view, the map
+turns into Mercator between zoom 4 and 8 (an `interpolate` on `zoom` with `mercator` changes the range), and the
+scale at the center is that of Mercator at the same zoom.
+
+A map in such a projection renders on the main thread, because `project` is a function of the page. A map that
+renders in a worker moves to the main thread when its style gets such a projection. The server renderer draws
+Mercator.
+
+The registry is the same for every map of the page that the entry creates, and a projection cannot be removed. The
+code that checks a projection and the code that draws it load on demand at the first call, and a map
+whose style names the projection waits for them. Each of these mistakes writes an error, and the projection is not
+registered:
+
+- a name that is not a string, a name with a colon (those are for [`addProjection`](#addprojection)), or the name of
+  a built-in projection (`mercator`, `globe`, `vertical-perspective`, `identity`, `equal-earth`, `equirectangular`);
+- a name that is registered already;
+- no function `project`, or no string `glsl`;
+- a `project` that throws or does not give two finite numbers at each point of a grid of 30 by 15 degrees over the
+  world, the poles and the meridian at 180 included;
+- a `glsl` that does not compile. The error has the log of the compiler. The check compiles the body in a small
+  shader with a context of its own, which it releases at once. Without WebGL2 the check does not run.
+
+A style that names a projection that is not registered draws Mercator and writes one warning.
+
+```js
+import {addFlatProjection, createMap} from '@map-jr/map-jr-gl';
+
+// Mollweide: the angle t solves 2t + sin 2t = π sin φ (Snyder 1987, p. 251).
+addFlatProjection({
+  name: 'mollweide',
+  project(lambda, phi) {
+    let t = phi;
+    for (let i = 0; i < 20; i++) {
+      const d = 2 + 2 * Math.cos(2 * t);
+      if (d < 1e-9) break;
+      t -= (2 * t + Math.sin(2 * t) - Math.PI * Math.sin(phi)) / d;
+    }
+    return [
+      ((2 * Math.SQRT2) / Math.PI) * lambda * Math.cos(t),
+      Math.SQRT2 * Math.sin(t),
+    ];
+  },
+  glsl: `
+    float t = phi;
+    for (int i = 0; i < 20; i++) {
+      float d = 2.0 + 2.0 * cos(2.0 * t);
+      if (d < 1e-6) break;
+      t -= (2.0 * t + sin(2.0 * t) - 3.141592653589793 * sin(phi)) / d;
+    }
+    return vec2(0.90031632 * lambda * cos(t), 1.41421356 * sin(t));
+  `,
+});
+const map = createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  projection: {type: 'mollweide'},
+  initialView: {center: [10, 20], zoom: 0.5},
+});
+```
+
+### `FlatProjection`
+
+<!-- ref:FlatProjection:start -->
+| Name | Type | Description |
+|---|---|---|
+| `name` | `string` | The name, as `projection.type` of the style gives it (`'mollweide'`). |
+| `project` | `(lambda: number, phi: number) => number[]` | The longitude from the central meridian `lambda` (-π to π) and the latitude `phi` (-π/2 to π/2), in radians, to `[x, y]` on a sphere of radius 1, y to the north. |
+| `glsl` | `string` | The body of the same function in GLSL ES 3.00: it reads the floats `lambda` and `phi` and returns a `vec2` (`return vec2(lambda * cos(phi), phi);`). |
+<!-- ref:FlatProjection:end -->
 
 ## See also
 
