@@ -2994,7 +2994,7 @@ The projection handler of the tile workers failed for the projection "<projectio
 `Development build`
 
 ```text
-importScriptInWorkers(): the tile workers could not run <url> (<error>). Check the URL, and that the script calls only self.setProjectionHandler() of the workers.
+importScriptInWorkers(): the tile workers could not run <url> (<error>). Check that the URL answers with a script that runs without an error in a worker. A worker has no window or document, so the script can use only what a worker has, such as self.setProjectionHandler().
 ```
 
 ## E81729
