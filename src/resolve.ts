@@ -76,6 +76,8 @@ export interface ResolvedStyle { layers: LayerJSON[]; /** The `raster-fade-durat
     terrain?: {source: string; exaggeration: number};
     /** The root property `projection` of the style, as it is (see `globeStops` in geo.ts). */
     projection?: {type?: unknown};
+    /** For an engine in a worker: the GLSL and the `definition` of the projection of `addProjection` that reprojects Mercator tiles (see `flatOf` of reproject.ts). */
+    flat?: {name: string; pre?: string; glsl: string; d?: string};
     /** The light on buildings (the `light` of the style). */
     light?: Light;
     /** The sky above the horizon and the fog on 3D terrain (the `sky` of the style). */

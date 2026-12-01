@@ -1714,7 +1714,7 @@ style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, w
 `Development build`
 
 ```text
-addProjection(): the name <projection> has no colon. Name the projection like "EPSG:3413" or "custom:floor-plan": names without a colon are for the built-in projections.
+addProjection(): the name <projection> has no colon. Name the projection like "EPSG:3413" or "custom:mollweide": names without a colon are for the built-in projections.
 ```
 
 ## E1748
@@ -2011,22 +2011,6 @@ The map draws the first 1000 characters of a label, because the time to break a 
 
 ```text
 text-field: a label has more than 1000 characters, so the map draws its first 1000. Shorten the text that "text-field" gives.
-```
-
-## E2825
-
-`Error` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E2825 https://map-jr.org/e/2825 quoted=…
-```
-
-`Development build`
-
-```text
-addFlatProjection(): the name <quoted> is not a name for a flat projection. Give a string without a colon that is not the name of a built-in projection, like "mollweide": a name with a colon is for addProjection().
 ```
 
 ## E10017
@@ -2573,22 +2557,6 @@ The contour source "<source>" has a tile whose lines cross the cells of its grid
 Unsupported filter "<op>"
 ```
 
-## E12825
-
-`Error` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E12825 https://map-jr.org/e/12825 quoted=…
-```
-
-`Development build`
-
-```text
-addFlatProjection(): a flat projection named <quoted> is registered already. Use another name.
-```
-
 ## E20017
 
 `Error` `Both entries`
@@ -2778,7 +2746,7 @@ server render: the options have "center" but no "zoom", and no "bounds". Pass "c
 `Development build`
 
 ```text
-addProjection(): the projection <projection> needs a converter "projection" with forward() and inverse(), as proj4('EPSG:4326', <projection>) gives, and a "tileMatrixSet" with an "origin" [x, y] and an "extentAtZoom0" above 0.
+addProjection(): the projection <projection> needs a converter "projection" with forward() and inverse(), as proj4('EPSG:4326', <projection>) gives, and either a "tileMatrixSet" with an "origin" [x, y] and an "extentAtZoom0" above 0 (tiles in this projection) or a string "glsl" with the body of forward() in GLSL (Mercator tiles that the map reprojects).
 ```
 
 ## E21846
@@ -2815,18 +2783,18 @@ Workers are unavailable (<message>); running on the main thread. If the worker f
 
 ## E22825
 
-`Error` `Both entries`
+`Warning` `Both entries`
 
 `Production build`
 
 ```text
-[map-jr-gl] E22825 https://map-jr.org/e/22825 quoted=…
+[map-jr-gl] E22825 https://map-jr.org/e/22825 projection=…
 ```
 
 `Development build`
 
 ```text
-addFlatProjection(): the projection <quoted> needs a function "project" (lambda, phi in radians to [x, y]) and a string "glsl" with the body of the same function in GLSL.
+addProjection(): the projection <projection> has a "tileMatrixSet", so its tiles come in this projection and "glsl" has no effect. Leave out "tileMatrixSet" to reproject Mercator tiles with "glsl".
 ```
 
 ## E30017
@@ -2932,13 +2900,13 @@ The worker could not load <url>, the part of the worker for <partName>. Serve ma
 `Production build`
 
 ```text
-[map-jr-gl] E32825 https://map-jr.org/e/32825 quoted=… longitude=… latitude=…
+[map-jr-gl] E32825 https://map-jr.org/e/32825 projection=… longitude=… latitude=…
 ```
 
 `Development build`
 
 ```text
-addFlatProjection(): project() of the projection <quoted> does not give two finite numbers at the longitude <longitude> and the latitude <latitude> (degrees). It must give [x, y] for each longitude from -π to π and each latitude from -π/2 to π/2, in radians.
+addProjection(): forward() of the projection <projection> does not give two finite numbers at the longitude <longitude> and the latitude <latitude>. It must give [x, y] in meters for each longitude from -180 to 180 and each latitude between -90 and 90 (degrees).
 ```
 
 ## E40025
@@ -2980,13 +2948,13 @@ renderElement(): the server render failed, and the element has no first view. Th
 `Production build`
 
 ```text
-[map-jr-gl] E42825 https://map-jr.org/e/42825 quoted=… log=…
+[map-jr-gl] E42825 https://map-jr.org/e/42825 projection=… compilerLog=…
 ```
 
 `Development build`
 
 ```text
-addFlatProjection(): the GLSL of the projection <quoted> does not compile: <log> Write the body of a function that reads the floats lambda and phi and returns a vec2.
+The GLSL of the projection "<projection>" of addProjection() does not compile, so the map draws "mercator": <compilerLog> Write the body of a function that reads the floats lng and lat (degrees) and returns a vec2 with the x and y of forward().
 ```
 
 ## E50025
@@ -3044,13 +3012,13 @@ GeoJSON sources in the projection "<projection>" are drawn in the wrong place: t
 `Production build`
 
 ```text
-[map-jr-gl] E52825 https://map-jr.org/e/52825 quoted=… error=…
+[map-jr-gl] E52825 https://map-jr.org/e/52825 projection=… error=…
 ```
 
 `Development build`
 
 ```text
-addFlatProjection(): project() of the projection <quoted> threw "<error>". It must give [x, y] for each longitude from -π to π and each latitude from -π/2 to π/2, in radians.
+addProjection(): forward() of the projection <projection> threw "<error>". It must give [x, y] in meters for each longitude from -180 to 180 and each latitude from -90 to 90 (degrees).
 ```
 
 ## E60025

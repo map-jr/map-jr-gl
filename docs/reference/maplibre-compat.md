@@ -234,7 +234,7 @@ library" names a member that MapLibre GL JS does not have.
 | `isStyleLoaded` | `() => boolean` | Whether the style has loaded. |
 | `areTilesLoaded` | `() => boolean` | Whether the tiles of the current view have loaded. |
 | `triggerRepaint` | `() => void` | Draws the map again in the next frame. |
-| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'` or the name of a projection of `addProjection` or `addFlatProjection`. |
+| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'` or the name of a projection of `addProjection`. |
 | `getProjection` | `() => ProjectionSpecification \| undefined` | The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. |
 | `removeFeatureState` | `(target: {source: string; sourceLayer?: string; id?: string \| number}, key?: string \| undefined) => Map` | Removes one key of a feature's state, a feature's whole state (no `key`), or all state of a source (no `id`). |
 | `getGlobalState` | `() => Record<string, unknown>` | The values `global-state` expressions read: the style's `state` defaults with anything set since. |
@@ -393,8 +393,7 @@ code of these sources has loaded, which the map requests when a style with such 
 | `LngLat`, `LngLatBounds`, `MercatorCoordinate` | The classes of MapLibre GL JS for positions. |
 | `Point` | A point with `convert`, `clone`, `add`, `sub`, `mult`, `div`, `round`, `mag`, `dist` and `equals`, and none of the other methods. |
 | `addProtocol`, `removeProtocol` | Add and remove a function of the page that loads the URLs that start with a name. |
-| `addProjection`, `removeProjection`, `importScriptInWorkers` | Register a coordinate reference system as a projection, and run the script that sets the projection handler of the tile workers. See [`addProjection`](exports.md#addprojection). |
-| `addFlatProjection` | Only in this library: registers a flat projection that the map draws from Mercator tiles, as `equal-earth`. See [`addFlatProjection`](exports.md#addflatprojection). |
+| `addProjection`, `removeProjection`, `importScriptInWorkers` | Register a projection, and run the script that sets the projection handler of the workers. A projection without `tileMatrixSet` is only in this library. See [`addProjection`](exports.md#addprojection). |
 | `supported()` | Only in this library: returns `false` in a browser without WebGL2. |
 | `configure(options)` | Only in this library: sets how the library loads its workers. See [Loading](../guide/loading.md). |
 | `setWorkerUrl`, `getWorkerUrl` | Set and read the URL of the worker file of this library. A URL of the worker file of MapLibre GL JS is ignored. |

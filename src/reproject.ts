@@ -17,7 +17,8 @@
  *
  * The formulas of Equal Earth are those of Šavrič, Patterson and Jenny (2018). The code is new.
  */
-import {EXTENT, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, type Flat, type TileID, type Transform} from './geo.ts';
+import {EXTENT, clamp, flats, keepSize, latFromMerc, lngFromMerc, mercX, mercY, type Flat, type FlatProjection, type ProjectionConverter, type TileID, type Transform} from './geo.ts';
+import type {ResolvedStyle} from './resolve.ts';
 
 type V2 = [number, number];
 const PI = Math.PI, RAD = PI / 180, EARTH = 6371008.8, MAX_LAT = 85.051129;
@@ -38,6 +39,54 @@ export const PROJECTIONS: Record<string, Flat> = {
     equirectangular: {f: (l, p) => [l, p], glsl: 'return vec2(l, p);'},
 };
 
+/** The radius in meters on which the meters of a `FlatProjection` are read: the mean radius of the earth, as in the rest of the map. */
+const R = EARTH, D = 180 / PI;
+/**
+ * The flat projection of a projection of `addProjection` without a tile grid (see `Flat` of geo.ts), on the page
+ * (crs-page.ts) and in an engine worker (`flatIn`). A point where `inverse` has no answer (null, a value that is not finite or past the world, one that
+ * `forward` does not take back to the point, or an error) gives the last point that has one on the line to the image of
+ * 0, 0, as for a CRS: outside the outline of the world, a point of its edge. The GLSL of `glsl` (degrees to meters) is
+ * the function `mjProject` before `flatOf`.
+ */
+export function flatOf({projection: f, glsl, definition}: FlatProjection): Flat {
+    // (Near a pole, `forward` is asked 1e-7 degrees from it: a projection can have no single point at the pole.)
+    const to = (l: number, p: number) => { const r = f.forward([l * D, clamp(p * D, -90 + 1e-7, 90 - 1e-7)]); return [r[0] / R, r[1] / R]; };
+    const back = (x: number, y: number): [number, number] | null => {
+        let q;
+        try { q = f.inverse([x * R, y * R]); } catch { return null; }
+        if (!q || !(Math.abs(q[0]) <= 180) || !(Math.abs(q[1]) <= 90)) return null;
+        const l = q[0] / D, p = q[1] / D, [a, b] = to(l, p);
+        return Math.hypot(a - x, b - y) <= 1e-6 ? [l, p] : null;
+    };
+    const [cx, cy] = to(0, 0), along = (x: number, y: number, k: number) => back(cx + (x - cx) * k, cy + (y - cy) * k);
+    return {
+        f: to, d: definition,
+        i(x, y) {
+            let p = back(x, y);
+            if (!p) {
+                let lo = 0, hi = 1;
+                for (let i = 0; i < 30; i++) { const k = (lo + hi) / 2; if (along(x, y, k)) lo = k; else hi = k; }
+                p = along(x, y, lo) ?? [0, 0];
+            }
+            return p;
+        },
+        // (Strings and not templates: the build renames the names in the GLSL of templates of this file, and the GLSL of the page keeps lng and lat.)
+        pre: 'vec2 mjProject(float lng, float lat) {\n' + glsl + '\n}\n', glsl: 'return mjProject(degrees(l), degrees(p)) / ' + R + ';',
+    };
+}
+
+/**
+ * Makes in an engine worker the projection `flat` of the style that the page sent (see `flatOf`) with the projection
+ * handler of the workers (projection-handler.ts). It throws when it cannot: the engine then moves to the main thread
+ * (worker.ts).
+ */
+export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>, handler: ((definition: string) => ProjectionConverter) | null) {
+    if (!handler) throw new Error(`the projection "${name}" has a "definition", but the workers have no projection handler. Call importScriptInWorkers() with a script that calls self.setProjectionHandler()`);
+    let projection;
+    try { projection = handler(d!); } catch (err) { throw new Error(`the projection handler of the workers failed for the projection "${name}" (${(err as Error)?.message})`); }
+    flats.set(name, {...flatOf({name, projection, glsl: '', definition: d}), pre, glsl});
+}
+
 /** Column-major 4x4 matrices, as WebGL takes them. */
 const mul = (a: number[], b: number[]) => {
     const o = new Array(16).fill(0);
@@ -50,8 +99,12 @@ const rot = (axis: 0 | 2, a: number) => {
     return m;
 };
 
-/** The longitude and latitude in radians of the point x, y of the plane, by Newton's method on `P.f`: outside the outline of the world, a point of its edge. */
+/**
+ * The longitude and latitude in radians of the point x, y of the plane: outside the outline of the world, a point of its
+ * edge. A projection of `addProjection` has its own inverse (`i`), and the built-in ones use Newton's method on `P.f`.
+ */
 export function inverse(P: Flat, x: number, y: number): V2 {
+    if (P.i) return P.i(x, y);
     let l = clamp(x, -PI, PI), p = clamp(y, -PI / 2, PI / 2);
     for (let i = 0; i < 24; i++) {
         const h = 1e-6, a = P.f(l, p), b = P.f(l + h, p), c = P.f(l, p - Math.sign(p || 1) * h), g = -Math.sign(p || 1) * h;
@@ -62,12 +115,30 @@ export function inverse(P: Flat, x: number, y: number): V2 {
     return [l, p];
 }
 
+/**
+ * Whether the GLSL of the projection `P` of `addProjection` (named `projection`) does not compile in `gl`, the context
+ * of the map, as the renderer would compile it: then it gives `emit` the error, with the log of the compiler. A lost
+ * context compiles nothing, and counts as a success.
+ */
+export function glslError(gl: WebGL2RenderingContext, P: Flat, projection: string, emit: (e: {type: 'error'; flat: string; message: string}) => void) {
+    const s = gl.createShader(gl.VERTEX_SHADER)!;
+    gl.shaderSource(s, `#version 300 es
+precision highp float;
+${P.pre}vec2 flatOf(float l, float p) { ${P.glsl} }
+void main() { gl_Position = vec4(flatOf(0.5, 0.5), 0.0, 1.0); }`);
+    gl.compileShader(s);
+    const compiled = gl.getShaderParameter(s, gl.COMPILE_STATUS) || gl.isContextLost(), compilerLog = gl.getShaderInfoLog(s);
+    gl.deleteShader(s);
+    if (!compiled) emit({type: 'error', flat: projection, message: `[map-jr-gl] E42825 The GLSL of the projection "${projection}" of addProjection() does not compile, so the map draws "mercator": ${compilerLog} Write the body of a function that reads the floats lng and lat (degrees) and returns a vec2 with the x and y of forward().`});
+    return !compiled;
+}
+
 /** The GLSL that takes the place of `GLOBE_GLSL` of globe.ts for the projection `P`: the same functions, on a plane. */
 const glslOf = (P: Flat) => `uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat;
 const float GLOBE_PI = 3.141592653589793;
 bool isPole(vec2 t) { return t.y < -32767.5 || t.y > 32766.5; }
 vec2 unpole(vec2 t) { return vec2(t.x, t.y < -32767.5 ? 0.0 : t.y > 32766.5 ? ${EXTENT}.0 : t.y); }
-vec2 flatOf(float l, float p) { ${P.glsl} }
+${P.pre ?? ''}vec2 flatOf(float l, float p) { ${P.glsl} }
 // x and y on the plane in radii, and in z the longitude from the central meridian (u_horizon.x) in half turns: past 1
 // the GPU clips the triangle, at the meridian opposite the center (see mixClip).
 vec3 toPlane(vec2 t) {
@@ -139,7 +210,7 @@ function fit(tr: Transform, [w, s, e, n]: number[], fit: Fit, pad: number[], shi
 
 /**
  * The functions of globe.ts for the flat projection of the name `name` (a key of `PROJECTIONS`), for one map. A
- * projection of `addFlatProjection` comes as `P` (`flats` of geo.ts, which the caller reads: this part has no copy of it in a worker).
+ * projection of `addProjection` without a tile grid comes as `P` (`flats` of geo.ts, which the caller reads).
  */
 export function of(name: string, P = PROJECTIONS[name]) {
     const frames = new WeakMap<Transform, {key: number[]; f: Frame}>();

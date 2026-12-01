@@ -125,6 +125,31 @@ export interface ProjectionCRS {
     /** The text that the projection handler of the tile workers turns into a converter, for GeoJSON sources (`importScriptInWorkers`). */
     definition?: string;
 }
+/**
+ * A projection of the world for `addProjection` that has no tile grid: the map draws Mercator tiles in it, as it draws
+ * `equal-earth`. MapLibre GL JS does not have this form.
+ */
+export interface FlatProjection {
+    /** The name, with a colon (`ESRI:54009`, `custom:mollweide`), as `projection.type` of the style gives it. */
+    name: string;
+    /**
+     * The converter between lng/lat (degrees) and x, y in meters on a sphere of radius 6,371,008.8 m, y to the north, as
+     * proj4('EPSG:4326', definition) gives. The map calls `forward` with the longitude from its central meridian, from
+     * -180 to 180, so the projection is centered on longitude 0. `inverse` gives null past the edge of the world.
+     */
+    projection: ProjectionConverter;
+    /**
+     * The body of `forward` in GLSL ES 3.00: it reads the floats `lng` and `lat` (degrees) and returns a `vec2` with the
+     * same x and y as `forward`.
+     */
+    glsl: string;
+    /**
+     * The text from which the projection handler of the workers makes the same converter
+     * (`self.setProjectionHandler()` in a script of `importScriptInWorkers`). With it, the map can render in a worker;
+     * without it, the map renders on the main thread.
+     */
+    definition?: string;
+}
 /** Padding in CSS pixels: one number for all sides, or some of the sides. */
 export type PaddingInput = number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>;
 /**
@@ -169,13 +194,14 @@ export const flatName = (type: unknown): string | undefined => Array.isArray(typ
 /**
  * A flat projection. `f` takes the longitude from the central meridian `l` and the latitude `p`, in radians, to x and
  * y on the plane in radii. `glsl` is the body of the same function in GLSL: it reads the floats `l` and `p` and returns
- * a vec2.
+ * a vec2. A projection of `addProjection` that reprojects Mercator tiles (see `flatOf` of reproject.ts) also has the inverse
+ * `i` (x and y in radii to `l` and `p`), the GLSL `pre` that comes before that body, and its `definition` `d`.
  */
-export interface Flat { f(l: number, p: number): number[]; glsl: string }
+export interface Flat { f(l: number, p: number): number[]; glsl: string; i?(x: number, y: number): [number, number]; pre?: string; d?: string }
 /**
- * The flat projections that the page registered with `addFlatProjection` and that flat-projections.ts has checked, by
- * name, for every map of the page. The built-in ones are `PROJECTIONS` of reproject.ts. A tile worker and an engine in a
- * worker have none: a map in such a projection draws on the main thread.
+ * The projections of `addProjection` without a `tileMatrixSet`, which the map draws from Mercator tiles, by name: on the
+ * page those that crs-page.ts has checked, and in an engine worker those that it made from their `definition` with the
+ * projection handler (`flatIn` of reproject.ts). The built-in ones are `PROJECTIONS` of reproject.ts.
  */
 export const flats = new Map<unknown, Flat>();
 

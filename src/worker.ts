@@ -1,4 +1,6 @@
 import {Engine} from './engine.ts';
+import {flats} from './geo.ts';
+import type {ResolvedStyle} from './resolve.ts';
 
 declare const __VERSION__: string; // the version of package.json, set by the build
 import {PortBackend, serveTiles} from './tiles.ts';
@@ -7,7 +9,7 @@ import {part, setPartLoader, type PartName} from './parts.ts';
 
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
-export {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, projectionOf, projections, touches} from './geo.ts';
+export {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo.ts';
 export {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, opaque, skyValues} from './gl.ts';
 export {boxAround, flatSize, groundSteps, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './placement.ts';
 export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './expr.ts';
@@ -69,6 +71,21 @@ const tilePorts = new Map<number, MessagePort>();
  * not a color, and the page shows the failure of the part once.
  */
 let names: Promise<unknown> | undefined;
+/** The engine does not start, or the worker cannot make the projection of its style: the page moves the engine to its own thread. */
+const fatal = (err: Error) => scope.postMessage({type: 'fatal', message: String(err.message)});
+/**
+ * A style with a projection of `addProjection` that reprojects Mercator tiles waits until this worker has made the
+ * projection (`flatIn` of reproject.ts), and so do the commands after it. The commands after a projection that it
+ * cannot make wait for ever, because the page ends this worker (`fatal`).
+ */
+let wait: Promise<unknown> | undefined;
+function after(style: ResolvedStyle | undefined, run: () => void) {
+    const flat = style?.flat;
+    if (flat && !flats.has(flat.name)) wait = Promise.all([wait, part('reproject'), part('crs').then(p => p.handlerNow())]).then(([, r, h]) => r.flatIn(flat, h)).catch(err => { fatal(err); return new Promise(() => {}); });
+    if (!wait) return run();
+    const w = wait = wait.then(run);
+    w.then(() => { if (wait === w) wait = undefined; }, err => { if (wait === w) wait = undefined; throw err; });
+}
 scope.onmessage = e => {
     const m = e.data;
     // (The page sends the URLs of the parts with each role. The standalone build sends none: its worker has them inside.)
@@ -100,13 +117,10 @@ scope.onmessage = e => {
     else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } }
     else if (m.role === 'engine') {
         relayWarnings(msg => scope.postMessage({type: 'warn', msg}));
-        try {
-            const engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), ev => scope.postMessage(ev));
-            // (The code of a part that the page fetched still comes after the engine has started: #1849.)
-            scope.onmessage = ev => { if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else engine.command(ev.data); };
-        } catch (err) {
-            scope.postMessage({type: 'fatal', message: String((err as Error).message)});
-        }
+        let engine: Engine;
+        // (The code of a part that the page fetched still comes after the engine has started: #1849.)
+        scope.onmessage = ev => { if (ev.data.role === 'part') given(ev.data.name).done(ev.data.code); else after(ev.data.style, () => engine.command(ev.data)); };
+        after(m.options.style, () => { try { engine = new Engine(m.canvas, m.options, m.ports.map((p: MessagePort) => new PortBackend(p)), ev => scope.postMessage(ev)); } catch (err) { fatal(err as Error); } });
     }
 };
 
