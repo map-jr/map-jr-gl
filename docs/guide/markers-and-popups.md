@@ -908,16 +908,16 @@ One cost still grows with the number of markers in view. Without `icon-ignore-pl
 map avoid each marker, and the map does that work each time that it places the labels. So set
 `icon-ignore-placement: true` for very many markers.
 
-These are measurements with software WebGL (headless Chromium, the main-thread renderer, 500 different images), for
-the script time of one frame while the map moves. They were not made on a GPU.
+With software WebGL (headless Chromium, the main-thread renderer, 500 different images), the script time of one frame
+while the map moves is as follows. No GPU was used.
 
 | Icons | Always shown, labels do not keep away | Always shown, labels keep away |
 |---|---|---|
 | 10,000 | 6 ms | 6 ms |
 | 100,000 | 5 to 8 ms | 14 to 20 ms on average; the frames that place the labels took more than 100 ms each |
 
-The data of a GeoJSON source is cut into tiles when it is given. With 100,000 points the map was ready 2 to 3 seconds
-after that in the same measurement, and with 200,000 points after 7 seconds or more.
+The data of a GeoJSON source is cut into tiles when it is given. With 100,000 points the map is ready 2 to 3 seconds
+after that in the same setup, and with 200,000 points after 7 seconds or more.
 
 This example draws 50,000 markers and opens a popup at the marker that the user clicks. Past zoom 12, 500 of the
 markers change from a dot to a pin.

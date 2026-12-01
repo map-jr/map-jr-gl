@@ -1,7 +1,7 @@
 # The globe
 
 This page shows how to draw the map on a sphere, how to let the user switch between the globe and the flat map, and
-what changes on the globe. The flat map is the Web Mercator projection (`mercator`), which every map uses by default.
+what changes on the globe. The flat map is the Web Mercator projection (`mercator`), which a map uses when neither the description nor the style sets a projection.
 
 ## Show the map as a globe
 
@@ -332,7 +332,7 @@ projection of the style when the description has none. While the projection is
 `globe`, the button has the class `map-jr-ctrl-globe-enabled` and `aria-pressed="true"`.
 
 The event `projectiontransition` fires when the name of the projection changes and when a new style loads.
-`newProjection` is `'mercator'`, `'globe'` or `'vertical-perspective'`.
+`newProjection` is the name of the new projection, such as `'mercator'`, `'globe'` or `'equal-earth'`.
 
 ## What the globe draws
 
@@ -364,4 +364,4 @@ transparent. To fill it, set the CSS `background` of the container, the element 
 
 - [`projection`](../reference/description.md#projection) of the description.
 - [Controls](controls.md) for the options of `globe` and the other controls.
-- [Terrain and elevation](terrain.md) for 3D terrain on the flat map.
+- [Terrain and elevation](terrain.md) for 3D terrain.

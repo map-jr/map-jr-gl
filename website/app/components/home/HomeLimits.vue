@@ -13,7 +13,7 @@ const share = (start: string) => {
 };
 const ratio = (value: number) => value.toLocaleString('en', {maximumFractionDigits: 2});
 const missing = [
-    'Projections that a page registers with <code>addProjection</code>. The built-in projections <code>mercator</code>, <code>globe</code>, <code>vertical-perspective</code> and <code>identity</code> are available, and the <code>identity</code> projection does not adapt 3D terrain, custom layers or the scale control.',
+    'Some parts of the projections that a page registers with <code>addProjection</code> and of the projection <code>identity</code>. The expression <code>within</code> tests positions in Mercator, and 3D terrain and custom layers are not adapted to them.',
     'The server renderer (<code>renderToSVG</code>, <code>renderToImage</code>) leaves out hillshade, color relief, heatmap layers, hollow lines, image patterns and 3D terrain.',
     'Validation of the style. The library warns about a layer or a property that it cannot draw.',
 ];
@@ -45,7 +45,7 @@ const missing = [
       <h3>It is new</h3>
       <p>The version is {{ site.version }}, and a version before 1.0 can change the API.</p>
       <ul>
-        <li>A browser needs WebGL 2.</li>
+        <li>A browser needs WebGL2.</li>
         <li>The frame rate of a moving map was {{ ratio(home.speed.movingRatio[0]!) }} to {{ ratio(home.speed.movingRatio[1]!) }} times that of MapLibre GL JS in the run of the workflow Browsers of {{ home.speed.date }}. It was lower in most of the browsers of that run.</li>
         <li>The server renderer draws Mercator, and it does not draw <code>heatmap</code>, <code>hillshade</code> and <code>color-relief</code> layers.</li>
       </ul>

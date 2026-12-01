@@ -190,9 +190,7 @@ document
 - When the camera would be inside the terrain, it rises above the ground, and the map solves the pitch and the zoom
   again, as MapLibre GL JS does. `view` of the state reports the solved values, and so do `getPitch()` and
   `getZoom()` in `@map-jr/map-jr-gl/maplibre-compat`. A pitch or rotate gesture keeps its values.
-- The heights come from the full elevation image, so `queryTerrainElevation` and the height of the camera agree with
-  MapLibre GL JS within 5 %.
-- With a `sky` in the style, the map draws fog on the terrain above a pitch of 60 degrees. The properties
+- With a `sky` in the style, the map draws fog on the terrain from a pitch of 60 degrees, at full strength at 70 degrees. The properties
   `fog-color`, `fog-ground-blend` and `horizon-fog-blend` of `sky` set the fog.
 - On the [globe](globe.md), the map draws the 3D terrain on the sphere. It draws no fog there.
 - The [server renderer](server-rendering.md) draws no 3D terrain.
@@ -494,10 +492,7 @@ every 500 feet. Below the lowest zoom level of `thresholds`, the source has no l
 
 A contour tile has no lines when they would be too dense, and the map warns one time for each source id on the page.
 The limit is 1,000,000 crossings: a line counts one crossing for each cell of the tile's grid that it passes through,
-and the grid has at most 256 cells a side.
-
-A synthetic tile of steep mountains (a mean slope of 35°) at zoom 12 with a
-line every 10 m has about 160,000 crossings, and each lower zoom level doubles that number for the same interval.
+and the grid has at most 256 cells a side. Each lower zoom level doubles the crossings for the same interval.
 
 A tile usually reaches the limit because the `encoding` of the `raster-dem` source is wrong, for example `terrarium`
 tiles read as `mapbox`. It can also reach the limit when the interval is small for the zoom level, for example a line

@@ -105,7 +105,7 @@ defineExpose({instance: () => ready ? map.value : null});
 
 <template>
   <div ref="root" class="absolute inset-0" :style="{backgroundColor: scheme === 'dark' ? '#17181a' : '#f6f5f2'}" data-home-map :data-map-state="state" :data-camera="how">
-    <p v-if="unsupported" class="absolute inset-x-0 top-3 mx-auto w-fit max-w-[90%] border border-accented bg-default/90 px-3 py-1 text-center text-sm text-muted">This browser has no WebGL 2, so the map is a still picture.</p>
+    <p v-if="unsupported" class="absolute inset-x-0 top-3 mx-auto w-fit max-w-[90%] border border-accented bg-default/90 px-3 py-1 text-center text-sm text-muted">This browser has no WebGL2, so the map is a still picture.</p>
     <MapJr
       v-if="!unsupported"
       ref="map"

@@ -66,7 +66,7 @@ const items = [
     </div>
 
     <div>
-      <p class="max-w-2xl text-lg text-pretty text-toned">The styles at <code class="font-mono text-[0.9em]">styles.map-jr.org</code> are made for the library: Elevation, a terrain map in full color, two more forms of it, and the five styles of OpenFreeMap. Each one is a single JSON file.</p>
+      <p class="max-w-2xl text-lg text-pretty text-toned">The styles at <code class="font-mono text-[0.9em]">styles.map-jr.org</code> are made for the library. Elevation is a terrain map in full color, and it has two more forms. The five styles of OpenFreeMap are there too. Each style is one JSON file.</p>
       <ul class="home-list mt-6 grid grid-cols-1 gap-x-8 sm:grid-cols-2">
         <li v-for="item in items" :key="item.title" class="flex gap-3 border-t border-default py-4">
           <UIcon :name="item.icon" class="mt-0.5 size-5 shrink-0 text-primary" />

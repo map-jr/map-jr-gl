@@ -1498,16 +1498,16 @@ the style out of the name, and the rest of the name is the family.
 
 | Word in the name | CSS |
 |---|---|
+| `Thin`, `Hairline` | weight 100 |
+| `Extra Light`, `Ultra Light` | weight 200 |
 | `Light` | weight 300 |
 | `Regular`, `Normal`, `Book`, or no word | weight 400 |
 | `Medium` | weight 500 |
 | `Semibold`, `Demibold` | weight 600 |
 | `Bold` | weight 700 |
-| `Extra Bold` | weight 800 |
+| `Extra Bold`, `Ultra Bold` | weight 800 |
 | `Black`, `Heavy` | weight 900 |
 | `Italic`, `Oblique` | style italic |
-
-`Thin` and `Extra Light` have no weight of their own: the map draws them at 400 and 300.
 
 So `Open Sans Semibold Italic` is the family `Open Sans` at weight 600 in italic. A label uses each family of its
 `text-font` list in order, with the weight and the style of the first name, and then `fontFamily`. A family that
@@ -1531,7 +1531,7 @@ the main API and an option of `Map` in the compat entry. Its default is `"Noto S
 sans-serif`. The map reads it only when it is created: to change it, destroy the map and create a new one.
 
 - In the compat entry, the option `fonts` of `Map` and the method `addFonts` take the same object as `fonts` of the
-  main API. The array of `{family, src, weight}` of earlier versions is removed.
+  main API.
 - An entry of `fonts` overrides the entry with the same name in the `font-faces` of the style.
 - A relative URL in `fonts` is resolved against the URL of the page. A relative URL in the style is resolved against
   the URL of the style.
