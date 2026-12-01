@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {compileLayer} from '../../src/style.ts';
 import {LINE_VERTEX, buildTile, globeBuild, globeGrid, tessellate as tessellateCut, toGL as toGLCut, type Batch, type GLBatch, type GlobeBuild} from '../../src/tile.ts';
-import {NORTH_POLE, SOUTH_POLE, cutFill, cutLine} from '../../src/subdivide.ts';
+import {NORTH_POLE, SOUTH_POLE, cutFill, cutLine, cutRings, globeFill} from '../../src/subdivide.ts';
 import {sphere} from '../../src/globe.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
@@ -18,7 +18,7 @@ const layers = [
     {id: 'buildings', type: 'fill-extrusion', source: 's', 'source-layer': 'building', paint: {'fill-extrusion-height': ['get', 'render_height']}},
 ].map(l => compileLayer(l)!);
 // (The tile workers give the code of the cut with the build, from the part `subdivide` of the worker: see `globeCut` in tiles.ts.)
-const cut = (globe?: GlobeBuild) => globe && {...globe, cutFill, cutLine};
+const cut = (globe?: GlobeBuild) => globe && {...globe, cutFill, cutLine, cutRings, globeFill};
 const tessellate = (b: Batch, globe?: GlobeBuild) => tessellateCut(b, cut(globe));
 const toGL = (ir: Parameters<typeof toGLCut>[0], globe?: GlobeBuild) => toGLCut(ir, cut(globe));
 const tile = (globe?: GlobeBuild) => toGL(buildTile(bytes, 14, layers, false), globe).tile as any;

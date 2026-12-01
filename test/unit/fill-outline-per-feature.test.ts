@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {compileLayer} from '../../src/style.ts';
 import {buildTile, tessellate, type GLBatch} from '../../src/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import {cutFill, cutLine} from '../../src/subdivide.ts';
+import {cutFill, cutLine, cutRings, globeFill} from '../../src/subdivide.ts';
 import {NAMED} from '../../src/color-names.ts';
 import {useColorNames} from '../../src/expr.ts';
 useColorNames(NAMED); // (Node has no canvas to ask for the value of a color name)
@@ -19,7 +19,7 @@ test('fill-outline-color: a data expression gives the edges of each feature its 
     const data = sliceGeoJSON(prepareGeoJSON({type: 'FeatureCollection', features: [square(0, 0.1), square(1, 0.5)]} as any), z, tx, ty);
     const batches = (paint: Record<string, unknown>) => {
         const b = buildTile(data, z, [compileLayer({id: 'f', type: 'fill', source: 'g', paint})!], false).layers.f;
-        return [tessellate(b), tessellate(b, {grid: 4, north: false, south: false, cutFill, cutLine})] as (GLBatch & {type: 'fill'})[];
+        return [tessellate(b), tessellate(b, {grid: 4, north: false, south: false, cutFill, cutLine, cutRings, globeFill})] as (GLBatch & {type: 'fill'})[];
     };
     // The distinct colors of the vertices that the edges use.
     const colors = (b: GLBatch & {type: 'fill'}) => [...new Set(Array.from(b.edges!, i => Array.from(b.edge!.subarray(i * 4, i * 4 + 4)).join(',')))].sort();

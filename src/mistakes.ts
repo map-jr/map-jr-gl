@@ -63,6 +63,7 @@ texts[10645] = (layer, stops) => `${layer}: "color-relief-color" has ${stops} st
 texts[1712] = () => 'style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.';
 texts[648] = (where, property) => `${where}: "${property}" has no effect, because this library does not read it, while MapLibre GL JS does. Remove the property, or see docs/reference/maplibre-differences.md.`;
 texts[20648] = source => `${source}: "volatile" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
+texts[2867] = (where, key) => `styles(): "${key}" is not an option of ${where === 'options' ? 'styles()' : 'an entry'}, so it has no effect. To give an entry a light and a dark form, write "colorSchemes: true" on the entry, for example {label: "Elevation", style, colorSchemes: true}.`;
 texts[685] = problem => `locale: ${problem}. Pass an object of strings by the keys of MapLibre GL JS, such as {"NavigationControl.ZoomIn": "Zoom avant"}.`;
 texts[2272] = (name, near) => `new Map(): "${name}" is not an option of the map, so it has no effect. Did you mean "${near}"? Check the spelling against the options of MapLibre GL JS, or remove "${name}".`;
 texts[40] = scheme => `colorScheme: ${scheme} is not a color scheme, so the map uses the light colors. Write 'auto', 'light' or 'dark'.`;
@@ -141,6 +142,13 @@ export const unknownMapOption = (name: string): string => {
     let near = '', best = Math.max(2, Math.floor(name.length / 4)) + 1;
     for (const k of mapOptions) { const d = distance(name.toLowerCase(), k.toLowerCase()); if (d < best) { best = d; near = k; } }
     return near ? mistake(2272, name, near) : '';
+};
+/** The messages for a key of `styles()` that the user probably meant as `colorSchemes` of an entry: "colorScheme" or "colorSchemes" on the options, "colorScheme" on an entry. */
+export const stylesOptionMistakes = (options: {entries?: object[]}): string[] => {
+    const out: string[] = [];
+    for (const k of ['colorSchemes', 'colorScheme']) if (k in options) out.push(mistake(2867, 'options', k));
+    if ((options.entries ?? []).some(e => e && typeof e === 'object' && 'colorScheme' in e)) out.push(mistake(2867, 'entry', 'colorScheme'));
+    return out;
 };
 /** The options of `overlay()` (`OverlayOptions`). `pnpm test:consistency` compares the list with src/host.ts. Other options warn (#1647). */
 const overlayOptions = ['lngLat', 'anchor', 'offset', 'popup', 'onClose', 'closeButton', 'closeOnClick', 'draggable', 'onDragStart', 'onDrag', 'onDragEnd'];
@@ -473,7 +481,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             const f = l?.layout?.['text-field'], modes = l?.layout?.['text-writing-mode'];
             if (l?.type !== 'symbol' || !Array.isArray(modes) || !modes.includes('vertical') || (l.layout['symbol-placement'] ?? 'point') !== 'point') continue;
             if (Array.isArray(f) && /"(format|image)"/.test(JSON.stringify(f))) warn(1009, `the symbol layer "${l.id}"`, 'with an image or "format" sections');
-            else if (l.layout['text-pitch-alignment'] === 'map') warn(1009, `the symbol layer "${l.id}"`, 'when the map is pitched');
+            else if (l.layout['text-pitch-alignment'] === 'map') warn(1009, `the symbol layer "${l.id}"`, 'when "text-pitch-alignment" is "map"');
         }
         // (A color-relief layer draws an `interpolate` expression of the elevation, with at most 2048 stops, as src/style.ts reads it: #645.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'color-relief') {

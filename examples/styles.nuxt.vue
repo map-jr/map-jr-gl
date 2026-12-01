@@ -2,36 +2,24 @@
 // A page of a Nuxt app whose nuxt.config.ts has modules: ['@map-jr/map-jr-gl/nuxt'].
 // The map fills its parent element, so give the parent a height.
 
-const base = 'https://styles.map-jr.org/1/';
+const elevation = 'https://styles.map-jr.org/1/elevation.json';
+// `colorSchemes` gives an entry a light and a dark picture. `terrain: null` and `relief: false` turn off the terrain,
+// the hillshade and the labels of peaks of the style, so that the map loads no elevation tiles.
 const entries = [
-  {label: 'Elevation', style: base + 'elevation-zero.json'},
-  {label: 'Positron', style: base + 'openfreemap-positron.json'},
-  {label: 'Dark', style: base + 'openfreemap-dark.json'},
+  {label: 'Elevation', style: elevation, colorSchemes: true},
+  {label: 'Elevation flat', style: elevation, terrain: null, globalState: {relief: false}, colorSchemes: true},
 ];
-const sights = {
-  type: 'FeatureCollection',
-  features: [
-    ['Chapel Bridge', 8.3077, 47.0516],
-    ['Lion Monument', 8.3103, 47.0584],
-    ['KKL Luzern', 8.3125, 47.0502],
-    ['Swiss Museum of Transport', 8.3357, 47.0527],
-  ].map(([name, lng, lat]) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [lng, lat]}})),
-};
-const data = {sights};
-const sightsLayer = {id: 'sights', type: 'circle', source: 'sights',
-  paint: {'circle-radius': 7, 'circle-color': '#d6453d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2}};
 
-// The component passes `map-style` again at each change of another prop. `onStyleChange` keeps the chosen entry, so
-// that the map keeps the chosen style.
+// The component passes `map-style`, `terrain` and `global-state` again at each change of another prop. `onStyleChange` keeps the
+// chosen entry, and v-model writes the chosen scheme into `scheme`, so that the map keeps both.
 const entry = shallowRef(entries[0]);
-const shown = ref(true);
-const layers = computed(() => shown.value ? [sightsLayer] : []);
+const scheme = ref('auto');
 const controls = [stylesControl({entries, onStyleChange: chosen => { entry.value = chosen; }}), navigationControl()];
 </script>
 
 <template>
-  <MapJr :map-style="entry.style" :initial-view="{center: [8.32, 47.054], zoom: 13.5}" :data="data" :layers="layers"
-    :controls="controls" :attribution="{compact: true}" />
-  <p>Style: {{ entry.label }}</p>
-  <button @click="shown = !shown">{{ shown ? 'Hide sights' : 'Show sights' }}</button>
+  <MapJr :map-style="entry.style" :terrain="entry.terrain" :global-state="entry.globalState" v-model:color-scheme="scheme"
+    :initial-view="{center: [7.6586, 45.9763], zoom: 11.8, pitch: 72, bearing: 30}" :controls="controls"
+    :attribution="{compact: true}" />
+  <p>{{ entry.label }}, {{ scheme }}</p>
 </template>

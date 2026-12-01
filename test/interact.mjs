@@ -6504,6 +6504,39 @@ for (const mode of renderers) {
         check(`[${mode}] 3D terrain: the drape is filtered anisotropically, so the far ground of a pitch of 75 keeps its contrast (#2017)`,
             r.terrain && r.drape > r.mipmaps + 10, JSON.stringify(r));
     }
+    // With 3D terrain, the raster tiles of a world copy are drawn into the pictures of the ground of that copy. A view
+    // centered on the antimeridian has the world of wrap 0 on the left and the copy of wrap 1 on the right: both are red.
+    // (The tiles of the copy fell a world beside its pictures, which stayed empty: the relief of Natural Earth showed on
+    // one side of the antimeridian only.)
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const name = 'copies' + mode;
+            mod.addProtocol(name, async () => {
+                const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+                g.fillStyle = '#f00'; g.fillRect(0, 0, 256, 256);
+                return {data: await createImageBitmap(c)};
+            });
+            const dem = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), d = dem.getContext('2d');
+            d.fillStyle = 'rgb(128,0,0)'; d.fillRect(0, 0, 256, 256); // 0 m in the terrarium encoding
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [180, 0], zoom: 1, pixelRatio: 1,
+                style: {version: 8, sources: {r: {type: 'raster', tiles: [name + '://{z}/{x}/{y}'], tileSize: 256},
+                    dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}},
+                terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#00f'}}, {id: 'r', type: 'raster', source: 'r', paint: {'raster-fade-duration': 0}}]}});
+            try {
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const blob = await Promise.race([m.toBlob(), new Promise(r => setTimeout(r, 8000))]);
+                if (!blob) return {blob: false};
+                const bmp = await createImageBitmap(blob), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const at = f => [...g.getImageData(Math.round(bmp.width * f), bmp.height >> 1, 1, 1).data.slice(0, 3)].join();
+                return {terrain: !!m.getTerrain(), left: at(0.25), right: at(0.75)};
+            } finally { m.remove(); el.remove(); mod.removeProtocol(name); }
+        }, mode);
+        check(`[${mode}] 3D terrain: the raster tiles of a world copy are drawn on the ground of that copy`,
+            r.terrain && r.left === '255,0,0' && r.right === '255,0,0', JSON.stringify(r));
+    }
     // Maputnik reads the source layers of each vector source from `map.style.tileManagers[id]._source.vectorLayerIds`
     // (`sourceCaches` in MapLibre GL JS 5), which come from `vector_layers` of the TileJSON (#766).
     {

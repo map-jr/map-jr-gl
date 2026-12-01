@@ -300,7 +300,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     const unsupported = new Set<string>();
     // (A layer whose `ref` names no layer, or a layer with `ref`, is left out with a message, one time for each map and layer object, #1814.)
     const layers: LayerJSON[] = derefLayers(style.layers).filter(l => {
-        if (l.ref !== undefined) return badOnce(l, () => new Error(`[map-jr-gl] E2033 The layer "${l.id}": "ref" names "${l.ref}", which is no layer without "ref". Name such a layer, or give "type" and "source".`)), false;
+        if (l.ref !== undefined) return badOnce(l, () => new Error(`[map-jr-gl] E2033 The layer "${l.id}": "ref" names "${l.ref}", which is not a layer that has no "ref" of its own. Name such a layer, or give "type" and "source".`)), false;
         const ok = !!l.implementation || LAYER_TYPES.has(l.type) && (l.type === 'background' || !!sources[l.source!]);
         if (!ok && !LAYER_TYPES.has(l.type)) unsupported.add(l.type);
         return ok;

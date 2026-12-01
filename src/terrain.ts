@@ -95,7 +95,9 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
         cover.zoom = id.z;
         // (A little less than the tile: a view that ends exactly on the tile's edge would take the tiles beyond it too.)
         cover.width = cover.height = TILE_SIZE - 2;
-        const ideal = image ? this.viewCover(source).filter((t: TileID) => touches(t, id)) : cover.tileCover(src.minzoom, src.maxzoom, src.tileSize);
+        // (The view of the picture is in the world of wrap 0, so an image tile of another world copy is drawn into it as
+        // a tile of wrap 0; with its own wrap it falls a world beside the picture, which then stays empty.)
+        const ideal = image ? this.viewCover(source).filter((t: TileID) => touches(t, id)).map((t: TileID) => ({...t, w: 0})) : cover.tileCover(src.minzoom, src.maxzoom, src.tileSize);
         // A layer with fill-translate or line-translate also moves the parts of the neighbor tiles into this picture, so
         // those tiles are drawn into it too (see `translated` in drawLayers). Otherwise a moved shape ends at the edge of
         // the ground tile, and on the globe, whose tiles keep nothing past their edges, it has gaps (#2013).

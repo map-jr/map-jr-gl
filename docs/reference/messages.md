@@ -1802,7 +1802,7 @@ setAnisotropicFilterPitch(<pitch>): the pitch is not from 0 to 180. Pass degrees
 `Development build`
 
 ```text
-The layer "<id>": "ref" names "<ref>", which is no layer without "ref". Name such a layer, or give "type" and "source".
+The layer "<id>": "ref" names "<ref>", which is not a layer that has no "ref" of its own. Name such a layer, or give "type" and "source".
 ```
 
 ## E2040
@@ -2011,6 +2011,18 @@ The map draws the first 1000 characters of a label, because the time to break a 
 
 ```text
 text-field: a label has more than 1000 characters, so the map draws its first 1000. Shorten the text that "text-field" gives.
+```
+
+## E2867
+
+`Warning` `Main API` `Development build only`
+
+```text
+styles(): "<key>" is not an option of styles(), so it has no effect. To give an entry a light and a dark form, write "colorSchemes: true" on the entry, for example {label: "Elevation", style, colorSchemes: true}.
+```
+
+```text
+styles(): "<key>" is not an option of an entry, so it has no effect. To give an entry a light and a dark form, write "colorSchemes: true" on the entry, for example {label: "Elevation", style, colorSchemes: true}.
 ```
 
 ## E10017
@@ -3058,7 +3070,7 @@ The projection handler of the tile workers failed for the projection "<projectio
 `Development build`
 
 ```text
-importScriptInWorkers(): the tile workers could not run <url> (<error>). Check the URL, and that the script calls only self.setProjectionHandler() of the workers.
+importScriptInWorkers(): the tile workers could not run <url> (<error>). Check that the URL answers with a script that runs without an error in a worker. A worker has no window or document, so the script can use only what a worker has, such as self.setProjectionHandler().
 ```
 
 ## E81729
