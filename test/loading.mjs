@@ -249,7 +249,12 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
     const files = readdirSync(dir).filter(f => (f.endsWith('.html') && f !== 'run.html') || f.endsWith('.svelte')).sort();
     for (const file of files) {
         let body;
-        if (file.endsWith('.html')) body = readFileSync(path.join(dir, file), 'utf8').replace('<meta charset="utf-8">', m => m + importMap);
+        if (file.endsWith('.html')) {
+            // The import map goes before the first script, so it follows the charset meta tag in any spelling, or else the opening of <head>.
+            const html = readFileSync(path.join(dir, file), 'utf8'), anchor = /<meta\s+charset\s*=\s*["']?utf-8["']?\s*\/?>|<head(\s[^>]*)?>/i;
+            if (!anchor.test(html)) throw new Error(`example ${file}: no <meta charset> or <head> to insert the import map after`);
+            body = html.replace(anchor, m => m + importMap);
+        }
         else {
             const entry = `import {mount, flushSync} from 'svelte'; import App from ${JSON.stringify(path.join(dir, file))}; import {made} from ${JSON.stringify(shim)};\nmount(App, {target: document.body}); flushSync(); window.map = made[0];`;
             const result = await build({stdin: {contents: entry, resolveDir: root, loader: 'js'}, bundle: true, format: 'esm', write: false, plugins: [svelte], logLevel: 'silent'});
