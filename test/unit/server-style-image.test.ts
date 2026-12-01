@@ -25,3 +25,10 @@ test('a style image that cannot load or is left out hides the sprite image', asy
     assert.doesNotMatch((await render({pin: 'https://example.test/missing.png'})).svg, /#sprite/);
     assert.doesNotMatch((await render({pin: '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.test/a.png"/></svg>'})).svg, /#sprite/);
 });
+
+test('a relative URL of a style image is resolved against the URL of the style (#2833)', async () => {
+    const styleFetch = (async (url: string) => String(url) === 'https://example.test/styles/a/style.json'
+        ? new Response(JSON.stringify(style({pin: {image: 'icons/pin.png', width: 12, height: 12}}))) : fetchFn(url)) as unknown as typeof fetch;
+    const {svg} = await renderToSVG({style: 'https://example.test/styles/a/style.json', center: [0, 0], zoom: 2, width: 200, height: 200, fetch: styleFetch});
+    assert.match(svg, /https:\/\/example\.test\/styles\/a\/icons\/pin\.png/);
+});

@@ -1383,7 +1383,7 @@ draw them, and MapLibre GL JS ignores the key.
 A value is an SVG document or the URL of an image, as a string, or `{image, width, height}` with such a string as
 `image`. The official styles at `https://styles.map-jr.org/1/` carry their icons in this way. A relative URL of an
 image is resolved against the URL of the style (the URL of the page when the style is an object), as the URLs of the
-sprite and of the GeoJSON data are. The server renderer does not resolve it yet.
+sprite and of the GeoJSON data are.
 
 - The map takes at most 500 images from a style, and each image has at most 200,000 characters. An SVG image of the
   style must not refer to another file: an `href` or a `url(...)` may only point to `#...` or to a `data:` URL. The
