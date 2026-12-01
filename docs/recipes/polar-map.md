@@ -1,4 +1,4 @@
-# Show a polar map with addProjection
+# Show a polar map
 
 This example shows the Arctic in the projection EPSG:3413 (NSIDC Sea Ice Polar Stereographic North) with the Blue Marble
 layer of NASA GIBS. `addProjection` registers the projection, and the style names it.
