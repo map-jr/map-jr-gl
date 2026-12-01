@@ -1,6 +1,6 @@
 # The compat entry
 
-The entry `@map-jr/map-jr-gl/maplibre-compat` has the API of MapLibre GL JS 6.17, so that code and plugins for MapLibre
+The entry `@map-jr/map-jr-gl/maplibre-compat` has the API of MapLibre GL JS 6.20, so that code and plugins for MapLibre
 GL JS run with a change of the import. This page lists what the entry exports and every member of its `Map`. See
 [From MapLibre GL JS](../migrate/from-maplibre.md) for the steps to move an application to it.
 
@@ -36,11 +36,11 @@ These differences change the code of most applications:
 - The camera rolls with `setRoll`, the option `roll` of `jumpTo`, `easeTo` and `flyTo`, and the root `roll` of the
   style, as in MapLibre GL JS. A drag with Ctrl and the right button does not roll the map, and the map option
   `rollEnabled` has no effect.
-- The map has no private members of MapLibre GL JS, such as `map.transform` and `map.painter`.
+- The map has only the private members that wrappers read, such as `map.transform` (a copy of the camera), and not the others, such as `map.painter`. See [Private members that wrappers read](maplibre-differences.md#private-members-that-wrappers-read).
 - The production build does not validate the style. The development build checks the required fields of the layers
   and sources, the types of the values (the values of sources included) and the types of expressions, and fires
-  `error` with the text of MapLibre GL JS; the map option `validateStyle: false` turns that check off. The library does not draw a layer type
-  that it does not support, and an expression that it does not support returns `null`: see
+  `error` with the text of MapLibre GL JS; the map option `validateStyle: false` turns that check off. A property that the library does not read has
+  no effect: see
   [The style is not validated](../migrate/from-maplibre.md#the-style-is-not-validated).
 - When the browser cannot start WebGL2, the constructor does not throw a `GPUInitializationError`. The map fires
   `error` with that error and shows a message in the container. Call `supported()` before you create the map.
@@ -391,7 +391,7 @@ code of these sources has loaded, which the map requests when a style with such 
 | `NavigationControl`, `ScaleControl`, `GeolocateControl`, `FullscreenControl`, `TerrainControl`, `GlobeControl` | The controls of MapLibre GL JS, with the look of MapLibre GL JS. |
 | `AttributionControl`, `LogoControl` | The attribution and the logo control of MapLibre GL JS. |
 | `LngLat`, `LngLatBounds`, `MercatorCoordinate` | The classes of MapLibre GL JS for positions. |
-| `Point` | A point with `convert`, `clone`, `add`, `sub`, `mult`, `div`, `round`, `mag`, `dist` and `equals`, and none of the other methods. |
+| `Point` | The class of `@mapbox/point-geometry`, with every method and the same results, as in MapLibre GL JS. |
 | `addProtocol`, `removeProtocol` | Add and remove a function of the page that loads the URLs that start with a name. |
 | `addProjection`, `removeProjection`, `importScriptInWorkers` | Register a coordinate reference system as a projection, and run the script that sets the projection handler of the tile workers. See [`addProjection`](exports.md#addprojection). |
 | `supported()` | Only in this library: returns `false` in a browser without WebGL2. |

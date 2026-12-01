@@ -307,13 +307,13 @@ const entry = shallowRef(entries[0]);
 const shown = ref(true);
 const layers = computed(() => (shown.value ? [sightsLayer] : []));
 const controls = [
-  navigationControl(),
   stylesControl({
     entries,
     onStyleChange: chosen => {
       entry.value = chosen;
     },
   }),
+  navigationControl(),
 ];
 </script>
 
