@@ -2872,9 +2872,18 @@ for (const renderer of renderers) {
             const big = await seen(want(20));
             await page.evaluate(small => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: {b: small}}); }, svg(9, '#00f'));
             const small = await seen(want(4));
+            // An SVG file from a URL with only a viewBox has the size of its viewBox, as an SVG given as text has (#2828),
+            // in `images` and in metadata["map-jr:images"]; the browser alone draws it at 150 × 150.
+            const boxed = (s, c) => 'data:image/svg+xml,' + encodeURIComponent(`<!-- a comment --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${s} ${s}"><rect width="${s}" height="${s}" fill="${c}"/></svg>`);
+            await page.evaluate(url => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: {b: url}}); }, boxed(40, '#00f'));
+            const fromUrl = await seen(want(20));
+            await page.evaluate(url => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: undefined, style: {...s.spec.style, metadata: {'map-jr:images': {b: url}}}}); }, boxed(9, '#00f'));
+            const fromStyle = await seen(want(4));
             await page.evaluate(() => { window.sized.host.destroy(); document.getElementById('sized').remove(); });
             check(`[${renderer}] an SVG image without a viewBox has the size of its width and height: 40×40 is not cropped, and 9×9 after it is centred on its anchor`,
                 big === want(20) && small === want(4), JSON.stringify({big, small}));
+            check(`[${renderer}] an SVG file from a URL with only a viewBox has the size of its viewBox in images and in metadata["map-jr:images"] (#2828)`,
+                fromUrl === want(20) && fromStyle === want(4), JSON.stringify({fromUrl, fromStyle}));
         }
 
         // 5. The features under the pointer, and a click.
