@@ -157,9 +157,10 @@ const allInOne = {
  */
 const partImport = /(?<=\(\) => )import\('\.\/([\w-]+)\.ts'\)/g;
 // The modules that only a part imports are in the file of that part, and not read from `MapJrWorker`: the part `dem`
-// is the contour lines and 3D terrain (src/dem.ts, #1849), and the part `query` has the queries of the tiles (src/query.ts, #2342).
+// is the contour lines and 3D terrain (src/dem.ts, #1849), the part `query` has the queries of the tiles (src/query.ts, #2342),
+// and the part `crs` has the projection of a CRS of `addProjection` (src/crs.ts, #1729).
 // A package is in the file of the part that imports it: the decoder of MapLibre Tiles (`@maplibre/mlt`) is in the part `mlt` (#1436).
-const partOwn = /(^\.|\/src)\/(contour|terrain|query)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
+const partOwn = /(^\.|\/src)\/(contour|terrain|query|crs)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
 const workerParts = [...readFileSync('src/parts.ts', 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('\.\/([\w-]+)\.ts'\),$/gm)].map(m => ({name: m[1], file: m[2]}));
 if (!workerParts.length) throw new Error('build.mjs: src/parts.ts has no parts.');
 /**
@@ -304,7 +305,7 @@ const contourOnly = {
     transform(code, id) {
         if (!id.endsWith('/src/parts.ts')) return null;
         const edited = new MagicString(code);
-        for (const [from, to] of [["dem: () => import('./dem.ts')", "dem: () => import('./contour.ts')"], ["globe: () => import('./globe.ts')", "globe: () => Promise.reject(Error('globe'))"], ["subdivide: () => import('./subdivide.ts')", "subdivide: () => Promise.reject(Error('subdivide'))"], ["layers: () => import('./layers-more.ts')", "layers: () => Promise.reject(Error('layers'))"], ["query: () => import('./engine-query.ts')", "query: () => Promise.reject(Error('query'))"]]) {
+        for (const [from, to] of [["dem: () => import('./dem.ts')", "dem: () => import('./contour.ts')"], ["globe: () => import('./globe.ts')", "globe: () => Promise.reject(Error('globe'))"], ["reproject: () => import('./reproject.ts')", "reproject: () => Promise.reject(Error('reproject'))"], ["subdivide: () => import('./subdivide.ts')", "subdivide: () => Promise.reject(Error('subdivide'))"], ["layers: () => import('./layers-more.ts')", "layers: () => Promise.reject(Error('layers'))"], ["query: () => import('./engine-query.ts')", "query: () => Promise.reject(Error('query'))"]]) {
             const at = code.indexOf(from);
             if (at < 0) throw new Error(`build.mjs: src/parts.ts has no line "${from}".`);
             edited.overwrite(at, at + from.length, to);

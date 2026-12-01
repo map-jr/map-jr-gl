@@ -133,44 +133,23 @@ runs each page two times: with MapLibre GL JS, and with this library in its plac
 A page works when this library gives no error that MapLibre GL JS does not give, and at most 12 percent of the
 pixels of the two images differ clearly (labels and controls are drawn in different ways).
 
-**125 of 142 pages work.**
+**138 of 142 pages work.**
 
 | Result | Pages | Share |
 |---|---:|---:|
-| Works | 125 | 88.0% |
-| Gives an error | 5 | 3.5% |
-| Draws a different image | 12 | 8.5% |
+| Works | 138 | 97.2% |
+| Gives an error | 0 | 0.0% |
+| Draws a different image | 4 | 2.8% |
 | Not compared | 0 | 0.0% |
 
 The pages that do not work:
 
 | Example page | Result | Pixels that differ, % |
 |---|---|---:|
-| 3d-terrain | differs | 22.9 |
-| add-3d-terrain-from-quantized-mesh-tiles | differs | 20.1 |
-| add-a-raster-tile-source | differs | 61.8 |
-| add-custom-layers-that-follow-the-terrain | differs | 14.2 |
-| animate-an-icon-on-the-gpu | error | 0.5 |
-| create-a-heatmap-layer-on-a-globe-with-terrain-elevation | differs | 12.4 |
-| display-a-map-in-a-polar-stereographic-projection | error | 87.3 |
-| display-a-map-in-utm-zone-32n | error | 69.5 |
-| display-a-map-with-mlt | error | 11.1 |
-| display-geojson-in-a-polar-stereographic-projection | error | 86.9 |
-| draw-a-circle | differs | 50.4 |
-| elevate-symbols-above-the-terrain | differs | 57.9 |
-| enter-a-360-photosphere | differs | 64.9 |
-| extrude-polygons-for-3d-indoor-mapping | differs | 44.8 |
-| navigate-the-map-with-game-like-controls | differs | 36.3 |
+| add-custom-layers-that-follow-the-terrain | differs | 14.3 |
+| animate-map-camera-around-a-point | differs | 47.6 |
+| raycast-3d-tiles-using-threejs | differs | 17.7 |
 | set-center-point-above-ground | differs | 18.6 |
-| sky-fog-terrain | differs | 18.2 |
-
-The first error that this library gives on each of these pages:
-
-- animate-an-icon-on-the-gpu: [map-jr-gl] E464 https://map-jr.org/e/464 image="rainbow-triangle"
-- display-a-map-in-a-polar-stereographic-projection: maplibregl.addProjection is not a function
-- display-a-map-in-utm-zone-32n: maplibregl.addProjection is not a function
-- display-a-map-with-mlt: Error: [map-jr-gl] E2106 https://map-jr.org/e/2106 source="maplibre" Unsupported protobuf wire type 6
-- display-geojson-in-a-polar-stereographic-projection: maplibregl.importScriptInWorkers is not a function
 <!-- examples:end -->
 
 Most of the pages that do not work need a globe, another projection or a custom 3D layer.

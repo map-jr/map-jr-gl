@@ -36,7 +36,7 @@ const map = createMap('map', {
 | [`images`](#images) | `Record<string, ImageInput> \| null` | | Images for `icon-image` and the pattern properties of style layers, by name: an SVG document as a string, the URL of an image, or `{image, width, height}`. |
 | [`sprite`](#sprite) | [`SpriteInput`](#spriteinput)`[] \| null` | | Sprites to add to the sprite of the style, as `[{id: 'pins', url: 'https://example.com/sprites/pins'}]`. |
 | [`controls`](#controls) | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
-| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection, `{type: 'globe'}`, `{type: 'mercator'}` or `{type: 'identity'}`, in place of the `projection` of the style. |
+| [`projection`](#projection) | `ProjectionSpecification \| null` | | The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is `mercator`, `globe`, `equal-earth`, `equirectangular`, `identity` or a name of `addProjection` (`EPSG:3413`). |
 | [`globalState`](#globalstate) | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, for example `{season: 'winter'}`. |
 | [`interactiveLayers`](#interactivelayers) | `string[] \| null` | | The ids of the style layers that respond to the pointer: their features appear in [`state.hover`](state.md#mapstate) and in `onClick`. |
 | [`hoverState`](#hoverstate) | `boolean \| null` | `false` | Whether the top feature of `interactiveLayers` under the pointer has the feature state `hover: true`, for `feature-state` expressions. |
@@ -446,14 +446,17 @@ See [Controls](controls.md) for the functions and their options.
 
 ## `projection`
 
-`projection` selects whether the map is flat or a globe, and which flat grid it uses.
+`projection` selects whether the map is flat or a globe, and which flat grid it uses. See [Equal Earth and equirectangular](../recipes/equal-earth.md) for the two flat projections.
 
 | Value | The map draws |
 |---|---|
 | `{type: 'mercator'}` | The flat map. |
 | `{type: 'globe'}` | A globe, which turns into the flat map between zoom 11 and 12, as in MapLibre GL JS. |
 | `{type: 'vertical-perspective'}` | A globe at every zoom. |
+| `{type: 'equal-earth'}` | The world in the Equal Earth projection, which turns into Mercator between zoom 4 and 8. |
+| `{type: 'equirectangular'}` | The world with longitude as x and latitude as y, which turns into Mercator between zoom 4 and 8. |
 | `{type: 'identity'}` | The flat map in the built-in projection `identity` of MapLibre GL JS 6, for image-space maps. |
+| `{type: 'EPSG:3413'}` | The flat map in a projection that the page registered with [`addProjection`](exports.md#addprojection) under that name. |
 | `null`, or no field | The projection of the style. |
 
 On a globe:
@@ -462,6 +465,23 @@ On a globe:
 - `maxBounds` has no effect.
 - A move to a new center with no `zoom` keeps the size of the globe on the screen, so the zoom of the view changes
   with the latitude. A `zoom` that is passed is applied unchanged.
+
+In `equal-earth` and `equirectangular`:
+
+- The map draws the Mercator tiles of the sources on the client. MapLibre GL JS 6 does not have these two names. The
+  code loads on demand when a map uses one of them, as the file `map-jr-gl-worker-reproject.js`.
+- The map turns into Mercator between zoom 4 and 8 by default. A style changes the range with
+  `{type: ['interpolate', ['linear'], ['zoom'], a, 'equal-earth', b, 'mercator']}`, where `a` and `b` are the zooms.
+- The central meridian is the longitude of the center of the view, so north is up at the center. A pan to the east or
+  west turns the world inside its outline.
+- The view stays on the world as on Mercator. While the world is less tall than the view, the center stays at the
+  equator. Otherwise the top and the bottom of the world do not come inside the view, and `minZoom` gives the same
+  size of the world at any center. A pan to the north or south keeps the size of the world, so the zoom of the view
+  changes with the latitude, as on the globe. A `zoom` that is passed is applied unchanged.
+- `fitBounds` and `initialView.bounds` fit the box as the map draws it, in the middle of the area inside the padding.
+- Text and icons on the ground, and text along a line, keep their shape and their size on the sphere, as on the globe.
+  The plane itself is not conformal: equirectangular at latitude 60 is twice as wide as on the sphere.
+- Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere.
 
 In `identity`:
 

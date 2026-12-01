@@ -4,7 +4,7 @@
  */
 import type {Renderer} from './host.ts';
 import {LOSE_CONTEXT, RARE_LAYERS} from './gl-names.ts';
-import {globeStops} from './geo.ts';
+import {flatName, globeStops} from './geo.ts';
 
 declare const __WORKER_SRC__: string; // the worker's source, embedded only in the standalone build
 declare const __VERSION__: string; // the version of package.json, set by the build
@@ -101,11 +101,13 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         pmtiles: at('pmtiles', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-pmtiles.js?no-inline', import.meta.url)),
         within: at('within', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-within.js?no-inline', import.meta.url)),
         globe: at('globe', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-globe.js?no-inline', import.meta.url)),
+        reproject: at('reproject', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-reproject.js?no-inline', import.meta.url)),
         subdivide: at('subdivide', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-subdivide.js?no-inline', import.meta.url)),
         layers: at('layers', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-layers.js?no-inline', import.meta.url)),
         query: at('query', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-query.js?no-inline', import.meta.url)),
         colors: at('colors', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-colors.js?no-inline', import.meta.url)),
         mlt: at('mlt', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-mlt.js?no-inline', import.meta.url)),
+        crs: at('crs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-crs.js?no-inline', import.meta.url)),
     };
     if (!out.geojson && !warnedParts) {
         warnedParts = true;
@@ -135,7 +137,7 @@ export function prefetchParts(o: LoadOptions, style: {sources?: Record<string, {
     if (style?.terrain && engineWorker) names.push('dem');
     if (engineWorker && Array.isArray(style?.layers) && style.layers.some(l => RARE_LAYERS.test(l?.type))) names.push('layers');
     // (The tile workers cut the tiles of a globe with the part `subdivide`, also when the engine is on the page.)
-    if (globeStops(style?.projection?.type)) names.push('subdivide', ...engineWorker ? ['globe'] : []);
+    if (globeStops(style?.projection?.type)) names.push('subdivide', ...engineWorker ? ['globe', ...flatName(style?.projection?.type) ? ['reproject'] : []] : []);
     for (const name of names) {
         const url = urls[name];
         if (!url || partCode.has(url)) continue;
@@ -258,6 +260,11 @@ export function workerReady(w: Worker, timeout = 8000): Promise<Worker> {
     });
 }
 
+/** What crs-page.ts does with the tile workers of a new pool: it runs the scripts of `importScriptInWorkers` there. */
+export const poolStarts: {f?: (workers: Worker[], parts?: Record<string, string>) => void} = {};
+/** The tile workers of the page, while a pool exists. */
+export const poolWorkers = () => pool?.workers;
+
 /** Tile workers are shared by every map on the page: a dozen maps should not mean four dozen workers. */
 /** Numbers the channels to the tile workers, so a tile worker can close the end of one; unique on the page. */
 let channels = 0;
@@ -268,7 +275,8 @@ export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): Me
     const key = poolKey(o);
     if (!pool || pool.key !== key) {
         const count = o.tileWorkers ?? defaults.tileWorkers ?? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
-        const mine = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o)))};
+        // (The scripts of `importScriptInWorkers` run in each new worker before its first tile.)
+        const mine = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o))).then(ws => (poolStarts.f?.(ws, partUrls(o)), ws))};
         mine.workers.catch(() => { if (pool === mine) pool = null; });
     }
     const mine = pool, workers = await mine.workers;

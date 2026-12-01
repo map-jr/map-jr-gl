@@ -12,8 +12,8 @@ import {pickImage, type Feature} from './expr.ts';
 import {overlaps} from './tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from './style.ts';
 import {VARIANT} from './markers.ts';
-import {boxAround, flatSize, padBy} from './placement.ts';
-import {circleCenters, circleRadius, circleTouches, featureKey, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, type FoundFeature, type QueriedFeature} from './query.ts';
+import {boxAround, flatSize, groundSteps, padBy, stretchAt} from './placement.ts';
+import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, type FoundFeature, type QueriedFeature} from './query.ts';
 import type {Command} from './engine.ts';
 
 export * from './query.ts';
@@ -88,20 +88,22 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
             for (const s of sets) for (const [key, at] of wants.get(s.layer) ?? []) {
                 if (asked.has(key)) continue;
                 const [z, x, y] = key.split('/').map(Number);
-                jobs.push(queryBackend.call(this, name, z, x, y).query(tileURL(src, z, x, y, this.dpr), {
-                    source: name, proj: this.tr.proj.name, z, zoom: Math.max(z, Math.floor(this.tr.zoom)), x, y, px: 0, py: 0, radius: 0, box: [-1e6, -1e6, -1e6 + 1, -1e6 + 1], geometry: true,
+                jobs.push(queryBackend.call(this, name, z, x, y).query(tileURL(src, z, x, y, this.dpr, this.tr.proj.c?.tileMatrixSet), {
+                    source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z, zoom: Math.max(z, Math.floor(this.tr.zoom)), x, y, px: 0, py: 0, radius: 0, box: [-1e6, -1e6, -1e6 + 1, -1e6 + 1], geometry: true,
                     sets: [{at, layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: 0, ring: s.ring}],
                 }));
             }
-            for (const t of tiles) jobs.push(queryBackend.call(this, name, t.z, t.x, t.y).query(tileURL(src, t.z, t.x, t.y, this.dpr), {
-                source: name, proj: this.tr.proj.name, z: t.z, zoom: Math.max(t.z, Math.floor(this.tr.zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, move, t.scale), geometry: c.geometry || exact,
+            for (const t of tiles) jobs.push(queryBackend.call(this, name, t.z, t.x, t.y).query(tileURL(src, t.z, t.x, t.y, this.dpr, this.tr.proj.c?.tileMatrixSet), {
+                source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z: t.z, zoom: Math.max(t.z, Math.floor(this.tr.zoom)), x: t.x, y: t.y, px: 0, py: 0, radius: 0, box: shiftBox(t.box, move, t.scale), geometry: c.geometry || exact,
                 sets: sets.map(s => ({at: wants.get(s.layer)?.get(`${t.z}/${t.x}/${t.y}`) ?? (wants.has(s.layer) ? [] : undefined), layer: s.layer, sourceLayer: s.sourceLayer, filter: s.filter, also: s.also, radius: s.radius * t.scale, ring: s.ring, size: s.size && (s.radius || s.size.scale) ? {...s.size, scale: t.scale * (s.size.scale ?? 1)} : undefined})),
             }));
         }
     }
     // A feature that is in two tiles is given one time, when it has an id or comes from a GeoJSON source.
     const seen = new Set<string>();
-    return (await Promise.all(jobs)).flat().filter(f => {
+    // (The tile workers give the geometry in a projection of `addProjection` as world positions: see `fromWorld`.)
+    const found = (await Promise.all(jobs)).flat();
+    return (this.tr.proj.c ? fromWorld(this.tr.proj, found) : found).filter(f => {
         const L = radii.has(f.layer!) && this.layers.find((l: CompiledLayer) => l.id === f.layer);
         if (L && !underIcon.call(this, L, f, c.box, radii.get(f.layer!)!, shown.get(f.layer!)!)) return false;
         const circle = circles.get(f.layer!);
@@ -118,12 +120,13 @@ export async function queryFeatures(this: any, c: Extract<Command, {type: 'query
         const z = clamp(Math.floor(zoom), src.minzoom, src.maxzoom), t = this.tileAt(c.lng, c.lat, z);
         // The tolerance is given in screen pixels at the queried zoom.
         const radius = c.radius * EXTENT / (512 * 2 ** (zoom - z));
-        return queryBackend.call(this, name, z, t.x, t.y).query(tileURL(src, z, t.x, t.y, this.dpr), {
-            source: name, proj: this.tr.proj.name, z, x: t.x, y: t.y, px: t.u * EXTENT, py: t.v * EXTENT, radius,
+        return queryBackend.call(this, name, z, t.x, t.y).query(tileURL(src, z, t.x, t.y, this.dpr, this.tr.proj.c?.tileMatrixSet), {
+            source: name, proj: this.tr.proj.c ? 'world' : this.tr.proj.name, z, x: t.x, y: t.y, px: t.u * EXTENT, py: t.v * EXTENT, radius,
             sourceLayers: c.sourceLayers, filter: c.filter, geometry: c.geometry,
         });
     });
-    return (await Promise.all(jobs)).flat();
+    const found = (await Promise.all(jobs)).flat();
+    return this.tr.proj.c ? fromWorld(this.tr.proj, found) : found;
 }
 
 /** The image with a name, or (for the name of a template) one of its variants: they all have one size. */
@@ -234,9 +237,10 @@ function groundIconBox(this: any, L: CompiledLayer, f: Feature, w: number, h: nu
     const [l, t, r, b] = boxAround(ox * Math.cos(turn) - oy * Math.sin(turn), ox * Math.sin(turn) + oy * Math.cos(turn), w * size, h * size, turn, L.p.iconPadding.eval(z, f));
     // (A pixel on the ground is longer on the globe away from the center, as in `groundFrame` of placement.ts.)
     const k = flatSize(tr, depth) / tr.worldSize * (1 + tr.globeness * (Math.cosh(Math.PI * (1 - 2 * my)) * Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180) - 1));
-    const a = turns ? 0 : tr.turn * Math.PI / 180, c = Math.cos(a) * k, s = Math.sin(a) * k, out = [Infinity, Infinity, -Infinity, -Infinity];
+    // (In a flat projection the box keeps its shape on the plane, as the icon does: see `groundSteps`.)
+    const a = turns ? 0 : tr.turn * Math.PI / 180, [ux, uy, vx, vy] = groundSteps(stretchAt(tr, mx, my), Math.cos(a), Math.sin(a)).map(v => v * k), out = [Infinity, Infinity, -Infinity, -Infinity];
     for (const u of [l, (l + r) / 2, r]) for (const v of [t, (t + b) / 2, b]) {
-        const [px, py] = tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, (mx + u * c - v * s) * EXTENT, (my + u * s + v * c) * EXTENT);
+        const [px, py] = tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, (mx + u * ux + v * vx) * EXTENT, (my + u * uy + v * vy) * EXTENT);
         out[0] = Math.min(out[0], px); out[1] = Math.min(out[1], py); out[2] = Math.max(out[2], px); out[3] = Math.max(out[3], py);
     }
     return out;
@@ -270,7 +274,7 @@ function labelInPolygon(this: any, g: NonNullable<QueriedFeature['geometry']>, b
  * now, and it is the reach of the largest one in each direction: a question asks the tiles with it, and tests each
  * feature that comes back with its own icon. Null: the tiles have no icon of the layer.
  */
-function iconReach(this: any, L: CompiledLayer): [number, number, number, number] | null {
+export function iconReach(this: any, L: CompiledLayer): [number, number, number, number] | null {
     // (The answer is kept while the tiles, the images and the view are the same: a question comes with each move of the pointer.)
     const tr = this.tr, z = tr.zoom, at = `${this.tilesVersion}|${this.tiles.size}|${this.styleVersion}|${this.iconsRev}|${z}|${tr.bearing}|${tr.pitch}|${tr.roll}`, kept = this.reaches.get(L.id);
     if (kept?.at === at) return kept.reach;
@@ -288,7 +292,9 @@ function iconReach(this: any, L: CompiledLayer): [number, number, number, number
     if (w) {
         // (A tilted map can draw an icon up to four times larger. With an anchor, an offset or a turn for each
         // feature, an icon can reach as far as its corner and its offset in each direction.)
-        size *= tr.pitch || tr.globeness ? 4 : 1;
+        // (The collision box grows with the same ratio: its `icon-padding` too, see `padBy` in placement.ts.)
+        const k = tr.pitch || tr.globeness ? 4 : 1;
+        size *= k; pad *= k;
         // (On the globe or a pitched map icon-translate moves each icon by its own amount on the screen (see
         // `iconMove`): the reach covers no move, twice the move in pixels and, on a pitched map, the move at the
         // bottom corners of the view, where the ground is nearest and a move is largest.)

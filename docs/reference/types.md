@@ -218,6 +218,7 @@ const map = createMap('map', {
 | `RequestTransform` | The function of [`transformRequest`](description.md#transformrequest). |
 | `ResourceType` | The kind of resource, the second parameter of [`transformRequest`](description.md#transformrequest): `'Style'`, `'Source'`, `'Tile'`, `'Glyphs'`, `'SpriteJSON'`, `'SpriteImage'`, `'Image'`, `'Font'` or `'Unknown'`. |
 | `ProtocolFunction` | The function of [`addProtocol`](exports.md#addprotocol). |
+| [`ProjectionCRS`](exports.md#projectioncrs), [`TileMatrixSet`](exports.md#tilematrixset), `ProjectionConverter` | The argument of [`addProjection`](exports.md#addprojection), its tile grid, and its converter (`forward` and `inverse`). |
 | [`LoadOptions`](exports.md#loadoptions) | The options of `configure`. |
 | [`PointsOptions`](exports.md#pointsoptions), `PointFeature`, `PointCollection` | The options and the result of `points`. |
 | `LngLatInput`, `LngLatBoundsInput`, `LngLatBounds` | Types of the compat entry. No member of `@map-jr/map-jr-gl` uses them. |

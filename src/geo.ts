@@ -87,6 +87,8 @@ export interface Proj {
     maxLat: number;
     /** Whether the world repeats east and west, so that copies of the world are drawn beside it. */
     wraps: boolean;
+    /** For a projection of `addProjection`: its `definition` and its tile grid, which the tile workers and `{bbox}` take. */
+    c?: {definition?: string; tileMatrixSet: TileMatrixSet};
 }
 export const MERCATOR: Proj = {name: 'mercator', x: mercX, y: (_, lat) => mercY(lat), lng: lngFromMerc, lat: (_, y) => latFromMerc(y), m: lat => EARTH_CIRCUMFERENCE * Math.cos(lat * Math.PI / 180), maxLat: MAX_LAT, wraps: true};
 /**
@@ -94,9 +96,35 @@ export const MERCATOR: Proj = {name: 'mercator', x: mercX, y: (_, lat) => mercY(
  * -90..90 on both axes, its units count as meters, and the world does not repeat.
  */
 export const IDENTITY: Proj = {name: 'identity', x: lng => (lng + 90) / 180, y: (_, lat) => (90 - lat) / 180, lng: x => x * 180 - 90, lat: (_, y) => 90 - y * 180, m: () => 180, maxLat: 90, wraps: false};
+/**
+ * The projections by name: `identity`, and those that the page registers with `addProjection` (in a tile worker, those
+ * that it built with the projection handler; see projection-handler.ts). The registry is the same for every map of the
+ * page, as in MapLibre GL JS.
+ */
+export const projections = new Map<unknown, Proj>([['identity', IDENTITY]]);
 /** The projection of the name `type` of a style (Mercator for every other name, and for the globe, which draws Mercator past zoom 12). */
-export const projectionOf = (type: unknown): Proj => type === 'identity' ? IDENTITY : MERCATOR;
+export const projectionOf = (type: unknown): Proj => projections.get(type) ?? MERCATOR;
 
+/** A converter of a coordinate reference system, as proj4 makes one: `forward([lng, lat])` gives [x, y] in the units of the CRS, and `inverse` goes back. */
+export interface ProjectionConverter { forward(position: number[]): number[]; inverse(position: number[]): number[] }
+/** The square tile grid of a CRS: the top-left corner of tile 0/0/0 (`origin`, in the units of the CRS) and its width (`extentAtZoom0`). */
+export interface TileMatrixSet {
+    /** The top-left corner of tile 0/0/0, [x, y] in the units of the CRS. */
+    origin: number[];
+    /** The width of tile 0/0/0 in the units of the CRS. Each zoom level splits each tile in four. */
+    extentAtZoom0: number;
+}
+/** A coordinate reference system for `addProjection`, as in MapLibre GL JS 6. */
+export interface ProjectionCRS {
+    /** The name, with a colon (`EPSG:3413`), as `projection.type` of the style gives it. */
+    name: string;
+    /** The converter between lng/lat and the coordinates of the CRS. */
+    projection: ProjectionConverter;
+    /** The tile grid of the tiles of the map, in the coordinates of the CRS. */
+    tileMatrixSet: TileMatrixSet;
+    /** The text that the projection handler of the tile workers turns into a converter, for GeoJSON sources (`importScriptInWorkers`). */
+    definition?: string;
+}
 /** Padding in CSS pixels: one number for all sides, or some of the sides. */
 export type PaddingInput = number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>;
 /**
@@ -132,12 +160,33 @@ export const touches = (a: TileID, b: TileID) => {
 
 
 /**
+ * The name of the projection `type` of a style when it is a flat projection that the map draws from Mercator tiles
+ * (reproject.ts), which uses the path of the globe. An `interpolate` on `zoom` between such a name and `mercator` has
+ * that name, and its stops say where the map turns into Mercator (see `globeStops`).
+ */
+export const flatName = (type: unknown): string | undefined => Array.isArray(type) ? type.map(flatName).find(v => v) : type === 'equal-earth' || type === 'equirectangular' ? type : undefined;
+
+/**
+ * The y of the latitude `lat` (degrees) on the plane of the flat projection `name` (see `flatName`), in radii of the
+ * sphere: the formula of `PROJECTIONS` of reproject.ts at the central meridian, here so that `constrain` has it before
+ * that part has loaded.
+ */
+export const flatY = (name: string, lat: number) => {
+    const p = lat * Math.PI / 180, t = Math.asin(Math.sqrt(3) / 2 * Math.sin(p)), q = t * t;
+    return name === 'equirectangular' ? p : t * (1.340264 - 0.081106 * q + q * q * q * (0.000893 + 0.003796 * q));
+};
+
+/**
  * How much of a globe the projection `type` of a style draws, as stops [zoom, globeness, ...] (1 is the globe, 0 is
- * Mercator), or null for Mercator. `globe` turns into Mercator between zoom 11 and 12, as in MapLibre GL JS. An
- * `interpolate` on `zoom` between the names gives its stops; another expression gives the stops of `globe`.
+ * Mercator), or null for Mercator. `globe` turns into Mercator between zoom 11 and 12, as in MapLibre GL JS. The flat
+ * projections `equal-earth` and `equirectangular` turn into Mercator between zoom 4 and 8, as
+ * `['interpolate', ['linear'], ['zoom'], 4, name, 8, 'mercator']` does, because their shape differs more from
+ * Mercator than the globe's does at zoom 11 (#2771). An `interpolate` on `zoom` between the names gives its stops;
+ * another expression gives the stops of `globe`.
  */
 export function globeStops(type: unknown): number[] | null {
     if (type === 'globe') return [11, 1, 12, 0];
+    if (typeof type == 'string' && flatName(type)) return [4, 1, 8, 0];
     if (type === 'vertical-perspective') return [0, 1];
     if (!Array.isArray(type)) return null;
     if (type[0] === 'interpolate' && type[2]?.[0] === 'zoom') {
@@ -218,8 +267,13 @@ export class Transform {
     lowUnder?: number;
 
     /** The globe (globe.ts) once it has loaded, and the stops of the projection (see `globeStops`). */
-    globe?: typeof import('./globe.ts');
+    globe?: typeof import('./globe.ts') & {
+        /** In a flat projection (reproject.ts): the shape of the plane at a Mercator position, for symbols on the ground (`groundSteps` of placement.ts). */
+        stretch?(tr: Transform, mx: number, my: number): number[];
+    };
     globeStops: number[] | null = null;
+    /** The name of the flat projection of the style (`flatName`), which `constrain` keeps in view. */
+    flat?: string;
     /** How much of a globe is drawn at this zoom: 1 is the globe, 0 is Mercator (and always 0 until globe.ts has loaded). */
     get globeness() { return this.globe ? globenessAt(this.globeStops, this.zoom) : 0; }
 
@@ -237,31 +291,45 @@ export class Transform {
         if (pitch !== undefined) this.pitch = clamp(pitch, this.minPitch, Math.min(MAX_PITCH, this.maxPitch));
         const lat0 = this.lat;
         if (center) [this.lng, this.lat] = toLngLat(center);
-        if (zoom !== undefined) this.zoom = clamp(zoom, this.minZoom, this.maxZoom);
-        this.constrain();
         // On the globe a new center without a zoom keeps the size of the globe on the screen, and the zoom changes
-        // with the latitude instead, as in MapLibre GL JS. (The zoom decides how near a pole the center can be, so the
-        // center is constrained again.)
-        if (center && zoom === undefined && globenessAt(this.globeStops, this.zoom)) {
-            this.zoom = clamp(this.zoom + keepSize(lat0, this.lat), this.minZoom, this.maxZoom);
-            [this.lng, this.lat] = toLngLat(center);
-            this.constrain();
-        }
+        // with the latitude instead, as in MapLibre GL JS. (`constrain` applies the floor of the zoom after it has kept
+        // a flat world in view, which can move the center back and the zoom with it; #2816.)
+        if (zoom !== undefined) this.zoom = clamp(zoom, this.minZoom, this.maxZoom);
+        else if (center && globenessAt(this.globeStops, this.zoom)) this.zoom = Math.min(this.zoom + keepSize(lat0, this.lat), this.maxZoom);
+        this.constrain(zoom !== undefined);
         if (bearing !== undefined) this.bearing = ((bearing + 180) % 360 + 360) % 360 - 180;
         // (As in MapLibre GL JS, the roll is kept as it is given; an animation takes the shorter way.)
         if (roll !== undefined) this.roll = roll;
     }
 
     /** The lowest zoom: `minZoom`, or the zoom at which the world is as tall as the view (not on a globe, which can be smaller than the view). */
-    get zoomFloor() { return globenessAt(this.globeStops, this.minZoom) ? this.minZoom : Math.max(this.minZoom, Math.log2(this.height / TILE_SIZE)); }
+    // (A world that does not repeat, as that of `identity`, can be less tall than the view, as in MapLibre GL JS.)
+    get zoomFloor() { return globenessAt(this.globeStops, this.minZoom) || !this.proj.wraps ? this.minZoom : Math.max(this.minZoom, Math.log2(this.height / TILE_SIZE)); }
 
     /** Keeps the view on the map, and inside `maxBounds` if there are any (as MapLibre GL JS does). */
     /** A function that replaces this constraint (`setTransformConstrain` of the compat entry). */
     customConstrain?: ((tr: Transform) => void) | null;
-    constrain() {
+    constrain(keepZoom = false) {
         if (this.customConstrain) return this.customConstrain(this);
         // As in MapLibre, the view does not go past the top or the bottom of the world (when the world is taller than the view).
         // (A latitude that needs no change is left exactly as it was given.)
+        // A flat projection keeps the world in view as Mercator does: the center stays at the equator while the world
+        // is less tall than the view, and the top or the bottom of the world does not come inside the view (#2815,
+        // #2816). The center moves to the latitude `lo`, which bisection finds: the farthest from the equator, up to the
+        // latitude of the center, at which the world reaches past the half of the view.
+        // With `keepZoom` (a zoom that is passed) the zoom stays. Otherwise the size of the world stays: a drag that
+        // lowers the zoom as it moves the center to a pole gets that zoom back when the center comes back. (This comes
+        // before the floor of the zoom, which the zoom that comes back can be above.)
+        if (this.flat && globenessAt(this.globeStops, this.zoom)) {
+            const Y = (lat: number) => flatY(this.flat!, lat), cos = (lat: number) => Math.cos(Math.min(lat, MAX_LAT) * Math.PI / 180), abs = Math.abs(this.lat);
+            const out = (lat: number) => Y(lat) + this.height / 2 / (this.worldSize / (2 * Math.PI * cos(keepZoom ? lat : abs))) > Y(90);
+            if (out(abs)) {
+                let lo = 0, hi = abs;
+                for (let i = 0, fits = !out(0); i < 40 && fits; i++) { const m = (lo + hi) / 2; if (out(m)) hi = m; else lo = m; }
+                if (!keepZoom) this.zoom += keepSize(this.lat, lo);
+                this.lat = Math.sign(this.lat) * lo;
+            }
+        }
         // The world is never less tall than the view: the zoom stops there (as in MapLibre).
         this.zoom = Math.max(this.zoom, this.zoomFloor);
         // (On a globe the center only stays between the latitudes that Mercator reaches. MapLibre does not keep a globe
@@ -277,8 +345,18 @@ export class Transform {
             this.lat = clamp(this.lat, -max, max);
             return;
         }
-        const P = this.proj, L = P.maxLat, half = Math.min(0.5, this.height / 2 / this.worldSize), y = P.y(this.lng, this.lat = clamp(this.lat, -L, L)), inside = clamp(y, half, 1 - half);
-        if (inside !== y) this.lat = P.lat(this.mx, inside);
+        const P = this.proj, L = P.maxLat;
+        // A world that does not repeat (`identity`, a projection of `addProjection`) only keeps the center inside its
+        // square when there are no bounds, and the view can show the space around the square, as MapLibre's
+        // constrainToWorldSquare does.
+        if (!P.wraps && !this.maxBounds) {
+            const x = this.mx, y = this.my, cx = clamp(x, 0, 1), cy = clamp(y, 0, 1);
+            if (cx !== x || cy !== y) [this.lng, this.lat] = this.toLngLat(cx, cy);
+            return;
+        }
+        const half = Math.min(0.5, this.height / 2 / this.worldSize), y = P.y(this.lng, this.lat = clamp(this.lat, -L, L)), inside = clamp(y, half, 1 - half);
+        // (In a CRS the latitude alone does not move the center along y: the box of `maxBounds` below keeps it inside.)
+        if (inside !== y && !P.c) this.lat = P.lat(this.mx, inside);
         // (Without copies, the world of the projection: -180..180 in Mercator.)
         const W = P.lng(1, 0.5) - 1e-10, b = this.maxBounds ?? (this.copies ? null : [-W, -L, W, L]);
         if (!b) return;
@@ -307,7 +385,7 @@ export class Transform {
         // As in MapLibre, a center that moves is wrapped into (-180, 180].
         const dy = y2 !== this.my * ws;
         const nx = x === xw ? this.mx : x / ws;
-        if (dy) this.lat = P.lat(nx, y2 / ws);
+        if (dy || P.c && x !== xw) this.lat = P.lat(nx, y2 / ws);
         if (x !== xw || dy) { const l = ((P.lng(nx, y2 / ws) + 180) % 360 + 360) % 360 - 180; this.lng = l === -180 ? 180 : l; }
     }
 
@@ -666,7 +744,8 @@ export class Transform {
     /** `tileSize` shifts the zoom level chosen: 256px tiles are fetched one level deeper than 512px ones. */
     tileCover(minzoom: number, maxzoom: number, tileSize = TILE_SIZE, round = false, lod?: number[]): TileID[] {
         const all = this.cover(minzoom, maxzoom, tileSize, round, lod);
-        return this.copies ? all : all.filter(t => !t.w);
+        // (With a flat projection of reproject.ts, a tile of another world is the part of the world past the meridian opposite the center, and not a copy.)
+        return this.copies || this.globeness ? all : all.filter(t => !t.w);
     }
     private cover(minzoom: number, maxzoom: number, tileSize: number, round: boolean, lod?: number[]): TileID[] {
         // Image tiles switch level at the half-way point (as MapLibre does) so they are never stretched more than about 1.4x.

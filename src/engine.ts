@@ -1,5 +1,5 @@
 import {heightsChanged} from './geo.ts';
-import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
+import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, flatName, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
 import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, sizeT, type Feature, type MapStates} from './expr.ts';
 import {VARIANT, variantName} from './markers.ts';
 import {layerRules} from './rules.ts';
@@ -45,7 +45,7 @@ export type Command =
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
     | {type: 'wheel'; delta: number; x: number; y: number; kind: 'wheel' | 'trackpad'; snap?: number}
-    | {type: 'rotate'; delta: number; pitch?: number}
+    | {type: 'rotate'; delta: number; pitch?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
     | {type: 'limits'; minZoom: number; maxZoom: number; maxPitch: number; minPitch?: number; maxBounds?: [number, number, number, number] | null; worldCopies?: boolean; keep?: boolean; /** See `Transform.aniso`. */ aniso: number}
@@ -84,7 +84,7 @@ export type Command =
     | {type: 'frames'; on: boolean}
     /** Asks for a `beforeFrame` event before each frame (images with `render()`, #2128). The frame does not wait for the page. */
     | {type: 'beforeFrames'; on: boolean}
-    /** Asks for a `pong` event with the same number after the next frame that the engine has drawn to its end. */
+    /** Asks for a `pong` event with the same number: in the next animation frame when the engine has drawn and has no frame planned, otherwise after the next frame that it has drawn to its end. */
     | {type: 'ping'; n: number}
     /** In a worker: answers with the next frame that is drawn, encoded as an image (a Blob), taken in the same task as the frame (#965). */
     | {type: 'snapshot'; id: number; mime: string; quality?: number}
@@ -94,6 +94,8 @@ export type Command =
     | {type: 'tileLoads'; on: boolean}
     /** The compat entry, with the engine on the main thread: draws its custom layers (custom-layers.ts). The answer is the WebGL context. */
     | {type: 'custom'; id: number; draw: GLRenderer['custom']}
+    /** The compat entry, with the engine on the main thread: the answer gives the context, the texture and the place of a runtime image (#2784). */
+    | {type: 'glImages'; id: number}
     | {type: 'bound'; id: number; fn: ((tr: Transform) => void) | null}
     /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). */
     | {type: 'cameraUpdate'; fn: ((tr: Transform) => void) | null};
@@ -120,7 +122,7 @@ export type EngineEvent =
     | {type: 'beforeFrame'; images: string[]}
     /** The tile workers have indexed the data of the last `geojson` command for this source. The page sends the next data then. */
     | {type: 'geojsonDone'; source: string}
-    /** The engine has drawn a frame to its end after the `ping` command with this number. */
+    /** The engine still takes commands and runs its animation frames, and has its context, after the `ping` command with this number. */
     | {type: 'pong'; n: number}
     /** The browser took the WebGL context away (for example, a phone that needs the memory). The page starts the map again. */
     | {type: 'contextlost'}
@@ -346,6 +348,8 @@ export class Engine {
     private contourWait = false;
     private reportFrames = false;
     private preFrames = false;
+    /** The images that the last `beforeFrame` event named. */
+    private preImages: string[] = [];
     /** Whether the page runs `render()` of its images now (main renderer), and whether the next frame skips it (#2279). */
     private inPreFrame = false;
     private skipPreFrame = false;
@@ -420,6 +424,7 @@ export class Engine {
         Object.assign(this.tr, {minZoom: o.minZoom ?? -2, maxZoom: o.maxZoom ?? 22, maxPitch: o.maxPitch ?? 60, worldCopies: o.worldCopies ?? true});
         // (The projection decides how the camera is kept on the map: a globe is not kept inside the height of the world.)
         this.tr.globeStops = globeStops(o.style.projection?.type);
+        this.tr.flat = flatName(o.style.projection?.type);
         this.tr.proj = this.renderer.proj = projectionOf(o.style.projection?.type);
         this.tr.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
         if (o.requests) { this.rules = o.requests; for (const b of backends) b.setRequests(o.requests, this.ask); }
@@ -679,6 +684,8 @@ export class Engine {
      * showed through in wedges until the cut tiles arrived: #463.)
      */
     private globeWait: {stops: number[]; since: number} | null = null;
+    /** The code that `tr.globe` has or waits for: `globe`, or the name of a flat projection (reproject.ts). */
+    private globeName?: string;
     /** The parts of the tile code (see parts.ts) that the tile workers were told to load. */
     private partsSent = new Set<PartName>();
     /**
@@ -723,6 +730,7 @@ export class Engine {
         // thread; #2006), and frames wait for it (see `frame`).
         // A switch from Mercator to the globe waits until the tiles that the globe draws are cut (see `holdGlobe`).
         const stops = globeStops(style.projection?.type);
+        this.tr.flat = flatName(style.projection?.type);
         if (stops && !this.tr.globeStops && this.tiles.size) {
             // (A frame comes at the end of the wait also when no tile arrives, so that the map switches then.)
             if (!this.globeWait) setTimeout(() => this.invalidate(), 1010);
@@ -731,7 +739,13 @@ export class Engine {
         // A change of the projection loads the tiles again: the slopes of elevation tiles and the GeoJSON sources depend on it.
         const proj = projectionOf(style.projection?.type);
         if (proj !== this.tr.proj) { for (const [key, t] of this.tiles) this.dropTile(key, t); this.tr.proj = this.renderer.proj = proj; this.tr.constrain(); }
-        if (stops && !this.tr.globe) part('globe').then(m => { this.tr.globe = m; this.repaint(); }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
+        // (A flat projection has its own code for the path of the globe, the part `reproject`. It takes the grid of the
+        // image tiles from the part of the globe, so both load.)
+        const flat = flatName(style.projection?.type), code = stops ? flat ?? 'globe' : this.globeName;
+        if (code !== this.globeName) {
+            this.globeName = code; this.tr.globe = undefined;
+            Promise.all([part('globe'), flat && part('reproject')]).then(([g, r]) => { if (this.globeName === code) { this.tr.globe = r ? {...g, ...r.of(flat!)} : g; this.repaint(); } }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
+        }
         data ??= Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.type === 'geojson').map(([name, s]) => [name, s.data]));
         style = {...style, sources: Object.fromEntries(Object.entries(style.sources).map(([name, s]) => [name, s.type === 'geojson' ? {...s, data: undefined} : s]))};
         if (JSON.stringify(style.terrain) !== JSON.stringify(this.style?.terrain)) this.centreGiven = true;
@@ -1018,7 +1032,13 @@ export class Engine {
                 this.wheel = {...(fresh ? {} : w), delta: (fresh ? 0 : w!.delta) + c.delta, kind: c.kind, x: c.x, y: c.y, snap: c.snap, lastEvent: now, doneAt: undefined};
                 break;
             }
-            case 'rotate': tr.set(undefined, undefined, tr.bearing + c.delta, tr.pitch + (c.pitch ?? 0)); break;
+            case 'rotate': {
+                // With a point (the center of the fingers of a pinch) the turn keeps the place under that point, as MapLibre GL JS does (#2678).
+                const at = c.x === undefined ? undefined : tr.unproject(c.x, c.y!);
+                tr.set(undefined, undefined, tr.bearing + c.delta, tr.pitch + (c.pitch ?? 0));
+                if (at) tr.setLocationAt(at[0], at[1], c.x!, c.y!);
+                break;
+            }
             case 'fling': {
                 // Inertia: carry on at a fraction of the release speed and decelerate steadily.
                 const dist = Math.hypot(c.dx, c.dy), linearity = 0.3;
@@ -1146,13 +1166,21 @@ export class Engine {
                 return;
             case 'frames': this.reportFrames = c.on; break;
             case 'beforeFrames': this.preFrames = c.on; break;
-            case 'ping': this.pinged = c.n; break; // (and a frame follows)
+            case 'ping':
+                // An engine that has drawn and has no frame planned answers in its next animation frame, with no new
+                // drawing: the answer shows that the worker still takes messages, runs its animation frames and has its
+                // context, and a map at rest draws no frame for it (#2562). Otherwise the next frame answers.
+                this.pinged = c.n;
+                if (!this.drew || this.scheduled) break;
+                raf(() => this.pong());
+                return;
             case 'snapshot': this.shots.push(c); break;
             case 'requests': this.rules = c.rules; for (const b of this.backends) b.setRequests(c.rules, this.ask); break;
             case 'resourceResult': this.asked.get(c.id)?.(c); this.asked.delete(c.id); break;
             case 'tileReport': this.tap = c.on; return;
             case 'tileLoads': this.tellLoads = c.on; return;
             case 'custom': this.renderer.custom = c.draw; this.emit({type: 'result', id: c.id, value: this.renderer.gl}); break;
+            case 'glImages': this.emit({type: 'result', id: c.id, value: (name: string) => { const i = this.images.get(name); return i && [this.renderer.gl, this.renderer.spriteTexture(), i.x, i.y, i.width, i.height, i]; }}); break;
             case 'cameraUpdate': this.cameraUpdate = c.fn; this.cameraUpdated = undefined; break;
             case 'bound': tr.customConstrain = c.fn; tr.set(undefined); this.emit({type: 'result', id: c.id, value: 0}); break;
         }
@@ -1224,7 +1252,7 @@ export class Engine {
             ? `[map-jr-gl] E1214 queryElevation(): the style has no "raster-dem" source "${c.source}". Name a source of type "raster-dem".`
             : '[map-jr-gl] E11214 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.');
         const src = entry[1], z = clamp(Math.floor(c.zoom ?? src.maxzoom), src.minzoom, src.maxzoom), t = this.tileAt(c.lng, c.lat, z);
-        const url = tileURL(src, z, t.x, t.y, this.dpr);
+        const url = tileURL(src, z, t.x, t.y, this.dpr, this.tr?.proj.c?.tileMatrixSet);
         let pixels = this.dem.get(url);
         if (!pixels) {
             pixels = (async () => {
@@ -1251,6 +1279,10 @@ export class Engine {
      * A repaint for any other reason (a command, a tile that arrives, a timer) makes the planned frame a usual one, which
      * calls `render()`, as MapLibre GL JS does in every frame (#2315).
      */
+    /** Answers the last `ping` while the context is there. */
+    private pong() {
+        if (this.pinged && !this.removed && !this.renderer.gl.isContextLost()) { this.emit({type: 'pong', n: this.pinged}); this.pinged = 0; }
+    }
     private extraFrame() { if (!this.scheduled) { this.repaint(); this.skipPreFrame = true; } }
     repaint() {
         this.skipPreFrame = false;
@@ -1386,7 +1418,7 @@ export class Engine {
     }
 
     private request(source: string, id: TileID, key: string, tries = 0) {
-        const src = this.style.sources[source], url = tileURL(src, id.z, id.x, id.y, this.dpr);
+        const src = this.style.sources[source], url = tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet);
         // Contour lines are made from elevation data, which is much work. While the zoom changes, each step would start
         // tiles that are out of date a moment later, and slow devices cannot keep up. The lines of the last zoom stay
         // on the map (they are scaled) until the zoom has been still for a moment.
@@ -1470,7 +1502,7 @@ export class Engine {
         const src = this.style.sources[source], band = same ? t.band! : t.band = this.buildZoom(source, id);
         if (!same) t.rules = this.sourceSigs.get(source)?.[1];
         // (A map that can show the globe cuts the fills and lines of a tile along a grid: see subdivide.ts.)
-        return {id: req, source, url: tileURL(src, id.z, id.x, id.y, this.dpr), at: [id.z, id.x, id.y], z: this.zoomBuilt.has(source) ? band : id.z, overscaled: band >= src.maxzoom && band, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
+        return {id: req, source, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet), at: [id.z, id.x, id.y], z: this.zoomBuilt.has(source) ? band : id.z, overscaled: band >= src.maxzoom && band, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
     }
     private zoomBuilt = new Set<string | undefined>();
     /**
@@ -1590,9 +1622,9 @@ export class Engine {
         // A reload that answers 404 makes the tile one that the server does not have, as a first load does: a tile of a lower
         // zoom stands in (MapLibre GL JS marks it `errored`, #2124).
         (src.type === 'raster-dem'
-            ? backend.loadElevation({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr), encoding: src.encoding ?? 'mapbox'}).then(dem => (st.expires = dem?.expires, dem ? this.elevationTile(dem, source, id, key, t, src.encoding ?? 'mapbox') : this.demGone(source, key, t)))
+            ? backend.loadElevation({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet), encoding: src.encoding ?? 'mapbox'}).then(dem => (st.expires = dem?.expires, dem ? this.elevationTile(dem, source, id, key, t, src.encoding ?? 'mapbox') : this.demGone(source, key, t)))
             : t.band === undefined
-            ? backend.loadImage({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr)}).then(r => (st.expires = r.expires, this.tiles.get(key) === t && (t.missing = r.missing), this.imageTile(r.image, id, () => this.tiles.get(key) === t)))
+            ? backend.loadImage({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet)}).then(r => (st.expires = r.expires, this.tiles.get(key) === t && (t.missing = r.missing), this.imageTile(r.image, id, () => this.tiles.get(key) === t)))
             : backend.load({...this.build(req, source, id, t), again: !fresh}).then(tile => (st.expires = tile.expires, st.etag = tile.etag, this.tiles.get(key) === t ? this.sized(tile, this.renderer.createTile(tile)) : null))
         ).then(gl => {
             t.rebuilding = false;
@@ -1724,7 +1756,7 @@ export class Engine {
         }
         // The page runs `render()` of its images before the frame (#2128). On the main renderer this is a call, and the new
         // pixels are in this frame, as in MapLibre GL JS. A worker does not wait for the page: its pixels come a frame later.
-        if (this.preFrames && !skipPre) { this.inPreFrame = true; this.emit({type: 'beforeFrame', images: this.usedImages(frameNo - 1)}); this.inPreFrame = false; }
+        if (this.preFrames && !skipPre) { this.inPreFrame = true; this.emit({type: 'beforeFrame', images: this.preImages = this.usedImages(frameNo - 1)}); this.inPreFrame = false; }
         const dt = Math.min(100, now - this.lastTime || 16);
         this.lastTime = now;
         this.frameTime = began;
@@ -2103,7 +2135,7 @@ export class Engine {
             const f = tr.globe!.frame(tr);
             globeScene = {m: Float32Array.from(f.m), horizon: f.horizon, cam: f.cam, rays: tr.globe!.rays(tr), t: globeness, cosLat: Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180), tiles: tr.tileCover(0, 5, TILE_SIZE)};
         }
-        const behind = hold || this.renderer.render({tr, layers: this.layers, items, labels, atlas: this.atlas, icon: this.pattern, light: this.style.light, sky: this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode,
+        const behind = hold || this.renderer.render({tr, layers: this.layers, items, labels, atlas: this.atlas, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!} : undefined});
@@ -2126,7 +2158,7 @@ export class Engine {
         if (!this.renderer.gl.isContextLost()) {
             if (this.reportFrames || !this.drew) { this.drew = true; this.emit({type: 'frame'}); }
             // (The answer to `ping`: this worker still takes messages and still draws.)
-            if (this.pinged) { this.emit({type: 'pong', n: this.pinged}); this.pinged = 0; }
+            this.pong();
             // (The bitmap is copied when `convertToBlob` is called, before the drawing buffer goes to the page and is cleared.
             // WebKit gives blank pixels for the canvas of the page whose control went to a worker; #965.)
             for (const c of this.shots.splice(0)) (this.canvas as OffscreenCanvas).convertToBlob({type: c.mime, quality: c.quality})
@@ -2145,7 +2177,9 @@ export class Engine {
             }
         }
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
-        if (busy) this.repaint();
+        // (A frame that drew an image of the page for the first time is followed by one that calls its `render()`, which can
+        // animate it: the event before a frame names the images of the frame before; #2784.)
+        if (busy || this.preFrames && this.usedImages(frameNo).some(n => !this.preImages.includes(n))) this.repaint();
         // (One more frame after the first `idle`: it requests the overview tiles.)
         // (After the first `idle`, the code of the queries starts to load here and in the tile workers, so that it does not
         // delay the first picture; #2342.)

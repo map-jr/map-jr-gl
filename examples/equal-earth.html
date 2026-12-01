@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The world in four projections</title>
+<!--
+  The dropdown below the map
+  switches the projection. Equal
+  Earth and equirectangular turn
+  into Mercator between zoom 4
+  and 8, and the globe between
+  zoom 11 and 12.
+-->
+<map-jr
+  id="map"
+  map-style="https://styles.map-jr.org/1/elevation-zero.json"
+  projection="equal-earth"
+  center="10,30"
+  zoom="1"
+  style="height: 500px"
+></map-jr>
+<select id="projection" aria-label="Projection">
+  <option>mercator</option>
+  <option>globe</option>
+  <option selected>equal-earth</option>
+  <option>equirectangular</option>
+</select>
+<script type="module">
+  import '@map-jr/map-jr-gl/element';
+  import {navigation} from '@map-jr/map-jr-gl/controls';
+
+  const map = document.getElementById('map');
+  const select = document.getElementById('projection');
+  map.controls = [navigation()];
+  map.attribution = {compact: true};
+
+  // The attribute projection takes the name of the projection.
+  select.addEventListener('change', () => {
+    map.setAttribute('projection', select.value);
+  });
+</script>

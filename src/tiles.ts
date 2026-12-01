@@ -152,7 +152,13 @@ export class TileBuilder {
 
     /** Replaces a GeoJSON source's data. Its tiles are cut from this on demand. */
     /** (The part of the GeoJSON code loads first: a tile of the source that is asked for later waits for this data, see `part`.) */
-    async setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number) { const g = await part('geojson'); this.geojson.set(source, g.prepareSource(data, options, maxzoom)); }
+    /** (In a projection of `addProjection`, the worker first makes the projection, see projection-handler.ts. A tile waits for that too.) */
+    async setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number) {
+        const g = await part('geojson'), crs = options?.crs && part('crs').then(p => p.crsReady(options.projection!, options.crs!));
+        if (crs) { this.crsWaits.set(source, crs); await crs; }
+        this.geojson.set(source, g.prepareSource(data, options, maxzoom));
+    }
+    private crsWaits = new Map<string, Promise<unknown>>();
 
     /** Starts to load the parts that the style of the map needs (see `partsFor` in engine.ts), before a tile needs one. */
     need(names: PartName[]) { for (const n of names) part(n); }
@@ -160,6 +166,8 @@ export class TileBuilder {
     /** GeoJSON tiles are addressed as geojson://source/z/x/y and built from memory, not fetched. */
     private async slice(url: string) {
         const m = /^geojson:\/\/(.*)\/(\d+)\/(\d+)\/(\d+)$/.exec(url)!, g = await part('geojson');
+        const wait = this.crsWaits.get(m[1]);
+        if (wait) await wait;
         // A gradient along a line needs to know how far along the whole line each piece of it is.
         const metrics = this.bySource.get(m[1])?.some(l => l.type === 'line' && l.ramp) ?? false;
         return g.sliceGeoJSON(this.geojson.get(m[1]) ?? [], +m[2], +m[3], +m[4], metrics);
@@ -217,7 +225,7 @@ export class TileBuilder {
             let bytes = req.again && this.recent.get(key) || null;
             const st: TileFetchState = {};
             if (!bytes) {
-                const p = fetchTile(req.url, this.fetchFn, ac.signal, st);
+                const p = fetchTile(req.url, this.fetchFn, ac.signal, st, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined);
                 this.loading.set(key, p);
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
             }

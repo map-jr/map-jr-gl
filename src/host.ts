@@ -294,10 +294,11 @@ export interface MapDescription extends MapSetup {
     /** Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. */
     controls?: ControlSpec[] | null;
     /**
-     * The projection, `{type: 'globe'}`, `{type: 'mercator'}` or `{type: 'identity'}`, in place of the `projection` of
-     * the style. Without this field, the map uses the projection of the style. A globe changes to Mercator between zoom
-     * 11 and 12. `identity` is the built-in projection of MapLibre GL JS 6 for image-space maps: x is the longitude and y
-     * the latitude, tile 0/0/0 spans -90..90 on both axes, and the world has no copies.
+     * The projection in place of the `projection` of the style, as `{type: 'globe'}`: `type` is `mercator`, `globe`,
+     * `equal-earth`, `equirectangular`, `identity` or a name of `addProjection` (`EPSG:3413`). Without this field, the map uses the projection of the style. A globe changes to
+     * Mercator between zoom 11 and 12, and `equal-earth` and `equirectangular` between zoom 4 and 8. `identity` is the
+     * built-in projection of MapLibre GL JS 6 for image-space maps: x is the longitude and y the latitude, tile 0/0/0
+     * spans -90..90 on both axes, and the world has no copies.
      */
     projection?: ProjectionSpecification | null;
     /**

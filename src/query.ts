@@ -1,4 +1,4 @@
-import {EXTENT, clamp, mercX, mercY, projectionOf, type Transform} from './geo.ts';
+import {EXTENT, clamp, mercX, mercY, projectionOf, type Proj, type Transform} from './geo.ts';
 import {decodeVectorTile} from './mvt.ts';
 import {GEOJSON_LAYER} from './geojson.ts';
 import {compileFilter, compileProp, type MapStates} from './expr.ts';
@@ -24,7 +24,10 @@ export interface QueriedFeature {
 }
 export interface TileQuery {
     source: string; z: number; x: number; y: number;
-    /** The name of the projection of the map, in which the geometry of a feature is given back (Mercator without it). */
+    /**
+     * The name of the projection of the map, in which the geometry of a feature is given back (Mercator without it).
+     * `world` gives world positions, which the engine turns into lng/lat (a projection of `addProjection`, see `fromWorld`).
+     */
     proj?: string;
     /** The zoom that the filters of `sets` see, when it is not `z`: the over-zoomed zoom of a tile past the source's `maxzoom`, as in MapLibre GL JS. */
     zoom?: number;
@@ -158,6 +161,13 @@ function segmentInBox(ax: number, ay: number, bx: number, by: number, x0: number
     return !(s.every(v => v > 0) || s.every(v => v < 0));
 }
 
+/** The features of a query with `proj: 'world'`, with their geometry in lng/lat of the projection `P`. */
+export function fromWorld(P: Proj, found: QueriedFeature[]) {
+    const back = (c: any): any => typeof c[0] == 'number' ? [P.lng(c[0], c[1]), P.lat(c[0], c[1])] : c.map(back);
+    for (const f of found) if (f.geometry) f.geometry = {...f.geometry, coordinates: back(f.geometry.coordinates)};
+    return found;
+}
+
 /** True if a feature's geometry is at the position (within the radius), or touches the box when one is given. */
 function touches(type: number, c: number[], ends: number[], px: number, py: number, radius: number, box?: number[]): boolean {
     const r2 = radius * radius, x0 = box ? box[0] - radius : 0, y0 = box ? box[1] - radius : 0, x1 = box ? box[2] + radius : 0, y1 = box ? box[3] + radius : 0;
@@ -248,7 +258,7 @@ export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: 
     for (const name in boxes) kept += boxes[name].kept;
     /** Whether the box at `o` of `b` is farther than `r` from the question. (A distance that is not a number is never far.) */
     const far = (b: Float32Array, o: number, r: number) => b[o] > qx1 + r || b[o + 2] < qx0 - r || b[o + 1] > qy1 + r || b[o + 3] < qy0 - r;
-    const n = 2 ** q.z, P = projectionOf(q.proj), toLngLat = (x: number, y: number) => { x = (q.x + x / EXTENT) / n; y = (q.y + y / EXTENT) / n; return [P.lng(x, y), P.lat(x, y)]; };
+    const n = 2 ** q.z, P = projectionOf(q.proj), toLngLat = (x: number, y: number) => { x = (q.x + x / EXTENT) / n; y = (q.y + y / EXTENT) / n; return q.proj == 'world' ? [x, y] : [P.lng(x, y), P.lat(x, y)]; };
     // Without sets there is one question for all the data. With sets (the style layers of a rendered-features query)
     // each feature is read one time and tested for each set.
     const sets = (q.sets ?? [{layer: undefined as string | undefined, sourceLayer: undefined as string | undefined, filter: q.filter, also: undefined as unknown, radius: q.radius, ring: undefined as boolean | undefined, at: undefined as number[] | undefined}])

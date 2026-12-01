@@ -380,7 +380,8 @@ const controls = [
 
 The pictures are drawn by a small second map after the map is first idle, so they do not delay the map. A click on
 the button before that opens the list with its labels, and the pictures appear as they are ready. Without `preview`,
-the pictures follow the view of the map once the map has been idle for 2 seconds on a view that differs visibly.
+each picture shows the area of the shorter side of the map around its center. The pictures follow the view of the
+map once the map has been idle for 2 seconds on a view that differs visibly.
 
 An entry with `colorSchemes: true` (for a style that reads the global state `color-scheme`, as the official styles
 do) or with `style: {light, dark}` shows a light and a dark picture. A choice of one sets the style and `colorScheme`,

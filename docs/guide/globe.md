@@ -77,14 +77,16 @@ export default function World() {
 }
 ```
 
-The map accepts four projections:
+The map accepts six built-in projections, and the projections that the page registers:
 
 | `type` | The map draws |
 |---|---|
 | `'mercator'` | The flat map. |
 | `'globe'` | A globe, which turns into the flat map between zoom 11 and zoom 12, as in MapLibre GL JS. |
 | `'vertical-perspective'` | A globe at every zoom. |
+| `'equal-earth'`, `'equirectangular'` | The whole world as a flat map in that projection, which turns into Mercator between zoom 4 and 8: see [Equal Earth and equirectangular](../recipes/equal-earth.md). |
 | `'identity'` | The flat map in the projection `identity` of MapLibre GL JS 6, for image-space maps: see [`projection`](../reference/description.md#projection). |
+| A name with a colon, such as `'EPSG:3413'` | The flat map in a coordinate reference system that the page registered with [`addProjection`](../reference/exports.md#addprojection). |
 
 `type` can also be an `interpolate` expression of `["zoom"]` between `'mercator'`, `'globe'` and
 `'vertical-perspective'`, as in the MapLibre style specification.

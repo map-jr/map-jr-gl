@@ -1701,6 +1701,22 @@ setVerticalFieldOfView(<fov>): the field of view is not a number. Pass degrees f
 style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.
 ```
 
+## E1729
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E1729 https://map-jr.org/e/1729 projection=…
+```
+
+`Development build`
+
+```text
+addProjection(): the name <projection> has no colon. Name the projection like "EPSG:3413" or "custom:floor-plan": names without a colon are for the built-in projections.
+```
+
 ## E1748
 
 `Error` `Compat entry` `Development build only`
@@ -2459,6 +2475,22 @@ server render: the options have "zoom" but no "center", and no "bounds". Pass "c
 <where>: unknown property "<property>". The map reads it here all the same, but it is a <group> property, and MapLibre GL JS rejects the style. Move it to "<group>".
 ```
 
+## E11729
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E11729 https://map-jr.org/e/11729 projection=…
+```
+
+`Development build`
+
+```text
+addProjection(): a projection named <projection> is registered already. Call removeProjection(<projection>) first, or use another name.
+```
+
 ## E11846
 
 `Error` `Both entries`
@@ -2683,6 +2715,22 @@ styles(): preview has "center" without "zoom", so the pictures show the view of 
 server render: the options have "center" but no "zoom", and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".
 ```
 
+## E21729
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E21729 https://map-jr.org/e/21729 projection=…
+```
+
+`Development build`
+
+```text
+addProjection(): the projection <projection> needs a converter "projection" with forward() and inverse(), as proj4('EPSG:4326', <projection>) gives, and a "tileMatrixSet" with an "origin" [x, y] and an "extentAtZoom0" above 0.
+```
+
 ## E21846
 
 `Error` `Both entries`
@@ -2875,11 +2923,75 @@ the style: the image "<image name>" did not load. Give an SVG document or the UR
 renderElement(): "<attribute name>" is not the name of an attribute that the element can have: an event handler attribute runs script. Give names such as "id", "class" or "style".
 ```
 
+## E51729
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E51729 https://map-jr.org/e/51729 projection=…
+```
+
+`Development build`
+
+```text
+GeoJSON sources in the projection "<projection>" are drawn in the wrong place: the projection has no "definition", or the tile workers have no projection handler. Pass "definition" to addProjection(), and load a script that calls self.setProjectionHandler() with importScriptInWorkers() before the map is created.
+```
+
 ## E60025
 
 `Error` `Server renderer`
 
 ```text
 server render: the response of <first> is larger than "maxBytes" (<max> bytes). Pass a larger "maxBytes", or leave the source out of the style.
+```
+
+## E61729
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E61729 https://map-jr.org/e/61729 projection=… reason=…
+```
+
+`Development build`
+
+```text
+The projection handler of the tile workers failed for the projection "<projection>" (<reason>). GeoJSON sources in it are drawn in the wrong place.
+```
+
+## E71729
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E71729 https://map-jr.org/e/71729 url=… error=…
+```
+
+`Development build`
+
+```text
+importScriptInWorkers(): the tile workers could not run <url> (<error>). Check the URL, and that the script calls only self.setProjectionHandler() of the workers.
+```
+
+## E81729
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E81729 https://map-jr.org/e/81729 projection=…
+```
+
+`Development build`
+
+```text
+removeProjection(): the name <projection> has no colon, so it is a built-in projection, which cannot be removed. Pass the name that addProjection() registered.
 ```
 <!-- messages:end -->

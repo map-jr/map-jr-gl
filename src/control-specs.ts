@@ -232,7 +232,7 @@ export interface StyleEntry {
 }
 /** The options of the pictures of `styles()`. */
 export interface StylesPreview {
-    /** The center of the pictures, with `zoom`. Without the two, the pictures show the view of the map when the list opens. */
+    /** The center of the pictures, with `zoom`. Without the two, the pictures show the area of the shorter side of the map around its center, at a lower zoom, and they follow the map after it has been idle for 2 seconds. */
     center?: Position;
     /** The zoom of the pictures, with `center`. */
     zoom?: number;

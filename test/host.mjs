@@ -905,6 +905,23 @@ for (const renderer of renderers) {
         check(`[${renderer}] projection identity: two maps on one page keep their own projection, and a GeoJSON point is drawn and found where identity puts it (#1729)`,
             JSON.stringify(identity) === JSON.stringify({identity: [64.7, 185.3, 1, -30, -30], mercator: [107.3, 144.8, 1, -30, -30]}), JSON.stringify(identity));
 
+        // 3b1a. In `identity` the world square is not stretched to fill a view that is larger (#2796): at zoom 0 the
+        // 512 px world sits in the middle of an 800 by 300 px view, and the background is drawn on the square only, as in
+        // MapLibre GL JS. (The pixels are read 20 px from the west edge of the view and in its middle, at the device ratio.)
+        const square = await page.evaluate(async renderer => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:800px;height:300px'}));
+            const host = window.t.lib.createMap(el, {style: {version: 8, projection: {type: 'identity'}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}]}, center: [0, 0], zoom: 0, renderer, attribution: false});
+            await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+            const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            const k = bmp.width / 800, red = x => g.getImageData(Math.round(x * k), Math.round(150 * k), 1, 1).data[0];
+            const out = {zoom: host.state.get().view.zoom, outside: red(20) > 200, inside: red(400) > 200};
+            host.destroy(); el.remove();
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        check(`[${renderer}] projection identity: a view larger than the world square keeps zoom 0, and the background is drawn on the square only (#2796)`,
+            JSON.stringify(square) === JSON.stringify({zoom: 0, outside: false, inside: true}), JSON.stringify(square));
+
         // 3b2. `globalState` of the description (#486): a value replaces the default in `state` of the style, a change in
         // update() changes the paint without a new request of the style, a name left out gives the default back, and a
         // new style gets the values.
@@ -2504,6 +2521,27 @@ for (const renderer of renderers) {
         }
         check(`[${renderer}] each symbol layer draws its icons and then its text in the order of the layers: the icon of a later layer hides the text of an earlier one, and the text of a later layer is drawn over the icon (#2750)`,
             layered.below.magenta > 1000 && layered.below.green === 0 && layered.above.magenta > 1000 && layered.above.green > 20, JSON.stringify(layered));
+        // An icon that the tiles have in buffers (no sort key) is drawn in the order of its layer too (#2754): a label of a
+        // third layer, 200 pixels to the right, puts the layer of the square among the layers with labels.
+        await page.evaluate(async () => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.spot({'icon-ignore-placement': true}, 'below');
+            for (const L of style.layers) if (L.id === 'spot-text') { L.layout = {...L.layout, 'text-field': 'x', 'text-size': 20, 'text-allow-overlap': true, 'text-ignore-placement': true}; L.paint = {'text-color': '#0f0'}; }
+            style.sources.far = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: t.host.unproject({x: 650, y: 300})}}};
+            style.layers.push({id: 'far-text', type: 'symbol', source: 'far', layout: {'text-field': 'Far', 'text-size': 14}});
+            t.host.update(t.spec = {...t.spec, style, images: {square: t.square('#f0f')}});
+            await wait(300); await t.settle();
+        });
+        const bufferedPng = (await page.screenshot()).toString('base64');
+        const bufferedCount = await page.evaluate(async png => {
+            const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bitmap.width, height: bitmap.height}).getContext('2d');
+            c.drawImage(bitmap, 0, 0);
+            const d = c.getImageData(0, 0, bitmap.width, bitmap.height).data;
+            let green = 0, magenta = 0;
+            for (let i = 0; i < d.length; i += 4) { if (d[i] < 80 && d[i + 1] > 180 && d[i + 2] < 80) green++; if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] > 200) magenta++; }
+            return {green, magenta};
+        }, bufferedPng);
+        check(`[${renderer}] an icon that the tiles have in buffers hides the text of an earlier layer when a later layer has labels (#2754)`,
+            bufferedCount.magenta > 1000 && bufferedCount.green === 0, JSON.stringify(bufferedCount));
 
         // An icon is found on its collision box, which has `icon-padding` around the picture, as in MapLibre GL JS (#2038).
         // The square of 40 pixels stands on its point: its sides are 20 pixels left and right of the point.
@@ -3503,6 +3541,35 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] preview.style and the default preview.ssr of styles() change the style of the pictures only, preview.ssr false draws the full style, and a style of a URL comes to preview.style with absolute URLs`,
             pictureOnly.count === 3 && pictureOnly.colors === 'rb' && pictureOnly.off === 'g' && pictureOnly.seen === 'Hidden:1,Blue:1,URL:true' && pictureOnly.mapColor === '#ff0000' && pictureOnly.entryColor === '#ff0000', JSON.stringify(pictureOnly));
+        // Without preview, a picture of styles() shows the area of the shorter side of the map, not a small window at its center (#2822).
+        const area = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:100'}));
+            const center = [-74.0065, 40.7085], view = {center, zoom: 12};
+            const until = async (f, ms = 30000) => { for (const end = Date.now() + ms; !f() && Date.now() < end;) await new Promise(r => setTimeout(r, 30)); return f(); };
+            const mk = (point) => ({version: 8, sources: {dot: {type: 'geojson', data: {type: 'Point', coordinates: point}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'dot', type: 'circle', source: 'dot', paint: {'circle-radius': 5, 'circle-color': '#ff0000'}}]});
+            // The point lies 30 px inside the top left corner of the square of the shorter side (x 100 to 500, y 0 to 400 of the 600 x 400 map).
+            const probe = t.lib.createMap(el, {style: mk(center), initialView: view, renderer, attribution: false});
+            await until(() => probe.state.get().idle);
+            const point = probe._map.unproject([130, 30]).toArray();
+            probe.destroy();
+            el.replaceChildren();
+            const entries = [{label: 'Dot', style: mk(point)}];
+            const host = t.lib.createMap(el, {style: mk(center), initialView: view, renderer, attribution: false, controls: [styles({entries})]});
+            await until(() => el.querySelector('.map-jr-styles-pic img'));
+            const img = el.querySelector('.map-jr-styles-pic img');
+            await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: 80, height: 80}), g = c.getContext('2d');
+            g.drawImage(img, 0, 0, 80, 80);
+            const d = g.getImageData(0, 0, 80, 80).data;
+            let n = 0, sx = 0, sy = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 90 && d[i + 2] < 90) { n++; sx += (i / 4) % 80; sy += Math.floor(i / 4 / 80); }
+            host.destroy();
+            el.remove();
+            return {n, x: n ? Math.round(sx / n) : -1, y: n ? Math.round(sy / n) : -1};
+        }, renderer);
+        check(`[${renderer}] without preview, a picture of styles() shows the area of the shorter side of the map: a point near a corner of that area is near the corner of the picture`,
+            area.n > 4 && area.x >= 0 && area.x < 16 && area.y >= 0 && area.y < 16, JSON.stringify(area));
         // A picture of styles() that fails warns once for its entry, and the later pictures still draw (#1507): preview.style
         // that throws or returns no style, an HTTP error, and a style URL that never answers. A style of a protocol of
         // addProtocol loads through the request path of the map. A preview with center and no zoom warns.
@@ -6101,6 +6168,33 @@ for (const renderer of ['worker', 'main']) {
         });
         check('a map at rest stops drawing when the frames of the page come more than 100 ms apart (#971)', renders <= 1, JSON.stringify({renders}));
     } catch (e) { check('the frames of a map at rest with slow page frames were counted', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
+// The worker renderer asks its engine each second for 5 s after the start whether it still draws (`ping`, for Safari;
+// #146). An engine at rest answers in an animation frame with no drawing (#2562): before, each question drew a frame.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const out = await page.evaluate(async () => {
+            const record = window.__mapJrDebug = [], wait = ms => new Promise(r => setTimeout(r, ms));
+            const lib = await import('/dist/map-jr-gl.dev.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
+            const map = lib.createMap(el, {style, renderer: 'worker', attribution: false});
+            await new Promise(r => { const off = map.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); });
+            let n = 0;
+            map.listen('render', () => n++);
+            await wait(300);
+            n = 0;
+            await wait(5000);
+            const renderer = map.state.get().renderer, pongs = record.filter(e => e[1] === 'engine: pong').map(e => e[2]);
+            map.destroy(); delete window.__mapJrDebug;
+            return {renderer, renders: n, pongs};
+        });
+        check('the worker renderer at rest draws no frame for the questions of its first 5 s, and answers each of them (#2562)',
+            out.renderer === 'main' /* a browser that cannot draw in a worker */ || (out.renderer === 'worker' && out.renders <= 1 && out.pongs.length >= 5), JSON.stringify(out));
+    } catch (e) { check('the frames of a worker map at rest during the questions of its first 5 s were counted', false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }
 }
 // The style sheet goes into the root node of the container (#47): a map in a shadow root has styled controls, also when

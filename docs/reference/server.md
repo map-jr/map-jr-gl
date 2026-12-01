@@ -63,7 +63,8 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `center` | `LngLatLike` | | The center of the view, `[lng, lat]`. |
 | `zoom` | `number` | | The zoom level of the view. |
 | `bearing` | `number` | `0` | The bearing of the view in degrees. |
-| `pitch` | `number` | `0` | The pitch of the view in degrees, from 0 to 60. |
+| `pitch` | `number` | `0` | The pitch of the view in degrees, from 0 to `maxPitch`. |
+| `maxPitch` | `number \| null` | `60` | The largest pitch in degrees, as `maxPitch` of the description. |
 | `roll` | `number` | `0` | The roll of the view in degrees: the turn of the camera about its line of sight. |
 | [`bounds`](#bounds-and-padding) | `LngLatBoundsInput` | | A box `[west, south, east, north]` to fit into the view. |
 | [`padding`](#bounds-and-padding) | `PaddingInput` | `0` | Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`. |
@@ -268,7 +269,7 @@ labels of the first view are where the map draws them when it takes over. These 
 
 | Part | What the render shows |
 |---|---|
-| A `pitch` above 60 | The view at a pitch of 60, the default `maxPitch` of the map. The render does not read `maxPitch`, so a map with a larger `maxPitch` and a pitch above 60 shows a different view when it takes over. |
+| A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
 | Lines | Each line has its `line-width` and its dashes in pixels over its whole length. The map draws a line thinner where it is farther from the camera. |
 | Raster tiles | Each tile is drawn in 4 by 4 cells, and each cell has one affine transform. Near the camera, a line of the image can bend at the edge of a cell, and a gap of the background can show between cells. |
 | Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
@@ -356,7 +357,7 @@ passes its description once: `renderFirstView(firstViewOptions(description))`. T
 - the view: `initialView` and `view`, with the `bounds` of `initialView` when `view` is not set;
 - the content: `style`, `images`, `sources`, `layers`, `terrain`, `sprite`, `data`, `fontFamily`, `colorScheme` and
   `globalState`;
-- the first view: `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `projection` and `attribution`.
+- the first view: `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution`.
 
 A field that is `null` counts as not set. Without a view, the center is `[0, 0]` and the zoom is `0`. The result is
 a plain object, so `{...firstViewOptions(description), timeout: 3000}` changes an option. The function does not
@@ -394,7 +395,7 @@ Returns the markup of the element `<map-jr>` of `@map-jr/map-jr-gl/element`, wit
 The element has an attribute for each field of the description that has one. The page sets each other field, such
 as `layers`, `data` or a style object, as a property of the element, with the same value. The render uses `style`,
 the view of `view` or `initialView`, `sources`, `layers`, `terrain`, `sprite`, `data`, `images`, `fontFamily`,
-`colorScheme`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `projection` and `attribution` of the description,
+`colorScheme`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution` of the description,
 so the first view has its controls (see [`renderFirstView`](#renderfirstview)).
 
 The element has no attribute for `bounds`. When `initialView` has `bounds` and the description has no `view`, the

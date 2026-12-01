@@ -674,17 +674,34 @@ export interface Prop {
      * zoom curve, so that the value of each feature changes linearly with it within one pair of stops (see `sizeT`).
      */
     ease?: (zoom: number) => number;
+    /**
+     * For a value that reads the zoom and the feature from an expression: the factor of its top-level zoom curve from
+     * the zoom of a tile (0) to the next zoom (1), for a part of a zoom between them (see `paintT`).
+     */
+    curve?: (t: number) => number;
     eval(zoom: number, f?: Feature | null): any;
 }
 
-/** The `ease` of the top-level zoom curve of `e`, found as MapLibre's `findZoomCurve` finds it (a `step` stays constant). */
-function zoomEase(e: any): ((zoom: number) => number) | undefined {
+/** The top-level zoom curve of `e` (a `step` or an `interpolate` of the zoom), found as MapLibre's `findZoomCurve` finds it. */
+function zoomCurve(e: any): any[] | undefined {
     if (!Array.isArray(e)) return;
-    if (e[0] === 'let') return zoomEase(e[e.length - 1]);
-    if (e[0] === 'coalesce') { for (const x of e.slice(1)) { const r = zoomEase(x); if (r) return r; } return; }
-    const step = e[0] === 'step', input = step ? e[1] : e[2];
-    if (!step && e[0] !== 'interpolate' || !Array.isArray(input) || input[0] !== 'zoom') return;
-    if (step) return () => 0;
+    if (e[0] === 'let') return zoomCurve(e[e.length - 1]);
+    if (e[0] === 'coalesce') { for (const x of e.slice(1)) { const r = zoomCurve(x); if (r) return r; } return; }
+    const input = e[0] === 'step' ? e[1] : /^interpolate/.test(e[0]) ? e[2] : null;
+    return Array.isArray(input) && input[0] === 'zoom' ? e : undefined;
+}
+
+/** The `curve` of `e`: as `Interpolate.interpolationFactor` of MapLibre GL JS, 0 for a `step`, and linear when it is undefined. */
+function zoomFactor(e: any): ((t: number) => number) | undefined {
+    const c = zoomCurve(e), k = c?.[1];
+    return !c ? undefined : c[0] === 'step' ? () => 0 : k[0] === 'cubic-bezier' ? bezier(k[1], k[2], k[3], k[4]) : k[0] === 'exponential' && k[1] !== 1 ? t => (k[1] ** t - 1) / (k[1] - 1) : undefined;
+}
+
+/** The `ease` of the top-level zoom curve of `e` (a `step` stays constant). */
+function zoomEase(e: any): ((zoom: number) => number) | undefined {
+    e = zoomCurve(e);
+    if (!e || e[0] !== 'step' && e[0] !== 'interpolate') return;
+    if (e[0] === 'step') return () => 0;
     const kind = e[1], stops: number[] = [];
     for (let i = 3; i + 1 < e.length; i += 2) stops.push(e[i]);
     const curve = kind[0] === 'cubic-bezier' ? bezier(kind[1], kind[2], kind[3], kind[4]) : undefined, base = kind[0] === 'exponential' ? kind[1] : 1;
@@ -705,6 +722,16 @@ function zoomEase(e: any): ((zoom: number) => number) | undefined {
 export function sizeT(p: Prop, z: number, zoom: number): number {
     const e = p.ease, a = e ? e(z) : z, d = e ? e(z + 1) - a : 1;
     return d ? Math.min(1, Math.max(0, ((e ? e(zoom) : zoom) - a) / d)) : 0;
+}
+
+/**
+ * How far a paint value for each feature is at `zoom` from its value at the zoom `z` of the tile (0) to its value at
+ * `z` + 1 (1), as the `CompositeExpressionBinder` of MapLibre GL JS finds it (#2738): along the zoom curve of `p`
+ * between `z` and `z` + 1, 0 for a `step`, and linear for a legacy function.
+ */
+export function paintT(p: Prop, z: number, zoom: number): number {
+    const t = Math.min(1, Math.max(0, zoom - z));
+    return p.curve ? Math.min(1, Math.max(0, p.curve(t))) : t;
 }
 /** 'discrete' values (e.g. dash arrays) step between stops instead of interpolating. */
 export type PropKind = 'color' | 'number' | 'string' | 'discrete' | 'raw' | 'padding' | 'colorArray' | 'numberArray';
@@ -734,11 +761,12 @@ function legacyFunction(v: any, flags: Flags, kind: PropKind, values?: readonly 
     const discrete = kind === 'discrete';
     const stops: any[][] = v.stops ?? [];
     if (stops[0]?.[0] && typeof stops[0][0] === 'object') {
-        // Zoom-and-property function: one property function per zoom level, blended across zoom.
+        // Zoom-and-property function: one property function per zoom level, blended across zoom. As in MapLibre GL JS,
+        // `base` curves the blend between the zoom stops, and the property functions get no base (#2739).
         const zooms = [...new Set(stops.map(s => s[0].zoom as number))].sort((a, b) => a - b);
-        const per = zooms.map(z => legacyFunction({...v, stops: stops.filter(s => s[0].zoom === z).map(s => [s[0].value, s[1]])}, flags, kind, values));
+        const per = zooms.map(z => legacyFunction({...v, base: undefined, stops: stops.filter(s => s[0].zoom === z).map(s => [s[0].value, s[1]])}, flags, kind, values));
         flags.zoom = true;
-        return interpolator(1, zooms, per, c => c.zoom, discrete, undefined, SPACES[v.colorSpace]);
+        return interpolator(v.base ?? 1, zooms, per, c => c.zoom, discrete, undefined, SPACES[v.colorSpace]);
     }
     const outs: Fn[] = stops.map(s => () => s[1]);
     if (v.property === undefined) {
@@ -789,7 +817,7 @@ export function compileProp(v: any, kind: PropKind, def: any, values?: readonly 
     }
     const ctx: Ctx = {zoom: 0, f: null};
     return {
-        dd: flags.dd, zoom: flags.zoom, tokens: !expression && !flags.dd, ease: expression && flags.dd && kind === 'number' ? zoomEase(v) : undefined,
+        dd: flags.dd, zoom: flags.zoom, tokens: !expression && !flags.dd, ease: expression && flags.dd && kind === 'number' ? zoomEase(v) : undefined, curve: expression && flags.dd ? zoomFactor(v) : undefined,
         eval(zoom, f) { ctx.zoom = zoom; ctx.f = f ?? null; return finish(fn(ctx)); },
     };
 }

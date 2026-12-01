@@ -12,6 +12,14 @@ import {launch} from '../launch.mjs';
 import {examplesBlock} from './report.mjs';
 import {ensureCheckout} from './maplibre-checkout.mjs';
 
+const known = /^--(filter|renderer)=|^--(write|again)$/;
+const bad = process.argv.slice(2).filter(a => a.startsWith('-') && !known.test(a));
+if (bad.length) {
+    const usage = readFileSync(import.meta.filename, 'utf8').split('\n').slice(2, 5).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
+    console.log(`${/^(--help|-h)$/.test(bad[0]) ? '' : `Unknown option ${bad[0]}.\n`}${usage}`);
+    process.exit(/^(--help|-h)$/.test(bad[0]) ? 0 : 1);
+}
+
 const root = path.resolve(import.meta.dirname, '../..'), pages = path.join(ensureCheckout(), 'test/examples');
 const out = process.argv.slice(2).find(a => !a.startsWith('--')) ?? path.join(root, '.cache/examples');
 const filter = new RegExp(process.argv.find(a => a.startsWith('--filter='))?.slice(9) ?? '');
@@ -50,6 +58,7 @@ const browser = again ? null : await launch(), rows = again ? JSON.parse(readFil
 /** Loads one variant of a page, waits until the network is quiet and the map has had time to draw, and takes an image. */
 async function shoot(context, name, variant) {
     const page = await context.newPage(), errors = [];
+    let wait;
     page.on('pageerror', e => errors.push(String(e.message).split('\n')[0]));
     page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR|favicon/.test(m.text())) errors.push(m.text().split('\n')[0]); });
     const file = path.join(out, `${name}-${variant}.png`);
@@ -59,14 +68,24 @@ async function shoot(context, name, variant) {
         await page.route(/^https:\/\/(www\.)?random\.org\//, r => r.fulfill({status: 200, contentType: 'text/plain', headers: {'access-control-allow-origin': '*'}, body: '0.3141592654\n0.2718281828'}));
         await page.goto(`${origin}/${variant}/test/examples/${name}.html`, {waitUntil: 'load', timeout: 30000});
         await page.waitForLoadState('networkidle', {timeout: 15000}).catch(() => {});
-        // The map has loaded, all its tiles are there and it does not move. (A page that animates the map never gets
-        // there: its image is taken after the time limit.)
-        await page.waitForFunction(() => { const m = window.shownMap; return m && m.loaded() && m.areTilesLoaded() && !m.isMoving(); }, null, {timeout: 20000, polling: 250}).catch(() => {});
+        // The map has loaded, all its tiles are there and it does not move. The first wait (for a map that has loaded, or
+        // whose camera moves, also by jumpTo) is long, because a map with terrain and a GeoJSON source can take 20 s to
+        // load in software WebGL while the other context runs too, and an image taken before that shows flat terrain
+        // (#2693). The second wait is short, because a page that animates the map never gets there: its image is taken
+        // after that time limit. `wait` records a time limit that was reached.
+        const until = (test, timeout) => page.waitForFunction(test, null, {timeout, polling: 250}).then(() => true, () => false);
+        wait = !await until(() => {
+            const m = window.shownMap, camera = m && JSON.stringify([m.getCenter(), m.getZoom(), m.getBearing(), m.getPitch()]);
+            const moved = window.shownCamera !== undefined && window.shownCamera !== camera;
+            window.shownCamera = camera;
+            return m && (moved || m.isMoving() || m.loaded() && m.areTilesLoaded());
+        }, 60000) ? 'loading'
+            : !await until(() => { const m = window.shownMap; return m.loaded() && m.areTilesLoaded() && !m.isMoving(); }, 20000) ? 'moving' : undefined;
         await page.waitForTimeout(2500);
         await page.screenshot({path: file});
     } catch (e) { errors.push('the page did not load: ' + String(e.message).split('\n')[0]); }
     await page.close();
-    return {file: existsSync(file) ? file : null, errors: [...new Set(errors)]};
+    return {file: existsSync(file) ? file : null, errors: [...new Set(errors)], wait};
 }
 if (browser) await Promise.all(Array.from({length: 2}, async () => {
     const context = await browser.newContext({viewport: {width: 800, height: 500}});
@@ -121,7 +140,9 @@ for (const r of rows) {
 writeFileSync(path.join(out, 'result.json'), JSON.stringify(rows, null, 1));
 const count = s => rows.filter(r => r.state === s).length;
 console.log(`${rows.length} example pages: ${count('works')} work, ${count('differs')} draw a different image, ${count('error')} give an error, ${count('no image') + count('not run')} were not compared`);
-for (const r of rows.filter(r => r.state !== 'works')) console.log(`${r.state.padEnd(8)} ${r.name} ${r.diff ?? ''}${r.diff != null ? '% ' : ''}${r.newErrors[0]?.slice(0, 140) ?? ''}`);
+// (A page whose image was taken at a time limit says which map was still loading or moving: its image can be incomplete.)
+const late = r => [['MapLibre', r.theirs.wait], ['map-jr', r.ours.wait]].filter(([, w]) => w).map(([who, w]) => `(${who} still ${w}) `).join('');
+for (const r of rows.filter(r => r.state !== 'works')) console.log(`${r.state.padEnd(8)} ${r.name} ${r.diff ?? ''}${r.diff != null ? '% ' : ''}${late(r)}${r.newErrors[0]?.slice(0, 140) ?? ''}`);
 
 if (process.argv.includes('--write') && !process.argv.some(a => a.startsWith('--filter=')) && !renderer) {
     const file = path.join(root, 'docs/ecosystem.md'), doc = readFileSync(file, 'utf8'), block = examplesBlock(rows, LIMIT);
