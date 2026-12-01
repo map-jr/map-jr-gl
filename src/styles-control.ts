@@ -12,6 +12,8 @@ import {applySSROverrides} from './style.ts';
 import type {LayerJSON} from './resolve.ts';
 import {styleFor} from './markers.ts';
 
+declare const __DEV__: boolean;
+
 /** The side of a square picture, in CSS pixels. */
 const S = 80;
 const CSS = `.map-jr-styles{position:relative}
@@ -162,6 +164,7 @@ export class StylesControl implements Control {
 
     onAdd(map: Map) {
         const el = this.el = document.createElement('div'), instance = this.instance?.();
+        if (__DEV__) import('./mistakes.ts').then(m => { for (const text of m.stylesOptionMistakes(this.options)) console.warn(text); }, () => {});
         el.className = 'map-jr-ctrl maplibregl-ctrl map-jr-styles';
         const g = el.appendChild(group());
         const label = ui(map, 'StylesControl.Open', 'Choose a style');

@@ -3803,6 +3803,28 @@ for (const renderer of renderers) {
         check(`[${renderer}] with colorScheme 'auto' and the system in dark, a choice of the dark form of styles() keeps 'auto', the light form sets 'light', and the dark form then sets 'auto'`,
             darkSystem === 'auto,light,auto/light,auto', darkSystem);
 
+        // `colorScheme` on an entry, and `colorScheme` or `colorSchemes` on the options of styles(), have no effect: the
+        // development build names the key and says to write `colorSchemes: true` on the entry.
+        const wrongKeys = await page.evaluate(async renderer => {
+            const t = window.t, {styles} = await import('/dist/controls.dev.js'), seen = [], warn = console.warn;
+            console.warn = (...a) => { seen.push(String(a[0])); };
+            const run = async (entry, opts) => {
+                seen.length = 0;
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:100'}));
+                const host = t.lib.createMap(el, {style: t.style, renderer, attribution: false, controls: [styles({entries: [{label: 'A', style: t.style, ...entry}], ...opts})]});
+                for (const end = Date.now() + 30000; !el.querySelector('.map-jr-ctrl-styles') && Date.now() < end;) await new Promise(r => setTimeout(r, 30));
+                await new Promise(r => setTimeout(r, 300));
+                host.destroy();
+                el.remove();
+                return seen.filter(x => x.includes('E2867')).map(x => x.match(/"(\w+)" is not an option of (an entry|styles\(\))/).slice(1).join(' '));
+            };
+            const out = {entry: await run({colorScheme: true}), schemes: await run({}, {colorSchemes: true}), scheme: await run({}, {colorScheme: true}), right: await run({colorSchemes: true})};
+            console.warn = warn;
+            return out;
+        }, renderer);
+        check(`[${renderer}] styles() warns of "colorScheme" on an entry and of "colorScheme" or "colorSchemes" on its options, and not of "colorSchemes" on an entry`,
+            wrongKeys.entry.join() === 'colorScheme an entry' && wrongKeys.schemes.join() === 'colorSchemes styles()' && wrongKeys.scheme.join() === 'colorScheme styles()' && wrongKeys.right.length === 0, JSON.stringify(wrongKeys));
+
         // An entry of styles() sets terrain and global state with its style (#1505): a choice sets them together, the
         // next choice gives back the values of the application, the entry that matches the most fields is current, and
         // the picture of each entry shows its global state over that of the application.
