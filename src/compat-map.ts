@@ -618,7 +618,7 @@ export class Map extends CoreMap {
             addEventListener(type, lifted, true);
             this.once('remove', () => removeEventListener(type, lifted, true));
         }
-        super.setMissingStyleImageResolver(name => this.styleImage(name));
+        super.setMissingStyleImageResolver((name, later) => this.styleImage(name, later));
         // (`remove()` does not call `onRemove` of an image, as in MapLibre GL JS: it only stops the frames; #2235.)
         this.once('remove', () => { this.imagesTurn++; for (const name of [...this.animated.keys()]) this.dropAnimated(name, false); });
     }
@@ -630,8 +630,8 @@ export class Map extends CoreMap {
     private imagesTurn = 0;
     private imagesFor?: Promise<((name: string) => unknown) | void>;
     private styleImageNames = new Set<string>();
-    private resolver: Parameters<CoreMap['setMissingStyleImageResolver']>[0] = null;
-    setMissingStyleImageResolver(resolver: Parameters<CoreMap['setMissingStyleImageResolver']>[0]) { this.resolver = resolver; return this; }
+    private resolver: ((id: string) => void | Promise<void>) | null = null;
+    setMissingStyleImageResolver(resolver: ((id: string) => void | Promise<void>) | null) { this.resolver = resolver; return this; }
     /** Makes an image available to `icon-image` under `name`, and returns a promise of the map; MapLibre GL JS returns the map. The image can be a `StyleImageInterface` whose `data` is a `StyleImageWebGLData`, as in MapLibre GL JS. */
     addImage(name: string, image: Parameters<CoreMap['addImage']>[1] | StyleImageInterface, options?: Parameters<CoreMap['addImage']>[2]) {
         const args = [name, image as Parameters<CoreMap['addImage']>[1], options] as const;
@@ -698,8 +698,10 @@ export class Map extends CoreMap {
         }
     };
     private sentPixels = new globalThis.Map<string, Uint8Array | Uint8ClampedArray>();
-    private async styleImage(name: string) {
-        if (!await (await this.imagesFor)?.(name)) await this.resolver?.(name);
+    // (A later name of a `coalesce` of images gets only an image of the style: the resolver of the page gets the first
+    // name, as in MapLibre GL JS; #2827.)
+    private async styleImage(name: string, later?: boolean) {
+        if (!await (await this.imagesFor)?.(name) && !later) await this.resolver?.(name);
     }
     private styleImages() {
         const given = this.rawStyle.metadata?.['map-jr:images'];

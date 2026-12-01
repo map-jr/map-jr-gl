@@ -376,7 +376,7 @@ export type StyleImageWebGLData = {renderWithWebGL: (target: StyleImageWebGLTarg
  */
 export type StyleImageData = {data: Parameters<CoreMap['addImage']>[1]};
 /** The function of `map.setMissingStyleImageResolver`: it gets the name of an image that the style asks for, and it can call `map.addImage`. */
-export type MissingStyleImageResolver = NonNullable<Parameters<CoreMap['setMissingStyleImageResolver']>[0]>;
+export type MissingStyleImageResolver = (id: string) => void | Promise<void>;
 /** The function of `transformStyle`: it gets the style before (`undefined` for the first style) and the new style, and returns the style to use. */
 export type TransformStyleFunction = (previous: StyleSpecification | undefined, next: StyleSpecification) => StyleSpecification;
 /**

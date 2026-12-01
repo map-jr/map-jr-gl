@@ -5394,6 +5394,28 @@ for (const mode of renderers) {
         check(`[${mode}] compat: coalesce with images draws the first image that the map has, also one that is added after the layer (#584)`,
             r.before?.[2] > 200 && r.before[0] < 60 && r.after?.[0] > 200 && r.after[2] < 60 && r.asked.length === 0, JSON.stringify(r));
     }
+    // #2827: a `coalesce` of images draws an image of metadata["map-jr:images"] that only its second part names (no other
+    // layer asks for it). As in MapLibre GL JS, the resolver of the page and `styleimagemissing` get only the first name.
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const style = {version: 8, metadata: {'map-jr:images': {plate: '<svg viewBox="0 0 40 40"><rect width="40" height="40" fill="#00f"/></svg>'}},
+                sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': ['coalesce', ['image', 'first'], ['image', 'plate']], 'icon-allow-overlap': true}}]};
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style}), asked = [], resolved = [];
+            m.on('styleimagemissing', e => asked.push(e.id));
+            m.setMissingStyleImageResolver(name => { resolved.push(name); });
+            const at = async () => { const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); return Array.from(g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data).slice(0, 3).join(); };
+            await new Promise(res => m.once('load', res));
+            const t0 = performance.now(); let centre = await at();
+            while (centre !== '0,0,255' && performance.now() - t0 < 20000) { await wait(100); centre = await at(); }
+            m.remove(); el.remove();
+            return {centre, asked, resolved};
+        }, mode);
+        check(`[${mode}] compat: coalesce of images draws an image of metadata["map-jr:images"] that only its second part names, and the page hears only of the first name (#2827)`,
+            r.centre === '0,0,255' && r.asked.join() === 'first' && r.resolved.join() === 'first', JSON.stringify(r));
+    }
     // #196: with `interactive: false`, the handlers are off, a drag does nothing, and `enable()` on a handler turns it on,
     // as in MapLibre GL JS. #253: the map still fires `click`, `mousemove` and the events of a layer.
     {
