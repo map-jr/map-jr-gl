@@ -275,7 +275,7 @@ export class Map {
         });
     }
     private imageTurn(name: string) { const turn = (this.imageTurns.get(name) ?? 0) + 1; this.imageTurns.set(name, turn); return turn; }
-    private imageResolver: ((id: string) => void | Promise<void>) | null = null;
+    private imageResolver: ((id: string, later?: boolean) => void | Promise<void>) | null = null;
     private tilesLoaded = false;
     /** The number of the last command to the engine that can change what is loaded. */
     private seq = 0;
@@ -999,8 +999,9 @@ export class Map {
             const [image, ...values] = e.name.split(VARIANT), template = this.templates.get(image);
             if (template || values.length) { if (template && values.length) this.addVariant(e.name, image, template, values); return; }
             // Give the resolver the first chance to supply the image; the event is for anything it leaves unresolved.
-            Promise.resolve(this.imageResolver?.(e.name)).catch(error => this.fire('error', {error})).then(() => {
-                if (!this.imageNames.has(e.name)) this.fire('styleimagemissing', {id: e.name});
+            // (A later name of a `coalesce` (`later`) fires no event: the resolvers of the entries give only an image of the style for it.)
+            Promise.resolve(this.imageResolver?.(e.name, e.later)).catch(error => this.fire('error', {error})).then(() => {
+                if (!e.later && !this.imageNames.has(e.name)) this.fire('styleimagemissing', {id: e.name});
             });
         }
         else if (e.type === 'error') this.fire('error', {error: Object.assign(new Error(e.message), e.status == null ? {} : {status: e.status, url: e.url}), ...e.source && {sourceId: e.source}});
@@ -2165,9 +2166,10 @@ export class Map {
     /**
      * Sets a function that supplies images on demand, as in MapLibre GL JS. When a style asks for an `icon-image` nothing provides, the resolver is called with
      * its name and may call `addImage` (it can be async). This is how generated icons such as highway shields work:
-     * encode what to draw in the name, and build the SVG for it here.
+     * encode what to draw in the name, and build the SVG for it here. `later` is true for a name after the first of a
+     * `coalesce` of images that the map has none of (#2827).
      */
-    setMissingStyleImageResolver(resolver: ((id: string) => void | Promise<void>) | null) { this.imageResolver = resolver; return this; }
+    setMissingStyleImageResolver(resolver: ((id: string, later?: boolean) => void | Promise<void>) | null) { this.imageResolver = resolver; return this; }
 
     // ---- queries ----
     /** (`then` makes the result from the answer. The promise that the caller gets is kept, so that `drop` can find it.) */

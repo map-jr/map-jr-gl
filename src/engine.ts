@@ -131,7 +131,8 @@ export type EngineEvent =
     /** A frame at a new canvas size has been drawn. */
     | {type: 'resized'; width: number; height: number; dpr: number; /** The size of the drawing buffer, which the browser can clamp (#950). */ buffer: [number, number]}
     | {type: 'result'; id: number; value?: unknown; error?: string}
-    | {type: 'imagemissing'; name: string}
+    /** `later`: a name after the first of a `coalesce` of images, which the page gives when it is an image of the style (#2827). */
+    | {type: 'imagemissing'; name: string; later?: boolean}
     | {type: 'error'; message: string; source?: string; /** For a failed request: its HTTP status (0 when it got no response) and URL. */ status?: number; url?: string}
     /** After `tileReport`: a step of a tile (`req`, `ans`, `up`, `miss`, `fail`, `drop`, `rebuild`), or, with `kind` `frame`, the tile slots of the view in a frame. `t`: the engine's clock, in ms. */
     | {type: 'tile'; key: string | string[]; kind: string; t: number; error?: string}
@@ -938,15 +939,18 @@ export class Engine {
     private icon = (name: string) => {
         // `coalesce` with images: the first image that the map has, or a variant of a template (it is made when it is
         // asked for). With none, the first name is the image that is missing, as in MapLibre GL JS.
+        const all = name.split(IMAGE_OR);
         name = pickImage(name, n => this.images.has(n) || this.sprite && Object.hasOwn(this.sprite.icons, n) || Object.hasOwn(this.slots, n.split(VARIANT)[0]));
         // (The name can come from data: `toString` is no icon of the sprite.)
         // An image of the style (`own`) takes the place of the sprite image of the same name: the page gives it on demand (#1199).
         const found = this.images.get(name) ?? (this.sprite && Object.hasOwn(this.sprite.icons, name) && !this.style?.own?.includes(name) ? this.sprite.icons[name] : undefined);
         // Ask the page for images the style names but nothing provides (once each, and only after the sprite has had its chance).
-        if (!found && (this.sprite || !this.spriteUrl) && !this.missing.has(name)) {
-            this.missing.add(name);
-            this.emit({type: 'imagemissing', name});
-        }
+        // (The later names of a `coalesce` are asked for too, with `later`: the page gives an image of the style that only
+        // they name, and fires no `styleimagemissing` for them, as MapLibre GL JS asks only for the first; #2827.)
+        if (!found && (this.sprite || !this.spriteUrl)) (name === all[0] ? all : [name]).forEach((n, i) => {
+            const key = i ? IMAGE_OR + n : n;
+            if (!this.missing.has(key)) { this.missing.add(key); this.emit({type: 'imagemissing', name: n, later: i > 0}); }
+        });
         return found;
     };
 

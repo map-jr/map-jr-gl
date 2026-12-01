@@ -2215,6 +2215,21 @@ for (const renderer of renderers) {
             ofStyle === '#f80' && onDemand[0] && !onDemand[1] && overridden === '#0f0' && back === '#f80' && !styleGone.has && styleGone.kinds.includes('Image')
             && styleGone.errors.some(e => e.startsWith('[map-jr-gl] E20495 the style: the image "outside"')) && styleGone.errors.some(e => e.startsWith('[map-jr-gl] E50121 the style: the image "far" did not load')),
             JSON.stringify({ofStyle, onDemand, overridden, back, styleGone}));
+        // #2827: a `coalesce` of images draws an image of the style that only its later part names, after a name that the
+        // style does not have and after an image that does not load. No other layer asks for it.
+        const fallback = {};
+        for (const [first, colour] of [['not-in-the-style', '#0af'], ['gone', '#a0f']]) {
+            await page.evaluate(([first, colour]) => {
+                const t = window.t, c = t.host.unproject({x: 450, y: 300});
+                t.host.update(t.spec = {...t.spec, style: {...t.style, metadata: {...t.style.metadata, 'map-jr:images': {plate: t.square(colour), gone: '/no-such-style-image-2827.png'}},
+                    sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                    layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': ['coalesce', ['image', first], ['image', 'plate']], 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]}});
+            }, [first, colour]);
+            fallback[first] = await shows(colour);
+        }
+        await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, style: t.style}); });
+        check(`[${renderer}] coalesce of images draws an image of metadata["map-jr:images"] that only its second part names, after a missing image and after an image that does not load (#2827)`,
+            fallback['not-in-the-style'] === '#0af' && fallback.gone === '#a0f', JSON.stringify(fallback));
 
         // A sprite of the description (#495): added to the sprite of the style, its images named `id:name` in icon-image,
         // a relative URL is relative to the page, a sprite that does not load is an error and the other sprite is drawn,
