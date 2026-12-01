@@ -403,6 +403,10 @@ two entries one after the other, one drawn with `colorScheme: 'light'` and one w
 the label of the entry, and a sun or a moon on the picture marks the form. Their accessible names add the form, for
 example "Paper, Dark", with the texts `StylesControl.Light` and `StylesControl.Dark` of `locale`.
 
+`colorSchemes` is a field of each entry (the objects of `entries`). It is not an option of `styles()`, it is not a field of
+the description, and no field `colorScheme` exists on an entry. The development build warns about `colorScheme` on an
+entry, and about `colorScheme` or `colorSchemes` on the options of `styles()`, because the control ignores them.
+
 A choice of a picture sets `style`, `terrain`, `globalState` and `colorScheme` of the description with one `patch`,
 calls `onStyleChange` when the entry changed, and calls `onColorSchemeChange` of the description when the scheme changed. A choice of the other
 form of the current entry changes only the scheme, and keeps the terrain and the global state of the entry. The picture of the current style and the current scheme is marked
