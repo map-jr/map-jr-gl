@@ -94,7 +94,8 @@ const glConstants = {
     name: 'gl-constants',
     transform(code, id) {
         if (!/\/src\/[^/]+\.ts$/.test(id)) return null;
-        const edits = inlineGlConstants(code);
+        // (The standalone builds put the source of the built worker into src/loader.ts as one line (`workerConst` below). It is minified code, where a variable can be named `gl`: its line is not scanned.)
+        const edits = inlineGlConstants(id.endsWith('/src/loader.ts') ? code.replace(/^(const|var|let) __WORKER_SRC__\b.*$/m, m => ' '.repeat(m.length)) : code);
         if (!edits.length) return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of edits) edited.overwrite(start, end, text);
