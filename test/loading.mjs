@@ -94,7 +94,7 @@ for (const [what, query] of [['same origin', ''], ['another origin', `&from=http
     await page.close();
 }
 // A policy without blob: workers: each blob worker fails and starts from the URL (#325).
-// (The demo server sends no-store, so each of the 3 workers requests the file, plus the one fetch for the blob.)
+// (The demo server sends no-store, so each start-up worker requests the file, plus the one fetch for the blob.)
 {
     const page = await browser.newPage({viewport: {width: 800, height: 500}});
     let asked = 0, blocked = 0;
@@ -107,7 +107,10 @@ for (const [what, query] of [['same origin', ''], ['another origin', `&from=http
     await page.goto(base);
     const ok = await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000}).then(() => true, () => false);
     const renderer = ok ? await page.evaluate(() => window.map.renderer) : 'did not load';
-    check('start-up under worker-src \'self\': one error at most per start-up worker, and one request more than the workers', ok && renderer === 'worker' && asked <= 4 && blocked <= 3, `renderer=${renderer} requests=${asked} errors=${blocked}`);
+    // The start-up workers are the tile workers (src/loader.ts: max(1, min(4, cores - 2))) and the engine worker.
+    const cores = await page.evaluate(() => navigator.hardwareConcurrency || 4);
+    const workers = Math.max(1, Math.min(4, cores - 2)) + 1;
+    check('start-up under worker-src \'self\': one error at most per start-up worker, and one request more than the workers', ok && renderer === 'worker' && asked <= workers + 1 && blocked <= workers, `renderer=${renderer} cores=${cores} requests=${asked} errors=${blocked}`);
     await page.close();
 }
 // A blob URL of a worker is never revoked while a worker still loads it, and a map made after the revoke starts (#782).
