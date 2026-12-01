@@ -160,7 +160,10 @@ const partImport = /(?<=\(\) => )import\('\.\/([\w-]+)\.ts'\)/g;
 // is the contour lines and 3D terrain (src/dem.ts, #1849), the part `query` has the queries of the tiles (src/query.ts, #2342),
 // and the part `crs` has the projection of a CRS of `addProjection` (src/crs.ts, #1729).
 // A package is in the file of the part that imports it: the decoder of MapLibre Tiles (`@maplibre/mlt`) is in the part `mlt` (#1436).
-const partOwn = /(^\.|\/src)\/(contour|terrain|query|crs)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
+// The small functions of src/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
+// `new Error`, and the functions of the messages) are copied into the part too: the worker file need not export them,
+// and the module has no state that two copies could split (#2596).
+const partOwn = /(^\.|\/src)\/(contour|terrain|query|crs|requests)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
 const workerParts = [...readFileSync('src/parts.ts', 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('\.\/([\w-]+)\.ts'\),$/gm)].map(m => ({name: m[1], file: m[2]}));
 if (!workerParts.length) throw new Error('build.mjs: src/parts.ts has no parts.');
 /**
@@ -263,10 +266,27 @@ const run = (options, define = {__WORKER_SRC__: '""'}, plugins = []) => build({
 const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker', fileName: () => 'map-jr-gl-worker.js'}, plain = {generatedCode: {symbols: false}};
 await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
 const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
-await run({lib: workerLib, rollupOptions: {output: plain}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes]);
+const workerExports = new Set();
+await run({lib: workerLib, rollupOptions: {output: plain}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
+// A part reads each name that it imports from the worker file (`MapJrWorker`). A name that the worker file does not export
+// would be undefined there when the part runs, so the build stops (#2596).
+const partImports = part => {
+    const missing = [];
+    // (After the other plugins, which can add imports: scripts/message-codes.mjs adds those of src/requests.ts.)
+    return {name: 'part-imports', transform: {order: 'post', handler(code, id) {
+        if (!/\/src\/[\w-]+\.ts$/.test(id)) return null;
+        for (const n of parseAst(code, {lang: 'ts'}).body) {
+            if (n.type !== 'ImportDeclaration' || n.importKind === 'type' || !/^\.\/|\/src\/[\w-]+\.ts$/.test(n.source.value) || partOwn.test(n.source.value)) continue;
+            for (const sp of n.specifiers) if (sp.type === 'ImportSpecifier' && sp.importKind !== 'type' && !workerExports.has(sp.imported.name)) missing.push(`"${sp.imported.name}" of ${n.source.value.replace(/.*\/src\//, './')} (in ${id.replace(/.*\/src\//, 'src/')})`);
+        }
+        return null;
+    }}, buildEnd() {
+        if (missing.length) throw new Error(`build.mjs: the part ${part} imports ${missing.join(', ')}, and src/worker.ts does not export it. Export each from src/worker.ts.`);
+    }};
+};
 for (const {name, file} of workerParts) {
     await run({lib: {entry: `src/${file}.ts`, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...plain}}}, undefined, [messageCodes]);
+        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...plain}}}, undefined, [messageCodes, partImports(name)]);
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
