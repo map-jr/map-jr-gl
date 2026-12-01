@@ -5,7 +5,7 @@ import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
 import {HEIGHT_GRID} from './geo.ts';
 import {fetchWith, requestError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from './requests.ts';
-import {fetchTile, heads, type TileFetchState} from './tile-fetch.ts';
+import {fetchTile, heads, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
 import {GEOJSON_LAYER, GEOJSON_PREFIX, type GeoJSONOptions, type PreparedSource} from './geojson.ts';
 import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
@@ -229,7 +229,7 @@ export class TileBuilder {
                 this.loading.set(key, p);
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
             }
-            if (!bytes) return {layers: {}, labels: {}, expires: st.expires, etag: st.etag};
+            if (!bytes) return {layers: {}, labels: {}, expires: st.expires, etag: st.etag, empty: st.missing || req.url.startsWith(PM_PREFIX) || undefined};
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
@@ -397,7 +397,7 @@ export class PortBackend implements TileBackend {
             if (!p) return;
             this.pending.delete(e.data.id);
             if (e.data.error) p.reject(Object.assign(new Error(e.data.error), {final: e.data.final, status: e.data.status, url: e.data.url}));
-            else if (e.data.tile) p.resolve({layers: e.data.tile.layers, labels: unpackLabels(e.data.tile.labels), icons: e.data.tile.icons, z: e.data.tile.z, expires: e.data.tile.expires, etag: e.data.tile.etag, fault: e.data.tile.fault, same: e.data.tile.same});
+            else if (e.data.tile) p.resolve({layers: e.data.tile.layers, labels: unpackLabels(e.data.tile.labels), icons: e.data.tile.icons, z: e.data.tile.z, expires: e.data.tile.expires, etag: e.data.tile.etag, empty: e.data.tile.empty, fault: e.data.tile.fault, same: e.data.tile.same});
             else p.resolve(e.data.result);
         };
     }
@@ -472,7 +472,7 @@ export function serveTiles(port: Port) {
         } else if (m.type === 'load') {
             try {
                 const {tile, transfer} = await finish(await builder.loadIR(m.req), m.req);
-                port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(tile.labels), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, fault: tile.fault, same: tile.same}}, transfer);
+                port.postMessage({id: m.req.id, tile: {layers: tile.layers, labels: packLabels(tile.labels), icons: tile.icons, z: tile.z, expires: tile.expires, etag: tile.etag, empty: tile.empty, fault: tile.fault, same: tile.same}}, transfer);
             } catch (err) {
                 port.postMessage({id: m.req.id, error: (err as Error).name === 'AbortError' ? 'aborted' : String((err as Error).message), final: (err as {final?: boolean}).final, status: (err as {status?: number}).status, url: (err as {url?: string}).url});
             }

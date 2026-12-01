@@ -247,7 +247,7 @@ const map = createMap('map', {
 
 ## Convert records to points
 
-[`points(records, options)`](data.md#convert-records-to-points) from `@map-jr/map-jr-gl` returns a GeoJSON
+[`points(records, options)`](../reference/exports.md#points) from `@map-jr/map-jr-gl` returns a GeoJSON
 `FeatureCollection` with a point for each record. It needs no map, so a server can call it too.
 
 ```js
@@ -1602,7 +1602,7 @@ map.on('load', () => {
 
 - [`data`](../reference/description.md#data), [`sources`](../reference/description.md#sources) and
   [`hoverState`](../reference/description.md#hoverstate) in the reference of the description.
-- [`update` and `patch`](../reference/map.md#update) for `update` and `patch`.
+- [`update`](../reference/map.md#update) and [`patch`](../reference/map.md#patch) to change the data of a map.
 - [Markers and popups](markers-and-popups.md) for points with an image.
 - [Query what is at a position](../recipes/query.md) to find the features at a click.
 - [Changes inside the data of a source](../reference/vue.md#how-mapjr-sees-changes) for Vue.

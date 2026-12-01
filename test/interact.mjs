@@ -3255,6 +3255,34 @@ for (const mode of renderers) {
             ours.both === 2 && ours.one === 1 && JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, ml}));
     }
 
+    // A vector source with `sparse: true` draws the nearest tile above a tile that the server does not have (404), as MapLibre GL
+    // JS 6.20 does (#2761). A 204 is empty on purpose and draws nothing. Only tile 0/0/0 has a polygon over the whole tile, and
+    // the tiles of zoom 2 answer 204 or 404. A source without `sparse` leaves the map blank there.
+    for (const status of [204, 404]) {
+        const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
+        const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a];
+        const feature = [0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), 15])];
+        const body = Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, 0x12, ...len(feature), 0x28, 0x80, 0x20])]);
+        const path = `/sparse2761-${status}-${mode}/`;
+        await page.route(u => u.pathname.startsWith(path), r => r.request().url().includes('/0/0/0.') ? r.fulfill({status: 200, contentType: 'application/x-protobuf', body}) : r.fulfill({status}));
+        const draw = sparse => page.evaluate(async ([path, sparse, mode]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {v: {type: 'vector', tiles: [location.origin + path + '{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 2, ...sparse && {sparse}}},
+                layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'a', paint: {'fill-color': '#f00'}}]}});
+            await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "a vector source with sparse: true draws"')), 30000); });
+            const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            const out = Array.from(g.getImageData(Math.round(bmp.width * 0.4), Math.round(bmp.height * 0.4), 1, 1).data);
+            m.remove(); el.remove();
+            return out;
+        }, [path, sparse, mode]);
+        const on = await draw(true), off = await draw(false);
+        check(`[${mode}] a vector source with sparse: true ${status === 404 ? 'draws the nearest tile above a tile that answers 404' : 'draws nothing for a tile that answers 204'}, and one without it draws nothing (#2761)`,
+            (status === 404 ? on[0] > 200 && on[1] < 50 && on[3] === 255 : on[3] === 0) && off[3] === 0, JSON.stringify({on, off}));
+    }
+
     // A `*-translate` that is an expression or a function of the zoom is evaluated at the zoom of the map, as in
     // MapLibre GL JS (#1976). At zoom 2 the circle's interpolation gives [60, 0] (60 pixels right) and the line's
     // function with stops gives [0, 60] (60 pixels down).

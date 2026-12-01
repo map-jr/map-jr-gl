@@ -263,11 +263,13 @@ const run = (options, define = {__WORKER_SRC__: '""'}, plugins = []) => build({
 // The copy of the worker inside a standalone file contains its parts. It starts from a blob, which has no file beside
 // it: the line that names the source map goes. (It is built into a folder of its own, and only its text is used.)
 // (The globals MapJrWorker and MapJrPart are plain objects: nothing reads their Symbol.toStringTag, so the files do not set it.)
+// (Each file also sets its global on `globalThis`: Parcel wraps a file that it copies in a function, where `var MapJrWorker` is not global, #1868.)
 const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker', fileName: () => 'map-jr-gl-worker.js'}, plain = {generatedCode: {symbols: false}};
+const global = name => ({...plain, footer: `globalThis.${name}=${name};`});
 await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
 const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
 const workerExports = new Set();
-await run({lib: workerLib, rollupOptions: {output: plain}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
+await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
 // A part reads each name that it imports from the worker file (`MapJrWorker`). A name that the worker file does not export
 // would be undefined there when the part runs, so the build stops (#2596).
 const partImports = part => {
@@ -286,7 +288,7 @@ const partImports = part => {
 };
 for (const {name, file} of workerParts) {
     await run({lib: {entry: `src/${file}.ts`, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...plain}}}, undefined, [messageCodes, partImports(name)]);
+        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, partImports(name)]);
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the

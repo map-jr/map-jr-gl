@@ -123,6 +123,7 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - This library takes the weight and style words out of each name (`Open Sans Bold` is the family `Open Sans`, where MapLibre GL JS asks for a family named `Open Sans Bold`).
 - This library quotes every name except a CSS generic family keyword (MapLibre GL JS leaves nearly every name unquoted, and a name that is not a valid CSS identifier, such as one that starts with a digit, makes the font string invalid).
 - This library tries `fontFamily` after the list, where MapLibre GL JS tries `sans-serif`.
+- MapLibre GL JS shapes the whole text of `text-field`. This library draws the first 1000 characters of a label and leaves out the rest, because the time to break a long text into lines grows with the square of its length. An image in the text counts as one character. The map warns once (E2732) when it cuts a label.
 - MapLibre GL JS uses `localIdeographFontFamily` alone for ideographs of the default font stack. This library draws them with the same family list, so the option `localIdeographFontFamily` of `new Map()` and of `setStyle` (`@map-jr/map-jr-gl/maplibre-compat`) has no effect. This is a decision and will stay.
 
 ### Images in `format` text
@@ -259,6 +260,11 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 
 - **MapLibre GL JS:** The nearest tile above it is drawn in its place.
 - This library does the same, for raster and elevation tiles.
+
+### A vector tile that the server does not have, and the source property `sparse`
+
+- **MapLibre GL JS:** A `vector` source with `sparse: true` (in the style or in its TileJSON) draws the nearest ancestor tile in place of a tile that the server answers with 404, at most 10 levels up and not above `minzoom`. MapLibre GL JS 6.20 does this for 404 only: a response of 204 stays an empty tile there. Without `sparse`, a 404 leaves the area blank.
+- **This library (both entries):** The same: with `sparse: true`, a tile with a 404 response, or without a tile in a PMTiles archive, is drawn from the nearest ancestor tile that has data, the way a raster tile that the server does not have is (see above). A 204 is an empty tile and draws nothing. MapLibre GL JS cuts the ancestor to the missing tile; this library draws the ancestor clipped to the area of the missing tile, so the lines and labels of the ancestor are those of its own zoom. A source without `sparse` leaves the area blank.
 
 ### An empty tile (204) and the source property `emptyResponse`
 
