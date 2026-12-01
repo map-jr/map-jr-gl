@@ -4,7 +4,7 @@ import {callouts} from './build/callouts';
 import {formatFences, liveExamples, transformPage, repositoryUrl} from './build/markdown';
 import {libraryFolder} from './build/library';
 import {navFile, readNav, routeOf, sourceDirOf} from './build/nav';
-import {writeStylePages} from './build/styles';
+import {styleShields, writeStylePages} from './build/styles';
 import {variantHeadScript} from './build/variants';
 
 const nav = readNav();
@@ -65,6 +65,8 @@ export default defineNuxtConfig({
             sections: nav,
             // The styles of the switch of /styles (build/styles.ts).
             styles: nav.some(section => section.generated) ? writeStylePages() : [],
+            // The road shields of the home page (build/styles.ts).
+            shields: nav.some(section => section.generated) ? styleShields() : undefined,
         },
     },
     // Each file of dist/ is a chunk of its own with "map-jr-gl" in its name, so that the network panel of the browser shows

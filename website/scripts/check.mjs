@@ -1058,7 +1058,7 @@ try {
             await page.locator('[data-home-block]').click();
             const blockedText = await page.getByText('The page drew no frame for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
             check('home page: the button of the demo "Worker" blocks the page and reports it', blockedText);
-            // The shields of the section of the styles grow with the route number.
+            // The shields of the section of the styles take the template for the number of characters of the route number (2 to 4: a wider shield).
             const shieldWidth = () => page.locator('[data-home-shields] svg').first().evaluate(element => element.getBoundingClientRect().width);
             const narrow = await shieldWidth();
             await page.locator('[data-home-route]').fill('1234');
