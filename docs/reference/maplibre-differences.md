@@ -159,6 +159,11 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **MapLibre GL JS:** Changes gradually, tile by tile.
 - **This library:** The library decides about four times each second. Labels fade between decisions.
 
+### The text of a label with an icon while the map moves
+
+- **MapLibre GL JS:** An upright icon that is not a distance field (`sdf`) is drawn on whole device pixels, and its text on fractions of a pixel. While the map pans slowly, the text moves by up to one device pixel against its icon, for example the number on a road shield.
+- **This library (both entries):** The icon is on whole device pixels in the same way. While the map moves, the text of the label moves by the same step as its icon, so that the number keeps its place on the shield. At rest, about 200 ms after the last move, the text is where MapLibre GL JS draws it.
+
 ### Feature queries
 
 - **MapLibre GL JS:** `queryRenderedFeatures` and `querySourceFeatures` return their result synchronously.

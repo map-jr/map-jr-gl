@@ -4,7 +4,7 @@ import {compileProp, paintT, sizeT, type Prop} from './expr.ts';
 import type {Sky} from './resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
 import {CELL, CELL_HEAD, LINE_VERTEX, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from './tile.ts';
-import type {Placed, RenderItem} from './placement.ts';
+import type {Placed, PlacedIcon, RenderItem} from './placement.ts';
 import {demUnpack, type DemEncoding} from './elevation.ts';
 import {lineMiddle, BASELINE, EM, SDF_BUFFER, SDF_RADIUS, type GlyphAtlas} from './text.ts';
 
@@ -577,6 +577,19 @@ type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'terrain'
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
  */
 const second = (q: number[] | undefined, k: number, u: number, v: number) => q && q.length > 4 ? q[4 + k] * u * u + q[6 + k] * u * v + q[8 + k] * v * v : 0;
+/**
+ * How far an upright icon moves on the screen (x, y) so that its corner is on a whole device pixel: between pixels, the
+ * texture filter would smear fine detail such as a one-pixel outline into its neighbors. A distance field has no such
+ * detail, and MapLibre GL JS draws it where it falls. While the map moves, the text of the label moves by as much, so
+ * that the number of a road shield keeps its place on the shield when the map pans by fractions of a pixel. MapLibre
+ * GL JS moves the text by fractions of a pixel and the icon by whole pixels, and its number wiggles against its shield.
+ * At rest the text is where MapLibre GL JS draws it.
+ */
+const iconSnap = (i: PlacedIcon | undefined, dpr: number) => {
+    if (!i || i.angle !== 0 || i.color) return [0, 0];
+    const at = (v: number) => Math.round(v * dpr) / dpr - v;
+    return [at(i.x - i.w / 2), at(i.y - i.h / 2)];
+};
 /** The shaders of each program. The part for elevation data adds the program `terrain` when it loads (#1849), the globe adds `halo`, and the part `layers` adds the programs of its layer types (#2215). */
 export const SHADERS: Partial<Record<ProgramName, string[]>> & typeof BUILTIN = BUILTIN;
 // A line with a `step` gradient has a program of its own, which is linked at its first use and not with the others:
@@ -2032,7 +2045,7 @@ export class GLRenderer {
         const plainAt: number[] = [], customAt: number[] = [], textAt: number[] = [];
         this.iconQuads(labels, false, s.icon, s, cuts, plainAt);
         const icons = this.iconQuads(labels, true, s.icon, s, cuts, customAt, plainAt[plainAt.length - 1]);
-        const quads = this.textQuads(labels, s.tr.pitch, cuts, textAt); // shaping may add glyphs, so build quads before uploading the atlas
+        const quads = this.textQuads(labels, s.tr.pitch, cuts, textAt, s.moving); // shaping may add glyphs, so build quads before uploading the atlas
         if (this.sdfVersion !== s.atlas.version) this.glyphs(s.atlas);
         if (icons.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteBuf); gl.bufferData(gl.ARRAY_BUFFER, icons, gl.DYNAMIC_DRAW); }
         if (quads.length) { gl.bindBuffer(gl.ARRAY_BUFFER, this.textBuf); gl.bufferData(gl.ARRAY_BUFFER, quads, gl.DYNAMIC_DRAW); }
@@ -2208,11 +2221,8 @@ export class GLRenderer {
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
                 const gx = i.gx ?? [0, 0, sw, i.w], gy = i.gy ?? [0, 0, sh, i.h];
                 const col = i.color ? P[5] ?? i.color : nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy ? [sx, sy, sw * 4096 + sh, -3] : plain, hw = i.w / 2, hh = i.h / 2;
-                // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
-                // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
-                // MapLibre GL JS draws it where it falls.
-                const ox = i.angle === 0 && !i.color ? snap(i.x - hw) - (i.x - hw) : 0, oy = i.angle === 0 && !i.color ? snap(i.y - hh) - (i.y - hh) : 0;
-                const x = i.x + ox, y = i.y + oy;
+                // (Upright icons are placed on whole device pixels: see `iconSnap`.)
+                const [ox, oy] = iconSnap(i, dpr), x = i.x + ox, y = i.y + oy;
                 // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y and the side.)
                 const gc = i.corners, at = (px: number, py: number) => {
                     const tx = px / i.w + 0.5, ty = py / i.h + 0.5;
@@ -2244,7 +2254,7 @@ export class GLRenderer {
                 const l = labels[j], shaped = l.shaped;
                 if (!shaped || l.curve || l.opacity <= 0) continue;
                 // (On the ground of a tilted map the images use the frame of their label, as its glyphs do.)
-                const near = nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr;
+                const [sx, sy] = s?.moving ? iconSnap(l.icon, dpr) : [], lx = l.x + (sx ?? 0), ly = l.y + (sy ?? 0), near = nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr;
                 shaped.lines.forEach((line, row) => {
                     if (!line.glyphs?.some(g => g.image)) return;
                     const justify = l.justify ?? l.src.justify;
@@ -2254,11 +2264,11 @@ export class GLRenderer {
                         const img = g.image ? lookup(g.image) : undefined;
                         if (img && !!img.custom === custom) {
                             const w = g.advance * k, h = g.imageHeight! * k, cx = (pen + g.advance / 2) * k, cy = (mid + (g.dy ?? 0)) * k;
-                            const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
+                            const x0 = flat ? snap(lx + cx - w / 2) - lx : cx - w / 2, y0 = flat ? snap(ly + cy - h / 2) - ly : cy - h / 2;
                             room(54);
                             for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
                                 const dx = x0 + ux * w, dy = y0 + uy * h;
-                                vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, near && img.pixelRatio === dpr ? still2 : plain);
+                                vertex(lx + dx * cos + dy * nx + second(fr, 0, dx, dy), ly + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, near && img.pixelRatio === dpr ? still2 : plain);
                             }
                         }
                         pen += g.advance + l.src.spacing * EM;
@@ -2272,8 +2282,11 @@ export class GLRenderer {
 
     /** Kept between frames and grown when necessary: text is rebuilt on each frame, and must not make garbage. */
     private textData = new ArrayBuffer(0);
-    /** Writes the glyphs of `labels`. `starts` receives the vertex where each layer of `cuts` begins, and the end (see `iconQuads`). */
-    private textQuads(labels: Placed[], pitch: number, cuts: number[], starts: number[]): Uint8Array {
+    /**
+     * Writes the glyphs of `labels`. `starts` receives the vertex where each layer of `cuts` begins, and the end (see
+     * `iconQuads`). `moving`: the map moves, and text moves with the icon of its label (see `iconSnap`).
+     */
+    private textQuads(labels: Placed[], pitch: number, cuts: number[], starts: number[], moving?: boolean): Uint8Array {
         let glyphCount = 0;
         for (const l of labels) if (l.shaped) for (const line of l.shaped.lines) glyphCount += line.glyphs!.length;
         if (this.textData.byteLength < glyphCount * 6 * 36) this.textData = new ArrayBuffer(Math.ceil(glyphCount * 1.5) * 6 * 36);
@@ -2310,6 +2323,8 @@ export class GLRenderer {
             const shaped = l.shaped;
             // (Text on the ground of a tilted map has a frame in the place of its angle: see `Placed.frame`.)
             const s = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, src = l.src;
+            // (While the map moves, the text moves with the icon of its label onto whole device pixels: see `iconSnap`.)
+            const [ox, oy] = moving ? iconSnap(l.icon, this.dpr) : [], lx = l.x + (ox ?? 0), ly = l.y + (oy ?? 0);
             // Where the halo's outer edge sits in distance-field units, limited by how far the field extends.
             // (A paint value that is the same for the layer is the one of this frame, so that it transitions: see `paint`.)
             const P = this.paint.get(l.layer) ?? [], col = P[0] ?? src.color, halo = P[1] ?? src.halo, a = 255 * l.opacity * (P[4] ?? l.alpha ?? 1);
@@ -2333,7 +2348,7 @@ export class GLRenderer {
                     const keep = [c0, c1, c2, gamma, haloGamma, hedge], gs = g.scale ?? 1;
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
                     if (gs !== 1) { gamma /= gs; haloGamma /= gs; if (hedge < 2) hedge = 0.75 - hw / (s * gs) / SDF_RADIUS; }
-                    glyph(g, l.x + curve[i * 3], l.y + curve[i * 3 + 1], Math.cos(ga) * along, Math.sin(ga) * along, x0, y0, x0 + g.w * k, y0 + g.h * k, l.ground?.[i * 3 + 1], l.ground?.[i * 3 + 2]);
+                    glyph(g, lx + curve[i * 3], ly + curve[i * 3 + 1], Math.cos(ga) * along, Math.sin(ga) * along, x0, y0, x0 + g.w * k, y0 + g.h * k, l.ground?.[i * 3 + 1], l.ground?.[i * 3 + 2]);
                     [c0, c1, c2, gamma, haloGamma, hedge] = keep;
                 }
                 continue;
@@ -2345,7 +2360,7 @@ export class GLRenderer {
                     const mid = (i + 0.5) * shaped.lineHeight - shaped.width / 2;
                     shaped.lines[i].glyphs!.forEach((g, j) => {
                         const t = at[j] - shaped.height / 2, x0 = ((up[j] ? -mid - g.advance / 2 : t) + g.left - B) * s, y0 = ((up[j] ? t + 10 + EM * BASELINE : mid + EM * BASELINE) - g.top - B) * s;
-                        if (g.w) glyph(g, l.x, l.y, up[j] ? cos : nx, up[j] ? sin : ny, x0, y0, x0 + g.w * s, y0 + g.h * s, up[j] ? nx : -cos, up[j] ? ny : -sin);
+                        if (g.w) glyph(g, lx, ly, up[j] ? cos : nx, up[j] ? sin : ny, x0, y0, x0 + g.w * s, y0 + g.h * s, up[j] ? nx : -cos, up[j] ? ny : -sin);
                     });
                 });
                 continue;
@@ -2362,11 +2377,11 @@ export class GLRenderer {
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
                             gamma /= k; haloGamma /= k; if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
-                            glyph(g, l.x, l.y, cos, sin, x0, y0, x0 + g.w * k * s, y0 + g.h * k * s, nx, ny);
+                            glyph(g, lx, ly, cos, sin, x0, y0, x0 + g.w * k * s, y0 + g.h * k * s, nx, ny);
                             [c0, c1, c2, gamma, haloGamma, hedge] = keep;
                         } else {
                             const x0 = (pen + g.left - B) * s, y0 = (baseline - g.top - B) * s;
-                            glyph(g, l.x, l.y, cos, sin, x0, y0, x0 + g.w * s, y0 + g.h * s, nx, ny);
+                            glyph(g, lx, ly, cos, sin, x0, y0, x0 + g.w * s, y0 + g.h * s, nx, ny);
                         }
                     }
                     pen += g.advance + step;
