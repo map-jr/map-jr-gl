@@ -372,9 +372,13 @@ A value (`ImageInput`) is one of these:
 | Value | The image |
 |---|---|
 | An SVG document as a string (`'<svg …>…</svg>'`) | The SVG, drawn at the pixel density of the screen. Its size in CSS pixels is that of its `viewBox`, or else of its `width` and `height` attributes. |
-| The URL of an image, as a string | The image at that URL. The server of the image must permit the request (CORS). |
+| The URL of an image, as a string | The image at that URL. The server of the image must permit the request (CORS). An SVG file has the size of an SVG document as a string (see below). |
 | An `ImageBitmap`, a canvas, an image element or `ImageData` | The pixels of the object. |
 | `{image, width, height, pixelRatio}` | One of the values above as `image`, with its size in CSS pixels. `stretchX`, `stretchY`, `content`, `textFitWidth` and `textFitHeight` work as in `addImage` of MapLibre GL JS. |
+
+An SVG file from a URL is read as text, up to 200 000 bytes, so that it has the size of an SVG document given as a
+string. A longer SVG file has the size that the browser gives it, which is 150 × 150 CSS pixels in Chromium when the
+file has no `width` and `height`. An SVG file from a URL is not a template, and its slots are not filled.
 
 An SVG document with slots (`{{name}}`) is a template: each feature fills the slots from its properties. See
 [An image that is a template](description.md#images) for the parameters and the limits.

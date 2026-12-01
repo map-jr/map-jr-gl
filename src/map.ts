@@ -2092,13 +2092,20 @@ export class Map {
             } else {
                 // (The request goes through `transformRequest` and the protocols with the kind `Image`, as in MapLibre GL JS.
                 // A protocol can answer with a decoded image, #651.)
-                const a = await this.answer(source, 'Image');
-                if (a.data instanceof ImageBitmap) pic = a.data;
-                else {
-                    img.referrerPolicy = a.referrerPolicy ?? '';
-                    img.crossOrigin = a.credentials === 'include' ? 'use-credentials' : 'anonymous';
-                    img.src = a.data ? URL.createObjectURL(new Blob([a.data])) : a.url!;
-                }
+                // The file is fetched once, as `loadImage` of MapLibre GL JS fetches it (CORS as for an image with `crossOrigin`).
+                // An SVG file is read as text, so that it has the size of an SVG given as text, also when it has only a
+                // `viewBox` (#2828). An image draws it, as it draws an SVG given as text: it loads no other file.
+                const res = await this.fetchAs('Image')(source);
+                if (!res.ok) throw httpError('image', source, res.status);
+                const bitmap = (res as {image?: ImageBitmap}).image, blob = bitmap ? undefined : await res.blob();
+                let svg = blob && blob.size <= MAX_SVG && (!blob.type || blob.type.includes('svg')) ? await blob.text() : '';
+                svg = /^\s*</.test(svg) ? svg.slice(Math.max(0, svg.search(/<svg\b/i))) : '';
+                if (bitmap) pic = bitmap;
+                else if (svg) {
+                    const [w, h] = svgSize(svg);
+                    width ??= w; height ??= h;
+                    try { img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sizedSVG(svg, width, height)); } catch { img.src = URL.createObjectURL(new Blob([svg], {type: 'image/svg+xml'})); }
+                } else img.src = URL.createObjectURL(blob!);
             }
             if (pic === img) try { await img.decode(); } finally { if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src); }
             // (While the image loaded, the map was removed, or the name got another image or was removed.)
@@ -2908,6 +2915,8 @@ function paddingOf(p: PaddingInput): [number, number, number, number] {
 
 /** The largest number of variants of one SVG template that a map draws. The values come from data, and the texture of the images has a fixed size. */
 const MAX_VARIANTS = 1000;
+/** The longest SVG file (in bytes) that `addImage` reads as text to find its size; a longer one is drawn at its natural size (#2828). */
+const MAX_SVG = 200_000;
 /** The style sheet of the controls, constructed once for each document (see `styles`). */
 const sheets = new WeakMap<Document, CSSStyleSheet>();
 /**
