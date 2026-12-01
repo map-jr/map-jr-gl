@@ -9,6 +9,8 @@
  * space. The code is new.
  */
 import {EXTENT, TILE_SIZE, Transform, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID} from './geo.ts';
+import {compileProp} from './expr.ts';
+import {lightOnMap, skyValues, type Scene} from './gl.ts';
 
 type V3 = [number, number, number];
 const PI = Math.PI, RAD = PI / 180, EARTH = 6371008.8;
@@ -543,4 +545,26 @@ export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
     this.globeWait = null;
     this.invalidate();
     return true;
+}
+
+/**
+ * The atmosphere around the globe, over the layers, as MapLibre GL JS's drawAtmosphere does: only for a style with a
+ * `sky`. The blend is atmosphere-blend times the change to the globe, and it fades out as the camera comes within ten
+ * heights of the atmosphere (100 km) of the ground. The sun comes from the position of `light`: with the anchor
+ * `map` it stays over one place of the globe, with `viewport` (the default) it turns with the view.
+ */
+export function drawHalo(this: any, s: Scene) {
+    const g = s.globe, tr = s.tr;
+    if (!g || !s.sky) return;
+    const v = skyValues(s.sky, tr.zoom, tr.pitch), h = 100 / 6371, x = clamp((Math.hypot(...g.cam) - 1 - h) / (9 * h), 0, 1);
+    const blend = v.atmosphere * g.t * x * x * (3 - 2 * x), gl = this.gl;
+    if (!(blend > 0)) return;
+    const light = s.light ?? {}, [, az, polar] = compileProp(light.position, 'string', [1.15, 210, 30]).eval(tr.zoom) as number[];
+    const sun = haloSun(tr, g.rays, az, polar, lightOnMap(light, tr.zoom)), u = this.use('halo', tr);
+    gl.uniformMatrix3fv(u.u_rays, false, g.rays);
+    gl.uniform3fv(u.u_cam, g.cam);
+    gl.uniform3fv(u.u_sun, sun);
+    gl.uniform2f(u.u_halo, blend, this.canvas.height / tr.height);
+    gl.bindVertexArray(this.quad);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
