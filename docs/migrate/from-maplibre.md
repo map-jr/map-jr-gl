@@ -97,9 +97,8 @@ that this page lists. The page is written for an application that uses MapLibre 
    });
    ```
 
-6. Compare the layer types and the expressions of your style with [What is not available](#what-is-not-available).
-   The map does not draw a layer type that it does not support, and an expression that it does not support returns
-   `null`.
+6. Compare the properties of your style, the options of your map and the calls of your code with
+   [What is not available](#what-is-not-available). A property that the map does not read has no effect.
 
 7. If a wrapper or a plugin imports `maplibre-gl` itself, set an alias for that name: see
    [Wrappers and plugins](wrappers.md).
@@ -109,14 +108,14 @@ that this page lists. The page is written for an application that uses MapLibre 
 | MapLibre GL JS | Map Jr. GL | Notes |
 |---|---|---|
 | `'maplibre-gl'` | `'@map-jr/map-jr-gl/maplibre-compat'` | It exports `Map`, `Marker`, `Popup`, the control classes, `LngLat`, `LngLatBounds`, `Point`, `addProtocol` and `setWorkerUrl`, and a default export with the same names. |
-| Other exports, such as `addSourceType` and `prewarm` | None | An import of a name that the entry does not export fails when the application is built. |
+| Other exports, such as `addSourceType` and `setNow` | None | An import of a name that the entry does not export fails when the application is built. |
 | `maplibre-gl/dist/maplibre-gl.css` | None | The map adds its styles to the page. |
 | `setWorkerUrl(url)`, `workerUrl` of react-map-gl | None | A URL of the worker file of MapLibre GL JS is ignored. |
 | `map.queryRenderedFeatures(...)` | `await map.queryRenderedFeatures(...)` | The arguments and the features are the same. |
 | `map.querySourceFeatures(...)` | `await map.querySourceFeatures(...)` | The arguments and the features are the same. |
 | `map.getCanvas().toDataURL()` with `preserveDrawingBuffer` | `await map.toBlob()` | See [Read the canvas with `toBlob`](#read-the-canvas-with-toblob). |
 | `map.addImage(name, image)` | `map.addImage(name, image)` | It also accepts an SVG document or a URL as the image, and returns a promise that resolves when the image is loaded. |
-| `maxPitch` up to 180 | `maxPitch` up to 180 | A higher value is limited to 180 and warns in the development build, where MapLibre GL JS throws. Above 90, `setCenterElevation` keeps the camera above the ground. |
+| `maxPitch` up to 180 | `maxPitch` up to 180 | A higher value is limited to 180 and warns in the development build, where MapLibre GL JS throws. Above 90, see [`maxPitch`](../reference/maplibre-differences.md#maxpitch-setmaxpitch). |
 | `setRoll(roll)` | `setRoll(roll)` | The same. A drag with Ctrl and the right button does not roll the map, and `rollEnabled` has no effect. |
 | The `pmtiles` protocol of the PMTiles library | None | A source URL that starts with `pmtiles://` works with no plugin. |
 | `setRTLTextPlugin(...)` | None | Accepted with no effect. The browser shapes right-to-left text. |
@@ -173,10 +172,13 @@ async function download() {
 }
 ```
 
-### A custom layer needs the main-thread renderer
+### A custom layer moves the map to the main thread
 
-The map draws in a worker where the browser permits it, and a custom layer (`type: 'custom'`) cannot draw there.
-Create the map with `renderer: 'main'`. Without it, `addLayer` adds nothing.
+The map draws in a worker where the browser permits it, and a custom layer (`type: 'custom'`) needs the WebGL context
+of the page. A map with the default `renderer: 'auto'` starts again on the main thread at its first custom layer and
+keeps its camera, style and state, and the new engine loads the tiles again. Create the map with `renderer: 'main'` when
+the page adds custom layers, so that the map starts only once. See
+[Custom layers](../reference/maplibre-differences.md#custom-layers).
 
 ```js
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -197,10 +199,12 @@ const map = new Map({
 map.on('load', () => map.addLayer(overlay));
 ```
 
-### Private members do not exist
+### Most private members do not exist
 
-The map has no `map.transform` and no `map.painter`. A plugin that reads private members of MapLibre GL JS does not
-work, and a plugin that uses only public methods usually does.
+The map has the private members that wrappers read, such as `map.transform` (a copy of the camera) and `map.style._loaded`,
+and not the others, such as `map.painter` or `map.style._layers`. A plugin that reads another private member of MapLibre GL
+JS does not work, and a plugin that uses only public methods usually does. See
+[Private members that wrappers read](../reference/maplibre-differences.md#private-members-that-wrappers-read).
 
 Before:
 
@@ -211,7 +215,7 @@ const map = new Map({
   container: 'map',
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
 });
-map.on('moveend', () => console.log(map.transform.zoom));
+map.on('load', () => console.log(Object.keys(map.style._layers)));
 ```
 
 After:
@@ -223,7 +227,7 @@ const map = new Map({
   container: 'map',
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
 });
-map.on('moveend', () => console.log(map.getZoom()));
+map.on('load', () => console.log(map.getStyle().layers.map(layer => layer.id)));
 ```
 
 ### The style is not validated
@@ -234,8 +238,9 @@ value or an expression of the wrong type, and for an unknown paint or layout pro
 turns off the check of the required fields, of the values and of the expressions.
 
 > [!WARNING]
-> A mistake in the style that MapLibre GL JS reports with an `error` event, such as a value of the wrong type, fires no
-> `error` event here. Validate a style that you write yourself with `@maplibre/maplibre-gl-style-spec`.
+> The production build fires no `error` event for a mistake in the style that MapLibre GL JS reports, such as a value of
+> the wrong type. Validate a style that you write yourself with `@maplibre/maplibre-gl-style-spec`, or run the
+> development build.
 
 ```js
 import {Map} from '@map-jr/map-jr-gl/maplibre-compat';
@@ -251,8 +256,8 @@ map.on('load', () => {
     type: 'geojson',
     data: {type: 'Point', coordinates: [-74.0065, 40.7085]},
   });
-  // 'circle-colour' is not a paint property. The map fires no error event,
-  // and the circle has the default color.
+  // 'circle-colour' is not a paint property. The production build fires no
+  // error event, and the circle has the default color.
   map.addLayer({
     id: 'stops',
     type: 'circle',
@@ -273,7 +278,6 @@ wrappers and plugins that run with this library, and their types.
 The library does not have these parts of MapLibre GL JS, among others:
 
 - A drag that rolls the map (`rollEnabled`) and the roll in the compass of `NavigationControl` (`visualizeRoll`).
-- Custom layers with the worker renderer.
 
 See [MapLibre differences](../reference/maplibre-differences.md) for the full list of differences and of everything that
 is not available, and [The compat entry](../reference/maplibre-compat.md) for every member of `Map`.

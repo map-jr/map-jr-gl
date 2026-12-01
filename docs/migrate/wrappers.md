@@ -59,12 +59,12 @@ in the bundler or in an import map. The code of the wrapper does not change.
 |---|---|---|
 | `@vis.gl/react-maplibre` | 8.1.3 | Runs with a map, a source, a layer, a marker, a popup and a control, and with a controlled view. |
 | `react-map-gl/maplibre` of react-map-gl | 8 | Runs in one application. The components of the table row above were not run with it. |
-| react-map-gl | 7 | Does not work: it reads the private `map.transform` and throws a `TypeError`. Upgrade to version 8. |
+| react-map-gl | 7 | Not run. Version 7 reads the private `map.transform`, which the compat map did not have when it was last run: it threw a `TypeError`. The member exists now, as a copy of the camera. Use version 8. |
 | `@indoorequal/vue-maplibre-gl` | 9.0.1 | Runs with a map, a source, a layer, a marker and a control. |
-| `vue-maplibre-gl` | 5.6.1 | Not run. It calls `setRenderWorldCopies`, which has no effect here. |
+| `vue-maplibre-gl` | 5.6.1 | Not run. Every method and export that it uses exists. |
 | `svelte-maplibre` | 2.0.1 | Not run. It builds and the `config` that it reads exists. Its `pmtiles://` sources call `addProtocol('pmtiles')`, which warns once in the development build because the library reads those URLs itself. |
-| `svelte-maplibre-gl` | 2.2.1 | Builds, and `Hash` works. The map does not start: the wrapper reads `map.style._loaded` and `map.transform`, which are missing here. |
-| `@maplibre/ngx-maplibre-gl` | 22.3.1 | Not run. It calls `setRenderWorldCopies`, `setAnisotropicFilterPitch` and `setCenterElevation`. |
+| `svelte-maplibre-gl` | 2.2.1 | Runs with a map, a layer, a marker, a control and `Hash`. The wrapper reads `map.style._loaded` and `map.transform`, which exist here. |
+| `@maplibre/ngx-maplibre-gl` | 22.3.1 | Not run. Every method and export that it uses exists. `setCenterElevation` takes effect only after `setCenterClampedToGround(false)`, as in MapLibre GL JS. |
 | `@maptiler/sdk` | 4.2.1 | Not run. |
 
 "Runs" means that a page with the wrapper renders the map with this library and that its components work. "Not run"
@@ -106,7 +106,7 @@ export function StationMap() {
 ## Plugins
 
 A plugin that calls only public methods of MapLibre GL JS usually works. A plugin that reads private members, such
-as `map.transform` or `map.painter`, does not. These plugins run with this library:
+as `map.painter` or `map.style._layers`, does not. These plugins run with this library:
 
 | Plugin | Version |
 |---|---|
