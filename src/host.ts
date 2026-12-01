@@ -1011,7 +1011,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         putImages();
         styleCode = given == null ? undefined : import('./style-images.ts').then(m => {
             if (!alive || turn !== styleTurn) return;
-            fromStyle = m.styleImages(style, message => { if (alive) map.fire('error', {error: new Error(message)}); }, asked);
+            fromStyle = m.styleImages(style, message => { if (alive) map.fire('error', {error: new Error(message)}); }, asked, map.styleBase);
             putImages();
         }, () => { if (alive && turn === styleTurn) map.fire('error', {error: new Error('[map-jr-gl] E495 the style: the code for the images in metadata["map-jr:images"] did not load, and the map draws the style without them. Check that the files of the library are served next to it.')}); });
         // (The description of this moment: it can have changed while the style loaded.)

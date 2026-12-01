@@ -220,7 +220,10 @@ export class Map {
     private isLoaded = false;
     private moving = false;
     protected ready = false;
-    protected styleBase = '';
+    /** The URL that the relative URLs of the style are joined to: the URL of the style, or of the page (read by `host.ts`).
+     * @internal
+     */
+    styleBase = '';
     /** A drag with the mouse or one finger moves the map. */
     readonly dragPan = new InteractionHandler();
     /** The scroll wheel and the trackpad zoom the map. */

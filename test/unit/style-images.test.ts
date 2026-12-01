@@ -55,3 +55,12 @@ test('style images: the names of the SVG templates are given apart, because the 
     assert.deepEqual(Object.keys(out), ['plain', 'pin', 'sized', 'url']);
     assert.deepEqual([...now], ['pin', 'sized']);
 });
+
+test('style images: a relative URL is resolved against the base of the style, and an SVG or a data URL is not (#2830)', () => {
+    const out = styleImages(style({a: 'icons/a.png', b: {image: '../b.png', width: 4}, c: square('#000'), d: 'data:image/png;base64,AA', e: 'https://x.test/e.png'}), () => {}, undefined, 'https://styles.test/s/style.json');
+    assert.equal(out.a, 'https://styles.test/s/icons/a.png');
+    assert.deepEqual(out.b, {image: 'https://styles.test/b.png', width: 4});
+    assert.equal(out.c, square('#000'));
+    assert.equal(out.d, 'data:image/png;base64,AA');
+    assert.equal(out.e, 'https://x.test/e.png');
+});
