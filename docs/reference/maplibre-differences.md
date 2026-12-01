@@ -260,6 +260,11 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **MapLibre GL JS:** The nearest tile above it is drawn in its place.
 - This library does the same, for raster and elevation tiles.
 
+### A vector tile that the server does not have, and the source property `sparse`
+
+- **MapLibre GL JS:** A `vector` source with `sparse: true` (in the style or in its TileJSON) draws the nearest ancestor tile in place of a tile that the server answers with 404, at most 10 levels up and not above `minzoom`. MapLibre GL JS 6.20 does this for 404 only: a response of 204 stays an empty tile there. Without `sparse`, a 404 leaves the area blank.
+- **This library (both entries):** With `sparse: true` (in the style or in its TileJSON), a tile with a 404 or a 204 response, or without a tile in a PMTiles archive, is drawn from the nearest ancestor tile that has data, the way a raster tile that the server does not have is (see above). MapLibre GL JS cuts the ancestor to the missing tile; this library draws the ancestor clipped to the area of the missing tile, so the lines and labels of the ancestor are those of its own zoom. A source without `sparse` leaves the area blank.
+
 ### An empty tile (204) and the source property `emptyResponse`
 
 - **MapLibre GL JS:** A response of HTTP 204 is an empty tile, and nothing is drawn there. Version 6.17 does not read the source property `emptyResponse`, so `"missing"` has the same result as the default `"blank"`.
