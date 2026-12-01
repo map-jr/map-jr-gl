@@ -2013,6 +2013,18 @@ The map draws the first 1000 characters of a label, because the time to break a 
 text-field: a label has more than 1000 characters, so the map draws its first 1000. Shorten the text that "text-field" gives.
 ```
 
+## E2867
+
+`Warning` `Main API` `Development build only`
+
+```text
+styles(): "<key>" is not an option of styles(), so it has no effect. To give an entry a light and a dark form, write "colorSchemes: true" on the entry, for example {label: "Elevation", style, colorSchemes: true}.
+```
+
+```text
+styles(): "<key>" is not an option of an entry, so it has no effect. To give an entry a light and a dark form, write "colorSchemes: true" on the entry, for example {label: "Elevation", style, colorSchemes: true}.
+```
+
 ## E10017
 
 `Warning` `Both entries`

@@ -63,8 +63,7 @@ texts[10645] = (layer, stops) => `${layer}: "color-relief-color" has ${stops} st
 texts[1712] = () => 'style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.';
 texts[648] = (where, property) => `${where}: "${property}" has no effect, because this library does not read it, while MapLibre GL JS does. Remove the property, or see docs/reference/maplibre-differences.md.`;
 texts[20648] = source => `${source}: "volatile" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
-// The code 9999 is a placeholder until the issue of this check has a number.
-texts[9999] = (where, key) => `styles(): "${key}" is not an option of ${where === 'options' ? 'styles()' : 'an entry'}, so it has no effect. To give an entry a light and a dark form, write "colorSchemes: true" on the entry, for example {label: "Elevation", style, colorSchemes: true}.`;
+texts[2867] = (where, key) => `styles(): "${key}" is not an option of ${where === 'options' ? 'styles()' : 'an entry'}, so it has no effect. To give an entry a light and a dark form, write "colorSchemes: true" on the entry, for example {label: "Elevation", style, colorSchemes: true}.`;
 texts[685] = problem => `locale: ${problem}. Pass an object of strings by the keys of MapLibre GL JS, such as {"NavigationControl.ZoomIn": "Zoom avant"}.`;
 texts[2272] = (name, near) => `new Map(): "${name}" is not an option of the map, so it has no effect. Did you mean "${near}"? Check the spelling against the options of MapLibre GL JS, or remove "${name}".`;
 texts[40] = scheme => `colorScheme: ${scheme} is not a color scheme, so the map uses the light colors. Write 'auto', 'light' or 'dark'.`;
@@ -147,8 +146,8 @@ export const unknownMapOption = (name: string): string => {
 /** The messages for a key of `styles()` that the user probably meant as `colorSchemes` of an entry: "colorScheme" or "colorSchemes" on the options, "colorScheme" on an entry. */
 export const stylesOptionMistakes = (options: {entries?: object[]}): string[] => {
     const out: string[] = [];
-    for (const k of ['colorSchemes', 'colorScheme']) if (k in options) out.push(mistake(9999, 'options', k));
-    if ((options.entries ?? []).some(e => e && typeof e === 'object' && 'colorScheme' in e)) out.push(mistake(9999, 'entry', 'colorScheme'));
+    for (const k of ['colorSchemes', 'colorScheme']) if (k in options) out.push(mistake(2867, 'options', k));
+    if ((options.entries ?? []).some(e => e && typeof e === 'object' && 'colorScheme' in e)) out.push(mistake(2867, 'entry', 'colorScheme'));
     return out;
 };
 /** The options of `overlay()` (`OverlayOptions`). `pnpm test:consistency` compares the list with src/host.ts. Other options warn (#1647). */

@@ -3804,7 +3804,7 @@ for (const renderer of renderers) {
             darkSystem === 'auto,light,auto/light,auto', darkSystem);
 
         // `colorScheme` on an entry, and `colorScheme` or `colorSchemes` on the options of styles(), have no effect: the
-        // development build names the key and says to write `colorSchemes: true` on the entry (placeholder code E9999).
+        // development build names the key and says to write `colorSchemes: true` on the entry.
         const wrongKeys = await page.evaluate(async renderer => {
             const t = window.t, {styles} = await import('/dist/controls.dev.js'), seen = [], warn = console.warn;
             console.warn = (...a) => { seen.push(String(a[0])); };
@@ -3816,7 +3816,7 @@ for (const renderer of renderers) {
                 await new Promise(r => setTimeout(r, 300));
                 host.destroy();
                 el.remove();
-                return seen.filter(x => x.includes('E9999')).map(x => x.match(/"(\w+)" is not an option of (an entry|styles\(\))/).slice(1).join(' '));
+                return seen.filter(x => x.includes('E2867')).map(x => x.match(/"(\w+)" is not an option of (an entry|styles\(\))/).slice(1).join(' '));
             };
             const out = {entry: await run({colorScheme: true}), schemes: await run({}, {colorSchemes: true}), scheme: await run({}, {colorScheme: true}), right: await run({colorSchemes: true})};
             console.warn = warn;
