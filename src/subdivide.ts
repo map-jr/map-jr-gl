@@ -12,7 +12,7 @@
  */
 import {EXTENT} from './geo.ts';
 // (Through tile.ts, so that the part `subdivide` of the worker reads earcut from the worker file: see build.mjs.)
-import {earcut, type GlobeBuild} from './tile.ts';
+import {earcut, eachPolygon, type Batch, type GLBatch, type Geom, type GlobeBuild, type GlobeCut} from './tile.ts';
 
 /** The y values that stand for the poles. No other vertex of a cut fill has them: the cut keeps fills inside the tile. */
 export const NORTH_POLE = -32768, SOUTH_POLE = 32767;
@@ -156,4 +156,56 @@ function clipConvex(tri: number[], x0: number, y0: number, x1: number, y1: numbe
         if (p.length < 6) return p;
     }
     return p;
+}
+
+/** The rings of a geometry with a point added where they cross a line of the grid. `closed`: each ring is a polygon ring. */
+export function cutRings(g: Geom, {grid, cutLine}: GlobeCut, closed: boolean): Geom {
+    if (grid <= 1 && !closed) return g;
+    // (The result is in tile units: a line that is cut is a Float32Array.)
+    const out: number[] = [], ringEnds = new Uint32Array(g.ringEnds.length), c = g.half ? g.coords.map(t => t / 2) : g.coords;
+    for (let r = 0; r < g.ringEnds.length; r++) {
+        cutLine(c, r ? g.ringEnds[r - 1] : 0, g.ringEnds[r], Math.max(1, grid), out, closed);
+        ringEnds[r] = out.length / 2;
+    }
+    return {coords: closed ? Int16Array.from(out) : Float32Array.from(out), ringEnds, featEnds: g.featEnds};
+}
+
+/**
+ * A fill for the globe: the triangles of the cut, and the edges for smoothing and outlines from the rings with the
+ * points of the grid added (they keep the edges of the polygon, not those of the cut). (It is in this part, and not in
+ * tile.ts, because only a map that can show the globe needs it; #2596.)
+ */
+export function globeFill(b: Batch, globe: GlobeCut): GLBatch | null {
+    // (The cut works in whole units: halves are rounded here.)
+    const g = b.geom.half ? {...b.geom, coords: Int16Array.from(b.geom.coords, t => Math.round(t / 2)), half: undefined} : b.geom, features: {coords: Int16Array; holes: number[]}[][] = [];
+    for (let f = 0; f < g.featEnds.length; f++) {
+        const polygons: {coords: Int16Array; holes: number[]}[] = [];
+        eachPolygon(g, f, (p0, p1, holes) => polygons.push({coords: (g.coords as Int16Array).subarray(p0 * 2, p1 * 2), holes}));
+        features.push(polygons);
+    }
+    const cut = globe.cutFill(features, globe);
+    if (!cut.idx.length) return null;
+    const rings = b.antialias !== false || b.outline ? cutRings(g, globe, true) : undefined, base = cut.pos.length / 2;
+    const pos = new Int16Array(cut.pos.length + (rings?.coords.length ?? 0));
+    pos.set(cut.pos);
+    let edges: Uint32Array | undefined;
+    if (rings) {
+        pos.set(rings.coords, cut.pos.length);
+        // (As for a flat fill, an edge on the border of the tile is not drawn. Each ring ends with its first point.)
+        const list: number[] = [], c = rings.coords, out = (i: number, j: number, k: number) => (c[i * 2 + k] <= 0 && c[j * 2 + k] <= 0) || (c[i * 2 + k] >= EXTENT && c[j * 2 + k] >= EXTENT);
+        for (let r = 0; r < rings.ringEnds.length; r++) for (let i = (r ? rings.ringEnds[r - 1] : 0) + 1; i < rings.ringEnds[r]; i++) if (!out(i - 1, i, 0) && !out(i - 1, i, 1)) list.push(base + i - 1, base + i);
+        edges = Uint32Array.from(list);
+    }
+    // (Each vertex gets the bytes of its feature: `perFeature` is `Batch.color`, `Batch.edge` (4 bytes) or `Batch.opacity` (1 byte).)
+    const spread = (perFeature?: Uint8Array, n = 4) => {
+        if (!perFeature) return;
+        const out = new Uint8Array(pos.length / 2 * n);
+        for (let f = 0; f < g.featEnds.length; f++) {
+            const c = perFeature.subarray(f * n, f * n + n);
+            for (let i = cut.featStarts[f], end = cut.featStarts[f + 1] ?? base; i < end; i++) out.set(c, i * n);
+            if (rings) for (let r = f ? g.featEnds[f - 1] : 0; r < g.featEnds[f]; r++) for (let i = r ? rings.ringEnds[r - 1] : 0; i < rings.ringEnds[r]; i++) out.set(c, (base + i) * n);
+        }
+        return out;
+    };
+    return {type: 'fill', pos, idx: Uint32Array.from(cut.idx), color: spread(b.color), opacity: spread(b.opacity, 1), edges, edge: spread(b.edge)};
 }

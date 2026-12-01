@@ -15,7 +15,7 @@ export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './s
 export {decodeElevation} from './elevation.ts';
 export {decodePixels} from './exact-pixels.ts';
 export {heads} from './tile-fetch.ts';
-export {earcut, overlaps} from './tile.ts';
+export {earcut, eachPolygon, overlaps} from './tile.ts';
 export {decodeVectorTile} from './mvt.ts';
 export {GEOJSON_LAYER} from './geojson.ts';
 export {VARIANT} from './markers.ts';

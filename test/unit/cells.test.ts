@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto';
 import {compileLayer} from '../../src/style.ts';
 import {CELL, CELL_HEAD, LINE_NORMAL, LINE_VERTEX, buildTile, cellsOf, tessellate, toGL, type GLBatch} from '../../src/tile.ts';
 import {EXTENT} from '../../src/geo.ts';
-import {cutFill, cutLine} from '../../src/subdivide.ts';
+import {cutFill, cutLine, cutRings, globeFill} from '../../src/subdivide.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const compile = (layers: unknown[]) => layers.map(l => compileLayer(l as any)!);
@@ -118,7 +118,7 @@ test('cells: a small batch is one cell, and a batch for the globe has none', () 
     cellsOf(one, [0, 0, 0, 100, 50, 0]);
     assert.deepEqual(Array.from(one.cells!), [Math.fround(Math.SQRT2 * 4), 0, 0, 6, 0, 0, 100, 50, 0]);
     assert.deepEqual(Array.from(one.idx), [0, 1, 2, 0, 2, 3]);
-    const globe = toGL(ir(), {grid: 4, cutFill, cutLine}).tile.layers;
+    const globe = toGL(ir(), {grid: 4, cutFill, cutLine, cutRings, globeFill}).tile.layers;
     for (const id in globe) assert.equal(globe[id].cells, undefined, id);
 });
 

@@ -6,7 +6,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {compileLayer} from '../../src/style.ts';
 import {buildTile, tessellate} from '../../src/tile.ts';
-import {cutFill, cutLine} from '../../src/subdivide.ts';
+import {cutFill, cutLine, cutRings, globeFill} from '../../src/subdivide.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
 import {NAMED} from '../../src/color-names.ts';
 import {useColorNames} from '../../src/expr.ts';
@@ -25,7 +25,7 @@ test('fill-pattern: a data-driven fill-color has the opacity in its own buffer, 
     const paint = {'fill-pattern': 'brick', 'fill-color': half, 'fill-opacity': ['case', ['==', ['get', 'v'], 0], 1, 0.5]};
     const b = neutral(paint);
     assert.deepEqual(Array.from(b.opacity), [255, 128]);
-    for (const g of [tessellate(b), tessellate(b, {grid: 4, cutFill, cutLine})] as any[]) {
+    for (const g of [tessellate(b), tessellate(b, {grid: 4, cutFill, cutLine, cutRings, globeFill})] as any[]) {
         assert.equal(g.opacity.length, g.pos.length / 2, 'one byte for each vertex');
         assert.deepEqual(distinct(g.opacity, 1), ['128', '255']);
         // The color keeps the alpha of the color times the opacity for a distance-field image: 0.5 * 1 and 0.5 * 0.5.
