@@ -3255,9 +3255,9 @@ for (const mode of renderers) {
             ours.both === 2 && ours.one === 1 && JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, ml}));
     }
 
-    // A vector source with `sparse: true` draws the nearest tile above a tile that the server does not have (404) or that is
-    // empty (204); MapLibre GL JS 6.20 does this for a 404 (#2761). Only tile 0/0/0 has a polygon over the whole tile, and the
-    // tiles of zoom 2 answer 204 or 404. A source without `sparse` leaves the map blank there.
+    // A vector source with `sparse: true` draws the nearest tile above a tile that the server does not have (404), as MapLibre GL
+    // JS 6.20 does (#2761). A 204 is empty on purpose and draws nothing. Only tile 0/0/0 has a polygon over the whole tile, and
+    // the tiles of zoom 2 answer 204 or 404. A source without `sparse` leaves the map blank there.
     for (const status of [204, 404]) {
         const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
         const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a];
@@ -3279,8 +3279,8 @@ for (const mode of renderers) {
             return out;
         }, [path, sparse, mode]);
         const on = await draw(true), off = await draw(false);
-        check(`[${mode}] a vector source with sparse: true draws the nearest tile above a tile that answers ${status}, and one without it draws nothing (#2761)`,
-            on[0] > 200 && on[1] < 50 && on[3] === 255 && off[3] === 0, JSON.stringify({on, off}));
+        check(`[${mode}] a vector source with sparse: true ${status === 404 ? 'draws the nearest tile above a tile that answers 404' : 'draws nothing for a tile that answers 204'}, and one without it draws nothing (#2761)`,
+            (status === 404 ? on[0] > 200 && on[1] < 50 && on[3] === 255 : on[3] === 0) && off[3] === 0, JSON.stringify({on, off}));
     }
 
     // A `*-translate` that is an expression or a function of the zoom is evaluated at the zoom of the map, as in

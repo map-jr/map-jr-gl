@@ -5,7 +5,7 @@ import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
 import {HEIGHT_GRID} from './geo.ts';
 import {fetchWith, requestError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from './requests.ts';
-import {fetchTile, heads, type TileFetchState} from './tile-fetch.ts';
+import {fetchTile, heads, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
 import {GEOJSON_LAYER, GEOJSON_PREFIX, type GeoJSONOptions, type PreparedSource} from './geojson.ts';
 import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
@@ -229,7 +229,7 @@ export class TileBuilder {
                 this.loading.set(key, p);
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
             }
-            if (!bytes) return {layers: {}, labels: {}, expires: st.expires, etag: st.etag, empty: true};
+            if (!bytes) return {layers: {}, labels: {}, expires: st.expires, etag: st.etag, empty: st.missing || req.url.startsWith(PM_PREFIX) || undefined};
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
