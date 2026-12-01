@@ -3,7 +3,8 @@
 // (in a map of the main API, which sets `map-jr-glass`), and the style sheet of the controls. This file belongs to the
 // server entry only, so the page script does not carry it. test/unit/server-controls.test.ts and test/element.mjs check that
 // the markup and the look stay the same as those of the controls.
-import {CONTROL_CSS, cls, type ControlPosition} from './controls.ts';
+import {CONTROL_CSS, LAST_CSS, cls, type ControlPosition} from './controls.ts';
+import {GLASS_CSS} from './glass-css.ts';
 import type {AttributionOptions, ColorScheme, ControlSpec} from './host.ts';
 import {cleanCredits} from './svg.ts';
 import {EARTH_CIRCUMFERENCE} from './geo.ts';
@@ -54,7 +55,7 @@ function compass(bearing: number): string {
 // cannot set a class from the media query as the map in the browser does.
 let sheet: string | undefined, autoSheet: string | undefined;
 function sheets(auto: boolean): string {
-    sheet ??= CONTROL_CSS.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map(l => l.trim()).filter(Boolean).join('\n');
+    sheet ??= (CONTROL_CSS + GLASS_CSS + LAST_CSS).replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map(l => l.trim()).filter(Boolean).join('\n');
     return auto ? autoSheet ??= sheet.split('\n').map(line => /^(@media \(hover:hover\)\{)?:where\(\.map-jr-dark\)/.test(line) ? `${line}\n@media (prefers-color-scheme:dark){${line.replaceAll('.map-jr-dark', '.map-jr-auto')}}`
         : line.replace(/&\.map-jr-dark\{[^}]*\}/, m => `${m}@media (prefers-color-scheme:dark){${m.replace('.map-jr-dark', '.map-jr-auto')}}`)).join('\n') : sheet;
 }

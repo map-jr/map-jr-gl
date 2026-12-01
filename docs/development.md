@@ -307,7 +307,7 @@ zone `map-jr.org` in that account. Without the secrets, the step writes a notice
 | `src/style.ts`, `src/expr.ts` | The style and the expressions |
 | `src/tile.ts`, `src/tiles.ts`, `src/mvt.ts` | Tile data: decode, build, load |
 | `src/text.ts`, `src/placement.ts` | Text and label placement |
-| `src/markers.ts`, `src/overlays.ts`, `src/controls.ts` | SVG templates and the fields `data`, `sources` and `layers` in a style, `Marker` and `Popup`, controls |
+| `src/markers.ts`, `src/overlays.ts`, `src/controls.ts`, `src/glass-css.ts` | SVG templates and the fields `data`, `sources` and `layers` in a style, `Marker` and `Popup`, controls, and the look of the controls of the main API (a module of its own, so that the compat entry does not contain it) |
 | `src/contour.ts`, `src/pmtiles.ts`, `src/geojson.ts` | Contour lines, PMTiles, GeoJSON |
 | `src/webp.ts` | PNG and WebP decoders for the server |
 | `src/loader.ts`, `src/worker.ts` | How the workers start |
@@ -323,8 +323,9 @@ literal, a field of a type, a string, or a member that `src/` reads from the Web
 Three more steps of the build change text that a reader of a built file can meet (#2342). In `SPEC` of `src/style.ts`,
 the name of a property loses the layer type at its start (`'-opacity'` in `fill`; in `symbol`, the `text` of `text-`),
 and a loop after `SPEC` puts it back when the module loads (`scripts/spec-names.mjs`). Write each name of `SPEC` in full;
-the build stops when it finds no name to shorten. The page scripts have `CONTROL_CSS` of `src/controls.ts` without its
-line breaks (`scripts/minify-css.mjs`), and `server.js` keeps them. In the shaders, `layout(location=0) in` becomes
+the build stops when it finds no name to shorten. The page scripts have the style sheets of the controls (`CONTROL_CSS`
+and `LAST_CSS` of `src/controls.ts`, `GLASS_CSS` of `src/glass-css.ts`) without their line breaks
+(`scripts/minify-css.mjs`), and `server.js` keeps them. In the shaders, `layout(location=0) in` becomes
 `L(0)`, a macro that `HEAD` of `src/gl.ts` defines (`scripts/minify-shaders.mjs`).
 
 The production files (the page scripts, their chunks, the worker and its parts) keep the code of each message and not

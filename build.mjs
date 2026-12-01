@@ -77,12 +77,12 @@ const specNamesPlugin = {
     },
 };
 
-/** For the page scripts: `CONTROL_CSS` of src/controls.ts loses its line breaks (scripts/minify-css.mjs). */
+/** For the page scripts: the style sheets of src/controls.ts and src/glass-css.ts lose their line breaks (scripts/minify-css.mjs). */
 const controlCss = {
     name: 'minify-css',
     enforce: 'pre',
     transform(code, id) {
-        if (!id.endsWith('/src/controls.ts')) return null;
+        if (!/\/src\/(controls|glass-css)\.ts$/.test(id)) return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of minifyControlCss(code)) edited.overwrite(start, end, text);
         return withMap(edited, id);
@@ -426,6 +426,9 @@ if (process.env.COMPILE_HINTS === 'page') {
         try { const map = JSON.parse(fromDist(file + '.map')); writeFileSync('dist/' + file + '.map', JSON.stringify({...map, mappings: ';' + map.mappings})); } catch { /* a file without a map */ }
     }
 }
+// The compat entry does not set the class map-jr-glass, so the files that it loads up front do not have the look of the
+// main API (src/glass-css.ts, #2596).
+for (const f of withStaticImports('map-jr-gl-maplibre-compat.js', fromDist)) if (fromDist(f).includes(':where(.map-jr-glass)')) throw new Error(`build.mjs: dist/${f}, which the compat entry loads up front, has the style sheet of src/glass-css.ts. Only src/host.ts and src/server-controls.ts may import it.`);
 const upfront =[...withStaticImports('map-jr-gl.js', fromDist)];
 report('page script, up front (' + upfront.join(' + ') + ')', Buffer.concat(upfront.map(f => readFileSync('dist/' + f))));
 const upfrontDev = [...withStaticImports('map-jr-gl.dev.js', fromDist)];
