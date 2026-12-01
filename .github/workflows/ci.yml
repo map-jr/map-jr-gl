@@ -18,7 +18,7 @@ jobs:
   # documents, or tools and tests that no browser job reads (scripts/ci-paths.mjs), skips "browser", and one that changes nothing that the built files or the render tests read skips
   # "render". A skipped job counts as passed for a required check, so these jobs can stay required.
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       browser: ${{ steps.files.outputs.browser }}
@@ -51,7 +51,7 @@ jobs:
 
   # Types, build, unit tests, conformance floors, size budgets, examples, and the agreement of code and documents.
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -91,7 +91,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.browser == 'true'
     name: browser-${{ matrix.part }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -159,7 +159,7 @@ jobs:
   browser:
     needs: [changes, browser-part]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       actions: write
@@ -188,7 +188,7 @@ jobs:
   render:
     needs: changes
     if: needs.changes.outputs.render == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
@@ -222,7 +222,7 @@ jobs:
   # A Nuxt application with the module `@map-jr/map-jr-gl/nuxt` (#700): test/nuxt.mjs installs the packed package and
   # Nuxt from npm, builds test/nuxt-fixture/, renders its page on the server and loads the map in Chromium.
   nuxt:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

@@ -202,11 +202,6 @@ prints a line that starts with `STALE:` for a test that has a `wontfix` label an
 prints a line that starts with `UNUSED:` for a label that fits no test. A label does not change the status of a
 test.
 
-## The old GitHub Pages address
-
-The gallery that `https://map-jr.github.io/map-jr-gl/` served is gone (#1124). The workflow
-`.github/workflows/pages.yml` publishes pages there that send the browser to the same path on `https://map-jr.org/`.
-
 ## The docs site
 
 The docs site is the Nuxt application in the `website` folder (Nuxt UI and Nuxt Content). It shows the markdown of
@@ -422,6 +417,26 @@ The Linux and Windows machines have no GPU, so their frame rates are low. Compar
 The macOS machines have a GPU.
 
 ## CI and merging
+
+### The runners of the workflows
+
+The workflows `CI`, `Browsers` and `Docs site` choose their runners by repository variables (Settings > Secrets and
+variables > Actions > Variables). A variable that is unset keeps the GitHub-hosted runner, so the workflows run on
+GitHub with no setup. `Release` stays on GitHub's runners (`ubuntu-latest`) because npm trusted publishing needs them. The npm
+documentation (https://docs.npmjs.com/trusted-publishers) says: "Also ensure you're using GitHub-hosted runners,
+GitLab.com shared runners, or CircleCI cloud, as self-hosted runners are not currently supported."
+
+| Variable | Moves | Falls back to | Example value |
+|---|---|---|---|
+| `LINUX_RUNNER` | each job of `CI` and `Docs site`, the Linux rows of `Browsers`, and its job `publish` | `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-8x16` |
+| `MACOS_RUNNER` | the macOS rows of `Browsers` and its job `safari` | `macos-latest` | `nscloud-macos-sequoia-arm64-6x14` |
+| `WINDOWS_RUNNER` | the Windows rows of `Browsers` | `windows-latest` | `nscloud-windows-2022-amd64-4x8` |
+
+A value can also be a label of a Namespace runner profile (`namespace-profile-<name>`). The names of the artifacts
+of `Browsers` keep the GitHub labels (`results-macos-latest-webkit`) whatever the variable says. Delete a variable
+to move its jobs back to GitHub. Namespace documents the labels at
+https://namespace.so/docs/solutions/github-actions and
+https://namespace.so/docs/reference/github-actions/runner-configuration.md.
 
 Every change goes through a pull request. The workflow `CI` (`.github/workflows/ci.yml`) must pass before a merge:
 
