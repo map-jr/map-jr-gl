@@ -45,7 +45,7 @@ A symbol layer draws an icon that is always shown (no text, `icon-allow-overlap`
 
 ### SVG templates
 
-An SVG string with slots (`{{name}}`) is a template. Each feature gives the slots their values, from its properties or from `params` of the `image` expression: `['image', 'pin', {params: {color: ['get', 'color']}}]`. MapLibre GL JS does not have `params`. See [An image that is a template](description.md#images).
+An SVG string with slots (`{{name}}`) is a template. Each feature gives the slots their values, from its properties or from `params` of the `image` expression: `['image', 'pin', {params: {color: ['get', 'color']}}]`. MapLibre GL JS does not have `params`. See [An image that is a template](description.md#an-image-that-is-a-template).
 
 ### The global state property `color-scheme`
 
