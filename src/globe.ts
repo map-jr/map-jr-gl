@@ -8,7 +8,7 @@
  * the horizon hides the far side, and between zoom 11 and 12 the position mixes with the Mercator position in clip
  * space. The code is new.
  */
-import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID, type Transform} from './geo.ts';
+import {EXTENT, TILE_SIZE, Transform, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID} from './geo.ts';
 
 type V3 = [number, number, number];
 const PI = Math.PI, RAD = PI / 180, EARTH = 6371008.8;
@@ -512,4 +512,35 @@ export function seams({z, x, y}: TileID, keys: Set<string>): number[] {
         }
         return 0;
     });
+}
+
+/**
+ * While a switch to the globe waits: asks for the tiles that the globe will draw, with the cut, and switches when
+ * they are there (or after a second, so that a slow or failed tile does not keep the map flat). Returns whether the
+ * map has switched. It runs as a method of the engine (src/engine.ts), as the functions of the queries do
+ * (src/engine-query.ts): the engine calls it once this part has loaded (#2596).
+ */
+export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
+    const wait = this.globeWait!, tr = this.tr;
+    if (!tr.globe) return false;
+    const g = Object.assign(new Transform(), tr, {globeStops: wait.stops});
+    let ready = true;
+    for (const source in this.style.sources) {
+        const src = this.style.sources[source];
+        // (Only the tiles of geometry are cut; and only those of the layers that the globe draws at this zoom.)
+        if (!this.sourceSigs.get(source)?.[1] || !this.layers.some((l: {source?: string; visible?: boolean; minzoom: number; maxzoom: number}) => l.source === source && l.visible && g.zoom >= l.minzoom && g.zoom < l.maxzoom)) continue;
+        for (const id of g.tileCover(src.minzoom, src.maxzoom, src.tileSize, false)) {
+            const key = source + '|' + id.key;
+            wanted.add(key);
+            const t = this.retried(source, id, key);
+            if (!t) { this.request(source, id, key); ready = false; continue; }
+            if (t.state === 'ok') { t.used = frameNo; this.refresh(source, id, key, t); }
+            if (t.state === 'loading' || t.rebuilding || t.stale && t.state === 'ok') ready = false;
+        }
+    }
+    if (!ready && performance.now() - wait.since < 1000) return false;
+    tr.globeStops = wait.stops;
+    this.globeWait = null;
+    this.invalidate();
+    return true;
 }
