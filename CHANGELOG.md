@@ -113,14 +113,15 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
 - `@map-jr/map-jr-gl`: the entry exports the types `ColorScheme`, `Renderer`, `SpriteInput`, `StylePair`, `Gestures`
   and `MapErrorInfo` of the description ([#2371], [#2405]).
 - `@map-jr/map-jr-gl/server`: `firstViewOptions(description)` gives the options of `renderFirstView` for a description
-  ([#2517]). A first view with a pitch is drawn with the projection of the map, up to `maxPitch` of the description,
-  ([#2563], [#2792]). The SVG groups each layer in an
-  element with `data-layer` ([#2388]).
+  ([#2517]). A first view with a pitch is drawn with the projection of the map, up to `maxPitch` of the description
+  ([#2563], [#2792]). The SVG groups each layer in an element with `data-layer` ([#2388]).
 - Both entries: the map reads `text-writing-mode` (CJK labels in columns, [#2728]), the blend modes of style
-  specification 26.11 in `*-layer-blend` ([#2768]), the colors `oklab()` and `oklch()` and the expressions
-  `interpolate-oklab` and `interpolate-oklch` ([#2766]), `raster-fade-duration` ([#1895], the default fade is in the breaking changes), `vertical-align` of
-  `format` ([#2167]), the expressions `within` and `distance` ([#1972]), and the legacy layer property `ref`
+  specification 26.11 in `*-layer-blend` ([#2768]), the colors `oklab()`, `oklch()` ([#2766]) and
+  `color(display-p3 …)` ([#2838]), the expressions `interpolate-oklab` and `interpolate-oklch` ([#2766]),
+  `raster-fade-duration` ([#1895]), `vertical-align` of `format` ([#2167]), the expressions `within` and `distance` ([#1972]), and the legacy layer property `ref`
   ([#2033]).
+- Both entries: a vector source with `sparse: true` draws the nearest ancestor tile in place of a tile that answers 404
+  or that a PMTiles archive does not have ([#2847]).
 - Both entries: a vector source with `encoding: 'mlt'` draws MapLibre Tiles, and its tile requests send
   `Accept: application/vnd.maplibre-tile` ([#2710], [#2787]).
 - Both entries: `renderWorldCopies: false` draws one world ([#1875]). Labels along a line and the heatmap are drawn on
@@ -137,6 +138,7 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
 - `@map-jr/map-jr-gl/maplibre-compat`: images that draw themselves (`StyleImageInterface`) get `onAdd`, `render()`
   before each frame and `onRemove` ([#2126], [#2278], [#2294], [#2490]), and `render` can draw with WebGL
   (`StyleImageWebGLData`, [#2801]).
+- Docs: the recipe [A polar map](docs/recipes/polar-map.md) shows `addProjection` with EPSG:3413 ([#2856]).
 - `@map-jr/map-jr-gl/maplibre-compat`: a source has `on`, `once`, `off` and `fire` with its own events ([#2004]).
   `setData` fires `sourcedata` with `sourceDataType` `metadata` and then `content`, and with `tile` for each tile that
   loads again ([#2048], [#2132]).
@@ -287,6 +289,14 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
 - `@map-jr/map-jr-gl/controls` and the compat controls: `ScaleControl` measures between two unprojected positions and
   writes a no-break space before the unit ([#2039], [#2789]). The scale bar and the heights of terrain and extrusions
   use the earth radius of MapLibre GL JS, which makes them 0.11% larger ([#1989]).
+- Both entries, text: a `text-field` is cut to its first 1000 characters, with the warning E2732, so that a very long
+  label does not stall the tile workers. MapLibre GL JS shapes the whole text ([#2843]).
+- Both entries, Parcel 2: the worker file and its parts run, where a GeoJSON source drew nothing ([#2841]).
+- Both entries, gestures: the zoom inertia of a pinch eases from the zoom of the map, so the map no longer zooms about
+  0.1 after the fingers lift ([#2852]).
+- Both entries, 3D terrain: raster tiles of the other world copies are drawn on the ground of their copy ([#2857]).
+- `@map-jr/map-jr-gl/server`: `renderToSVG` of a map with `projection: {type: 'identity'}` draws the background on the
+  world square only ([#2845]).
 - `@map-jr/map-jr-gl/vue`: removing a `MapOverlay` no longer throws an `insertBefore` error ([#2410]).
 - Messages: a mistake that had no message gets one in the development build. These are `update()` with the description
   object that the map has ([#2466]), a paint property in `layout` or a layout property in `paint` ([#2384]), the zoom
@@ -295,9 +305,13 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
   [#1973]).
 - Messages: the compat `new Map()` warns in the development build for a misspelled option and for an option of the drag
   handlers ([#1855], [#2363]).
+- Messages: the texts of E1009 (it names `text-pitch-alignment: "map"`) and E2033 are corrected ([#2862]). E277 (a
+  PMTiles server that ignores Range requests) shows its text and no longer a `TypeError` ([#2859]).
 - `symbol-avoid-edges` has no effect, as in MapLibre GL JS, and the development build says so ([#1882]).
 - Size: the worker file, the page scripts and `server.js` are smaller ([#1797], [#1960], [#2043], [#2389], [#2398]).
-  A GeoJSON tile of a long ring is built faster ([#2153]).
+  The compat download is 1,994 bytes smaller and the download of the main entry 582 bytes smaller, and the standalone
+  files contain the worker source once, which makes each about 148 KB smaller when gzipped ([#2859]). A GeoJSON tile of
+  a long ring is built faster ([#2153]).
 
 [#1797]: https://github.com/map-jr/map-jr-gl/pull/1797
 [#1831]: https://github.com/map-jr/map-jr-gl/pull/1831
@@ -702,6 +716,16 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
 [#2834]: https://github.com/map-jr/map-jr-gl/pull/2834
 [#2835]: https://github.com/map-jr/map-jr-gl/pull/2835
 [#2837]: https://github.com/map-jr/map-jr-gl/pull/2837
+[#2838]: https://github.com/map-jr/map-jr-gl/pull/2838
+[#2841]: https://github.com/map-jr/map-jr-gl/pull/2841
+[#2843]: https://github.com/map-jr/map-jr-gl/pull/2843
+[#2845]: https://github.com/map-jr/map-jr-gl/pull/2845
+[#2847]: https://github.com/map-jr/map-jr-gl/pull/2847
+[#2852]: https://github.com/map-jr/map-jr-gl/pull/2852
+[#2856]: https://github.com/map-jr/map-jr-gl/pull/2856
+[#2857]: https://github.com/map-jr/map-jr-gl/pull/2857
+[#2859]: https://github.com/map-jr/map-jr-gl/pull/2859
+[#2862]: https://github.com/map-jr/map-jr-gl/pull/2862
 
 ## 0.11.0 (2026-11-24)
 
