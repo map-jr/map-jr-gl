@@ -22,12 +22,12 @@ const drawn = computed(() => {
     // The first template that holds the number; the last one when the number is longer than all of them.
     const found = shape.sizes.findIndex(size => size >= text.length);
     const template = shape.svgs[found < 0 ? shape.sizes.length - 1 : found]!;
-    const [width = 0, height = 0] = /viewBox="0 0 (\d+) (\d+)"/.exec(template)!.slice(1).map(Number);
+    const [width = 0, height = 0] = /viewBox=['"]0 0 (\d+) (\d+)['"]/.exec(template)!.slice(1).map(Number);
     const slots: Record<string, string> = {background: props.background, border: props.border, color: props.color ?? props.background, shade: isLight(props.border) ? 'rgba(0,0,0,0.3)' : 'rgba(0,0,0,0)'};
     // The ids of a template (`g`, `p`, `c`) are the same in each shield, so each figure gets its own.
     const inner = template.replace(/^<svg[^>]*>|<\/svg>$/g, '')
         .replace(/\{\{(\w+)\}\}/g, (_, name: string) => slots[name] ?? '')
-        .replace(/\bid="(\w+)"/g, `id="${uid}-$1"`).replace(/url\(#(\w+)\)/g, `url(#${uid}-$1)`).replace(/href="#(\w+)"/g, `href="#${uid}-$1"`);
+        .replace(/\bid='(\w+)'/g, `id='${uid}-$1'`).replace(/url\(#(\w+)\)/g, `url(#${uid}-$1)`).replace(/href='#(\w+)'/g, `href='#${uid}-$1'`);
     const size = text.length >= 4 ? props.textSize[1] : props.textSize[0];
     return {width, height, inner, size, x: width / 2 + shape.offset[0] * size, y: height / 2 + shape.offset[1] * size};
 });
