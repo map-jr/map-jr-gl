@@ -422,8 +422,9 @@ The macOS machines have a GPU.
 
 The workflows `CI`, `Browsers` and `Docs site` choose their runners by repository variables (Settings > Secrets and
 variables > Actions > Variables). A variable that is unset keeps the GitHub-hosted runner, so the workflows run on
-GitHub with no setup. `Release` always runs on `ubuntu-latest`, because npm trusted publishing does not support
-self-hosted runners.
+GitHub with no setup. `Release` stays on GitHub's runners (`ubuntu-latest`) because npm trusted publishing needs them. The npm
+documentation (https://docs.npmjs.com/trusted-publishers) says: "Also ensure you're using GitHub-hosted runners,
+GitLab.com shared runners, or CircleCI cloud, as self-hosted runners are not currently supported."
 
 | Variable | Moves | Falls back to | Example value |
 |---|---|---|---|
