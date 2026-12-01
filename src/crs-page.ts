@@ -1,7 +1,7 @@
 // The page side of the projections of `addProjection`, which loads on demand at the first call of `addProjection` or
 // `importScriptInWorkers` (projection-stubs.ts): the projection of each recorded CRS, and the scripts of the tile workers.
 import {crsProj} from './crs.ts';
-import {flatOf} from './reproject.ts';
+import {flatOf} from './flat-of.ts';
 import {flats, projections, type FlatProjection, type ProjectionCRS} from './geo.ts';
 import {poolStarts, poolWorkers} from './loader.ts';
 import {crsCalls} from './projection-stubs.ts';
