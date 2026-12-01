@@ -14,7 +14,7 @@ import type {TileBackend} from './tiles.ts';
 import type {AttributionOptions, GeoJSONGeometry, Renderer, SpriteInput} from './host.ts';
 import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, prefetchParts, startWorker, type LoadOptions} from './loader.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from './markers.ts';
-import {AttributionControl, CONTROL_CSS, adoptClasses, cls, type Control, type ControlPosition} from './controls.ts';
+import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Control, type ControlPosition} from './controls.ts';
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
 // The layers with `ref` of a style take the keys of the layer that they name, after `transformStyle` as in MapLibre GL JS,
 // and not only when the style is resolved: a later `setLayoutProperty` of such a layer changes its own layout (#1814).
@@ -41,6 +41,8 @@ export interface MapOptions extends CameraOptions, LoadOptions {
     bounds?: LngLatBoundsInput;
     /** The padding of the map at the start, in place for the first fit of `bounds`. Only the main API sets it. */
     startPadding?: PaddingInput;
+    /** A second style sheet after that of the controls: the look of the main API (src/glass-css.ts). Only the main API sets it. */
+    css?: string;
     fitBoundsOptions?: {padding?: number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>; maxZoom?: number};
     /** Keeps the camera in the fragment of the URL (`#zoom/lat/lng`), so that a link shows the same view. A string gives the camera a name in the fragment. */
     hash?: boolean | string;
@@ -2005,21 +2007,26 @@ export class Map {
         const node = this.container.getRootNode() as Document | ShadowRoot;
         const root = node.nodeType === 9 || (node as ShadowRoot).host ? node : document;
         const doc = root.ownerDocument ?? root as Document;
-        // A constructed style sheet is not subject to `style-src`. One sheet serves each root of its document.
-        if (root.adoptedStyleSheets) try {
-            let sheet = sheets.get(doc);
-            if (!sheet) { sheet = new doc.defaultView!.CSSStyleSheet(); sheet.replaceSync(CONTROL_CSS); sheets.set(doc, sheet); }
-            if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
-            return;
-        } catch { /* a browser without constructable style sheets uses a <style> element */ }
-        // A sheet that `style-src` blocked has no `sheet`: a map with another `nonce` replaces it (#2435).
-        const old = root.getElementById('map-jr-control-css') as HTMLStyleElement | null;
-        if (!old || !old.sheet && this.options.nonce && old.nonce !== this.options.nonce) {
-            old?.remove();
-            const el = Object.assign(doc.createElement('style'), {id: 'map-jr-control-css', textContent: CONTROL_CSS});
-            if (this.options.nonce) el.nonce = this.options.nonce;
-            ((root as Document).head ?? root).appendChild(el);
-        }
+        // (The main API adds a second sheet with its look, `css`, which goes after the first.)
+        [CONTROL_CSS + LAST_CSS, this.options.css].forEach((css, i) => {
+            if (!css) return;
+            // A constructed style sheet is not subject to `style-src`. One sheet serves each root of its document.
+            if (root.adoptedStyleSheets) try {
+                const own = sheets.get(doc) ?? sheets.set(doc, []).get(doc)!;
+                let sheet = own[i];
+                if (!sheet) { sheet = own[i] = new doc.defaultView!.CSSStyleSheet(); sheet.replaceSync(css); }
+                if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+                return;
+            } catch { /* a browser without constructable style sheets uses a <style> element */ }
+            // A sheet that `style-src` blocked has no `sheet`: a map with another `nonce` replaces it (#2435).
+            const id = 'map-jr-control-css' + (i ? '-2' : ''), old = root.getElementById(id) as HTMLStyleElement | null;
+            if (!old || !old.sheet && this.options.nonce && old.nonce !== this.options.nonce) {
+                old?.remove();
+                const el = Object.assign(doc.createElement('style'), {id, textContent: css});
+                if (this.options.nonce) el.nonce = this.options.nonce;
+                ((root as Document).head ?? root).appendChild(el);
+            }
+        });
     }
 
     // ---- controls ----
@@ -2922,7 +2929,7 @@ const MAX_VARIANTS = 1000;
 /** The longest SVG file (in bytes) that `addImage` reads as text to find its size; a longer one is drawn at its natural size (#2828). */
 const MAX_SVG = 200_000;
 /** The style sheet of the controls, constructed once for each document (see `styles`). */
-const sheets = new WeakMap<Document, CSSStyleSheet>();
+const sheets = new WeakMap<Document, CSSStyleSheet[]>();
 /**
  * The name of a projection as MapLibre GL JS gives it in `projectiontransition`: `mercator`, `globe`,
  * `vertical-perspective`, `identity` or the name of a projection of `addProjection` (also while its code loads), and

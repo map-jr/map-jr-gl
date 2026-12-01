@@ -8,14 +8,14 @@ import {part, setPartLoader, type PartName} from './parts.ts';
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
 export {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, projectionOf, projections, touches} from './geo.ts';
-export {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, opaque, skyValues} from './gl.ts';
+export {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, lightOnMap, opaque, skyValues} from './gl.ts';
 export {boxAround, flatSize, groundSteps, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './placement.ts';
 export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './expr.ts';
 export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style.ts';
 export {decodeElevation} from './elevation.ts';
 export {decodePixels} from './exact-pixels.ts';
 export {heads} from './tile-fetch.ts';
-export {earcut, overlaps} from './tile.ts';
+export {earcut, eachPolygon, overlaps} from './tile.ts';
 export {decodeVectorTile} from './mvt.ts';
 export {GEOJSON_LAYER} from './geojson.ts';
 export {VARIANT} from './markers.ts';
