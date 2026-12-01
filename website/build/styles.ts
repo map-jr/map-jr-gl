@@ -281,9 +281,75 @@ export function specPage(markdown: string): string {
     return frontmatter({editUrl: githubUrl(sources.spec, specFile)}) + body;
 }
 
+// The road shields of the figure on the home page (components/home/HomeShield.vue), read from the checkout of map-jr-styles so
+// that the figure follows each release: the templates of each shape for each number of characters (shields/shapes.mjs), and
+// the colors of five networks (shields/shields.mjs). A Node process imports those files. The templates come from another
+// repository, so each one must have only the markup of a shield before it reaches `v-html`.
+export interface ShieldShape {
+    // The numbers of characters that the shape is drawn for; a shorter number gets the first, a longer one the last.
+    sizes: number[];
+    // Where the number sits in relation to the middle of the image, in ems.
+    offset: [number, number];
+    // The template of each size, with the slots {{background}}, {{border}}, {{color}} and {{shade}}.
+    svgs: string[];
+}
+export interface ShieldLook {
+    network: string;
+    name: string;
+    shape: string;
+    background: string;
+    border: string;
+    color?: string;
+    text: string;
+}
+export interface Shields {
+    shapes: Record<string, ShieldShape>;
+    looks: ShieldLook[];
+    // The size of the number in pixels: up to 3 characters, and from 4.
+    textSize: [number, number];
+}
+const shieldNetworks = [['US:I', 'US Interstate'], ['US:US', 'US Highway'], ['US:IA', 'State route'], ['BAB', 'Autobahn'], ['CA:transcanada', 'Trans-Canada']];
+const shieldMarkup = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 \d+ \d+">(<\/?(defs|linearGradient|stop|path|use|clipPath|g|rect)(\s[\w-]+="[^"<>]*")*\/?>)*<\/svg>$/;
+export function readShields(stylesDir: string): Shields {
+    const script = `
+        import {readFileSync} from 'node:fs';
+        const dir = process.argv[1], networks = JSON.parse(process.argv[2]);
+        const {SHAPES} = await import(dir + '/shields/shapes.mjs'), {NETWORKS} = await import(dir + '/shields/shields.mjs');
+        const style = JSON.parse(readFileSync(dir + '/dist/styles/elevation.json', 'utf8'));
+        const looks = networks.map(([network, name]) => {
+            const {networks: _, ...look} = NETWORKS.find(n => n.networks.includes(network)) ?? {};
+            return {network, name, ...look};
+        });
+        const shapes = Object.fromEntries([...new Set(looks.map(l => l.shape))].filter(Boolean).map(shape => [shape, {sizes: SHAPES[shape].sizes, offset: SHAPES[shape].offset ?? [0, 0], svgs: SHAPES[shape].sizes.map(size => SHAPES[shape].svg(size))}]));
+        const size = style.layers.find(l => l.id === 'road_shield')?.layout['text-size'];
+        console.log(JSON.stringify({shapes, looks, textSize: [size?.at(-1)?.[3], size?.at(-1)?.[2]]}));`;
+    let shields: Shields;
+    try {
+        shields = JSON.parse(execFileSync('node', ['--input-type=module', '-e', script, stylesDir, JSON.stringify(shieldNetworks)], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}));
+    } catch (error) {
+        return fail(`node could not read shields/shapes.mjs and shields/shields.mjs of map-jr-styles: ${String((error as any).stderr ?? error).trim()}`);
+    }
+    const hex = /^#[0-9a-f]{6}$/;
+    for (const look of shields.looks) {
+        if (!shields.shapes[look.shape] || !hex.test(look.background) || !hex.test(look.border) || !hex.test(look.text) || (look.color && !hex.test(look.color))) fail(`shields/shields.mjs of map-jr-styles has no shape or no color for the network "${look.network}", which the home page draws. Change shieldNetworks in website/build/styles.ts.`);
+    }
+    for (const [name, shape] of Object.entries(shields.shapes)) {
+        if (!shape.sizes.length || shape.sizes.length !== shape.svgs.length) fail(`shields/shapes.mjs of map-jr-styles: the shape "${name}" has no sizes.`);
+        for (const svg of shape.svgs) if (!shieldMarkup.test(svg)) fail(`shields/shapes.mjs of map-jr-styles: a template of the shape "${name}" has markup that the home page does not draw. Change the check in website/build/styles.ts.`);
+    }
+    if (!shields.textSize.every(size => typeof size === 'number')) fail('the layer "road_shield" of dist/styles/elevation.json has no `case` as the last arm of its `text-size`, which the home page reads.');
+    return shields;
+}
+
 // Fetches the three repositories and writes the pages. It runs once for each start of Nuxt,
 // and returns the styles for the switch of /styles.
 let written: StyleChoice[] | undefined;
+let shieldsRead: Shields | undefined;
+// The shields of the figure on the home page. They are read when the pages are written.
+export function styleShields(): Shields {
+    writeStylePages();
+    return shieldsRead!;
+}
 export function writeStylePages(): StyleChoice[] {
     if (written) return written;
     const stylesDir = checkout(sources.styles);
@@ -295,6 +361,7 @@ export function writeStylePages(): StyleChoice[] {
     const rows = styleRows(readme);
     const stateRows = (/\*\*Global state\.\*\*[\s\S]*?\n((?:\|.*\n)+)/.exec(readme)?.[1] ?? fail('README.md of map-jr/map-jr-styles has no table under "**Global state.**".'))
         .trim().split('\n').slice(2).map(cells);
+    shieldsRead = readShields(stylesDir);
     const built = new Set(readdirSync(resolve(stylesDir, 'dist/styles')));
     const choices = rows.map(row => {
         if (!built.has(row.name + '.json')) fail(`the table of the styles names "${row.name}", and dist/styles/ has no ${row.name}.json.`);
