@@ -1388,9 +1388,10 @@ A value is an SVG document or the URL of an image, as a string, or `{image, widt
   map leaves out each image that breaks one of these rules and reports one error for each to `onError`, with the name
   of the image. These limits apply only to the images of a style.
 - The map draws an image of the style only when a layer asks for it. An image that no layer in view uses costs no
-  time. A name in a later part of a `coalesce` of images counts as asked for when the map has none of the images
-  before it, so `['coalesce', ['image', 'a'], ['image', 'b']]` draws the image `b` of the style when `a` is missing
-  or does not load.
+  time. Each image of the style that a `coalesce` of images names counts as asked for until the map has an image
+  before it. So `['coalesce', ['image', 'a'], ['image', 'b']]` requests `a`, draws `b` until `a` has loaded, draws
+  `a` after that, and draws `b` when `a` is missing or does not load. This holds also when `b` is a template with
+  `params`.
 - An image of `images` of the description, or of `addImage` in the compat entry, overrides the image of the style with
   the same name. An image of the style overrides the image of the sprite with the same name. The order is: `images`
   of the description (or `addImage`), then the images of the style, then the sprite.

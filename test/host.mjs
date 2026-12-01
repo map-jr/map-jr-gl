@@ -2215,21 +2215,29 @@ for (const renderer of renderers) {
             ofStyle === '#f80' && onDemand[0] && !onDemand[1] && overridden === '#0f0' && back === '#f80' && !styleGone.has && styleGone.kinds.includes('Image')
             && styleGone.errors.some(e => e.startsWith('[map-jr-gl] E20495 the style: the image "outside"')) && styleGone.errors.some(e => e.startsWith('[map-jr-gl] E50121 the style: the image "far" did not load')),
             JSON.stringify({ofStyle, onDemand, overridden, back, styleGone}));
-        // #2827: a `coalesce` of images draws an image of the style that only its later part names, after a name that the
-        // style does not have and after an image that does not load. No other layer asks for it.
-        const fallback = {};
-        for (const [first, colour] of [['not-in-the-style', '#0af'], ['gone', '#a0f']]) {
-            await page.evaluate(([first, colour]) => {
+        // #2827: a `coalesce` of images asks for each image of the style that it names. (1) It draws an image of the style
+        // that only its second part names (no other layer asks for it), after a name that the style does not have and
+        // after an image that does not load. (2) With a template with `params` second, it requests the image of the
+        // style from a URL first, draws it once it has loaded, and draws the template when that image does not load.
+        await page.route(/\/test-2827\//, route => route.request().url().includes('gone') ? route.fulfill({status: 404, body: ''}) : route.fulfill({contentType: 'image/png', body: solidPNG(40, [0x00, 0xff, 0x00])}));
+        const fallback = {}, requested = [], seen = request => { if (request.url().includes('/test-2827/')) requested.push(new URL(request.url()).pathname); };
+        page.on('request', seen);
+        for (const [first, second, colour] of [['not-in-the-style', ['image', 'plate'], '#0af'], ['gone', ['image', 'plate'], '#a0f'],
+            ['drop', ['image', 'tpl', {params: {c: '#f60'}}], '#0f0'], ['gone', ['image', 'tpl', {params: {c: '#f60'}}], '#f60']]) {
+            await page.evaluate(([first, second, colour]) => {
                 const t = window.t, c = t.host.unproject({x: 450, y: 300});
-                t.host.update(t.spec = {...t.spec, style: {...t.style, metadata: {...t.style.metadata, 'map-jr:images': {plate: t.square(colour), gone: '/no-such-style-image-2827.png'}},
+                t.host.update(t.spec = {...t.spec, style: {...t.style, metadata: {...t.style.metadata, 'map-jr:images': {plate: t.square(colour), tpl: t.square('{{c}}'), gone: '/test-2827/gone.png', drop: '/test-2827/drop.png'}},
                     sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
-                    layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': ['coalesce', ['image', first], ['image', 'plate']], 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]}});
-            }, [first, colour]);
-            fallback[first] = await shows(colour);
+                    layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': ['coalesce', ['image', first], second], 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]}});
+            }, [first, second, colour]);
+            fallback[first + (second.length > 2 ? '+template' : '')] = await shows(colour);
         }
+        page.off('request', seen);
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, style: t.style}); });
         check(`[${renderer}] coalesce of images draws an image of metadata["map-jr:images"] that only its second part names, after a missing image and after an image that does not load (#2827)`,
             fallback['not-in-the-style'] === '#0af' && fallback.gone === '#a0f', JSON.stringify(fallback));
+        check(`[${renderer}] coalesce of images with a template with params second requests the image of the style from a URL first and draws it, and draws the template when that image does not load (#2827)`,
+            fallback['drop+template'] === '#0f0' && fallback['gone+template'] === '#f60' && requested.includes('/test-2827/drop.png'), JSON.stringify({fallback, requested}));
 
         // A sprite of the description (#495): added to the sprite of the style, its images named `id:name` in icon-image,
         // a relative URL is relative to the page, a sprite that does not load is an error and the other sprite is drawn,

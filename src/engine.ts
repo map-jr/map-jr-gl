@@ -939,17 +939,19 @@ export class Engine {
     private icon = (name: string) => {
         // `coalesce` with images: the first image that the map has, or a variant of a template (it is made when it is
         // asked for). With none, the first name is the image that is missing, as in MapLibre GL JS.
-        const all = name.split(IMAGE_OR);
-        name = pickImage(name, n => this.images.has(n) || this.sprite && Object.hasOwn(this.sprite.icons, n) || Object.hasOwn(this.slots, n.split(VARIANT)[0]));
+        const all = name.split(IMAGE_OR), have = (n: string) => this.images.has(n) || this.sprite && Object.hasOwn(this.sprite.icons, n);
+        name = pickImage(name, n => have(n) || Object.hasOwn(this.slots, n.split(VARIANT)[0]));
         // (The name can come from data: `toString` is no icon of the sprite.)
         // An image of the style (`own`) takes the place of the sprite image of the same name: the page gives it on demand (#1199).
         const found = this.images.get(name) ?? (this.sprite && Object.hasOwn(this.sprite.icons, name) && !this.style?.own?.includes(name) ? this.sprite.icons[name] : undefined);
         // Ask the page for images the style names but nothing provides (once each, and only after the sprite has had its chance).
-        // (The later names of a `coalesce` are asked for too, with `later`: the page gives an image of the style that only
-        // they name, and fires no `styleimagemissing` for them, as MapLibre GL JS asks only for the first; #2827.)
-        if (!found && (this.sprite || !this.spriteUrl)) (name === all[0] ? all : [name]).forEach((n, i) => {
-            const key = i ? IMAGE_OR + n : n;
-            if (!this.missing.has(key)) { this.missing.add(key); this.emit({type: 'imagemissing', name: n, later: i > 0}); }
+        // (The other names of a `coalesce` that the map does not have are asked for too, with `later`: the names before the
+        // one that is drawn, and with none drawn the names after the first. The page gives an image of the style for them
+        // and fires no `styleimagemissing`, as MapLibre GL JS asks only for the name that it draws; #2827.)
+        const k = all.indexOf(name);
+        if (this.sprite || !this.spriteUrl) all.forEach((n, i) => {
+            const loud = !found && i === k, key = loud ? n : IMAGE_OR + n;
+            if ((loud || (i < k || !found && !k) && i !== k && !have(n)) && !this.missing.has(key)) { this.missing.add(key); this.emit({type: 'imagemissing', name: n, later: !loud}); }
         });
         return found;
     };
