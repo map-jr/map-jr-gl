@@ -473,7 +473,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             const f = l?.layout?.['text-field'], modes = l?.layout?.['text-writing-mode'];
             if (l?.type !== 'symbol' || !Array.isArray(modes) || !modes.includes('vertical') || (l.layout['symbol-placement'] ?? 'point') !== 'point') continue;
             if (Array.isArray(f) && /"(format|image)"/.test(JSON.stringify(f))) warn(1009, `the symbol layer "${l.id}"`, 'with an image or "format" sections');
-            else if (l.layout['text-pitch-alignment'] === 'map') warn(1009, `the symbol layer "${l.id}"`, 'when the map is pitched');
+            else if (l.layout['text-pitch-alignment'] === 'map') warn(1009, `the symbol layer "${l.id}"`, 'when "text-pitch-alignment" is "map"');
         }
         // (A color-relief layer draws an `interpolate` expression of the elevation, with at most 2048 stops, as src/style.ts reads it: #645.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'color-relief') {

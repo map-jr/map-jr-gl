@@ -1802,7 +1802,7 @@ setAnisotropicFilterPitch(<pitch>): the pitch is not from 0 to 180. Pass degrees
 `Development build`
 
 ```text
-The layer "<id>": "ref" names "<ref>", which is no layer without "ref". Name such a layer, or give "type" and "source".
+The layer "<id>": "ref" names "<ref>", which is not a layer that has no "ref" of its own. Name such a layer, or give "type" and "source".
 ```
 
 ## E2040
