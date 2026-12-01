@@ -234,7 +234,7 @@ library" names a member that MapLibre GL JS does not have.
 | `isStyleLoaded` | `() => boolean` | Whether the style has loaded. |
 | `areTilesLoaded` | `() => boolean` | Whether the tiles of the current view have loaded. |
 | `triggerRepaint` | `() => void` | Draws the map again in the next frame. |
-| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'` or `'equirectangular'`. |
+| `setProjection` | `(projection?: ProjectionSpecification \| null \| undefined) => Map` | Sets the projection of the style to `'mercator'`, `'globe'`, `'identity'`, `'equal-earth'`, `'equirectangular'` or the name of a projection of `addProjection`. |
 | `getProjection` | `() => ProjectionSpecification \| undefined` | The projection of the style as it was given (`undefined` when the style has none), as in MapLibre GL JS. |
 | `removeFeatureState` | `(target: {source: string; sourceLayer?: string; id?: string \| number}, key?: string \| undefined) => Map` | Removes one key of a feature's state, a feature's whole state (no `key`), or all state of a source (no `id`). |
 | `getGlobalState` | `() => Record<string, unknown>` | The values `global-state` expressions read: the style's `state` defaults with anything set since. |
@@ -393,6 +393,7 @@ code of these sources has loaded, which the map requests when a style with such 
 | `LngLat`, `LngLatBounds`, `MercatorCoordinate` | The classes of MapLibre GL JS for positions. |
 | `Point` | A point with `convert`, `clone`, `add`, `sub`, `mult`, `div`, `round`, `mag`, `dist` and `equals`, and none of the other methods. |
 | `addProtocol`, `removeProtocol` | Add and remove a function of the page that loads the URLs that start with a name. |
+| `addProjection`, `removeProjection`, `importScriptInWorkers` | Register a coordinate reference system as a projection, and run the script that sets the projection handler of the tile workers. See [`addProjection`](exports.md#addprojection). |
 | `supported()` | Only in this library: returns `false` in a browser without WebGL2. |
 | `configure(options)` | Only in this library: sets how the library loads its workers. See [Loading](../guide/loading.md). |
 | `setWorkerUrl`, `getWorkerUrl` | Set and read the URL of the worker file of this library. A URL of the worker file of MapLibre GL JS is ignored. |
@@ -457,7 +458,7 @@ time. The last table of [Types](maplibre-differences.md#types) says why each gro
 <!-- exports:start -->
 **A type here, not a value** (12): `ErrorEvent`, `MapBoxZoomEvent`, `MapContextEvent`, `MapLibreEvent`, `MapMouseEvent`, `MapMovementEvent`, `MapProjectionEvent`, `MapSourceDataEvent`, `MapStyleDataEvent`, `MapStyleImageMissingEvent`, `MapTouchEvent`, `MapWheelEvent`.
 
-**Not exported** (30): `BoxZoomHandler`, `CooperativeGesturesHandler`, `DoubleClickZoomHandler`, `DragPanHandler`, `DragRotateHandler`, `FullscreenEvent`, `GeolocateErrorEvent`, `GeolocatePositionEvent`, `KeyboardHandler`, `MapStyleLoadEvent`, `MapTerrainEvent`, `MarkerClickEvent`, `MarkerDragEvent`, `PopupEvent`, `ScrollZoomHandler`, `Style`, `TwoFingersTouchPitchHandler`, `TwoFingersTouchRotateHandler`, `TwoFingersTouchZoomHandler`, `TwoFingersTouchZoomRotateHandler`, `addProjection`, `addSourceType`, `getGlobalDispatcher`, `importScriptInWorkers`, `isTimeFrozen`, `now`, `removeProjection`, `restoreNow`, `setNow`, `setTrustedTypesPolicy`.
+**Not exported** (27): `BoxZoomHandler`, `CooperativeGesturesHandler`, `DoubleClickZoomHandler`, `DragPanHandler`, `DragRotateHandler`, `FullscreenEvent`, `GeolocateErrorEvent`, `GeolocatePositionEvent`, `KeyboardHandler`, `MapStyleLoadEvent`, `MapTerrainEvent`, `MarkerClickEvent`, `MarkerDragEvent`, `PopupEvent`, `ScrollZoomHandler`, `Style`, `TwoFingersTouchPitchHandler`, `TwoFingersTouchRotateHandler`, `TwoFingersTouchZoomHandler`, `TwoFingersTouchZoomRotateHandler`, `addSourceType`, `getGlobalDispatcher`, `isTimeFrozen`, `now`, `restoreNow`, `setNow`, `setTrustedTypesPolicy`.
 
 <!-- exports:end -->
 

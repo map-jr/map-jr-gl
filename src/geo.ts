@@ -87,6 +87,8 @@ export interface Proj {
     maxLat: number;
     /** Whether the world repeats east and west, so that copies of the world are drawn beside it. */
     wraps: boolean;
+    /** For a projection of `addProjection`: its `definition` and its tile grid, which the tile workers and `{bbox}` take. */
+    c?: {definition?: string; tileMatrixSet: TileMatrixSet};
 }
 export const MERCATOR: Proj = {name: 'mercator', x: mercX, y: (_, lat) => mercY(lat), lng: lngFromMerc, lat: (_, y) => latFromMerc(y), m: lat => EARTH_CIRCUMFERENCE * Math.cos(lat * Math.PI / 180), maxLat: MAX_LAT, wraps: true};
 /**
@@ -94,9 +96,35 @@ export const MERCATOR: Proj = {name: 'mercator', x: mercX, y: (_, lat) => mercY(
  * -90..90 on both axes, its units count as meters, and the world does not repeat.
  */
 export const IDENTITY: Proj = {name: 'identity', x: lng => (lng + 90) / 180, y: (_, lat) => (90 - lat) / 180, lng: x => x * 180 - 90, lat: (_, y) => 90 - y * 180, m: () => 180, maxLat: 90, wraps: false};
+/**
+ * The projections by name: `identity`, and those that the page registers with `addProjection` (in a tile worker, those
+ * that it built with the projection handler; see projection-handler.ts). The registry is the same for every map of the
+ * page, as in MapLibre GL JS.
+ */
+export const projections = new Map<unknown, Proj>([['identity', IDENTITY]]);
 /** The projection of the name `type` of a style (Mercator for every other name, and for the globe, which draws Mercator past zoom 12). */
-export const projectionOf = (type: unknown): Proj => type === 'identity' ? IDENTITY : MERCATOR;
+export const projectionOf = (type: unknown): Proj => projections.get(type) ?? MERCATOR;
 
+/** A converter of a coordinate reference system, as proj4 makes one: `forward([lng, lat])` gives [x, y] in the units of the CRS, and `inverse` goes back. */
+export interface ProjectionConverter { forward(position: number[]): number[]; inverse(position: number[]): number[] }
+/** The square tile grid of a CRS: the top-left corner of tile 0/0/0 (`origin`, in the units of the CRS) and its width (`extentAtZoom0`). */
+export interface TileMatrixSet {
+    /** The top-left corner of tile 0/0/0, [x, y] in the units of the CRS. */
+    origin: number[];
+    /** The width of tile 0/0/0 in the units of the CRS. Each zoom level splits each tile in four. */
+    extentAtZoom0: number;
+}
+/** A coordinate reference system for `addProjection`, as in MapLibre GL JS 6. */
+export interface ProjectionCRS {
+    /** The name, with a colon (`EPSG:3413`), as `projection.type` of the style gives it. */
+    name: string;
+    /** The converter between lng/lat and the coordinates of the CRS. */
+    projection: ProjectionConverter;
+    /** The tile grid of the tiles of the map, in the coordinates of the CRS. */
+    tileMatrixSet: TileMatrixSet;
+    /** The text that the projection handler of the tile workers turns into a converter, for GeoJSON sources (`importScriptInWorkers`). */
+    definition?: string;
+}
 /** Padding in CSS pixels: one number for all sides, or some of the sides. */
 export type PaddingInput = number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>;
 /**
@@ -318,15 +346,17 @@ export class Transform {
             return;
         }
         const P = this.proj, L = P.maxLat;
-        // A world that does not repeat (`identity`) only keeps the center inside its square when there are no bounds,
-        // and the view can show the space around the square, as MapLibre's constrainToWorldSquare does.
+        // A world that does not repeat (`identity`, a projection of `addProjection`) only keeps the center inside its
+        // square when there are no bounds, and the view can show the space around the square, as MapLibre's
+        // constrainToWorldSquare does.
         if (!P.wraps && !this.maxBounds) {
             const x = this.mx, y = this.my, cx = clamp(x, 0, 1), cy = clamp(y, 0, 1);
             if (cx !== x || cy !== y) [this.lng, this.lat] = this.toLngLat(cx, cy);
             return;
         }
         const half = Math.min(0.5, this.height / 2 / this.worldSize), y = P.y(this.lng, this.lat = clamp(this.lat, -L, L)), inside = clamp(y, half, 1 - half);
-        if (inside !== y) this.lat = P.lat(this.mx, inside);
+        // (In a CRS the latitude alone does not move the center along y: the box of `maxBounds` below keeps it inside.)
+        if (inside !== y && !P.c) this.lat = P.lat(this.mx, inside);
         // (Without copies, the world of the projection: -180..180 in Mercator.)
         const W = P.lng(1, 0.5) - 1e-10, b = this.maxBounds ?? (this.copies ? null : [-W, -L, W, L]);
         if (!b) return;
@@ -355,7 +385,7 @@ export class Transform {
         // As in MapLibre, a center that moves is wrapped into (-180, 180].
         const dy = y2 !== this.my * ws;
         const nx = x === xw ? this.mx : x / ws;
-        if (dy) this.lat = P.lat(nx, y2 / ws);
+        if (dy || P.c && x !== xw) this.lat = P.lat(nx, y2 / ws);
         if (x !== xw || dy) { const l = ((P.lng(nx, y2 / ws) + 180) % 360 + 360) % 360 - 180; this.lng = l === -180 ? 180 : l; }
     }
 

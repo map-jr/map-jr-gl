@@ -7,7 +7,7 @@ import {part, setPartLoader, type PartName} from './parts.ts';
 
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
-export {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, projectionOf, touches} from './geo.ts';
+export {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, projectionOf, projections, touches} from './geo.ts';
 export {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, opaque, skyValues} from './gl.ts';
 export {boxAround, flatSize, groundSteps, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './placement.ts';
 export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './expr.ts';
@@ -85,6 +85,8 @@ scope.onmessage = e => {
     }
     for (const name of m.coming ?? []) given(name);
     if (m.role === 'part') given(m.name).done(m.code);
+    // (The page waits for the answer of each worker: `importScriptInWorkers` in loader.ts.)
+    if (m.role === 'import') part('crs').then(p => p.run(m.url)).then(() => scope.postMessage({imported: m.id}), (err: Error) => scope.postMessage({imported: m.id, error: String(err?.message ?? err)}));
     // A warning goes through the port of any map that is still open: the page prints each once, whichever map it came from.
     if (m.role === 'tiles') {
         const port = m.port;

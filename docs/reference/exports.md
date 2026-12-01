@@ -41,6 +41,9 @@ const map = createMap('map', {
 | [`removeProtocol`](#removeprotocol) | `(name: string) => void` | Removes a protocol that `addProtocol` added. |
 | [`supported`](#supported) | `() => boolean` | Whether this browser can show a map: it needs WebGL2. |
 | [`configure`](#configure) | `(options: `[`LoadOptions`](#loadoptions)`) => void` | Sets how the library loads its workers, for the maps that are created after the call. |
+| [`addProjection`](#addprojection) | `(crs: `[`ProjectionCRS`](#projectioncrs)`) => void` | Registers a coordinate reference system as a projection, as `addProjection` of MapLibre GL JS 6. |
+| [`removeProjection`](#removeprojection) | `(name: string) => void` | Removes a projection that `addProjection` registered, as `removeProjection` of MapLibre GL JS 6. |
+| [`importScriptInWorkers`](#importscriptinworkers) | `(url: string \| URL) => Promise<void>` | Runs a script in each tile worker of the page, as `importScriptInWorkers` of MapLibre GL JS 6, and in each tile worker that starts later. |
 <!-- ref:MainExports:end -->
 
 ## `points`
@@ -247,6 +250,208 @@ const map = createMap('map', {
 | `tileWorkers` | `number` | the number of CPU cores less 2, from 1 to 4 | The number of workers that parse tiles, shared by all maps of the page. |
 | `renderer` | `Renderer` | `'auto'` | The thread that renders a map whose description has no `renderer`. |
 <!-- ref:LoadOptions:end -->
+
+## `addProjection`
+
+<!-- ref:MainExports.addProjection:start -->
+```ts
+addProjection(crs: ProjectionCRS): void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `crs` **required** | [`ProjectionCRS`](#projectioncrs) | | The name, the converter, the tile grid and the `definition` of the coordinate reference system. |
+
+**Returns:** `void`.
+<!-- ref:MainExports.addProjection:end -->
+
+`addProjection` registers a coordinate reference system (CRS) under a name, as `addProjection` of MapLibre GL JS 6
+does. A style then names it in the root property `projection` (`{type: 'EPSG:3413'}`), and the field
+[`projection`](description.md#projection) of the description and `setProjection` of the compat entry take it too. The
+registry is the same for every map of the page.
+
+- The tiles of every source must come in the tile grid of `tileMatrixSet`. The map does not project the content of a
+  tile again. A WMS server that speaks the CRS fills the token `{bbox}` of a tile URL with the edges of each tile in the
+  units of the CRS.
+- Markers, popups, `project`, `unproject` and the queries take lng/lat as on any other map, and the map converts them
+  with `projection`.
+- The map has no copies of the world. The center of the map stays inside the square of tile 0/0/0, and the view can
+  show the space around it, as in MapLibre GL JS. With `maxBounds`, the view stays inside the bounds.
+- A map in such a projection renders on the main thread, because the converter is a function of the page. A map that
+  renders in a worker moves to the main thread when its style gets such a projection.
+- The tile workers cut a GeoJSON source in the projection only when the projection has `definition` and a script of
+  [`importScriptInWorkers`](#importscriptinworkers) sets a projection handler. Without them, the source is drawn in
+  the wrong place, and the tile workers warn once.
+- The scale control measures the distance on the ground between the two ends of its bar at the center of the map, as
+  in MapLibre GL JS.
+
+The name needs a colon (`EPSG:3413`, `custom:floor-plan`): names without a colon are for the built-in projections.
+3D terrain, the expression `within` and custom layers are not adapted to such a projection (see
+[Differences from MapLibre GL JS](maplibre-differences.md)).
+
+The code of projections loads on demand at the first call of `addProjection`, `removeProjection` or
+`importScriptInWorkers`, and a map whose style names a recorded projection waits for it. So `addProjection` does not
+throw where MapLibre GL JS throws. Each of these mistakes writes an error, and the projection is not registered:
+
+- a name without a colon, or a name that is registered already;
+- a converter without `forward` and `inverse`;
+- a `tileMatrixSet` without an `origin`, or with an `extentAtZoom0` that is not above 0.
+
+```js
+import proj4 from 'proj4';
+import {addProjection, createMap} from '@map-jr/map-jr-gl';
+
+// NSIDC Sea Ice Polar Stereographic North, in the tile grid in which NASA GIBS
+// serves it.
+addProjection({
+  name: 'EPSG:3413',
+  projection: proj4(
+    'EPSG:4326',
+    '+proj=stere +lat_0=90 +lat_ts=70 +lon_0=-45 +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs',
+  ),
+  tileMatrixSet: {origin: [-4194304, 4194304], extentAtZoom0: 8388608},
+});
+const map = createMap('map', {
+  style: {
+    version: 8,
+    projection: {type: 'EPSG:3413'},
+    sources: {
+      'blue-marble': {
+        type: 'raster',
+        tiles: [
+          'https://gibs.earthdata.nasa.gov/wms/epsg3413/best/wms.cgi?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&SRS=EPSG:3413&BBOX={bbox}&WIDTH=512&HEIGHT=512&FORMAT=image/png&LAYERS=BlueMarble_ShadedRelief_Bathymetry',
+        ],
+        tileSize: 512,
+        maxzoom: 6,
+        attribution: 'Imagery: NASA GIBS',
+      },
+    },
+    layers: [{id: 'blue-marble', type: 'raster', source: 'blue-marble'}],
+  },
+  initialView: {center: [-40, 78], zoom: 1.2},
+});
+```
+
+### `ProjectionCRS`
+
+<!-- ref:ProjectionCRS:start -->
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `name` **required** | `string` | | The name, with a colon (`EPSG:3413`), as `projection.type` of the style gives it. |
+| `projection` **required** | `ProjectionConverter` | | The converter between lng/lat and the coordinates of the CRS. |
+| `tileMatrixSet` **required** | [`TileMatrixSet`](#tilematrixset) | | The tile grid of the tiles of the map, in the coordinates of the CRS. |
+| `definition` | `string` | | The text that the projection handler of the tile workers turns into a converter, for GeoJSON sources (`importScriptInWorkers`). |
+<!-- ref:ProjectionCRS:end -->
+
+### `TileMatrixSet`
+
+<!-- ref:TileMatrixSet:start -->
+| Name | Type | Description |
+|---|---|---|
+| `origin` | `number[]` | The top-left corner of tile 0/0/0, [x, y] in the units of the CRS. |
+| `extentAtZoom0` | `number` | The width of tile 0/0/0 in the units of the CRS. |
+<!-- ref:TileMatrixSet:end -->
+
+`projection` is any object with `forward` and `inverse`, as `proj4(from, to)` returns: `forward([lng, lat])` gives
+`[x, y]` in the units of the CRS, and `inverse` goes back. Where `inverse` has no answer (past the edge of the CRS), the
+map uses the nearest position inside the square of tile 0/0/0 that has one.
+
+## `removeProjection`
+
+<!-- ref:MainExports.removeProjection:start -->
+```ts
+removeProjection(name: string): void
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `name` **required** | `string` | | The name of the projection. |
+
+**Returns:** `void`.
+<!-- ref:MainExports.removeProjection:end -->
+
+## `importScriptInWorkers`
+
+<!-- ref:MainExports.importScriptInWorkers:start -->
+```ts
+importScriptInWorkers(url: string | URL): Promise<void>
+```
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `url` **required** | `string \| URL` | | The URL of the script, which can be a `blob:` URL. |
+
+**Returns:** `Promise<void>`. A promise that resolves when each tile worker that runs now has run the script, and rejects when one could not. Before the first map, no tile worker runs, and the promise resolves at once: a failure then writes an error.
+<!-- ref:MainExports.importScriptInWorkers:end -->
+
+The workers of this library have one function for such a script, as in MapLibre GL JS 6:
+`self.setProjectionHandler(fn)`, where `fn` takes the `definition` of a projection of
+[`addProjection`](#addprojection) and returns its converter. The tile workers need it to cut a GeoJSON source in that
+projection. Other functions of the workers of MapLibre GL JS (`addProtocol`, `registerWorkerSource`) do not exist here,
+and a script that calls one fails. A protocol of [`addProtocol`](#addprotocol) runs on the page and needs no script.
+
+A file `.mjs`, or a script with a line that starts with `import` or `export`, runs as a module. Each URL runs once in
+each worker. Call `importScriptInWorkers` before the first map is created: a GeoJSON source then waits for the script.
+
+```js
+import proj4 from 'proj4';
+import {
+  addProjection,
+  createMap,
+  importScriptInWorkers,
+} from '@map-jr/map-jr-gl';
+
+// The tile workers build the projection from its definition with proj4.
+const handler = new Blob(
+  [
+    `
+  import proj4 from 'https://cdn.jsdelivr.net/npm/proj4@2.15.0/+esm';
+  self.setProjectionHandler(definition => proj4(definition));
+`,
+  ],
+  {type: 'text/javascript'},
+);
+await importScriptInWorkers(URL.createObjectURL(handler));
+
+const epsg3413 =
+  '+proj=stere +lat_0=90 +lat_ts=70 +lon_0=-45 +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs';
+addProjection({
+  name: 'EPSG:3413',
+  definition: epsg3413,
+  projection: proj4('EPSG:4326', epsg3413),
+  tileMatrixSet: {origin: [-4194304, 4194304], extentAtZoom0: 8388608},
+});
+const map = createMap('map', {
+  style: {
+    version: 8,
+    projection: {type: 'EPSG:3413'},
+    sources: {
+      places: {
+        type: 'geojson',
+        data: {
+          type: 'Feature',
+          properties: {name: 'Longyearbyen'},
+          geometry: {type: 'Point', coordinates: [15.63, 78.22]},
+        },
+      },
+    },
+    layers: [
+      {
+        id: 'background',
+        type: 'background',
+        paint: {'background-color': '#dde6ee'},
+      },
+      {
+        id: 'places',
+        type: 'circle',
+        source: 'places',
+        paint: {'circle-radius': 7, 'circle-color': '#e8590c'},
+      },
+    ],
+  },
+  initialView: {center: [-40, 78], zoom: 1.2},
+});
+```
 
 ## See also
 

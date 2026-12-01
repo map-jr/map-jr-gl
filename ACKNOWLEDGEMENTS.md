@@ -38,6 +38,10 @@ BSD-3-Clause.
   and which values move. The code is new.
 - At a high pitch, the line of the horizon (`getMercatorHorizon`) and the cutoff of labels far from the camera
   (`perspectiveRatioCutoff`) follow MapLibre GL JS (BSD-3-Clause). The code is new.
+- The projections of `addProjection` (`crsProj` in `src/geo.ts`, `src/projection-handler.ts`) follow
+  `CRSWorldCoordinateHelper`, `addProjection` and `projection_handler_worker.ts` of MapLibre GL JS 6 (BSD-3-Clause): the
+  world coordinates of the tile grid, the test of the inverse by `forward`, the search toward the center of the world
+  square, the token `{bbox}` and the projection handler of the workers. The code is new.
 - An image source whose corners are not convex follows `calculateImageWarp`, `getMesh` and `hasWrongWindingOrder` of
   `image_source.ts` in MapLibre GL JS 6.17 (BSD-3-Clause): the picture is stretched bilinearly on a grid of 16 x 16
   cells, and the parts that the stretch turns over are not drawn. A convex image source whose foreshortening is above 4

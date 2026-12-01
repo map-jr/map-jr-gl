@@ -7748,6 +7748,58 @@ for (const mode of renderers) {
         }).catch(e => ({error: String(e)}));
         check('[main] maplibre-compat: on an identity map the synchronous queryRenderedFeatures and querySourceFeatures find a GeoJSON point at its place (#1729)',
             JSON.stringify(identityQuery) === JSON.stringify({mercator: 1, rendered: [[40, 10]], source: [[40, 10]]}), JSON.stringify(identityQuery));
+        // A projection of addProjection (#1729): the map draws on the main thread, a marker added before the style
+        // moves into the projection, the tile workers cut a GeoJSON source with the projection handler that a script of
+        // importScriptInWorkers sets, and the query of the engine gives the point back at its lng/lat (within the
+        // precision of a tile of zoom 1: 0.05 degrees).
+        const crs = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const r = v => Math.round(v * 100) / 100;
+            // (A polar stereographic projection of the north pole on a sphere, written out: the same text runs in the workers.)
+            const polar = `({forward: ([lng, lat]) => { const r = 12756274 * Math.tan(Math.PI / 4 - lat * Math.PI / 360), a = (lng + 45) * Math.PI / 180; return [r * Math.sin(a), -r * Math.cos(a)]; },
+                inverse: ([x, y]) => [Math.atan2(x, -y) * 180 / Math.PI - 45, 90 - Math.atan(Math.hypot(x, y) / 12756274) * 360 / Math.PI]})`;
+            try {
+                await mod.importScriptInWorkers(URL.createObjectURL(new Blob([`self.setProjectionHandler(() => ${polar});`], {type: 'text/javascript'})));
+                try { mod.addProjection({name: 'test:polar', definition: 'polar', projection: (0, eval)(polar), tileMatrixSet: {origin: [-4194304, 4194304], extentAtZoom0: 8388608}}); } catch { /* registered by an earlier run on this page */ }
+                const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {name: 'Longyearbyen'}, geometry: {type: 'Point', coordinates: [15.63, 78.22]}}]};
+                const map = new mod.Map({container: el, center: [-40, 78], zoom: 1.2, attributionControl: false,
+                    style: {version: 8, projection: {type: 'test:polar'}, sources: {g: {type: 'geojson', data}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'g'}]}});
+                const marker = new mod.Marker().setLngLat([15.63, 78.22]).addTo(map);
+                await new Promise(res => map.once('load', res));
+                const p = map.project([15.63, 78.22]), [, mx, my] = /translate\(([-\d.]+)px, ?([-\d.]+)px\)/.exec(marker.getElement().style.transform).map(Number);
+                let found = [];
+                for (let i = 0; i < 50 && !found.length; i++) { found = await map.queryRenderedFeatures([[p.x - 5, p.y - 5], [p.x + 5, p.y + 5]], {layers: ['c']}); if (!found.length) await new Promise(res => setTimeout(res, 100)); }
+                const out = {renderer: map.renderer, marker: [r(mx - p.x), r(my - p.y)], found: found.map(f => f.geometry.coordinates.map(r)), back: [map.unproject(p).lng, map.unproject(p).lat].map(r)};
+                map.remove();
+                return out;
+            } finally { el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: a projection of addProjection draws on the main thread, moves a marker, and the tile workers cut a GeoJSON source with the handler of importScriptInWorkers (#1729)',
+            crs.renderer === 'main' && Math.abs(crs.marker?.[0]) < 1 && Math.abs(crs.marker?.[1]) < 15 && crs.found?.length === 1 && Math.abs(crs.found[0][0] - 15.63) < 0.05 && Math.abs(crs.found[0][1] - 78.22) < 0.05 && JSON.stringify(crs.back) === '[15.63,78.22]', JSON.stringify(crs));
+        // setProjection right after addProjection, before the code of projections has loaded (a page of its own, where
+        // it has not loaded yet), takes the projection: `projectiontransition` gives its name, `move` fires when the
+        // code has loaded, and the center then stays inside the world square of the projection.
+        const own = await browser.newPage({viewport: {width: 1000, height: 700}});
+        const early = await own.goto(page.url()).then(() => own.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const polar = {forward: ([lng, lat]) => { const r = 12756274 * Math.tan(Math.PI / 4 - lat * Math.PI / 360), a = (lng + 45) * Math.PI / 180; return [r * Math.sin(a), -r * Math.cos(a)]; },
+                inverse: ([x, y]) => [Math.atan2(x, -y) * 180 / Math.PI - 45, 90 - Math.atan(Math.hypot(x, y) / 12756274) * 360 / Math.PI]};
+            const map = new mod.Map({container: el, center: [-40, 78], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            try {
+                await new Promise(res => map.once('load', res));
+                const names = [];
+                map.on('projectiontransition', e => names.push(e.newProjection));
+                mod.addProjection({name: 'test:early', projection: polar, tileMatrixSet: {origin: [-4194304, 4194304], extentAtZoom0: 8388608}});
+                map.setProjection({type: 'test:early'});
+                await new Promise((res, rej) => { map.once('move', res); setTimeout(() => rej(new Error('no move')), 10000); });
+                map.jumpTo({center: [100, -60]});
+                return {names, lat: Math.round(map.getCenter().lat)};
+            } finally { map.remove(); el.remove(); }
+        })).catch(e => ({error: String(e)})).finally(() => own.close());
+        check('[main] maplibre-compat: setProjection right after addProjection takes the projection when its code has loaded and fires move (#1729)',
+            JSON.stringify(early) === JSON.stringify({names: ['test:early'], lat: 40}), JSON.stringify(early));
     }
     // getFontFaces() returns null for a style without font-faces, as MapLibre GL JS does (#1244).
     if (mode === 'main') {
