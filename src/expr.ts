@@ -607,8 +607,11 @@ export function compileExpr(e: any, flags: Flags): Fn {
 }
 
 function substitute(body: any, name: string, value: any): any {
+    // The options of `image`, `format` and `number-format` are objects of expressions, `params` among them (#2826).
+    if (body && typeof body === 'object' && !Array.isArray(body)) return Object.fromEntries(Object.entries(body).map(([k, v]) => [k, substitute(v, name, value)]));
     if (!Array.isArray(body)) return body;
     if (body[0] === 'var' && body[1] === name) return value;
+    if (body[0] === 'literal') return body;
     // An inner `let` that gives the name a new value hides the outer one in its body (but not in its own values).
     if (body[0] === 'let') { for (let i = 1; i + 1 < body.length; i += 2) if (body[i] === name) return body.map((x, k) => k % 2 === 0 && k > 0 && k < body.length - 1 ? substitute(x, name, value) : x); }
     return body.map(x => substitute(x, name, value));

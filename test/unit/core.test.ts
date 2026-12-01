@@ -261,6 +261,13 @@ test('images: a template has its slots, and the image expression with params giv
     assert.equal(flags.dd, true);
 });
 
+test('images: a var in the params of an image is replaced by its let (#2826)', () => {
+    const f = {type: 1, properties: {class: 'primary'}}, flags = {dd: false, zoom: false};
+    assert.equal(compileExpr(['let', 'c', '#d00', ['image', 'pin', {params: {color: ['var', 'c']}}]], flags)({zoom: 0, f}), ['pin', 'color=#d00'].join(VARIANT));
+    assert.equal(compileExpr(['let', 'c', ['get', 'class'], ['image', 'pin', {params: {color: ['concat', ['var', 'c'], '!']}}]], flags)({zoom: 0, f}), ['pin', 'color=primary!'].join(VARIANT));
+    assert.equal(compileExpr(['let', 'n', 'x', ['literal', {k: ['var', 'n']}]], flags)({zoom: 0, f}).k[0], 'var', 'a literal keeps its text');
+});
+
 test('tiles: an icon name from data that is the name of a member of every object is no template', () => {
     const layer = (icon: unknown) => [compileLayer({id: 'poi', type: 'symbol', source: 's', 'source-layer': 'poi', layout: {'icon-image': icon}})!];
     for (const name of ['toString', 'constructor', '__proto__', 'valueOf']) {
