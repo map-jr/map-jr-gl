@@ -98,6 +98,10 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
   the usual tiles ([#2749], [#2772], [#2803], [#2808], [#2818]). `addProjection`, `removeProjection` and
   `importScriptInWorkers` add a projection that the page registers ([#2795], [#2806]). The code of a projection loads
   only for a map that uses it.
+- Both entries: `addProjection` without `tileMatrixSet` registers a flat projection of the world that the map draws
+  from Mercator tiles. The call gives `forward` and `inverse` (degrees and meters on a sphere of 6,371,008.8 m) and
+  `glsl`, the body of `forward` in GLSL. The optional `definition` lets the worker renderer build the converter
+  through `importScriptInWorkers`; without it, the map draws on the main thread ([#2864]).
 - Both entries: the pitch goes up to 180, where a pitch above 90 looks up, and the map center can have a height: the
   description field `centerElevation` of `@map-jr/map-jr-gl`, and `setCenterElevation`, `setCenterClampedToGround`
   and the options `elevation` and `centerClampedToGround` of the compat entry ([#1842]). The camera stays at or above
@@ -138,7 +142,8 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
 - `@map-jr/map-jr-gl/maplibre-compat`: images that draw themselves (`StyleImageInterface`) get `onAdd`, `render()`
   before each frame and `onRemove` ([#2126], [#2278], [#2294], [#2490]), and `render` can draw with WebGL
   (`StyleImageWebGLData`, [#2801]).
-- Docs: the recipe [A polar map](docs/recipes/polar-map.md) shows `addProjection` with EPSG:3413 ([#2856]).
+- Docs: the recipe [A polar map](docs/recipes/polar-map.md) shows `addProjection` with EPSG:3413 ([#2856]), and the
+  recipe "Switch between map styles" shows the light and dark forms and the terrain of Elevation ([#2868]).
 - `@map-jr/map-jr-gl/maplibre-compat`: a source has `on`, `once`, `off` and `fire` with its own events ([#2004]).
   `setData` fires `sourcedata` with `sourceDataType` `metadata` and then `content`, and with `tile` for each tile that
   loads again ([#2048], [#2132]).
@@ -305,7 +310,8 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
   [#1973]).
 - Messages: the compat `new Map()` warns in the development build for a misspelled option and for an option of the drag
   handlers ([#1855], [#2363]).
-- Messages: the texts of E1009 (it names `text-pitch-alignment: "map"`) and E2033 are corrected ([#2862]). E277 (a
+- Messages: the texts of E1009 (it names `text-pitch-alignment: "map"`), E2033 and E71729 are corrected ([#2862]). The
+  development build warns for a `styles()` entry that has `colorScheme` without the final "s" ([#2866]). E277 (a
   PMTiles server that ignores Range requests) shows its text and no longer a `TypeError` ([#2859]).
 - `symbol-avoid-edges` has no effect, as in MapLibre GL JS, and the development build says so ([#1882]).
 - Size: the worker file, the page scripts and `server.js` are smaller ([#1797], [#1960], [#2043], [#2389], [#2398]).
@@ -726,6 +732,9 @@ This entry covers the changes after 0.11.0 (the tag `v0.11.0`).
 [#2857]: https://github.com/map-jr/map-jr-gl/pull/2857
 [#2859]: https://github.com/map-jr/map-jr-gl/pull/2859
 [#2862]: https://github.com/map-jr/map-jr-gl/pull/2862
+[#2864]: https://github.com/map-jr/map-jr-gl/pull/2864
+[#2866]: https://github.com/map-jr/map-jr-gl/pull/2866
+[#2868]: https://github.com/map-jr/map-jr-gl/pull/2868
 
 ## 0.11.0 (2026-11-24)
 
