@@ -33,6 +33,7 @@ sections:
       - terrain.md
       - stores.md
       - styles.md
+      - polar-map.md
   - title: Reference
     folder: reference
     pages:
