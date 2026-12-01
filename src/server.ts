@@ -328,7 +328,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     builder.setStyle(style.layers, state);
     // The images of `images` that are SVG documents: the SVG and the size, and for a template its slots.
     // (The images of the style come first, and an image of `images` with the same name takes the place of one (#495).)
-    const defined = Object.entries({...styleImages(given, message => console.warn(message)), ...o.images}).map(([name, v]) => [name, typeof v === 'string' ? {image: v} : v] as const);
+    const defined = Object.entries({...styleImages(given, message => console.warn(message), undefined, base), ...o.images}).map(([name, v]) => [name, typeof v === 'string' ? {image: v} : v] as const);
     const documents = new Map(defined.filter(([, v]) => typeof v.image === 'string' && v.image.trimStart().startsWith('<')));
     // Every name that the style or `images` defines hides the sprite image of that name, also an image that is a URL or that is left
     // out, as in the map (#1300). An image that is a URL is drawn when a symbol layer names it and its size is known or it decodes.
