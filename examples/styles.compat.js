@@ -1,24 +1,16 @@
 // The module script of a page that has <div id="map" style="height: 500px"></div>. The compat entry has no control for
-// styles, so a control of your own in the top left corner has a list of three styles and calls setStyle. Below the
-// map, a line of text names the chosen style, and a button hides and shows four sights.
+// styles, so a control of your own in the top left corner has a list of four choices: the style Elevation with and
+// without 3D terrain, each in a light and a dark form. Below the map, a line of text names the choice.
 import {Map, NavigationControl} from '@map-jr/map-jr-gl/maplibre-compat';
 
-const base = 'https://styles.map-jr.org/1/';
-const entries = [
-  {label: 'Elevation', style: base + 'elevation-zero.json'},
-  {label: 'Positron', style: base + 'openfreemap-positron.json'},
-  {label: 'Dark', style: base + 'openfreemap-dark.json'},
+const choices = [
+  {label: 'Elevation, light', terrain: true, scheme: 'light'},
+  {label: 'Elevation, dark', terrain: true, scheme: 'dark'},
+  {label: 'Elevation flat, light', terrain: false, scheme: 'light'},
+  {label: 'Elevation flat, dark', terrain: false, scheme: 'dark'},
 ];
-const sights = {
-  type: 'FeatureCollection',
-  features: [
-    ['Chapel Bridge', 8.3077, 47.0516],
-    ['Lion Monument', 8.3103, 47.0584],
-    ['KKL Luzern', 8.3125, 47.0502],
-    ['Swiss Museum of Transport', 8.3357, 47.0527],
-  ].map(([name, lng, lat]) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [lng, lat]}})),
-};
-let shown = true;
+// The terrain of the style Elevation, which setTerrain sets again after a flat choice.
+const terrain = {source: 'terrarium', exaggeration: 0.5};
 
 // A control of MapLibre GL JS: an object with onAdd, which returns the element of the control, and onRemove.
 class StylesControl {
@@ -28,10 +20,15 @@ class StylesControl {
     this.container.className = 'maplibregl-ctrl';
     const select = this.container.appendChild(document.createElement('select'));
     select.setAttribute('aria-label', 'Style');
-    for (const entry of entries) select.append(Object.assign(document.createElement('option'), {textContent: entry.label, value: entry.style}));
+    for (const [index, choice] of choices.entries()) select.append(new Option(choice.label, index));
     select.addEventListener('change', () => {
-      map.setStyle(select.value);
-      readout.textContent = `Style: ${select.selectedOptions[0].text}`;
+      const choice = choices[select.value];
+      // The compat entry does not set `color-scheme`, which the style reads as global state.
+      map.setGlobalStateProperty('color-scheme', choice.scheme);
+      map.setTerrain(choice.terrain ? terrain : null);
+      // `relief: false` also turns off the hillshade and the labels of peaks, so that the map loads no elevation tiles.
+      map.setGlobalStateProperty('relief', choice.terrain);
+      readout.textContent = choice.label;
     });
     return this.container;
   }
@@ -40,25 +37,18 @@ class StylesControl {
   }
 }
 
-const map = new Map({container: 'map', style: entries[0].style, center: [8.32, 47.054], zoom: 13.5, attributionControl: {compact: true}});
+const map = new Map({
+  container: 'map',
+  style: 'https://styles.map-jr.org/1/elevation.json',
+  center: [7.6586, 45.9763],
+  zoom: 11.8,
+  pitch: 72,
+  bearing: 30,
+  attributionControl: {compact: true},
+});
 map.addControl(new NavigationControl());
 map.addControl(new StylesControl(), 'top-left');
 
-// setStyle replaces the whole style, with the sources and layers that addSource and addLayer added. They are added
-// again each time a style has loaded.
-map.on('style.load', () => {
-  map.addSource('sights', {type: 'geojson', data: sights});
-  map.addLayer({id: 'sights', type: 'circle', source: 'sights', layout: {visibility: shown ? 'visible' : 'none'},
-    paint: {'circle-radius': 7, 'circle-color': '#d6453d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2}});
-});
-
 const readout = document.createElement('p');
-const toggle = document.createElement('button');
-map.getContainer().after(readout, toggle);
-readout.textContent = `Style: ${entries[0].label}`;
-toggle.textContent = 'Hide sights';
-toggle.onclick = () => {
-  shown = !shown;
-  toggle.textContent = shown ? 'Hide sights' : 'Show sights';
-  map.setLayoutProperty('sights', 'visibility', shown ? 'visible' : 'none');
-};
+map.getContainer().after(readout);
+readout.textContent = choices[0].label;

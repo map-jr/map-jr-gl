@@ -23,20 +23,20 @@ const engine = (since: number) => {
 
 test('globe hold: the map stays in Mercator until the tiles of the globe are cut, and then switches', () => {
     const {e, tr, requested, tiles} = engine(performance.now());
-    assert.equal(e.holdGlobe(new Set(), 1), false);
+    assert.equal(globe.holdGlobe.call(e, new Set(), 1), false);
     assert.equal(tr.globeStops, null, 'the map switched to the globe before its tiles were there');
     assert.ok(requested.length > 0, 'the tiles of the globe were not asked for');
     // A tile that is there but not cut yet (built for Mercator, being built again) still holds the switch.
     for (const t of tiles.values()) Object.assign(t, {state: 'ok', stale: true});
-    assert.equal(e.holdGlobe(new Set(), 2), false);
+    assert.equal(globe.holdGlobe.call(e, new Set(), 2), false);
     for (const t of tiles.values()) t.stale = false;
-    assert.equal(e.holdGlobe(new Set(), 3), true);
+    assert.equal(globe.holdGlobe.call(e, new Set(), 3), true);
     assert.deepEqual(tr.globeStops, [11, 1, 12, 0]);
     assert.equal(e.globeWait, null);
 });
 
 test('globe hold: after a second the map switches also without the tiles', () => {
     const {e, tr} = engine(performance.now() - 1001);
-    assert.equal(e.holdGlobe(new Set(), 1), true);
+    assert.equal(globe.holdGlobe.call(e, new Set(), 1), true);
     assert.deepEqual(tr.globeStops, [11, 1, 12, 0]);
 });

@@ -8,7 +8,9 @@
  * the horizon hides the far side, and between zoom 11 and 12 the position mixes with the Mercator position in clip
  * space. The code is new.
  */
-import {EXTENT, TILE_SIZE, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID, type Transform} from './geo.ts';
+import {EXTENT, TILE_SIZE, Transform, clamp, keepSize as sizeZoom, latFromMerc, lngFromMerc, mercX, mercY, type TileID} from './geo.ts';
+import {compileProp} from './expr.ts';
+import {lightOnMap, skyValues, type Scene} from './gl.ts';
 
 type V3 = [number, number, number];
 const PI = Math.PI, RAD = PI / 180, EARTH = 6371008.8;
@@ -512,4 +514,76 @@ export function seams({z, x, y}: TileID, keys: Set<string>): number[] {
         }
         return 0;
     });
+}
+
+/**
+ * While a switch to the globe waits: asks for the tiles that the globe will draw, with the cut, and switches when
+ * they are there (or after a second, so that a slow or failed tile does not keep the map flat). Returns whether the
+ * map has switched. It runs as a method of the engine (src/engine.ts), as the functions of the queries do
+ * (src/engine-query.ts): the engine calls it once this part has loaded (#2596).
+ */
+export function holdGlobe(this: any, wanted: Set<string>, frameNo: number) {
+    const wait = this.globeWait!, tr = this.tr;
+    if (!tr.globe) return false;
+    const g = Object.assign(new Transform(), tr, {globeStops: wait.stops});
+    let ready = true;
+    for (const source in this.style.sources) {
+        const src = this.style.sources[source];
+        // (Only the tiles of geometry are cut; and only those of the layers that the globe draws at this zoom.)
+        if (!this.sourceSigs.get(source)?.[1] || !this.layers.some((l: {source?: string; visible?: boolean; minzoom: number; maxzoom: number}) => l.source === source && l.visible && g.zoom >= l.minzoom && g.zoom < l.maxzoom)) continue;
+        for (const id of g.tileCover(src.minzoom, src.maxzoom, src.tileSize, false)) {
+            const key = source + '|' + id.key;
+            wanted.add(key);
+            const t = this.retried(source, id, key);
+            if (!t) { this.request(source, id, key); ready = false; continue; }
+            if (t.state === 'ok') { t.used = frameNo; this.refresh(source, id, key, t); }
+            if (t.state === 'loading' || t.rebuilding || t.stale && t.state === 'ok') ready = false;
+        }
+    }
+    if (!ready && performance.now() - wait.since < 1000) return false;
+    tr.globeStops = wait.stops;
+    this.globeWait = null;
+    this.invalidate();
+    return true;
+}
+
+/**
+ * The atmosphere around the globe, over the layers, as MapLibre GL JS's drawAtmosphere does: only for a style with a
+ * `sky`. The blend is atmosphere-blend times the change to the globe, and it fades out as the camera comes within ten
+ * heights of the atmosphere (100 km) of the ground. The sun comes from the position of `light`: with the anchor
+ * `map` it stays over one place of the globe, with `viewport` (the default) it turns with the view.
+ */
+export function drawHalo(this: any, s: Scene) {
+    const g = s.globe, tr = s.tr;
+    if (!g || !s.sky) return;
+    const v = skyValues(s.sky, tr.zoom, tr.pitch), h = 100 / 6371, x = clamp((Math.hypot(...g.cam) - 1 - h) / (9 * h), 0, 1);
+    const blend = v.atmosphere * g.t * x * x * (3 - 2 * x), gl = this.gl;
+    if (!(blend > 0)) return;
+    const light = s.light ?? {}, [, az, polar] = compileProp(light.position, 'string', [1.15, 210, 30]).eval(tr.zoom) as number[];
+    const sun = haloSun(tr, g.rays, az, polar, lightOnMap(light, tr.zoom)), u = this.use('halo', tr);
+    gl.uniformMatrix3fv(u.u_rays, false, g.rays);
+    gl.uniform3fv(u.u_cam, g.cam);
+    gl.uniform3fv(u.u_sun, sun);
+    gl.uniform2f(u.u_halo, blend, this.canvas.height / tr.height);
+    gl.bindVertexArray(this.quad);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+/**
+ * Draws a tile on the grid of the globe, with the rows to the poles for a tile at the edge of the world. An image
+ * source (`poles` false) ends at its corners, as in MapLibre GL JS: a row to the pole would stretch its edge there.
+ * `keys` (`z/x/y`) are the tiles of the layer: a side next to a lower one of them meets its points (`seams` in globe.ts).
+ * `overlap` draws the triangles of the rows to the poles past the sides of the tile too (see globeMesh), only for an
+ * opaque layer: a semi-transparent one would be drawn twice there.
+ */
+export function drawGrid(this: any, id: TileID, keys: Set<string>, poles = true, overlap = false) {
+    const gl = this.gl, g = this.globeGrid(), n = 2 ** id.z, d = seams(id, keys), at = g.main + (SEAM + 1) * 4 * g.side;
+    if (d.some(v => v)) {
+        gl.drawElements(gl.TRIANGLES, g.main, gl.UNSIGNED_SHORT, 0);
+        d.forEach((v, s) => gl.drawElements(gl.TRIANGLES, g.side, gl.UNSIGNED_SHORT, (g.main + (v * 4 + s) * g.side) * 2));
+    } else gl.drawElements(gl.TRIANGLES, g.main + 4 * g.side, gl.UNSIGNED_SHORT, 0);
+    if (!poles) return;
+    const count = overlap ? g.pole : g.pole - 6;
+    if (id.y === 0) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at * 2);
+    if (id.y === n - 1) gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, (at + g.pole) * 2);
 }

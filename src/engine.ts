@@ -1,5 +1,5 @@
 import {heightsChanged} from './geo.ts';
-import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, flatName, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
+import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
 import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, sizeT, type Feature, type MapStates} from './expr.ts';
 import {VARIANT, variantName} from './markers.ts';
 import {layerRules} from './rules.ts';
@@ -133,7 +133,7 @@ export type EngineEvent =
     | {type: 'result'; id: number; value?: unknown; error?: string}
     /** `later`: a name after the first of a `coalesce` of images, which the page gives when it is an image of the style (#2827). */
     | {type: 'imagemissing'; name: string; later?: boolean}
-    | {type: 'error'; message: string; source?: string; /** For a failed request: its HTTP status (0 when it got no response) and URL. */ status?: number; url?: string}
+    | {type: 'error'; message: string; source?: string; /** The projection of `addProjection` whose GLSL does not compile: the page forgets it too. */ flat?: string; /** For a failed request: its HTTP status (0 when it got no response) and URL. */ status?: number; url?: string}
     /** After `tileReport`: a step of a tile (`req`, `ans`, `up`, `miss`, `fail`, `drop`, `rebuild`), or, with `kind` `frame`, the tile slots of the view in a frame. `t`: the engine's clock, in ms. */
     | {type: 'tile'; key: string | string[]; kind: string; t: number; error?: string}
     /** After `tileLoads`: the tile `key` (`source|z/x/y`) has loaded. */
@@ -729,7 +729,7 @@ export class Engine {
         // The globe (#463): the stops say at which zooms the projection draws it. Its code loads with the first style
         // that needs it (a part of the worker, `map-jr-gl-worker-globe.js`, or a chunk for the engine on the main
         // thread; #2006), and frames wait for it (see `frame`).
-        // A switch from Mercator to the globe waits until the tiles that the globe draws are cut (see `holdGlobe`).
+        // A switch from Mercator to the globe waits until the tiles that the globe draws are cut (see `holdGlobe` in globe.ts).
         const stops = globeStops(style.projection?.type);
         this.tr.flat = flatName(style.projection?.type);
         if (stops && !this.tr.globeStops && this.tiles.size) {
@@ -745,7 +745,14 @@ export class Engine {
         const flat = flatName(style.projection?.type), code = stops ? flat ?? 'globe' : this.globeName;
         if (code !== this.globeName) {
             this.globeName = code; this.tr.globe = undefined;
-            Promise.all([part('globe'), flat && part('reproject')]).then(([g, r]) => { if (this.globeName === code) { this.tr.globe = r ? {...g, ...r.of(flat!)} : g; this.repaint(); } }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
+            Promise.all([part('globe'), flat && part('reproject')]).then(([g, r]) => {
+                if (this.globeName !== code) return;
+                // (The GLSL of a projection of `addProjection` compiles first in the context of this map. When it does not, the
+                // map forgets the projection and draws Mercator: the page sends the style again, see `flat` of EngineEvent.)
+                const P = flats.get(flat);
+                if (P?.pre && (r as typeof import('./reproject.ts')).glslError(this.renderer.gl, P, flat!, e => this.emit(e))) { flats.delete(flat); return; }
+                this.tr.globe = r ? {...g, ...r.of(flat!, P)} : g; this.repaint();
+            }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
         }
         data ??= Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.type === 'geojson').map(([name, s]) => [name, s.data]));
         style = {...style, sources: Object.fromEntries(Object.entries(style.sources).map(([name, s]) => [name, s.type === 'geojson' ? {...s, data: undefined} : s]))};
@@ -1511,35 +1518,6 @@ export class Engine {
         return {id: req, source, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet), at: [id.z, id.x, id.y], z: this.zoomBuilt.has(source) ? band : id.z, overscaled: band >= src.maxzoom && band, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
     }
     private zoomBuilt = new Set<string | undefined>();
-    /**
-     * While a switch to the globe waits: asks for the tiles that the globe will draw, with the cut, and switches when
-     * they are there (or after a second, so that a slow or failed tile does not keep the map flat). Returns whether the
-     * map has switched.
-     */
-    private holdGlobe(wanted: Set<string>, frameNo: number) {
-        const wait = this.globeWait!, tr = this.tr;
-        if (!tr.globe) return false;
-        const g = Object.assign(new Transform(), tr, {globeStops: wait.stops});
-        let ready = true;
-        for (const source in this.style.sources) {
-            const src = this.style.sources[source];
-            // (Only the tiles of geometry are cut; and only those of the layers that the globe draws at this zoom.)
-            if (!this.sourceSigs.get(source)?.[1] || !this.layers.some(l => l.source === source && l.visible && g.zoom >= l.minzoom && g.zoom < l.maxzoom)) continue;
-            for (const id of g.tileCover(src.minzoom, src.maxzoom, src.tileSize, false)) {
-                const key = source + '|' + id.key;
-                wanted.add(key);
-                const t = this.retried(source, id, key);
-                if (!t) { this.request(source, id, key); ready = false; continue; }
-                if (t.state === 'ok') { t.used = frameNo; this.refresh(source, id, key, t); }
-                if (t.state === 'loading' || t.rebuilding || t.stale && t.state === 'ok') ready = false;
-            }
-        }
-        if (!ready && performance.now() - wait.since < 1000) return false;
-        tr.globeStops = wait.stops;
-        this.globeWait = null;
-        this.invalidate();
-        return true;
-    }
     /** Builds a tile again when its data is out of date, or when it was built for another zoom than it is now for. */
     private refresh(source: string, id: TileID, key: string, t: TileState) {
         // (Only a tile of geometry has a zoom that it was built for. An image tile is never built again: its bytes are not geometry.)
@@ -1886,7 +1864,7 @@ export class Engine {
         if (terrain && !this.terrainCode) this.demFirst(terrain.source, wanted, 1);
         // (The raster tiles that only the pictures of the ground draw are not in the loop below.)
         if (ground && this.groundWaits) complete = false;
-        if (this.globeWait && !this.holdGlobe(wanted, frameNo)) complete = false;
+        if (this.globeWait && !this.tr.globe?.holdGlobe.call(this, wanted, frameNo)) complete = false;
         const view: string[] = [];
         for (const source in this.style.sources) {
             // Skip sources nothing visible draws from at this zoom (e.g. low-zoom relief imagery when zoomed in). With 3D

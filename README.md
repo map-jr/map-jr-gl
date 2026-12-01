@@ -52,19 +52,19 @@ uses the same renderer and has its own tests in a browser.
 <!-- status:start -->
 These figures are written by `pnpm status`. They compare this library with MapLibre GL JS 6.20.0. The file [docs/status.json](docs/status.json) has the same figures.
 
-Unit tests: 800 pass and 0 fail.
+Unit tests: 830 pass and 0 fail.
 
 Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The page script of this library is the file of the entry and the files that it imports when it loads.
 
 | File | Map Jr. GL | MapLibre GL JS | Share |
 |---|---:|---:|---:|
-| Page script of `@map-jr/map-jr-gl` | 53.7 | 306.6 | 17.5% |
-| Page script of `@map-jr/map-jr-gl/maplibre-compat` | 63.9 | 306.6 | 20.8% |
-| Worker file | 92.5 | 156.6 | 59.0% |
-| Page script and worker file of `@map-jr/map-jr-gl` | 146.2 | 463.2 | 31.6% |
-| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 156.4 | 463.2 | 33.8% |
-| Hard line for the page script and the worker file | 154.4 | 463.2 | 33.3% |
-| Server renderer | 89.1 |  |  |
+| Page script of `@map-jr/map-jr-gl` | 54.4 | 306.6 | 17.8% |
+| Page script of `@map-jr/map-jr-gl/maplibre-compat` | 63.3 | 306.6 | 20.6% |
+| Worker file | 92.2 | 156.6 | 58.9% |
+| Page script and worker file of `@map-jr/map-jr-gl` | 146.7 | 463.2 | 31.7% |
+| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 155.5 | 463.2 | 33.6% |
+| Target for the page script and the worker file (a third of MapLibre GL JS) | 154.4 | 463.2 | 33.3% |
+| Server renderer | 89.7 |  |  |
 
 Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/maplibre-compat`:
 
@@ -72,11 +72,11 @@ Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/mapl
 |---|---:|---:|---:|---|
 | MapLibre expression tests | 579 | 583 | 99.3% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
 | Methods of the MapLibre `Map` class | 136 | 139 | 97.8% | [Map methods](docs/reference/maplibre-differences.md#map-methods) |
-| Properties of the MapLibre style specification | 233 | 244 | 95.5% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
+| Properties of the MapLibre style specification | 234 | 244 | 95.9% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
 | MapLibre plugins, run in a browser | 16 | 17 | 94.1% | [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) |
 | Plugins and frameworks, read from npm | 26 | 27 | 96.3% | [Each package](docs/ecosystem.md#each-package) |
 | Example pages of the MapLibre documentation | 138 | 142 | 97.2% | [Example pages](docs/ecosystem.md#the-example-pages-of-maplibre-gl-js) |
-| MapLibre render tests, the same | 1554 | 1758 | 88.4% | [Render tests](docs/development.md#render-tests) |
+| MapLibre render tests, the same | 1566 | 1758 | 89.1% | [Render tests](docs/development.md#render-tests) |
 | MapLibre render tests, the same or near | 1736 | 1758 | 98.7% | [Render tests](docs/development.md#render-tests) |
 
 An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The production build does not check expressions.
@@ -176,43 +176,40 @@ Each task has a page of the guide or a recipe, with the code of each entry and a
 ## Speed
 
 <!-- speed:start -->
-Measured by the workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) on 2026-12-01 (commit bae3bbe), next to MapLibre GL JS 6.20.0. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
+Measured by the workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) on 2026-12-01 (commit 55a48ac), next to MapLibre GL JS 6.20.0. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
 
 Load to idle, in milliseconds. A ratio below 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 1392 | 647 | 0.47 |
-| Linux, Chromium | 910 | 744 | 0.82 |
-| Linux, Firefox | 1868 | 872 | 0.47 |
-| Linux, WebKit | 1237 | 650 | 0.53 |
-| Windows, Chromium | 1220 | 990 | 0.81 |
-| Windows, Firefox | 1539 | 1099 | 0.71 |
-| Windows, WebKit | 1366 | 876 | 0.64 |
+| Linux, Chromium | 1083 | 505 | 0.47 |
+| Linux, Firefox | 1145 | 647 | 0.57 |
+| Linux, WebKit | 1400 | 696 | 0.50 |
+| Windows, Chromium | 1338 | 1039 | 0.78 |
+| Windows, Firefox | 1368 | 1122 | 0.82 |
+| Windows, WebKit | 1728 | 1304 | 0.75 |
 
 Frames per second while the map moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 32 | 26 | 0.80 |
-| Linux, Chromium | 6 | 4 | 0.73 |
-| Linux, Firefox | 14 | 61 | 4.25 |
-| Linux, WebKit | 17 | 16 | 0.96 |
-| Windows, Chromium | 20 | 16 | 0.80 |
-| Windows, Firefox | 18 | 11 | 0.61 |
-| Windows, WebKit | 16 | 15 | 0.94 |
+| Linux, Chromium | 9 | 7 | 0.82 |
+| Linux, Firefox | 18 | 52 | 2.96 |
+| Linux, WebKit | 16 | 15 | 0.97 |
+| Windows, Chromium | 19 | 15 | 0.78 |
+| Windows, Firefox | 18 | 11 | 0.63 |
+| Windows, WebKit | 13 | 11 | 0.87 |
 
 Frames per second while a map with 10,000 markers moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 2 | 17 | 8.95 |
-| Linux, Chromium | 2 | 7 | 3.76 |
-| Linux, Firefox | 5 | 42 | 8.13 |
-| Linux, WebKit | 3 | 26 | 8.75 |
-| Windows, Chromium | 2 | 34 | 20.74 |
-| Windows, Firefox | 4 | 23 | 5.80 |
-| Windows, WebKit | 3 | 22 | 7.01 |
+| Linux, Chromium | 3 | 11 | 3.35 |
+| Linux, Firefox | 6 | 44 | 7.77 |
+| Linux, WebKit | 3 | 28 | 8.63 |
+| Windows, Chromium | 1 | 34 | 23.42 |
+| Windows, Firefox | 5 | 24 | 4.62 |
+| Windows, WebKit | 2 | 18 | 9.42 |
 <!-- speed:end -->
 
 These computers are virtual machines, and those for Linux and Windows have no GPU: use the tables to compare the

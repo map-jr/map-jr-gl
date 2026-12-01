@@ -77,12 +77,12 @@ const specNamesPlugin = {
     },
 };
 
-/** For the page scripts: `CONTROL_CSS` of src/controls.ts loses its line breaks (scripts/minify-css.mjs). */
+/** For the page scripts: the style sheets of src/controls.ts and src/glass-css.ts lose their line breaks (scripts/minify-css.mjs). */
 const controlCss = {
     name: 'minify-css',
     enforce: 'pre',
     transform(code, id) {
-        if (!id.endsWith('/src/controls.ts')) return null;
+        if (!/\/src\/(controls|glass-css)\.ts$/.test(id)) return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of minifyControlCss(code)) edited.overwrite(start, end, text);
         return withMap(edited, id);
@@ -94,7 +94,8 @@ const glConstants = {
     name: 'gl-constants',
     transform(code, id) {
         if (!/\/src\/[^/]+\.ts$/.test(id)) return null;
-        const edits = inlineGlConstants(code);
+        // (The standalone builds put the source of the built worker into src/loader.ts as one line (`workerConst` below). It is minified code, where a variable can be named `gl`: its line is not scanned.)
+        const edits = inlineGlConstants(id.endsWith('/src/loader.ts') ? code.replace(/^(const|var|let) __WORKER_SRC__\b.*$/m, m => ' '.repeat(m.length)) : code);
         if (!edits.length) return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of edits) edited.overwrite(start, end, text);
@@ -158,9 +159,12 @@ const allInOne = {
 const partImport = /(?<=\(\) => )import\('\.\/([\w-]+)\.ts'\)/g;
 // The modules that only a part imports are in the file of that part, and not read from `MapJrWorker`: the part `dem`
 // is the contour lines and 3D terrain (src/dem.ts, #1849), the part `query` has the queries of the tiles (src/query.ts, #2342),
-// and the part `crs` has the projection of a CRS of `addProjection` (src/crs.ts, #1729).
+// the part `crs` has the projection of a CRS of `addProjection` (src/crs.ts, #1729), and the part `reproject` has `flatOf` (src/flat-of.ts, which the page also loads on its own).
 // A package is in the file of the part that imports it: the decoder of MapLibre Tiles (`@maplibre/mlt`) is in the part `mlt` (#1436).
-const partOwn = /(^\.|\/src)\/(contour|terrain|query|crs)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
+// The small functions of src/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
+// `new Error`, and the functions of the messages) are copied into the part too: the worker file need not export them,
+// and the module has no state that two copies could split (#2596).
+const partOwn = /(^\.|\/src)\/(contour|terrain|query|crs|requests|flat-of)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
 const workerParts = [...readFileSync('src/parts.ts', 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('\.\/([\w-]+)\.ts'\),$/gm)].map(m => ({name: m[1], file: m[2]}));
 if (!workerParts.length) throw new Error('build.mjs: src/parts.ts has no parts.');
 /**
@@ -265,10 +269,27 @@ const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker
 const global = name => ({...plain, footer: `globalThis.${name}=${name};`});
 await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
 const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
-await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes]);
+const workerExports = new Set();
+await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
+// A part reads each name that it imports from the worker file (`MapJrWorker`). A name that the worker file does not export
+// would be undefined there when the part runs, so the build stops (#2596).
+const partImports = part => {
+    const missing = [];
+    // (After the other plugins, which can add imports: scripts/message-codes.mjs adds those of src/requests.ts.)
+    return {name: 'part-imports', transform: {order: 'post', handler(code, id) {
+        if (!/\/src\/[\w-]+\.ts$/.test(id)) return null;
+        for (const n of parseAst(code, {lang: 'ts'}).body) {
+            if (n.type !== 'ImportDeclaration' || n.importKind === 'type' || !/^\.\/|\/src\/[\w-]+\.ts$/.test(n.source.value) || partOwn.test(n.source.value)) continue;
+            for (const sp of n.specifiers) if (sp.type === 'ImportSpecifier' && sp.importKind !== 'type' && !workerExports.has(sp.imported.name)) missing.push(`"${sp.imported.name}" of ${n.source.value.replace(/.*\/src\//, './')} (in ${id.replace(/.*\/src\//, 'src/')})`);
+        }
+        return null;
+    }}, buildEnd() {
+        if (missing.length) throw new Error(`build.mjs: the part ${part} imports ${missing.join(', ')}, and src/worker.ts does not export it. Export each from src/worker.ts.`);
+    }};
+};
 for (const {name, file} of workerParts) {
     await run({lib: {entry: `src/${file}.ts`, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes]);
+        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, partImports(name)]);
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
@@ -296,8 +317,26 @@ for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production
 // Standalone: one self-contained file with the worker embedded, for places where shipping several files is awkward.
 // (One for each of the two APIs. The checks for common mistakes are inside the file of the main API, as the worker is:
 // a page with this file has no bundler that could choose a build, and the checks cost it no request.)
-await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__WORKER_SRC__: JSON.stringify(workerSrc), __DEV__: 'true'}, [noColorsOnPage]);
-await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {__WORKER_SRC__: JSON.stringify(workerSrc)}, [noColorsOnPage]);
+// (src/loader.ts reads __WORKER_SRC__ in several places. A define would put a copy of the source at each read, so its
+// declaration becomes a constant with the source, which each read names; #2711.)
+const workerConst = {
+    name: 'worker-source',
+    enforce: 'pre',
+    transform(code, id) {
+        const line = 'declare const __WORKER_SRC__: string;';
+        if (!id.endsWith('/src/loader.ts')) return null;
+        const at = code.indexOf(line);
+        if (at < 0) throw new Error(`build.mjs: src/loader.ts has no line "${line}".`);
+        return withMap(new MagicString(code).overwrite(at, at + line.length, `const __WORKER_SRC__: string = ${JSON.stringify(workerSrc)};`), id);
+    },
+};
+await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [noColorsOnPage, workerConst]);
+await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [noColorsOnPage, workerConst]);
+// The worker's source is in each standalone file once: a second copy would add about 400 KB to the file (#2711).
+for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']) {
+    const copies = readFileSync(`dist/${f}.js`, 'utf8').split(JSON.stringify(workerSrc).slice(1, 201)).length - 1;
+    if (copies !== 1) throw new Error(`build.mjs: dist/${f}.js has ${copies} copies of the worker's source, and it should have one. Check the plugin worker-source of build.mjs.`);
+}
 // The server renderer (Node, Cloudflare Workers and other runtimes without a DOM). It draws without WebGL, so of the
 // part `dem` it takes the contour lines and not 3D terrain, which would bring the renderer of WebGL with it (#1849).
 // The parts `globe`, `subdivide`, `layers` and `query` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342).
@@ -410,6 +449,9 @@ if (process.env.COMPILE_HINTS === 'page') {
         try { const map = JSON.parse(fromDist(file + '.map')); writeFileSync('dist/' + file + '.map', JSON.stringify({...map, mappings: ';' + map.mappings})); } catch { /* a file without a map */ }
     }
 }
+// The compat entry does not set the class map-jr-glass, so the files that it loads up front do not have the look of the
+// main API (src/glass-css.ts, #2596).
+for (const f of withStaticImports('map-jr-gl-maplibre-compat.js', fromDist)) if (fromDist(f).includes(':where(.map-jr-glass)')) throw new Error(`build.mjs: dist/${f}, which the compat entry loads up front, has the style sheet of src/glass-css.ts. Only src/host.ts and src/server-controls.ts may import it.`);
 const upfront =[...withStaticImports('map-jr-gl.js', fromDist)];
 report('page script, up front (' + upfront.join(' + ') + ')', Buffer.concat(upfront.map(f => readFileSync('dist/' + f))));
 const upfrontDev = [...withStaticImports('map-jr-gl.dev.js', fromDist)];

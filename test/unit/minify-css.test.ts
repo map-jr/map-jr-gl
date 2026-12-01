@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 // @ts-expect-error a script without type declarations
 import {minifyControlCss} from '../../scripts/minify-css.mjs';
-import {CONTROL_CSS} from '../../src/controls.ts';
+import {CONTROL_CSS, LAST_CSS} from '../../src/controls.ts';
+import {GLASS_CSS} from '../../src/glass-css.ts';
 
 const apply = (code: string) => {
     let out = code;
@@ -17,10 +18,14 @@ test('a line break of CONTROL_CSS goes after { } ; and , and is one space elsewh
     assert.equal(apply(code), 'const a = `x\ny`;\nexport const CONTROL_CSS = `.a{b:c}.d .e{f:g;h:i}` +\n// a comment\n`.j,.k{l:m}`;\nconst n = `o\np`;\n');
 });
 
-test('CONTROL_CSS of src/controls.ts loses only its line breaks and the indentation after them (#2342)', () => {
-    const source = readFileSync(new URL('../../src/controls.ts', import.meta.url), 'utf8');
-    const out = apply(source), start = out.indexOf('export const CONTROL_CSS = `');
-    const built = new Function(`return ${out.slice(start + 'export const CONTROL_CSS = '.length, out.indexOf('`;\n', start) + 1)};`)() as string;
-    assert.ok(!built.includes('\n'));
-    assert.equal(built, CONTROL_CSS.replace(/\n[ \t]*/g, ''));
+test('each style sheet of src/controls.ts and src/glass-css.ts loses only its line breaks and the indentation after them (#2342, #2596)', () => {
+    for (const [file, sheets] of [['controls.ts', {CONTROL_CSS, LAST_CSS}], ['glass-css.ts', {GLASS_CSS}]] as const) {
+        const out = apply(readFileSync(new URL('../../src/' + file, import.meta.url), 'utf8'));
+        for (const [name, css] of Object.entries(sheets)) {
+            const start = out.indexOf(`export const ${name} =`);
+            const built = new Function(`return (${out.slice(start + `export const ${name} =`.length, out.indexOf('`;\n', start) + 1)});`)() as string;
+            assert.ok(!built.includes('\n'), name);
+            assert.equal(built, css.replace(/\n[ \t]*/g, ''), name);
+        }
+    }
 });

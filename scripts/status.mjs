@@ -70,7 +70,7 @@ const figures = {
         {file: 'Worker file', bytes: worker, maplibreBytes: mlWorker},
         {file: 'Page script and worker file of `@map-jr/map-jr-gl`', bytes: page + worker, maplibreBytes: mlPage + mlWorker},
         {file: 'Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`', bytes: compat + worker, maplibreBytes: mlPage + mlWorker},
-        {file: 'Hard line for the page script and the worker file', bytes: Math.floor((mlPage + mlWorker) / 3), maplibreBytes: mlPage + mlWorker},
+        {file: 'Target for the page script and the worker file (a third of MapLibre GL JS)', bytes: Math.floor((mlPage + mlWorker) / 3), maplibreBytes: mlPage + mlWorker},
         {file: 'Server renderer', bytes: bytes('dist/', upFront('server.js')), maplibreBytes: null},
     ],
     compatibility: [

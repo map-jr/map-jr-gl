@@ -393,7 +393,7 @@ code of these sources has loaded, which the map requests when a style with such 
 | `LngLat`, `LngLatBounds`, `MercatorCoordinate` | The classes of MapLibre GL JS for positions. |
 | `Point` | The class of `@mapbox/point-geometry`, with every method and the same results, as in MapLibre GL JS. |
 | `addProtocol`, `removeProtocol` | Add and remove a function of the page that loads the URLs that start with a name. |
-| `addProjection`, `removeProjection`, `importScriptInWorkers` | Register a coordinate reference system as a projection, and run the script that sets the projection handler of the tile workers. See [`addProjection`](exports.md#addprojection). |
+| `addProjection`, `removeProjection`, `importScriptInWorkers` | Register a projection, and run the script that sets the projection handler of the workers. A projection without `tileMatrixSet` is only in this library. See [`addProjection`](exports.md#addprojection). |
 | `supported()` | Only in this library: returns `false` in a browser without WebGL2. |
 | `configure(options)` | Only in this library: sets how the library loads its workers. See [Loading](../guide/loading.md). |
 | `setWorkerUrl`, `getWorkerUrl` | Set and read the URL of the worker file of this library. A URL of the worker file of MapLibre GL JS is ignored. |

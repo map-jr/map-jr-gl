@@ -604,7 +604,7 @@ export function justification(justify: string, anchor: string): number {
  */
 export interface GlobeBuild { grid: number; north?: boolean; south?: boolean; heat?: boolean }
 /** A `GlobeBuild` with the code of the cut, the part `subdivide` of the worker (see `toGL`). */
-export type GlobeCut = GlobeBuild & Pick<typeof import('./subdivide.ts'), 'cutFill' | 'cutLine'>;
+export type GlobeCut = GlobeBuild & Pick<typeof import('./subdivide.ts'), 'cutFill' | 'cutLine' | 'cutRings' | 'globeFill'>;
 
 /**
  * Cells a side for a tile of zoom `tileZ` that is built for the zoom `zoom` (higher for an overzoomed tile), and 0 from
@@ -631,7 +631,7 @@ export function globeBuild(id: {z: number; y: number}, zoom = id.z): GlobeBuild 
  * fills and lines are cut along a grid first (see subdivide.ts); without it the result is what it always was.
  */
 export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of the triangles, for `cellsOf` (not for a tile that is cut for the globe). */ groups?: number[]): GLBatch | null {
-    if (globe && b.type !== 'circle' && !b.height) return b.type === 'fill' ? tessellateGlobeFill(b, globe) : tessellateLine({...b, geom: cutRings(b.geom, globe, false)});
+    if (globe && b.type !== 'circle' && !b.height) return b.type === 'fill' ? globe.globeFill(b, globe) : tessellateLine({...b, geom: globe.cutRings(b.geom, globe, false)});
     const {coords, ringEnds, featEnds} = b.geom;
     if (b.type === 'circle') {
         // Four vertices per point (position plus which corner), drawn as ordinary indexed triangles. Instancing would
@@ -700,62 +700,11 @@ function halves(c: number[]): Int16Array {
     return out;
 }
 
-/** The rings of a geometry with a point added where they cross a line of the grid. `closed`: each ring is a polygon ring. */
-function cutRings(g: Geom, {grid, cutLine}: GlobeCut, closed: boolean): Geom {
-    if (grid <= 1 && !closed) return g;
-    // (The result is in tile units: a line that is cut is a Float32Array.)
-    const out: number[] = [], ringEnds = new Uint32Array(g.ringEnds.length), c = g.half ? g.coords.map(t => t / 2) : g.coords;
-    for (let r = 0; r < g.ringEnds.length; r++) {
-        cutLine(c, r ? g.ringEnds[r - 1] : 0, g.ringEnds[r], Math.max(1, grid), out, closed);
-        ringEnds[r] = out.length / 2;
-    }
-    return {coords: closed ? Int16Array.from(out) : Float32Array.from(out), ringEnds, featEnds: g.featEnds};
-}
-
-/**
- * A fill for the globe: the triangles of the cut, and the edges for smoothing and outlines from the rings with the
- * points of the grid added (they keep the edges of the polygon, not those of the cut).
- */
-function tessellateGlobeFill(b: Batch, globe: GlobeCut): GLBatch | null {
-    // (The cut works in whole units: halves are rounded here.)
-    const g = b.geom.half ? {...b.geom, coords: Int16Array.from(b.geom.coords, t => Math.round(t / 2)), half: undefined} : b.geom, features: {coords: Int16Array; holes: number[]}[][] = [];
-    for (let f = 0; f < g.featEnds.length; f++) {
-        const polygons: {coords: Int16Array; holes: number[]}[] = [];
-        eachPolygon(g, f, (p0, p1, holes) => polygons.push({coords: (g.coords as Int16Array).subarray(p0 * 2, p1 * 2), holes}));
-        features.push(polygons);
-    }
-    const cut = globe.cutFill(features, globe);
-    if (!cut.idx.length) return null;
-    const rings = b.antialias !== false || b.outline ? cutRings(g, globe, true) : undefined, base = cut.pos.length / 2;
-    const pos = new Int16Array(cut.pos.length + (rings?.coords.length ?? 0));
-    pos.set(cut.pos);
-    let edges: Uint32Array | undefined;
-    if (rings) {
-        pos.set(rings.coords, cut.pos.length);
-        // (As for a flat fill, an edge on the border of the tile is not drawn. Each ring ends with its first point.)
-        const list: number[] = [], c = rings.coords, out = (i: number, j: number, k: number) => (c[i * 2 + k] <= 0 && c[j * 2 + k] <= 0) || (c[i * 2 + k] >= EXTENT && c[j * 2 + k] >= EXTENT);
-        for (let r = 0; r < rings.ringEnds.length; r++) for (let i = (r ? rings.ringEnds[r - 1] : 0) + 1; i < rings.ringEnds[r]; i++) if (!out(i - 1, i, 0) && !out(i - 1, i, 1)) list.push(base + i - 1, base + i);
-        edges = Uint32Array.from(list);
-    }
-    // (Each vertex gets the bytes of its feature: `perFeature` is `Batch.color`, `Batch.edge` (4 bytes) or `Batch.opacity` (1 byte).)
-    const spread = (perFeature?: Uint8Array, n = 4) => {
-        if (!perFeature) return;
-        const out = new Uint8Array(pos.length / 2 * n);
-        for (let f = 0; f < g.featEnds.length; f++) {
-            const c = perFeature.subarray(f * n, f * n + n);
-            for (let i = cut.featStarts[f], end = cut.featStarts[f + 1] ?? base; i < end; i++) out.set(c, i * n);
-            if (rings) for (let r = f ? g.featEnds[f - 1] : 0; r < g.featEnds[f]; r++) for (let i = r ? rings.ringEnds[r - 1] : 0; i < rings.ringEnds[r]; i++) out.set(c, (base + i) * n);
-        }
-        return out;
-    };
-    return {type: 'fill', pos, idx: Uint32Array.from(cut.idx), color: spread(b.color), opacity: spread(b.opacity, 1), edges, edge: spread(b.edge)};
-}
-
 /**
  * Splits a feature's rings into polygons (an outer ring followed by its holes) and reports each as a point range
  * plus hole offsets, the form earcut wants. Ring direction relative to the first ring tells outers from holes.
  */
-function eachPolygon(g: Geom, f: number, cb: (p0: number, p1: number, holes: number[]) => void) {
+export function eachPolygon(g: Geom, f: number, cb: (p0: number, p1: number, holes: number[]) => void) {
     const {coords, ringEnds, featEnds} = g, first = f ? featEnds[f - 1] : 0, last = featEnds[f];
     let polyStart = first, outerSign = 0;
     const flush = (endRing: number) => {
