@@ -700,7 +700,7 @@ export interface TerrainTile {
     /** Whether everything the picture needs has loaded; a finished picture is not replaced by a partial one. */
     complete: boolean;
     /**
-     * Ground heights in meters at the corners of a 64 x 64 grid over the tile (65 x 65 values, row by row), and a
+     * Ground heights in meters at the corners of a 128 x 128 grid over the tile (129 x 129 values, row by row), and a
      * number that changes when they do. They come from data shared between tiles, so neighbors agree along their edges.
      */
     heights: Float32Array; heightsVersion: number;

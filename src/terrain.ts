@@ -44,8 +44,11 @@ export function groundChanged(this: any, id: TileID, version: number) {
     return false;
 }
 
+/** The cells of the terrain mesh across a tile: 128, as in MapLibre GL JS, so that draped lines sit where they do there (#2723). */
+const M = 128;
+
 /**
- * Heights at the 65 x 65 corners of a ground tile's mesh. Nearly all of them lie inside one elevation tile's grid
+ * Heights at the 129 x 129 corners of a ground tile's mesh. Nearly all of them lie inside one elevation tile's grid
  * and are read straight from it; only points on the far edges (which belong to the neighboring tiles) and tiles
  * with no single grid under them go through the general lookup.
  */
@@ -57,13 +60,13 @@ export function fillMesh(this: any, data: Float32Array, id: TileID) {
     // The grid found is the deepest that is loaded at or above the level of this tile, which is also what the general
     // lookup finds for the points inside the tile. So the points inside are read straight from it.
     const direct = !!grid, k = 2 ** (id.z - gz), ox = (id.x % k) / k, oy = (id.y % k) / k;
-    for (let j = 0; j <= 64; j++) {
-        for (let i = 0; i <= 64; i++) {
-            if (direct && i < 64 && j < 64) {
-                const fx = clamp((ox + i / 64 / k) * G - 0.5, 0, G - 1), fy = clamp((oy + j / 64 / k) * G - 0.5, 0, G - 1);
+    for (let j = 0; j <= M; j++) {
+        for (let i = 0; i <= M; i++) {
+            if (direct && i < M && j < M) {
+                const fx = clamp((ox + i / M / k) * G - 0.5, 0, G - 1), fy = clamp((oy + j / M / k) * G - 0.5, 0, G - 1);
                 const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(G - 1, x0 + 1), y1 = Math.min(G - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
-                data[j * 65 + i] = (grid![y0 * G + x0] * (1 - tx) + grid![y0 * G + x1] * tx) * (1 - ty) + (grid![y1 * G + x0] * (1 - tx) + grid![y1 * G + x1] * tx) * ty;
-            } else data[j * 65 + i] = this.rawHeightAt((id.x + i / 64) / n, Math.min((id.y + j / 64) / n, 1 - 1e-12));
+                data[j * (M + 1) + i] = (grid![y0 * G + x0] * (1 - tx) + grid![y0 * G + x1] * tx) * (1 - ty) + (grid![y1 * G + x0] * (1 - tx) + grid![y1 * G + x1] * tx) * ty;
+            } else data[j * (M + 1) + i] = this.rawHeightAt((id.x + i / M) / n, Math.min((id.y + j / M) / n, 1 - 1e-12));
         }
     }
 }
@@ -207,7 +210,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // A mesh that the new elevation data does not touch is up to date as it is.
         if (mesh && mesh.checked !== this.demVersion && !groundChanged.call(this, id, mesh.checked)) mesh.checked = this.demVersion;
         if (!mesh || (mesh.checked !== this.demVersion && meshBudget-- > 0)) {
-            const data = mesh?.data ?? new Float32Array(65 * 65);
+            const data = mesh?.data ?? new Float32Array((M + 1) * (M + 1));
             fillMesh.call(this, data, id);
             this.meshHeights.set(tkey, mesh = {data, version: this.demVersion, checked: this.demVersion, used: 0});
         }
@@ -220,10 +223,10 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     return out;
 }
 
-/** A 64 x 64 grid over a tile plus a skirt hanging from its edges, which hides the cracks between neighboring tiles. */
+/** A 128 x 128 grid over a tile plus a skirt hanging from its edges, which hides the cracks between neighboring tiles. */
 export function terrainGrid(this: any) {
     if (this.grid) return this.grid;
-    const gl = this.gl, N = 64, pos: number[] = [], idx: number[] = [];
+    const gl = this.gl, N = M, pos: number[] = [], idx: number[] = [];
     for (let y = 0; y <= N; y++) for (let x = 0; x <= N; x++) pos.push(x / N, y / N, 0);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * (N + 1) + x; idx.push(i, i + 1, i + N + 1, i + 1, i + N + 2, i + N + 1); }
     const skirt: number[] = [];
