@@ -294,8 +294,26 @@ for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production
 // Standalone: one self-contained file with the worker embedded, for places where shipping several files is awkward.
 // (One for each of the two APIs. The checks for common mistakes are inside the file of the main API, as the worker is:
 // a page with this file has no bundler that could choose a build, and the checks cost it no request.)
-await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__WORKER_SRC__: JSON.stringify(workerSrc), __DEV__: 'true'}, [noColorsOnPage]);
-await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {__WORKER_SRC__: JSON.stringify(workerSrc)}, [noColorsOnPage]);
+// (src/loader.ts reads __WORKER_SRC__ in several places. A define would put a copy of the source at each read, so its
+// declaration becomes a constant with the source, which each read names; #2711.)
+const workerConst = {
+    name: 'worker-source',
+    enforce: 'pre',
+    transform(code, id) {
+        const line = 'declare const __WORKER_SRC__: string;';
+        if (!id.endsWith('/src/loader.ts')) return null;
+        const at = code.indexOf(line);
+        if (at < 0) throw new Error(`build.mjs: src/loader.ts has no line "${line}".`);
+        return withMap(new MagicString(code).overwrite(at, at + line.length, `const __WORKER_SRC__: string = ${JSON.stringify(workerSrc)};`), id);
+    },
+};
+await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [noColorsOnPage, workerConst]);
+await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [noColorsOnPage, workerConst]);
+// The worker's source is in each standalone file once: a second copy would add about 400 KB to the file (#2711).
+for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']) {
+    const copies = readFileSync(`dist/${f}.js`, 'utf8').split(JSON.stringify(workerSrc).slice(1, 201)).length - 1;
+    if (copies !== 1) throw new Error(`build.mjs: dist/${f}.js has ${copies} copies of the worker's source, and it should have one. Check the plugin worker-source of build.mjs.`);
+}
 // The server renderer (Node, Cloudflare Workers and other runtimes without a DOM). It draws without WebGL, so of the
 // part `dem` it takes the contour lines and not 3D terrain, which would bring the renderer of WebGL with it (#1849).
 // The parts `globe`, `subdivide`, `layers` and `query` are for the WebGL engine and its tiles only, and the server renderer does not contain them (#2006, #2075, #2215, #2342).
