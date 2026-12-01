@@ -40,7 +40,7 @@ export interface FeatureQuery { radius: number; zoom?: number; sources?: string[
 export type Command =
     | {type: 'resize'; width: number; height: number; dpr: number}
     | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean} & CameraOptions)
-    | ({type: 'ease'; duration: number; around?: [number, number]; easing?: number[]; fly?: number[]} & CameraOptions)
+    | ({type: 'ease'; duration: number; around?: [number, number]; easing?: number[]; fly?: number[]; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number} & CameraOptions)
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
     | {type: 'zoom'; delta: number; x: number; y: number}
@@ -988,7 +988,7 @@ export class Engine {
                 const to = new Transform();
                 // (The target is constrained as a jump is: it needs the size, the padding and the bounds of the map.)
                 Object.assign(to, tr, {padding: c.padding ?? tr.padding});
-                to.set(c.center, c.zoom, c.bearing, c.pitch, c.roll);
+                to.set(c.center, c.zoomBy !== undefined ? tr.zoom + c.zoomBy : c.zoom, c.bearing, c.pitch, c.roll);
                 const short = (d: number) => ((d + 180) % 360 + 360) % 360 - 180, db = short(to.bearing - tr.bearing);
                 // On the globe the zoom is animated as the zoom that the same size of the globe has at the equator, so
                 // that the globe keeps its size while the center moves north or south (as in MapLibre GL JS).

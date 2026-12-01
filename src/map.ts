@@ -1237,7 +1237,7 @@ export class Map {
      * MapLibre GL JS. `easing` maps the time (0 to 1) to the progress (0 to 1); it is sampled into a table of 65
      * values, because a function cannot be sent to the engine's worker.
      */
-    easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: (t: number) => number}) {
+    easeTo(o: CameraInput & {duration?: number; aroundPoint?: [number, number]; offset?: PointLike; easing?: (t: number) => number; /** @internal The zoom to add to the zoom that the engine has when the ease starts (`zoom` is then the page's estimate). */ zoomBy?: number}) {
         const fly = this.flight; this.flight = undefined;
         const {zoom, bearing, pitch, roll, aroundPoint: around} = o;
         let center = o.center;
@@ -1267,7 +1267,7 @@ export class Map {
         }
         if (duration <= 0) return this.jumpTo({...o, center, elevation: undefined});
         const easing = o.easing && Array.from({length: 65}, (_, i) => o.easing!(i / 64));
-        const c: Command = {type: 'ease', duration, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly};
+        const c: Command = {type: 'ease', duration, zoomBy: o.zoomBy, center: center && toLngLat(center), zoom, bearing, pitch, roll, around, padding, easing, fly};
         this.post(c);
         this.eased = {c, at: performance.now()};
         this.easeStarted(c);
@@ -2741,7 +2741,9 @@ export class Map {
             pinchSamples = [];
             // The zoom and the rotation of a pinch go on in one ease around the center of the fingers, as in MapLibre GL JS,
             // whose `around` then leaves out the pan inertia: a pinch without them goes on with the pan inertia of a drag.
-            const mid = lastMid, end = pinchZ, endB = pinchB, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? end + flung.zoom : undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: [mid.x, mid.y], duration: flung.duration, easing: bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
+            // (The zoom goes on from the zoom that the engine has when the ease starts, not from the sum of the page, which differs on
+            // the globe and in a flat projection, and which the engine may not have reached yet, #2812.)
+            const mid = lastMid, endB = pinchB, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: [mid.x, mid.y], duration: flung.duration, easing: bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
             pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)

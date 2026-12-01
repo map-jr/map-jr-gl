@@ -42,8 +42,8 @@ Compat entry:
 | `setWorkerUrl(...)`, `workerUrl` of react-map-gl, imports of `maplibre-gl-worker` | Remove them. |
 | `map.queryRenderedFeatures(...)`, `map.querySourceFeatures(...)` | `await` the call. The result is a promise. |
 | `getCanvas().toDataURL()` with `preserveDrawingBuffer` | `await map.toBlob('image/png')` |
-| `map.transform`, `map.painter` and other private members | A public method such as `map.getZoom()`. |
-| A custom layer (`type: 'custom'`) | Create the map with `renderer: 'main'`. |
+| `map.painter`, `map.style._layers` and other private members | A public method such as `map.getStyle()`. |
+| A custom layer (`type: 'custom'`) | Create the map with `renderer: 'main'`, so that it does not start again on the main thread at the first custom layer. |
 | A wrapper or plugin that imports `maplibre-gl` itself | An alias of the exact name `maplibre-gl` to `@map-jr/map-jr-gl/maplibre-compat` in the bundler (`/^maplibre-gl$/` as a pattern, not a prefix). Keep `maplibre-gl` installed for its types. |
 
 Main API (see `migrate/compat-to-main-api.md` for the full table):

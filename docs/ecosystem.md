@@ -17,8 +17,8 @@ A missing method throws a `TypeError` when the package calls it. A method that i
 does nothing, so the package goes on, and it does not count as missing. Most of these methods warn once when they get a
 value that the library cannot do (see "Accepted, with no effect" in `docs/reference/maplibre-differences.md`).
 
-react-map-gl 7 does not work with this library, and the tables below read version 8 only. Version 7 reads the private
-`map.transform` of MapLibre GL JS and throws a `TypeError`. Version 8 works (the field test of #187).
+The tables below read react-map-gl version 8 only. Version 8 works (the field test of #187). Version 7 is not tested:
+it reads the private `map.transform` of MapLibre GL JS, which the compat map has as a copy of the camera.
 
 <!-- plugins:start -->
 ## Plugins that were run
@@ -57,7 +57,7 @@ What each scenario found:
 5. a layer of a pmtiles:// source draws 92 features; the library read the archive itself (the protocol of the plugin was called 0 times)
 6. the control is in the page: true; fill-opacity after the slider: 0.7
 7. the inspect view is on; the style has 49 layers
-8. the control is in the page (an export of an image is not tested: the plugin reads map._requestManager, which the compat map does not have)
+8. the control is in the page (an export of an image is not tested)
 9. events: move, load; layer from <Layer>: true; marker: true; control: true; popup: true; zoom after jumpTo: 13.00
 10. default renderer: drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.01685° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it. renderer 'main': drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.00000° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it Errors: Error: Minified React error #185; visit https://react.dev/errors/185 for the full message or use the non-minified dev environment for full errors and additional
 11. events: load; layer from <MglCircleLayer>: true; marker: true; control: true
@@ -152,18 +152,10 @@ The pages that do not work:
 | set-center-point-above-ground | differs | 18.6 |
 <!-- examples:end -->
 
-Most of the pages that do not work need a globe, another projection or a custom 3D layer.
-
 A map that draws in a worker moves to the main thread at its first custom layer (#1987), so the example pages with a
-custom layer need no option. On 2026-11-26 the 10 pages that use custom layers, three.js, Babylon.js or deck.gl were
-run without `renderer: 'main'`: 8 work and none gives an error. The page add-custom-layers-that-follow-the-terrain
-draws a different image (14.2 percent) because it needs `renderTerrainHeightMap`, which this library does not have.
-The page enter-a-360-photosphere draws a different image (64.9 percent), and its cause is not examined.
-
-In the run of 2026-11-26 the image of this library for add-a-raster-tile-source (61.8 percent) shows the tile
-"Access blocked" (HTTP 403) of tile.openstreetmap.org, while MapLibre GL JS drew the map. The difference of that page
-comes from the tile server, and the cause of the refusal is not examined. The other pages that are new in the list of
-different images in that run (3d-terrain, draw-a-circle and four more) were not examined.
+custom layer need no option. The page add-custom-layers-that-follow-the-terrain draws a different image because it
+needs `renderTerrainHeightMap`, which this library does not have. The causes of the other three differences in the
+table were not examined.
 
 ## What is missing most often
 

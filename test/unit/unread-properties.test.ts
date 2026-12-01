@@ -48,5 +48,5 @@ test('vertical text that stays horizontal warns once for each layer (#1009)', ()
     ]});
     assert.equal(warnings.length, 2);
     assert.match(warnings[0], /E1009 the symbol layer "a": .* horizontal with an image or "format" sections/);
-    assert.match(warnings[1], /E1009 the symbol layer "b": .* horizontal when the map is pitched/);
+    assert.match(warnings[1], /E1009 the symbol layer "b": .* horizontal when "text-pitch-alignment" is "map"/);
 });

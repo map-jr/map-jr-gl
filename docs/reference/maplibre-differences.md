@@ -199,11 +199,6 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **MapLibre GL JS:** A miter join whose length is more than 127/63 (about 2.02) times the line width breaks into a notch, because the extrusion of the vertex overflows its byte (the render test `line-miter-limit/global-state` shows it).
 - This library draws the full miter up to `line-miter-limit`.
 
-### Line joins that turn more than 120 degrees
-
-- **MapLibre GL JS:** A bevel or round join that turns more than 120 degrees is drawn as a flipped bevel or a round cap, and the line gets one more pair of vertices 15 pixels from the corner on each side, so dashes and gradients bend only near the corner.
-- **This library:** Such a join is a plain bevel or round join without the extra vertices, so dashes, `line-gradient` and `line-pattern` can bend over a longer stretch near the corner. Joins of up to 120 degrees are built as in MapLibre GL JS.
-
 ### `line-gradient` and the GeoJSON option `lineMetrics`
 
 - **MapLibre GL JS:** A line layer with `line-gradient` needs a GeoJSON source with `lineMetrics: true`. Without it, the style fails to load with the error "layer specifies a line-gradient, which requires a GeoJSON source with `lineMetrics` enabled", and the map draws nothing.
@@ -604,10 +599,6 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 
 ## What is not available
 
-Layers:
-
-- Custom layers with the worker renderer (see "Custom layers" in [What is different](#what-is-different))
-
 Properties:
 
 - `line-gap-width` that is different for each feature in the server renderer. Its SVG draws such a line as one solid stroke without a gap, and nothing warns. (A line with a constant gap is left out of the SVG.)
@@ -738,7 +729,7 @@ The events differ from MapLibre GL JS in these ways:
 
 ## Types
 
-The entry `@map-jr/map-jr-gl/maplibre-compat` exports types under the names of MapLibre GL JS 6.17 (`src/compat-types.ts`). Each type describes what this library accepts, so a type can have fewer members than the type of MapLibre GL JS. The row "TypeScript types" in [What is different](#what-is-different) describes the event, source and style types.
+The entry `@map-jr/map-jr-gl/maplibre-compat` exports types under the names of MapLibre GL JS 6.20 (`src/compat-types.ts`). Each type describes what this library accepts, so a type can have fewer members than the type of MapLibre GL JS. The row "TypeScript types" in [What is different](#what-is-different) describes the event, source and style types.
 
 These types differ from MapLibre GL JS:
 
@@ -747,7 +738,7 @@ These types differ from MapLibre GL JS:
 | `NavigationControlOptions` | It has no `visualizeRoll`. |
 | `GeolocateControlOptions` | It has `zoom`. |
 | `LogoControlOptions` | `compact` has no effect and writes one warning, because this library has no logo. This is a decision and will stay. |
-| `Offset` | It is a number, `[x, y]`, or `[x, y]` for each anchor. It does not accept a `Point`. |
+| `Offset` | It is a number, a `PointLike` (`[x, y]`, `{x, y}` or a `Point`), or an object with a `PointLike` for some of the anchors. MapLibre GL JS requires all anchors in that object. |
 | `Listener` | Its type parameter is the type of the event, and the default is `MapLibreEvent`. |
 | `FullscreenControlEventType`, `GeolocateControlEventType`, `PopupEventType`, `EventTypeMap` | An event is a plain object with `type` and `target`, and not an instance of the class `Event`. The event of `geolocate` has `coords` and `timestamp`, and the event of `error` has `code` and `message`. |
 | `DragPanOptions`, `DragRotateOptions`, `AroundCenterOptions` | They have no effect and warn once: `enable(options)` of a handler turns it on, and an object as the option `dragPan` or `dragRotate` of `new Map()` counts as `true`. |

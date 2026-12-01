@@ -200,7 +200,7 @@ with a message that names the file. The run prints, for each label, how many of 
 differ, and the first line says how many of the tests that differ are `wontfix` and how many are `later`. The run
 prints a line that starts with `STALE:` for a test that has a `wontfix` label and matches: remove that test from its file. It
 prints a line that starts with `UNUSED:` for a label that fits no test. A label does not change the status of a
-test or the minimum.
+test.
 
 ## The old GitHub Pages address
 
