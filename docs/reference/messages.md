@@ -1995,6 +1995,24 @@ server render: the pitch is <pitch>, and the server render draws the first view 
 <where>: <why>. The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.
 ```
 
+## E2732
+
+`Warning` `Both entries`
+
+The map draws the first 1000 characters of a label, because the time to break a text into lines grows with the square of its length. MapLibre GL JS shapes the whole text.
+
+`Production build`
+
+```text
+[map-jr-gl] E2732 https://map-jr.org/e/2732
+```
+
+`Development build`
+
+```text
+text-field: a label has more than 1000 characters, so the map draws its first 1000. Shorten the text that "text-field" gives.
+```
+
 ## E10017
 
 `Warning` `Both entries`
