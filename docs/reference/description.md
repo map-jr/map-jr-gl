@@ -517,6 +517,7 @@ See [Controls](controls.md) for the functions and their options.
 | `{type: 'equirectangular'}` | The world with longitude as x and latitude as y, which turns into Mercator between zoom 4 and 8. |
 | `{type: 'identity'}` | The flat map in the built-in projection `identity` of MapLibre GL JS 6, for image-space maps. |
 | `{type: 'EPSG:3413'}` | The flat map in a projection that the page registered with [`addProjection`](exports.md#addprojection) under that name. |
+| `{type: 'ESRI:54009'}` | The world in a projection that the page registered with [`addProjection`](exports.md#a-projection-of-the-world-without-a-tile-grid) without a tile grid, which turns into Mercator between zoom 4 and 8. |
 | `null`, or no field | The projection of the style. |
 
 On a globe:
@@ -526,9 +527,9 @@ On a globe:
 - A move to a new center with no `zoom` keeps the size of the globe on the screen, so the zoom of the view changes
   with the latitude. A `zoom` that is passed is applied unchanged.
 
-In `equal-earth` and `equirectangular`:
+In `equal-earth`, `equirectangular` and a projection of `addProjection` without a tile grid:
 
-- The map draws the Mercator tiles of the sources on the client. MapLibre GL JS 6 does not have these two names. The
+- The map draws the Mercator tiles of the sources on the client. MapLibre GL JS 6 does not have these projections. The
   code loads on demand when a map uses one of them, as the file `map-jr-gl-worker-reproject.js`.
 - The map turns into Mercator between zoom 4 and 8 by default. A style changes the range with
   `{type: ['interpolate', ['linear'], ['zoom'], a, 'equal-earth', b, 'mercator']}`, where `a` and `b` are the zooms.

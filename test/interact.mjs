@@ -4,6 +4,7 @@ import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
 import {checkCustomLayers} from './custom-layers.mjs';
 import {solidPNG} from './png.mjs';
+import {readFileSync} from 'node:fs';
 const out = process.argv[2] || '.cache/shots'; // (the directory for the screenshots; Playwright creates it)
 const browser = await launch();
 const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
@@ -778,6 +779,90 @@ for (const mode of renderers) {
             // (The world has the size of minZoom at the equator: a radius has 2 ** zoom / cos(lat) times the pixels of zoom 0.)
             check(`[${mode}] Equal Earth: a zoom out by wheel and by pinch reaches minZoom and the smallest world each time, also after a pan (#2815)`,
                 Object.values(outs).every(s => s.every(([zoom, lat]) => zoom === -2 && Math.abs(Math.log2(Math.cos(lat * Math.PI / 180))) < 0.01)), JSON.stringify(outs));
+        }
+        // A projection of addProjection without a tile grid (#2825), Mollweide in meters with the radius of proj4, on a page
+        // of its own (the registry is per page). The map renders in the mode that it asks for: in a worker, the handler of a
+        // script of importScriptInWorkers makes the converter from the `definition`. It draws its outline (the ellipse
+        // x² / 8 + y² / 2 = 1 in units of the radius), a circle where `project` puts it, and `project` gives the point of
+        // `forward`, which `unproject` takes back. A projection without `definition`, or one that the handler refuses,
+        // moves a map in a worker to the main thread with E798. GLSL that does not compile writes E42825 with the log of
+        // the compiler of the map, and that map draws Mercator.
+        {
+            const own = await browser.newPage({viewport: {width: 1000, height: 700}}), said = [];
+            own.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') said.push(m.text()); });
+            await own.goto(`${origin}/?renderer=${mode}`);
+            const fixture = await import('./fixtures/mollweide.mjs'), handler = fixture.mollweideHandler();
+            const mollweide = readFileSync(new URL('./fixtures/mollweide.mjs', import.meta.url), 'utf8').replace('export const MOLLWEIDE =', 'window.MOLLWEIDE =').replace(/export const mollweideHandler[\s\S]*$/, '');
+            const flat = await own.evaluate(async ([renderer, fixture, handler]) => {
+                (0, eval)(fixture);
+                const {createMap, addProjection, importScriptInWorkers} = await import('/dist/map-jr-gl.js'), r = v => Math.round(v * 1000) / 1000, M = window.MOLLWEIDE;
+                addProjection(M);
+                const script = URL.createObjectURL(new Blob([handler], {type: 'text/javascript'}));
+                await importScriptInWorkers(script);
+                addProjection({...M, name: 'custom:no-definition', definition: undefined});
+                addProjection({...M, name: 'custom:refused', definition: '+proj=refused'});
+                addProjection({...M, name: 'custom:broken', glsl: 'return vec2(nope);'});
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [120, 50]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#00f', 'circle-radius': 4}}]};
+                const idle = m => new Promise(res => { const off = m.state.subscribe(s => { if (s.idle) { off?.(); res(); } }); setTimeout(res, 15000); });
+                const m = createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 0}, projection: {type: M.name}, style});
+                await idle(m);
+                const pixels = async () => {
+                    const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600, cv = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), cg = cv.getContext('2d', {willReadFrequently: true});
+                    cg.drawImage(bmp, 0, 0);
+                    return (x, y) => cg.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data;
+                };
+                let at = await pixels();
+                const red = (x, y) => { const d = at(x, y); return d[0] > 128 && d[2] < 128 && d[3] > 128; }, blue = (x, y) => { const d = at(x, y); return d[2] > 128 && d[0] < 128; };
+                // (The radius of the map at zoom 0 is 512 / 2π pixels, and the meters of forward() are read on 6,371,008.8 m:
+                // the outline of a projection on 6,378,137 m is 0.11 % larger.)
+                const R = 512 / (2 * Math.PI), k = 6378137 / 6371008.8, a = 2 * Math.SQRT2 * R * k, b = Math.SQRT2 * R * k, toPx = ([x, y]) => [300 + x / 6371008.8 * R, 200 - y / 6371008.8 * R];
+                const out = {renderer: m.state.get().renderer, inside: [red(300, 200), red(300 + 0.97 * a, 200), red(300, 200 - 0.97 * b)], outside: [red(300 + 0.75 * a, 200 - 0.75 * b), red(300 + 1.03 * a, 200), red(300, 200 + 1.03 * b)]};
+                const [fx, fy] = toPx(M.projection.forward([30, 40])), p = m.project([30, 40]), c = m.project([120, 50]);
+                out.project = [r(p.x - fx), r(p.y - fy)];
+                out.circle = [blue(c.x, c.y), red(c.x + 8, c.y), red(c.x - 8, c.y), red(c.x, c.y + 8), red(c.x, c.y - 8)];
+                out.back = [[30, 40], [-120, -60], [170, 10]].map(ll => m.unproject(m.project(ll)).map((v, i) => r(v - ll[i])));
+                // (The compat entry has a registry of its own. setProjection after the load keeps the renderer.)
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                mod.addProjection(M);
+                await mod.importScriptInWorkers(script);
+                const box = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:600px;height:400px'}));
+                const cm = new mod.Map({container: box, renderer, center: [0, 0], zoom: 0, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(res => cm.once('load', res));
+                const events = [];
+                cm.on('projectiontransition', e => events.push(e.newProjection));
+                cm.setProjection({type: M.name});
+                for (let i = 0; i < 250 && Math.abs(cm.project([30, 40]).x - fx) > 0.01; i++) await new Promise(res => setTimeout(res, 20));
+                out.compat = {renderer: cm.renderer, events, project: r(cm.project([30, 40]).x - fx)};
+                cm.remove(); box.remove();
+                // (Each of these moves a map in a worker to the main thread, and the map draws them there.)
+                out.moves = [];
+                for (const name of ['custom:no-definition', 'custom:refused']) {
+                    const nbox = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:600px;height:400px'}));
+                    const n = createMap(nbox, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 0}, projection: {type: name}, style});
+                    await idle(n);
+                    for (let i = 0; i < 200 && n.state.get().renderer !== 'main'; i++) await new Promise(res => setTimeout(res, 20));
+                    const q = n.project([30, 40]);
+                    out.moves.push([name, n.state.get().renderer, r(q.x - fx)]);
+                    n.destroy(); nbox.remove();
+                }
+                m.update({renderer, attribution: false, initialView: {center: [0, 0], zoom: 0}, projection: {type: 'custom:broken'}, style});
+                for (let i = 0; i < 300 && Math.abs(m.project([30, 40]).y - fy) < 1; i++) await new Promise(res => setTimeout(res, 20));
+                // (Mercator fills the view with the background, also in the corner outside the outline of Mollweide.)
+                for (let i = 0; i < 50 && !red(5, 5); i++) { at = await pixels(); if (!red(5, 5)) await new Promise(res => setTimeout(res, 100)); }
+                out.broken = {corner: red(5, 5), project: r(m.project([0, 60]).y - (200 - R * Math.log(Math.tan(Math.PI / 4 + Math.PI / 6))))};
+                m.destroy(); el.remove();
+                return out;
+            }, [mode, mollweide, handler]).catch(e => ({error: String(e)}));
+            await own.close();
+            const moved = (name, why) => flat.moves?.some(([n, renderer, dx]) => n === name && renderer === 'main' && Math.abs(dx) < 0.01) && (mode === 'main' || said.some(t => t.includes('E798') && t.includes(name) && t.includes(why)));
+            check(`[${mode}] addProjection without a tile grid: Mollweide renders in the ${mode} mode, draws its outline and a circle where project puts it, project gives the point of forward and unproject takes it back, also after setProjection in the compat entry (#2825)`,
+                flat.renderer === mode && flat.inside?.every(v => v) && flat.outside?.every(v => !v) && flat.project.every(v => Math.abs(v) < 0.01) && flat.circle[0] && flat.circle.slice(1).every(v => v) && flat.back.flat().every(v => Math.abs(v) < 0.001)
+                && flat.compat?.renderer === mode && JSON.stringify(flat.compat.events) === JSON.stringify([fixture.MOLLWEIDE.name]) && Math.abs(flat.compat.project) < 0.01, JSON.stringify({flat, said}));
+            check(`[${mode}] addProjection without a tile grid: a projection without definition, or one that the handler refuses, moves a map in a worker to the main thread with E798 (#2825)`,
+                moved('custom:no-definition', 'has no') && moved('custom:refused', 'unknown definition +proj=refused'), JSON.stringify({moves: flat.moves, said}));
+            check(`[${mode}] addProjection without a tile grid: GLSL that does not compile writes E42825 once with the log of the compiler of the map, and the map draws Mercator (#2825)`,
+                said.filter(t => t.includes('E42825')).length === 1 && said.some(t => t.includes('E42825') && t.includes('nope')) && !said.some(t => t.includes('E238')) && flat.broken?.corner && Math.abs(flat.broken.project) < 0.5, JSON.stringify({broken: flat.broken, said}));
         }
         // stop() during an easeTo ends the movement inside the call, with moveend and no move, as in MapLibre GL JS (#2393).
         const stopOrder = lib => page.evaluate(async ([lib, renderer]) => {

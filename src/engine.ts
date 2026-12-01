@@ -1,5 +1,5 @@
 import {heightsChanged} from './geo.ts';
-import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, flatName, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
+import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
 import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, sizeT, type Feature, type MapStates} from './expr.ts';
 import {VARIANT, variantName} from './markers.ts';
 import {layerRules} from './rules.ts';
@@ -133,7 +133,7 @@ export type EngineEvent =
     | {type: 'result'; id: number; value?: unknown; error?: string}
     /** `later`: a name after the first of a `coalesce` of images, which the page gives when it is an image of the style (#2827). */
     | {type: 'imagemissing'; name: string; later?: boolean}
-    | {type: 'error'; message: string; source?: string; /** For a failed request: its HTTP status (0 when it got no response) and URL. */ status?: number; url?: string}
+    | {type: 'error'; message: string; source?: string; /** The projection of `addProjection` whose GLSL does not compile: the page forgets it too. */ flat?: string; /** For a failed request: its HTTP status (0 when it got no response) and URL. */ status?: number; url?: string}
     /** After `tileReport`: a step of a tile (`req`, `ans`, `up`, `miss`, `fail`, `drop`, `rebuild`), or, with `kind` `frame`, the tile slots of the view in a frame. `t`: the engine's clock, in ms. */
     | {type: 'tile'; key: string | string[]; kind: string; t: number; error?: string}
     /** After `tileLoads`: the tile `key` (`source|z/x/y`) has loaded. */
@@ -745,7 +745,14 @@ export class Engine {
         const flat = flatName(style.projection?.type), code = stops ? flat ?? 'globe' : this.globeName;
         if (code !== this.globeName) {
             this.globeName = code; this.tr.globe = undefined;
-            Promise.all([part('globe'), flat && part('reproject')]).then(([g, r]) => { if (this.globeName === code) { this.tr.globe = r ? {...g, ...r.of(flat!)} : g; this.repaint(); } }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
+            Promise.all([part('globe'), flat && part('reproject')]).then(([g, r]) => {
+                if (this.globeName !== code) return;
+                // (The GLSL of a projection of `addProjection` compiles first in the context of this map. When it does not, the
+                // map forgets the projection and draws Mercator: the page sends the style again, see `flat` of EngineEvent.)
+                const P = flats.get(flat);
+                if (P?.pre && (r as typeof import('./reproject.ts')).glslError(this.renderer.gl, P, flat!, e => this.emit(e))) { flats.delete(flat); return; }
+                this.tr.globe = r ? {...g, ...r.of(flat!, P)} : g; this.repaint();
+            }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
         }
         data ??= Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.type === 'geojson').map(([name, s]) => [name, s.data]));
         style = {...style, sources: Object.fromEntries(Object.entries(style.sources).map(([name, s]) => [name, s.type === 'geojson' ? {...s, data: undefined} : s]))};

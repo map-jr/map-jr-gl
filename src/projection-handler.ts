@@ -50,3 +50,6 @@ export async function crsReady(projection: string, {definition, tileMatrixSet}: 
     try { projections.set(projection, crsProj({name: projection, projection: handler(definition), tileMatrixSet, definition})); }
     catch (err) { const reason = (err as Error)?.message; warnOnce(`E61729 The projection handler of the tile workers failed for the projection "${projection}" (${reason}). GeoJSON sources in it are drawn in the wrong place.`); }
 }
+
+/** The projection handler once the scripts of `importScriptInWorkers` that this worker loads have run (for `flatIn` of reproject.ts). */
+export const handlerNow = () => scriptsLoading.then(() => handler);

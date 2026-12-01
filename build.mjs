@@ -94,7 +94,8 @@ const glConstants = {
     name: 'gl-constants',
     transform(code, id) {
         if (!/\/src\/[^/]+\.ts$/.test(id)) return null;
-        const edits = inlineGlConstants(code);
+        // (The standalone builds put the source of the built worker into src/loader.ts as one line (`workerConst` below). It is minified code, where a variable can be named `gl`: its line is not scanned.)
+        const edits = inlineGlConstants(id.endsWith('/src/loader.ts') ? code.replace(/^(const|var|let) __WORKER_SRC__\b.*$/m, m => ' '.repeat(m.length)) : code);
         if (!edits.length) return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of edits) edited.overwrite(start, end, text);
@@ -158,12 +159,12 @@ const allInOne = {
 const partImport = /(?<=\(\) => )import\('\.\/([\w-]+)\.ts'\)/g;
 // The modules that only a part imports are in the file of that part, and not read from `MapJrWorker`: the part `dem`
 // is the contour lines and 3D terrain (src/dem.ts, #1849), the part `query` has the queries of the tiles (src/query.ts, #2342),
-// and the part `crs` has the projection of a CRS of `addProjection` (src/crs.ts, #1729).
+// the part `crs` has the projection of a CRS of `addProjection` (src/crs.ts, #1729), and the part `reproject` has `flatOf` (src/flat-of.ts, which the page also loads on its own).
 // A package is in the file of the part that imports it: the decoder of MapLibre Tiles (`@maplibre/mlt`) is in the part `mlt` (#1436).
 // The small functions of src/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
 // `new Error`, and the functions of the messages) are copied into the part too: the worker file need not export them,
 // and the module has no state that two copies could split (#2596).
-const partOwn = /(^\.|\/src)\/(contour|terrain|query|crs|requests)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
+const partOwn = /(^\.|\/src)\/(contour|terrain|query|crs|requests|flat-of)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
 const workerParts = [...readFileSync('src/parts.ts', 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('\.\/([\w-]+)\.ts'\),$/gm)].map(m => ({name: m[1], file: m[2]}));
 if (!workerParts.length) throw new Error('build.mjs: src/parts.ts has no parts.');
 /**

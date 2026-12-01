@@ -1714,7 +1714,7 @@ style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, w
 `Development build`
 
 ```text
-addProjection(): the name <projection> has no colon. Name the projection like "EPSG:3413" or "custom:floor-plan": names without a colon are for the built-in projections.
+addProjection(): the name <projection> has no colon. Name the projection like "EPSG:3413" or "custom:mollweide": names without a colon are for the built-in projections.
 ```
 
 ## E1748
@@ -2758,7 +2758,7 @@ server render: the options have "center" but no "zoom", and no "bounds". Pass "c
 `Development build`
 
 ```text
-addProjection(): the projection <projection> needs a converter "projection" with forward() and inverse(), as proj4('EPSG:4326', <projection>) gives, and a "tileMatrixSet" with an "origin" [x, y] and an "extentAtZoom0" above 0.
+addProjection(): the projection <projection> needs a converter "projection" with forward() and inverse(), as proj4('EPSG:4326', <projection>) gives, and either a "tileMatrixSet" with an "origin" [x, y] and an "extentAtZoom0" above 0 (tiles in this projection) or a string "glsl" with the body of forward() in GLSL (Mercator tiles that the map reprojects).
 ```
 
 ## E21846
@@ -2791,6 +2791,22 @@ The worker could not load map-jr-gl-worker-<partName>.js, the part of the worker
 
 ```text
 Workers are unavailable (<message>); running on the main thread. If the worker file is not next to the library, pass `workerUrl` or `createWorker`, or use the standalone build.
+```
+
+## E22825
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E22825 https://map-jr.org/e/22825 projection=…
+```
+
+`Development build`
+
+```text
+addProjection(): the projection <projection> has a "tileMatrixSet", so its tiles come in this projection and "glsl" has no effect. Leave out "tileMatrixSet" to reproject Mercator tiles with "glsl".
 ```
 
 ## E30017
@@ -2889,6 +2905,22 @@ The worker could not load <url>, the part of the worker for <partName>. Serve ma
 <method>: the result was used without `await` and was not complete (<had> of <has> features). Tile data is in a worker. Change const features = map.<method>(...); to const features = await map.<method>(...); (this also works in MapLibre GL JS). See "Feature queries" in docs/reference/maplibre-differences.md.
 ```
 
+## E32825
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E32825 https://map-jr.org/e/32825 projection=… longitude=… latitude=…
+```
+
+`Development build`
+
+```text
+addProjection(): forward() of the projection <projection> does not give two finite numbers at the longitude <longitude> and the latitude <latitude>. It must give [x, y] in meters for each longitude from -180 to 180 and each latitude between -90 and 90 (degrees).
+```
+
 ## E40025
 
 `Error` `Server renderer`
@@ -2919,6 +2951,22 @@ The image "<image>" cannot be drawn with the values of its slots (<message>). Ch
 
 ```text
 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: <cause>
+```
+
+## E42825
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E42825 https://map-jr.org/e/42825 projection=… compilerLog=…
+```
+
+`Development build`
+
+```text
+The GLSL of the projection "<projection>" of addProjection() does not compile, so the map draws "mercator": <compilerLog> Write the body of a function that reads the floats lng and lat (degrees) and returns a vec2 with the x and y of forward().
 ```
 
 ## E50025
@@ -2967,6 +3015,22 @@ renderElement(): "<attribute name>" is not the name of an attribute that the ele
 
 ```text
 GeoJSON sources in the projection "<projection>" are drawn in the wrong place: the projection has no "definition", or the tile workers have no projection handler. Pass "definition" to addProjection(), and load a script that calls self.setProjectionHandler() with importScriptInWorkers() before the map is created.
+```
+
+## E52825
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E52825 https://map-jr.org/e/52825 projection=… error=…
+```
+
+`Development build`
+
+```text
+addProjection(): forward() of the projection <projection> threw "<error>". It must give [x, y] in meters for each longitude from -180 to 180 and each latitude from -90 to 90 (degrees).
 ```
 
 ## E60025
