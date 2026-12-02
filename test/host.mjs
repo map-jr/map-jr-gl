@@ -6344,6 +6344,8 @@ for (const renderer of ['worker', 'main']) {
     page.on('pageerror', e => { if (tt.test(e.message)) refused.push(e.message.slice(0, 160)); });
     try {
         await page.route(`${origin}/tt-page`, r => r.fulfill({contentType: 'text/html', headers: {'Content-Security-Policy': "require-trusted-types-for 'script'"}, body: '<!doctype html><title>tt</title><body></body>'}));
+        // (#2895: a script of importScriptInWorkers runs in the tile workers, which have the CSP of the page.)
+        await page.route(`${origin}/tt-script.js`, r => r.fulfill({contentType: 'text/javascript', body: 'new BroadcastChannel("tt-script").postMessage(1);'}));
         await page.goto(`${origin}/tt-page`);
         const out = await page.evaluate(async () => {
             if (!window.trustedTypes) return {skip: true};
@@ -6364,6 +6366,13 @@ for (const renderer of ['worker', 'main']) {
             const el = box(), host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 2}, controls: [navigation()]});
             await until(() => host.state.get().idle && look(el).nav);
             const main = {...look(el), pin: !!lib.defaultPin().querySelector('svg path'), renderer: host.state.get().renderer, found: (await host.queryFeatures([0, 0], {layers: ['c']})).length, refused: seen.splice(0)};
+            let ran = 0, scriptError = '';
+            new BroadcastChannel('tt-script').onmessage = () => ran++;
+            if (main.renderer === 'worker') {
+                try { await Promise.race([lib.importScriptInWorkers('/tt-script.js'), new Promise((_, j) => setTimeout(() => j(new Error('timeout')), 15000))]); } catch (e) { scriptError = String(e.message).slice(0, 200); }
+                await until(() => ran > 0);
+            }
+            main.script = {ran: ran > 0, error: scriptError};
             host.destroy();
             const el2 = box(), map = new compat.Map({container: el2, style, center: [0, 0], zoom: 2});
             map.addControl(new compat.NavigationControl());
@@ -6393,6 +6402,7 @@ for (const renderer of ['worker', 'main']) {
             const ok = s => s.nav === 1 && s.link === 'https://example.com/' && s.pin && s.found >= 1 && s.renderer === (out.gl ? 'worker' : 'main');
             // (The one refusal that is expected is that of the setHTML of a string without a policy: the console has it too.)
             check("a page with require-trusted-types-for 'script': the main entry shows its pin, controls and attribution and starts its workers (#2763)", ok(out.main) && !out.main.refused.length && refused.length <= 1, JSON.stringify({...out.main, console: refused}));
+            check("a page with require-trusted-types-for 'script': importScriptInWorkers runs its script in the tile workers (#2895)", out.main.renderer !== 'worker' || (out.main.script.ran && !out.main.script.error), JSON.stringify(out.main.script));
             check("a page with require-trusted-types-for 'script': the compat entry shows its marker, controls and attribution, and Popup.setHTML uses the policy of setTrustedTypesPolicy (#2763)",
                 ok(out.comp) && out.comp.bare.startsWith('TypeError: [map-jr-gl] E2763 ') && out.comp.html === 'Hello', JSON.stringify(out.comp));
             check("a page with require-trusted-types-for 'script' and a policy that refuses the attribution: the map loads without it and warns once (#2763)",
