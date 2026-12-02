@@ -986,8 +986,9 @@ for (const mode of renderers) {
         // During a gesture, stop() ends the gesture, and jumpTo() or a second easeTo() ends the ease that runs, as in MapLibre
         // GL JS (#2529). A pinch fires drag events only when its center moves, and the end of an ease during it does not end
         // its zoom (#2530). Each case ends with the map at rest and `idle`. (The gesture is held by real input: a mouse, and
-        // two fingers of CDP touch.)
-        {
+        // two fingers of CDP touch. Only Chromium has CDP, and in Firefox and WebKit the session stopped the checks after it, #775.)
+        if (browserName !== 'chromium') skip(`[${mode}] a gesture that stop(), jumpTo() or easeTo() ends fires the events of MapLibre GL JS (#2529, #2530)`, noCDP);
+        else {
             const cdp = await page.context().newCDPSession(page);
             const setup = lib => page.evaluate(async ([lib, renderer]) => {
                 const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
