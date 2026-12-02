@@ -1515,7 +1515,7 @@ export class Engine {
         const src = this.style.sources[source], band = same ? t.band! : t.band = this.buildZoom(source, id);
         if (!same) t.rules = this.sourceSigs.get(source)?.[1];
         // (A map that can show the globe cuts the fills and lines of a tile along a grid: see subdivide.ts.)
-        return {id: req, source, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet), at: [id.z, id.x, id.y], z: this.zoomBuilt.has(source) ? band : id.z, overscaled: band >= src.maxzoom && band, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
+        return {id: req, source, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet), at: [id.z, id.x, id.y], z: this.zoomBuilt.has(source) ? band : id.z, overscaled: band >= src.maxzoom && band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
     }
     private zoomBuilt = new Set<string | undefined>();
     /** Builds a tile again when its data is out of date, or when it was built for another zoom than it is now for. */

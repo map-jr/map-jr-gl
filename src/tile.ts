@@ -74,6 +74,8 @@ export interface Batch {
     roundLimit?: number;
     /** Lines: how far from a sharp corner (tile units) each segment gets one more pair of vertices (see `tessellateLine`). */
     sharp?: number;
+    /** Lines of a tile that is shown deeper than its zoom: into how many tiles a side MapLibre GL JS cuts it (see `slices`). */
+    slices?: number;
     /** Fill layers with an explicit outline color. */
     outline?: boolean;
     /** Fill layers whose outline color depends on the feature (`fill-outline-color`, or `fill-opacity` with an outline color): the outline color of each feature, with its opacity. */
@@ -192,7 +194,7 @@ const WHITE: RGBA = [1, 1, 1, 1];
 export type TileLayers = Record<string, {features: TileFeature[]}>;
 export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number }
 
-export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean): TileIR {
+export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number): TileIR {
     const vt: TileLayers = data instanceof Uint8Array ? decodeVectorTile(data) : data;
     const geomCache = new Map<TileFeature, {coords: number[]; ringEnds: number[]}>();
     const geometry = (f: TileFeature) => {
@@ -210,6 +212,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
     const out: TileIR = {layers: {}, labels: {}, z: zs};
     // The over-scaling of MapLibre GL JS: a tile shown deeper than its own zoom has its pixels that many times smaller.
     const ov = zs > tz ? 2 ** Math.max(0, Math.floor(zs) - tz) : 1;
+    // MapLibre GL JS cuts such a tile of a vector source into the tiles of a deeper zoom (`zoomLevelsToOverscale`, 4
+    // below the `maxZoom` of the map), as the labels of `squares` in placement.ts are.
+    const slices = maxZoom === undefined ? 1 : Math.min(ov, 2 ** Math.max(0, Math.floor(maxZoom) - 4 - tz));
     // A filter and each property see the zoom that the sizes are found at, as in MapLibre GL JS (the over-zoomed zoom of
     // the tile, #994).
     const ctx = {zoom: zs, f: null as Feature | null};
@@ -483,7 +488,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
             interleaveFeat(batch, feats);
             if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
-            if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; }
+            if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);
             if (L.type === 'fill') { batch.outline = p.outline.dd || !!L.outlined && p.outline.eval(zs)[3] > 0; batch.antialias = p.antialias.eval(zs) !== false; }
             if (byDash) batch.dash = JSON.parse(pat); else if (pat) batch.pat = pat;
@@ -889,6 +894,57 @@ const COS_SHARP = Math.cos(75 / 2 * Math.PI / 180);
 /** The values of `line-cap`, in the order of `Batch.caps`. */
 export const LINE_CAPS = ['butt', 'round', 'square'];
 
+/**
+ * A line of a tile that MapLibre GL JS cuts into k by k tiles of a deeper zoom, cut at the edges of those tiles (`xs`,
+ * `ys` in halves of a tile unit). MapLibre clips the line to each of its tiles and a buffer of 1/32 of that tile around
+ * it, and the line distance of a dash starts at 0 where the line enters that buffer: the piece of each tile here starts
+ * at that distance (`d0`). `cutA` and `cutB` say that the piece starts or ends at a cut, where it has no cap. A cut at a
+ * point of the line moves a half unit along the line, so that the join at that point stays in one piece.
+ */
+function slices(xs: number[], ys: number[], k: number) {
+    // (Past the buffer of the tiles at the edge is one more row of cells a side, -1 and k, so that a line that comes back
+    // into the tile starts its distance again too.)
+    const size = EXTENT * 2 / k, pad = size / 32, end = EXTENT * 2 + pad, cell = (v: number) => v < -pad ? -1 : v > end ? k : Math.max(0, Math.min(k - 1, Math.floor(v / size)));
+    const edges = [-pad, end];
+    for (let m = 1; m < k; m++) edges.push(m * size);
+    const out: {xs: number[]; ys: number[]; d0: number; cutA: boolean; cutB: boolean}[] = [];
+    let cur = {xs: [xs[0]], ys: [ys[0]], d0: 0, cutA: false, cutB: false}, cx = cell(xs[0]), cy = cell(ys[0]);
+    for (let i = 0; i < xs.length - 1; i++) {
+        const ax = xs[i], ay = ys[i], ex = xs[i + 1] - ax, ey = ys[i + 1] - ay, len = Math.hypot(ex, ey);
+        // (Where the segment crosses an edge between two of the tiles: a place from 0 to 1 along it.)
+        const ts = [1];
+        for (const v of edges) for (const [a, e] of [[ax, ex], [ay, ey]]) { const t = (v - a) / e; if (t > 0 && t < 1) ts.push(t); }
+        ts.sort((p, q) => p - q);
+        let t0 = 0;
+        for (const t1 of ts) {
+            if (t1 - t0 < 1e-9) continue;
+            const tm = (t0 + t1) / 2, nx = cell(ax + ex * tm), ny = cell(ay + ey * tm);
+            if (nx !== cx || ny !== cy) {
+                const t = t0 || Math.min(0.5, 1 / len) * t1, px = ax + ex * t, py = ay + ey * t;
+                cur.xs.push(px); cur.ys.push(py); cur.cutB = true; out.push(cur);
+                cx = nx; cy = ny;
+                // The distance from where the line enters the buffer of the new tile, back from the cut.
+                const x0 = cx * size - pad, x1 = (cx + 1) * size + pad, y0 = cy * size - pad, y1 = (cy + 1) * size + pad;
+                let d0 = 0, qx = px, qy = py;
+                for (let j = i, steps = 0; j >= 0 && steps < 1024; j--, steps++) {
+                    const bx = xs[j], by = ys[j], dx = bx - qx, dy = by - qy;
+                    let s = 1;
+                    if (bx < x0) s = Math.min(s, (x0 - qx) / dx); else if (bx > x1) s = Math.min(s, (x1 - qx) / dx);
+                    if (by < y0) s = Math.min(s, (y0 - qy) / dy); else if (by > y1) s = Math.min(s, (y1 - qy) / dy);
+                    d0 += Math.max(0, s) * Math.hypot(dx, dy) / 2;
+                    if (s < 1) break;
+                    qx = bx; qy = by;
+                }
+                cur = {xs: [px], ys: [py], d0, cutA: true, cutB: false};
+            }
+            t0 = t1;
+        }
+        cur.xs.push(xs[i + 1]); cur.ys.push(ys[i + 1]);
+    }
+    out.push(cur);
+    return out;
+}
+
 function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
     // (Positions are in halves of a tile unit throughout, so that they stay small integers, which is faster; lengths are
     // in tile units.)
@@ -951,116 +1007,124 @@ function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
                 const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k, n = xs.length;
                 if (!n || x !== xs[n - 1] || y !== ys[n - 1]) { xs.push(x); ys.push(y); }
             }
-            const n = xs.length, closed = b.closed?.[f], cap = b.caps ? LINE_CAPS[b.caps[f]] : b.cap;
-            if (n < (closed ? 3 : 2)) continue;
-            if (b.progress) { ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += Math.hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
-            // As in MapLibre GL JS, the dashes of a polygon ring start with the length of its closing segment counted.
-            let last = -1, dist = closed ? Math.hypot(xs[n - 1] - xs[n - 2], ys[n - 1] - ys[n - 2]) / 2 : 0, pdx = 0, pdy = 0, plen = 0, mid1 = -1, mid2 = -1;
-            /**
-             * The two triangles from the pair `last` to the pair `a`. The middle vertex of a round cap lies on the edge
-             * between the two vertices of the pair at the end of the line (`mid1` on that of `last`, `mid2` on that of
-             * `a`): the triangles then have it as a corner too, because a vertex in the middle of an edge of another
-             * triangle leaves a crack of a pixel at some angles (#2318).
-             */
-            const quad = (a: number) => {
-                if (last < 0) return;
-                // (The middle splits the triangle that has that edge in two, so that the diagonal stays where it was.)
-                if (mid1 < 0) idx.push(last, last + 1, a); else idx.push(last, mid1, a, mid1, last + 1, a);
-                if (mid2 < 0) idx.push(last + 1, a + 1, a); else idx.push(last + 1, a + 1, mid2, last + 1, mid2, a);
-                mid1 = mid2 = -1;
-            };
-            /**
-             * (ox, oy) moves the vertices along the line: both of them, or with `only` (1 or -1) the one on that side.
-             * `c` is for the other vertex of a bevel, whose partner is moved to the inner miter point: `line-offset` moves
-             * it along the miter, as MapLibre GL JS does, and not along its normal. The shader adds c times the offset
-             * along the line; c goes into the side as 2 + (c + 2) * 4096, so that a side of -1, 0 or 1 still has c = 0.
-             */
-            const pair = (x: number, y: number, nx: number, ny: number, ox = 0, oy = 0, only = 0, c = 0) => {
-                const k = c ? 2 + Math.round((c + 2) * 4096) : 1;
-                const a = vert(x, y, nx + (only < 0 ? 0 : ox), ny + (only < 0 ? 0 : oy), only < 0 ? k : 1, dist);
-                vert(x, y, -nx + (only > 0 ? 0 : ox), -ny + (only > 0 ? 0 : oy), only > 0 ? -k : -1, dist);
-                quad(a);
-                last = a;
-            };
-            /** A pair at (x, y) across the normal (nx, ny) that `line-offset` moves along (ox, oy): stored as in `fan`. */
-            const movedPair = (x: number, y: number, nx: number, ny: number, ox: number, oy: number) => {
-                const a = vert(x, y, ox, oy, angle(Math.atan2(ny, nx)), dist);
-                vert(x, y, -ox, -oy, -angle(Math.atan2(-ny, -nx)), dist);
-                quad(a);
-                last = a;
-            };
-            for (let i = 0; i < n - 1; i++) {
-                // (A group of `cellsOf`: the triangles of LINE_GROUP segments, whose vertices are at the points from
-                // the one before the first segment to the one after the last, or on the segments between them.)
-                if (groups && i % LINE_GROUP === 0) {
-                    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-                    for (let j = i ? i - 1 : 0, e = Math.min(n, i + LINE_GROUP + 2); j < e; j++) { const x = xs[j], y = ys[j]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-                    groups.push(idx.length, x0 / 2, y0 / 2, x1 / 2, y1 / 2, 0);
-                }
-                const x = xs[i], y = ys[i], ex = xs[i + 1] - x, ey = ys[i + 1] - y, len2 = Math.hypot(ex, ey), len = len2 / 2;
-                const dx = ex / len2, dy = ey / len2, nx = -dy, ny = dx;
-                if (i === 0) {
-                    pair(x, y, nx, ny, ...(cap === 'square' ? [-dx, -dy] : [0, 0]));
-                    if (cap === 'round') fan(x, y, Math.atan2(ny, nx), Math.PI, dist, nx, ny, [mid1 = vert(x, y, nx, ny, 0, dist), last, last + 1]);
-                } else {
-                    const pnx = -pdy, pny = pdx, mx = pnx + nx, my = pny + ny, ml = Math.hypot(mx, my);
-                    const cos = ml ? (mx * pnx + my * pny) / ml : 0;
-                    // As in MapLibre GL JS, a corner sharper than 75 degrees has one more pair of vertices on each
-                    // segment, 15 pixels from the corner, so that the join bends the dashes only near the corner.
-                    // (MapLibre rounds the step to whole units of its tiles, which are the halves of a unit here.)
-                    const sharp = cos < COS_SHARP && b.sharp ? b.sharp : 0;
-                    if (sharp && plen > 2 * sharp) { dist -= sharp; pair(x - Math.round(pdx * sharp * 2), y - Math.round(pdy * sharp * 2), pnx, pny); dist += sharp; }
-                    if (cos >= minCos) pair(x, y, mx / (ml * cos), my / (ml * cos));
-                    else if (!round && cos < 0.5) {
-                        // A miter or bevel join that turns more than 120 degrees is a "flipbevel", as in MapLibre GL JS:
-                        // two pairs at the corner across the bisector, 1 / sin of half the turn long, in opposite order.
-                        const s = pnx * ny - pny * nx > 0 ? -1 : 1, l = s / Math.sqrt(Math.max(1e-4, 1 - cos * cos));
-                        const fx = cos < 0.01 ? -nx : -my / ml * l, fy = cos < 0.01 ? -ny : mx / ml * l;
-                        // `line-offset` moves both pairs twice the offset along the bisector, and a miter from 3 to 8
-                        // eases that to the normal of each pair (offsetFallback of MapLibre). The side stores the ease
-                        // e as 15872 ± (1 + 510 e), its sign saying which way the bisector lies: see the shader of src/gl.ts.
-                        const e = Math.min(1, Math.max(0, (1 / cos - 3) / 5)), k = 1 + Math.round(e * 510);
-                        const flip = (jx: number, jy: number) => {
-                            const q = jy * mx - jx * my < 0 ? -1 : 1, a = vert(x, y, jx, jy, 15872 + q * k, dist);
-                            vert(x, y, -jx, -jy, -(15872 - q * k), dist);
-                            quad(a);
-                            last = a;
-                        };
-                        flip(fx, fy);
-                        flip(-fx, -fy);
-                    } else {
-                        // Two pairs at the corner give a bevel; a fan on the outer side rounds it off. As in MapLibre GL
-                        // JS, a corner of up to 120 degrees moves the inner vertices to where the inner edges meet, so
-                        // that the two segments do not overlap and dashes fall where MapLibre draws them.
-                        const outer = pnx * dx + pny * dy < 0 ? 1 : -1, back = cos >= 0.5 ? Math.sqrt(1 / (cos * cos) - 1) : 0;
-                        // The offset moves a round join along the miter, at most twice the offset (MAX_OFFSET_MITER_LENGTH
-                        // of MapLibre GL JS). Past a turn of 120 degrees the pairs at the corner move with the fan, and
-                        // as in MapLibre a miter longer than 3 eases the vector back to the normal of each segment
-                        // (fully at 8): one fan then goes with each pair.
-                        const blunt = round && cos < 0.5, mc = ml * Math.max(cos, 0.5), bx = mc ? mx / mc : 0, by = mc ? my / mc : 0;
-                        const ease = blunt ? Math.min(1, Math.max(0, (1 / cos - 3) / 5)) : 0;
-                        const o1x = bx + (pnx - bx) * ease, o1y = by + (pny - by) * ease, o2x = bx + (nx - bx) * ease, o2y = by + (ny - by) * ease;
-                        if (blunt) movedPair(x, y, pnx, pny, o1x, o1y); else pair(x, y, pnx, pny, -pdx * back, -pdy * back, -outer, back);
-                        if (round) {
-                            const a0 = Math.atan2(outer * pny, outer * pnx);
-                            let sweep = Math.atan2(outer * ny, outer * nx) - a0;
-                            if (sweep > Math.PI) sweep -= 2 * Math.PI; else if (sweep < -Math.PI) sweep += 2 * Math.PI;
-                            fan(x, y, a0, sweep, dist, o1x, o1y);
-                            if (ease) fan(x, y, a0, sweep, dist, o2x, o2y);
-                        }
-                        if (blunt) movedPair(x, y, nx, ny, o2x, o2y); else pair(x, y, nx, ny, dx * back, dy * back, -outer, -back);
+            const closed = b.closed?.[f], cap = b.caps ? LINE_CAPS[b.caps[f]] : b.cap;
+            if (xs.length < (closed ? 3 : 2)) continue;
+            /** Tessellates the line through (xs, ys), whose distance starts at `d0`, with the cap `capA` at its start and `capB` at its end. */
+            const walk = (xs: number[], ys: number[], d0: number, capA?: string, capB?: string) => {
+                const n = xs.length;
+                if (b.progress) { ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += Math.hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
+                // As in MapLibre GL JS, the dashes of a polygon ring start with the length of its closing segment counted.
+                let last = -1, dist = closed ? Math.hypot(xs[n - 1] - xs[n - 2], ys[n - 1] - ys[n - 2]) / 2 : d0, pdx = 0, pdy = 0, plen = 0, mid1 = -1, mid2 = -1;
+                /**
+                 * The two triangles from the pair `last` to the pair `a`. The middle vertex of a round cap lies on the edge
+                 * between the two vertices of the pair at the end of the line (`mid1` on that of `last`, `mid2` on that of
+                 * `a`): the triangles then have it as a corner too, because a vertex in the middle of an edge of another
+                 * triangle leaves a crack of a pixel at some angles (#2318).
+                 */
+                const quad = (a: number) => {
+                    if (last < 0) return;
+                    // (The middle splits the triangle that has that edge in two, so that the diagonal stays where it was.)
+                    if (mid1 < 0) idx.push(last, last + 1, a); else idx.push(last, mid1, a, mid1, last + 1, a);
+                    if (mid2 < 0) idx.push(last + 1, a + 1, a); else idx.push(last + 1, a + 1, mid2, last + 1, mid2, a);
+                    mid1 = mid2 = -1;
+                };
+                /**
+                 * (ox, oy) moves the vertices along the line: both of them, or with `only` (1 or -1) the one on that side.
+                 * `c` is for the other vertex of a bevel, whose partner is moved to the inner miter point: `line-offset` moves
+                 * it along the miter, as MapLibre GL JS does, and not along its normal. The shader adds c times the offset
+                 * along the line; c goes into the side as 2 + (c + 2) * 4096, so that a side of -1, 0 or 1 still has c = 0.
+                 */
+                const pair = (x: number, y: number, nx: number, ny: number, ox = 0, oy = 0, only = 0, c = 0) => {
+                    const k = c ? 2 + Math.round((c + 2) * 4096) : 1;
+                    const a = vert(x, y, nx + (only < 0 ? 0 : ox), ny + (only < 0 ? 0 : oy), only < 0 ? k : 1, dist);
+                    vert(x, y, -nx + (only > 0 ? 0 : ox), -ny + (only > 0 ? 0 : oy), only > 0 ? -k : -1, dist);
+                    quad(a);
+                    last = a;
+                };
+                /** A pair at (x, y) across the normal (nx, ny) that `line-offset` moves along (ox, oy): stored as in `fan`. */
+                const movedPair = (x: number, y: number, nx: number, ny: number, ox: number, oy: number) => {
+                    const a = vert(x, y, ox, oy, angle(Math.atan2(ny, nx)), dist);
+                    vert(x, y, -ox, -oy, -angle(Math.atan2(-ny, -nx)), dist);
+                    quad(a);
+                    last = a;
+                };
+                for (let i = 0; i < n - 1; i++) {
+                    // (A group of `cellsOf`: the triangles of LINE_GROUP segments, whose vertices are at the points from
+                    // the one before the first segment to the one after the last, or on the segments between them.)
+                    if (groups && i % LINE_GROUP === 0) {
+                        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+                        for (let j = i ? i - 1 : 0, e = Math.min(n, i + LINE_GROUP + 2); j < e; j++) { const x = xs[j], y = ys[j]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+                        groups.push(idx.length, x0 / 2, y0 / 2, x1 / 2, y1 / 2, 0);
                     }
-                    if (sharp && len > 2 * sharp) { dist += sharp; pair(x + Math.round(dx * sharp * 2), y + Math.round(dy * sharp * 2), nx, ny); dist -= sharp; }
+                    const x = xs[i], y = ys[i], ex = xs[i + 1] - x, ey = ys[i + 1] - y, len2 = Math.hypot(ex, ey), len = len2 / 2;
+                    const dx = ex / len2, dy = ey / len2, nx = -dy, ny = dx;
+                    if (i === 0) {
+                        pair(x, y, nx, ny, ...(capA === 'square' ? [-dx, -dy] : [0, 0]));
+                        if (capA === 'round') fan(x, y, Math.atan2(ny, nx), Math.PI, dist, nx, ny, [mid1 = vert(x, y, nx, ny, 0, dist), last, last + 1]);
+                    } else {
+                        const pnx = -pdy, pny = pdx, mx = pnx + nx, my = pny + ny, ml = Math.hypot(mx, my);
+                        const cos = ml ? (mx * pnx + my * pny) / ml : 0;
+                        // As in MapLibre GL JS, a corner sharper than 75 degrees has one more pair of vertices on each
+                        // segment, 15 pixels from the corner, so that the join bends the dashes only near the corner.
+                        // (MapLibre rounds the step to whole units of its tiles, which are the halves of a unit here.)
+                        const sharp = cos < COS_SHARP && b.sharp ? b.sharp : 0;
+                        if (sharp && plen > 2 * sharp) { dist -= sharp; pair(x - Math.round(pdx * sharp * 2), y - Math.round(pdy * sharp * 2), pnx, pny); dist += sharp; }
+                        if (cos >= minCos) pair(x, y, mx / (ml * cos), my / (ml * cos));
+                        else if (!round && cos < 0.5) {
+                            // A miter or bevel join that turns more than 120 degrees is a "flipbevel", as in MapLibre GL JS:
+                            // two pairs at the corner across the bisector, 1 / sin of half the turn long, in opposite order.
+                            const s = pnx * ny - pny * nx > 0 ? -1 : 1, l = s / Math.sqrt(Math.max(1e-4, 1 - cos * cos));
+                            const fx = cos < 0.01 ? -nx : -my / ml * l, fy = cos < 0.01 ? -ny : mx / ml * l;
+                            // `line-offset` moves both pairs twice the offset along the bisector, and a miter from 3 to 8
+                            // eases that to the normal of each pair (offsetFallback of MapLibre). The side stores the ease
+                            // e as 15872 ± (1 + 510 e), its sign saying which way the bisector lies: see the shader of src/gl.ts.
+                            const e = Math.min(1, Math.max(0, (1 / cos - 3) / 5)), k = 1 + Math.round(e * 510);
+                            const flip = (jx: number, jy: number) => {
+                                const q = jy * mx - jx * my < 0 ? -1 : 1, a = vert(x, y, jx, jy, 15872 + q * k, dist);
+                                vert(x, y, -jx, -jy, -(15872 - q * k), dist);
+                                quad(a);
+                                last = a;
+                            };
+                            flip(fx, fy);
+                            flip(-fx, -fy);
+                        } else {
+                            // Two pairs at the corner give a bevel; a fan on the outer side rounds it off. As in MapLibre GL
+                            // JS, a corner of up to 120 degrees moves the inner vertices to where the inner edges meet, so
+                            // that the two segments do not overlap and dashes fall where MapLibre draws them.
+                            const outer = pnx * dx + pny * dy < 0 ? 1 : -1, back = cos >= 0.5 ? Math.sqrt(1 / (cos * cos) - 1) : 0;
+                            // The offset moves a round join along the miter, at most twice the offset (MAX_OFFSET_MITER_LENGTH
+                            // of MapLibre GL JS). Past a turn of 120 degrees the pairs at the corner move with the fan, and
+                            // as in MapLibre a miter longer than 3 eases the vector back to the normal of each segment
+                            // (fully at 8): one fan then goes with each pair.
+                            const blunt = round && cos < 0.5, mc = ml * Math.max(cos, 0.5), bx = mc ? mx / mc : 0, by = mc ? my / mc : 0;
+                            const ease = blunt ? Math.min(1, Math.max(0, (1 / cos - 3) / 5)) : 0;
+                            const o1x = bx + (pnx - bx) * ease, o1y = by + (pny - by) * ease, o2x = bx + (nx - bx) * ease, o2y = by + (ny - by) * ease;
+                            if (blunt) movedPair(x, y, pnx, pny, o1x, o1y); else pair(x, y, pnx, pny, -pdx * back, -pdy * back, -outer, back);
+                            if (round) {
+                                const a0 = Math.atan2(outer * pny, outer * pnx);
+                                let sweep = Math.atan2(outer * ny, outer * nx) - a0;
+                                if (sweep > Math.PI) sweep -= 2 * Math.PI; else if (sweep < -Math.PI) sweep += 2 * Math.PI;
+                                fan(x, y, a0, sweep, dist, o1x, o1y);
+                                if (ease) fan(x, y, a0, sweep, dist, o2x, o2y);
+                            }
+                            if (blunt) movedPair(x, y, nx, ny, o2x, o2y); else pair(x, y, nx, ny, dx * back, dy * back, -outer, -back);
+                        }
+                        if (sharp && len > 2 * sharp) { dist += sharp; pair(x + Math.round(dx * sharp * 2), y + Math.round(dy * sharp * 2), nx, ny); dist -= sharp; }
+                    }
+                    dist += len;
+                    pdx = dx; pdy = dy; plen = len;
+                    if (i === n - 2) {
+                        const px = xs[n - 1], py = ys[n - 1];
+                        const centre = capB === 'round' ? mid2 = vert(px, py, nx, ny, 0, dist) : -1;
+                        pair(px, py, nx, ny, ...(capB === 'square' ? [dx, dy] : [0, 0]));
+                        if (centre >= 0) fan(px, py, Math.atan2(ny, nx), -Math.PI, dist, nx, ny, [centre, last, last + 1]);
+                    }
                 }
-                dist += len;
-                pdx = dx; pdy = dy; plen = len;
-                if (i === n - 2) {
-                    const px = xs[n - 1], py = ys[n - 1];
-                    const centre = cap === 'round' ? mid2 = vert(px, py, nx, ny, 0, dist) : -1;
-                    pair(px, py, nx, ny, ...(cap === 'square' ? [dx, dy] : [0, 0]));
-                    if (centre >= 0) fan(px, py, Math.atan2(ny, nx), -Math.PI, dist, nx, ny, [centre, last, last + 1]);
-                }
-            }
+            };
+            // A tile that is shown deeper than its zoom is cut into the tiles of a deeper zoom in MapLibre GL JS, and the
+            // distance of a dash starts again in each of them (see `slices`).
+            if (b.slices && !closed && !b.progress) for (const s of slices(xs, ys, b.slices)) walk(s.xs, s.ys, s.d0, s.cutA ? 'butt' : cap, s.cutB ? 'butt' : cap);
+            else walk(xs, ys, 0, cap, cap);
         }
     }
     if (!idx.length) return null;
