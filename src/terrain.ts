@@ -301,6 +301,8 @@ export function updateDrapes(this: any, s: Scene) {
     const turn = !s.moving || quick || this.frame % 3 === 0;
     for (const [key, since] of this.drapeWaits) if (now - since > 2000) this.drapeWaits.delete(key);
     let budget = !turn ? 0 : s.moving && !quick ? 1 : 2, fresh = !this.drapes.size ? Infinity : !turn ? 0 : s.moving && !quick ? 1 : 3, behind = false;
+    // (A custom layer with `renderToTerrainTile` draws into the pictures again when its `terrainTileRevision` changes.)
+    const custom = this.custom?.revision?.() ?? '';
     for (const t of s.terrain!.tiles) {
         let d = this.drapes.get(t.key);
         // 1024 pixels a side at most (what MapLibre uses): larger pictures cost high-density phones frames for little gain.
@@ -311,7 +313,7 @@ export function updateDrapes(this: any, s: Scene) {
         // the map turns, each step of the light would make every picture again, which phones cannot keep up with.
         const sharpen = !!d && !s.moving && (!!d.rough || d.light !== t.light || d.shift !== t.shift);
         if (d && (d.rough || d.light !== t.light || d.shift !== t.shift) && s.moving) behind = true; // more frames must come, to make this picture sharp after the movement
-        if (d && d.signature === t.signature && !sharpen) { d.used = this.frame; continue; }
+        if (d && d.signature === t.signature + custom && !sharpen) { d.used = this.frame; continue; }
         // A picture whose data is not complete is made again as more of its data arrives, but at most two times in a
         // second: the ground fills in step by step (the map, then the relief, then the contour lines), and a tile
         // does not wait for its slowest part. (On a slow device the contour lines can take seconds.)
@@ -344,7 +346,7 @@ export function updateDrapes(this: any, s: Scene) {
             this.drapes.set(t.key, d);
         }
         d.rough = rough;
-        d.signature = t.signature; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
+        d.signature = t.signature + custom; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, d.tex, 0);
         // (The picture can still be bound from the mesh of the last frame or from its mipmaps. A draw into it is then a
@@ -354,9 +356,9 @@ export function updateDrapes(this: any, s: Scene) {
         gl.viewport(0, 0, size, size);
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        this.around = t.around;
+        this.around = t.around; this.groundTile = t.id;
         this.drawLayers(s, t.view, t.items, [size, size], 'ground');
-        this.around = undefined;
+        this.around = this.groundTile = undefined;
         gl.bindTexture(gl.TEXTURE_2D, d.tex);
         gl.generateMipmap(gl.TEXTURE_2D);
     }

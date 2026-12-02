@@ -7341,6 +7341,66 @@ for (const mode of renderers) {
             && Math.abs(g.centre[0]) < 0.01 && Math.abs(g.centre[1]) < 0.01 && g.centre[2] > -1 && g.centre[2] < 1
             && !r.error && r.pixel?.[0] > 200 && r.pixel[1] < 50 && r.mercator?.variant === 'mercator' && r.mercator.transition === 0 && r.warnings.length === 0, JSON.stringify(r));
     }
+    // #1787: with 3D terrain a custom layer with renderToTerrainTile draws into the ground tiles and not on the screen, as
+    // in MapLibre GL JS: clip space (-1, -1) is the south-west corner of the tile. The layer fills the south half of each
+    // tile, red, and green after its terrainTileRevision changes. Without terrain, render draws (blue).
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const dem = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), d = dem.getContext('2d');
+            d.fillStyle = 'rgb(128,0,0)'; d.fillRect(0, 0, 256, 256); // 0 m in the terrarium encoding
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 0, canvasContextAttributes: {preserveDrawingBuffer: true},
+                style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}},
+                    terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            const tiles = [], calls = {render: 0, tile: 0};
+            let program, error = null;
+            const quad = (gl, color, y0) => {
+                if (!program) {
+                    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) error = gl.getShaderInfoLog(s); return s; };
+                    program = gl.createProgram();
+                    gl.attachShader(program, sh(gl.VERTEX_SHADER, '#version 300 es\nuniform float u_y0; void main() { vec2 p = vec2(gl_VertexID % 2, gl_VertexID / 2); gl_Position = vec4(p.x * 2.0 - 1.0, mix(u_y0, 0.0, p.y), 0.0, 1.0); }'));
+                    gl.attachShader(program, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; uniform vec4 u_c; out vec4 c; void main() { c = u_c; }'));
+                    gl.linkProgram(program);
+                }
+                gl.useProgram(program);
+                gl.uniform4fv(gl.getUniformLocation(program, 'u_c'), color); gl.uniform1f(gl.getUniformLocation(program, 'u_y0'), y0);
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            };
+            const layer = {id: 'c', type: 'custom', terrainTileRevision: 0,
+                render(gl) { calls.render++; quad(gl, [0, 0, 1, 1], -1); },
+                renderToTerrainTile(gl, {tileID, width, height}) {
+                    calls.tile++; tiles.push({...tileID.canonical, wrap: tileID.wrap, width, height, fb: !!gl.getParameter(gl.FRAMEBUFFER_BINDING), depth: gl.isEnabled(gl.DEPTH_TEST), stencil: gl.isEnabled(gl.STENCIL_TEST)});
+                    quad(gl, this.terrainTileRevision ? [0, 1, 0, 1] : [1, 0, 0, 1], -1);
+                }};
+            // (The canvas is read in a `render` listener, while it holds the frame.)
+            const pixels = async () => {
+                const c = Object.assign(document.createElement('canvas'), {width: 200, height: 200}), g = c.getContext('2d');
+                await new Promise(res => { m.once('render', () => { g.drawImage(m.getCanvas(), 0, 0, 200, 200); res(); }); m.triggerRepaint(); });
+                const at = y => Array.from(g.getImageData(100, y, 1, 1).data.slice(0, 3)).join();
+                return {north: at(70), south: at(130)};
+            };
+            const idle = () => new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+            try {
+                await new Promise(r => m.once('load', r));
+                m.addLayer(layer);
+                await wait(300); m.triggerRepaint(); await idle(); await wait(200);
+                const draped = {...await pixels(), calls: {...calls}, tile: tiles[0]};
+                layer.terrainTileRevision = 1; m.triggerRepaint();
+                await wait(300); await idle();
+                const revised = {...await pixels(), calls: {...calls}};
+                m.setTerrain(null); await wait(300); m.triggerRepaint(); await idle(); await wait(200);
+                const flat = {...await pixels(), render: calls.render};
+                return {draped, revised, flat, error};
+            } finally { m.remove(); el.remove(); }
+        });
+        const {draped, revised, flat} = r;
+        check('[main] maplibre-compat: with 3D terrain a custom layer draws with renderToTerrainTile into the ground tiles, south at clip y -1, again after terrainTileRevision changes, and not with render (#1787)',
+            !r.error && draped.calls.render === 0 && draped.calls.tile > 0 && draped.tile?.z === 0 && draped.tile.x === 0 && draped.tile.y === 0 && Number.isInteger(draped.tile.wrap)
+            && draped.tile.width > 0 && draped.tile.width === draped.tile.height && draped.tile.fb && !draped.tile.depth && !draped.tile.stencil
+            && draped.south === '255,0,0' && draped.north === '255,255,255' && revised.calls.tile > draped.calls.tile && revised.south === '0,255,0' && revised.north === '255,255,255'
+            && flat.render > 0 && flat.south === '0,0,255', JSON.stringify(r));
+    }
     // #1430: with 3D terrain a circle stands on the ground, and the ground in front of its centre hides it, as in MapLibre
     // GL JS. The ground is 1000 m with a ridge of 1500 m along lng 0.01: a circle behind the ridge is hidden (0 px), and
     // one in front of it is whole (about 1176 px for a radius of 20).

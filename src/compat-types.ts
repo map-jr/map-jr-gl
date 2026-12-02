@@ -150,6 +150,8 @@ export type CustomRenderMethodInput = {
     renderTerrainHeightMap?: undefined;
 };
 export type CustomRenderMethod = (gl: WebGL2RenderingContext, options: CustomRenderMethodInput) => void;
+/** What `renderToTerrainTile` of a custom layer gets: the ground tile, and the size of its picture in pixels. */
+export type CustomTerrainRenderInput = {tileID: {canonical: {x: number; y: number; z: number}; wrap: number}; width: number; height: number};
 /**
  * A layer that draws with WebGL into the context of the map, as in MapLibre GL JS. It needs a map made with
  * `renderer: 'main'`. See "Custom layers" in docs/reference/maplibre-differences.md.
@@ -160,6 +162,14 @@ export interface CustomLayerInterface {
     renderingMode?: '2d' | '3d';
     render: CustomRenderMethod;
     prerender?: CustomRenderMethod;
+    /**
+     * With 3D terrain, draws the layer into the picture of one ground tile instead of `render`, as in MapLibre GL JS:
+     * clip space (-1, -1) is the south-west corner of the tile and (1, 1) its north-east corner. The depth and the
+     * stencil test are off.
+     */
+    renderToTerrainTile?(gl: WebGL2RenderingContext, options: CustomTerrainRenderInput): void;
+    /** A number that the layer changes when what `renderToTerrainTile` draws changes, before `map.triggerRepaint()`. */
+    terrainTileRevision?: number;
     onAdd?(map: Map, gl: WebGL2RenderingContext): void;
     onRemove?(map: Map, gl: WebGL2RenderingContext): void;
 }

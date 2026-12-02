@@ -770,8 +770,9 @@ export class GLRenderer {
     private globePrograms: Partial<Record<ProgramName, Program>> = {};
     /** The globe of the frame that is being drawn, if any (see `Scene.globe`). */
     private globe?: Scene['globe'];
-    /** While the picture of a ground tile is drawn: its `around` (see TerrainTile). */
+    /** While the picture of a ground tile is drawn: its `around` (see TerrainTile), and its tile. */
     private around?: TerrainTile['around'];
+    private groundTile?: TileID;
     /** The part of the globe (globe.ts), once a frame has shown the globe: the renderer takes the code of its shaders from it. */
     private globeCode?: typeof import('./globe.ts');
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
@@ -1303,8 +1304,12 @@ export class GLRenderer {
      */
     private layerTarget?: {fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number};
     private belowTex?: WebGLTexture;
-    /** Draws a layer of the type "custom" of the compat entry, and restores the GL state after it (custom-layers.ts sets it). */
-    custom?: (id: string, s: Scene) => void;
+    /**
+     * Draws a layer of the type "custom" of the compat entry, and restores the GL state after it (custom-layers.ts sets
+     * it). With `tile`, it draws into the picture of that ground tile, which is bound with the size `size`. `revision`
+     * changes when the pictures of the ground tiles must be drawn again for the custom layers.
+     */
+    custom?: ((id: string, s: Scene, tile?: TileID, size?: number) => void) & {revision?: () => string};
 
     /** Draws the layers other than symbol layers, or only `only`, or the layers `from` to `to` (not `to` itself). */
     private drawLayers(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: 'all' | 'ground' | 'buildings', only?: CompiledLayer, from = 0, to = s.layers.length) {
@@ -1387,9 +1392,10 @@ export class GLRenderer {
 
         for (const L of only ? [only] : s.layers.slice(from, to)) {
             if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom || L.type === 'symbol') continue;
-            // (A custom layer draws on the screen, also with 3D terrain and on the globe, and not on the pictures of the
-            // terrain tiles. On the globe it gets the matrices of the globe, #1431.)
-            if (L.type === 'custom') { if (pass !== 'ground') { this.custom?.(L.id, s); this.current = null; } continue; }
+            // (A custom layer draws on the screen, also with 3D terrain and on the globe. On the globe it gets the matrices
+            // of the globe, #1431. With 3D terrain, a layer that has `renderToTerrainTile` draws into the pictures of the
+            // ground tiles instead, as in MapLibre GL JS; custom-layers.ts decides, #1787.)
+            if (L.type === 'custom') { this.custom?.(L.id, s, pass === 'ground' ? this.groundTile : undefined, target[0]); this.current = null; continue; }
             // (The code of the layer types heatmap, hillshade and color-relief loads on demand: until it is there, they are not drawn.)
             // (With 3D terrain a heatmap is drawn on the screen with the buildings, and not into the ground pictures, as in
             // MapLibre GL JS: see drawHeatmap.)
