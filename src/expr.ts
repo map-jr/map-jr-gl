@@ -751,6 +751,15 @@ export function paintT(p: Prop, z: number, zoom: number): number {
     const t = Math.min(1, Math.max(0, zoom - z));
     return p.curve ? Math.min(1, Math.max(0, p.curve(t))) : t;
 }
+/**
+ * The factors of a color for each feature at its value at the next zoom (`Batch.color1`) for a tile of zoom `z`: the first
+ * mixes the color, the second the alpha (the opacity is in it), each along its own zoom curve as in MapLibre GL JS. A
+ * property that does not move with the zoom takes the other's factor.
+ */
+export function colorT(color: Prop, opacity: Prop, z: number, zoom: number): [number, number] {
+    const c = color.dd && color.zoom ? color : opacity, o = opacity.dd && opacity.zoom ? opacity : color;
+    return [paintT(c, z, zoom), paintT(o, z, zoom)];
+}
 /** 'discrete' values (e.g. dash arrays) step between stops instead of interpolating. */
 export type PropKind = 'color' | 'number' | 'string' | 'discrete' | 'raw' | 'padding' | 'colorArray' | 'numberArray';
 
