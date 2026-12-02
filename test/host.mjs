@@ -970,6 +970,26 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a GeoJSON source without buffer keeps 16 pixels past the tile edge in the main entry, and a buffer that is given is used (#1085)`,
             buffer16.none === 0 && buffer16['128'] === 255, JSON.stringify(buffer16));
+        // #2791: a line-color that reads the zoom and the feature blends toward the next zoom between tile levels. At zoom
+        // 5.5 a line from red (zoom 5) to blue (zoom 6) is [128, 0, 128] in MapLibre GL JS 6.20, and [3, 0, 252] at 5.99.
+        const blend = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const zoom of [5, 5.5, 5.99]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:100px'}));
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {a: '#f00', b: '#00f'}, geometry: {type: 'LineString', coordinates: [[-10, 0], [10, 0]]}}}},
+                    layers: [{id: 'l', type: 'line', source: 'p', paint: {'line-width': 20, 'line-color': ['interpolate', ['linear'], ['zoom'], 5, ['to-color', ['get', 'a']], 6, ['to-color', ['get', 'b']]]}}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom}, renderer, attribution: false});
+                await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                out[zoom] = [...g.getImageData(bmp.width / 2, bmp.height / 2, 1, 1).data.slice(0, 3)];
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const want = {5: [255, 0, 0], 5.5: [128, 0, 128], 5.99: [3, 0, 252]};
+        check(`[${renderer}] a line-color of the zoom and the feature blends toward the next zoom between tile levels, as in MapLibre GL JS (#2791)`,
+            Object.entries(want).every(([z, c]) => blend[z]?.every((v, i) => Math.abs(v - c[i]) <= 2)), JSON.stringify(blend));
         // #998: a `visibility` that is an expression of the global state hides a hillshade layer, and its raster-dem
         // source requests no tiles until the state shows the layer.
         const hiddenDem = await page.evaluate(async renderer => {

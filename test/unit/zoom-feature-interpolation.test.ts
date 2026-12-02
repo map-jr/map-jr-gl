@@ -81,3 +81,23 @@ test('heatmap-weight and heatmap-radius of zoom and feature change between whole
     near(b.sb[0] + zt * b.sb[1], maplibre('paint_heatmap', 'heatmap-radius', value), 'heatmap-radius');
     assert.equal(batch('heatmap', {'heatmap-radius': g}, point).sb[1], 0, 'a radius of the feature alone does not change');
 });
+
+test('a line, fill, circle and fill-extrusion color of zoom and feature changes between whole zooms (#2791)', () => {
+    const color = ['interpolate', ['linear'], ['zoom'], 10, ['rgb', ['*', 50, g], 0, 0], 13, ['rgb', 0, 0, ['*', 50, g]]];
+    const opacity = ['interpolate', ['linear'], ['zoom'], 10, ['/', g, 40], 13, ['/', g, 5]];
+    const square = {type: 'Feature', properties, geometry: {type: 'Polygon', coordinates: [[[lng - 0.01, lat - 0.01], [lng + 0.01, lat - 0.01], [lng + 0.01, lat + 0.01], [lng - 0.01, lat + 0.01], [lng - 0.01, lat - 0.01]]]}};
+    // The shader: mix(a_color, a_color1, u_ct), where u_ct is the factor of the color at zoom 11.5 on a tile of zoom 11.
+    const mix = (b: any, i: number) => (b.color[i] + zt * (b.color1[i] - b.color[i])) / 255;
+    for (const [type, group, feature] of [['line', 'paint_line', line], ['fill', 'paint_fill', square], ['circle', 'paint_circle', point]] as const) {
+        const b = batch(type, {[`${type}-color`]: color}, feature);
+        assert.equal(b.color1?.length, b.color.length, `${type}: one color at the next zoom for each vertex`);
+        const c = maplibre(group, `${type}-color`, color);
+        near(mix(b, 0), c.r, `red of ${type}-color`, 1 / 255);
+        near(mix(b, 2), c.b, `blue of ${type}-color`, 1 / 255);
+        const o = batch(type, {[`${type}-opacity`]: opacity}, feature);
+        near(mix(o, 3), maplibre(group, `${type}-opacity`, opacity), `${type}-opacity`, 1 / 255);
+        assert.equal(batch(type, {[`${type}-color`]: ['case', ['>', ['get', 'g'], 2], 'red', 'blue']}, feature).color1, undefined, `${type}: a color of the feature alone needs no second buffer`);
+    }
+    const e = batch('fill-extrusion', {'fill-extrusion-color': color, 'fill-extrusion-height': 10}, square);
+    near(mix(e, 0), maplibre('paint_fill-extrusion', 'fill-extrusion-color', color).r, 'red of fill-extrusion-color', 1 / 255);
+});

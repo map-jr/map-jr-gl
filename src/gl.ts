@@ -183,8 +183,8 @@ void main() {
   o = (b < u_sky.y ? mix(u_skyColor, u_horizonColor, pow(1.0 - b / u_sky.y, 2.0)) : u_skyColor) * a;
 }`],
     fill: [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; out vec4 v_color; out vec2 v_tile;
-void main() { v_tile = unpole(a_pos); v_color = a_color; gl_Position = toClip(a_pos); }`, `
+layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=12) in vec4 a_color1; uniform float u_ct; out vec4 v_color; out vec2 v_tile;
+void main() { v_tile = unpole(a_pos); v_color = mix(a_color, a_color1, u_ct); gl_Position = toClip(a_pos); }`, `
 uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; in vec4 v_color; in vec2 v_tile; out vec4 o;
 void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; o = vec4(c.rgb * c.a, c.a); }`],
 
@@ -194,8 +194,8 @@ void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; o = vec4(c.rgb * c.a
     // feature (a_color), with its edge at 0.75 of the alpha, as in MapLibre GL JS. Another image ignores a_color and takes
     // the fill-opacity of each feature (a_opacity).
     pattern: [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=2) in float a_opacity; uniform mat3 u_pat; uniform vec2 u_world; out float v_opacity; out vec2 v_p; out vec2 v_tile; out vec4 v_color; out vec2 v_px;
-void main() { v_tile = unpole(a_pos); v_color = a_color; v_opacity = a_opacity; v_p = (u_pat * vec3(unpole(a_pos), 1.0)).xy; gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
+layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=2) in float a_opacity; layout(location=12) in vec4 a_color1; uniform float u_ct; uniform mat3 u_pat; uniform vec2 u_world; out float v_opacity; out vec2 v_p; out vec2 v_tile; out vec4 v_color; out vec2 v_px;
+void main() { v_tile = unpole(a_pos); v_color = mix(a_color, a_color1, u_ct); v_opacity = a_opacity; v_p = (u_pat * vec3(unpole(a_pos), 1.0)).xy; gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
 uniform vec2 u_fade; uniform vec4 u_clip; uniform mat3 u_screen; uniform float u_sdf; uniform vec4 u_color; uniform vec2 u_world; in float v_opacity; in vec2 v_p; in vec2 v_tile; in vec4 v_color; in vec2 v_px; out vec4 o;
 ${PATTERN_GLSL}
 float edge(float a) { float g = max(fwidth(a) * 0.5, 1.0 / 255.0 / 16.0); return smoothstep(0.75 - g, 0.75 + g, a); }
@@ -209,15 +209,15 @@ void main() {
 
     // One-pixel antialiased lines along polygon edges: coverage falls off with distance from the ideal line.
     edge: [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; uniform vec2 u_world; uniform float u_attr;
+layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=12) in vec4 a_color1; uniform float u_ct; uniform vec2 u_world; uniform float u_attr;
 out vec4 v_color; out vec2 v_tile; out vec2 v_px;
-void main() { v_tile = a_pos; v_color = mix(vec4(1.0), a_color, u_attr); gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
+void main() { v_tile = a_pos; v_color = mix(vec4(1.0), mix(a_color, a_color1, u_ct), u_attr); gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
 uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; in vec4 v_color; in vec2 v_tile; in vec2 v_px; out vec4 o;
 void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; float a = c.a * (1.0 - smoothstep(0.0, 1.0, length(v_px - gl_FragCoord.xy))); o = vec4(c.rgb * a, a); }`],
 
     line: [`${VS_COMMON}
 layout(location=0) in vec4 a_packed; layout(location=1) in vec4 a_color; layout(location=2) in float a_side; layout(location=3) in float a_width; layout(location=4) in float a_dist; layout(location=5) in float a_width1; layout(location=6) in float a_offset; layout(location=7) in float a_blur; layout(location=8) in float a_gap;
-layout(location=9) in float a_offset1; layout(location=10) in float a_blur1; layout(location=11) in float a_gap1;
+layout(location=9) in float a_offset1; layout(location=10) in float a_blur1; layout(location=11) in float a_gap1; layout(location=12) in vec4 a_color1; uniform float u_ct;
 uniform float u_width; uniform float u_scale; uniform float u_gap; uniform float u_offset; uniform vec4 u_zt; uniform float u_floorWidth;
 uniform float u_dpr;
 out vec4 v_color; out vec2 v_tile; out float v_d; out float v_hw; out float v_w; out float v_dist; out float v_persp; out float v_fw; out float v_blur; out float v_gap; out float v_aa;
@@ -232,7 +232,8 @@ void main() {
   v_aa = 1.0 / u_dpr;
   v_gap = u_gap + a_gap + u_zt.z * a_gap1; v_hw = (v_gap > 0.0 ? v_gap * 0.5 + w : w * 0.5) + 0.5 * v_aa; float sa = abs(a_sd.x), side = sign(a_sd.x), c = sa > 1.5 && sa < 15360.5 ? (sa - 2.0) / 4096.0 - 2.0 : 0.0, k = 2.0 / max(length(a_v.zw), 2.0), t = (sa - 24575.0) / 8191.0 * 3.1415927; v_d = side * v_hw; v_w = w; v_dist = a_sd.y;
   // (As in MapLibre, a line thinner than a pixel is not made fainter for its width: the soft edge does that. A line of no width is not drawn.)
-  v_color = vec4(a_color.rgb, w > 0.0 ? a_color.a : 0.0);
+  // The color at the zoom of the tile and at the next, mixed by u_ct, the factor of line-color (see paintT).
+  vec4 color = mix(a_color, a_color1, u_ct); v_color = vec4(color.rgb, w > 0.0 ? color.a : 0.0);
   // line-offset moves the whole stroke sideways: along the same normal, whichever side of the line this vertex is on.
   // (The outer vertex of a bevel also moves c times the offset along the line, so that it moves along the miter. A
   // vertex of a fan moves along its normal, and an outer one is pushed out along the angle t: see \`fan\` in tile.ts.)
@@ -320,7 +321,7 @@ void main() {
     // (With 3D terrain circles are drawn on the screen and stand on the ground, as in MapLibre GL JS: they are not in the ground pictures.)
     circle: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec2 a_corner; layout(location=1) in vec4 a_color; layout(location=2) in vec2 a_pos; layout(location=3) in float a_radius; layout(location=5) in float a_radius1;
-layout(location=4) in vec4 a_stroke; layout(location=6) in vec2 a_sb; layout(location=9) in float a_strokeWidth1; layout(location=10) in vec4 a_stroke1; layout(location=11) in float a_blur1;
+layout(location=4) in vec4 a_stroke; layout(location=6) in vec2 a_sb; layout(location=9) in float a_strokeWidth1; layout(location=10) in vec4 a_stroke1; layout(location=11) in float a_blur1; layout(location=12) in vec4 a_color1; uniform float u_ct;
 uniform vec4 u_zt; uniform float u_radius; uniform float u_strokeWidth; uniform float u_blur; uniform vec4 u_stroke; uniform vec4 u_clip; uniform vec2 u_translate;
 uniform float u_scale; uniform float u_cam; uniform vec2 u_pitch; uniform float u_lift; uniform highp sampler2D u_depth;
 out vec4 v_color; out vec4 v_stroke; out vec2 v_off; out float v_r; out vec2 v_sb;
@@ -329,7 +330,8 @@ void main() {
   // same for every feature has its value in the uniform, and the attribute reads 1 for the color and 0 for the rest.
   // Their change to the next zoom is a_strokeWidth1, a_blur1 and a_stroke1 (the color at the next zoom), mixed by u_zt,
   // which has the factor of each of circle-radius, circle-stroke-width, circle-blur and the stroke color (see paintT).
-  v_r = mix(a_radius, a_radius1, u_zt.x) * u_radius; v_color = a_color; v_stroke = mix(a_stroke, a_stroke1, u_zt.w) * u_stroke; v_sb = a_sb + u_zt.yz * vec2(a_strokeWidth1, a_blur1) + vec2(u_strokeWidth, u_blur);
+  // The color for each feature mixes with the color at the next zoom (a_color1) by the factor of circle-color, u_ct.
+  v_r = mix(a_radius, a_radius1, u_zt.x) * u_radius; v_color = mix(a_color, a_color1, u_ct); v_stroke = mix(a_stroke, a_stroke1, u_zt.w) * u_stroke; v_sb = a_sb + u_zt.yz * vec2(a_strokeWidth1, a_blur1) + vec2(u_strokeWidth, u_blur);
   float ext = v_r + v_sb.x + 1.0;
   v_off = a_corner * ext;
   bool inside = a_pos.x >= u_clip.x && a_pos.y >= u_clip.y && a_pos.x < u_clip.z && a_pos.y < u_clip.w;
@@ -417,7 +419,7 @@ void main() {
 
     // Buildings: roofs and walls with a height in meters and a baked light level.
     extrusion: [`${VS_COMMON} ${TERRAIN_GLSL}
-layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; out vec4 v_color; out vec2 v_p; out float v_side;
+layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; layout(location=12) in vec4 a_color1; uniform float u_ct; out vec4 v_color; out vec2 v_p; out float v_side;
 uniform mat3 u_pat; uniform float u_hf; uniform float u_pattern; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
 void main() {
   // The light model of MapLibre. A face is brighter when it looks at the light; a dark color is made brighter by
@@ -431,7 +433,7 @@ void main() {
   // and the light alone sets the shade.
   v_p = (u_pat * vec3(roof ? a_v.xy : vec2(a_ed, max(z, 0.0) * u_hf), 1.0)).xy;
   // (As in MapLibre, a translucent color is multiplied by its alpha and then drawn solid; only the opacity of the layer shows through.)
-  vec4 c = u_pattern > 0.5 ? vec4(1.0, 1.0, 1.0, u_color.a) : vec4(a_color.rgb * u_color.rgb, a_color.a * u_color.a);
+  vec4 color = mix(a_color, a_color1, u_ct), c = u_pattern > 0.5 ? vec4(1.0, 1.0, 1.0, u_color.a) : vec4(color.rgb * u_color.rgb, color.a * u_color.a);
   float value = u_pattern > 0.5 ? 0.5 : dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   vec3 rgb = c.rgb + 0.03 * (1.0 - u_pattern);
   float lit = clamp(dot(normal, u_lightPos), 0.0, 1.0);
@@ -921,6 +923,12 @@ export class GLRenderer {
                 gl.vertexAttribPointer(loc, size, type, norm, stride, offset);
                 if (instanced) gl.vertexAttribDivisor(loc, 1);
             };
+            // The color of each feature (`Batch.color`) and at the next zoom (`Batch.color1`), which is the same buffer when it does not change.
+            const colors = (c: {color?: Uint8Array; color1?: Uint8Array}) => {
+                if (!c.color) return;
+                attr(1, c.color, 4, gl.UNSIGNED_BYTE, true);
+                attr(12, c.color1 ?? c.color, 4, gl.UNSIGNED_BYTE, true, 0, 0, false, !c.color1);
+            };
             // Indices are sent as 16-bit numbers whenever the batch has few enough vertices: half the bytes.
             let vertices = Infinity, indexType: number = gl.UNSIGNED_INT;
             const index = (data: Uint32Array) => {
@@ -941,21 +949,21 @@ export class GLRenderer {
             if (b.type === 'fill') {
                 vertices = b.pos.length / 2;
                 attr(0, b.pos, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT);
-                if (b.color) attr(1, b.color, 4, gl.UNSIGNED_BYTE, true);
+                colors(b);
                 if (b.opacity) attr(2, b.opacity, 1, gl.UNSIGNED_BYTE, true);
                 index(b.idx);
                 count = b.idx.length;
                 if (b.edges?.length) {
                     // Same vertices, a second index list: edges cost no extra vertex memory.
-                    const [posBuf, colorBuf] = bufs, opacityBuf = b.opacity ? bufs[b.color ? 2 : 1] : undefined;
+                    const [posBuf, colorBuf] = bufs, color1Buf = b.color1 ? bufs[2] : colorBuf, opacityBuf = b.opacity ? bufs[b.color ? b.color1 ? 3 : 2 : 1] : undefined;
                     edgeVao = gl.createVertexArray()!;
                     gl.bindVertexArray(edgeVao);
                     gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
                     gl.enableVertexAttribArray(0);
                     gl.vertexAttribPointer(0, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT, false, 0, 0);
                     // (An outline color that depends on the feature has a buffer of its own; see `Batch.edge`.)
-                    if (b.edge) attr(1, b.edge, 4, gl.UNSIGNED_BYTE, true);
-                    else if (b.color) { gl.bindBuffer(gl.ARRAY_BUFFER, colorBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
+                    if (b.edge) { attr(1, b.edge, 4, gl.UNSIGNED_BYTE, true); attr(12, b.edge, 4, gl.UNSIGNED_BYTE, true, 0, 0, false, true); }
+                    else if (b.color) for (const [loc, buf] of [[1, colorBuf], [12, color1Buf]] as const) { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
                     if (opacityBuf) { gl.bindBuffer(gl.ARRAY_BUFFER, opacityBuf); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.UNSIGNED_BYTE, true, 0, 0); }
                     index(b.edges);
                     gl.bindVertexArray(vao);
@@ -963,7 +971,7 @@ export class GLRenderer {
             } else if (b.type === 'extrusion') {
                 vertices = b.v.length / 4;
                 attr(0, b.v, 4, gl.FLOAT);
-                if (b.color) attr(1, b.color, 4, gl.UNSIGNED_BYTE, true);
+                colors(b);
                 if (b.ed) attr(2, b.ed, 1, gl.FLOAT);
                 attr(3, b.c, 2, gl.SHORT);
                 index(b.idx);
@@ -974,7 +982,7 @@ export class GLRenderer {
                 attr(4, b.v, 1, gl.FLOAT, false, LINE_VERTEX, 12, false, true);
                 attr(6, b.v, 1, gl.SHORT, false, LINE_VERTEX, 10, false, true);
                 vertices = b.v.length / LINE_VERTEX;
-                if (b.color) attr(1, b.color, 4, gl.UNSIGNED_BYTE, true);
+                colors(b);
                 if (b.width) { attr(3, b.width, 1, gl.FLOAT); scalar = true; if (b.width1) attr(5, b.width1, 1, gl.FLOAT); else attr(5, b.width, 1, gl.FLOAT, false, 0, 0, false, true); }
                 // line-blur and line-gap-width for each feature (without them the attribute is off and reads 0, and the
                 // uniforms u_blur and u_gap have the values), and the changes to the next zoom.
@@ -985,7 +993,7 @@ export class GLRenderer {
                 vertices = b.pos.length / 4;
                 attr(2, b.pos, 2, gl.SHORT, false, 8, 0);
                 attr(0, b.pos, 2, gl.SHORT, false, 8, 4, false, true);
-                if (b.color) attr(1, b.color, 4, gl.UNSIGNED_BYTE, true);
+                colors(b);
                 if (b.radius) { attr(3, b.radius, 1, gl.FLOAT); scalar = true; if (b.radius1) attr(5, b.radius1, 1, gl.FLOAT); else attr(5, b.radius, 1, gl.FLOAT, false, 0, 0, false, true); }
                 // The stroke at the next zoom is the same buffer when it does not change.
                 if (b.stroke) { attr(4, b.stroke, 4, gl.UNSIGNED_BYTE, true); attr(10, b.stroke1 ?? b.stroke, 4, gl.UNSIGNED_BYTE, true, 0, 0, false, !b.stroke1); }
@@ -1307,6 +1315,8 @@ export class GLRenderer {
             const c = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom), op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
             return [c[0], c[1], c[2], c[3] * op];
         };
+        // The factor of `Batch.color1` for a tile of zoom `tz`: that of the color, or of the opacity when the color does not move with the zoom.
+        const colorT = (L: CompiledLayer, tz: number) => paintT(L.p.color.dd && L.p.color.zoom ? L.p.color : L.p.opacity, tz, zoom);
 
         // Selects the pattern program for an image; returns a function that positions the pattern, or null if the image is missing.
         const Z = Math.floor(zoom), fade = zoom - Z;
@@ -1320,7 +1330,7 @@ export class GLRenderer {
             gl.uniform1f(u.u_sdf, sdfColor && img.sdf ? 1 : 0);
             gl.uniform2f(u.u_world, 0, 0);
             if (sdfColor) gl.uniform4fv(u.u_color, sdfColor);
-            gl.vertexAttrib4f(1, 1, 1, 1, 1);
+            gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1);
             gl.vertexAttrib1f(2, 1);
             /** `m` maps the drawn coordinates to world pixels at zoom Z (column-major 3x3). */
             return (m: number[]) => {
@@ -1395,7 +1405,7 @@ export class GLRenderer {
                 if (name != null && !place) continue;
                 const u = place ? undefined : use('fill');
                 const c = color(L);
-                if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.uniform4fv(u.u_color, c); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
+                if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); gl.uniform4fv(u.u_color, c); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
                 gl.bindVertexArray(this.globeGrid().vao);
                 const keys = new Set(this.globe.tiles.map(t => `${t.z}/${t.x}/${t.y}`));
                 for (const id of this.globe.tiles) {
@@ -1415,7 +1425,7 @@ export class GLRenderer {
                 // GL JS: it is drawn tile by tile over the tiles of the view, as on a pitched map.
                 if (tr.pitch > 0 || !this.proj.wraps) {
                     const u = place ? undefined : use('fill'), c = color(L);
-                    if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.uniform4fv(u.u_color, c); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
+                    if (u) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); gl.uniform4fv(u.u_color, c); gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN); }
                     // (On a pitched map the pattern lies on the ground in perspective. The unit quad is scaled to a tile.)
                     for (const id of tr.tileCover(0, Z)) {
                         const px = 512 * 2 ** (Z - id.z), m = tr.tileMatrix4(id);
@@ -1439,7 +1449,7 @@ export class GLRenderer {
             if (L.type === 'background') {
                 const u = use('fill');
                 gl.bindVertexArray(this.quad);
-                gl.vertexAttrib4f(1, 1, 1, 1, 1);
+                gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1);
                 // Unit square -> the screen below the horizon (all of it unless the pitch is high), or above the line of
                 // `underside` when the camera is below the ground: a band from v0 to v1 pixels below the map center along
                 // the up of the camera, as wide as the diagonal of the screen on each side, turned by the roll.
@@ -1549,6 +1559,7 @@ export class GLRenderer {
                     const place = pattern(b.pat ?? L.p.pattern.eval(zoom), L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom), c);
                     if (!place) continue;
                     const u = place(tilePixels(it.id));
+                    gl.uniform1f(u.u_ct, colorT(L, it.tile.z ?? it.id.z));
                     this.placeTile(u, it.id, m, shift(it));
                     clipTo(u, it, true);
                     if (edges) gl.uniform2f(u.u_world, target[0], target[1]);
@@ -1665,21 +1676,20 @@ export class GLRenderer {
                 if (u !== lastU) { lastU = u; zt = scale = dash = NaN; cam = false; }
                 // Attributes without a buffer read these constants, so shaders need no variants. (A constant stays as it
                 // is set until the layer is drawn: nothing else sets one between two batches of a layer.)
-                if (!b.color && !ones1) { gl.vertexAttrib4f(1, 1, 1, 1, 1); ones1 = true; }
+                if (!b.color && !ones1) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); ones1 = true; }
                 if (!b.scalar && !ones3) { gl.vertexAttrib1f(3, 1); gl.vertexAttrib1f(5, 1); ones3 = true; }
                 if (b.type === 'circle') { if (!(b.stroke! & 1) && !ones4) { gl.vertexAttrib4f(4, 1, 1, 1, 1); ones4 = true; } if (!(b.stroke! & 2) && !zero6) { gl.vertexAttrib2f(6, 0, 0); zero6 = true; } }
                 // A number of `Batch.feat` that the batch does not have reads 0. (A custom layer can leave another value
                 // at these locations. An attribute with a buffer does not read the value.)
-                if (b.type === 'line' || b.type === 'circle') {
-                    // (The factors depend on the zoom of the tile alone in a frame: see paintT.)
-                    const tz = it.tile.z ?? it.id.z, p = L.p;
-                    if (tz !== zt) {
-                        zt = tz;
-                        if (b.type === 'line') gl.uniform4f(u.u_zt, paintT(p.width, tz, zoom), paintT(p.blur, tz, zoom), paintT(p.gap, tz, zoom), paintT(p.offset, tz, zoom));
-                        else gl.uniform4f(u.u_zt, paintT(p.radius, tz, zoom), paintT(p.strokeWidth, tz, zoom), paintT(p.blur, tz, zoom), paintT(p.strokeColor.dd ? p.strokeColor : p.strokeOpacity, tz, zoom));
-                    }
-                    if (!zero7) { for (let l = 7; l < 12; l++) gl.vertexAttrib1f(l, 0); zero7 = true; }
+                // (The factors depend on the zoom of the tile alone in a frame: see paintT.)
+                const tz = it.tile.z ?? it.id.z, p = L.p, ct = colorT(L, tz);
+                if (tz !== zt) {
+                    zt = tz;
+                    gl.uniform1f(u.u_ct, ct);
+                    if (b.type === 'line') gl.uniform4f(u.u_zt, paintT(p.width, tz, zoom), paintT(p.blur, tz, zoom), paintT(p.gap, tz, zoom), paintT(p.offset, tz, zoom));
+                    else if (b.type === 'circle') gl.uniform4f(u.u_zt, paintT(p.radius, tz, zoom), paintT(p.strokeWidth, tz, zoom), paintT(p.blur, tz, zoom), paintT(p.strokeColor.dd ? p.strokeColor : p.strokeOpacity, tz, zoom));
                 }
+                if ((b.type === 'line' || b.type === 'circle') && !zero7) { for (let l = 7; l < 12; l++) gl.vertexAttrib1f(l, 0); zero7 = true; }
                 if (b.type === 'circle' && !(b.stroke! & 1) && !ones10) { gl.vertexAttrib4f(10, 1, 1, 1, 1); ones10 = true; }
                 if (b.type === 'line' || b.type === 'circle') {
                     if (it.scale !== scale) gl.uniform1f(u.u_scale, scale = it.scale);
@@ -1703,7 +1713,8 @@ export class GLRenderer {
                         this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
                         gl.uniform4fv(u.u_clip, it.clip);
                         gl.bindVertexArray(b.vao);
-                        if (!b.color) gl.vertexAttrib4f(1, 1, 1, 1, 1);
+                        if (!b.color) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); }
+                        gl.uniform1f(u.u_ct, ct);
                         gl.uniform3f(u.u_hb, +!!b.lift, hb[0], hb[1]);
                         drawRanges(b, ranges);
                     });
@@ -1721,6 +1732,7 @@ export class GLRenderer {
                     gl.uniform4fv(u.u_color, b.edge ? each : col);
                     gl.uniform2f(u.u_world, target[0], target[1]);
                     gl.uniform1f(u.u_attr, b.edge || b.color && !explicit ? 1 : 0);
+                    gl.uniform1f(u.u_ct, colorT(L, it.tile.z ?? it.id.z));
                     this.placeTile(u, it.id, moved(it), shift(it));
                     clipTo(u, it);
                     gl.bindVertexArray(b.edgeVao);
