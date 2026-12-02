@@ -41,6 +41,15 @@ for (const renderer of renderers) {
             const lib = await import('/dist/map-jr-gl.dev.js'), style = await (await fetch('/style.json')).json();
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'host', style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
             const t = window.t = {lib, style, views: [], seen: [], clicks: []};
+            // t.idle(host) resolves at once when the map is idle, and otherwise at the next idle. `subscribe` does not call back
+            // with the current value (#2905), so a wait that only subscribes hangs on a map that is already idle. Call it after
+            // the step that makes the map busy (createMap, or update() with a new style: both set idle to false at once). It
+            // rejects with a message after `ms`, so that a map that never gets idle fails the check and does not hang the run.
+            t.idle = (host, ms = 15000) => new Promise((resolve, reject) => {
+                if (host.state.get().idle) return resolve();
+                const timer = setTimeout(() => { off(); reject(new Error(`t.idle(): the map was not idle after ${ms} ms`)); }, ms);
+                const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
             t.spec = {style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer, attribution: false, onViewChange: v => t.views.push(v)};
             t.host = lib.createMap(el, t.spec);
             t.sync = t.views.length; // (the first view comes after createMap returns)
@@ -49,7 +58,7 @@ for (const renderer of renderers) {
             t.host.listen('load', () => t.seen.push('load:idle=' + t.host.state.get().idle));
             t.host.listen('idle', () => t.seen.push('idle'));
             const before = t.host.state.get();
-            await new Promise(r => t.host.state.subscribe(s => s.idle, idle => idle && r()));
+            await t.idle(t.host);
             const s = t.host.state.get();
             return {before: before.loaded, loaded: s.loaded, renderer: s.renderer, zoom: s.view.zoom, seen: t.seen, canvas: !!el.querySelector('canvas')};
         }, renderer);
@@ -893,7 +902,7 @@ for (const renderer of renderers) {
                 return {el, host: t.lib.createMap(el, {style, projection, center: [0, 0], zoom: 0, renderer, attribution: false})};
             };
             const maps = [make({type: 'identity'}), make(undefined)];
-            await Promise.all(maps.map(m => new Promise(r => m.host.state.subscribe(s => s.idle, i => i && r()))));
+            await Promise.all(maps.map(m => t.idle(m.host)));
             for (const [name, {host}] of [['identity', maps[0]], ['mercator', maps[1]]]) {
                 const p = host.project([-30, -30]), found = await host.queryFeatures({x: p.x, y: p.y}, {layers: ['c']});
                 out[name] = [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10, found.length, ...(found[0]?.geometry?.coordinates ?? []).map(v => Math.round(v * 10) / 10)];
@@ -911,7 +920,7 @@ for (const renderer of renderers) {
         const square = await page.evaluate(async renderer => {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:800px;height:300px'}));
             const host = window.t.lib.createMap(el, {style: {version: 8, projection: {type: 'identity'}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}]}, center: [0, 0], zoom: 0, renderer, attribution: false});
-            await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+            await window.t.idle(host);
             const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
             g.drawImage(bmp, 0, 0);
             const k = bmp.width / 800, red = x => g.getImageData(Math.round(x * k), Math.round(150 * k), 1, 1).data[0];
@@ -944,7 +953,7 @@ for (const renderer of renderers) {
             out.requests = fetches() - before;
             host.update(spec = {...spec, globalState: {}}); out.cleared = await colour();
             host.update(spec = {...spec, globalState: {tone: '#0f0'}, style: make(0.999)});
-            await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+            await t.idle(host);
             out.restyled = await colour();
             host.destroy(); el.remove();
             return out;
@@ -960,7 +969,7 @@ for (const renderer of renderers) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
                 const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'LineString', coordinates: [[14.06, 10], [14.06, 30]]}, ...buffer !== undefined && {buffer}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}, {id: 'l', type: 'line', source: 'p', paint: {'line-width': 120, 'line-color': '#f00'}}]};
                 const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
-                await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+                await t.idle(host);
                 const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                 g.drawImage(bmp, 0, 0);
                 out[k] = g.getImageData(bmp.width * 180 / 400, bmp.height * 92 / 300, 1, 1).data[0];
@@ -979,7 +988,7 @@ for (const renderer of renderers) {
                 const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {a: '#f00', b: '#00f'}, geometry: {type: 'LineString', coordinates: [[-10, 0], [10, 0]]}}}},
                     layers: [{id: 'l', type: 'line', source: 'p', paint: {'line-width': 20, 'line-color': ['interpolate', ['linear'], ['zoom'], 5, ['to-color', ['get', 'a']], 6, ['to-color', ['get', 'b']]]}}]};
                 const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom}, renderer, attribution: false});
-                await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+                await t.idle(host);
                 const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                 g.drawImage(bmp, 0, 0);
                 out[zoom] = [...g.getImageData(bmp.width / 2, bmp.height / 2, 1, 1).data.slice(0, 3)];
@@ -1007,7 +1016,7 @@ for (const renderer of renderers) {
                 const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: props, geometry}}},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type, source: 'p', paint}]};
                 const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 5.5}, renderer, attribution: false});
-                await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+                await t.idle(host);
                 const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                 g.drawImage(bmp, 0, 0);
                 out[type] = [...g.getImageData(bmp.width / 2, bmp.height / 2, 1, 1).data.slice(0, 3)];
@@ -1025,7 +1034,7 @@ for (const renderer of renderers) {
                 layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem', layout: {visibility: ['case', ['global-state', 'relief'], 'visible', 'none']}}]};
             let spec = {style, globalState: {relief: false}, renderer, attribution: false, initialView: {center: [0, 0], zoom: 3}, transformRequest: url => { if (url.includes('no-such-dem-998')) urls.push(url); }};
             const host = t.lib.createMap(el, spec), out = {};
-            await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+            await t.idle(host);
             await new Promise(r => setTimeout(r, 300));
             out.hidden = urls.length;
             host.update(spec = {...spec, globalState: {relief: true}});
@@ -1044,7 +1053,7 @@ for (const renderer of renderers) {
             let spec = {style, globalState: {relief: false}, renderer, attribution: {compact: false}, initialView: {center: [0, 0], zoom: 1}};
             const host = t.lib.createMap(el, spec), out = [], wait = ms => new Promise(r => setTimeout(r, ms));
             const text = () => !!el.querySelector('.map-jr-ctrl-attrib')?.textContent.includes('Relief-1032');
-            await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+            await t.idle(host);
             await wait(300); out.push(text());
             host.update(spec = {...spec, globalState: {relief: true}}); await wait(1000); out.push(text());
             host.update(spec = {...spec, globalState: {relief: false}}); await wait(1000); out.push(text());
@@ -1105,7 +1114,7 @@ for (const renderer of renderers) {
             const fetches = () => performance.getEntriesByType('resource').length;
             let spec = {style, colorScheme: 'light', images: {sq: '<svg viewBox="0 0 30 30"><rect width="30" height="30" fill="{{fill}}"/></svg>'}, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
             const host = t.lib.createMap(el, spec), out = {};
-            await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+            await t.idle(host);
             out.light = await both();
             const before = fetches();
             host.update(spec = {...spec, colorScheme: 'dark'}); out.dark = await both();
@@ -1217,7 +1226,7 @@ for (const renderer of renderers) {
                 for (const wait of [0, 0, 300, 300]) {
                     const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:100'}));
                     const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f0f'}}]}, renderer, attribution: false});
-                    await Promise.race([new Promise(r => host.state.subscribe(s => s.idle, v => v && r())), new Promise(r => setTimeout(r, 10000))]);
+                    await t.idle(host);
                     if (wait) await new Promise(r => setTimeout(r, wait));
                     const c = el.querySelector('canvas'), g = new OffscreenCanvas(1, 1).getContext('2d');
                     g.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1);
@@ -1437,7 +1446,7 @@ for (const renderer of renderers) {
             const t = window.t, square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-74.02, 40.70], [-73.99, 40.70], [-73.99, 40.72], [-74.02, 40.72], [-74.02, 40.70]]]}};
             const extend = {sources: {own: {type: 'geojson', data: 'data:application/json,' + encodeURIComponent(JSON.stringify(square))}}, layers: [{id: 'own-fill', type: 'fill', source: 'own'}]};
             const made = [0, 1].map(() => { const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})); return {el, host: t.lib.createMap(el, {style: t.style, ...extend, initialView: {center: [-74.0065, 40.7085], zoom: 13}, attribution: false})}; });
-            const idles = await Promise.all(made.map(({host}) => new Promise(r => { host.state.subscribe(s => s.idle, v => v && r(true)); setTimeout(() => r(false), 8000); })));
+            const idles = await Promise.all(made.map(({host}) => t.idle(host, 8000).then(() => true, () => false)));
             const drawn = await Promise.all(made.map(({host}) => Promise.race([host.queryFeatures(undefined, {layers: ['own-fill']}).then(f => f.length), new Promise(r => setTimeout(() => r(-1), 4000))])));
             for (const {el, host} of made) { host.destroy(); el.remove(); }
             return {idles, drawn};
@@ -1717,9 +1726,9 @@ for (const renderer of renderers) {
                 const spec = {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false,
                     sources: {v: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [{id: 'v-dots', type: 'circle', source: 'v', paint: {'circle-radius': 3}}]};
                 const host = t.lib.createMap(el, spec);
-                await new Promise(r => { const off = host.state.subscribe(s => s.idle, idle => { if (idle) { off(); r(); } }); setTimeout(r, 10000); });
+                await t.idle(host);
                 host.update({...spec, data: {v: pre[0]}});
-                await new Promise(r => { const off = host.state.subscribe(s => s.idle, idle => { if (idle) { off(); r(); } }); setTimeout(r, 10000); });
+                await t.idle(host);
                 let frames = 0, newest = 0, asking = false, updates = 0, last = 0, gap = 0;
                 const start = performance.now(), off = host.listen('render', () => { const now = performance.now() - start; if (now < 1000) { frames++; gap = Math.max(gap, now - last); last = now; } });
                 for (let i = 1; performance.now() - start < 1000; i++, updates++) {
@@ -1779,7 +1788,7 @@ for (const renderer of renderers) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
                 const spec = {style: `/test-style-1167/red.json?${i}`, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
                 const host = t.lib.createMap(el, spec);
-                await new Promise(r => host.state.subscribe(s => s.idle, v => v && r()));
+                await t.idle(host);
                 host.update({...spec, style: `/test-style-1167/blue.json?${i}`});
                 out.push(await colour(await host.toBlob()));
                 host.destroy(); el.remove();
@@ -1787,7 +1796,7 @@ for (const renderer of renderers) {
             // A camera move while `setStyle` with `diff` loads a style that equals the one in use: the map is idle again after it.
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
             const host = t.lib.createMap(el, {style: '/test-style-1167/red.json?same', initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false});
-            await new Promise(r => host.state.subscribe(s => s.idle, v => v && r()));
+            await t.idle(host);
             const idle = new Promise(r => { host._map.once('idle', () => r('idle')); setTimeout(() => r('no idle in 4 s'), 4000); });
             host._map.setStyle('/test-style-1167/slow-red.json', {diff: true}); host._map.jumpTo({zoom: 3});
             out.push(await idle);
@@ -1839,7 +1848,7 @@ for (const renderer of renderers) {
             const spec = {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false, data: {p: point},
                 layers: [{id: 'p-circle', type: 'circle', source: 'p', paint: {'circle-colour': 'red', 'circle-radius': 4}}]};
             const host = t.lib.createMap(el, spec);
-            await new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); });
+            await t.idle(host);
             const s2 = {...spec, layers: [...spec.layers, {id: 'p-line', type: 'line', source: 'p', layout: {'line-capp': 'round'}}]};
             host.update(s2); await new Promise(r => setTimeout(r, 300));
             host.update({...s2, layers: s2.layers.map(l => ({...l}))});
@@ -1862,7 +1871,7 @@ for (const renderer of renderers) {
             const spec = {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false, data: {p: point},
                 layers: [{id: 'p-circle', type: 'circle', source: 'p', paint: {'circle-radius': 4}}]};
             const host = t.lib.createMap(el, spec);
-            await new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); });
+            await t.idle(host);
             // (The check of that idle runs after its file has loaded: the update waits for it, or that check would see the new layer.)
             await new Promise(r => setTimeout(r, 300));
             // (The warnings that are there when the map fires its next idle: the check at idle comes after this listener.)
@@ -1888,7 +1897,7 @@ for (const renderer of renderers) {
             const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
             const spec = {style, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
             const host = t.lib.createMap(el, spec);
-            await new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); });
+            await t.idle(host);
             await new Promise(r => setTimeout(r, 300));
             host.update({...spec, style: {...style, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff', 'background-opacity': ['*', 0.5, ['zoom']]}}]}});
             await new Promise(r => setTimeout(r, 500));
@@ -5100,7 +5109,7 @@ for (const [build, file] of [['the development build, and the file of the checks
             // (An unknown option of an overlay warns only with the checks, #1647.)
             const ov = host.overlay(document.createElement('div'), {lngLat: [-74.0065, 40.7085], lnglat: [3, 3]});
             ov.update({lngLat: [-74.0065, 40.7085], colour: 'red'}); ov.patch({Anchor: 'top'}); ov.remove();
-            await new Promise(r => host.state.subscribe(s => s.idle, v => v && r()));
+            await t.idle(host);
             await new Promise(r => setTimeout(r, 1200));
             const drawn = (await host.queryFeatures(undefined, {radius: 5})).length;
             host.destroy(); el.remove(); console.warn = log;
