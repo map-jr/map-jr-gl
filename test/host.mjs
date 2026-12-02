@@ -4517,10 +4517,12 @@ for (const renderer of ['worker', 'main']) {
             failing = false;
             await new Promise(r => setTimeout(r, 2500)); // (a retry waits 2 s after a failure)
             const later = await page.evaluate(async () => {
-                const {host, el, lib, idle, at} = window.__retry;
+                const {host, el, lib, at} = window.__retry;
                 host.moveTo({zoom: 2, duration: 0});
-                await new Promise(r => setTimeout(r, 300));
-                const out = {idle: await idle(), second: await at()};
+                // (The pixel is what the check measures: it waits for it to take the color of the name.)
+                let second = await at();
+                for (let i = 0; i < 100 && second !== '102,51,153'; i++) { await new Promise(r => setTimeout(r, 100)); second = await at(); }
+                const out = {idle: host.state.get().idle, second};
                 host.destroy(); el.remove(); lib.configure({createWorker: undefined});
                 return out;
             });
