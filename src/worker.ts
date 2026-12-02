@@ -77,11 +77,13 @@ let names: Promise<unknown> | undefined, nameTries = 0, namesLoaded = false, nam
  * page reloads (#2449). (The tiles of one burst of needs share one try.)
  * (`retryPart` drops the failure that `part` keeps.)
  */
-const NAME_TRIES = 3, NAME_WAIT = 2000;
+const NAME_TRIES = 3, NAME_WAIT = 2000, NAME_HANG = 5000;
 const loadNames = () => names ??= (nameTries++, part('colors')).then(p => { useColorNames(p.NAMED); namesLoaded = true; }, (err: Error) => {
     nameFailed = Date.now(); names = undefined; retryPart('colors'); // (the next need tries again, until the limit)
     warnOnce(err.message.slice(12));
 });
+/** `loadNames`, but a request that never answers does not hold the tiles for more than `NAME_HANG` ms: they are served without the table. */
+const tryNames = () => Promise.race([loadNames(), new Promise(done => setTimeout(done, NAME_HANG))]).then(() => { if (!namesLoaded) nameFailed ||= Date.now(); });
 /** The engine does not start, or the worker cannot make the projection of its style: the page moves the engine to its own thread. */
 const fatal = (err: Error) => scope.postMessage({type: 'fatal', message: String(err.message)});
 /**
@@ -122,14 +124,14 @@ scope.onmessage = e => {
         relayWarnings(msg => tilePorts.values().next().value?.postMessage({type: 'warn', msg}));
         if (browserColors()) serveTiles(port);
         // (The text of a failed part starts with the prefix, which the page adds again: `isPartFailure`.)
-        else loadNames().then(() => {
+        else tryNames().then(() => {
             serveTiles(port);
             // A tile that is asked for after a failed load tries the part again first, and the messages after it wait (#2449).
             const serve = port.onmessage!;
             let gate: Promise<unknown> | undefined;
             port.onmessage = (ev: MessageEvent) => {
                 if (!gate && (namesLoaded || nameTries >= NAME_TRIES || ev.data.type !== 'load' || Date.now() - nameFailed < NAME_WAIT)) return serve.call(port, ev);
-                const w = gate = (gate ?? Promise.resolve()).then(() => ev.data.type === 'load' && !namesLoaded && nameTries < NAME_TRIES && Date.now() - nameFailed >= NAME_WAIT ? loadNames() : 0).then(() => serve.call(port, ev));
+                const w = gate = (gate ?? Promise.resolve()).then(() => ev.data.type === 'load' && !namesLoaded && nameTries < NAME_TRIES && !names && Date.now() - nameFailed >= NAME_WAIT ? tryNames() : undefined).then(() => serve.call(port, ev));
                 w.then(() => { if (gate === w) gate = undefined; }, () => { if (gate === w) gate = undefined; });
             };
         });
