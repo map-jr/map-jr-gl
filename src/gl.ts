@@ -183,8 +183,8 @@ void main() {
   o = (b < u_sky.y ? mix(u_skyColor, u_horizonColor, pow(1.0 - b / u_sky.y, 2.0)) : u_skyColor) * a;
 }`],
     fill: [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=12) in vec4 a_color1; uniform float u_ct; out vec4 v_color; out vec2 v_tile;
-void main() { v_tile = unpole(a_pos); v_color = mix(a_color, a_color1, u_ct); gl_Position = toClip(a_pos); }`, `
+layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_tile;
+void main() { v_tile = unpole(a_pos); v_color = mix(a_color, a_color1, u_ct.xxxy); gl_Position = toClip(a_pos); }`, `
 uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; in vec4 v_color; in vec2 v_tile; out vec4 o;
 void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; o = vec4(c.rgb * c.a, c.a); }`],
 
@@ -194,8 +194,8 @@ void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; o = vec4(c.rgb * c.a
     // feature (a_color), with its edge at 0.75 of the alpha, as in MapLibre GL JS. Another image ignores a_color and takes
     // the fill-opacity of each feature (a_opacity).
     pattern: [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=2) in float a_opacity; layout(location=12) in vec4 a_color1; uniform float u_ct; uniform mat3 u_pat; uniform vec2 u_world; out float v_opacity; out vec2 v_p; out vec2 v_tile; out vec4 v_color; out vec2 v_px;
-void main() { v_tile = unpole(a_pos); v_color = mix(a_color, a_color1, u_ct); v_opacity = a_opacity; v_p = (u_pat * vec3(unpole(a_pos), 1.0)).xy; gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
+layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=2) in float a_opacity; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; uniform mat3 u_pat; uniform vec2 u_world; out float v_opacity; out vec2 v_p; out vec2 v_tile; out vec4 v_color; out vec2 v_px;
+void main() { v_tile = unpole(a_pos); v_color = mix(a_color, a_color1, u_ct.xxxy); v_opacity = a_opacity; v_p = (u_pat * vec3(unpole(a_pos), 1.0)).xy; gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
 uniform vec2 u_fade; uniform vec4 u_clip; uniform mat3 u_screen; uniform float u_sdf; uniform vec4 u_color; uniform vec2 u_world; in float v_opacity; in vec2 v_p; in vec2 v_tile; in vec4 v_color; in vec2 v_px; out vec4 o;
 ${PATTERN_GLSL}
 float edge(float a) { float g = max(fwidth(a) * 0.5, 1.0 / 255.0 / 16.0); return smoothstep(0.75 - g, 0.75 + g, a); }
@@ -209,15 +209,15 @@ void main() {
 
     // One-pixel antialiased lines along polygon edges: coverage falls off with distance from the ideal line.
     edge: [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=12) in vec4 a_color1; uniform float u_ct; uniform vec2 u_world; uniform float u_attr;
+layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; uniform vec2 u_world; uniform float u_attr;
 out vec4 v_color; out vec2 v_tile; out vec2 v_px;
-void main() { v_tile = a_pos; v_color = mix(vec4(1.0), mix(a_color, a_color1, u_ct), u_attr); gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
+void main() { v_tile = a_pos; v_color = mix(vec4(1.0), mix(a_color, a_color1, u_ct.xxxy), u_attr); gl_Position = toClip(a_pos); v_px = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world; }`, `
 uniform vec4 u_color; uniform vec4 u_clip; uniform mat3 u_screen; in vec4 v_color; in vec2 v_tile; in vec2 v_px; out vec4 o;
 void main() { ${FS_CLIP_SCREEN} vec4 c = v_color * u_color; float a = c.a * (1.0 - smoothstep(0.0, 1.0, length(v_px - gl_FragCoord.xy))); o = vec4(c.rgb * a, a); }`],
 
     line: [`${VS_COMMON}
 layout(location=0) in vec4 a_packed; layout(location=1) in vec4 a_color; layout(location=2) in float a_side; layout(location=3) in float a_width; layout(location=4) in float a_dist; layout(location=5) in float a_width1; layout(location=6) in float a_offset; layout(location=7) in float a_blur; layout(location=8) in float a_gap;
-layout(location=9) in float a_offset1; layout(location=10) in float a_blur1; layout(location=11) in float a_gap1; layout(location=12) in vec4 a_color1; uniform float u_ct;
+layout(location=9) in float a_offset1; layout(location=10) in float a_blur1; layout(location=11) in float a_gap1; layout(location=12) in vec4 a_color1; uniform vec2 u_ct;
 uniform float u_width; uniform float u_scale; uniform float u_gap; uniform float u_offset; uniform vec4 u_zt; uniform float u_floorWidth;
 uniform float u_dpr;
 out vec4 v_color; out vec2 v_tile; out float v_d; out float v_hw; out float v_w; out float v_dist; out float v_persp; out float v_fw; out float v_blur; out float v_gap; out float v_aa;
@@ -232,8 +232,8 @@ void main() {
   v_aa = 1.0 / u_dpr;
   v_gap = u_gap + a_gap + u_zt.z * a_gap1; v_hw = (v_gap > 0.0 ? v_gap * 0.5 + w : w * 0.5) + 0.5 * v_aa; float sa = abs(a_sd.x), side = sign(a_sd.x), c = sa > 1.5 && sa < 15360.5 ? (sa - 2.0) / 4096.0 - 2.0 : 0.0, k = 2.0 / max(length(a_v.zw), 2.0), t = (sa - 24575.0) / 8191.0 * 3.1415927; v_d = side * v_hw; v_w = w; v_dist = a_sd.y;
   // (As in MapLibre, a line thinner than a pixel is not made fainter for its width: the soft edge does that. A line of no width is not drawn.)
-  // The color at the zoom of the tile and at the next, mixed by u_ct, the factor of line-color (see paintT).
-  vec4 color = mix(a_color, a_color1, u_ct); v_color = vec4(color.rgb, w > 0.0 ? color.a : 0.0);
+  // The color at the zoom of the tile and at the next, mixed by u_ct, x for the color and y for the alpha (see paintT).
+  vec4 color = mix(a_color, a_color1, u_ct.xxxy); v_color = vec4(color.rgb, w > 0.0 ? color.a : 0.0);
   // line-offset moves the whole stroke sideways: along the same normal, whichever side of the line this vertex is on.
   // (The outer vertex of a bevel also moves c times the offset along the line, so that it moves along the miter. A
   // vertex of a fan moves along its normal, and an outer one is pushed out along the angle t: see \`fan\` in tile.ts.)
@@ -321,7 +321,7 @@ void main() {
     // (With 3D terrain circles are drawn on the screen and stand on the ground, as in MapLibre GL JS: they are not in the ground pictures.)
     circle: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec2 a_corner; layout(location=1) in vec4 a_color; layout(location=2) in vec2 a_pos; layout(location=3) in float a_radius; layout(location=5) in float a_radius1;
-layout(location=4) in vec4 a_stroke; layout(location=6) in vec2 a_sb; layout(location=9) in float a_strokeWidth1; layout(location=10) in vec4 a_stroke1; layout(location=11) in float a_blur1; layout(location=12) in vec4 a_color1; uniform float u_ct;
+layout(location=4) in vec4 a_stroke; layout(location=6) in vec2 a_sb; layout(location=9) in float a_strokeWidth1; layout(location=10) in vec4 a_stroke1; layout(location=11) in float a_blur1; layout(location=12) in vec4 a_color1; uniform vec2 u_ct;
 uniform vec4 u_zt; uniform float u_radius; uniform float u_strokeWidth; uniform float u_blur; uniform vec4 u_stroke; uniform vec4 u_clip; uniform vec2 u_translate;
 uniform float u_scale; uniform float u_cam; uniform vec2 u_pitch; uniform float u_lift; uniform highp sampler2D u_depth;
 out vec4 v_color; out vec4 v_stroke; out vec2 v_off; out float v_r; out vec2 v_sb;
@@ -330,8 +330,8 @@ void main() {
   // same for every feature has its value in the uniform, and the attribute reads 1 for the color and 0 for the rest.
   // Their change to the next zoom is a_strokeWidth1, a_blur1 and a_stroke1 (the color at the next zoom), mixed by u_zt,
   // which has the factor of each of circle-radius, circle-stroke-width, circle-blur and the stroke color (see paintT).
-  // The color for each feature mixes with the color at the next zoom (a_color1) by the factor of circle-color, u_ct.
-  v_r = mix(a_radius, a_radius1, u_zt.x) * u_radius; v_color = mix(a_color, a_color1, u_ct); v_stroke = mix(a_stroke, a_stroke1, u_zt.w) * u_stroke; v_sb = a_sb + u_zt.yz * vec2(a_strokeWidth1, a_blur1) + vec2(u_strokeWidth, u_blur);
+  // The color for each feature mixes with the color at the next zoom (a_color1) by u_ct (see paintT).
+  v_r = mix(a_radius, a_radius1, u_zt.x) * u_radius; v_color = mix(a_color, a_color1, u_ct.xxxy); v_stroke = mix(a_stroke, a_stroke1, u_zt.w) * u_stroke; v_sb = a_sb + u_zt.yz * vec2(a_strokeWidth1, a_blur1) + vec2(u_strokeWidth, u_blur);
   float ext = v_r + v_sb.x + 1.0;
   v_off = a_corner * ext;
   bool inside = a_pos.x >= u_clip.x && a_pos.y >= u_clip.y && a_pos.x < u_clip.z && a_pos.y < u_clip.w;
@@ -419,7 +419,7 @@ void main() {
 
     // Buildings: roofs and walls with a height in meters and a baked light level.
     extrusion: [`${VS_COMMON} ${TERRAIN_GLSL}
-layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; layout(location=12) in vec4 a_color1; uniform float u_ct; out vec4 v_color; out vec2 v_p; out float v_side;
+layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_p; out float v_side;
 uniform mat3 u_pat; uniform float u_hf; uniform float u_pattern; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
 void main() {
   // The light model of MapLibre. A face is brighter when it looks at the light; a dark color is made brighter by
@@ -433,7 +433,7 @@ void main() {
   // and the light alone sets the shade.
   v_p = (u_pat * vec3(roof ? a_v.xy : vec2(a_ed, max(z, 0.0) * u_hf), 1.0)).xy;
   // (As in MapLibre, a translucent color is multiplied by its alpha and then drawn solid; only the opacity of the layer shows through.)
-  vec4 color = mix(a_color, a_color1, u_ct), c = u_pattern > 0.5 ? vec4(1.0, 1.0, 1.0, u_color.a) : vec4(color.rgb * u_color.rgb, color.a * u_color.a);
+  vec4 color = mix(a_color, a_color1, u_ct.xxxy), c = u_pattern > 0.5 ? vec4(1.0, 1.0, 1.0, u_color.a) : vec4(color.rgb * u_color.rgb, color.a * u_color.a);
   float value = u_pattern > 0.5 ? 0.5 : dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   vec3 rgb = c.rgb + 0.03 * (1.0 - u_pattern);
   float lit = clamp(dot(normal, u_lightPos), 0.0, 1.0);
@@ -1315,8 +1315,12 @@ export class GLRenderer {
             const c = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom), op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
             return [c[0], c[1], c[2], c[3] * op];
         };
-        // The factor of `Batch.color1` for a tile of zoom `tz`: that of the color, or of the opacity when the color does not move with the zoom.
-        const colorT = (L: CompiledLayer, tz: number) => paintT(L.p.color.dd && L.p.color.zoom ? L.p.color : L.p.opacity, tz, zoom);
+        // The factors of `Batch.color1` for a tile of zoom `tz`: the first mixes the color, the second the alpha (the opacity is
+        // in it), each along its own zoom curve as in MapLibre GL JS. A property that does not move with the zoom takes the other's factor.
+        const colorT = (L: CompiledLayer, tz: number) => {
+            const c = L.p.color.dd && L.p.color.zoom ? L.p.color : L.p.opacity, o = L.p.opacity.dd && L.p.opacity.zoom ? L.p.opacity : L.p.color;
+            return [paintT(c, tz, zoom), paintT(o, tz, zoom)];
+        };
 
         // Selects the pattern program for an image; returns a function that positions the pattern, or null if the image is missing.
         const Z = Math.floor(zoom), fade = zoom - Z;
@@ -1559,7 +1563,7 @@ export class GLRenderer {
                     const place = pattern(b.pat ?? L.p.pattern.eval(zoom), L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom), c);
                     if (!place) continue;
                     const u = place(tilePixels(it.id));
-                    gl.uniform1f(u.u_ct, colorT(L, it.tile.z ?? it.id.z));
+                    gl.uniform2fv(u.u_ct, colorT(L, it.tile.z ?? it.id.z));
                     this.placeTile(u, it.id, m, shift(it));
                     clipTo(u, it, true);
                     if (edges) gl.uniform2f(u.u_world, target[0], target[1]);
@@ -1685,7 +1689,7 @@ export class GLRenderer {
                 const tz = it.tile.z ?? it.id.z, p = L.p, ct = colorT(L, tz);
                 if (tz !== zt) {
                     zt = tz;
-                    gl.uniform1f(u.u_ct, ct);
+                    gl.uniform2fv(u.u_ct, ct);
                     if (b.type === 'line') gl.uniform4f(u.u_zt, paintT(p.width, tz, zoom), paintT(p.blur, tz, zoom), paintT(p.gap, tz, zoom), paintT(p.offset, tz, zoom));
                     else if (b.type === 'circle') gl.uniform4f(u.u_zt, paintT(p.radius, tz, zoom), paintT(p.strokeWidth, tz, zoom), paintT(p.blur, tz, zoom), paintT(p.strokeColor.dd ? p.strokeColor : p.strokeOpacity, tz, zoom));
                 }
@@ -1714,7 +1718,7 @@ export class GLRenderer {
                         gl.uniform4fv(u.u_clip, it.clip);
                         gl.bindVertexArray(b.vao);
                         if (!b.color) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); }
-                        gl.uniform1f(u.u_ct, ct);
+                        gl.uniform2fv(u.u_ct, ct);
                         gl.uniform3f(u.u_hb, +!!b.lift, hb[0], hb[1]);
                         drawRanges(b, ranges);
                     });
@@ -1732,7 +1736,7 @@ export class GLRenderer {
                     gl.uniform4fv(u.u_color, b.edge ? each : col);
                     gl.uniform2f(u.u_world, target[0], target[1]);
                     gl.uniform1f(u.u_attr, b.edge || b.color && !explicit ? 1 : 0);
-                    gl.uniform1f(u.u_ct, colorT(L, it.tile.z ?? it.id.z));
+                    gl.uniform2fv(u.u_ct, colorT(L, it.tile.z ?? it.id.z));
                     this.placeTile(u, it.id, moved(it), shift(it));
                     clipTo(u, it);
                     gl.bindVertexArray(b.edgeVao);
