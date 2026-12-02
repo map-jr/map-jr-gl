@@ -247,6 +247,46 @@ Two things of the application need `style-src 'unsafe-inline'`, because the poli
 - the markup of the [server renderer](server-rendering.md) in the page;
 - a `style` attribute in HTML that the application passes to a popup or a marker. Use classes instead.
 
+### Trusted Types
+
+A page with `require-trusted-types-for 'script'` works with both entries. The library creates a Trusted Types policy
+named `map-jr-gl` and uses it for its own icons (the pin of `defaultPin` and the buttons of the controls), for the
+parse of the attribution, and for the URLs of its worker files. The policy passes these values on unchanged. The
+attribution is safe without a change, because the library copies only its text and its http(s) links into the page.
+
+| The page's policy | What to do |
+|---|---|
+| `require-trusted-types-for 'script'` alone | Nothing. |
+| A `trusted-types` directive that lists the names of policies | Add `map-jr-gl` to the list. The workers need it in every case. |
+| A `trusted-types` directive that does not allow `map-jr-gl` | In `@map-jr/map-jr-gl/maplibre-compat`, pass a policy of the page to `setTrustedTypesPolicy`. The main API has no such call. The workers still need `map-jr-gl` (see below). |
+
+Each worker creates its own policy `map-jr-gl` to load the parts of the worker, because a policy of the page cannot
+reach a worker. A worker that starts from a `blob:` URL has the Content Security Policy of the page, so the
+`trusted-types` directive must allow `map-jr-gl` also when the page passes its own policy to `setTrustedTypesPolicy`.
+
+When the directive does not allow `map-jr-gl`, a worker cannot load its parts, and the console shows the error
+[E31846](../reference/messages.md#e31846) for each part, for example `map-jr-gl-worker-geojson.js`. In a run in
+Chromium with a GeoJSON source, the map still drew the source and answered a query. Other parts were not checked.
+
+`Popup.setHTML` of `@map-jr/map-jr-gl/maplibre-compat` uses only the policy that `setTrustedTypesPolicy` sets,
+because its HTML comes from the application. Without that policy, pass a `TrustedHTML` to it. A string then throws a
+`TypeError` with the message [E2763](../reference/messages.md#e2763). A policy of the page whose `createHTML` throws
+for the attribution leaves the map without attribution and writes the warning
+[E12763](../reference/messages.md#e12763) once. The map goes on.
+
+```js
+import {Popup, setTrustedTypesPolicy} from '@map-jr/map-jr-gl/maplibre-compat';
+
+// A real policy sanitizes the HTML, for example with DOMPurify.
+setTrustedTypesPolicy(
+  window.trustedTypes.createPolicy('my-app', {
+    createHTML: html => html,
+    createScriptURL: url => url,
+  }),
+);
+new Popup().setHTML('<b>Hello</b>');
+```
+
 ## Referrer policy
 
 Most requests of the map are made in its workers. Each of them sends the URL of the page as its referrer under the
