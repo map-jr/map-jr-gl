@@ -96,16 +96,18 @@ export function maputnikBlock(r) {
  * @param rows one entry for each example page: `name`, `state` ('works', 'error', 'differs', 'no image' or
  * 'not run'), `diff` (the percentage of pixels that differ) and `newErrors` (the errors that only this library gives).
  * @param limit the percentage of pixels that can differ on a page that works.
+ * @param cluster the number of pixels of one compact region that can differ on a page that works.
  */
-export function examplesBlock(rows, limit) {
+export function examplesBlock(rows, limit, cluster) {
     const count = s => rows.filter(r => r.state === s).length, total = rows.length;
     const text = s => cell(s).replace(/https?:\/\/localhost:\d+\/\S*/g, '').slice(0, 160);
     const other = rows.filter(r => r.state !== 'works'), errors = other.filter(r => r.newErrors?.[0]);
     return ['<!-- examples:start -->', '## The example pages of MapLibre GL JS', '',
         'The documentation of MapLibre GL JS has an example page for each common task. `node test/conformance/examples.mjs --write`',
         'runs each page two times: with MapLibre GL JS, and with this library in its place (the page itself is not changed).',
-        `A page works when this library gives no error that MapLibre GL JS does not give, and at most ${limit} percent of the`,
-        'pixels of the two images differ clearly (labels and controls are drawn in different ways).', '',
+        `A page works when this library gives no error that MapLibre GL JS does not give, at most ${limit} percent of the`,
+        `pixels of the two images differ clearly (labels and controls are drawn in different ways), and no compact region of`,
+        `${cluster ?? 'many'} pixels or more differs (a missing icon or layer does not change the share much).`, '',
         `**${count('works')} of ${total} pages work.**`, '',
         ...table(['Result', 'Pages', 'Share'], [
             ['Works', count('works'), share(count('works'), total)],
