@@ -3961,18 +3961,13 @@ for (const mode of renderers) {
         check('[main] queryRenderedFeatures does not find a line whose label does not fit on it, and finds a line with one label only on its glyphs, with both renderers (#1916)',
             ['main', 'worker'].every(r => fewLabels[`${r}-short`].found === 0 && fewLabels[`${r}-spacing`].found >= 12 && fewLabels[`${r}-spacing`].found <= 24), JSON.stringify(fewLabels));
         // Text along four curvy lines on the ground of a map at pitch 60 (`text-pitch-alignment: map`, the default
-        // `text-max-angle`, the Open Sans glyph files of the render tests) is placed where MapLibre GL JS places it (#2942).
+        // `text-max-angle`, the Open Sans Semibold glyph file of the render tests) is placed where MapLibre GL JS places it (#2942).
         // The turns of the text are measured on the screen, as MapLibre GL JS does for a flat map: measured in the tile, the
         // most curved line lost a third of its labels (the first form of #2939). The labels of a line are counted by the
         // points along the line, 8 for each of its 200 segments, where a query finds its text.
-        const curvyFace = 'Open Sans Semibold,Arial Unicode MS Bold';
-        const curvyGlyphs = await (async () => {
-            const file = '/test/integration/assets/glyphs/' + curvyFace + '/0-255.pbf', {repo, commit} = await import('./conformance/maplibre-checkout.mjs');
-            try { return readFileSync(repo + file); } catch {}
-            try { const r = await fetch(`https://raw.githubusercontent.com/maplibre/maplibre-gl-js/${commit}` + encodeURI(file)); if (r.ok) return Buffer.from(await r.arrayBuffer()); } catch {}
-            return null;
-        })();
-        await page.route(/\/test-glyphs-2942\//, route => curvyGlyphs ? route.fulfill({status: 200, contentType: 'application/x-protobuf', body: curvyGlyphs}) : route.fulfill({status: 404}));
+        // (The glyph range 0-255 of Open Sans Semibold, the font of the render tests, is a file of the repository: MapLibre GL JS needs glyph files.)
+        const curvyGlyphs = readFileSync(new URL('./fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url));
+        await page.route(/\/test-glyphs-2942\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: curvyGlyphs}));
         const curvy = (lib, renderer) => page.evaluate(async ([lib, renderer]) => {
             const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
             if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
@@ -4006,7 +4001,7 @@ for (const mode of renderers) {
         for (const renderer of ['main', 'worker']) {
             const ours = await curvy('ours', renderer);
             check(`[main] text along four curvy lines on the ground at pitch 60 is placed where MapLibre GL JS places it, with renderer ${renderer} (#2942)`,
-                Array.isArray(curvyMl) && Array.isArray(ours) && curvyMl.every(n => n > 300) && ours.every((n, i) => Math.abs(n - curvyMl[i]) <= 0.12 * curvyMl[i]), JSON.stringify({ml: curvyMl, ours, glyphs: !!curvyGlyphs}));
+                Array.isArray(curvyMl) && Array.isArray(ours) && curvyMl.every(n => n > 300) && ours.every((n, i) => Math.abs(n - curvyMl[i]) <= 0.12 * curvyMl[i]), JSON.stringify({ml: curvyMl, ours}));
         }
         // Of two point labels whose texts collide, the hidden one is not found at its own point, which lies under the
         // text of the shown one: MapLibre GL JS finds only placed symbols (#1968).
