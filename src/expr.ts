@@ -39,8 +39,11 @@ const color = (c: RGBA): RGBA => { COLORS.add(c); return c; };
 export function parseColor(input: string): RGBA | null {
     let c = colorCache.get(input);
     if (c !== undefined) return c;
-    c = parseColorUncached(input.trim().toLowerCase());
+    const s = input.trim().toLowerCase();
+    c = parseColorUncached(s);
     if (c) COLORS.add(c);
+    // A name that this thread cannot resolve yet (a worker whose part `colors` failed) is not remembered, so that it parses once the table is there (#2449).
+    else if (!table && /^[a-z]+$/.test(s) && !browserColors()) return c;
     if (colorCache.size > 4096) colorCache.clear(); // (styles and data from other parties: the cache has a limit)
     colorCache.set(input, c);
     return c;
