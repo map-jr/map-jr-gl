@@ -97,6 +97,31 @@ test('colours: color(display-p3 ...) parses as in maplibre-style-spec (#2767)', 
     for (const bad of ['color(display-p3 1 0)', 'color(srgb 1 0 0)', 'color(display-p3 1, 0, 0)', 'color(display-p3 1 0 0deg)']) assert.equal(parseColor(bad), null, bad);
 });
 
+test('colors: every format that the docs list parses, and a value that cannot be read is null (#2839)', () => {
+    const same = (input: string, want: number[]) => {
+        const got = parseColor(input);
+        assert.ok(got && got.every((v, i) => Math.abs(v - want[i]) < 1e-6), `${input}: got ${JSON.stringify(got)}`);
+    };
+    same('transparent', [0, 0, 0, 0]);
+    same('#f00', [1, 0, 0, 1]);
+    same('#f008', [1, 0, 0, 0x88 / 255]);
+    same('#ff0000', [1, 0, 0, 1]);
+    same('#ff000080', [1, 0, 0, 0x80 / 255]);
+    same('rgb(255, 0, 0)', [1, 0, 0, 1]);
+    same('rgba(255, 0, 0, 0.5)', [1, 0, 0, 0.5]);
+    same('rgb(255 0 0 / 50%)', [1, 0, 0, 0.5]);
+    same('rgb(100% 0% 0%)', [1, 0, 0, 1]);
+    same('hsl(120, 100%, 50%)', [0, 1, 0, 1]);
+    same('hsla(240, 100%, 50%, 0.5)', [0, 0, 1, 0.5]);
+    same('hsl(240deg 100% 50% / 25%)', [0, 0, 1, 0.25]);
+    same('  #FF0000  ', [1, 0, 0, 1]);
+    same('RGB(255, 0, 0)', [1, 0, 0, 1]);
+    same('oklab(62.8% 0.225 0.126)', [1, 0, 0, 1]);
+    same('oklch(62.8% 0.2577 29.23)', [1, 0, 0.00026076854947453264, 1]);
+    same('color(display-p3 1 1 1)', [1, 1, 1, 1]);
+    for (const bad of ['', 'nope', '#ff', '#fffff', '#ff0000f', '#ggg', 'rgb(1, 2)', 'lab(50% 40 59)', 'hwb(0 0 0)', 'color(srgb 1 0 0)', 'currentcolor']) assert.equal(parseColor(bad), null, bad);
+});
+
 test('colours: oklab() and oklch() parse, and interpolate-oklab and interpolate-oklch mix in OKLab, as in maplibre-style-spec (#2759)', () => {
     // The values are those of the expression fixtures of maplibre-style-spec (to-color/oklab, to-color/oklch,
     // interpolate-oklab/*, interpolate-oklch/*), which give colors with alpha premultiplied.
