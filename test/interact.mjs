@@ -4372,6 +4372,30 @@ for (const mode of renderers) {
         });
         check('[compat] with text-pitch-alignment map the query box of an icon on the ground has the edges of MapLibre GL JS within 1 pixel, on the globe and on Mercator, with both renderers (#2336)',
             Object.keys(groundQuery).filter(k => k.startsWith('ml ')).every(k => groundQuery[k].every(v => v > 5) && ['main', 'worker'].every(r => groundQuery[k.replace('ml main', 'mjr ' + r)].every((v, i) => Math.abs(v - groundQuery[k][i]) <= 1))), JSON.stringify(groundQuery));
+        // A point query finds an icon from the left edge of its collision box up to and without the right edge, and from
+        // the top edge up to and without the bottom edge, as MapLibre GL JS tests a point in a box. A 60 x 24 icon
+        // at the center of the view with icon-padding 2 has the box [-32, 32) x [-14, 14) at pitch 0 and 60, and with
+        // icon-padding 0 the box [-30, 30) x [-12, 12). Before, a point on the right or the bottom edge found it too (#2507).
+        const edgeQuery = await page.evaluate(async () => {
+            const out = {};
+            for (const [lib, renderer] of [['ml', 'main'], ['mjr', 'main'], ['mjr', 'worker']]) for (const [pitch, pad] of [[0, 2], [60, 2], [60, 0]]) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:500px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, pitch, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                    layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'w', 'icon-pitch-alignment': 'map', 'icon-padding': pad}}]}});
+                m.addImage('w', {width: 60, height: 24, data: new Uint8Array(60 * 24 * 4).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const w = 30 + pad, h = 12 + pad, hit = async (dx, dy) => (await m.queryRenderedFeatures([300 + dx, 250 + dy], {layers: ['s']})).length;
+                // (Left, top, right and bottom edge, and the point just inside the right and the bottom edge.)
+                out[`${lib} ${renderer} ${pitch} ${pad}`] = [await hit(-w, 0), await hit(0, -h), await hit(w, 0), await hit(0, h), await hit(w - 0.25, 0), await hit(0, h - 0.25)].join('');
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] a point query finds an icon on the left and the top edge of its box and not on the right and the bottom edge, as MapLibre GL JS, with both renderers (#2507)',
+            Object.values(edgeQuery).length === 9 && Object.values(edgeQuery).every(v => v === '110011'), JSON.stringify(edgeQuery));
         // The array that the compat queryRenderedFeatures returns at once has the features of a symbol layer of a GeoJSON
         // source from the answer of the engine, which knows placement: of 384 labels with text-padding 20 it has the 75 or
         // so that are shown and not the others, and a map-aligned icon of 60 pixels on the globe at pitch 30 is found at
