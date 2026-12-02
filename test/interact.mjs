@@ -3371,6 +3371,45 @@ for (const mode of renderers) {
             (status === 404 ? on[0] > 200 && on[1] < 50 && on[3] === 255 : on[3] === 0) && off[3] === 0, JSON.stringify({on, off}));
     }
 
+    // A sparse vector tile that expires and answers 404 on its reload draws the nearest tile above it, as a tile that answers
+    // 404 at its first load does (#2849). Tile 0/0/0 has layer `a` (red); the tiles of zoom 2 answer once with layer `b` (blue)
+    // and `max-age=1`, and then 404. The pixel is blue first and red after the reload. (MapLibre GL JS 6.20 requests the tiles
+    // above after the 404 but draws a transparent pixel; the check follows the documented behavior of `sparse`.)
+    {
+        const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
+        const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a];
+        const feature = [0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), 15])];
+        const tileOf = name => Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, name.charCodeAt(0), 0x12, ...len(feature), 0x28, 0x80, 0x20])]);
+        const path = `/sparse2849-${mode}/`, answered = new Set();
+        await page.route(u => u.pathname.startsWith(path), r => {
+            const url = r.request().url();
+            if (url.includes('/0/0/0.')) return r.fulfill({status: 200, contentType: 'application/x-protobuf', body: tileOf('a')});
+            if (answered.has(url) || !url.includes('/2/')) return r.fulfill({status: 404});
+            answered.add(url);
+            return r.fulfill({status: 200, contentType: 'application/x-protobuf', body: tileOf('b'), headers: {'cache-control': 'max-age=1'}});
+        });
+        const out = await page.evaluate(async ([path, mode]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {v: {type: 'vector', tiles: [location.origin + path + '{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 2, sparse: true}},
+                layers: [{id: 'a', type: 'fill', source: 'v', 'source-layer': 'a', paint: {'fill-color': '#f00'}}, {id: 'b', type: 'fill', source: 'v', 'source-layer': 'b', paint: {'fill-color': '#00f'}}]}});
+            const pixel = async () => {
+                const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                return Array.from(g.getImageData(Math.round(bmp.width * 0.4), Math.round(bmp.height * 0.4), 1, 1).data);
+            };
+            await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "a sparse tile that reloads as 404"')), 30000); });
+            const before = await pixel();
+            let after = before;
+            for (let i = 0; i < 100 && !(after[0] > 200 && after[2] < 50); i++) { await new Promise(r => setTimeout(r, 300)); m.triggerRepaint(); after = await pixel(); }
+            m.remove(); el.remove();
+            return {before, after};
+        }, [path, mode]);
+        check(`[${mode}] a sparse vector tile that expires and reloads as 404 draws the nearest tile above it (#2849)`,
+            out.before[2] > 200 && out.before[0] < 50 && out.after[0] > 200 && out.after[2] < 50 && out.after[3] === 255, JSON.stringify(out));
+    }
+
     // A `*-translate` that is an expression or a function of the zoom is evaluated at the zoom of the map, as in
     // MapLibre GL JS (#1976). At zoom 2 the circle's interpolation gives [60, 0] (60 pixels right) and the line's
     // function with stops gives [0, 60] (60 pixels down).
