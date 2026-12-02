@@ -346,6 +346,8 @@ export class Engine {
     private frameTime = 0;
     private zoomMovedAt = -1e9;
     private zoomSeen = NaN;
+    /** 3D terrain: the zoom of the style in the pictures of the ground (see terrainTiles). */
+    private pictureZoom = NaN;
     private contourWait = false;
     private reportFrames = false;
     private preFrames = false;
