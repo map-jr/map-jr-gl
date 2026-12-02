@@ -1521,12 +1521,12 @@ export class Engine {
      * the labels of the layers that show near the zoom of the map only (as in MapLibre GL JS), and is built again when
      * the map comes to another whole zoom. (A city has thousands of labels that show only from zoom 17.)
      */
-    private build(req: number, source: string, id: TileID, t: TileState, /** A build of some layers for the zoom that the tile has (see `rebuildState`). */ same?: boolean): TileRequest {
+    private build(req: number, source: string, id: TileID, t: TileState, /** A build of some layers for the zoom that the tile has (see `rebuildState`). */ same?: boolean, /** The expired tile asks for its own URL, not for the ancestor that it was cut from (see `rebuild`). */ own?: boolean): TileRequest {
         const src = this.style.sources[source], band = same ? t.band! : t.band = this.buildZoom(source, id);
         if (!same) t.rules = this.sourceSigs.get(source)?.[1];
         // (A map that can show the globe cuts the fills and lines of a tile along a grid: see subdivide.ts.)
-        const f = t.from ?? [id.z, id.x, id.y];
-        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut: t.from, at: [id.z, id.x, id.y], z: this.zoomBuilt.has(source) ? band : id.z, overscaled: band >= src.maxzoom && band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
+        const cut = own ? undefined : t.from, f = cut ?? [id.z, id.x, id.y];
+        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, at: [id.z, id.x, id.y], z: this.zoomBuilt.has(source) ? band : id.z, overscaled: band >= src.maxzoom && band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
     }
     private zoomBuilt = new Set<string | undefined>();
     /**
@@ -1534,9 +1534,11 @@ export class Engine {
      * has, cut to the area of the tile, at the zoom of the tile, as MapLibre GL JS cuts it (`_loadFromNearestAncestor`).
      * Its filters, lines, labels and queries are then those of its own zoom. The ancestor is drawn in its place meanwhile.
      */
-    private standIn(source: string, id: TileID, key: string, t: TileState, from: [number, number, number], backend?: number) {
+    private standIn(source: string, id: TileID, key: string, t: TileState, from: [number, number, number], backend?: number, expires?: number) {
         if (t.band === undefined || t.rebuilding || t.from?.join() === from.join()) return t.rebuilding;
         t.from = from;
+        // (The tile expires with its ancestor, as in MapLibre GL JS, and then asks for its own URL again: see `rebuild`.)
+        this.expire(t, expires);
         // (The tile worker that loaded the ancestor has its bytes.)
         t.backend = backend;
         this.rebuild(source, id, key, t);
@@ -1633,7 +1635,16 @@ export class Engine {
             ? backend.loadElevation({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet), encoding: src.encoding ?? 'mapbox'}).then(dem => (st.expires = dem?.expires, dem ? this.elevationTile(dem, source, id, key, t, src.encoding ?? 'mapbox') : this.demGone(source, key, t)))
             : t.band === undefined
             ? backend.loadImage({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet)}).then(r => (st.expires = r.expires, this.tiles.get(key) === t && (t.missing = r.missing), this.imageTile(r.image, id, () => this.tiles.get(key) === t)))
-            : backend.load({...this.build(req, source, id, t), again: !fresh}).then(tile => (st.expires = tile.expires, st.etag = tile.etag, this.tiles.get(key) === t && (t.missing = src.sparse && tile.empty), this.tiles.get(key) === t ? this.sized(tile, this.renderer.createTile(tile)) : null))
+            : backend.load({...this.build(req, source, id, t, false, fresh && !!t.from), again: !fresh}).then(tile => {
+                st.expires = tile.expires; st.etag = tile.etag;
+                if (this.tiles.get(key) !== t) return null;
+                // A tile that was cut from its ancestor asks for its own URL when it expires. When the server still does not have
+                // it, the cut stays and the old buffers stay on screen; when it has it now, the tile is its own (as in MapLibre GL JS,
+                // where the reload of the tile loads from the server first, #2936).
+                if (fresh && t.from) { if (src.sparse && tile.empty) return st.expires = this.tiles.get(source + '|' + t.from.join('/'))?.expires, null; t.from = undefined; }
+                t.missing = src.sparse && tile.empty;
+                return this.sized(tile, this.renderer.createTile(tile));
+            })
         ).then(gl => {
             t.rebuilding = false;
             // A reload of an expired tile that the server answers with 304 (the same `ETag`) fires no event (#2136).
@@ -1938,7 +1949,7 @@ export class Engine {
                     if (!m) { this.request(source, {z, x, y, w: id.w, key: k}, pk); complete = false; } else { m.used = frameNo; if (m.state === 'loading') complete = false; }
                 }
                 // (`idle` waits for the tile that is cut from the ancestor.)
-                if (m !== t && m?.state === 'ok' && !m.missing && this.standIn(source, id, key, t!, m.from ?? [z, x, y], m.backend)) complete = false;
+                if (m !== t && m?.state === 'ok' && !m.missing && this.standIn(source, id, key, t!, m.from ?? [z, x, y], m.backend, m.expires)) complete = false;
             }
             // Keep a coarse overview of the same area loaded as well. It costs a tile or two and means fast pans
             // and zoom-outs land on blurry map rather than on nothing.
