@@ -364,7 +364,12 @@ const compatCodes = (() => {
     }
     return new Set([...raisedBy].filter(([, names]) => [...names].every(n => compatNames.has(n) && !otherNames.has(n))).map(([c]) => c));
 })();
-const entryOf = (code, file) => file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : 'the main API (development build only)')
+/** The codes of src/mistakes.ts that the compat files raise directly as well (`mistake(N`, `warnOnce(N` or `warn(N` outside comments, #2421). */
+const compatRaised = new Set();
+for (const f of readdirSync(path.join(root, 'src')).filter(f => /^(compat-|maplibre-compat)/.test(f)))
+    for (const line of readFileSync(path.join(root, 'src', f), 'utf8').split('\n'))
+        if (!/^\s*(\*|\/\/|\/\*)/.test(line)) for (const m of line.matchAll(/\b(?:mistake|warnOnce|warn)\((\d+)\b/g)) compatRaised.add(+m[1]);
+const entryOf = (code, file) => file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
     : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : file === 'nuxt.ts' ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries';
 const plain = text => text.replace(/\n/g, ' ').replace(/^\[map-jr-gl\] E\d+ /, '').replace(/^\[map-jr-gl\] (<method>\(\): )E\d+ /, '$1').replace(/^\[map-jr-gl\] (\w+\(\): )/, '$1');
 /** The line of tags under a heading: the kind, the entry, and "Development build only". The site shows the inline code of this line as tags (website/build/markdown.ts). */
