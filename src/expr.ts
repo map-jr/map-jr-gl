@@ -85,20 +85,26 @@ function parseColorUncached(s: string): RGBA | null {
         const l = v.slice(0, 3).map(x => toLinear(Math.min(1e6, Math.max(-1e6, x))));
         return clip([0, 3, 6].map(i => fromLinearRaw(P3[i] * l[0] + P3[i + 1] * l[1] + P3[i + 2] * l[2])).concat(Math.min(1, Math.max(0, v[3]))));
     }
-    const m = /^(rgba?|hsla?)\(([^)]*)\)$/.exec(s);
-    if (!m) return null;
-    const parts = m[2].split(/[\s,/]+/).filter(Boolean);
-    if (parts.length < 3) return null;
-    const num = (p: string, pctScale: number) => p.endsWith('%') ? parseFloat(p) / 100 * pctScale : parseFloat(p);
-    const a = parts[3] === undefined ? 1 : num(parts[3], 1);
-    if (m[1][0] === 'r') return [num(parts[0], 255) / 255, num(parts[1], 255) / 255, num(parts[2], 255) / 255, a];
-    const h = ((parseFloat(parts[0]) % 360) + 360) % 360 / 360, sat = num(parts[1], 1), l = num(parts[2], 1);
-    const q = l < 0.5 ? l * (1 + sat) : l + sat - l * sat, p = 2 * l - q;
-    const hue = (t: number) => {
-        t = (t + 1) % 1;
-        return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
-    };
-    return [hue(h + 1 / 3), hue(h), hue(h - 1 / 3), a];
+    // rgb() and hsl() as MapLibre GL JS reads them (`parseCssColor`): one separator style (all commas, or spaces with an
+    // optional `/` before the alpha), channels and alpha clamped to their range, `%` required after the saturation and the
+    // lightness, only the unit `deg` for the hue, and `null` for a number that does not parse (#2893).
+    const clamp = (n: number, max: number) => Math.min(Math.max(0, n), max);
+    const fmt = (...f: (string | undefined)[]) => f.join('');
+    const okFmt = (f: string) => f === '  ' || f === '  /' || f === ',,' || f === ',,,';
+    if (s.startsWith('rgb')) {
+        const m = /^rgba?\(\s*([\de.+-]+)(%)?(?:\s+|\s*(,)\s*)([\de.+-]+)(%)?(?:\s+|\s*(,)\s*)([\de.+-]+)(%)?(?:\s*([,/])\s*([\de.+-]+)(%)?)?\s*\)$/.exec(s);
+        if (!m) return null;
+        const max = fmt(m[2], m[5], m[8]) === '%%%' ? 100 : fmt(m[2], m[5], m[8]) === '' ? 255 : 0;
+        if (!max || !okFmt(fmt(m[3] || ' ', m[6] || ' ', m[9]))) return null;
+        const v: RGBA = [clamp(+m[1] / max, 1), clamp(+m[4] / max, 1), clamp(+m[7] / max, 1), m[10] ? clamp(m[11] ? +m[10] / 100 : +m[10], 1) : 1];
+        return v.some(Number.isNaN) ? null : v;
+    }
+    const m = /^hsla?\(\s*([\de.+-]+)(?:deg)?(?:\s+|\s*(,)\s*)([\de.+-]+)%(?:\s+|\s*(,)\s*)([\de.+-]+)%(?:\s*([,/])\s*([\de.+-]+)(%)?)?\s*\)$/.exec(s);
+    if (!m || !okFmt(fmt(m[2] || ' ', m[4] || ' ', m[6]))) return null;
+    const hue = (+m[1] % 360 + 360) % 360, sat = clamp(+m[3], 100) / 100, l = clamp(+m[5], 100) / 100, a = m[7] ? clamp(m[8] ? +m[7] / 100 : +m[7], 1) : 1;
+    if ([hue, sat, l, a].some(Number.isNaN)) return null;
+    const f = (n: number) => { const k = (n + hue / 30) % 12; return l - sat * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+    return [f(0), f(8), f(4), a];
 }
 
 const GEOM = ['Unknown', 'Point', 'LineString', 'Polygon'];
