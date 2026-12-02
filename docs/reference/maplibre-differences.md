@@ -191,6 +191,11 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **MapLibre GL JS:** Applied step by step.
 - **This library:** A paint value that is the same for all of a layer is applied immediately. Other changes build the tiles of that source again. The old tiles stay on the screen until the new tiles are ready.
 
+### Color values
+
+- **MapLibre GL JS:** `rgb()` and `hsl()` accept one separator style at a time (all commas, or spaces with an optional `/` before the alpha), `hsl()` needs `%` after the saturation and the lightness, and a channel or an alpha outside its range is clamped.
+- **This library:** Both entries read the same formats as MapLibre GL JS (see [Color values](description.md#color-values)), but the parser of `rgb()` and `hsl()` is more lenient. It also reads a mix of separators such as `rgb(255, 0 0)` and an alpha with no `/` such as `rgb(255 0 0 0.5)`. It does not clamp a channel or an alpha of `rgb()` or `hsl()`. Write colors in the form and the range of MapLibre GL JS, because the result for the other forms is not defined.
+
 ### 3D terrain
 
 - MapLibre GL JS draws the map at height 0 at once while the elevation tile under the center loads.
