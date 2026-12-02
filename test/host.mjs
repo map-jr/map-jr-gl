@@ -4515,6 +4515,7 @@ for (const renderer of ['worker', 'main']) {
                 return out;
             });
             failing = false;
+            await new Promise(r => setTimeout(r, 2500)); // (a retry waits 2 s after a failure)
             const later = await page.evaluate(async () => {
                 const {host, el, lib, idle, at} = window.__retry;
                 host.moveTo({zoom: 2, duration: 0});
