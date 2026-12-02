@@ -85,7 +85,8 @@ function parseColorUncached(s: string): RGBA | null {
         const l = v.slice(0, 3).map(x => toLinear(Math.min(1e6, Math.max(-1e6, x))));
         return clip([0, 3, 6].map(i => fromLinearRaw(P3[i] * l[0] + P3[i + 1] * l[1] + P3[i + 2] * l[2])).concat(Math.min(1, Math.max(0, v[3]))));
     }
-    // rgb() and hsl() as MapLibre GL JS reads them (`parseCssColor`): one separator style (all commas, or spaces with an
+    // The regular expressions below are copied from `parseCssColor` of the MapLibre style specification (BSD-3-Clause; see
+    // THIRD-PARTY-LICENSES.md). rgb() and hsl() as MapLibre GL JS reads them: one separator style (all commas, or spaces with an
     // optional `/` before the alpha), channels and alpha clamped to their range, `%` required after the saturation and the
     // lightness, only the unit `deg` for the hue, and `null` for a number that does not parse (#2893).
     const clamp = (n: number, max: number) => Math.min(Math.max(0, n), max);
