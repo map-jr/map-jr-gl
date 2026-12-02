@@ -66,7 +66,7 @@ export interface Placed {
     alpha?: number;
     /** Text following a line: for each glyph, where its baseline starts relative to the label's anchor, and its rotation (x, y, angle triples). */
     curve?: number[];
-    /** The glyphs of `curve` stay upright on the screen (`text-rotation-alignment: viewport-glyph`): their angle stays 0 when the map turns. */
+    /** The glyphs of `curve` stay upright on the screen (`text-rotation-alignment: viewport-glyph`): their angle, and on the ground their axes of `ground`, stay as placed when the map turns. */
     glyphsUp?: boolean;
     /**
      * Text following a line on a tilted map lies on the ground. For each glyph: the length on the screen of one pixel of
@@ -267,7 +267,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const cc = gc * kc, cs = gs * kc;
     if (curve && dc) for (let i = 0; i < curve.length; i += 3) { const cx = curve[i], cy = curve[i + 1]; dc[i] = cx * cc - cy * cs; dc[i + 1] = cx * cs + cy * cc; dc[i + 2] = curve[i + 2] + (rotate && !p.glyphsUp ? turn : 0); }
     if (p.frame && d.frame && (rotate || turned)) turnFrame(p.frame, d.frame, gc, gs);
-    if (ground && dg && (rotate || turned)) for (let i = 0; i < ground.length; i += 3) { const cx = ground[i + 1], cy = ground[i + 2]; dg[i] = ground[i]; dg[i + 1] = cx * gc - cy * gs; dg[i + 2] = cx * gs + cy * gc; }
+    if (ground && dg && (rotate || turned)) for (let i = 0; i < ground.length; i += 3) { const cx = ground[i + 1], cy = ground[i + 2], tg = p.glyphsUp ? 0 : gs, cg = p.glyphsUp ? 1 : gc; dg[i] = ground[i]; dg[i + 1] = cx * cg - cy * tg; dg[i + 2] = cx * tg + cy * cg; }
     if (p.icon && d.icon) {
         // (The icon's offset from the anchor grows as the icon does, which is not as its text does: see `fixedSize`.)
         const ix = p.icon.x - p.ax, iy = p.icon.y - p.ay;
@@ -735,7 +735,7 @@ export function placeLabels(
                         // (In a layer with `icon-offset` each glyph drops the perspective ratio, as in MapLibre GL JS
                         // (`u_is_offset`), and keeps its place on the line, which has the ratio (#2188). On the ground the
                         // glyph has the size of the text then, and else the size of the text without the ratio.)
-                        const ground = !!(tr.pitch || tr.globeness) && (glyphsUp ? glyphsFlat : l.flat), up = glyphsUp && !ground, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
+                        const ground = !!(tr.pitch || tr.globeness) && (glyphsUp ? glyphsFlat : l.flat), up = glyphsUp, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
                         const curved = followLine(tr, it, l, shaped!.lines[0], s, ax, ay, w, h, ground ? s / persp / persp : 0, fit, up);
                         if (!curved) continue;
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
@@ -1142,6 +1142,7 @@ function followLine(
         const a = advance * size, mid = pen + a / 2;
         while (seg < n - 1 && cum[seg] < mid) seg++;
         const len = cum[seg] - cum[seg - 1] || 1, t = mid - cum[seg - 1];
+        let upright: number[] | undefined;
         let dx = (xs[seg] - xs[seg - 1]) / len, dy = (ys[seg] - ys[seg - 1]) / len, cx = xs[seg - 1] + dx * t, cy = ys[seg - 1] + dy * t;
         const hidden = !!tr.globeness && behind(us[seg - 1] + (us[seg] - us[seg - 1]) * t / len, vs[seg - 1] + (vs[seg] - vs[seg - 1]) * t / len);
         if (hidden && !k) return null;
@@ -1160,6 +1161,14 @@ function followLine(
             // size at the anchor, as in MapLibre GL JS, also when the text spans many degrees of latitude.)
             const f = round ? (1 + round * (anchorCos / cosLat(pv) - 1)) / e : 1 / e;
             cx = px; cy = py; dx = (fx - px) * f; dy = (fy - py) * f; bx = (qx - px) * f; by = (qy - py) * f;
+            if (up) {
+                // (A glyph that stays upright on the ground lies on the ground unturned by the line, with its baseline along
+                // the direction of the ground that is level on the screen, as text at a point with `text-rotation-alignment:
+                // viewport` does, and as in MapLibre GL JS (its label plane with `rotateToLine` false, #2915).)
+                const r = tr.turn * Math.PI / 180, [gu, gv, gx, gy] = groundSteps(sm && stretchIn(tr, it, pu, pv), Math.cos(r), Math.sin(r)), d = e / k;
+                const [rx, ry] = tr.projectTile(it.id, pu + gu * d, pv + gv * d, m), [sx, sy] = tr.projectTile(it.id, pu + gx * d, pv + gy * d, m);
+                upright = [(rx - px) * f, (ry - py) * f, (sx - px) * f, (sy - py) * f];
+            }
         }
         const angle = Math.atan2(dy, dx);
         // A sharp bend inside the text makes it unreadable. As in MapLibre GL JS (`checkMaxAngle`), the turns within
@@ -1174,9 +1183,11 @@ function followLine(
         if (!k) { bx = -dy; by = dx; }
         // (A glyph that stays upright (`up`) has its center on the line, moved across the line by `text-offset`, and its
         // baseline and its half advance on the axes of the screen.)
-        if (up) curve.push(cx + bx * shift - a / 2 * fit - ax, cy + by * shift + drop * fit - ay, 0);
-        else curve.push(cx + bx * shift + (bx * drop - dx * a / 2) * fit - ax, cy + by * shift + (by * drop - dy * a / 2) * fit - ay, angle);
-        if (k) ground.push(hidden ? 0 : Math.hypot(dx, dy), bx, by);
+        // (On the ground its baseline and its half advance are on the axes of `upright`.)
+        const [gx, gy, hx, hy] = upright ?? [dx, dy, bx, by];
+        if (up && !k) curve.push(cx + bx * shift - a / 2 * fit - ax, cy + by * shift + drop * fit - ay, 0);
+        else curve.push(cx + bx * shift + (hx * drop - gx * a / 2) * fit - ax, cy + by * shift + (hy * drop - gy * a / 2) * fit - ay, upright ? Math.atan2(gy, gx) : angle);
+        if (k) ground.push(hidden ? 0 : Math.hypot(gx, gy), hx, hy);
         mids.push(cx, cy);
         pen += a + spacing;
     }
