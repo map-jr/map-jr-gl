@@ -313,7 +313,7 @@
 "fill-extrusion-height/function": "match",
 "fill-extrusion-height/negative": "match",
 "fill-extrusion-height/property-function": "match",
-"fill-extrusion-height/steep-pitch-near-horizon": "differ",
+"fill-extrusion-height/steep-pitch-near-horizon": "near",
 "fill-extrusion-height/zoom-and-property-function": "match",
 "fill-extrusion-multiple/interleaved-layers": "match",
 "fill-extrusion-multiple/multiple": "match",
