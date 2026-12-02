@@ -24,6 +24,8 @@ export interface QueriedFeature {
 }
 export interface TileQuery {
     source: string; z: number; x: number; y: number;
+    /** The URL is that of this ancestor (zoom, x and y), whose features are cut to the tile (see `standIn` in engine.ts). */
+    cut?: [number, number, number];
     /**
      * The name of the projection of the map, in which the geometry of a feature is given back (Mercator without it).
      * `world` gives world positions, which the engine turns into lng/lat (a projection of `addProjection`, see `fromWorld`).

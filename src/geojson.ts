@@ -330,6 +330,36 @@ function clipLine(pts: number[], lo: number, hi: number, ranges?: number[], dist
     return pieces;
 }
 
+/**
+ * The features of the tile `to` (zoom, x and y), cut from those of its ancestor `from`, as MapLibre GL JS cuts the
+ * nearest ancestor of a tile of a `sparse` source that the server does not have (`sliceVectorTileLayer`): scaled, moved
+ * and clipped to the tile with a buffer of 128 tile units.
+ */
+export function cutLayers(layers: Record<string, {features: SlicedFeature[]}>, from: number[], to: number[]): Record<string, {features: SlicedFeature[]}> {
+    const s = 2 ** (to[0] - from[0]), ox = (to[1] - from[1] * s) * EXTENT, oy = (to[2] - from[2] * s) * EXTENT, lo = -DEFAULT_BUFFER, hi = EXTENT + DEFAULT_BUFFER;
+    const out: Record<string, {features: SlicedFeature[]}> = {};
+    for (const name in layers) {
+        const features: SlicedFeature[] = [];
+        for (const f of layers[name].features) {
+            const c: number[] = [], ends: number[] = [], rings: number[][] = [];
+            f.geometry(EXTENT, c, ends);
+            for (let i = 0, a = 0; i < ends.length; a = ends[i++]) {
+                const pts: number[] = [];
+                for (let j = a; j < ends[i]; j++) pts.push(c[j * 2] * s - ox, c[j * 2 + 1] * s - oy);
+                if (f.type === 1) { if (pts[0] >= lo && pts[0] <= hi && pts[1] >= lo && pts[1] <= hi) rings.push(pts); } else if (f.type === 2) rings.push(...clipLine(pts, lo, hi).filter(p => p.length >= 4));
+                else { const r = clipRing(pts, lo, hi); if (r.length >= 6) rings.push(r.map(t => Math.round(t * 2) / 2)); }
+            }
+            if (rings.length) features.push({type: f.type, id: f.id, properties: f.properties, geometry(extent, coords, ringEnds) {
+                const k = extent / EXTENT;
+                for (const r of rings) { for (const v of r) coords.push(v * k); ringEnds.push(coords.length / 2); }
+                return rings.length;
+            }});
+        }
+        if (features.length) out[name] = {features};
+    }
+    return out;
+}
+
 /** The features of one tile, clipped and in tile units. */
 export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: number, y: number, metrics = false): Record<string, {features: SlicedFeature[]}> {
     const src: PreparedSource = Array.isArray(source) ? {features: source} : source, BUFFER = src.buffer ?? DEFAULT_BUFFER;

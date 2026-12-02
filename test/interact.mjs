@@ -3476,6 +3476,43 @@ for (const mode of renderers) {
             out.before[2] > 200 && out.before[0] < 50 && out.after[0] > 200 && out.after[2] < 50 && out.after[3] === 255, JSON.stringify(out));
     }
 
+    // A sparse vector tile that answers 404 is cut from its nearest ancestor and built at its own zoom, as in MapLibre GL JS
+    // 6.20 (`_loadFromNearestAncestor`, #2850). Only tile 0/0/0 answers: layer `a` has a polygon over the whole tile, layer
+    // `p` a point named "Map" with an icon. At zoom 2.5 the fill and the icon have the filter zoom >= 2, which the tiles of
+    // zoom 2 meet and tile 0/0/0 does not. The fill is red, the icon is found, and querySourceFeatures gives the polygon
+    // once for each of the four tiles of the view, as in MapLibre GL JS. (The demo style has no glyphs for MapLibre GL JS, so the label is an icon.)
+    {
+        const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
+        const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a], text = s => [...s].map(c => c.charCodeAt(0));
+        const square = [0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), ...v(zz(-4096)), ...v(zz(0)), 15])];
+        const point = [0x12, ...len([0, 0]), 0x18, 1, 0x22, ...len([9, ...v(zz(2100)), ...v(zz(2000))])];
+        const body = Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, 0x12, ...len(square), 0x28, 0x80, 0x20]),
+            0x1a, ...len([0x78, 2, 0x0a, 1, 0x70, 0x12, ...len(point), 0x1a, ...len(text('name')), 0x22, ...len([0x0a, ...len(text('Map'))]), 0x28, 0x80, 0x20])]);
+        const path = `/sparse2850-${mode}/`;
+        await page.route(u => u.pathname.startsWith(path), r => r.request().url().includes('/0/0/0.') ? r.fulfill({status: 200, contentType: 'application/x-protobuf', body}) : r.fulfill({status: 404}));
+        const run = lib => page.evaluate(async ([lib, path, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js'), at2 = ['>=', ['zoom'], 2];
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 2.5, attributionControl: false, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8,
+                sources: {v: {type: 'vector', tiles: [location.origin + path + '{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 4, sparse: true}},
+                layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'a', filter: at2, paint: {'fill-color': '#f00'}},
+                    {id: 's', type: 'symbol', source: 'v', 'source-layer': 'p', filter: at2, layout: {'icon-image': 'sq', 'icon-allow-overlap': true}}]}});
+            await new Promise(r => m.once('load', r));
+            m.addImage('sq', {width: 8, height: 8, data: new Uint8Array(256).fill(255)});
+            await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "a sparse vector tile that answers 404 is cut from its nearest ancestor"')), 30000); });
+            const bmp = await createImageBitmap(lib === 'ml' ? m.getCanvas() : await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            const px = g.getImageData(Math.round(bmp.width * 0.2), Math.round(bmp.height * 0.8), 1, 1).data;
+            const out = {red: px[0] > 200 && px[1] < 50 && px[3] === 255, icons: (await m.queryRenderedFeatures({layers: ['s']})).map(f => f.properties.name), polygons: (await m.querySourceFeatures('v', {sourceLayer: 'a'})).length};
+            m.remove(); el.remove();
+            return out;
+        }, [lib, path, mode]);
+        const ours = await run('ours'), ml = await run('ml');
+        check(`[${mode}] a sparse vector tile that answers 404 is cut from its nearest ancestor at its own zoom: its filter, label and queries are those of MapLibre GL JS (#2850)`,
+            ours.red && ours.icons.join() === 'Map' && ours.polygons === 4 && JSON.stringify(ours) === JSON.stringify(ml), JSON.stringify({ours, ml}));
+    }
+
     // A `*-translate` that is an expression or a function of the zoom is evaluated at the zoom of the map, as in
     // MapLibre GL JS (#1976). At zoom 2 the circle's interpolation gives [60, 0] (60 pixels right) and the line's
     // function with stops gives [0, 60] (60 pixels down).

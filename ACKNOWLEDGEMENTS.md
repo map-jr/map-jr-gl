@@ -38,6 +38,9 @@ BSD-3-Clause.
   and which values move. The code is new.
 - At a high pitch, the line of the horizon (`getMercatorHorizon`) and the cutoff of labels far from the camera
   (`perspectiveRatioCutoff`) follow MapLibre GL JS (BSD-3-Clause). The code is new.
+- A vector tile of a `sparse` source that the server does not have is cut from its nearest ancestor as
+  `_loadFromNearestAncestor` and `sliceVectorTileLayer` of MapLibre GL JS 6.20 (BSD-3-Clause) cut it: scaled to the tile
+  and clipped with a buffer of 128 tile units (`cutLayers` in `src/geojson.ts`). The code is new.
 - The projections of `addProjection` (`crsProj` in `src/geo.ts`, `src/projection-handler.ts`) follow
   `CRSWorldCoordinateHelper`, `addProjection` and `projection_handler_worker.ts` of MapLibre GL JS 6 (BSD-3-Clause): the
   world coordinates of the tile grid, the test of the inverse by `forward`, the search toward the center of the world
