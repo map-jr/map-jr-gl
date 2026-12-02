@@ -4536,6 +4536,48 @@ for (const renderer of ['worker', 'main']) {
         check('[main] a tile worker without OffscreenCanvas loads the part colors and draws a color name of the data and one of the style (#72)',
             fallback.idle && !fallback.errors.length && fallback.data === '102,51,153' && fallback.style === '255,140,0' && (browserName !== 'chromium' || parts.includes('colors')),
             JSON.stringify({fallback, parts}));
+        // The part `colors` fails (#2449): a color name of the data gives the fallback of the expression and not black, the part is
+        // asked for again by a later tile, and a name draws in its color once the part answers. Chromium alone shows a worker's requests.
+        for (const next of browserName === 'chromium' ? ['answers', 'hangs'] : []) {
+            let mode = 'fails', asked = 0;
+            await page.context().route(/map-jr-gl-worker-colors\.js/, route => { asked++; return mode === 'fails' ? route.fulfill({status: 404, body: 'no'}) : mode === 'hangs' ? new Promise(() => {}) : route.continue(); });
+            const retry = await page.evaluate(async () => {
+                const lib = await import('/dist/map-jr-gl.js'), errors = [];
+                const url = URL.createObjectURL(new Blob([`delete self.OffscreenCanvas; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+                lib.configure({createWorker: () => new Worker(url)});
+                const square = (x, c) => ({type: 'Feature', properties: {c}, geometry: {type: 'Polygon', coordinates: [[[x - 40, -40], [x, -40], [x, 40], [x - 40, 40], [x - 40, -40]]]}});
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+                const host = lib.createMap(el, {style: {version: 8, sources: {sq: {type: 'geojson', data: {type: 'FeatureCollection', features: [square(0, 'RebeccaPurple')]}}}, layers: [
+                    {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 'data', type: 'fill', source: 'sq', paint: {'fill-color': ['to-color', ['get', 'c'], '#0000ff']}}]},
+                initialView: {center: [0, 0], zoom: 1}, renderer: 'main', attribution: false, onError: e => errors.push(e.message)});
+                const idle = () => new Promise(r => { host.state.subscribe(s => s.idle, v => v && r(true)); setTimeout(() => r(false), 10000); });
+                const at = async () => {
+                    const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    g.drawImage(bmp, 0, 0);
+                    return Array.from(g.getImageData(Math.round(bmp.width * 0.3), bmp.height >> 1, 1, 1).data).slice(0, 3).join();
+                };
+                const out = {idle: await idle(), first: await at(), errors};
+                window.__retry = {host, el, lib, idle, at};
+                return out;
+            });
+            mode = next === 'answers' ? 'ok' : 'hangs';
+            await new Promise(r => setTimeout(r, 2500)); // (a retry waits 2 s after a failure)
+            const later = await page.evaluate(async next => {
+                const {host, el, lib, at} = window.__retry;
+                host.moveTo({zoom: 2, duration: 0});
+                // (The pixel is what the check measures: it waits for it to take the color of the name, or for the fallback to stay when the part hangs.)
+                const want = next === 'answers' ? '102,51,153' : '0,0,255';
+                let second = await at();
+                for (let i = 0; i < 150 && (second !== want || next === 'hangs' && !host.state.get().idle); i++) { await new Promise(r => setTimeout(r, 100)); second = await at(); }
+                const out = {idle: host.state.get().idle, second};
+                host.destroy(); el.remove(); lib.configure({createWorker: undefined});
+                return out;
+            }, next);
+            await page.context().unroute(/map-jr-gl-worker-colors\.js/);
+            check(next === 'answers' ? '[main] a worker whose part colors failed draws the fallback and not black, then asks again on a later tile and draws the name (#2449)' : '[main] a worker whose second request for the part colors never answers still serves tiles and reaches idle (#2449)',
+                retry.idle && retry.first === '0,0,255' && retry.errors.length <= 1 && later.idle && later.second === (next === 'answers' ? '102,51,153' : '0,0,255') && asked >= 3, JSON.stringify({retry, later, asked}));
+        }
     } catch (e) { check('the test of the CSS color names was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
