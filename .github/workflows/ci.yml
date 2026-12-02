@@ -14,9 +14,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   # Which of the slow jobs a pull request needs. A push to main and a group of the merge queue run all of them.
-  # A pull request that changes only
-  # documents, or tools and tests that no browser job reads (scripts/ci-paths.mjs), skips "browser", and one that changes nothing that the built files or the render tests read skips
-  # "render". A skipped job counts as passed for a required check, so these jobs can stay required.
+  # A pull request never runs the four browser-* jobs (#2902): they run in the merge queue and on main, so "browser"
+  # passes on a pull request because they are skipped. A pull request that changes nothing that the built files or the
+  # render tests read also skips "render". A skipped job counts as passed for a required check, so these jobs can
+  # stay required.
   changes:
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -36,6 +37,7 @@ jobs:
           files="$(git diff --name-only "$BASE"...HEAD)"
           # Documents and the tools and tests that no browser job reads (the list is NO_BROWSER of
           # scripts/ci-paths.mjs; "checks" runs its --check, which fails when a browser job reads a skipped file).
+          # (This value is only reported: the browser jobs of a pull request are skipped, #2902.)
           browser=$(node scripts/ci-paths.mjs <<< "$files" | sed 's/^browser=//')
           render=false
           while read -r f; do
@@ -46,8 +48,8 @@ jobs:
               src/*|build.mjs|package.json|pnpm-lock.yaml|tsconfig*.json|scripts/private-names.mjs|scripts/minify-shaders.mjs|scripts/gl-constants.mjs|test/conformance/render*|.github/workflows/ci.yml) render=true ;;
             esac
           done <<< "$files"
-          echo "browser=$browser" >> "$GITHUB_OUTPUT"; echo "render=$render" >> "$GITHUB_OUTPUT"
-          echo "browser: $browser, render: $render" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "browser=false" >> "$GITHUB_OUTPUT"; echo "render=$render" >> "$GITHUB_OUTPUT"
+          echo "browser: false (they run in the merge queue; the files would have needed them: $browser), render: $render" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Types, build, unit tests, conformance floors, size budgets, examples, and the agreement of code and documents.
   checks:
