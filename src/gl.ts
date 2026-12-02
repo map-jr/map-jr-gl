@@ -2207,11 +2207,14 @@ export class GLRenderer {
                 const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, [sx, sy, sw, sh] = i.rect;
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
                 const gx = i.gx ?? [0, 0, sw, i.w], gy = i.gy ?? [0, 0, sh, i.h];
-                const col = i.color ? P[5] ?? i.color : nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy ? [sx, sy, sw * 4096 + sh, -3] : plain, hw = i.w / 2, hh = i.h / 2;
                 // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
                 // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
-                // MapLibre GL JS draws it where it falls.
-                const ox = i.angle === 0 && !i.color ? snap(i.x - hw) - (i.x - hw) : 0, oy = i.angle === 0 && !i.color ? snap(i.y - hh) - (i.y - hh) : 0;
+                // MapLibre GL JS draws it where it falls. While the map moves, the icon of a label with text is drawn
+                // where it falls and filtered, so that it moves with its text, which is on fractions of a pixel: else
+                // the number of a road shield moves by up to one device pixel against its shield in a slow pan (#2884).
+                const glide = !!s?.moving && !!labels[j].shaped, up = i.angle === 0 && !i.color && !glide;
+                const col = i.color ? P[5] ?? i.color : !glide && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy ? [sx, sy, sw * 4096 + sh, -3] : plain, hw = i.w / 2, hh = i.h / 2;
+                const ox = up ? snap(i.x - hw) - (i.x - hw) : 0, oy = up ? snap(i.y - hh) - (i.y - hh) : 0;
                 const x = i.x + ox, y = i.y + oy;
                 // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y and the side.)
                 const gc = i.corners, at = (px: number, py: number) => {
@@ -2243,8 +2246,9 @@ export class GLRenderer {
             if (lookup) for (let j = cuts[c]; j < cuts[c + 1]; j++) {
                 const l = labels[j], shaped = l.shaped;
                 if (!shaped || l.curve || l.opacity <= 0) continue;
-                // (On the ground of a tilted map the images use the frame of their label, as its glyphs do.)
-                const near = nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr;
+                // (On the ground of a tilted map the images use the frame of their label, as its glyphs do. While the map
+                // moves, the images of a label with an icon move with its text and its icon, as the icon does above.)
+                const glide = !!s?.moving && !!l.icon, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
                 shaped.lines.forEach((line, row) => {
                     if (!line.glyphs?.some(g => g.image)) return;
                     const justify = l.justify ?? l.src.justify;
