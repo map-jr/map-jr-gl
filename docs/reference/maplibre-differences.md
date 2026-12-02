@@ -164,6 +164,11 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **MapLibre GL JS:** An upright icon that is not a distance field (`sdf`) is drawn on whole device pixels, and its text on fractions of a pixel. While the map pans slowly, the text moves by up to one device pixel against its icon, for example the number on a road shield.
 - **This library (both entries):** At rest the icon is on whole device pixels in the same way. While the map moves, the icon of a label that has text is drawn on fractions of a pixel with a filtered texture, so it moves with its text, and its outlines can look slightly softer. About 200 ms after the last move the icon moves back onto whole device pixels, by at most half a device pixel. An icon without text stays on whole device pixels while the map moves, as in MapLibre GL JS.
 
+### Labels outside the view
+
+- **MapLibre GL JS:** A label is placed when its box reaches into the view grown by 100 pixels on each side, wherever its anchor is.
+- **This library (both entries):** The same rule applies to a label at a point whose anchor is at most 300 pixels outside the view. A label at a point whose anchor is further out is not placed, even when a large `text-offset` or `icon-offset` would bring its box into the view. A label along a line is placed only when its anchor is at most 100 pixels outside the view.
+
 ### Feature queries
 
 - **MapLibre GL JS:** `queryRenderedFeatures` and `querySourceFeatures` return their result synchronously.

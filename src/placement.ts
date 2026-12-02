@@ -571,6 +571,24 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
     return out;
 }
 
+/**
+ * Whether the boxes of a point label whose anchor is `ox` and `oy` pixels outside the grown view cannot reach into it (#1047):
+ * its text by `LabelSrc.reach` at `size` (in pixels) with `pad` (`text-padding`), and its icon (`meta`; `k`, the perspective
+ * ratio). With `shaped`, the reach of the text is found first and kept with the label.
+ */
+function outOfReach(l: LabelSrc, ox: number, oy: number, size: number, pad: number, north: number, meta: SpriteIcon | undefined, k: number, gen?: number, shaped?: Shaped, vshaped?: Shaped | null): boolean {
+    if (shaped) {
+        // (In ems, across and down: the offsets, the baseline shift, and the whole text, which is the most that a box can reach
+        // on one side of the anchor.)
+        let e = Math.abs(l.offset[0]) + Math.abs(l.offset[1]) + Math.max(0, l.radial) + 7 / 24;
+        for (const o of l.varOffset ?? []) if (typeof o !== 'string') e = Math.max(e, Math.abs(o[0]) + Math.abs(o[1]) + 7 / 24);
+        l.reach = [e + Math.max(shaped.width, vshaped?.width ?? 0, 0) / EM, e + Math.max(shaped.height, vshaped?.height ?? 0) / EM, gen];
+    }
+    const ic = meta && l.icon, [x, y] = l.reach!, t = l.rotate || !l.upright && north, px = 2 * pad + (ic ? k * (Math.max(ic.size, ic.size1) * ((meta.width + meta.height) / meta.pixelRatio
+        + [...ic.offset, ...ic.fitPad].reduce((a, b) => a + Math.abs(b), 0)) + Math.max(...ic.padding)) : 0);
+    return ox > (t ? x + y : x) * size + px || oy > (t ? x + y : y) * size + px;
+}
+
 export function placeLabels(
     tr: Transform, items: RenderItem<{labels: Record<string, LabelSrc[]>; z?: number}>[], layers: CompiledLayer[], shaper: Shaper, shared: CollisionGrid,
     icons?: IconLookup,
@@ -588,7 +606,10 @@ export function placeLabels(
     let itemNo = 0;
     const cover = new Map<number, TileID[]>(), keys = new Map<string, number>();
     const twins = new Map<string, {layer: string; group?: string; box: Box; x: number; y: number; justify?: number; columns?: boolean}>();
-    const margin = 100;
+    // As in MapLibre GL JS, a box is placed when it reaches into the view grown by `margin` on each side. A point label
+    // whose anchor is up to `band` further out is tried too, because its text or icon can reach into the view (#1047).
+    const margin = 100, band = 200;
+    const inView = (b: Box) => b[2] >= -margin && b[0] < tr.width + margin && b[3] >= -margin && b[1] < tr.height + margin;
     const north = -tr.turn * Math.PI / 180; // the angle on the screen of the direction that is up on the map (with the roll)
     const grids = new Map<string | undefined, CollisionGrid>();
     for (let li = layers.length - 1; li >= 0; li--) {
@@ -599,6 +620,7 @@ export function placeLabels(
         if (bySource && !(grid = grids.get(L.source)!)) grids.set(L.source, grid = new CollisionGrid());
         // (The translates are paint properties: their values are the ones at the zoom of the map, not of the tile.)
         const tt = [L.p.translate.eval(tr.zoom), L.p.translateAnchor.eval(tr.zoom)], itt = [L.p.iconTranslate.eval(tr.zoom), L.p.iconTranslateAnchor.eval(tr.zoom)];
+        const moved = [...tt[0] as number[], ...itt[0] as number[]].some(v => v); // (see `outOfReach`)
         before?.(L, grid);
         // The same text is a duplicate only in its own layer (the same feature from two tiles, or a road name that
         // repeats). Two layers can show the same text at one point, as in MapLibre.
@@ -640,7 +662,9 @@ export function placeLabels(
             for (const l of labels) {
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
                 const [ax, ay, depth] = tr.projectTile(it.id, l.x, l.y);
-                if (ax < -margin || ay < -margin || ax > tr.width + margin || ay > tr.height + margin) continue;
+                // (`ox` and `oy`: how far the anchor is outside the grown view.)
+                const ox = Math.max(-margin - ax, ax - tr.width - margin), oy = Math.max(-margin - ay, ay - tr.height - margin), outside = ox > 0 || oy > 0;
+                if (outside && (l.angle !== null || ox > band || oy > band)) continue;
                 // On the globe, a label behind the horizon is not placed, also when it may overlap (as in MapLibre GL JS).
                 if (tr.globeness) { const n = 2 ** it.id.z; if (tr.globe!.hidden(tr, (it.id.x + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) continue; }
                 if (tr.heightAt) { const n = 2 ** it.id.z; if (tr.occluded((it.id.x + it.id.w * n + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) continue; }
@@ -662,6 +686,10 @@ export function placeLabels(
                 let size = (L.p.size.dd ? l.size0 + (l.size1 - l.size0) * t : L.p.size.eval(tr.zoom)) * (flat ? flatSize(tr, depth) : persp), s = size / EM;
                 const alpha = L.p.opacity.dd ? 1 : L.p.opacity.eval(tr.zoom);
                 const meta = l.icon ? icons?.(l.icon.name) : undefined;
+                // A point label outside the grown view is skipped before it is shaped when its boxes cannot reach into it. This is
+                // known for a label on the screen without a translate, once it was shaped (see `LabelSrc.reach`).
+                const quick = outside && !moved && !flat && !(l.icon?.flat && (tr.pitch || tr.globeness));
+                if (quick && l.reach && l.reach[2] === shaper.generation && outOfReach(l, ox, oy, size, tpad, north, meta, persp)) continue;
                 let shaped = l.text ? shaper.shape(l.text, l.font, line ? 1e3 : l.maxWidth, l.spacing, l.lineHeight, l.size0) : null;
                 // `text-writing-mode` with `vertical`: the text in columns too, as in MapLibre GL JS (see `Shaped.columns`). Text
                 // that lies on the ground of a tilted map stays horizontal.
@@ -674,6 +702,7 @@ export function placeLabels(
                 let vstart = Infinity;
                 const hasText = !!shaped && (w > 0 || (l.spacing < 0 && shaped.lines.some(ln => !!ln.text)));
                 if (!hasText && !meta) continue;
+                if (quick && shaped && outOfReach(l, ox, oy, size, tpad, north, meta, persp, shaper.generation, shaped, vshaped)) continue;
                 // Direction of the line on screen, found by projecting a second point a little way along it.
                 let lineAngle = 0;
                 if (line) { const [bx, by] = tr.projectTile(it.id, l.x + Math.cos(l.angle!) * 64, l.y + Math.sin(l.angle!) * 64); lineAngle = Math.atan2(by - ay, bx - ax); }
@@ -888,7 +917,7 @@ export function placeLabels(
                         const i = k % n, overlap = k >= n;
                         if (vstart < n) [w, h] = i < vstart ? hd : vd;
                         const [dx, dy] = candidates[i], box = flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, flatSizes[0], flatSizes[1], tpad) : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn);
-                        if (!overlap && grid.hits(...box)) continue;
+                        if (outside && !inView(box) || !overlap && grid.hits(...box)) continue;
                         if (fitted && !overlap) {
                             const up = i >= vstart, f = fitAt(ic.fit, ax + dx, ay + dy, up);
                             if (grid.hits(...(flat ? fittedBox(ic.fit, i) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn + (up ? Math.PI / 2 : 0), ipad!, bturn)))) continue;
@@ -979,7 +1008,7 @@ export function placeLabels(
                         const g = flatSize(tr, depth) / k, ux = held.bx - cx, uy = held.by - cy, bc = Math.cos(base + rot), bs = Math.sin(base + rot);
                         box = groundBox(iw * g, ih * g, (point ? dx : ux * bc + uy * bs) * g, (point ? dy : uy * bc - ux * bs) * g);
                     }
-                    if (ic.overlap || !grid.hits(...box)) {
+                    if (!(outside && !inView(box)) && (ic.overlap || !grid.hits(...box))) {
                         iconBox = box;
                         icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, rect: [meta.x, meta.y, meta.width, meta.height], custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
                     } else if (!(hasText && (textBox || bent) && ic.optional)) continue; // (a required icon that is not placed drops its text too, as in MapLibre)
