@@ -2,6 +2,7 @@
 // They are a file of their own, so that a page that does not use them does not load them.
 import type {Map} from './map.ts';
 import {Evented} from './evented.ts';
+import {trustedHTML} from './trusted.ts';
 import {cls, ui, toggleClass, type Control, type ControlPosition} from './controls.ts';
 
 export const svg = (path: string, extra = '') => `<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" ${extra}>${path}</svg>`;
@@ -19,7 +20,7 @@ export function button(group: HTMLElement, name: string, label: string, icon: st
     b.setAttribute('aria-label', label);
     const s = b.appendChild(document.createElement('span'));
     s.className = cls('ctrl-icon');
-    s.innerHTML = icon;
+    s.innerHTML = trustedHTML(icon);
     // The page's CSS can arrive after the control (a bundler injects a <style>, a <link> loads later): check again when the
     // head gains a stylesheet or one loads, and stop when the button leaves the page (#770).
     const check = () => {

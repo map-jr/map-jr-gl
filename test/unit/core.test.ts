@@ -64,6 +64,15 @@ test('transform: tile cover is uniform when flat and up to pitch 60, and coarser
     assert.equal(camera().tileCover(0, 22, 256)[0].z, 15); // 256px tiles load one level deeper
 });
 
+test('transform: near the horizon the tile cover keeps the tiles behind the bottom edge whose buildings rise into view, as MapLibre GL JS does (#2719)', () => {
+    // The lists are `map.coveringTiles({tileSize: 512, maxzoom: 14})` of MapLibre GL JS on a 1024x768 map (measured
+    // 2026-12-02 in headless Chromium). At pitch 80 MapLibre GL JS culls the tiles against a box up to 500 m high, which
+    // keeps the row 6162 under the camera; at pitch 50 the bottom edge is far from the horizon and the ground decides.
+    const cover = (pitch: number) => { const t = new Transform(); t.width = 1024; t.height = 768; t.maxPitch = 85; t.set([-74.006, 40.7128], 14, 0, pitch); return t.tileCover(0, 14).map(t => t.key).sort().join(' '); };
+    assert.equal(cover(80), '11/602/768 11/603/768 12/1204/1538 12/1205/1538 12/1205/1539 12/1206/1538 12/1206/1539 12/1207/1538 14/4822/6160 14/4823/6160 14/4823/6161 14/4823/6162 14/4824/6160 14/4824/6161 14/4824/6162');
+    assert.equal(cover(50).split(' ').length, 11);
+});
+
 test('easing: bezier hits its endpoints and is monotonic', () => {
     const ease = bezier(0.25, 0.1, 0.25, 1);
     assert.equal(ease(0), 0); assert.equal(ease(1), 1);
@@ -95,6 +104,31 @@ test('colours: color(display-p3 ...) parses as in maplibre-style-spec (#2767)', 
         assert.ok(pre.every((v, i) => Math.abs(v - want[i]) < 1e-5), `${input}: got ${JSON.stringify(pre)}`);
     }
     for (const bad of ['color(display-p3 1 0)', 'color(srgb 1 0 0)', 'color(display-p3 1, 0, 0)', 'color(display-p3 1 0 0deg)']) assert.equal(parseColor(bad), null, bad);
+});
+
+test('colors: every format that the docs list parses, and a value that cannot be read is null (#2839)', () => {
+    const same = (input: string, want: number[]) => {
+        const got = parseColor(input);
+        assert.ok(got && got.every((v, i) => Math.abs(v - want[i]) < 1e-6), `${input}: got ${JSON.stringify(got)}`);
+    };
+    same('transparent', [0, 0, 0, 0]);
+    same('#f00', [1, 0, 0, 1]);
+    same('#f008', [1, 0, 0, 0x88 / 255]);
+    same('#ff0000', [1, 0, 0, 1]);
+    same('#ff000080', [1, 0, 0, 0x80 / 255]);
+    same('rgb(255, 0, 0)', [1, 0, 0, 1]);
+    same('rgba(255, 0, 0, 0.5)', [1, 0, 0, 0.5]);
+    same('rgb(255 0 0 / 50%)', [1, 0, 0, 0.5]);
+    same('rgb(100% 0% 0%)', [1, 0, 0, 1]);
+    same('hsl(120, 100%, 50%)', [0, 1, 0, 1]);
+    same('hsla(240, 100%, 50%, 0.5)', [0, 0, 1, 0.5]);
+    same('hsl(240deg 100% 50% / 25%)', [0, 0, 1, 0.25]);
+    same('  #FF0000  ', [1, 0, 0, 1]);
+    same('RGB(255, 0, 0)', [1, 0, 0, 1]);
+    same('oklab(62.8% 0.225 0.126)', [1, 0, 0, 1]);
+    same('oklch(62.8% 0.2577 29.23)', [1, 0, 0.00026076854947453264, 1]);
+    same('color(display-p3 1 1 1)', [1, 1, 1, 1]);
+    for (const bad of ['', 'nope', '#ff', '#fffff', '#ff0000f', '#ggg', 'rgb(1, 2)', 'lab(50% 40 59)', 'hwb(0 0 0)', 'color(srgb 1 0 0)', 'currentcolor']) assert.equal(parseColor(bad), null, bad);
 });
 
 test('colours: oklab() and oklch() parse, and interpolate-oklab and interpolate-oklch mix in OKLab, as in maplibre-style-spec (#2759)', () => {

@@ -88,6 +88,42 @@ for (const mode of renderers) {
     await page.unroute('**/slow-1449.png');
     check(`[${mode}] the first idle comes after the picture of an image source has loaded, and a picture that fails says so once (#1449)`,
         picture.idle && picture.px?.[0] > 200 && picture.px[1] < 60 && picture.said?.length === 1 && picture.said[0].includes('no-such-1449.png'), JSON.stringify(picture));
+    // #2346: at the `idle` after `setData` of another source, `getCanvas().toBlob()` in the `idle` listener and
+    // `map.toBlob()` give the map with its symbols (a red icon at the center), on Mercator and on the globe, with
+    // `preserveDrawingBuffer` as a page that reads the canvas writes it.
+    const symbolsAtIdle = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+        const red = async blob => {
+            const bmp = await createImageBitmap(blob), g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            const d = g.getImageData(0, 0, bmp.width, bmp.height).data;
+            let n = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) n++;
+            return Math.round(n / (bmp.width / 300) ** 2);
+        };
+        for (const projection of ['mercator', 'globe']) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 2, canvasContextAttributes: {preserveDrawingBuffer: true},
+                style: {version: 8, projection: {type: projection}, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}, o: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'o', type: 'circle', source: 'o', paint: {'circle-color': '#00f', 'circle-radius': 4}},
+                        {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'red'}}]}});
+            m.addImage('red', {width: 20, height: 20, data: new Uint8Array(20 * 20 * 4).map((_, i) => i % 4 === 0 || i % 4 === 3 ? 255 : 0)});
+            const idleBlob = () => new Promise(r => { m.once('idle', () => m.getCanvas().toBlob(r)); setTimeout(() => r(null), 15000); });
+            const first = await idleBlob();
+            const row = out[projection] = {first: first && await red(first)};
+            for (let k = 1; k <= 3; k++) {
+                const wait = idleBlob();
+                m.getSource('o').setData({type: 'Point', coordinates: [10 * k, 5 * k]});
+                const b = await wait;
+                row['canvas' + k] = b && await red(b);
+                row['map' + k] = await red(await m.toBlob());
+            }
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: at the idle after setData of another source, getCanvas().toBlob() and map.toBlob() give the map with its symbols, on Mercator and on the globe (#2346)`,
+        !symbolsAtIdle.error && Object.values(symbolsAtIdle).every(row => Object.values(row).every(n => n >= 300 && n <= 500)), JSON.stringify(symbolsAtIdle));
 
     // #1983: an image source whose corners make a concave shape is drawn as in MapLibre GL JS 6.17, in Mercator and on
     // the globe: the picture is stretched bilinearly, and the parts that the stretch turns over are not drawn. For these
@@ -3369,6 +3405,45 @@ for (const mode of renderers) {
         const on = await draw(true), off = await draw(false);
         check(`[${mode}] a vector source with sparse: true ${status === 404 ? 'draws the nearest tile above a tile that answers 404' : 'draws nothing for a tile that answers 204'}, and one without it draws nothing (#2761)`,
             (status === 404 ? on[0] > 200 && on[1] < 50 && on[3] === 255 : on[3] === 0) && off[3] === 0, JSON.stringify({on, off}));
+    }
+
+    // A sparse vector tile that expires and answers 404 on its reload draws the nearest tile above it, as a tile that answers
+    // 404 at its first load does (#2849). Tile 0/0/0 has layer `a` (red); the tiles of zoom 2 answer once with layer `b` (blue)
+    // and `max-age=1`, and then 404. The pixel is blue first and red after the reload. (MapLibre GL JS 6.20 requests the tiles
+    // above after the 404 but draws a transparent pixel; the check follows the documented behavior of `sparse`.)
+    {
+        const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
+        const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a];
+        const feature = [0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), 15])];
+        const tileOf = name => Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, name.charCodeAt(0), 0x12, ...len(feature), 0x28, 0x80, 0x20])]);
+        const path = `/sparse2849-${mode}/`, answered = new Set();
+        await page.route(u => u.pathname.startsWith(path), r => {
+            const url = r.request().url();
+            if (url.includes('/0/0/0.')) return r.fulfill({status: 200, contentType: 'application/x-protobuf', body: tileOf('a')});
+            if (answered.has(url) || !url.includes('/2/')) return r.fulfill({status: 404});
+            answered.add(url);
+            return r.fulfill({status: 200, contentType: 'application/x-protobuf', body: tileOf('b'), headers: {'cache-control': 'max-age=1'}});
+        });
+        const out = await page.evaluate(async ([path, mode]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {v: {type: 'vector', tiles: [location.origin + path + '{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 2, sparse: true}},
+                layers: [{id: 'a', type: 'fill', source: 'v', 'source-layer': 'a', paint: {'fill-color': '#f00'}}, {id: 'b', type: 'fill', source: 'v', 'source-layer': 'b', paint: {'fill-color': '#00f'}}]}});
+            const pixel = async () => {
+                const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                return Array.from(g.getImageData(Math.round(bmp.width * 0.4), Math.round(bmp.height * 0.4), 1, 1).data);
+            };
+            await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "a sparse tile that reloads as 404"')), 30000); });
+            const before = await pixel();
+            let after = before;
+            for (let i = 0; i < 100 && !(after[0] > 200 && after[2] < 50); i++) { await new Promise(r => setTimeout(r, 300)); m.triggerRepaint(); after = await pixel(); }
+            m.remove(); el.remove();
+            return {before, after};
+        }, [path, mode]);
+        check(`[${mode}] a sparse vector tile that expires and reloads as 404 draws the nearest tile above it (#2849)`,
+            out.before[2] > 200 && out.before[0] < 50 && out.after[0] > 200 && out.after[2] < 50 && out.after[3] === 255, JSON.stringify(out));
     }
 
     // A `*-translate` that is an expression or a function of the zoom is evaluated at the zoom of the map, as in

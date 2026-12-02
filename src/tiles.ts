@@ -35,7 +35,7 @@ export interface ElevationTile { width: number; height: number; pixels: Uint8Arr
 export interface ImageRequest { id: number; url: string }
 export interface ImageTile extends TileFetchState { image: ImageBitmap | null }
 /** `overscaled`: for a tile of the deepest level of its source, the zoom of the map that the tile is built for. */
-export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean;
+export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
     /** The map can show the globe: fills and lines are cut along a grid (see subdivide.ts). */ globe?: GlobeBuild;
     /**
      * After a change of feature state: only these layers, which read it, are built (see `rebuildState` in engine.ts). With
@@ -212,7 +212,7 @@ export class TileBuilder {
             const changed = req.state.changed && new Set(req.state.changed);
             if (changed && !layers.some(L => data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: {}, same: true};
         }
-        return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct);
+        return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom);
     }
     async loadIR(req: TileRequest): Promise<TileIR> {
         if (this.geo) await this.geo;

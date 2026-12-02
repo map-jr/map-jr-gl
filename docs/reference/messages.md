@@ -1118,7 +1118,7 @@ Worker rendering unavailable, using the main thread: <why>
 ```
 
 ```text
-<map-jr>: the attribute <attribute> cannot be read, so the element ignores it. Write "globe" or "mercator".
+<map-jr>: the attribute <attribute> cannot be read, so the element ignores it. Write "mercator", "globe", "equal-earth", "equirectangular", "identity" or the name of a projection of addProjection, for example "EPSG:3413".
 ```
 
 ## E893
@@ -1923,7 +1923,7 @@ Unsupported expression "<op>"
 
 ## E2265
 
-`Warning` `Main API` `Development build only`
+`Warning` `Both entries` `Development build only`
 
 ```text
 <call>: <faces> is not an object of font faces, so the map loads no font from it. Write an object by "text-font" name, such as {"Open Sans": "https://example.com/open-sans.woff2"}, or {"Open Sans": [{"url": "https://example.com/open-sans-latin.woff2", "unicode-range": ["U+0000-00FF"]}]}.
@@ -2011,6 +2011,22 @@ The map draws the first 1000 characters of a label, because the time to break a 
 
 ```text
 text-field: a label has more than 1000 characters, so the map draws its first 1000. Shorten the text that "text-field" gives.
+```
+
+## E2763
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E2763 https://map-jr.org/e/2763
+```
+
+`Development build`
+
+```text
+Popup.setHTML(): this page requires Trusted Types, and the HTML is a string. Pass a TrustedHTML from a policy of the page, or call setTrustedTypesPolicy() of @map-jr/map-jr-gl/maplibre-compat with that policy first.
 ```
 
 ## E2867
@@ -2567,6 +2583,22 @@ The contour source "<source>" has a tile whose lines cross the cells of its grid
 
 ```text
 Unsupported filter "<op>"
+```
+
+## E12763
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E12763 https://map-jr.org/e/12763
+```
+
+`Development build`
+
+```text
+The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribution, so the map shows none. Let the createHTML of the policy accept the HTML of the attribution of the sources.
 ```
 
 ## E20017

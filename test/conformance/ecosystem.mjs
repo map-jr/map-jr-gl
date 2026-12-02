@@ -120,7 +120,7 @@ const lines = ['# Plugins and frameworks', '',
     '## What is missing most often', '',
     ...table(['Missing', 'Kind', 'Packages', 'Names of the packages'], ['exports', 'methods', 'instance', 'events'].flatMap(kind => top(kind).map(([n, who]) => ['`' + n + '`', {exports: 'export', methods: 'method of `Map`', instance: 'method of an instance', events: 'event'}[kind], who.length, who.join(', ')])), [2]), '',
     '## What is accepted with no effect', '',
-    ...table(['Method of `Map`', 'Packages', 'Names of the packages'], top('inert').map(([n, who]) => ['`' + n + '`', who.length, who.join(', ')]), [1]), '',
+    ...top('inert').length ? [...table(['Method of `Map`', 'Packages', 'Names of the packages'], top('inert').map(([n, who]) => ['`' + n + '`', who.length, who.join(', ')]), [1]), ''] : ['No package uses a method that is accepted with no effect.', ''],
     '## Each package', ''];
 for (const group of Object.keys(PACKAGES)) {
     lines.push(`### ${group}`, '', ...table(['Package', 'Version', 'Methods in use', 'Exports in use', 'Events in use', 'Missing methods', 'Accepted, with no effect', 'Missing exports', 'Missing events', 'Missing methods of instances'],

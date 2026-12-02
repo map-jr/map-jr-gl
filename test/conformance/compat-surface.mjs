@@ -57,14 +57,19 @@ const methodsWithParents = (root, file, cls) => {
 };
 
 /** Reads the compat entry of the library at `root` (the folder that has `src/`). */
+/**
+ * The public setters of src/compat-map.ts that are accepted and have no effect: a method `set...` whose body is only a call of
+ * `this.unsupported(`. A setter that works and sits in the same section is not one of them (#1876).
+ */
+export function inertSetters(compat) {
+    return new Set(compat.split(/\n(?=    \S)/).filter(c => c.split('\n').length <= 3 && /this\.unsupported\(/.test(c)).map(c => c.match(/^    (set[A-Z]\w*)\(/)?.[1]).filter(Boolean));
+}
 export function compatSurface(root) {
     const src = file => readFileSync(path.join(root, 'src', file), 'utf8');
     const core = src('map.ts'), compat = src('compat-map.ts'), entry = src('maplibre-compat.ts');
     // The map of the entry is the core class and the class that extends it.
     const methods = new Set([...methodsOf(core, ['Map']), ...methodsOf(compat, ['Map'])]);
-    // The setters of the section "Accepted, with no effect" of src/compat-map.ts (the same rule as in api.mjs).
-    const section = compat.split('// ---- Accepted, with no effect ----')[1]?.split('\n\n')[0] ?? '';
-    const inert = new Set((section.match(/^    [a-z]\w*(?=\()/gm) ?? []).map(n => n.trim()).filter(n => /^set/.test(n)));
+    const inert = inertSetters(compat);
     const {values, types} = exportsOf(entry);
     // (The entry has `export type * from './compat-types.ts'`.)
     for (const name of exportsOf(src('compat-types.ts')).types) types.add(name);

@@ -164,6 +164,11 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **MapLibre GL JS:** An upright icon that is not a distance field (`sdf`) is drawn on whole device pixels, and its text on fractions of a pixel. While the map pans slowly, the text moves by up to one device pixel against its icon, for example the number on a road shield.
 - **This library (both entries):** At rest the icon is on whole device pixels in the same way. While the map moves, the icon of a label that has text is drawn on fractions of a pixel with a filtered texture, so it moves with its text, and its outlines can look slightly softer. About 200 ms after the last move the icon moves back onto whole device pixels, by at most half a device pixel. An icon without text stays on whole device pixels while the map moves, as in MapLibre GL JS.
 
+### Labels outside the view
+
+- **MapLibre GL JS:** A label is placed when its box reaches into the view grown by 100 pixels on each side, wherever its anchor is.
+- **This library (both entries):** The same rule applies to a label at a point whose anchor is at most 300 pixels outside the view. A label at a point whose anchor is further out is not placed, even when a large `text-offset` or `icon-offset` would bring its box into the view. A label along a line is placed only when its anchor is at most 100 pixels outside the view.
+
 ### Feature queries
 
 - **MapLibre GL JS:** `queryRenderedFeatures` and `querySourceFeatures` return their result synchronously.
@@ -190,6 +195,11 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 
 - **MapLibre GL JS:** Applied step by step.
 - **This library:** A paint value that is the same for all of a layer is applied immediately. Other changes build the tiles of that source again. The old tiles stay on the screen until the new tiles are ready.
+
+### Color values
+
+- **MapLibre GL JS:** `rgb()` and `hsl()` accept one separator style at a time (all commas, or spaces with an optional `/` before the alpha), `hsl()` needs `%` after the saturation and the lightness, and a channel or an alpha outside its range is clamped.
+- **This library:** Both entries read the same formats as MapLibre GL JS (see [Color values](description.md#color-values)), but the parser of `rgb()` and `hsl()` is more lenient. It also reads a mix of separators such as `rgb(255, 0 0)` and an alpha with no `/` such as `rgb(255 0 0 0.5)`. It does not clamp a channel or an alpha of `rgb()` or `hsl()`. Write colors in the form and the range of MapLibre GL JS, because the result for the other forms is not defined.
 
 ### 3D terrain
 
@@ -266,7 +276,7 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 ### A vector tile that the server does not have, and the source property `sparse`
 
 - **MapLibre GL JS:** A `vector` source with `sparse: true` (in the style or in its TileJSON) draws the nearest ancestor tile in place of a tile that the server answers with 404, at most 10 levels up and not above `minzoom`. MapLibre GL JS 6.20 does this for 404 only: a response of 204 stays an empty tile there. Without `sparse`, a 404 leaves the area blank.
-- **This library (both entries):** The same: with `sparse: true`, a tile with a 404 response, or without a tile in a PMTiles archive, is drawn from the nearest ancestor tile that has data, the way a raster tile that the server does not have is (see above). A 204 is an empty tile and draws nothing. MapLibre GL JS cuts the ancestor to the missing tile; this library draws the ancestor clipped to the area of the missing tile, so the lines and labels of the ancestor are those of its own zoom. A source without `sparse` leaves the area blank.
+- **This library (both entries):** The same: with `sparse: true`, a tile with a 404 response, or without a tile in a PMTiles archive, is drawn from the nearest ancestor tile that has data, the way a raster tile that the server does not have is (see above). A 204 is an empty tile and draws nothing. MapLibre GL JS cuts the ancestor to the missing tile; this library draws the ancestor clipped to the area of the missing tile, so the lines and labels of the ancestor are those of its own zoom. A source without `sparse` leaves the area blank. A tile that expires and answers 404 on its reload is drawn from the ancestor too. MapLibre GL JS 6.20 requests the ancestors after such a reload and still draws nothing there.
 
 ### An empty tile (204) and the source property `emptyResponse`
 
@@ -323,6 +333,15 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 
 - **MapLibre GL JS:** Rotation, pitch alignment, offsets, class names.
 - This library does the same methods. `pitchAlignment: 'map'` lays a marker on the ground of a map with pitch, and `'auto'` takes the value of `rotationAlignment`, as in MapLibre GL JS. The markers of the description (`MapDescription`) of `@map-jr/map-jr-gl` have no rotation or pitch alignment and stay upright on the screen. `Popup` has the options `focusAfterOpen`, `closeOnMove`, `trackPointer`, `subpixelPositioning` and `padding` with the defaults of MapLibre GL JS, and the methods `trackPointer()`, `setSubpixelPositioning()` and `setPadding()`. A popup without `anchor` chooses its anchor as MapLibre GL JS does: `top` when it is closer than its height to the padded top edge, `bottom` when it is that close to the padded bottom edge, and `left` or `right` when it is closer than half its width to the padded left or right edge. The parts combine (`top-left`, for example), and a popup that is near no edge takes `bottom`. `Marker` has the option `subpixelPositioning` (default `false`) and the method `setSubpixelPositioning()`, which returns the marker, as in MapLibre GL JS. With the default, the marker is on fractions of a pixel while the map moves and on a whole pixel after `moveend`, and `setLngLat()` writes a whole pixel even while the map moves, as in MapLibre GL JS. A popup without `subpixelPositioning` is on whole pixels in every frame, as in MapLibre GL JS. An element of `overlay()` of `@map-jr/map-jr-gl` is placed at subpixel positions in every frame and is never rounded to whole pixels. A popup that follows the pointer moves with the mouse and not with a touch, as in MapLibre GL JS. With the worker renderer, a marker or popup moves in the same frame as the map during a drag, but it can trail an `easeTo`, `flyTo`, a fling or a pinch by about one frame, because the page learns the camera from the worker after the frame. A symbol layer never trails. See [How closely an element of the page follows the map](map.md#overlay).
+
+### Trusted Types
+
+- MapLibre GL JS passes the attribution and the URL of its worker through the policy of `setTrustedTypesPolicy`, and
+  `Popup.setHTML` does not use that policy. Without a policy, a page with `require-trusted-types-for 'script'` blocks
+  its worker and its attribution.
+- This library also passes the HTML of `Popup.setHTML` through that policy. Without a policy, it uses its own policy
+  `map-jr-gl` for its icons, its attribution and its worker files, so that such a page works with no call. See
+  [Trusted Types](../guide/loading.md#trusted-types).
 
 ### `Point`
 
@@ -676,14 +695,14 @@ The table counts the 139 public methods of the MapLibre `Map` class in the entry
 
 | Methods of `Map` | Number | Share |
 |---|---:|---:|
-| Available | 136 | 97.8% |
-| Accepted, with no effect | 3 | 2.2% |
+| Available | 139 | 100.0% |
+| Accepted, with no effect | 0 | 0.0% |
 | Not available | 0 | 0.0% |
 | Only in this library | 12 |  |
 | Internal to MapLibre GL JS, not counted | 18 |  |
 
-- **Available:** `addControl`, `addImage`, `addLayer`, `addSource`, `addSprite`, `areTilesLoaded`, `calculateAnchoredCameraOptions`, `calculateCameraOptionsFromCameraLngLatAltRotation`, `calculateCameraOptionsFromTo`, `cameraForBounds`, `coveringTiles`, `easeTo`, `fire`, `fitBounds`, `fitScreenCoordinates`, `flyTo`, `getAnisotropicFilterPitch`, `getBearing`, `getBounds`, `getCameraTargetElevation`, `getCanvas`, `getCanvasContainer`, `getCenter`, `getCenterClampedToGround`, `getCenterElevation`, `getContainer`, `getFeatureState`, `getFilter`, `getFontFaces`, `getGlobalState`, `getGlyphs`, `getImage`, `getLayer`, `getLayersOrder`, `getLayoutProperty`, `getLight`, `getMaxBounds`, `getMaxPitch`, `getMaxZoom`, `getMinPitch`, `getMinZoom`, `getPadding`, `getPaintProperty`, `getPitch`, `getPixelRatio`, `getProjection`, `getRenderWorldCopies`, `getRoll`, `getSky`, `getSource`, `getSprite`, `getStyle`, `getStyleUrl`, `getTerrain`, `getTransformRequest`, `getVerticalFieldOfView`, `getZoom`, `getZoomSnap`, `hasControl`, `hasImage`, `isMoving`, `isRotating`, `isSourceLoaded`, `isStyleLoaded`, `isZooming`, `jumpTo`, `listImages`, `listens`, `loadImage`, `loaded`, `moveLayer`, `off`, `on`, `once`, `panBy`, `panTo`, `project`, `queryRenderedFeatures`, `querySourceFeatures`, `queryTerrainElevation`, `redraw`, `refreshTiles`, `remove`, `removeControl`, `removeFeatureState`, `removeImage`, `removeLayer`, `removeSource`, `removeSprite`, `resetNorth`, `resetNorthPitch`, `resize`, `rotateTo`, `setAnisotropicFilterPitch`, `setBearing`, `setCenter`, `setEventedParent`, `setFeatureState`, `setFilter`, `setFontFaces`, `setGlobalStateProperty`, `setGlyphs`, `setLayerZoomRange`, `setLayoutProperty`, `setLight`, `setMaxBounds`, `setMaxPitch`, `setMaxZoom`, `setMinPitch`, `setMinZoom`, `setMissingStyleImageResolver`, `setPadding`, `setPaintProperty`, `setPitch`, `setPixelRatio`, `setProjection`, `setRenderWorldCopies`, `setRoll`, `setSky`, `setSourceTileLodParams`, `setSprite`, `setStyle`, `setTerrain`, `setTransformCameraUpdate` (with `renderer: 'main'`), `setTransformConstrain`, `setTransformRequest`, `setZoom`, `setZoomSnap`, `snapToNorth`, `stop`, `triggerRepaint`, `unproject`, `updateImage`, `zoomIn`, `zoomOut`, `zoomTo`
-- **Accepted, with no effect** (a value that the library cannot do gives one warning): `setCenterClampedToGround`, `setCenterElevation`, `setVerticalFieldOfView`
+- **Available:** `addControl`, `addImage`, `addLayer`, `addSource`, `addSprite`, `areTilesLoaded`, `calculateAnchoredCameraOptions`, `calculateCameraOptionsFromCameraLngLatAltRotation`, `calculateCameraOptionsFromTo`, `cameraForBounds`, `coveringTiles`, `easeTo`, `fire`, `fitBounds`, `fitScreenCoordinates`, `flyTo`, `getAnisotropicFilterPitch`, `getBearing`, `getBounds`, `getCameraTargetElevation`, `getCanvas`, `getCanvasContainer`, `getCenter`, `getCenterClampedToGround`, `getCenterElevation`, `getContainer`, `getFeatureState`, `getFilter`, `getFontFaces`, `getGlobalState`, `getGlyphs`, `getImage`, `getLayer`, `getLayersOrder`, `getLayoutProperty`, `getLight`, `getMaxBounds`, `getMaxPitch`, `getMaxZoom`, `getMinPitch`, `getMinZoom`, `getPadding`, `getPaintProperty`, `getPitch`, `getPixelRatio`, `getProjection`, `getRenderWorldCopies`, `getRoll`, `getSky`, `getSource`, `getSprite`, `getStyle`, `getStyleUrl`, `getTerrain`, `getTransformRequest`, `getVerticalFieldOfView`, `getZoom`, `getZoomSnap`, `hasControl`, `hasImage`, `isMoving`, `isRotating`, `isSourceLoaded`, `isStyleLoaded`, `isZooming`, `jumpTo`, `listImages`, `listens`, `loadImage`, `loaded`, `moveLayer`, `off`, `on`, `once`, `panBy`, `panTo`, `project`, `queryRenderedFeatures`, `querySourceFeatures`, `queryTerrainElevation`, `redraw`, `refreshTiles`, `remove`, `removeControl`, `removeFeatureState`, `removeImage`, `removeLayer`, `removeSource`, `removeSprite`, `resetNorth`, `resetNorthPitch`, `resize`, `rotateTo`, `setAnisotropicFilterPitch`, `setBearing`, `setCenter`, `setCenterClampedToGround`, `setCenterElevation`, `setEventedParent`, `setFeatureState`, `setFilter`, `setFontFaces`, `setGlobalStateProperty`, `setGlyphs`, `setLayerZoomRange`, `setLayoutProperty`, `setLight`, `setMaxBounds`, `setMaxPitch`, `setMaxZoom`, `setMinPitch`, `setMinZoom`, `setMissingStyleImageResolver`, `setPadding`, `setPaintProperty`, `setPitch`, `setPixelRatio`, `setProjection`, `setRenderWorldCopies`, `setRoll`, `setSky`, `setSourceTileLodParams`, `setSprite`, `setStyle`, `setTerrain`, `setTransformCameraUpdate` (with `renderer: 'main'`), `setTransformConstrain`, `setTransformRequest`, `setVerticalFieldOfView`, `setZoom`, `setZoomSnap`, `snapToNorth`, `stop`, `triggerRepaint`, `unproject`, `updateImage`, `zoomIn`, `zoomOut`, `zoomTo`
+- **Accepted, with no effect** (a value that the library cannot do gives one warning): none
 - **Only in this library:** `addFonts`, `getAttributions`, `getTransformForUpdate`, `isLocationOccluded`, `isPitching`, `isRolling`, `queryElevation`, `queryFeatures`, `querySource`, `setCursor`, `toBlob`, `turnPending`
 - **Not available:** none
 - **Internal to MapLibre GL JS, not counted** (the declaration tags the method `@internal`, or only the class `Camera` has it, which the package does not export): `applyStateChange`, `applyTerrainChange`, `applyUpdatedState`, `cameraForScreenBox`, `captureRotationPivot`, `followTerrain`, `getStateForUpdate`, `holdElevation`, `isHoldingElevation`, `isPitching`, `isRolling`, `migrateProjection`, `moveCenterOntoTerrain`, `orbitRotationPivot`, `putCenterBackOnTerrain`, `releaseElevation`, `setConstrainOverride`, `setProjectionTransition`

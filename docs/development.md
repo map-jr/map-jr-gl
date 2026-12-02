@@ -443,7 +443,7 @@ Every change goes through a pull request. The workflow `CI` (`.github/workflows/
 | Job | What it runs |
 |---|---|
 | `checks` | `pnpm build` (type check, build, type declarations), `pnpm test:package` (the tarball: `publint`, `arethetypeswrong`, each file that `package.json` names, the source maps, and an application that builds against it), and `pnpm test` (unit tests, expression and API floors, size budgets, examples, consistency of code and documentation) |
-| `browser` | Passes when the four browser jobs below passed, or when all were skipped. This is the name of the required check. |
+| `browser` | Passes when the four browser jobs below passed, or when all were skipped (always, on a pull request). This is the name of the required check. |
 | `browser-interact-main` | In Chromium: `test/interact.mjs` with `RENDERER=main` (timeout 20 minutes) |
 | `browser-interact-worker` | In Chromium: `test/interact.mjs` with `RENDERER=worker` (timeout 20 minutes) |
 | `browser-host-main` | In Chromium: `test/host.mjs` with `RENDERER=main` (timeout 20 minutes) |
@@ -457,15 +457,17 @@ the loop for the main renderer and every check after it. Without the variable a 
 `pnpm test:browser` is the same as before. Another value fails the suite with a message. A suite that fails is run one more
 time, because the tiles come from the live network. A test that fails two times fails the job.
 
-A pull request runs `browser` and `render` only when it needs them. The job `changes` reads the changed files:
+The four browser jobs run only in the merge queue (`merge_group`) and on a push to `main`, not on a pull request
+(#2902). Run the suites that your change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`).
+A pull request runs `render` only when it needs it. The job `changes` reads the changed files:
 
-- The browser jobs are skipped when every changed file is a document (`docs/`, a `.md` file, a license file, an issue template).
+- The browser jobs are skipped on every pull request.
 - `render` runs only when a file that the built files or the render tests are made from changed: `src/`, `build.mjs`,
   `package.json`, `pnpm-lock.yaml`, `tsconfig*.json`, `scripts/private-names.mjs`, `test/conformance/render*` or
   `.github/workflows/ci.yml`.
 
 A skipped job counts as passed for a required check. The job `browser` runs always and passes when the browser jobs
-were skipped. A push to `main` runs all of the jobs.
+were skipped. A group of the merge queue and a push to `main` run all of the jobs.
 
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
 documentation, when a field, a member, an export or an event of the main API is not in its page of `docs/reference/`,

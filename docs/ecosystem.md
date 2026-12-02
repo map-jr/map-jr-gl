@@ -11,7 +11,7 @@ method on that name in the same file (for example `const gc = new maplibregl.Geo
 The script reads the code as text. It does not run the packages. So a package with "none" in each column can still
 have a problem, and a method in the list is possibly used only in a part of the package that you do not use.
 
-**26 of 27 packages** use only parts of the API that this library has.
+**25 of 27 packages** use only parts of the API that this library has.
 
 A missing method throws a `TypeError` when the package calls it. A method that is "accepted, with no effect" exists and
 does nothing, so the package goes on, and it does not count as missing. Most of these methods warn once when they get a
@@ -26,7 +26,7 @@ it reads the private `map.transform` of MapLibre GL JS, which the compat map has
 These plugins were run with this library in a browser by `node test/conformance/plugins.mjs --write`. Each one has a
 short scenario in `test/conformance/plugins/`. The plugin imports `maplibre-gl` and gets this library.
 
-**16 of 17 scenarios pass.**
+**17 of 17 scenarios pass.**
 
 | Scenario | Plugin | Result |
 |---:|---|---|
@@ -37,9 +37,9 @@ short scenario in `test/conformance/plugins/`. The plugin imports `maplibre-gl` 
 | 5 | pmtiles 4.5.0 | Pass |
 | 6 | maplibre-gl-opacity 1.8.0 | Pass |
 | 7 | @maplibre/maplibre-gl-inspect 1.9.0 | Pass |
-| 8 | @watergis/maplibre-gl-export 6.0.0 | Pass |
+| 8 | @watergis/maplibre-gl-export 6.1.0 | Pass |
 | 9 | @vis.gl/react-maplibre 8.1.3, react 19.3.1, react-dom 19.3.1 | Pass |
-| 10 | @vis.gl/react-maplibre 8.1.3, react 19.3.1, react-dom 19.3.1 | Fail |
+| 10 | @vis.gl/react-maplibre 8.1.3, react 19.3.1, react-dom 19.3.1 | Pass |
 | 11 | @indoorequal/vue-maplibre-gl 9.0.1, vue 3.5.46 | Pass |
 | 12 | @deck.gl/mapbox 9.4.2, @deck.gl/layers 9.4.2, @deck.gl/core 9.4.2 | Pass |
 | 13 | @maplibre/maplibre-gl-geocoder 1.9.5 | Pass |
@@ -59,7 +59,7 @@ What each scenario found:
 7. the inspect view is on; the style has 49 layers
 8. the control is in the page (an export of an image is not tested)
 9. events: move, load; layer from <Layer>: true; marker: true; control: true; popup: true; zoom after jumpTo: 13.00
-10. default renderer: drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.01685° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it. renderer 'main': drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.00000° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it Errors: Error: Minified React error #185; visit https://react.dev/errors/185 for the full message or use the non-minified dev environment for full errors and additional
+10. default renderer: drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.01405° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it. renderer 'main': drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.00000° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it
 11. events: load; layer from <MglCircleLayer>: true; marker: true; control: true
 12. deck.gl canvas: true; frames drawn: 3 then 4; the point at the map center was picked there: true
 13. the control is in the page: true; result: Eiffel Tower; the map went to the place: true; marker: true
@@ -167,7 +167,7 @@ table were not examined.
 | `DoubleClickZoomHandler` | export | 1 | @maptiler/sdk |
 | `DragPanHandler` | export | 1 | @maptiler/sdk |
 | `DragRotateHandler` | export | 1 | @maptiler/sdk |
-| `importScriptInWorkers` | export | 1 | @maptiler/sdk |
+| `ErrorEvent` | export | 1 | svelte-maplibre |
 | `KeyboardHandler` | export | 1 | @maptiler/sdk |
 | `ScrollZoomHandler` | export | 1 | @maptiler/sdk |
 | `Style` | export | 1 | @maptiler/sdk |
@@ -178,12 +178,7 @@ table were not examined.
 
 ## What is accepted with no effect
 
-| Method of `Map` | Packages | Names of the packages |
-|---|---:|---|
-| `setCenterClampedToGround` | 1 | svelte-maplibre-gl |
-| `setCenterElevation` | 1 | @maplibre/ngx-maplibre-gl |
-| `setRoll` | 1 | @maptiler/sdk |
-| `setVerticalFieldOfView` | 1 | svelte-maplibre-gl |
+No package uses a method that is accepted with no effect.
 
 ## Each package
 
@@ -209,7 +204,7 @@ table were not examined.
 |---|---|---:|---:|---:|---|---|---|---|---|
 | @maplibre/maplibre-gl-compare | 0.5.0 | 11 | 0 | 2 | none | none | none | none | none |
 | @maplibre/maplibre-gl-inspect | 1.9.0 | 7 | 1 | 6 | none | none | none | none | none |
-| @watergis/maplibre-gl-export | 6.0.0 | 29 | 2 | 2 | none | none | none | none | none |
+| @watergis/maplibre-gl-export | 6.1.0 | 29 | 2 | 2 | none | none | none | none | none |
 | maplibre-gl-opacity | 1.8.0 | 2 | 0 | 0 | none | none | none | none | none |
 | @mapbox/mapbox-gl-sync-move | 0.4.0 | 7 | 0 | 1 | none | none | none | none | none |
 | maplibre-gl-basemaps | 0.1.3 | 5 | 0 | 1 | none | none | none | none | none |
@@ -234,7 +229,7 @@ table were not examined.
 | @vis.gl/react-maplibre | 8.1.3 | 48 | 15 | 6 | none | none | none | none | none |
 | vue-maplibre-gl | 5.6.1 | 40 | 6 | 17 | none | none | none | none | none |
 | @indoorequal/vue-maplibre-gl | 9.0.1 | 39 | 9 | 5 | none | none | none | none | none |
-| svelte-maplibre-gl | 2.2.1 | 55 | 26 | 5 | none | `setCenterClampedToGround`, `setVerticalFieldOfView` | none | none | none |
-| svelte-maplibre | 2.0.1 | 37 | 19 | 26 | none | none | none | none | none |
-| @maplibre/ngx-maplibre-gl | 22.3.1 | 51 | 11 | 46 | none | `setCenterElevation` | none | none | none |
-| @maptiler/sdk | 5.0.0 | 71 | 57 | 20 | none | `setRoll` | `BoxZoomHandler`, `CooperativeGesturesHandler`, `DoubleClickZoomHandler`, `DragPanHandler`, `DragRotateHandler`, `KeyboardHandler`, `ScrollZoomHandler`, `Style`, `TwoFingersTouchPitchHandler`, `TwoFingersTouchRotateHandler`, `TwoFingersTouchZoomHandler`, `TwoFingersTouchZoomRotateHandler`, `addSourceType`, `importScriptInWorkers` | none | none |
+| svelte-maplibre-gl | 2.2.1 | 55 | 26 | 5 | none | none | none | none | none |
+| svelte-maplibre | 2.1.0 | 37 | 21 | 30 | none | none | `ErrorEvent` | none | none |
+| @maplibre/ngx-maplibre-gl | 22.3.1 | 51 | 11 | 46 | none | none | none | none | none |
+| @maptiler/sdk | 5.0.0 | 71 | 57 | 20 | none | none | `BoxZoomHandler`, `CooperativeGesturesHandler`, `DoubleClickZoomHandler`, `DragPanHandler`, `DragRotateHandler`, `KeyboardHandler`, `ScrollZoomHandler`, `Style`, `TwoFingersTouchPitchHandler`, `TwoFingersTouchRotateHandler`, `TwoFingersTouchZoomHandler`, `TwoFingersTouchZoomRotateHandler`, `addSourceType` | none | none |

@@ -1,4 +1,7 @@
-// @vis.gl/react-maplibre (the MapLibre part of react-map-gl) with a controlled map: `viewState` and `onMove`. MapLibre
+// @vis.gl/react-maplibre (the MapLibre part of react-map-gl) with a controlled map: `{...viewState}` and `onMove`, as the
+// documentation of react-map-gl writes it. (The prop `viewState` without `width` and `height` makes react-map-gl call
+// `map.resize()` in each render, which fires `move`, so `onMove` sets the state again: React then stops with error #185,
+// with MapLibre GL JS too; #1961.) MapLibre
 // GL JS calls the function that react-map-gl gives to `setTransformCameraUpdate` before each frame, so that the map
 // never draws a camera that differs from `viewState`. The scenario checks three cases: a drag that the state follows,
 // a change of the state from outside, and an `onMove` that keeps the latitude below a limit. It runs with the default
@@ -18,7 +21,7 @@ async function one({lib, wait, style, mouse}, renderer) {
     const App = () => {
         const [viewState, set] = React.useState({longitude: -74.0065, latitude: 40.7085, zoom: 12});
         setView = set; view = viewState;
-        return h(Map, {mapLib: lib, ...renderer && {renderer}, mapStyle: style, viewState, style: {width: '100%', height: '100%'}, ref: r => { ref = r; }, onLoad: () => { loaded = true; },
+        return h(Map, {mapLib: lib, ...renderer && {renderer}, mapStyle: style, ...viewState, style: {width: '100%', height: '100%'}, ref: r => { ref = r; }, onLoad: () => { loaded = true; },
             onMove: e => set({...e.viewState, latitude: Math.min(e.viewState.latitude, limit)})});
     };
     const root = createRoot(el);

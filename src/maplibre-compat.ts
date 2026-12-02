@@ -185,6 +185,12 @@ export const getMaxParallelImageRequests = () => imageRequests;
 export const setRTLTextPlugin = (_url: string, _lazy?: boolean) => Promise.resolve();
 export const getRTLTextPluginStatus = () => 'loaded';
 /**
+ * Sets the Trusted Types policy that the library uses on a page with `require-trusted-types-for 'script'`, or removes
+ * it with `undefined`. `Popup.setHTML` passes its HTML through the policy's `createHTML`, and the library's icons, the
+ * attribution and the worker files go through it in place of the library's own policy `map-jr-gl`.
+ */
+export {setPagePolicy as setTrustedTypesPolicy, type TrustedTypesPolicy} from './trusted.ts';
+/**
  * The settings object of MapLibre GL JS. `REGISTERED_PROTOCOLS` lists the protocols of `addProtocol` (a copy: write
  * with `addProtocol`). The other two are read and written like `getMaxParallelImageRequests` and `getWorkerUrl`.
  */

@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {apiBlock} from './report.mjs';
-import {compatSurface} from './compat-surface.mjs';
+import {compatSurface, inertSetters} from './compat-surface.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 /**
@@ -33,8 +33,8 @@ const internal = new Set([...publicMethods(dts, ['Map', 'Map$1', 'Evented'], tru
 const theirs = new Set([...declared].filter(n => !internal.has(n)));
 // (The map of the entry maplibre-compat: the core class and the class that extends it.)
 const ours = new Set([...publicMethods(path.join(root, 'src/map.ts'), ['Map']), ...publicMethods(path.join(root, 'src/compat-map.ts'), ['Map'])]);
-// Methods that are accepted and have no effect (see "Accepted, with no effect" in src/compat-map.ts) are counted apart.
-const inert = new Set(readFileSync(path.join(root, 'src/compat-map.ts'), 'utf8').split('// ---- Accepted, with no effect ----')[1].split('\n\n')[0].match(/^    [a-z]\w*(?=\()/gm).map(n => n.trim()).filter(n => /^set/.test(n)));
+// Methods that are accepted and have no effect are counted apart (see "Accepted, with no effect" in src/compat-map.ts).
+const inert = inertSetters(readFileSync(path.join(root, 'src/compat-map.ts'), 'utf8'));
 const have = [...theirs].filter(n => ours.has(n) && !inert.has(n)).sort(), accepted = [...theirs].filter(n => ours.has(n) && inert.has(n)).sort(), missing = [...theirs].filter(n => !ours.has(n)).sort();
 const extra = [...ours].filter(n => !theirs.has(n)).sort(), notCounted = [...internal].sort();
 console.log(`MapLibre Map API coverage: ${have.length} of ${theirs.size} methods (${(100 * have.length / theirs.size).toFixed(0)}%)`);

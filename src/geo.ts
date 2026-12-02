@@ -563,6 +563,11 @@ export class Transform {
         const ppm = this.pixelsPerMetre, d = this.cameraDistance, cam = d * Math.cos(this.pitch * Math.PI / 180), gap = 0.4 * Math.max(Math.abs(cam), 0.01 * d);
         const zs = this.groundRange ? this.groundRange.map(h => (h - this.elevation) * ppm) : [this.flatZ], below = zs[0] < cam;
         const planes = zs.map(z => below ? Math.min(cam - gap, z) : Math.max(cam + gap, z));
+        // Without 3D terrain, as the bottom edge of the view nears the horizon (within 15°), the area also covers a plane
+        // up to 500 m above the center (at most at the camera, which `screenToMerc` keeps apart), so that the tiles
+        // behind the bottom edge whose buildings rise into view stay (MapLibre GL JS's getElevationForTileCulling; #2719).
+        const near = clamp((15 - 89.25 + this.pitch + this.fov * 90 / Math.PI) / 15, 0, 1);
+        if (!this.groundRange && near && below) planes.push(Math.min(cam, near * 500 * ppm));
         return planes.map(z => this.screenArea(z).map(([x, y]) => this.screenToMerc(x, y, z)));
     }
 
