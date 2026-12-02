@@ -142,6 +142,75 @@ The page script and the worker file must come from the same version of the packa
 a worker file of another version, the map still starts, but it can fail later. Serve both files from the same
 version, or set `workerUrl` to the worker file of the version of the page script.
 
+## Offline and with a service worker
+
+A map that loses the network keeps what it has loaded. Each kind of file behaves differently when its request fails.
+
+| File | When its request fails |
+|---|---|
+| Tile | The map requests the tile again, as the next paragraphs describe. The tiles that are loaded stay drawn. |
+| Style | The map reports one error and does not request the style again. The map does not become `loaded` until a style loads. |
+| Glyph file | The map draws the text with the fonts of the device. It reports no error and does not request the file again, also after the network is back. |
+| Worker file | The map draws on the main thread when it can load the renderer from the page script, and otherwise it does not start. See [When a worker cannot start](#when-a-worker-cannot-start). |
+
+After a failed request, the map requests a tile again 0.5 s, 1 s and 2 s later, and then every 15 s while the view needs
+the tile. A response with the status 5xx is retried in the same way as a lost connection. A response with the status 404
+is not an error: the map treats the tile as empty and does not request it again.
+
+A tile that fails is reported once to `onError` of `@map-jr/map-jr-gl` and to the `error` event of
+`@map-jr/map-jr-gl/maplibre-compat`, at its first failure. The retries report nothing. The map reports `loaded` and
+`idle` after the third retry has failed, about 3.5 s after the first request, and the later retries run in the
+background. A tile that arrives on a later retry is drawn without any call.
+
+To load a style again after its request failed, call `setStyle` with the URL in `@map-jr/map-jr-gl/maplibre-compat`.
+In `@map-jr/map-jr-gl`, `update` with the same URL loads nothing, so pass a different URL, for example one with a
+query string, or destroy the map and create it again.
+
+### A service worker
+
+The requests of the tile workers and of the worker of the renderer go through the service worker of the page in the
+same way as the requests of the page. A service worker can therefore answer the style, the tiles, the glyph files and
+the files of the library from its cache, and a page that reloads offline draws the map in both entries, with the
+worker renderer. This service worker tries the network first and keeps a copy of each answer:
+
+```js
+// sw.js: register it with navigator.serviceWorker.register('/sw.js').
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', event =>
+  event.waitUntil(self.clients.claim()),
+);
+self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
+  event.respondWith(
+    (async () => {
+      const cache = await caches.open('map-v1');
+      try {
+        const response = await fetch(event.request);
+        if (response.ok) cache.put(event.request, response.clone());
+        return response;
+      } catch {
+        const copy = await cache.match(event.request);
+        if (copy) return copy;
+        throw new Error('offline and not cached');
+      }
+    })(),
+  );
+});
+```
+
+The cache must hold each file that the map loads, or the map does not start offline:
+
+- The page script and its parts, and `map-jr-gl-worker.js` with its parts. A worker loads a part when a map needs it,
+  so a part that no map has needed yet is not in a cache that fills from use. Copy the files of the
+  [table above](#serve-the-worker-files-yourself) into the cache when the service worker installs.
+- When the worker file is missing offline, the map loads the renderer into the page as `map-jr-gl-engine-entry-<hash>.js`.
+  When that file is also missing, the map does not start and reports the failed import to `onError` or to the `error` event.
+- A service worker controls a page only after the first reload that follows its registration. The first load of a page
+  does not go through it.
+
+A service worker that answers a tile request with the status 503 gets the retries above. One that answers with the
+status 404 makes the map treat the tile as empty.
+
 ## Preload the parts of the page script
 
 The browser finds the names of the parts only after it has read the file of the entry. When a page loads the files
