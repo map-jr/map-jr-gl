@@ -84,6 +84,27 @@ test('a label on the ground of the globe is placed when some of its glyphs are b
     assert.equal(along[0], 0, `the glyph behind the horizon is not drawn: ${along.map((v: number) => v.toFixed(2))}`);
     assert.ok(along.slice(1).every((v: number) => v > 0), 'the glyphs in front of the horizon are drawn');
     assert.deepEqual(place(true, line, [0, 39], 2, 512, 0, true, {'text-pitch-alignment': 'viewport'}), [], 'text on the screen is hidden');
-    // Seen from 40° N, every glyph is behind the horizon, and the label is hidden.
-    assert.deepEqual(place(true, line, [0, 40], 2, 512, 0, true), [], 'seen from 40° N, the label is hidden');
+    // Seen from 48° N, the anchor and eight glyphs are behind the horizon, and the label is placed (#2686). Seen from
+    // 51° N, every glyph is behind the horizon, and the label is hidden.
+    const [far] = place(true, line, [0, 48], 2, 512, 0, true);
+    assert.ok(far?.behind && far.ground.filter((_: number, i: number) => i % 3 === 0).filter((v: number) => v > 0).length === 3, 'seen from 48° N, three glyphs are drawn');
+    assert.deepEqual(place(true, line, [0, 51], 2, 512, 0, true), [], 'seen from 51° N, the label is hidden');
+});
+
+test('a label on the ground of the globe is placed when its anchor is behind the horizon and some of its glyphs are in front, as in MapLibre GL JS (#2686)', () => {
+    // The equator 30° to each side of the label, which is at the middle of the line, seen from (0, 0) at zoom 0.8 on a view
+    // of 400 pixels: the horizon is near 79° E. MapLibre GL JS does no test of the anchor of text on the ground along a
+    // line, and it measures the turns of the line in the tile. (Near the horizon the ground is seen edge-on, and the
+    // directions of its steps on the screen turn far more than the line does.)
+    const line = (at: number) => Array.from({length: 13}, (_, i) => [at - 30 + i * 5, 0]);
+    const extra = {'symbol-placement': 'line-center', 'text-field': 'AAAA'};
+    const [p] = place(true, line(76), [0, 0], 0.8, 400, 0, true, extra);
+    assert.ok(p?.ground && !p.behind, 'the label with its anchor at 76° E, just in front of the horizon, is placed');
+    const [q] = place(true, line(82), [0, 0], 0.8, 400, 0, true, extra);
+    assert.ok(q?.behind, 'the label with its anchor at 82° E, behind the horizon, is placed');
+    const along = q.ground.filter((_: number, i: number) => i % 3 === 0);
+    assert.ok(along.some((v: number) => v > 0) && along.some((v: number) => v === 0), `only its glyphs in front of the horizon are drawn: ${along.map((v: number) => v.toFixed(2))}`);
+    // Text on the screen keeps the test of its anchor, as in MapLibre GL JS, and a label far behind the horizon is hidden.
+    assert.deepEqual(place(true, line(82), [0, 0], 0.8, 400, 0, true, {...extra, 'text-pitch-alignment': 'viewport'}), [], 'text on the screen is hidden');
+    assert.deepEqual(place(true, line(100), [0, 0], 0.8, 400, 0, true, extra), [], 'the label at 100° E is hidden');
 });
