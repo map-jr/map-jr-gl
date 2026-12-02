@@ -1212,7 +1212,8 @@ export class Engine {
         let [lng, lat] = tr.unproject(x, y);
         // A point outside the world of a flat projection has no place: `unproject` gives a point of the edge, which would move the center by up
         // to half a turn at each step of a pinch. As in a drag (reproject.ts), the view zooms about its center then (#2813).
-        if (tr.flat && tr.globeness) {
+        // (At a pitch of 0 only: a pitched view has places inside the world that `unproject` misses by more than a pixel.)
+        if (tr.flat && tr.globeness && !tr.pitch) {
             const [sx, sy] = tr.project(lng, lat);
             if (!(Math.hypot(sx - x, sy - y) < 1)) { x = tr.cx; y = tr.cy; [lng, lat] = tr.unproject(x, y); }
         }
