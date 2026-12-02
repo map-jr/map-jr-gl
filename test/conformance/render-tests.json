@@ -615,7 +615,7 @@
 "icon-text-fit/stretch-three-part": "match",
 "icon-text-fit/stretch-two-part": "match",
 "icon-text-fit/stretch-underscale": "match",
-"icon-text-fit/text-variable-anchor": "near",
+"icon-text-fit/text-variable-anchor": "match",
 "icon-text-fit/text-variable-anchor-overlap": "match",
 "icon-text-fit/textFit-anchors-long": "near",
 "icon-text-fit/textFit-anchors-short": "near",

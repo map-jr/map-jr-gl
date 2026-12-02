@@ -917,7 +917,7 @@ export function placeLabels(
                         const i = k % n, overlap = k >= n;
                         if (vstart < n) [w, h] = i < vstart ? hd : vd;
                         const [dx, dy] = candidates[i], box = flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, flatSizes[0], flatSizes[1], tpad) : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn);
-                        if (outside && !inView(box) || !overlap && grid.hits(...box)) continue;
+                        if (!inView(box) || !overlap && grid.hits(...box)) continue;
                         if (fitted && !overlap) {
                             const up = i >= vstart, f = fitAt(ic.fit, ax + dx, ay + dy, up);
                             if (grid.hits(...(flat ? fittedBox(ic.fit, i) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn + (up ? Math.PI / 2 : 0), ipad!, bturn)))) continue;
@@ -1008,7 +1008,7 @@ export function placeLabels(
                         const g = flatSize(tr, depth) / k, ux = held.bx - cx, uy = held.by - cy, bc = Math.cos(base + rot), bs = Math.sin(base + rot);
                         box = groundBox(iw * g, ih * g, (point ? dx : ux * bc + uy * bs) * g, (point ? dy : uy * bc - ux * bs) * g);
                     }
-                    if (!(outside && !inView(box)) && (ic.overlap || !grid.hits(...box))) {
+                    if (inView(box) && (ic.overlap || !grid.hits(...box))) {
                         iconBox = box;
                         icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, rect: [meta.x, meta.y, meta.width, meta.height], custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
                     } else if (!(hasText && (textBox || bent) && ic.optional)) continue; // (a required icon that is not placed drops its text too, as in MapLibre)

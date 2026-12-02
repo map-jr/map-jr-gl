@@ -87,4 +87,7 @@ test('a box outside the view that does not reach into the view grown by 100 pixe
     assert.equal(outside({'text-variable-anchor': ['left']}), undefined);
     assert.equal(outside({'text-anchor': 'left'}), undefined);
     assert.equal(outside({'text-anchor': 'left', 'icon-image': 'pin', 'text-optional': true}), undefined);
+    // (The same for a label whose anchor is in the view: an offset of 40 ems takes the box at the anchor `left` 640 pixels to the right.)
+    assert.equal(place({'text-variable-anchor-offset': ['left', [40, 0], 'right', [0, 0]]}).anchor, 'right');
+    assert.equal(place({'text-offset': [0, -30]}), undefined);
 });
