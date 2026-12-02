@@ -128,6 +128,24 @@ for (const [what, query] of [['same origin', ''], ['another origin', `&from=http
     check(`start-up (${what}): the worker file is requested once`, ok && renderer === 'worker' && asked === 1, `renderer=${renderer} requests=${asked}`);
     await page.close();
 }
+// A worker file that takes 9 s on the URL path (the blob worker fails under the policy): the map still starts the
+// worker, because the timer of a worker from its URL is longer than the 8 s of a blob worker (#689).
+{
+    const page = await browser.newPage({viewport: {width: 800, height: 500}});
+    const warnings = [], engine = [];
+    page.on('console', m => { if (m.type() === 'warning' && /E22148/.test(m.text())) warnings.push(m.text()); });
+    page.on('request', r => { if (/map-jr-gl-engine-entry/.test(r.url())) engine.push(r.url()); });
+    await page.route(u => u.pathname === '/', async r => {
+        const res = await r.fetch();
+        await r.fulfill({response: res, headers: {...res.headers(), 'content-security-policy': "worker-src 'self'"}});
+    });
+    await page.route(u => /map-jr-gl-worker\.js$/.test(u.pathname), async r => { await new Promise(res => setTimeout(res, 9000)); await r.continue().catch(() => {}); });
+    await page.goto(base);
+    const ok = await page.waitForFunction(() => window.mapLoaded, null, {timeout: 60000}).then(() => true, () => false);
+    const renderer = ok ? await page.evaluate(() => window.map.renderer) : 'did not load';
+    check('worker file delayed 9 s on the URL path: the map keeps the worker renderer and does not warn', ok && renderer === 'worker' && !warnings.length && !engine.length, `renderer=${renderer} warnings=${warnings.length} engineRequests=${engine.length}`);
+    await page.close();
+}
 // A policy without blob: workers: each blob worker fails and starts from the URL (#325).
 // (The demo server sends no-store, so each start-up worker requests the file, plus the one fetch for the blob.)
 {

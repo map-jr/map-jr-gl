@@ -187,7 +187,9 @@ const noBlob = new Set<string>();
  * the worker starts from its URL as before, and later workers of that URL start from it directly.
  */
 export function startWorker(o: LoadOptions = {}): Promise<Worker> {
-    const href = workerHref(o), plain = () => workerReady(createWorker(o));
+    // A worker from its URL has its download inside the timer (the page cannot see when the script arrives), so it gets
+    // the longer time (#689). A worker with no download (`createWorker`, the standalone build) keeps the short one.
+    const href = workerHref(o), plain = () => workerReady(createWorker(o), href ? urlStartTimeout : undefined);
     if (!href || !/^https?:/.test(href) || noBlob.has(href)) return plain();
     let e = fetched.get(href);
     if (!e) {
@@ -239,6 +241,12 @@ export function createWorker(o: LoadOptions = {}): Worker {
     revokeWhenLoaded(w, stub);
     return w;
 }
+
+/**
+ * How long a worker that starts from its URL has to run (ms). The timer includes the download. On a throttled network
+ * (500 kbit/s, 400 ms latency) three workers that share the line needed about 12 s for the uncompressed file (#689).
+ */
+const urlStartTimeout = 30000;
 
 /** The warning about a worker file of another version, when it was given: the page gets it once. */
 let mismatch = '';
