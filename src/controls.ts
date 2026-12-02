@@ -96,6 +96,8 @@ export const LAST_CSS =
 `;
 
 
+/** Whether the page has had the warning that its policy refused the attribution (once a page: the warning changes no result). */
+let refusedOnce = false;
 /** Copies provider attribution HTML into an element, keeping only its text and http(s) links. */
 export function sanitizeAttribution(html: string, into: HTMLElement) {
     const copy = (from: Node, to: Node) => {
@@ -108,7 +110,14 @@ export function sanitizeAttribution(html: string, into: HTMLElement) {
             }
         }
     };
-    copy(new DOMParser().parseFromString(trustedHTML(html), 'text/html').body, into);
+    // (A Trusted Types policy of the page can refuse the text: the map then shows no attribution, and goes on.)
+    let body;
+    try { body = new DOMParser().parseFromString(trustedHTML(html), 'text/html').body; } catch {
+        if (!refusedOnce) console.warn('[map-jr-gl] E12763 The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribution, so the map shows none. Let the createHTML of the policy accept the HTML of the attribution of the sources.');
+        refusedOnce = true;
+        return;
+    }
+    copy(body, into);
 }
 
 /**

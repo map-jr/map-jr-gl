@@ -456,14 +456,18 @@ worker URL like `setWorkerUrl`. The other fields of MapLibre GL JS are not there
 `require-trusted-types-for 'script'`, and `setTrustedTypesPolicy(undefined)` removes it. `policy` is an object from
 `trustedTypes.createPolicy` with `createHTML` and `createScriptURL`.
 
-- `Popup.setHTML` passes its HTML through `createHTML`. Without a policy, it uses the HTML as it is, so the browser
-  throws a `TypeError` on such a page unless the HTML is a `TrustedHTML`. MapLibre GL JS does not pass the HTML of
+The policy belongs to the page, not to a map. The last call of `setTrustedTypesPolicy` applies to every map of the
+page, also to the maps of `@map-jr/map-jr-gl` on the same page.
+
+- `Popup.setHTML` passes its HTML through `createHTML`. Without a policy, it uses the HTML as it is, so on such a page
+  a string throws a `TypeError` with the message [E2763](messages.md#e2763), and a `TrustedHTML` works. MapLibre GL JS does not pass the HTML of
   `setHTML` through its policy.
 - The icons of the controls and the marker, the attribution and the URLs of the worker files go through the policy
   too. Without one, the library uses its own policy `map-jr-gl` for them (see
   [Trusted Types](../guide/loading.md#trusted-types)).
 - The code in the workers does not see the policy: a worker uses its own policy `map-jr-gl` to load the parts of the
-  worker.
+  worker, so a `trusted-types` directive must allow `map-jr-gl` (see
+  [Trusted Types](../guide/loading.md#trusted-types)).
 
 ## Exports of `maplibre-gl` that the entry lacks
 

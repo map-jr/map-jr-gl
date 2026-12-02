@@ -2013,6 +2013,22 @@ The map draws the first 1000 characters of a label, because the time to break a 
 text-field: a label has more than 1000 characters, so the map draws its first 1000. Shorten the text that "text-field" gives.
 ```
 
+## E2763
+
+`Error` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E2763 https://map-jr.org/e/2763
+```
+
+`Development build`
+
+```text
+Popup.setHTML(): this page requires Trusted Types, and the HTML is a string. Pass a TrustedHTML from a policy of the page, or call setTrustedTypesPolicy() of @map-jr/map-jr-gl/maplibre-compat with that policy first.
+```
+
 ## E2867
 
 `Warning` `Main API` `Development build only`
@@ -2567,6 +2583,22 @@ The contour source "<source>" has a tile whose lines cross the cells of its grid
 
 ```text
 Unsupported filter "<op>"
+```
+
+## E12763
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E12763 https://map-jr.org/e/12763
+```
+
+`Development build`
+
+```text
+The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribution, so the map shows none. Let the createHTML of the policy accept the HTML of the attribution of the sources.
 ```
 
 ## E20017

@@ -22,5 +22,13 @@ const policy = () => {
 export const trustedHTML = (html: string) => (policy()?.createHTML(html) ?? html) as string;
 /** A URL of the library's own worker code, for `new Worker` and `importScripts`. */
 export const trustedScriptURL = (url: string) => (policy()?.createScriptURL(url) ?? url) as string;
-/** HTML of the page (`Popup.setHTML`): only the page's policy makes it trusted. A `TrustedHTML` passes as it is. */
-export const pageHTML = (html: string) => (typeof html === 'string' && page ? page.createHTML(html) : html) as string;
+/**
+ * Sets HTML of the page (`Popup.setHTML`) as the content of `el`: only the page's policy makes it trusted. A `TrustedHTML`
+ * passes as it is. A string without a policy on a page that requires Trusted Types fails with a message that says what to do.
+ */
+export const setPageHTML = (el: Element, html: string) => {
+    if (typeof html !== 'string' || page) { el.innerHTML = (typeof html === 'string' ? page!.createHTML(html) : html) as string; return; }
+    try { el.innerHTML = html; } catch (err) {
+        throw new TypeError('[map-jr-gl] E2763 Popup.setHTML(): this page requires Trusted Types, and the HTML is a string. Pass a TrustedHTML from a policy of the page, or call setTrustedTypesPolicy() of @map-jr/map-jr-gl/maplibre-compat with that policy first.', {cause: err});
+    }
+};

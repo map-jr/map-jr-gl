@@ -6370,14 +6370,23 @@ for (const renderer of ['worker', 'main']) {
             await new Promise(r => map.once('idle', r));
             const marker = new compat.Marker().setLngLat([0, 0]).addTo(map);
             let bare = '';
-            try { new compat.Popup().setHTML('<b>x</b>'); } catch (e) { bare = e.name; }
+            try { new compat.Popup().setHTML('<b>x</b>'); } catch (e) { bare = `${e.name}: ${e.message}`; }
             compat.setTrustedTypesPolicy(trustedTypes.createPolicy('test-page', {createHTML: s => s, createScriptURL: s => s}));
             const popup = new compat.Popup().setLngLat([0, 0]).setHTML('<b>Hello</b>').addTo(map);
             const comp = {...look(el2), pin: !!marker.getElement().querySelector('svg path'), bare, html: popup.getElement().querySelector('b')?.textContent ?? null,
                 found: map.queryRenderedFeatures([150, 100], {layers: ['c']}).length, renderer: map.renderer};
-            compat.setTrustedTypesPolicy(undefined);
             map.remove();
-            return {gl, main, comp};
+            // A policy of the page that refuses the attribution: the map loads and shows no attribution, with one warning.
+            const warned = [], warn = console.warn;
+            console.warn = (...a) => { warned.push(String(a[0])); warn(...a); };
+            compat.setTrustedTypesPolicy(trustedTypes.createPolicy('refuses', {createHTML: s => { if (s.includes('example.com')) throw new Error('refused'); return s; }, createScriptURL: s => s}));
+            const el3 = box(), map3 = new compat.Map({container: el3, style, center: [0, 0], zoom: 2});
+            const loaded = await Promise.race([new Promise(r => map3.once('idle', () => r(true))), new Promise(r => setTimeout(() => r(false), 15000))]);
+            const refuses = {loaded, ...look(el3), warned: warned.filter(w => /E12763/.test(w)).length};
+            console.warn = warn;
+            compat.setTrustedTypesPolicy(undefined);
+            map3.remove();
+            return {gl, main, comp, refuses};
         });
         if (out.skip) skip("a page with require-trusted-types-for 'script' (#2763)", `${browserName} has no Trusted Types`);
         else {
@@ -6385,7 +6394,9 @@ for (const renderer of ['worker', 'main']) {
             // (The one refusal that is expected is that of the setHTML of a string without a policy: the console has it too.)
             check("a page with require-trusted-types-for 'script': the main entry shows its pin, controls and attribution and starts its workers (#2763)", ok(out.main) && !out.main.refused.length && refused.length <= 1, JSON.stringify({...out.main, console: refused}));
             check("a page with require-trusted-types-for 'script': the compat entry shows its marker, controls and attribution, and Popup.setHTML uses the policy of setTrustedTypesPolicy (#2763)",
-                ok(out.comp) && out.comp.bare === 'TypeError' && out.comp.html === 'Hello', JSON.stringify(out.comp));
+                ok(out.comp) && out.comp.bare.startsWith('TypeError: [map-jr-gl] E2763 ') && out.comp.html === 'Hello', JSON.stringify(out.comp));
+            check("a page with require-trusted-types-for 'script' and a policy that refuses the attribution: the map loads without it and warns once (#2763)",
+                out.refuses.loaded && out.refuses.nav === 0 && out.refuses.link === null && out.refuses.warned === 1, JSON.stringify(out.refuses));
         }
     } catch (e) { check("the maps of a page with require-trusted-types-for 'script' were checked (#2763)", false, String(e.message).split('\n')[0]); }
     finally { await page.close(); }

@@ -3,7 +3,7 @@ import {LngLat} from './lnglat.ts';
 import type {Map, PointLike} from './map.ts';
 import {cls, ui} from './controls.ts';
 import {Evented} from './evented.ts';
-import {pageHTML, trustedHTML} from './trusted.ts';
+import {setPageHTML, trustedHTML} from './trusted.ts';
 import type {Anchor} from './markers.ts';
 
 /**
@@ -210,7 +210,7 @@ export class Popup extends Overlay {
 
     setText(text: string) { this.content.textContent = text; return this; }
     /** Sets HTML content. As in MapLibre, the caller is responsible for it being safe. */
-    setHTML(html: string) { this.content.innerHTML = pageHTML(html); return this; }
+    setHTML(html: string) { setPageHTML(this.content, html); return this; }
     setDOMContent(node: Node) { this.content.replaceChildren(node); return this; }
     isOpen() { return !!this.map && !this.closing; }
     /** The popup's box relative to the map position it points at, in pixels: [left, top, right, bottom]. */
