@@ -289,6 +289,8 @@ function interpolator(base: number, stops: number[], outs: Fn[], input: Fn, step
         if (x1 === x0) return colorize(outs[i - 1](c));
         const t = ease ? ease((x - x0) / (x1 - x0)) : base === 1 ? (x - x0) / (x1 - x0) : (base ** (x - x0) - 1) / (base ** (x1 - x0) - 1);
         const from = colorize(outs[i - 1](c)), to = colorize(outs[i](c));
+        // A stop that has no value (a `to-color` that converts nothing) is an error in MapLibre GL JS, so the property takes its default.
+        if (from == null || to == null) return null;
         return mixValues(from, to, t, space);
     };
 }
