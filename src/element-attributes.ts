@@ -6,7 +6,8 @@
  *
  * How the value is read: `s` a string, `n` a number, `b` a boolean attribute (present is `true`, whatever its value, as
  * in HTML), `o` a boolean attribute named `no-` and the field, for a field that is on by default (present is `false`),
- * `c` a position `lng,lat`, `l` ids separated by spaces, `p` a projection (`globe` or `mercator`), `h` the hash (present
+ * `c` a position `lng,lat`, `l` ids separated by spaces, `p` a projection (`mercator`, `globe`, `equal-earth`,
+ * `equirectangular`, `identity`, or a name of `addProjection`, which has a colon), `h` the hash (present
  * with no value is `true`, a value is the name of the parameter). `attributionCompact` is no field: it is
  * `attribution: {compact: true}` (#1258).
  */
@@ -23,6 +24,9 @@ export const VIEW_FIELDS = ['center', 'zoom', 'bearing', 'pitch'];
 export const attributeOf = (field: string) => field === 'style' ? 'map-style'
     : (ATTRIBUTES[field as keyof typeof ATTRIBUTES] === 'o' ? 'no-' : '') + field.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
 
+/** The built-in projections that the attribute `projection` reads, as the description takes them. */
+const PROJECTIONS = ['mercator', 'globe', 'equal-earth', 'equirectangular', 'identity'];
+
 /** The value of an attribute, or `undefined` when it cannot be read. */
 export function readAttribute(kind: AttributeKind, text: string): unknown {
     const number = (t: string) => t.trim() && Number.isFinite(+t) ? +t : undefined;
@@ -34,6 +38,6 @@ export function readAttribute(kind: AttributeKind, text: string): unknown {
     if (kind === 'o') return false;
     if (kind === 'h') return text || true;
     if (kind === 'l') return text.split(/\s+/).filter(Boolean);
-    if (kind === 'p') return text === 'globe' || text === 'mercator' ? {type: text} : undefined;
+    if (kind === 'p') return PROJECTIONS.includes(text) || /^[^:\s]+:\S+$/.test(text) ? {type: text} : undefined;
     return text;
 }

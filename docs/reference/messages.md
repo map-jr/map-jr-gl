@@ -1118,7 +1118,7 @@ Worker rendering unavailable, using the main thread: <why>
 ```
 
 ```text
-<map-jr>: the attribute <attribute> cannot be read, so the element ignores it. Write "globe" or "mercator".
+<map-jr>: the attribute <attribute> cannot be read, so the element ignores it. Write "mercator", "globe", "equal-earth", "equirectangular", "identity" or the name of a projection of addProjection, for example "EPSG:3413".
 ```
 
 ## E893
