@@ -6,7 +6,7 @@ import type {Placed, RenderItem} from './placement.ts';
 import {lineMiddle, BASELINE, EM} from './text.ts';
 import {escapeXML, parseSVG, svgSize} from './markers.ts';
 import {cssFamilies, splitFontKey} from './resolve.ts';
-import type {RGBA} from './expr.ts';
+import {type RGBA, colorT, paintT} from './expr.ts';
 
 /** Tile coordinates are written at half resolution: sub-pixel accuracy at native zoom for roughly a third less markup. */
 const Q = 2;
@@ -209,9 +209,14 @@ export function renderSVG(s: SVGScene): string {
                 const n = b.geom.featEnds.length;
                 // Features that end up looking identical share one <path>.
                 const groups = new Map<string, string>();
+                // A value for each feature moves toward its value at the next zoom (`color1`, `width1`, `radius1`) as the map blends it (#2920).
+                const moves = b.color1 || b.width1 || b.radius1 || b.edge1, tz = moves ? it.tile.z ?? it.id.z : zoom;
+                const [tc, ta] = moves ? colorT(p.color, p.opacity, tz, zoom) : [0, 0], tw = moves ? paintT(p.width ?? p.radius ?? p.color, tz, zoom) : 0;
+                const mix = (x: number, y: number | undefined, t: number) => y === undefined ? x : x + (y - x) * t;
                 const styleOf = (f: number) => {
-                    const col = b.color ? hex(b.color.subarray(f * 4, f * 4 + 3), 1) : hex(uniform!);
-                    const a = (b.color ? b.color[f * 4 + 3] / 255 : uniform![3]) * opacity;
+                    const o = f * 4, c = b.color, c1 = b.color1 ?? c;
+                    const col = c ? hex([0, 1, 2].map(k => mix(c[o + k], c1![o + k], tc)), 1) : hex(uniform!);
+                    const a = (c ? mix(c[o + 3], c1![o + 3], ta) / 255 : uniform![3]) * opacity;
                     return [col, a] as const;
                 };
                 if (b.type === 'circle') {
@@ -219,7 +224,7 @@ export function renderSVG(s: SVGScene): string {
                     const stroke = sw > 0 ? ` stroke="${hex(sc)}" stroke-width="${num(sw)}"${alpha('stroke-opacity', sc[3] * (p.strokeOpacity.dd ? 1 : p.strokeOpacity.eval(zoom)))}` : '';
                     const {coords, ringEnds, featEnds} = b.geom;
                     for (let f = 0, r = 0; f < n; f++) {
-                        const [col, a] = styleOf(f), radius = (b.radius ? b.radius[f] : p.radius.eval(zoom)) + sw / 2;
+                        const [col, a] = styleOf(f), radius = (b.radius ? mix(b.radius[f], b.radius1?.[f], tw) : p.radius.eval(zoom)) + sw / 2;
                         if (a <= 0 && !stroke) { r = featEnds[f]; continue; }
                         for (; r < featEnds[f]; r++) {
                             const i = ringEnds[r] - 1, tx = coords[i * 2], ty = coords[i * 2 + 1];
@@ -237,7 +242,8 @@ export function renderSVG(s: SVGScene): string {
                 const oc = fill && p.outline ? p.outline.eval(zoom) as RGBA : null;
                 // The outline of a feature: its own color and opacity in `Batch.edge` when either depends on the feature (as the map draws it).
                 const outlineOf = (f: number) => {
-                    const e = b.edge, [c, a] = e ? [hex(e.subarray(f * 4, f * 4 + 3), 1), e[f * 4 + 3] / 255] : oc ? [hex(oc), oc[3]] : ['', 0];
+                    const e = b.edge, e1 = b.edge1 ?? e, o = f * 4, [et, ea] = b.edge1 ? colorT(p.outline, p.opacity, tz, zoom) : [0, 0];
+                    const [c, a] = e ? [hex([0, 1, 2].map(k => mix(e[o + k], e1![o + k], et)), 1), mix(e[o + 3], e1![o + 3], ea) / 255] : oc ? [hex(oc), oc[3]] : ['', 0];
                     return a > 0 ? ` stroke="${c}" stroke-width="1"${alpha('stroke-opacity', a * opacity)}` : '';
                 };
                 if (gap > 0) { if (!hollow.has(L.id)) { hollow.add(L.id); s.skipped?.(L.id, 'hollow lines (line-gap-width)'); } continue; } // a hollow stroke has no simple SVG equivalent; rare enough to leave to the client
@@ -250,7 +256,7 @@ export function renderSVG(s: SVGScene): string {
                     Math.max(...corners.map(p => p[0])) + pad, Math.max(...corners.map(p => p[1])) + pad];
                 const minSize = (L.ssr?.minSize ?? 0.8) * unitsPerPx, tol = (L.ssr?.simplify ?? 0.6) * unitsPerPx;
                 for (let f = 0; f < n; f++) {
-                    const [col, a] = styleOf(f), w = fill ? 0 : b.width ? b.width[f] : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
+                    const [col, a] = styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
                     if (fill ? a <= 0 && !outline : a <= 0 || w <= 0) continue;
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).

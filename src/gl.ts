@@ -1,6 +1,6 @@
 import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID, type Transform} from './geo.ts';
 import {withFilter, mapTranslate, type CompiledLayer, type Light} from './style.ts';
-import {compileProp, paintT, sizeT, type Prop} from './expr.ts';
+import {compileProp, colorT as colorFactors, paintT, sizeT, type Prop} from './expr.ts';
 import type {Sky} from './resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
 import {CELL, CELL_HEAD, LINE_VERTEX, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from './tile.ts';
@@ -1315,13 +1315,8 @@ export class GLRenderer {
             const c = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom), op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
             return [c[0], c[1], c[2], c[3] * op];
         };
-        // The factors of `Batch.color1` for a tile of zoom `tz`: the first mixes the color, the second the alpha (the opacity is
-        // in it), each along its own zoom curve as in MapLibre GL JS. A property that does not move with the zoom takes the other's factor.
         // (`q` is fill-outline-color for `Batch.edge1`.)
-        const colorT = (L: CompiledLayer, tz: number, q = L.p.color) => {
-            const c = q.dd && q.zoom ? q : L.p.opacity, o = L.p.opacity.dd && L.p.opacity.zoom ? L.p.opacity : q;
-            return [paintT(c, tz, zoom), paintT(o, tz, zoom)];
-        };
+        const colorT = (L: CompiledLayer, tz: number, q = L.p.color) => colorFactors(q, L.p.opacity, tz, zoom);
 
         // Selects the pattern program for an image; returns a function that positions the pattern, or null if the image is missing.
         const Z = Math.floor(zoom), fade = zoom - Z;
