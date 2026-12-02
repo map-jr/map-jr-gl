@@ -27,6 +27,11 @@ export interface Batch {
     /** Per-feature straight-alpha RGBA, present only when color or opacity is data-driven. */
     color?: Uint8Array;
     /**
+     * `color` at the next zoom, present only when it changes (a color or opacity that reads the zoom and the feature):
+     * the shader mixes the two by `u_ct`, as the `CompositeExpressionBinder` of MapLibre GL JS does.
+     */
+    color1?: Uint8Array;
+    /**
      * Fills: `fill-opacity` of each feature, one byte (0 to 255), present only when the layer has a `fill-pattern` and
      * `fill-color` or `fill-opacity` is data-driven. `color` carries the alpha of the color times the opacity, which an
      * image that is a distance field needs; any other image takes the opacity alone, as in MapLibre GL JS.
@@ -177,7 +182,7 @@ export interface IconBatch {
 /** `z`: the zoom that the sizes of the tile were found at, when it is not the zoom of the tile (see `buildTile`). */
 export interface TileIR { layers: Record<string, Batch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; /** A build of the layers that read feature state (`TileRequest.state`) for a tile that has none of the changed features: nothing was built. */ same?: boolean; /** When the fetched tile is out of date, and its `ETag` (see `TileFetchState`). */ expires?: number; etag?: string; /** The server has no tile (404, or none in a PMTiles archive): a `sparse` source shows an ancestor in its place (#2761). */ empty?: true }
 
-export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array} & (
+export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
     | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge`: for each vertex. */ edge?: Uint8Array}
     | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; idx: Uint32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
@@ -411,6 +416,12 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const feats = line ? [p.blur.dd ? [] as number[] : null, p.gap.dd ? [] as number[] : null, ...deltas] : deltas;
             const dz = (i: number, now: number, lo = -Infinity) => deltas[i]?.push(Math.max(lo, nextProps[i].eval(z1, ctx.f)) - now);
             const stroke1: number[] | null = ddStroke && (moves(p.strokeColor) || moves(p.strokeOpacity)) ? [] : null;
+            const color1: number[] | null = ddColor && !(line && L.ramp) && (moves(p.color) || moves(p.opacity)) ? [] : null;
+            const featureColor = (out: number[], at: number) => {
+                const c = p.color.dd ? p.color.eval(at, ctx.f) : WHITE, op = p.opacity.dd ? p.opacity.eval(at, ctx.f) : 1;
+                // As in MapLibre GL JS, the alpha of a fill-extrusion-color is multiplied into the color, and the opacity stays the alpha.
+                pushColor(out, extrude ? [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1] : c, op);
+            };
             let grows = false;
             const most = [0, 0, 0];
             const progress: number[] | null = line && L.ramp ? [] : null, closed: number[] = [], caps: number[] | null = line && p.cap.dd ? [] : null;
@@ -440,11 +451,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 featEnds.push(ringEnds.length);
                 if (line) closed.push(f.type === 3 ? 1 : 0);
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
-                if (ddColor && L.type === 'fill-extrusion') {
-                    // As in MapLibre GL JS, the alpha of the color is multiplied into the color, and the opacity stays the alpha.
-                    const c = p.color.dd ? p.color.eval(zs, f) : WHITE;
-                    pushColor(color, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], p.opacity.dd ? p.opacity.eval(zs, f) : 1);
-                } else if (ddColor) pushColor(color, p.color.dd ? p.color.eval(zs, f) : WHITE, p.opacity.dd ? p.opacity.eval(zs, f) : 1);
+                if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
                 if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
                 if (ddEdge) pushColor(edge, p.outline.eval(zs, f), p.opacity.dd ? p.opacity.eval(zs, f) : 1);
                 if (scalarProp?.dd) {
@@ -478,6 +485,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 geom: {coords: half ? halves(coords) : Int16Array.from(coords, Math.round), ringEnds: Uint32Array.from(ringEnds), featEnds: Uint32Array.from(featEnds), half: half || undefined},
             };
             if (ddColor && !progress) batch.color = Uint8Array.from(color);
+            if (color1?.some((c, i) => c !== color[i])) batch.color1 = Uint8Array.from(color1);
             if (ddOpacity) batch.opacity = Uint8Array.from(opacity);
             if (progress) batch.progress = Float32Array.from(progress);
             if (closed.includes(1)) batch.closed = Uint8Array.from(closed);
@@ -660,12 +668,12 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
             }
         }
         const each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, feats, featEnds.length);
-        return {type: 'circle', pos, idx, color: each(b.color), radius: each(b.radius), radius1: each(b.radius1), stroke: each(b.stroke), sb: each(b.sb), feat: each(b.feat), featMask: b.featMask, stroke1: each(b.stroke1), ...grid && {grid}};
+        return {type: 'circle', pos, idx, color: each(b.color), color1: each(b.color1), radius: each(b.radius), radius1: each(b.radius1), stroke: each(b.stroke), sb: each(b.sb), feat: each(b.feat), featMask: b.featMask, stroke1: each(b.stroke1), ...grid && {grid}};
     }
     const idx: number[] = [];
     if (b.type === 'fill') {
         if (b.height) return tessellateExtrusion(b, globe, groups);
-        const color = b.color ? new Uint8Array(coords.length * 2) : undefined, edge = b.edge ? new Uint8Array(coords.length * 2) : undefined, opacity = b.opacity ? new Uint8Array(coords.length / 2) : undefined, pos = b.geom.half ? Float32Array.from(coords, t => t / 2) : coords as Int16Array;
+        const color = b.color ? new Uint8Array(coords.length * 2) : undefined, color1 = b.color1 ? new Uint8Array(coords.length * 2) : undefined, edge = b.edge ? new Uint8Array(coords.length * 2) : undefined, opacity = b.opacity ? new Uint8Array(coords.length / 2) : undefined, pos = b.geom.half ? Float32Array.from(coords, t => t / 2) : coords as Int16Array;
         for (let f = 0; f < featEnds.length; f++) {
             eachPolygon(b.geom, f, (p0, p1, holes) => {
                 // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
@@ -673,6 +681,7 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
                 const tris = earcut(coords.subarray(p0 * 2, p1 * 2) as any, holes);
                 for (let i = 0; i < tris.length; i++) idx.push(tris[i] + p0);
                 if (color) for (let i = p0; i < p1; i++) color.set(b.color!.subarray(f * 4, f * 4 + 4), i * 4);
+                if (color1) for (let i = p0; i < p1; i++) color1.set(b.color1!.subarray(f * 4, f * 4 + 4), i * 4);
                 if (edge) for (let i = p0; i < p1; i++) edge.set(b.edge!.subarray(f * 4, f * 4 + 4), i * 4);
                 opacity?.fill(b.opacity![f], p0, p1);
             });
@@ -691,7 +700,7 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
             }
             edges = Uint32Array.from(list);
         }
-        return {type: 'fill', pos, idx: Uint32Array.from(idx), color, opacity, edges, edge};
+        return {type: 'fill', pos, idx: Uint32Array.from(idx), color, color1, opacity, edges, edge};
     }
 
     return tessellateLine(b, groups);
@@ -858,7 +867,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: number[]): GLB
         });
     }
     if (!used) return null;
-    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, c: c.slice(0, count * 2), lift: b.lift};
+    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, c: c.slice(0, count * 2), lift: b.lift};
 }
 
 const ARC_STEP = Math.PI / 5;
@@ -1132,7 +1141,7 @@ function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
     }
     if (!idx.length) return null;
     const each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, feats, featEnds.length);
-    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: Uint32Array.from(idx), color: b.progress ? Uint8Array.from(color) : each(b.color), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most};
+    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: Uint32Array.from(idx), color: b.progress ? Uint8Array.from(color) : each(b.color), color1: each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most};
 }
 
 /** The floats of one cell of `GLBatch.cells`, and the floats before the first cell. */

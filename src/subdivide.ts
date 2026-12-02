@@ -196,7 +196,7 @@ export function globeFill(b: Batch, globe: GlobeCut): GLBatch | null {
         for (let r = 0; r < rings.ringEnds.length; r++) for (let i = (r ? rings.ringEnds[r - 1] : 0) + 1; i < rings.ringEnds[r]; i++) if (!out(i - 1, i, 0) && !out(i - 1, i, 1)) list.push(base + i - 1, base + i);
         edges = Uint32Array.from(list);
     }
-    // (Each vertex gets the bytes of its feature: `perFeature` is `Batch.color`, `Batch.edge` (4 bytes) or `Batch.opacity` (1 byte).)
+    // (Each vertex gets the bytes of its feature: `perFeature` is `Batch.color`, `Batch.color1`, `Batch.edge` (4 bytes) or `Batch.opacity` (1 byte).)
     const spread = (perFeature?: Uint8Array, n = 4) => {
         if (!perFeature) return;
         const out = new Uint8Array(pos.length / 2 * n);
@@ -207,5 +207,5 @@ export function globeFill(b: Batch, globe: GlobeCut): GLBatch | null {
         }
         return out;
     };
-    return {type: 'fill', pos, idx: Uint32Array.from(cut.idx), color: spread(b.color), opacity: spread(b.opacity, 1), edges, edge: spread(b.edge)};
+    return {type: 'fill', pos, idx: Uint32Array.from(cut.idx), color: spread(b.color), color1: spread(b.color1), opacity: spread(b.opacity, 1), edges, edge: spread(b.edge)};
 }
