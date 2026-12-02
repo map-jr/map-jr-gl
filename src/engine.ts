@@ -529,9 +529,12 @@ export class Engine {
     private heightAt = (mx: number, my: number): number => this.rawHeightAt(mx, my) * this.exaggeration;
     /** Height grids of the loaded elevation tiles, keyed "z/x/y"; mirrored to the page so it can project onto the ground too. */
     private heights = new Map<string, Float32Array>();
-    private rawHeightAt(mx: number, my: number): number {
+    /** The width in pixels of the images of each elevation source, from its last tile that loaded (see demLevel in terrain.ts). */
+    private demWidths = new Map<string, number>();
+    /** (`from`: the deepest level to read, which the mesh of a ground tile limits, see demLevel in terrain.ts; `unknown`: the result where no tile has heights.) */
+    private rawHeightAt(mx: number, my: number, from?: number, unknown = this.rawElevation): number {
         const src = this.style.terrain && this.style.sources[this.style.terrain.source];
-        return src ? groundHeight(this.heights, mx, my, src.maxzoom, src.minzoom, this.rawElevation) : 0; // where nothing is known yet, level with the center; // always the most detailed data, so heights do not shift with zoom
+        return src ? groundHeight(this.heights, mx, my, from ?? src.maxzoom, src.minzoom, unknown) : 0; // where nothing is known yet, level with the center; // always the most detailed data, so heights do not shift with zoom
     }
 
     /**
@@ -1700,6 +1703,7 @@ export class Engine {
             const terrain = this.style.terrain?.source === source;
             if (terrain && t.dem) this.ground(key, t, false);
             t.dem = {grid: dem.grid, lo: dem.lo, hi: dem.hi};
+            this.demWidths.set(source, dem.width);
             // (Its heights now place the camera. A frame that dropped it as a tile that is no longer wanted took
             // them away again, and the camera went back and forth between two places for good, #1468.)
             t.built = true;
