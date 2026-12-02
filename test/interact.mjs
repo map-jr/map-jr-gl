@@ -3960,6 +3960,54 @@ for (const mode of renderers) {
         });
         check('[main] queryRenderedFeatures does not find a line whose label does not fit on it, and finds a line with one label only on its glyphs, with both renderers (#1916)',
             ['main', 'worker'].every(r => fewLabels[`${r}-short`].found === 0 && fewLabels[`${r}-spacing`].found >= 12 && fewLabels[`${r}-spacing`].found <= 24), JSON.stringify(fewLabels));
+        // Text along four curvy lines on the ground of a map at pitch 60 (`text-pitch-alignment: map`, the default
+        // `text-max-angle`, the Open Sans glyph files of the render tests) is placed where MapLibre GL JS places it (#2942).
+        // The turns of the text are measured on the screen, as MapLibre GL JS does for a flat map: measured in the tile, the
+        // most curved line lost a third of its labels (the first form of #2939). The labels of a line are counted by the
+        // points along the line, 8 for each of its 200 segments, where a query finds its text.
+        const curvyFace = 'Open Sans Semibold,Arial Unicode MS Bold';
+        const curvyGlyphs = await (async () => {
+            const file = '/test/integration/assets/glyphs/' + curvyFace + '/0-255.pbf', {repo, commit} = await import('./conformance/maplibre-checkout.mjs');
+            try { return readFileSync(repo + file); } catch {}
+            try { const r = await fetch(`https://raw.githubusercontent.com/maplibre/maplibre-gl-js/${commit}` + encodeURI(file)); if (r.ok) return Buffer.from(await r.arrayBuffer()); } catch {}
+            return null;
+        })();
+        await page.route(/\/test-glyphs-2942\//, route => curvyGlyphs ? route.fulfill({status: 200, contentType: 'application/x-protobuf', body: curvyGlyphs}) : route.fulfill({status: 404}));
+        const curvy = (lib, renderer) => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:700px;height:700px'}));
+            const feats = [];
+            for (const [i, amp] of [0.1, 0.2, 0.35, 0.6].entries()) {
+                const c = [];
+                for (let k = 0; k <= 200; k++) { const x = -0.6 + k * 0.006; c.push([x * 20, (0.5 - i * 0.3 + Math.sin(x * 28) * amp * 0.12) * 20 - 1]); }
+                feats.push({type: 'Feature', properties: {i}, geometry: {type: 'LineString', coordinates: c}});
+            }
+            const m = new mod.Map({container: el, renderer, center: [0, -1], zoom: 5, pitch: 60, fadeDuration: 0, attributionControl: false, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: feats}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'symbol-spacing': 150, 'text-field': 'Curvy road label', 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-size': 16, 'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map'}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            await new Promise(r => setTimeout(r, 500));
+            const found = [];
+            for (const f of feats) {
+                let n = 0;
+                const pts = f.geometry.coordinates;
+                for (let k = 0; k < pts.length - 1; k++) for (let s = 0; s < 8; s++) {
+                    const a = m.project(pts[k]), b = m.project(pts[k + 1]), t = s / 8;
+                    if ((await m.queryRenderedFeatures([a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t], {layers: ['t']})).length) n++;
+                }
+                found.push(n);
+            }
+            m.remove(); el.remove();
+            return found;
+        }, [lib, renderer]).catch(e => String(e));
+        const curvyMl = await curvy('ml', 'main');
+        for (const renderer of ['main', 'worker']) {
+            const ours = await curvy('ours', renderer);
+            check(`[main] text along four curvy lines on the ground at pitch 60 is placed where MapLibre GL JS places it, with renderer ${renderer} (#2942)`,
+                Array.isArray(curvyMl) && Array.isArray(ours) && curvyMl.every(n => n > 300) && ours.every((n, i) => Math.abs(n - curvyMl[i]) <= 0.12 * curvyMl[i]), JSON.stringify({ml: curvyMl, ours, glyphs: !!curvyGlyphs}));
+        }
         // Of two point labels whose texts collide, the hidden one is not found at its own point, which lies under the
         // text of the shown one: MapLibre GL JS finds only placed symbols (#1968).
         const hiddenPoint = await page.evaluate(async () => {
