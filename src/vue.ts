@@ -536,7 +536,9 @@ const MapJrComponent = defineComponent({
             }
         });
         return () => h('div', {class: 'map-jr-vue', style: 'position:relative;width:100%;height:100%'}, [
-            h('div', {ref: el, style: 'position:absolute;inset:0', innerHTML: first.value}),
+            // (The prop is left out when there is no first view: a page whose Trusted Types policy names do not include `vue`
+            // blocks even `innerHTML = ''`, and the mount would fail (#2896). Hydration does not assign it.)
+            h('div', {ref: el, style: 'position:absolute;inset:0', ...first.value ? {innerHTML: first.value} : {}}),
             // (`state` is read when the slot reads it: a slot that does not read it does not render again at each move of the
             // pointer, which changes `state.pointer`.)
             slots.default?.({map: host.value, get state() { return state.value; }}),
