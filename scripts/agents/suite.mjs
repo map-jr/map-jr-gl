@@ -17,6 +17,7 @@
 // The exit code is 0 when the suite exited with 0 and printed no FAIL line, and 1 otherwise.
 // --no-build skips step 1. node scripts/agents/suite.mjs --help prints this text.
 import {spawn, spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {createServer} from 'node:net';
 import {createRequire} from 'node:module';
 import {existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync} from 'node:fs';
@@ -61,10 +62,31 @@ try { createRequire(path.join(root, 'package.json')).resolve('playwright'); } ca
     process.exit(2);
 }
 
-if (!noBuild) {
+// One build at a time for each worktree (#1951): two suites that start together would write `dist/` and `site-dist/` at
+// once, and one of them fails. The lock is a file in the temp folder that holds the PID of the suite that builds; the
+// other suite waits for it, and then finds the build fresh (the check of age runs after the lock is taken). A lock of
+// a PID that no longer runs is stale and is removed. A lock file in the temp folder is simpler than a folder of
+// `site-dist` for each run, because the pages, the demo server and the tests all read the one `site-dist/`.
+function withBuildLock(fn) {
+    const lock = path.join(tmpdir(), `map-jr-build-${createHash('sha1').update(root).digest('hex').slice(0, 12)}.lock`);
+    const running = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+    let told = false;
+    for (;;) {
+        try { writeFileSync(lock, String(process.pid), {flag: 'wx'}); break; } catch { /* held */ }
+        let holder = 0;
+        try { holder = Number(readFileSync(lock, 'utf8')); } catch { continue; }
+        if (holder && !running(holder)) { try { unlinkSync(lock); } catch { /* freed by another suite */ } continue; }
+        if (!told) { told = true; console.log('suite.mjs: waiting for another build in this worktree'); }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    }
+    const free = () => { try { if (Number(readFileSync(lock, 'utf8')) === process.pid) unlinkSync(lock); } catch { /* gone */ } };
+    process.on('exit', free);
+    try { fn(); } finally { free(); process.off('exit', free); }
+}
+if (!noBuild) withBuildLock(() => {
     if (newest(['src', 'build.mjs', 'scripts/private-names.mjs', 'package.json']) > age('dist/map-jr-gl.js')) run('building dist/ (node build.mjs)', process.execPath, ['build.mjs']);
     if (usesServer && newest(['examples', 'dist', 'demo', 'scripts/site.mjs', 'scripts/examples-plugins.mjs']) > age('site-dist/examples/run.html')) run('building site-dist (node scripts/site.mjs)', process.execPath, ['scripts/site.mjs']);
-}
+});
 
 // A slot of the machine (step 2). The slot is checked again after a moment, because two suites that free the same
 // stale slot at once can both write it; the one whose PID is not in it goes on waiting.

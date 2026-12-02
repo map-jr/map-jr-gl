@@ -17,7 +17,16 @@ import {fileURLToPath} from 'node:url';
 const argv = process.argv.slice(2), opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d; };
 const repo = opt('--repo', 'map-jr/map-jr-gl'), every = +opt('--every', 60) * 1000, watch = argv.includes('--watch');
 // Only REST (`gh api`): GraphQL, which `gh pr list` and `gh run list` use, is blocked in cloud sessions (#1404).
-const api = path => JSON.parse(execFileSync('gh', ['api', `repos/${repo}/${path}`], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20}));
+const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// A call that fails on the network or with a 5xx (an HTTP 502 for one call, #2870) is tried again twice, after 2 s and
+// after 4 s. A 4xx (no access, not found) is not tried again. After the last try the error goes to the caller.
+const transient = m => !/HTTP 4\d\d/.test(m) && /HTTP 5\d\d|timeout|timed out|connection|network|EOF|reset|unreachable|no such host|TLS/i.test(m);
+const api = path => {
+    for (let n = 0; ; n++) {
+        try { return JSON.parse(execFileSync('gh', ['api', `repos/${repo}/${path}`], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20})); }
+        catch (e) { if (n >= 2 || !transient(String(e.stderr || e.message))) throw e; sleep(2000 * (n + 1)); }
+    }
+};
 const ok = new Set(['success', 'skipped', 'neutral']), summary = 'browser';
 // The jobs of CI that gate a merge (CLAUDE.md, "Branches, pull requests and merging"); `browser-` is a prefix.
 const gates = ['checks', 'browser-', 'render'];
@@ -69,7 +78,7 @@ async function main() {
         for (;;) {
             await new Promise(r => setTimeout(r, every));
             let now;
-            try { now = read(); } catch (e) { console.log(`${stamp()} gh failed: ${String(e.message).split('\n')[0]}`); continue; }
+            try { now = read(); } catch (e) { console.log(`${stamp()} gh failed after 3 tries, trying again in ${every / 1000} s: ${String(e.stderr || e.message).trim().split('\n')[0]}`); continue; }
             for (const [key, s] of now) {
                 const before = seen.get(key);
                 if (!first.has(key)) first.set(key, Date.now());
