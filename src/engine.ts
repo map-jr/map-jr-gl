@@ -626,12 +626,16 @@ export class Engine {
     }
 
     /** The heights under a tile, for the GPU. */
-    private demRef = (id: TileID): DemRef | null => {
-        const n = 2 ** id.z, found = this.demTile((id.x + 0.5) / n, (id.y + 0.5) / n, id.z);
+    private demRef = (id: TileID) => this.demUnder(id);
+    /** (From the level that the mesh of the ground reads, see demLevel in terrain.ts, so that circles, symbols and extrusions stand on the drawn surface.) */
+    private demUnder(id: TileID): DemRef | null {
+        const source = this.style.terrain?.source, src = source && this.style.sources[source];
+        const z = src && this.terrainCode ? this.terrainCode.demLevel(id, src, this.demWidths.get(source)) : id.z;
+        const n = 2 ** id.z, found = this.demTile((id.x + 0.5) / n, (id.y + 0.5) / n, z);
         if (!found) return null;
         const k = 2 ** (id.z - found.z), gl = found.t.gl!;
         return {tex: gl.raw!, rect: [(id.x % k) / k, (id.y % k) / k, 1 / k, gl.rawSize!], unpack: gl.unpack!};
-    };
+    }
 
     /** Counts each change to the set of tiles and their state, so that work that depends on the tiles can be kept until it changes. */
     private tilesVersion = 0;

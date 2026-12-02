@@ -33,3 +33,9 @@ test('a source whose images are wider than its tileSize gives the mesh the level
     assert.equal(data[64 * 129 + 64], 5000);
     assert.equal(data[128 * 129 + 128], 5000);
 });
+
+test('circles, symbols and extrusions on the terrain read the elevation tile of the level that the mesh reads', async () => {
+    const e = engine(), tile = (raw: string) => ({state: 'ok', gl: {raw, rawSize: 256, unpack: [0, 0, 0, 0]}});
+    Object.assign(e, {terrainCode: await import('../../src/terrain.ts'), tiles: new Map([['dem|9/94/201', tile('9')], ['dem|10/189/402', tile('10')]])});
+    assert.equal(e.demUnder({z: 10, x: 189, y: 402, w: 0, key: '10/189/402'}).tex, '9');
+});
