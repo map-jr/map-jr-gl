@@ -1183,9 +1183,9 @@ function followLine(
         const angle = Math.atan2(dy, dx);
         // A sharp bend inside the text makes it unreadable. As in MapLibre GL JS (`checkMaxAngle`), the turns within
         // 3/5 em along the line add up, and the text is not placed where they exceed `text-max-angle` (45 degrees by default).
-        // Text on the ground measures the turns in the tile, as MapLibre GL JS does: near the horizon the ground is seen
+        // Text on the ground of the globe measures the turns in the tile, as MapLibre GL JS does: near the horizon the ground is seen
         // edge-on, and the directions of its steps on the screen turn far more than the line does (#2686).
-        const along = k ? Math.atan2(vs[seg] - vs[seg - 1], us[seg] - us[seg - 1]) : angle;
+        const along = k && tr.globeness ? Math.atan2(vs[seg] - vs[seg - 1], us[seg] - us[seg - 1]) : angle;
         if (!Number.isNaN(last)) {
             let d = along - last; d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
             turns.push(mid, d); bend += d;
