@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 // @ts-ignore: a script without types
-import {compatSurface, exportsOf} from '../conformance/compat-surface.mjs';
+import {compatSurface, exportsOf, inertSetters} from '../conformance/compat-surface.mjs';
 
 const surface = compatSurface(path.resolve(import.meta.dirname, '../..'));
 
@@ -21,10 +21,27 @@ test('the scan knows the methods of the compat map, and which of them have no ef
     for (const name of ['queryRenderedFeatures', 'moveLayer', 'loadImage', 'setProjection', 'setPitch', 'on', 'setSky', 'setRenderWorldCopies']) {
         assert.ok(surface.methods.has(name), `${name} is a method of the map`);
     }
-    for (const name of ['setVerticalFieldOfView']) assert.ok(surface.inert.has(name), `${name} has no effect`);
+    // A working setter in the section "Accepted, with no effect" is not inert (#1876).
+    assert.ok(!surface.inert.has('setVerticalFieldOfView') && !surface.inert.has('setCenterElevation'));
     for (const name of ['setProjection', 'setPitch', 'setRoll', 'setRenderWorldCopies', 'unsupported', 'incomplete']) assert.ok(!surface.inert.has(name), `${name} is not in the list`);
     assert.ok(!surface.methods.has('unsupported'), 'a private method is not in the list');
     assert.ok(surface.events.has('projectiontransition') && surface.events.has('touchstart'));
+});
+
+test('inertSetters counts a setter whose body is only a call of unsupported()', () => {
+    const inert = inertSetters([
+        'class Map {',
+        '    // ---- Accepted, with no effect ----',
+        "    setLogo(v: boolean) { return this.unsupported('setLogo', !v); }",
+        '    setWorks(v: number) {',
+        '        this.value = v;',
+        "        this.unsupported('x', true);",
+        '        return this;',
+        '    }',
+        "    private setHidden(v: boolean) { return this.unsupported('h', !v); }",
+        '}',
+    ].join('\n'));
+    assert.deepEqual([...inert], ['setLogo']);
 });
 
 test('exportsOf separates values from types', () => {
