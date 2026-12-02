@@ -97,9 +97,15 @@ if (browser) await Promise.all(Array.from({length: 2}, async () => {
 }));
 server.close();
 
-// The share of pixels that differ clearly between the two images of a page, in percent with one decimal, or null when an
+// For the two images of a page: `share`, the share of pixels that differ clearly, in percent with one decimal, and
+// `cluster`, the size in pixels of the largest compact region that differs (see below). The result is null when an
 // image cannot be read or the sizes differ. A pixel differs when the gray value (ITU-R 601, as Pillow's "L") of the
 // difference of its channels is above 40. The browser decodes the images, so the tool needs no image library.
+// A cluster is a group of touching blocks of 8 by 8 pixels in which at least half of the pixels differ. Text and thin
+// lines that differ by a pixel or two (antialiasing, glyph shapes) leave no block that dense, and a missing icon, a
+// fill or a layer that is drawn in another color does. The share alone cannot tell the two cases apart (#2802). The
+// bottom 48 pixels are left out of the clusters, because the attribution and the logo of the two libraries differ on
+// every page (the share still counts them).
 const both = rows.filter(r => r.theirs.file && r.ours.file);
 async function compare(pairs) {
     if (!pairs.length) return [];
@@ -114,12 +120,28 @@ async function compare(pairs) {
         };
         const p = await read(x), q = await read(y);
         if (p.width !== q.width || p.height !== q.height) return null;
+        const B = 8, bw = Math.ceil(p.width / B), bh = Math.ceil(p.height / B), blocks = new Uint16Array(bw * bh);
         let n = 0;
         for (let i = 0; i < p.data.length; i += 4) {
             const l = (Math.abs(p.data[i] - q.data[i]) * 19595 + Math.abs(p.data[i + 1] - q.data[i + 1]) * 38470 + Math.abs(p.data[i + 2] - q.data[i + 2]) * 7471 + 0x8000) >> 16;
-            if (l > 40) n++;
+            if (l > 40) { n++; if (i / 4 / p.width < p.height - 48) blocks[(Math.floor(i / 4 / p.width / B)) * bw + Math.floor((i / 4 % p.width) / B)]++; }
         }
-        return Math.round(1000 * n / (p.width * p.height)) / 10;
+        // The largest group of touching dense blocks (flood fill, four neighbors), counted in differing pixels.
+        const dense = i => blocks[i] >= B * B / 2, seen = new Uint8Array(bw * bh);
+        let cluster = 0;
+        for (let s = 0; s < blocks.length; s++) {
+            if (seen[s] || !dense(s)) continue;
+            let sum = 0;
+            const stack = [s];
+            seen[s] = 1;
+            while (stack.length) {
+                const i = stack.pop(), x = i % bw;
+                sum += blocks[i];
+                for (const j of [x > 0 ? i - 1 : -1, x < bw - 1 ? i + 1 : -1, i - bw, i + bw]) if (j >= 0 && j < blocks.length && !seen[j] && dense(j)) { seen[j] = 1; stack.push(j); }
+            }
+            cluster = Math.max(cluster, sum);
+        }
+        return {share: Math.round(1000 * n / (p.width * p.height)) / 10, cluster};
     };
     try {
         for (const [x, y] of pairs) out.push(await page.evaluate(run, [readFileSync(x).toString('base64'), readFileSync(y).toString('base64')]).catch(() => null));
@@ -128,23 +150,26 @@ async function compare(pairs) {
 }
 const diffs = await compare(both.map(r => [r.theirs.file, r.ours.file]));
 await browser?.close();
-both.forEach((r, i) => { r.diff = diffs[i]; });
+both.forEach((r, i) => { r.diff = diffs[i]?.share ?? diffs[i]; r.cluster = diffs[i]?.cluster; });
 rows.sort((a, b) => a.name < b.name ? -1 : 1);
-// A page works when this library gives no error that MapLibre does not give, and the images are near to each other.
-const LIMIT = 12;
+// A page works when this library gives no error that MapLibre does not give, the images are near to each other, and no
+// compact region differs. LIMIT is the share of differing pixels. CLUSTER is the size in pixels of the largest compact
+// region that differs: 1,500 pixels is about a square of 39 by 39, the size of a marker or an icon, and it is above
+// what the pages that match show (measured: the largest cluster of the pages that work is below that, see #2802).
+const LIMIT = 12, CLUSTER = 1500;
 for (const r of rows) {
     // (The two libraries word the same error differently, so the numbers of errors are compared, not their texts.)
     r.newErrors = r.ours.errors.length > r.theirs.errors.length ? r.ours.errors.filter(e => !r.theirs.errors.includes(e)) : [];
-    r.state = r.theirs.errors.length && !r.theirs.file ? 'not run' : r.newErrors.length ? 'error' : r.diff === undefined || r.diff === null ? 'no image' : r.diff > LIMIT ? 'differs' : 'works';
+    r.state = r.theirs.errors.length && !r.theirs.file ? 'not run' : r.newErrors.length ? 'error' : r.diff === undefined || r.diff === null ? 'no image' : r.diff > LIMIT || r.cluster >= CLUSTER ? 'differs' : 'works';
 }
 writeFileSync(path.join(out, 'result.json'), JSON.stringify(rows, null, 1));
 const count = s => rows.filter(r => r.state === s).length;
 console.log(`${rows.length} example pages: ${count('works')} work, ${count('differs')} draw a different image, ${count('error')} give an error, ${count('no image') + count('not run')} were not compared`);
 // (A page whose image was taken at a time limit says which map was still loading or moving: its image can be incomplete.)
 const late = r => [['MapLibre', r.theirs.wait], ['map-jr', r.ours.wait]].filter(([, w]) => w).map(([who, w]) => `(${who} still ${w}) `).join('');
-for (const r of rows.filter(r => r.state !== 'works')) console.log(`${r.state.padEnd(8)} ${r.name} ${r.diff ?? ''}${r.diff != null ? '% ' : ''}${late(r)}${r.newErrors[0]?.slice(0, 140) ?? ''}`);
+for (const r of rows.filter(r => r.state !== 'works')) console.log(`${r.state.padEnd(8)} ${r.name} ${r.diff ?? ''}${r.diff != null ? '% ' : ''}${r.cluster ? `(cluster ${r.cluster} px) ` : ''}${late(r)}${r.newErrors[0]?.slice(0, 140) ?? ''}`);
 
 if (process.argv.includes('--write') && !process.argv.some(a => a.startsWith('--filter=')) && !renderer) {
-    const file = path.join(root, 'docs/ecosystem.md'), doc = readFileSync(file, 'utf8'), block = examplesBlock(rows, LIMIT);
+    const file = path.join(root, 'docs/ecosystem.md'), doc = readFileSync(file, 'utf8'), block = examplesBlock(rows, LIMIT, CLUSTER);
     writeFileSync(file, doc.includes('<!-- examples:start -->') ? doc.replace(/<!-- examples:start -->[\s\S]*<!-- examples:end -->/, block) : doc.replace('## What is missing most often', block + '\n\n## What is missing most often'));
 }
