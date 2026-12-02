@@ -88,6 +88,42 @@ for (const mode of renderers) {
     await page.unroute('**/slow-1449.png');
     check(`[${mode}] the first idle comes after the picture of an image source has loaded, and a picture that fails says so once (#1449)`,
         picture.idle && picture.px?.[0] > 200 && picture.px[1] < 60 && picture.said?.length === 1 && picture.said[0].includes('no-such-1449.png'), JSON.stringify(picture));
+    // #2346: at the `idle` after `setData` of another source, `getCanvas().toBlob()` in the `idle` listener and
+    // `map.toBlob()` give the map with its symbols (a red icon at the center), on Mercator and on the globe, with
+    // `preserveDrawingBuffer` as a page that reads the canvas writes it.
+    const symbolsAtIdle = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+        const red = async blob => {
+            const bmp = await createImageBitmap(blob), g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            const d = g.getImageData(0, 0, bmp.width, bmp.height).data;
+            let n = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) n++;
+            return Math.round(n / (bmp.width / 300) ** 2);
+        };
+        for (const projection of ['mercator', 'globe']) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 2, canvasContextAttributes: {preserveDrawingBuffer: true},
+                style: {version: 8, projection: {type: projection}, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}, o: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'o', type: 'circle', source: 'o', paint: {'circle-color': '#00f', 'circle-radius': 4}},
+                        {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'red'}}]}});
+            m.addImage('red', {width: 20, height: 20, data: new Uint8Array(20 * 20 * 4).map((_, i) => i % 4 === 0 || i % 4 === 3 ? 255 : 0)});
+            const idleBlob = () => new Promise(r => { m.once('idle', () => m.getCanvas().toBlob(r)); setTimeout(() => r(null), 15000); });
+            const first = await idleBlob();
+            const row = out[projection] = {first: first && await red(first)};
+            for (let k = 1; k <= 3; k++) {
+                const wait = idleBlob();
+                m.getSource('o').setData({type: 'Point', coordinates: [10 * k, 5 * k]});
+                const b = await wait;
+                row['canvas' + k] = b && await red(b);
+                row['map' + k] = await red(await m.toBlob());
+            }
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: at the idle after setData of another source, getCanvas().toBlob() and map.toBlob() give the map with its symbols, on Mercator and on the globe (#2346)`,
+        !symbolsAtIdle.error && Object.values(symbolsAtIdle).every(row => Object.values(row).every(n => n >= 300 && n <= 500)), JSON.stringify(symbolsAtIdle));
 
     // #1983: an image source whose corners make a concave shape is drawn as in MapLibre GL JS 6.17, in Mercator and on
     // the globe: the picture is stretched bilinearly, and the parts that the stretch turns over are not drawn. For these
