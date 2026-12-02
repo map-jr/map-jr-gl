@@ -201,6 +201,12 @@ These are not part of the built library.
 - [OpenFreeMap](https://openfreemap.org/), [OpenMapTiles](https://openmaptiles.org/) and
   [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors: the styles and map data of the examples.
 - [Mapterhorn](https://mapterhorn.com/): the elevation tiles of the examples.
+- [Open Sans](https://fonts.google.com/specimen/Open+Sans) (Apache-2.0, Steve Matteson, Google): the file
+  `test/fixtures/glyphs/open-sans-semibold-0-255.pbf` is the glyph range 0-255 of Open Sans Semibold in the format of
+  glyph files, copied unchanged from the test assets of
+  [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (commit a5b3ed02bf0a). Only a test in
+  `test/interact.mjs` reads it, to draw the same text in this library and in MapLibre GL JS. It is not part of the
+  package.
 - [Natural Earth](https://www.naturalearthdata.com/) (public domain): the countries and the states and provinces at
   1:50m, version 5.1.2, in the PMTiles file of the PMTiles example
   (`https://styles.map-jr.org/data/natural-earth-5.1.2.pmtiles`, published by map-jr-styles). The file is built by

@@ -568,3 +568,10 @@ the repository has no `NOTICE` file. The icons are by Google.
    See the License for the specific language governing permissions and
    limitations under the License.
 ```
+
+## Open Sans (glyph file of a test)
+
+The file `test/fixtures/glyphs/open-sans-semibold-0-255.pbf` holds the glyphs 0 to 255 of Open Sans Semibold by Steve
+Matteson (Google), in the format of MapLibre glyph files. It is copied unchanged from the test assets of MapLibre GL JS
+(commit a5b3ed02bf0a), is read only by a test and is not part of the package. Open Sans has the Apache License 2.0, whose
+text is under "Material Symbols" above. The copy has no `NOTICE` file.
