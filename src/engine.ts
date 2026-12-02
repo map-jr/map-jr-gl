@@ -1208,9 +1208,16 @@ export class Engine {
     private aim(to: Transform) { this.target = to; }
 
     private zoomAround(zoom: number, x: number, y: number) {
-        const [lng, lat] = this.tr.unproject(x, y);
-        this.tr.set(undefined, zoom);
-        this.tr.setLocationAt(lng, lat, x, y);
+        const tr = this.tr;
+        let [lng, lat] = tr.unproject(x, y);
+        // A point outside the world of a flat projection has no place: `unproject` gives a point of the edge, which would move the center by up
+        // to half a turn at each step of a pinch. As in a drag (reproject.ts), the view zooms about its center then (#2813).
+        if (tr.flat && tr.globeness) {
+            const [sx, sy] = tr.project(lng, lat);
+            if (!(Math.hypot(sx - x, sy - y) < 1)) { x = tr.cx; y = tr.cy; [lng, lat] = tr.unproject(x, y); }
+        }
+        tr.set(undefined, zoom);
+        tr.setLocationAt(lng, lat, x, y);
     }
 
     /** The places in the texture of images: the place of an image that the map has no more goes to later images (#27). */

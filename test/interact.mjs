@@ -1170,6 +1170,35 @@ for (const mode of renderers) {
                 check(`[${mode}] the inertia of a pinch of an Equal Earth map at zoom ${zoom} goes on from the zoom of the map and does not jump to the sum of the moves (#2812)`, Math.abs(fast.zoom - still.zoom) < 0.05, JSON.stringify({still, fast}));
                 check(`[${mode}] a pinch and a drag zoom of an Equal Earth map at zoom ${zoom} show no frame of another view (#2809)`, [still, fast, drag].every(r => r.frames > 5 && r.flash < 0.3) && drag.zoom > zoom + 0.5, JSON.stringify({still, fast, drag}));
             }
+            // A pinch out to the minimum zoom, around a place at the latitude 60 that leaves the world as it shrinks, moves that place
+            // toward the clamped position in small steps. A point outside the world has no place: zooming about the point of the edge
+            // that `unproject` gives turned the center by up to half a turn at each step, and the place jumped by 15 to 87 px from
+            // one frame to the next (#2813).
+            {
+                const at = await page.evaluate(async renderer => {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                    const m = window.shrinkMap = new mod.Map({container: el, renderer, center: [10, 30], zoom: 0, attributionControl: false, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                    await new Promise(r => m.once('idle', r));
+                    const p = m.project([10, 60]), place = m.unproject([p.x, p.y]), views = window.shrinkViews = [];
+                    m.on('move', () => { const q = m.project(place); views.push([q.x, q.y, m.getCenter().lng]); });
+                    return [p.x, p.y];
+                }, mode).catch(e => ({error: String(e)}));
+                if (Array.isArray(at)) {
+                    const f = d => [{x: at[0] - d, y: at[1], id: 1}, {x: at[0] + d, y: at[1], id: 2}];
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: f(80)});
+                    for (let i = 1; i <= 30; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: f(80 - i * 2)}); await frames(1); }
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                }
+                const shrunk = Array.isArray(at) ? await page.evaluate(() => {
+                    const m = window.shrinkMap, v = window.shrinkViews;
+                    let step = 0, turn = 0;
+                    for (let i = 1; i < v.length; i++) { step = Math.max(step, Math.hypot(v[i][0] - v[i - 1][0], v[i][1] - v[i - 1][1])); turn = Math.max(turn, Math.abs(v[i][2] - v[0][2])); }
+                    const out = {zoom: +m.getZoom().toFixed(2), frames: v.length, step: +step.toFixed(1), turn: +turn.toFixed(1)};
+                    m.getContainer().remove(); m.remove(); return out;
+                }) : at;
+                check(`[${mode}] a pinch out of an Equal Earth map to the minimum zoom, around a place that leaves the world, moves the place in small steps and does not turn the map (#2813)`, shrunk.zoom <= -1.5 && shrunk.frames > 10 && shrunk.step < 6 && shrunk.turn < 20, JSON.stringify(shrunk));
+            }
         }
         // resize() fires movestart, move, resize and moveend inside the call, also for an unchanged size, and the observer of
         // the container fires them once more after a change of the size, as in MapLibre GL JS (#2395).
