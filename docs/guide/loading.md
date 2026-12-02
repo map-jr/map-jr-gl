@@ -130,6 +130,11 @@ The map draws on the main thread when the worker file is not at its URL, when a 
 allow workers, or when the browser cannot draw WebGL2 in a worker. It then loads the renderer as one more file and
 writes a warning to the console that says what to change.
 
+A worker that starts from a blob has 8 s after its file has arrived. When the blob worker fails, the worker starts
+from the URL of the file and has 30 s, which include the download, because the page cannot see when the script
+arrives. On a network of 500 kbit/s with 400 ms of latency, three workers need about 12 s to load an uncompressed
+file. The map then falls back to the main thread when the 30 s pass.
+
 With `renderer: 'auto'`, a browser that cannot draw WebGL2 in a worker gets no warning.
 [Browser support](browser-support.md#what-each-renderer-needs) lists what each renderer needs.
 
