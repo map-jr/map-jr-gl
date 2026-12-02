@@ -75,6 +75,8 @@ const pages = {
     // The development build: attributes that cannot be read, and an element without a style.
     '/dev': `<map-jr id="a" map-style="/style.json" center="Berlin" zoom="near" hover-state="false" no-attribution="false" projection="flat" style="width:400px;height:300px"></map-jr>
 <map-jr id="b" style="width:400px;height:300px"></map-jr>
+<map-jr id="c" map-style="/style.json" center="0,0" zoom="1" projection="equal-earth" style="width:400px;height:300px"></map-jr>
+<map-jr id="d" map-style="/style.json" center="0,0" zoom="1" projection="mercator" style="width:400px;height:300px"></map-jr>
 <script type="module">await import('/dist/element.dev.js'); window.ready = true;</script>`,
 };
 
@@ -433,6 +435,17 @@ try {
     check('browser, development build: hover-state="false" and no-attribution="false" warn once each with the form to write, and the attributes take effect',
         warned.filter(w => w.includes('hover-state="false" switches the option on all the same') && w.includes('remove hover-state.')).length === 1 && warned.filter(w => w.includes('no-attribution="false" switches the option off')).length === 1
         && !warned.some(w => w.includes('hover-state="false" cannot be read')) && await page.evaluate(() => { const d = document.getElementById('a').map.description; return d.hoverState === true && d.attribution === false; }), JSON.stringify(warned.map(w => w.slice(0, 110))));
+    // The attribute projection reads every name of the description (#2842): equal-earth draws Equal Earth, whose
+    // latitude 80 is 0.95 times as far from the equator as longitude 90 from the meridian (1.55 in Mercator), and it
+    // does not warn.
+    await page.waitForFunction(() => ['c', 'd'].every(id => document.getElementById(id).map?.state.get().loaded), null, {timeout: 60000});
+    const flat = await page.waitForFunction(() => {
+        const shape = id => { const m = document.getElementById(id).map, o = m.project([0, 0]); return (o.y - m.project([0, 80]).y) / (m.project([90, 0]).x - o.x); };
+        const c = shape('c'), d = shape('d');
+        return c < 1.2 && d > 1.4 && {type: document.getElementById('c').map.description.projection?.type, c, d};
+    }, null, {timeout: 20000}).then(h => h.jsonValue(), e => String(e).slice(0, 200));
+    check('browser, development build: projection="equal-earth" sets the projection, draws Equal Earth and does not warn (#2842)',
+        flat?.type === 'equal-earth' && !warned.some(w => w.includes('projection="equal-earth"') || w.includes('projection="mercator"')), JSON.stringify(flat));
     check('browser, development build: an element with no style warns', warned.filter(w => w.includes('the element has no style')).length === 1, '');
     check('browser, development build: removing map-style from an element with a map warns once, and the map keeps its style', warned.filter(w => w.includes('"map-style" was removed')).length === 1 && await page.evaluate(() => document.getElementById('a').map.description.style === '/style.json'), '');
     await page.close();
