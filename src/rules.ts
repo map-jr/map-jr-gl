@@ -13,5 +13,8 @@ export function layerRules(l: any, keep: boolean = l.keep): unknown[] {
         k === 'fill-antialias' || k.endsWith('-pattern') || DATA_OPS.test(JSON.stringify(v)) || both && /^fill-extrusion-(height|base)$/.test(k) ? [[k, v]]
             : /^icon-halo-(width|color)$/.test(k) ? [[k, !!v]] : []);
     // A layer that the page hides and shows is built also while it is hidden: to hide or show it needs no new tiles.
-    return [l.id, l.type, l['source-layer'], l.filter, l.minzoom, l.maxzoom, keep ? {...l.layout, visibility: 0} : l.layout, paint, l.metadata, keep];
+    // A layer that is visible is built too, so the first time that the page hides it needs no new tiles either: its
+    // rules are those of a layer that is kept. (A visibility that is an expression is part of the rules as it is.)
+    const vis = l.layout?.visibility, built = keep || vis === undefined || vis === 'visible';
+    return [l.id, l.type, l['source-layer'], l.filter, l.minzoom, l.maxzoom, built ? {...l.layout, visibility: 0} : l.layout, paint, l.metadata, built];
 }
