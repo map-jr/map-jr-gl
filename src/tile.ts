@@ -85,6 +85,8 @@ export interface Batch {
     outline?: boolean;
     /** Fill layers whose outline color depends on the feature (`fill-outline-color`, or `fill-opacity` with an outline color): the outline color of each feature, with its opacity. */
     edge?: Uint8Array;
+    /** `edge` at the next zoom, present only when it changes (an outline color or opacity that reads the zoom and the feature): see `color1`. */
+    edge1?: Uint8Array;
     /** False when the style turns edge smoothing off for a fill layer. */
     antialias?: boolean;
     /** Building extrusions: per-feature top and bottom heights in meters. */
@@ -183,7 +185,7 @@ export interface IconBatch {
 export interface TileIR { layers: Record<string, Batch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; /** A build of the layers that read feature state (`TileRequest.state`) for a tile that has none of the changed features: nothing was built. */ same?: boolean; /** When the fetched tile is out of date, and its `ETag` (see `TileFetchState`). */ expires?: number; etag?: string; /** The server has no tile (404, or none in a PMTiles archive): a `sparse` source shows an ancestor in its place (#2761). */ empty?: true }
 
 export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
-    | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge`: for each vertex. */ edge?: Uint8Array}
+    | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge` and `Batch.edge1`: for each vertex. */ edge?: Uint8Array; edge1?: Uint8Array}
     | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; idx: Uint32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
     | {type: 'circle'; /** x, y, cornerX, cornerY per vertex */ pos: Int16Array; idx: Uint32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
@@ -416,6 +418,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const feats = line ? [p.blur.dd ? [] as number[] : null, p.gap.dd ? [] as number[] : null, ...deltas] : deltas;
             const dz = (i: number, now: number, lo = -Infinity) => deltas[i]?.push(Math.max(lo, nextProps[i].eval(z1, ctx.f)) - now);
             const stroke1: number[] | null = ddStroke && (moves(p.strokeColor) || moves(p.strokeOpacity)) ? [] : null;
+            const edge1: number[] | null = ddEdge && (moves(p.outline) || moves(p.opacity)) ? [] : null;
             const color1: number[] | null = ddColor && !(line && L.ramp) && (moves(p.color) || moves(p.opacity)) ? [] : null;
             const featureColor = (out: number[], at: number) => {
                 const c = p.color.dd ? p.color.eval(at, ctx.f) : WHITE, op = p.opacity.dd ? p.opacity.eval(at, ctx.f) : 1;
@@ -453,7 +456,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
                 if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
-                if (ddEdge) pushColor(edge, p.outline.eval(zs, f), p.opacity.dd ? p.opacity.eval(zs, f) : 1);
+                if (ddEdge) for (const [out, at] of edge1 ? [[edge, zs], [edge1, z1]] as const : [[edge, zs]] as const) pushColor(out, p.outline.eval(at, f), p.opacity.dd ? p.opacity.eval(at, f) : 1);
                 if (scalarProp?.dd) {
                     const now = scalarProp.eval(zs, f), then = scalarProp.eval(z1, f);
                     scalar.push(now); scalar1.push(then);
@@ -501,6 +504,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
             if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);
+            if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
             if (L.type === 'fill') { batch.outline = p.outline.dd || !!L.outlined && p.outline.eval(zs)[3] > 0; batch.antialias = p.antialias.eval(zs) !== false; }
             if (byDash) batch.dash = JSON.parse(pat); else if (pat) batch.pat = pat;
             if (sortKey || line && (pat || p.pattern.zoom || p.pattern.eval(zs))) batch.ordered = true;
@@ -673,7 +677,7 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
     const idx: number[] = [];
     if (b.type === 'fill') {
         if (b.height) return tessellateExtrusion(b, globe, groups);
-        const color = b.color ? new Uint8Array(coords.length * 2) : undefined, color1 = b.color1 ? new Uint8Array(coords.length * 2) : undefined, edge = b.edge ? new Uint8Array(coords.length * 2) : undefined, opacity = b.opacity ? new Uint8Array(coords.length / 2) : undefined, pos = b.geom.half ? Float32Array.from(coords, t => t / 2) : coords as Int16Array;
+        const color = b.color ? new Uint8Array(coords.length * 2) : undefined, color1 = b.color1 ? new Uint8Array(coords.length * 2) : undefined, edge = b.edge ? new Uint8Array(coords.length * 2) : undefined, edge1 = b.edge1 ? new Uint8Array(coords.length * 2) : undefined, opacity = b.opacity ? new Uint8Array(coords.length / 2) : undefined, pos = b.geom.half ? Float32Array.from(coords, t => t / 2) : coords as Int16Array;
         for (let f = 0; f < featEnds.length; f++) {
             eachPolygon(b.geom, f, (p0, p1, holes) => {
                 // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
@@ -683,6 +687,7 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
                 if (color) for (let i = p0; i < p1; i++) color.set(b.color!.subarray(f * 4, f * 4 + 4), i * 4);
                 if (color1) for (let i = p0; i < p1; i++) color1.set(b.color1!.subarray(f * 4, f * 4 + 4), i * 4);
                 if (edge) for (let i = p0; i < p1; i++) edge.set(b.edge!.subarray(f * 4, f * 4 + 4), i * 4);
+                if (edge1) for (let i = p0; i < p1; i++) edge1.set(b.edge1!.subarray(f * 4, f * 4 + 4), i * 4);
                 opacity?.fill(b.opacity![f], p0, p1);
             });
         }
@@ -700,7 +705,7 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
             }
             edges = Uint32Array.from(list);
         }
-        return {type: 'fill', pos, idx: Uint32Array.from(idx), color, color1, opacity, edges, edge};
+        return {type: 'fill', pos, idx: Uint32Array.from(idx), color, color1, opacity, edges, edge, edge1};
     }
 
     return tessellateLine(b, groups);

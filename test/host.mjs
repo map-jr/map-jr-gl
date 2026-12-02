@@ -1017,6 +1017,34 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a color and an opacity that read the zoom and the feature blend each along its own curve (#2791)`,
             ['line', 'fill', 'circle'].every(k => both[k]?.every((v, i) => Math.abs(v - [204, 102, 153][i]) <= 2)), JSON.stringify(both));
+        // #2917: a fill-outline-color that reads the zoom and the feature blends toward the next zoom too. The left edge of a
+        // polygon lies on the center; its darkest pixel in the middle row is [255, 128, 128] at zoom 5, [191, 128, 191] at 5.5
+        // and [129, 128, 254] at 5.99 in MapLibre GL JS 6.20 (the outline of 1 pixel covers half of it).
+        const outlineBlend = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const zoom of [5, 5.5, 5.99]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:100px'}));
+                const paint = {'fill-color': 'rgba(0,0,0,0)', 'fill-outline-color': ['interpolate', ['linear'], ['zoom'], 5, ['to-color', ['get', 'a']], 6, ['to-color', ['get', 'b']]]};
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {a: '#f00', b: '#00f'}, geometry: {type: 'Polygon', coordinates: [[[0, -5], [30, -5], [30, 5], [0, 5], [0, -5]]]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'f', type: 'fill', source: 'p', paint}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom}, renderer, attribution: false});
+                await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const row = g.getImageData(0, Math.round(bmp.height / 2), bmp.width, 1).data;
+                let best = null, far = -1;
+                for (let x = Math.round(bmp.width * 0.4); x < Math.round(bmp.width * 0.6); x++) {
+                    const d = 765 - row[x * 4] - row[x * 4 + 1] - row[x * 4 + 2];
+                    if (d > far) { far = d; best = [...row.slice(x * 4, x * 4 + 3)]; }
+                }
+                out[zoom] = best;
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const wantOutline = {5: [255, 128, 128], 5.5: [191, 128, 191], 5.99: [129, 128, 254]};
+        check(`[${renderer}] a fill-outline-color of the zoom and the feature blends toward the next zoom between tile levels, as in MapLibre GL JS (#2917)`,
+            Object.entries(wantOutline).every(([z, c]) => outlineBlend[z]?.every((v, i) => Math.abs(v - c[i]) <= 3)), JSON.stringify(outlineBlend));
         // #998: a `visibility` that is an expression of the global state hides a hillshade layer, and its raster-dem
         // source requests no tiles until the state shows the layer.
         const hiddenDem = await page.evaluate(async renderer => {
