@@ -7,6 +7,41 @@ const browser = await launch();
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) failed++; };
 
+// An example loads its style, tiles, glyphs and sprites from other servers (styles.map-jr.org and others), which can
+// answer slowly on a loaded CI runner. The wait for idle is 60 s: a page that is idle stops the wait at once, and a
+// page that is not idle after 60 s is a fault (#2869). When the page is not idle, the detail says what it still waited
+// for: the requests that had not answered (with their age), the requests that failed, the state of the map, and
+// whether the page still ran frames.
+const idleTimeout = 60000;
+function watchRequests(page) {
+    const pending = new Map(), failures = [], short = u => u.replace(/^https?:\/\/localhost:\d+/, '').replace(/\?.*$/, '?…');
+    page.on('request', r => pending.set(r, Date.now()));
+    page.on('requestfinished', r => { pending.delete(r); });
+    page.on('requestfailed', r => { pending.delete(r); failures.push(`${short(r.url())} (${r.failure()?.errorText})`); });
+    page.on('response', r => { if (r.status() >= 400) failures.push(`${short(r.url())} (HTTP ${r.status()})`); });
+    return {
+        describe() {
+            const now = Date.now(), open = [...pending].map(([r, t]) => `${short(r.url())} ${now - t} ms`);
+            return `pending=${open.length}${open.length ? ' [' + open.slice(0, 8).join(', ') + (open.length > 8 ? ', …' : '') + ']' : ''} failed=${failures.length}${failures.length ? ' [' + failures.slice(0, 8).join(', ') + ']' : ''}`;
+        },
+    };
+}
+async function waitIdle(page, requests, fn, arg) {
+    const start = Date.now();
+    const ok = await page.waitForFunction(fn, arg, {timeout: idleTimeout}).then(() => true, () => false);
+    if (ok) return {ok, detail: `idle after ${Date.now() - start} ms`};
+    const state = await page.evaluate(async () => {
+        const m = window.map ?? document.querySelector('map-jr')?.map;
+        let map = 'none';
+        if (m?.state) { const s = m.state.get(); map = `loaded=${s.loaded} idle=${s.idle} moving=${s.moving} renderer=${s.renderer}`; }
+        else if (m?.loaded) map = `loaded()=${m.loaded()} isStyleLoaded()=${m.isStyleLoaded()} areTilesLoaded()=${m.areTilesLoaded()} isMoving()=${m.isMoving()} renderer=${m.renderer}`;
+        // The frame loop of the page: the count of animation frames in one second (0 when the page is hidden or stuck).
+        const frames = await new Promise(res => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 1000) requestAnimationFrame(f); else res(n); }; requestAnimationFrame(f); setTimeout(() => res(n), 3000); });
+        return `${map} frames/s=${frames}`;
+    }).catch(e => `state unreadable (${String(e.message).split('\n')[0]})`);
+    return {ok, detail: `not idle after ${idleTimeout} ms: ${state} ${requests.describe()}`};
+}
+
 async function load(name, url, {expect, block} = {}) {
     const page = await browser.newPage({viewport: {width: 800, height: 500}});
     const requested = [], warnings = [];
@@ -219,14 +254,14 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
     const {readdirSync, readFileSync} = await import('node:fs');
     const imports = {'@map-jr/map-jr-gl': '/dist/map-jr-gl.js', '@map-jr/map-jr-gl/maplibre-compat': '/dist/map-jr-gl-maplibre-compat.js', '@map-jr/map-jr-gl/controls': '/dist/controls.js'};
     for (const file of readdirSync(new URL('../examples/', import.meta.url)).filter(f => f.endsWith('.js')).sort()) {
-        const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];
+        const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [], requests = watchRequests(page);
         page.on('pageerror', e => errors.push(e.message));
         await page.route(`**/example-page/${file}`, r => r.fulfill({contentType: 'text/javascript', body: readFileSync(new URL(`../examples/${file}`, import.meta.url), 'utf8') + '\nwindow.map = map;\n'}));
         await page.route('**/example-page/', r => r.fulfill({contentType: 'text/html', body: `<!doctype html><meta charset="utf-8"><script type="importmap">${JSON.stringify({imports})}</script><div id="map" style="height: 500px"></div><script type="module" src="./${file}"></script>`}));
         await page.goto(`http://localhost:${port}/example-page/`);
         const compat = file.endsWith('.compat.js');
-        const ok = await page.waitForFunction(compat => window.map && (compat ? window.map.loaded() : window.map.state.get().idle), compat, {timeout: 30000}).then(() => true, () => false);
-        check(`example ${file} runs as written on a bare page and reaches idle`, ok && !errors.length, `idle=${ok} errors=${errors.join(' | ')}`);
+        const {ok, detail} = await waitIdle(page, requests, compat => window.map && (compat ? window.map.loaded() : window.map.state.get().idle), compat);
+        check(`example ${file} runs as written on a bare page and reaches idle`, ok && !errors.length, `idle=${ok} errors=${errors.join(' | ')} ${detail}`);
         await page.close();
     }
 }
@@ -263,14 +298,14 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
             const result = await build({stdin: {contents: entry, resolveDir: root, loader: 'js'}, bundle: true, format: 'esm', write: false, plugins: [svelte], logLevel: 'silent'});
             body = `<!doctype html><meta charset="utf-8">${importMap}<script type="module">${result.outputFiles[0].text.replaceAll('</script', '<\\/script')}</script>`;
         }
-        const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];
+        const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [], requests = watchRequests(page);
         page.on('pageerror', e => errors.push(e.message));
         await page.route('**/example-page/', r => r.fulfill({contentType: 'text/html', body}));
         await page.goto(`http://localhost:${port}/example-page/`);
-        const ok = await page.waitForFunction(() => (window.map ?? document.querySelector('map-jr')?.map)?.state.get().idle, null, {timeout: 30000}).then(() => true, () => false);
+        const {ok, detail} = await waitIdle(page, requests, () => (window.map ?? document.querySelector('map-jr')?.map)?.state.get().idle, null);
         // The line of text below the map, where the example has one, says what the map does.
         const text = await page.evaluate(() => document.querySelector('p')?.textContent ?? 'none');
-        check(`example ${file} runs as written and reaches idle`, ok && !errors.length && text.trim() !== '', `idle=${ok} text="${text}" errors=${errors.join(' | ')}`);
+        check(`example ${file} runs as written and reaches idle`, ok && !errors.length && text.trim() !== '', `idle=${ok} text="${text}" errors=${errors.join(' | ')} ${detail}`);
         if (file === 'color-scheme.html') {
             // The scheme that the button sets stays when the element sends its next description.
             await page.click('button[aria-label="Use dark colors"]');
