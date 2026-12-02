@@ -75,9 +75,11 @@ export function fillMesh(this: any, data: Float32Array, id: TileID) {
 /** 3D terrain: the straight-down view of one ground tile, and the source tiles that are drawn into its picture. */
 export function groundSources(this: any, id: TileID, zt: number, stamp: string) {
     const n = 2 ** id.z, view = new Transform(), keys: string[] = [];
-    // The picture is drawn once, at a fixed scale a little above the tile's own (it is shown at up to twice its size
-    // before finer tiles take over), and stretched as the map zooms. Zooming therefore redraws nothing.
+    // The view has the zoom of the pictures (see terrainTiles), so that a width in pixels is one of the map. The
+    // texture has the size of the tile three quarters of the way through the level of the map (`px`), a little above the
+    // tile's own: it is shown at up to twice its size before finer tiles take over.
     view.width = view.height = TILE_SIZE * 2 ** (zt - id.z);
+    const px = TILE_SIZE * 2 ** (Math.floor(zt) + 0.75 - id.z);
     view.lng = lngFromMerc((id.x + 0.5) / n); view.lat = latFromMerc((id.y + 0.5) / n); view.zoom = zt;
     const cover = new Transform();
     Object.assign(cover, {lng: view.lng, lat: view.lat});
@@ -129,7 +131,7 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     // (A tile that waits to be requested, as contour tiles do while the zoom changes, is not there yet: the picture is not complete.)
     let revs = 0;
     for (const k of keys) { const t = this.tiles.get(k); if (t) { t.used = this.frameNo; revs += t.rev!; } else { revs = NaN; complete = false; } }
-    return {stamp, view, items, around, signature, complete, keys, revs, version: this.tilesVersion};
+    return {stamp, view, px, items, around, signature, complete, keys, revs, version: this.tilesVersion};
 }
 
 /** Whether a layer of the ground is moved by fill-translate or line-translate at the zoom of the pictures. */
@@ -152,17 +154,19 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
     // A picture with fill-translate or line-translate is moved by pixels of the map at its zoom, and with the anchor
     // viewport also turned by its bearing: it is drawn again for a new zoom or bearing when the map is still (as the
     // lit relief is, see updateDrapes), as MapLibre GL JS draws its pictures again for a new zoom.
-    const zt0 = Math.floor(tr.zoom) + 0.75, moved = this.layers.filter((l: CompiledLayer) => moves(l, zt0));
-    const shift = moved.length ? `${tr.zoom}|${moved.some((l: CompiledLayer) => l.p.translateAnchor.eval(zt0) === 'viewport') ? tr.bearing : ''}` : '';
+    // The pictures use the style at the zoom of the map, as in MapLibre GL JS: the same layers show, and a line has its
+    // width in pixels of the map (#2747). While the map zooms inside one level of tiles, the pictures keep the zoom that
+    // they were drawn at and are stretched. They are drawn again at the new zoom when the zoom has stopped for 200 ms
+    // (MapLibre GL JS also keeps them while the map moves), or at once when the zoom reaches another level.
+    if (this.frameTime - this.zoomMovedAt >= 200 || Math.floor(this.pictureZoom) !== Math.floor(tr.zoom)) this.pictureZoom = tr.zoom;
+    const zt = this.pictureZoom, moved = this.layers.filter((l: CompiledLayer) => moves(l, zt));
+    const shift = moved.length ? `${tr.zoom}|${moved.some((l: CompiledLayer) => l.p.translateAnchor.eval(zt) === 'viewport') ? tr.bearing : ''}` : '';
     for (const id of tr.tileCover(0, 22, TILE_SIZE).slice(0, 96)) { // nearest first; a cap keeps odd views affordable
-        // Each tile's picture is drawn once for a whole level of zoom: with the style as it is three quarters of the way
-        // through the level of the map, and stretched as the map zooms inside that level. A ground tile can be of a
-        // coarser level than the map (far ground, and with a steep tilt also the ground at the center) or of a finer one
-        // (ground near the camera). Its picture still uses the style of the map's level, as in MapLibre: the same layers
-        // show, and lines have the same width.
-        const zt = Math.floor(tr.zoom) + 0.75, tkey = `${id.key}|${id.w}`;
+        // A ground tile can be of a coarser level than the map (far ground, and with a steep tilt also the ground at the
+        // center) or of a finer one (ground near the camera). Its picture still uses the style at the zoom of the map.
+        const tkey = `${id.key}|${id.w}`;
         // Which source tiles make the picture of this ground tile is much work for each of up to 96 tiles. The answer
-        // changes only when a tile arrives or goes, the style changes, the map zooms to another level of tiles, or (for
+        // changes only when a tile arrives or goes, the style changes, the zoom of the pictures changes, or (for
         // relief that is lit from the viewer's side) the map turns. Until then the last answer is used.
         let stamp = `${this.styleVersion}|${zt}`;
         for (const source of this.imageSources) for (const t of this.viewCover(source)) if (touches(t, id)) stamp += '|' + t.key;
@@ -177,7 +181,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         made.used = this.frameNo;
         for (const k of made.keys) wanted.add(k);
         if (!made.complete) this.groundWaits = true;
-        const {view, items, around, signature, complete} = made;
+        const {view, px, items, around, signature, complete} = made;
         // The heights themselves: make sure the elevation tiles for this ground tile are on their way. They are the
         // tiles that the view selects for the source, which are also the ones that relief shading of the same source
         // draws: the two then load one set of tiles, also when the relief layer is added after the terrain. Where the
@@ -220,7 +224,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         mesh.used = this.frameNo;
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
-        out.push({id, key: tkey, matrix: tr.tileMatrix4(id), view, items, signature, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
+        out.push({id, key: tkey, matrix: tr.tileMatrix4(id), view, px, items, signature, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }
@@ -300,7 +304,7 @@ export function updateDrapes(this: any, s: Scene) {
     for (const t of s.terrain!.tiles) {
         let d = this.drapes.get(t.key);
         // 1024 pixels a side at most (what MapLibre uses): larger pictures cost high-density phones frames for little gain.
-        const full = Math.min(1024, Math.max(64, Math.round(t.view.width * this.dpr)));
+        const full = Math.min(1024, Math.max(64, Math.round(t.px * this.dpr)));
         // A picture that is first made while the camera moves is made at half the size: a quarter of the work for the
         // GPU, which is what limits a zoom on a phone. It is made again at the full size when the camera is still.
         // A picture is also made again when the light in it is out of date. That waits until the camera is still: while
@@ -343,6 +347,10 @@ export function updateDrapes(this: any, s: Scene) {
         d.signature = t.signature; d.light = t.light; d.shift = t.shift; d.used = this.frame; d.at = now;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, d.tex, 0);
+        // (The picture can still be bound from the mesh of the last frame or from its mipmaps. A draw into it is then a
+        // feedback loop, which WebGL refuses, and the picture stays empty; #2747.)
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, null);
         gl.viewport(0, 0, size, size);
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
