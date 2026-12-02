@@ -107,10 +107,12 @@ const make = (create, ssr) => create({render: () => h('div', {id: 'frame', style
   h(MapImage, {name: 'maybe'}, () => full.value ? h('svg', {viewBox: '0 0 8 8'}, [h('style', 'p{color:rgb(1,2,3)}'), h('rect', {id: 'in-image', width: 8, height: 8})]) : null),
   h(MapImage, {name: 'nested'}, () => h('svg', {viewBox: '0 0 8 8'}, [h(Dot)])),
   h(MapImage, {name: 'photo', src: 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%224%22 height=%224%22/%3E', width: 4, height: 4}), h(MapOverlay, {lngLat: [-74.002, 40.7095], anchor: 'bottom', color: '#d6453d'}, t.mode.value === 'content' ? () => h('i', {id: 'toggle-content'}) : t.mode.value === 'empty' ? () => [t.mode.value === 'x' ? h('b') : null] : undefined), h(MapOverlay, {lngLat: t.pin.value}, () => h('i', {id: 'bare-pin'}, 'bare')), h(MapOverlay, {lngLat: [-73.4, 41.3]}, () => t.many.value ? [h('i', {class: 'many'})] : []), h(MapOverlay, {lngLat: [-73.4, 41.4]}, t.many.value ? () => h('i', {class: 'many'}) : undefined), t.gone.value ? null : h(MapOverlay, {lngLat: [-73.4, 41.5]}, () => t.many.value ? [h('i', {class: 'many'})] : []), h(MapOverlay, {lngLat: [-73.4, 41.6]}, () => t.many.value ? [h('i', {class: 'many'})] : []), h(MapOverlay, {lngLat: t.home.value, draggable: true, onDragstart: p => t.dragged.push('start ' + p.length), onDragend: p => { t.dragged.push('end'); t.home.value = p; }, onClick: () => t.dragged.push('click')}, () => h('u', {id: 'drag-pin', style: 'display:block;width:16px;height:16px'}, '')), t.tip.value ? h(MapOverlay, {lngLat: t.pin.value, popup: true, 'pointer-events-none': '', onClose: () => { t.closed++; t.tip.value = false; }}, () => h('span', {id: 'own-tip'}, 'A popup')) : null])})])});
+// (A page that allows only the policy map-jr-gl of Trusted Types: the component mounts without the policy vue, #2896.)
+if (location.search === '?tt') createApp({render: () => h('div', {id: 'frame', style: 'width:800px;height:500px'}, [h(MapJr, {mapStyle: style, initialView: view.value, attribution: false, onLoad: () => t.loads++})])}).mount('#app'); else
 if (location.search === '?ssr') make(createSSRApp, 'svg').mount('#app'); else if (location.search === '?bare') make(createSSRApp, 'bare').mount('#app'); else make(createApp, false).mount('#app');
 window.ready = true;`;
 const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://x'), send = (body, type) => { res.writeHead(200, {'content-type': type}); res.end(body); };
+    const url = new URL(req.url, 'http://x'), send = (body, type) => { res.writeHead(200, {'content-type': type, ...url.search === '?tt' && type === 'text/html' ? {'content-security-policy': "require-trusted-types-for 'script'; trusted-types map-jr-gl"} : {}}); res.end(body); };
     try {
         if (url.pathname === '/') return send(`<!doctype html><meta charset="utf-8"><body style="margin:0"><script type="importmap">{"imports": {"vue": "/vue.js"}}</script><script>window.shifts = []; try { new PerformanceObserver(list => { for (const e of list.getEntries()) if (!e.hadRecentInput) window.shifts.push(+e.value.toFixed(4)); }).observe({type: 'layout-shift', buffered: true}); } catch { window.shifts = null; }</script><div id="app">${url.search === '?ssr' ? html : url.search === '?bare' ? bare : ''}</div><p id="after">Text after the map</p><script type="module" src="/client.js${url.search}"></script>`, 'text/html');
         if (url.pathname === '/client.js') return send(client, 'text/javascript');
@@ -154,6 +156,14 @@ try {
     const bareShift = await page.evaluate(() => ({shifts: window.shifts, after: Math.round(document.getElementById('after').getBoundingClientRect().top)}));
     check('browser: no layout shift when the map starts in an empty element from the server', (bareShift.shifts === null || bareShift.shifts.length === 0) && bareShift.after === afterBefore, JSON.stringify(bareShift));
     check('browser: controls show on a page from a server, with the ssr prop and without it', controlsWithSsr >= 2 && controlsBare >= 2 && !warnings.length && !errors.length, JSON.stringify({controlsWithSsr, controlsBare, warnings: warnings.slice(0, 2), errors: errors.slice(0, 2)}));
+    await page.close();
+    // A page that requires Trusted Types and allows only the policy map-jr-gl: the component mounts with createApp (#2896).
+    page = await browser.newPage({viewport: {width: 900, height: 600}});
+    const ttErrors = [];
+    page.on('pageerror', e => ttErrors.push(e.message));
+    await page.goto(origin + '/?tt');
+    const ttLoaded = await page.waitForFunction(() => window.t?.loads > 0, null, {timeout: 60000}).then(() => true, () => false);
+    check('browser: the component mounts on a page that allows only the Trusted Types policy map-jr-gl (#2896)', ttLoaded && !ttErrors.length, JSON.stringify({ttLoaded, errors: ttErrors.slice(0, 2)}));
     await page.close();
 
     // The component in the browser only: v-model:view, the points of data, the pointer, and the end.
