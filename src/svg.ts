@@ -210,7 +210,7 @@ export function renderSVG(s: SVGScene): string {
                 // Features that end up looking identical share one <path>.
                 const groups = new Map<string, string>();
                 // A value for each feature moves toward its value at the next zoom (`color1`, `width1`, `radius1`) as the map blends it (#2920).
-                const moves = b.color1 || b.width1 || b.radius1 || b.edge1, tz = moves ? it.tile.z ?? it.id.z : zoom;
+                const moves = b.color1 || b.width1 || b.radius1 || b.edge1 || b.stroke1 || b.featMask, tz = moves ? it.tile.z ?? it.id.z : zoom;
                 const [tc, ta] = moves ? colorT(p.color, p.opacity, tz, zoom) : [0, 0], tw = moves ? paintT(p.width ?? p.radius ?? p.color, tz, zoom) : 0;
                 const mix = (x: number, y: number | undefined, t: number) => y === undefined ? x : x + (y - x) * t;
                 const styleOf = (f: number) => {
@@ -220,11 +220,20 @@ export function renderSVG(s: SVGScene): string {
                     return [col, a] as const;
                 };
                 if (b.type === 'circle') {
-                    const sw = p.strokeWidth.eval(zoom), sc = p.strokeColor.eval(zoom) as RGBA;
-                    const stroke = sw > 0 ? ` stroke="${hex(sc)}" stroke-width="${num(sw)}"${alpha('stroke-opacity', sc[3] * (p.strokeOpacity.dd ? 1 : p.strokeOpacity.eval(zoom)))}` : '';
+                    // A stroke for each feature (`stroke`, `sb`, `feat`) combines with the values of the layer as the circle shader combines
+                    // them, and moves toward the next zoom by the factors of `u_zt` (`stroke1`, and the change of the width in `feat`).
+                    const lc = p.strokeColor.dd ? [1, 1, 1, 1] : p.strokeColor.eval(zoom) as number[], la = lc[3] * (p.strokeOpacity.dd ? 1 : p.strokeOpacity.eval(zoom));
+                    const lw = p.strokeWidth.dd ? 0 : p.strokeWidth.eval(zoom), sk = b.stroke1 ? colorT(p.strokeColor, p.strokeOpacity, tz, zoom)[1] : 0, tsw = paintT(p.strokeWidth, tz, zoom);
+                    const fk = (b.featMask! & 1) + (b.featMask! >> 1 & 1), dw = b.featMask! & 1 ? 1 : 0;
+                    const strokeOf = (f: number) => {
+                        const o = f * 4, s0 = b.stroke, s1 = b.stroke1 ?? s0;
+                        const sw = lw + (b.sb ? b.sb[f * 2] : 0) + (dw ? b.feat![f * fk] * tsw : 0);
+                        const c = [0, 1, 2].map(k => (s0 ? mix(s0[o + k], s1![o + k], sk) / 255 : 1) * lc[k]);
+                        return [sw, sw > 0 ? ` stroke="${hex(c)}" stroke-width="${num(sw)}"${alpha('stroke-opacity', (s0 ? mix(s0[o + 3], s1![o + 3], sk) / 255 : 1) * la)}` : ''] as const;
+                    };
                     const {coords, ringEnds, featEnds} = b.geom;
                     for (let f = 0, r = 0; f < n; f++) {
-                        const [col, a] = styleOf(f), radius = (b.radius ? mix(b.radius[f], b.radius1?.[f], tw) : p.radius.eval(zoom)) + sw / 2;
+                        const [col, a] = styleOf(f), [sw, stroke] = strokeOf(f), radius = (b.radius ? mix(b.radius[f], b.radius1?.[f], tw) : p.radius.eval(zoom)) + sw / 2;
                         if (a <= 0 && !stroke) { r = featEnds[f]; continue; }
                         for (; r < featEnds[f]; r++) {
                             const i = ringEnds[r] - 1, tx = coords[i * 2], ty = coords[i * 2 + 1];
