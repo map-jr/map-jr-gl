@@ -3415,7 +3415,7 @@ for (const mode of renderers) {
     for (const status of [204, 404]) {
         const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
         const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a];
-        const feature = [0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), 15])];
+        const feature = [0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), ...v(zz(-4096)), ...v(zz(0)), 15])];
         const body = Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, 0x61, 0x12, ...len(feature), 0x28, 0x80, 0x20])]);
         const path = `/sparse2761-${status}-${mode}/`;
         await page.route(u => u.pathname.startsWith(path), r => r.request().url().includes('/0/0/0.') ? r.fulfill({status: 200, contentType: 'application/x-protobuf', body}) : r.fulfill({status}));
@@ -3444,7 +3444,7 @@ for (const mode of renderers) {
     {
         const v = n => { const o = []; while (n > 127) { o.push(n & 127 | 128); n >>>= 7; } o.push(n); return o; };
         const zz = n => (n << 1) ^ (n >> 31), len = a => [...v(a.length), ...a];
-        const feature = [0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), 15])];
+        const feature = [0x18, 3, 0x22, ...len([9, ...v(zz(0)), ...v(zz(0)), 26, ...v(zz(4096)), ...v(zz(0)), ...v(zz(0)), ...v(zz(4096)), ...v(zz(-4096)), ...v(zz(0)), 15])];
         const tileOf = name => Buffer.from([0x1a, ...len([0x78, 2, 0x0a, 1, name.charCodeAt(0), 0x12, ...len(feature), 0x28, 0x80, 0x20])]);
         const path = `/sparse2849-${mode}/`, answered = new Set();
         await page.route(u => u.pathname.startsWith(path), r => {
