@@ -35,7 +35,7 @@ export interface ElevationTile { width: number; height: number; pixels: Uint8Arr
 export interface ImageRequest { id: number; url: string }
 export interface ImageTile extends TileFetchState { image: ImageBitmap | null }
 /** `overscaled`: for a tile of the deepest level of its source, the zoom of the map that the tile is built for. */
-export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
+export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** `url` is that of this ancestor (zoom, x and y) of the tile `at`, whose features are cut to the tile (see `standIn` in engine.ts). */ cut?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
     /** The map can show the globe: fills and lines are cut along a grid (see subdivide.ts). */ globe?: GlobeBuild;
     /**
      * After a change of feature state: only these layers, which read it, are built (see `rebuildState` in engine.ts). With
@@ -233,7 +233,7 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
-            return {...bytes.length ? this.build(this.decoded(key, bytes, req.source, await this.decoderFor(req.source)).layers, req) : {layers: {}, labels: {}}, expires: st.expires, etag: st.etag};
+            return {...bytes.length ? this.build((req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, await this.decoderFor(req.source))).layers, req) : {layers: {}, labels: {}}, expires: st.expires, etag: st.etag};
         } finally {
             this.aborts.delete(req.id);
         }
@@ -288,7 +288,7 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
         }
         if (!bytes.length) return [];
-        const entry = this.decoded(key, bytes, q.source, await this.decoderFor(q.source));
+        const entry = q.cut ? await this.cutEntry(key, bytes, q.source, q.cut, [q.z, q.x, q.y]) : this.decoded(key, bytes, q.source, await this.decoderFor(q.source));
         return this.find(await code, entry.layers, q, entry.boxes);
     }
     /**
@@ -307,6 +307,12 @@ export class TileBuilder {
                 throw new Error(`[map-jr-gl] E1436 The source "${source}" has a tile that is not valid MapLibre Tiles (${reason}). The map skips this tile. Check that the tiles of the source are in the encoding "mlt".`);
             }
         };
+    }
+    /** The decoded tile of `decoded` with the features cut from `cut` (the ancestor whose bytes these are) to the tile `at`. */
+    private async cutEntry(key: string, bytes: Uint8Array, source: string, cut: number[], at: number[]) {
+        const decode = await this.decoderFor(source);
+        const g = await part('geojson');
+        return this.decoded(`${key}>${at}`, bytes, source, (b, id) => g.cutLayers(decode(b, id), cut, at));
     }
     /**
      * The decoded tile of `asked` for these bytes, which becomes the entry that was asked last. `decode` is that of the
