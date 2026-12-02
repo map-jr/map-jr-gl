@@ -64,6 +64,15 @@ test('transform: tile cover is uniform when flat and up to pitch 60, and coarser
     assert.equal(camera().tileCover(0, 22, 256)[0].z, 15); // 256px tiles load one level deeper
 });
 
+test('transform: near the horizon the tile cover keeps the tiles behind the bottom edge whose buildings rise into view, as MapLibre GL JS does (#2719)', () => {
+    // The lists are `map.coveringTiles({tileSize: 512, maxzoom: 14})` of MapLibre GL JS on a 1024x768 map (measured
+    // 2026-12-02 in headless Chromium). At pitch 80 MapLibre GL JS culls the tiles against a box up to 500 m high, which
+    // keeps the row 6162 under the camera; at pitch 50 the bottom edge is far from the horizon and the ground decides.
+    const cover = (pitch: number) => { const t = new Transform(); t.width = 1024; t.height = 768; t.maxPitch = 85; t.set([-74.006, 40.7128], 14, 0, pitch); return t.tileCover(0, 14).map(t => t.key).sort().join(' '); };
+    assert.equal(cover(80), '11/602/768 11/603/768 12/1204/1538 12/1205/1538 12/1205/1539 12/1206/1538 12/1206/1539 12/1207/1538 14/4822/6160 14/4823/6160 14/4823/6161 14/4823/6162 14/4824/6160 14/4824/6161 14/4824/6162');
+    assert.equal(cover(50).split(' ').length, 11);
+});
+
 test('easing: bezier hits its endpoints and is monotonic', () => {
     const ease = bezier(0.25, 0.1, 0.25, 1);
     assert.equal(ease(0), 0); assert.equal(ease(1), 1);
