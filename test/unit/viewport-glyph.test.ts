@@ -41,6 +41,16 @@ test('viewport-glyph text stays on the screen of a tilted map with text-pitch-al
     assert.ok(angles(d.curve).every(a => a === 0), `upright after a turn: ${angles(d.curve)}`);
     assert.ok(place({'text-rotation-alignment': 'viewport-glyph', 'text-pitch-alignment': 'map'}, 40).ground, 'text-pitch-alignment map: on the ground');
 });
+test('the tile marks viewport-glyph line text as flat only with text-pitch-alignment map, as in MapLibre GL JS (#2914)', () => {
+    const flat = (layout: Record<string, unknown>) => {
+        const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'text-field': 'Main Street', 'symbol-placement': 'line', ...layout}})!;
+        return buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: line} as any), z, tx, ty), z, [layer], false).labels.r.map((l: any) => l.flat).filter((v: boolean, i: number, a: boolean[]) => a.indexOf(v) === i);
+    };
+    assert.deepEqual(flat({'text-rotation-alignment': 'viewport-glyph'}), [false], 'auto: on the screen');
+    assert.deepEqual(flat({'text-rotation-alignment': 'viewport-glyph', 'text-pitch-alignment': 'map'}), [true], 'map: on the ground');
+    assert.deepEqual(flat({}), [true], 'rotation auto (map along a line): on the ground');
+    assert.deepEqual(flat({'text-rotation-alignment': 'viewport'}), [false], 'rotation viewport: on the screen');
+});
 test('viewport-glyph text on the ground of a tilted map lies there with each glyph level on the screen, as in MapLibre GL JS (#2915)', () => {
     const p = place({'text-rotation-alignment': 'viewport-glyph', 'text-pitch-alignment': 'map'}, 40), map = place({'text-pitch-alignment': 'map'}, 40);
     assert.ok(p.ground && p.glyphsUp, 'on the ground, with its glyphs upright');
