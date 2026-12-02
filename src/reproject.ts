@@ -217,12 +217,21 @@ export function of(name: string, P = PROJECTIONS[name]) {
         const e0 = nx * c[2] - c[0], e1 = ny * c[2] - c[1], det = a0 * b1 - a1 * b0;
         let [l, p] = inverse(P, (e0 * b1 - e1 * b0) / det, (a0 * e1 - a1 * e0) / det).map(v => v / RAD);
         // While the map turns into Mercator (zoom 4 to 8 by default), a pixel shows the mix of the two positions, and the two differ
-        // away from the center because the plane is not conformal: the place is found by Newton's method on the mix.
-        for (let i = 0; i < 8 && tr.globeness < 1; i++) {
-            const h = 1e-6, s = screenOf(tr, tr.lng + l, p), a = screenOf(tr, tr.lng + l + h, p), b = screenOf(tr, tr.lng + l, p + h), ex = px - s[0], ey = py - s[1];
-            const j00 = (a[0] - s[0]) / h, j10 = (a[1] - s[1]) / h, j01 = (b[0] - s[0]) / h, j11 = (b[1] - s[1]) / h, d = j00 * j11 - j01 * j10;
-            if (!d || Math.hypot(ex, ey) < 1e-4) break;
-            l += (ex * j11 - ey * j01) / d; p = clamp(p + (ey * j00 - ex * j10) / d, -MAX_LAT, MAX_LAT);
+        // away from the center because the plane is not conformal: the place is found by Newton's method on the mix. The mix stops at
+        // the latitude of Mercator, so the start and the step of the derivative stay inside it: past it a step of latitude
+        // moves nothing, and the method stopped at a place of the plane up to 90° (#2924). With a pitch the start can be far from the
+        // place near the top of the view, so a step that does not bring the point nearer is halved until it does.
+        if (tr.globeness < 1) p = clamp(p, -MAX_LAT, MAX_LAT);
+        for (let i = 0; i < 16 && tr.globeness < 1; i++) {
+            const h = 1e-6, g = p > 0 ? -h : h, s = screenOf(tr, tr.lng + l, p), a = screenOf(tr, tr.lng + l + h, p), b = screenOf(tr, tr.lng + l, p + g), ex = px - s[0], ey = py - s[1];
+            const j00 = (a[0] - s[0]) / h, j10 = (a[1] - s[1]) / h, j01 = (b[0] - s[0]) / g, j11 = (b[1] - s[1]) / g, d = j00 * j11 - j01 * j10, e = Math.hypot(ex, ey);
+            if (!d || e < 1e-4) break;
+            let dl = (ex * j11 - ey * j01) / d, dp = (ey * j00 - ex * j10) / d, k = 0;
+            for (; k < 12; k++, dl /= 2, dp /= 2) {
+                const q = clamp(p + dp, -MAX_LAT, MAX_LAT), t = screenOf(tr, tr.lng + l + dl, q);
+                if (Math.hypot(px - t[0], py - t[1]) < e) { l += dl; p = q; break; }
+            }
+            if (k === 12) break;
         }
         return [l, p];
     }

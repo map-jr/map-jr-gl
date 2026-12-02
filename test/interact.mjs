@@ -1173,17 +1173,17 @@ for (const mode of renderers) {
             // A pinch out to the minimum zoom, around a place at the latitude 60 that leaves the world as it shrinks, moves that place
             // toward the clamped position in small steps. A point outside the world has no place: zooming about the point of the edge
             // that `unproject` gives turned the center by up to half a turn at each step, and the place jumped by 15 to 87 px from
-            // one frame to the next (#2813).
-            {
-                const at = await page.evaluate(async renderer => {
+            // one frame to the next (#2813). At a pitch of 40 the same holds: `unproject` finds a place inside the world there too (#2924).
+            for (const pitch of [0, 40]) {
+                const at = await page.evaluate(async ([renderer, pitch]) => {
                     const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                     const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
-                    const m = window.shrinkMap = new mod.Map({container: el, renderer, center: [10, 30], zoom: 0, attributionControl: false, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                    const m = window.shrinkMap = new mod.Map({container: el, renderer, center: [10, 30], zoom: 0, pitch, attributionControl: false, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
                     await new Promise(r => m.once('idle', r));
                     const p = m.project([10, 60]), place = m.unproject([p.x, p.y]), views = window.shrinkViews = [];
                     m.on('move', () => { const q = m.project(place); views.push([q.x, q.y, m.getCenter().lng]); });
                     return [p.x, p.y];
-                }, mode).catch(e => ({error: String(e)}));
+                }, [mode, pitch]).catch(e => ({error: String(e)}));
                 if (Array.isArray(at)) {
                     const f = d => [{x: at[0] - d, y: at[1], id: 1}, {x: at[0] + d, y: at[1], id: 2}];
                     await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: f(80)});
@@ -1197,7 +1197,7 @@ for (const mode of renderers) {
                     const out = {zoom: +m.getZoom().toFixed(2), frames: v.length, step: +step.toFixed(1), turn: +turn.toFixed(1)};
                     m.getContainer().remove(); m.remove(); return out;
                 }) : at;
-                check(`[${mode}] a pinch out of an Equal Earth map to the minimum zoom, around a place that leaves the world, moves the place in small steps and does not turn the map (#2813)`, shrunk.zoom <= -1.5 && shrunk.frames > 10 && shrunk.step < 6 && shrunk.turn < 20, JSON.stringify(shrunk));
+                check(`[${mode}] a pinch out of an Equal Earth map at pitch ${pitch} to the minimum zoom, around a place that leaves the world, moves the place in small steps and does not turn the map (#2813, #2924)`, shrunk.zoom <= -1.5 && shrunk.frames > 10 && shrunk.step < 6 && shrunk.turn < 20, JSON.stringify(shrunk));
             }
         }
         // resize() fires movestart, move, resize and moveend inside the call, also for an unchanged size, and the observer of
