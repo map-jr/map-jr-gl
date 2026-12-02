@@ -986,8 +986,9 @@ for (const mode of renderers) {
         // During a gesture, stop() ends the gesture, and jumpTo() or a second easeTo() ends the ease that runs, as in MapLibre
         // GL JS (#2529). A pinch fires drag events only when its center moves, and the end of an ease during it does not end
         // its zoom (#2530). Each case ends with the map at rest and `idle`. (The gesture is held by real input: a mouse, and
-        // two fingers of CDP touch.)
-        {
+        // two fingers of CDP touch. Only Chromium has CDP, and in Firefox and WebKit the session stopped the checks after it, #775.)
+        if (browserName !== 'chromium') skip(`[${mode}] a gesture that stop(), jumpTo() or easeTo() ends fires the events of MapLibre GL JS (#2529, #2530)`, noCDP);
+        else {
             const cdp = await page.context().newCDPSession(page);
             const setup = lib => page.evaluate(async ([lib, renderer]) => {
                 const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
@@ -3704,18 +3705,19 @@ for (const mode of renderers) {
     const from = {x: 640, y: 420}, held = await page.evaluate(q => window.map.unproject(q), from);
     await page.mouse.move(from.x, from.y); await page.mouse.down();
     for (let i = 1; i <= 12; i++) { await page.mouse.move(from.x - i * 10, from.y - i * 5); await page.waitForTimeout(25); }
-    // The worker may still be applying the last moves (software rendering is slow): wait until the position has not
-    // changed for some time. One quiet interval is not sufficient, because a slow frame can be longer than that.
-    const during = await page.evaluate(async q => {
-        let at = window.map.project([q.lng, q.lat]);
-        for (let i = 0, quiet = 0; i < 40 && quiet < 4; i++) {
+    // The worker may still be applying the last moves (software rendering is slow). With 3D terrain the camera of the
+    // page is the one that the engine reports after it draws a frame, and on a loaded runner a frame can take longer
+    // than any fixed quiet interval (#2619). The check waits for the value that it measures: the held point under the
+    // pointer in two readings in a row, or 15 seconds.
+    const during = await page.evaluate(async ([q, want]) => {
+        let at = window.map.project([q.lng, q.lat]), near = 0;
+        for (let i = 0; i < 100 && near < 2; i++) {
             await new Promise(r => setTimeout(r, 150));
-            const now = window.map.project([q.lng, q.lat]);
-            quiet = Math.hypot(now.x - at.x, now.y - at.y) < 0.01 ? quiet + 1 : 0;
-            at = now;
+            at = window.map.project([q.lng, q.lat]);
+            near = Math.hypot(at.x - want.x, at.y - want.y) < 1.5 ? near + 1 : 0;
         }
         return at;
-    }, held);
+    }, [held, {x: from.x - 120, y: from.y - 60}]);
     await page.mouse.up();
     await page.waitForTimeout(1500);
     const peakAt = () => page.evaluate(() => window.map.project([7.6586, 45.9763]));
