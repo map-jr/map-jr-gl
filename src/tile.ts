@@ -108,6 +108,9 @@ export interface LabelSrc {
     at: number;
     /** `symbol-sort-key`, when the layer has one. */
     key?: number;
+    /** Set by the placement of a point label whose anchor is outside the view: how far its text can reach from the anchor
+     * across and down, in ems of the text size, and the `generation` of the shaper that shaped it (see `placeLabels`). */
+    reach?: [number, number, number | undefined];
     /** Direction of the line at the anchor in tile space (radians), or null for point labels. */
     angle: number | null;
     /** Length of the line the label sits on, in tile units. */
