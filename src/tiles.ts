@@ -233,7 +233,7 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
-            return {...bytes.length ? this.build((await this.entry(key, bytes, req.source, req.cut, req.at)).layers, req) : {layers: {}, labels: {}}, expires: st.expires, etag: st.etag};
+            return {...bytes.length ? this.build((req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, await this.decoderFor(req.source))).layers, req) : {layers: {}, labels: {}}, expires: st.expires, etag: st.etag};
         } finally {
             this.aborts.delete(req.id);
         }
@@ -288,7 +288,7 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
         }
         if (!bytes.length) return [];
-        const entry = await this.entry(key, bytes, q.source, q.cut, [q.z, q.x, q.y]);
+        const entry = q.cut ? await this.cutEntry(key, bytes, q.source, q.cut, [q.z, q.x, q.y]) : this.decoded(key, bytes, q.source, await this.decoderFor(q.source));
         return this.find(await code, entry.layers, q, entry.boxes);
     }
     /**
@@ -308,12 +308,11 @@ export class TileBuilder {
             }
         };
     }
-    /** The decoded tile of `decoded`, or with `cut` (the ancestor whose bytes these are) its features cut to the tile `at`. */
-    private async entry(key: string, bytes: Uint8Array, source: string, cut?: number[], at?: number[]) {
+    /** The decoded tile of `decoded` with the features cut from `cut` (the ancestor whose bytes these are) to the tile `at`. */
+    private async cutEntry(key: string, bytes: Uint8Array, source: string, cut: number[], at: number[]) {
         const decode = await this.decoderFor(source);
-        if (!cut) return this.decoded(key, bytes, source, decode);
         const g = await part('geojson');
-        return this.decoded(`${key}>${at}`, bytes, source, (b, id) => g.cutLayers(decode(b, id), cut, at!));
+        return this.decoded(`${key}>${at}`, bytes, source, (b, id) => g.cutLayers(decode(b, id), cut, at));
     }
     /**
      * The decoded tile of `asked` for these bytes, which becomes the entry that was asked last. `decode` is that of the
