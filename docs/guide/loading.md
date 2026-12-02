@@ -155,7 +155,8 @@ A map that loses the network keeps what it has loaded. Each kind of file behaves
 
 After a failed request, the map requests a tile again 0.5 s, 1 s and 2 s later, and then every 15 s while the view needs
 the tile. A response with the status 5xx is retried in the same way as a lost connection. A response with the status 404
-is not an error: the map treats the tile as empty and does not request it again.
+is not an error: the map treats the tile as empty and does not request it again. A response with another status of 4xx,
+such as 403, is reported and not requested again.
 
 A tile that fails is reported once to `onError` of `@map-jr/map-jr-gl` and to the `error` event of
 `@map-jr/map-jr-gl/maplibre-compat`, at its first failure. The retries report nothing. The map reports `loaded` and
@@ -203,10 +204,12 @@ The cache must hold each file that the map loads, or the map does not start offl
 - The page script and its parts, and `map-jr-gl-worker.js` with its parts. A worker loads a part when a map needs it,
   so a part that no map has needed yet is not in a cache that fills from use. Copy the files of the
   [table above](#serve-the-worker-files-yourself) into the cache when the service worker installs.
-- When the worker file is missing offline, the map loads the renderer into the page as `map-jr-gl-engine-entry-<hash>.js`.
-  When that file is also missing, the map does not start and reports the failed import to `onError` or to the `error` event.
-- A service worker controls a page only after the first reload that follows its registration. The first load of a page
-  does not go through it.
+- When the worker file is missing offline, the map loads the renderer into the page as `map-jr-gl-engine-entry-<hash>.js`
+  and the chunks that it imports. Cache the chunks of the page script as well (the files `map-jr-gl-*-<hash>.js` of the
+  `dist/` folder), so that the fallback works offline. When one of these files is missing, the map does not start and reports the failed import to
+  `onError` or to the `error` event.
+- The requests that a page makes before the service worker takes control are not in the cache. Reload the page once after
+  the service worker is registered, and let the map load once before you go offline.
 
 A service worker that answers a tile request with the status 503 gets the retries above. One that answers with the
 status 404 makes the map treat the tile as empty.
