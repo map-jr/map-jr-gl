@@ -2077,7 +2077,7 @@ export class Engine {
             // On the globe a label whose anchor has turned behind the horizon is not drawn in this frame, as MapLibre GL
             // JS does in its shaders. It keeps its state, so that it is there at once when it turns back. (Placement
             // comes every 250 ms only, and the fade takes 200 ms more: until then the label showed through the globe.)
-            if (globeness && tr.globe!.hidden(tr, (p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z)) continue;
+            if (globeness && !p.behind && tr.globe!.hidden(tr, (p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z)) continue;
             const q = tr.projectTile(p.tile, p.src.x, p.src.y, undefined, at);
             // (An anchor that is too far away or beyond the horizon is not drawn in this frame, as at a placement (#924).
             // It keeps its state, as on the globe.)
