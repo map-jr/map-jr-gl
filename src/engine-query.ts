@@ -143,8 +143,14 @@ const labelOf = (p: {tile: {z: number; x: number; y: number}; src: {at: number}}
 /** A collision box of a shown label (see `labelBoxes`). */
 type Shown = {x: number; y: number; box: number[]; line?: boolean; icon?: boolean; text?: string; of: string; m?: number[]};
 
-/** Whether the box `b` and the rectangle `box` touch. */
-const touches = (b: number[], box: number[]) => b[0] <= box[2] && b[2] >= box[0] && b[1] <= box[3] && b[3] >= box[1];
+/**
+ * Whether the box `b` and the rectangle `box` of a question touch. A rectangle of no width (or no height), such as a
+ * point, is in the box from its left edge up to and without its right edge (from the top edge up to and without the
+ * bottom edge), as MapLibre GL JS tests a point in a collision box (`polygonContainsPoint`): a point on the right or
+ * the bottom edge is not in the box (#2507). A wider rectangle that touches an edge touches the box.
+ */
+const touches = (b: number[], box: number[]) => (box[0] === box[2] ? b[0] <= box[0] && box[0] < b[2] : b[0] <= box[2] && b[2] >= box[0])
+    && (box[1] === box[3] ? b[1] <= box[1] && box[1] < b[3] : b[1] <= box[3] && b[3] >= box[1]);
 
 /**
  * The collision boxes of the shown labels of a layer, in pixels of the screen, as MapLibre GL JS queries its collision
@@ -187,7 +193,7 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
         if (!img) { if (touches(t.box, box)) return true; continue; }
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, t.m[0] * EXTENT, t.m[1] * EXTENT)[2] : 0;
         const [x0, y0, x1, y1] = groundIconBox.call(this, L, f, img.width / img.pixelRatio, img.height / img.pixelRatio, L.p.iconRotate.eval(z, f) * Math.PI / 180, t.m[0], t.m[1], depth, L.p.textAlign.eval(z, f) === 'map'), [mx, my] = this.iconMove(L, t.m[0], t.m[1], t.x, t.y);
-        if (x0 + mx <= box[2] && x1 + mx >= box[0] && y0 + my <= box[3] && y1 + my >= box[1]) return true;
+        if (touches([x0 + mx, y0 + my, x1 + mx, y1 + my], box)) return true;
     }
     if (own.length) return false;
     const points = g?.type === 'Point' ? [g.coordinates as number[]] : g?.type === 'MultiPoint' ? g.coordinates as number[][] : null;
@@ -213,14 +219,14 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
         const pitch = L.p.textPitch.eval(z, f), align = L.p.textAlign.eval(z, f);
         if (pitch === 'map' || pitch !== 'viewport' && align === 'map') {
             const [x0, y0, x1, y1] = groundIconBox.call(this, L, f, image.width / image.pixelRatio, image.height / image.pixelRatio, turn, tr.proj.x(lng, lat), tr.proj.y(lng, lat), depth, align === 'map'), [mx, my] = this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y);
-            return x0 + mx <= box[2] && x1 + mx >= box[0] && y0 + my <= box[3] && y1 + my >= box[1];
+            return touches([x0 + mx, y0 + my, x1 + mx, y1 + my], box);
         }
         // (The box has the perspective ratio also for a layer with `icon-offset`, whose icon is drawn without it, as the
         // collision box of MapLibre GL JS has: see `CompiledLayer.fixedSize` (#2168).)
         const k = depth > 0 ? Math.min(4, 0.5 + 0.5 * tr.cameraDistance / depth) : 1, size = L.p.iconSize.eval(z, f) * k;
         // (An icon is found on its collision box, with `icon-padding` times the ratio, as in MapLibre GL JS.)
         const [x0, y0, x1, y1] = this.iconBox(L, image.width / image.pixelRatio, image.height / image.pixelRatio, size, turn, padBy(L.p.iconPadding.eval(z, f), k), f, this.iconMove(L, tr.proj.x(lng, lat), tr.proj.y(lng, lat), x, y));
-        return x + x0 <= box[2] && x + x1 >= box[0] && y + y0 <= box[3] && y + y1 >= box[1];
+        return touches([x + x0, y + y0, x + x1, y + y1], box);
     });
 }
 
@@ -253,7 +259,7 @@ function groundIconBox(this: any, L: CompiledLayer, f: Feature, w: number, h: nu
  */
 function labelInPolygon(this: any, g: NonNullable<QueriedFeature['geometry']>, box: number[], texts: {x: number; y: number; box: number[]; line?: boolean; text?: string}[], field: string): boolean {
     const polygons = (g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : []) as number[][][][];
-    const hit = texts.filter(t => !t.line && t.text?.toLowerCase().replace(/\s/g, '') === field && t.box[0] <= box[2] && t.box[2] >= box[0] && t.box[1] <= box[3] && t.box[3] >= box[1]);
+    const hit = texts.filter(t => !t.line && t.text?.toLowerCase().replace(/\s/g, '') === field && touches(t.box, box));
     if (!hit.length || !polygons.length) return false;
     return polygons.some(rings => {
         const screen = rings.map(ring => ring.map(([lng, lat]) => this.tr.project(lng, lat)));
