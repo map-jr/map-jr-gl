@@ -210,7 +210,7 @@ export class TileBuilder {
             layers = layers.filter(L => req.state!.layers.includes(L.id));
             // (The features of the tile whose state changed: none means that the tile would be built as it is.)
             const changed = req.state.changed && new Set(req.state.changed);
-            if (changed && !layers.some(L => data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: {}, same: true};
+            if (changed && !layers.some(L => Object.hasOwn(data, L.sourceLayer ?? GEOJSON_LAYER) && data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: {}, same: true};
         }
         return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom);
     }

@@ -310,14 +310,16 @@ function mixValues(from: any, to: any, t: number, space?: Space): any {
     return space && COLORS.has(from) && COLORS.has(to) ? lerpInSpace(from as RGBA, to as RGBA, t, space) : lerp(from, to, t);
 }
 
-const cmp: Record<string, (a: any, b: any) => boolean> = {
-    '==': (a, b) => a === b, '!=': (a, b) => a !== b, '<': (a, b) => a < b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '>=': (a, b) => a >= b,
-};
-const math1: Record<string, (a: number) => number> = {
+// (These two are read by the name of an operator, which a style gives: they have no prototype, so that a name such
+// as "constructor" is no operator.)
+const cmp: Record<string, (a: any, b: any) => boolean> = Object.assign(Object.create(null), {
+    '==': (a: any, b: any) => a === b, '!=': (a: any, b: any) => a !== b, '<': (a: any, b: any) => a < b, '<=': (a: any, b: any) => a <= b, '>': (a: any, b: any) => a > b, '>=': (a: any, b: any) => a >= b,
+});
+const math1: Record<string, (a: number) => number> = Object.assign(Object.create(null), {
     abs: Math.abs, ceil: Math.ceil, floor: Math.floor, sqrt: Math.sqrt, ln: Math.log, log10: Math.log10, log2: Math.log2,
     sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan,
-    round: v => v < 0 ? -Math.round(-v) : Math.round(v), // halves round away from zero
-};
+    round: (v: number) => v < 0 ? -Math.round(-v) : Math.round(v), // halves round away from zero
+});
 
 export function compileExpr(e: any, flags: Flags): Fn {
     if (!Array.isArray(e)) {
@@ -365,7 +367,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
         }
         case 'has': {
             const k = arg(1);
-            if (e.length > 2) { const o = arg(2); return c => { const obj = o(c); return !!obj && k(c) in obj; }; }
+            if (e.length > 2) { const o = arg(2); return c => { const obj = o(c); return typeof obj === 'object' && !!obj && k(c) in obj; }; } // (`in` throws for a string)
             flags.dd = true;
             return c => !!c.f && k(c) in c.f.properties;
         }
