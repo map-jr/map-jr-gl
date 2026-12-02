@@ -1017,6 +1017,34 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] a color and an opacity that read the zoom and the feature blend each along its own curve (#2791)`,
             ['line', 'fill', 'circle'].every(k => both[k]?.every((v, i) => Math.abs(v - [204, 102, 153][i]) <= 2)), JSON.stringify(both));
+        // #2917: a fill-outline-color that reads the zoom and the feature blends toward the next zoom too. The left edge of a
+        // polygon lies on the center; its darkest pixel in the middle row is [255, 128, 128] at zoom 5, [191, 128, 191] at 5.5
+        // and [129, 128, 254] at 5.99 in MapLibre GL JS 6.20 (the outline of 1 pixel covers half of it).
+        const outlineBlend = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            for (const zoom of [5, 5.5, 5.99]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:100px'}));
+                const paint = {'fill-color': 'rgba(0,0,0,0)', 'fill-outline-color': ['interpolate', ['linear'], ['zoom'], 5, ['to-color', ['get', 'a']], 6, ['to-color', ['get', 'b']]]};
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {a: '#f00', b: '#00f'}, geometry: {type: 'Polygon', coordinates: [[[0, -5], [30, -5], [30, 5], [0, 5], [0, -5]]]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'f', type: 'fill', source: 'p', paint}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom}, renderer, attribution: false});
+                await new Promise(r => host.state.subscribe(s => s.idle, i => i && r()));
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const row = g.getImageData(0, Math.round(bmp.height / 2), bmp.width, 1).data;
+                let best = null, far = -1;
+                for (let x = Math.round(bmp.width * 0.4); x < Math.round(bmp.width * 0.6); x++) {
+                    const d = 765 - row[x * 4] - row[x * 4 + 1] - row[x * 4 + 2];
+                    if (d > far) { far = d; best = [...row.slice(x * 4, x * 4 + 3)]; }
+                }
+                out[zoom] = best;
+                host.destroy(); el.remove();
+            }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        const wantOutline = {5: [255, 128, 128], 5.5: [191, 128, 191], 5.99: [129, 128, 254]};
+        check(`[${renderer}] a fill-outline-color of the zoom and the feature blends toward the next zoom between tile levels, as in MapLibre GL JS (#2917)`,
+            Object.entries(wantOutline).every(([z, c]) => outlineBlend[z]?.every((v, i) => Math.abs(v - c[i]) <= 3)), JSON.stringify(outlineBlend));
         // #998: a `visibility` that is an expression of the global state hides a hillshade layer, and its raster-dem
         // source requests no tiles until the state shows the layer.
         const hiddenDem = await page.evaluate(async renderer => {
@@ -4536,6 +4564,48 @@ for (const renderer of ['worker', 'main']) {
         check('[main] a tile worker without OffscreenCanvas loads the part colors and draws a color name of the data and one of the style (#72)',
             fallback.idle && !fallback.errors.length && fallback.data === '102,51,153' && fallback.style === '255,140,0' && (browserName !== 'chromium' || parts.includes('colors')),
             JSON.stringify({fallback, parts}));
+        // The part `colors` fails (#2449): a color name of the data gives the fallback of the expression and not black, the part is
+        // asked for again by a later tile, and a name draws in its color once the part answers. Chromium alone shows a worker's requests.
+        for (const next of browserName === 'chromium' ? ['answers', 'hangs'] : []) {
+            let mode = 'fails', asked = 0;
+            await page.context().route(/map-jr-gl-worker-colors\.js/, route => { asked++; return mode === 'fails' ? route.fulfill({status: 404, body: 'no'}) : mode === 'hangs' ? new Promise(() => {}) : route.continue(); });
+            const retry = await page.evaluate(async () => {
+                const lib = await import('/dist/map-jr-gl.js'), errors = [];
+                const url = URL.createObjectURL(new Blob([`delete self.OffscreenCanvas; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+                lib.configure({createWorker: () => new Worker(url)});
+                const square = (x, c) => ({type: 'Feature', properties: {c}, geometry: {type: 'Polygon', coordinates: [[[x - 40, -40], [x, -40], [x, 40], [x - 40, 40], [x - 40, -40]]]}});
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+                const host = lib.createMap(el, {style: {version: 8, sources: {sq: {type: 'geojson', data: {type: 'FeatureCollection', features: [square(0, 'RebeccaPurple')]}}}, layers: [
+                    {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 'data', type: 'fill', source: 'sq', paint: {'fill-color': ['to-color', ['get', 'c'], '#0000ff']}}]},
+                initialView: {center: [0, 0], zoom: 1}, renderer: 'main', attribution: false, onError: e => errors.push(e.message)});
+                const idle = () => new Promise(r => { host.state.subscribe(s => s.idle, v => v && r(true)); setTimeout(() => r(false), 10000); });
+                const at = async () => {
+                    const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                    g.drawImage(bmp, 0, 0);
+                    return Array.from(g.getImageData(Math.round(bmp.width * 0.3), bmp.height >> 1, 1, 1).data).slice(0, 3).join();
+                };
+                const out = {idle: await idle(), first: await at(), errors};
+                window.__retry = {host, el, lib, idle, at};
+                return out;
+            });
+            mode = next === 'answers' ? 'ok' : 'hangs';
+            await new Promise(r => setTimeout(r, 2500)); // (a retry waits 2 s after a failure)
+            const later = await page.evaluate(async next => {
+                const {host, el, lib, at} = window.__retry;
+                host.moveTo({zoom: 2, duration: 0});
+                // (The pixel is what the check measures: it waits for it to take the color of the name, or for the fallback to stay when the part hangs.)
+                const want = next === 'answers' ? '102,51,153' : '0,0,255';
+                let second = await at();
+                for (let i = 0; i < 150 && (second !== want || next === 'hangs' && !host.state.get().idle); i++) { await new Promise(r => setTimeout(r, 100)); second = await at(); }
+                const out = {idle: host.state.get().idle, second};
+                host.destroy(); el.remove(); lib.configure({createWorker: undefined});
+                return out;
+            }, next);
+            await page.context().unroute(/map-jr-gl-worker-colors\.js/);
+            check(next === 'answers' ? '[main] a worker whose part colors failed draws the fallback and not black, then asks again on a later tile and draws the name (#2449)' : '[main] a worker whose second request for the part colors never answers still serves tiles and reaches idle (#2449)',
+                retry.idle && retry.first === '0,0,255' && retry.errors.length <= 1 && later.idle && later.second === (next === 'answers' ? '102,51,153' : '0,0,255') && asked >= 3, JSON.stringify({retry, later, asked}));
+        }
     } catch (e) { check('the test of the CSS color names was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
@@ -6391,6 +6461,8 @@ for (const renderer of ['worker', 'main']) {
     page.on('pageerror', e => { if (tt.test(e.message)) refused.push(e.message.slice(0, 160)); });
     try {
         await page.route(`${origin}/tt-page`, r => r.fulfill({contentType: 'text/html', headers: {'Content-Security-Policy': "require-trusted-types-for 'script'"}, body: '<!doctype html><title>tt</title><body></body>'}));
+        // (#2895: a script of importScriptInWorkers runs in the tile workers, which have the CSP of the page.)
+        await page.route(`${origin}/tt-script.js`, r => r.fulfill({contentType: 'text/javascript', body: 'new BroadcastChannel("tt-script").postMessage(1);'}));
         await page.goto(`${origin}/tt-page`);
         const out = await page.evaluate(async () => {
             if (!window.trustedTypes) return {skip: true};
@@ -6411,6 +6483,13 @@ for (const renderer of ['worker', 'main']) {
             const el = box(), host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 2}, controls: [navigation()]});
             await until(() => host.state.get().idle && look(el).nav);
             const main = {...look(el), pin: !!lib.defaultPin().querySelector('svg path'), renderer: host.state.get().renderer, found: (await host.queryFeatures([0, 0], {layers: ['c']})).length, refused: seen.splice(0)};
+            let ran = 0, scriptError = '';
+            new BroadcastChannel('tt-script').onmessage = () => ran++;
+            if (main.renderer === 'worker') {
+                try { await Promise.race([lib.importScriptInWorkers('/tt-script.js'), new Promise((_, j) => setTimeout(() => j(new Error('timeout')), 15000))]); } catch (e) { scriptError = String(e.message).slice(0, 200); }
+                await until(() => ran > 0);
+            }
+            main.script = {ran: ran > 0, error: scriptError};
             host.destroy();
             const el2 = box(), map = new compat.Map({container: el2, style, center: [0, 0], zoom: 2});
             map.addControl(new compat.NavigationControl());
@@ -6440,6 +6519,7 @@ for (const renderer of ['worker', 'main']) {
             const ok = s => s.nav === 1 && s.link === 'https://example.com/' && s.pin && s.found >= 1 && s.renderer === (out.gl ? 'worker' : 'main');
             // (The one refusal that is expected is that of the setHTML of a string without a policy: the console has it too.)
             check("a page with require-trusted-types-for 'script': the main entry shows its pin, controls and attribution and starts its workers (#2763)", ok(out.main) && !out.main.refused.length && refused.length <= 1, JSON.stringify({...out.main, console: refused}));
+            check("a page with require-trusted-types-for 'script': importScriptInWorkers runs its script in the tile workers (#2895)", out.main.renderer !== 'worker' || (out.main.script.ran && !out.main.script.error), JSON.stringify(out.main.script));
             check("a page with require-trusted-types-for 'script': the compat entry shows its marker, controls and attribution, and Popup.setHTML uses the policy of setTrustedTypesPolicy (#2763)",
                 ok(out.comp) && out.comp.bare.startsWith('TypeError: [map-jr-gl] E2763 ') && out.comp.html === 'Hello', JSON.stringify(out.comp));
             check("a page with require-trusted-types-for 'script' and a policy that refuses the attribution: the map loads without it and warns once (#2763)",

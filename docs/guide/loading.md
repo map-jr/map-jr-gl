@@ -130,6 +130,11 @@ The map draws on the main thread when the worker file is not at its URL, when a 
 allow workers, or when the browser cannot draw WebGL2 in a worker. It then loads the renderer as one more file and
 writes a warning to the console that says what to change.
 
+A worker that starts from a blob has 8 s after its file has arrived. When the blob worker fails, the worker starts
+from the URL of the file and has 30 s, which include the download, because the page cannot see when the script
+arrives. On a network of 500 kbit/s with 400 ms of latency, three workers need about 12 s to load an uncompressed
+file. The map then falls back to the main thread when the 30 s pass.
+
 With `renderer: 'auto'`, a browser that cannot draw WebGL2 in a worker gets no warning.
 [Browser support](browser-support.md#what-each-renderer-needs) lists what each renderer needs.
 
@@ -263,6 +268,9 @@ attribution is safe without a change, because the library copies only its text a
 Each worker creates its own policy `map-jr-gl` to load the parts of the worker, because a policy of the page cannot
 reach a worker. A worker that starts from a `blob:` URL has the Content Security Policy of the page, so the
 `trusted-types` directive must allow `map-jr-gl` also when the page passes its own policy to `setTrustedTypesPolicy`.
+
+The same holds for `importScriptInWorkers()`: the worker passes the URL of each classic script through its policy `map-jr-gl`,
+so the directive must allow that name for the script to run. Module scripts load with `import()`, which needs no policy.
 
 When the directive does not allow `map-jr-gl`, a worker cannot load its parts, and the console shows the error
 [E31846](../reference/messages.md#e31846) for each part, for example `map-jr-gl-worker-geojson.js`. In a run in

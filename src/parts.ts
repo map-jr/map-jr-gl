@@ -59,6 +59,8 @@ export function part<K extends PartName>(name: K): Promise<Parts[K]> {
 }
 
 /** Whether an error message is the failure of a part (see `fromUrl` in worker.ts): its code, which the production files keep (#2148). */
+/** Drops a part that failed, so that the next call of `part` loads it again (the table of color names, #2449). */
+export const retryPart = (name: PartName) => { loading.delete(name); };
 export const isPartFailure = (message: string) => /^\[map-jr-gl\] E[123]1846 /.test(message);
 
 /** Wraps the events of one map so that the failure of each part is reported once, and not by each tile and query (#79). */

@@ -962,7 +962,7 @@ export class GLRenderer {
                     gl.enableVertexAttribArray(0);
                     gl.vertexAttribPointer(0, 2, b.pos instanceof Float32Array ? gl.FLOAT : gl.SHORT, false, 0, 0);
                     // (An outline color that depends on the feature has a buffer of its own; see `Batch.edge`.)
-                    if (b.edge) { attr(1, b.edge, 4, gl.UNSIGNED_BYTE, true); attr(12, b.edge, 4, gl.UNSIGNED_BYTE, true, 0, 0, false, true); }
+                    if (b.edge) { attr(1, b.edge, 4, gl.UNSIGNED_BYTE, true); attr(12, b.edge1 ?? b.edge, 4, gl.UNSIGNED_BYTE, true, 0, 0, false, !b.edge1); }
                     else if (b.color) for (const [loc, buf] of [[1, colorBuf], [12, color1Buf]] as const) { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 4, gl.UNSIGNED_BYTE, true, 0, 0); }
                     if (opacityBuf) { gl.bindBuffer(gl.ARRAY_BUFFER, opacityBuf); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.UNSIGNED_BYTE, true, 0, 0); }
                     index(b.edges);
@@ -1315,7 +1315,8 @@ export class GLRenderer {
             const c = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom), op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
             return [c[0], c[1], c[2], c[3] * op];
         };
-        const colorT = (L: CompiledLayer, tz: number) => colorFactors(L.p.color, L.p.opacity, tz, zoom);
+        // (`q` is fill-outline-color for `Batch.edge1`.)
+        const colorT = (L: CompiledLayer, tz: number, q = L.p.color) => colorFactors(q, L.p.opacity, tz, zoom);
 
         // Selects the pattern program for an image; returns a function that positions the pattern, or null if the image is missing.
         const Z = Math.floor(zoom), fade = zoom - Z;
@@ -1731,7 +1732,7 @@ export class GLRenderer {
                     gl.uniform4fv(u.u_color, b.edge ? each : col);
                     gl.uniform2f(u.u_world, target[0], target[1]);
                     gl.uniform1f(u.u_attr, b.edge || b.color && !explicit ? 1 : 0);
-                    gl.uniform2fv(u.u_ct, colorT(L, it.tile.z ?? it.id.z));
+                    gl.uniform2fv(u.u_ct, colorT(L, it.tile.z ?? it.id.z, b.edge ? L.p.outline : L.p.color));
                     this.placeTile(u, it.id, moved(it), shift(it));
                     clipTo(u, it);
                     gl.bindVertexArray(b.edgeVao);

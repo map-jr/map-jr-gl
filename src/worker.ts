@@ -5,7 +5,7 @@ import type {ResolvedStyle} from './resolve.ts';
 declare const __VERSION__: string; // the version of package.json, set by the build
 import {PortBackend, serveTiles} from './tiles.ts';
 import {browserColors, relayWarnings, useColorNames, warnOnce} from './expr.ts';
-import {part, setPartLoader, type PartName} from './parts.ts';
+import {part, retryPart, setPartLoader, type PartName} from './parts.ts';
 import {trustedScriptURL} from './trusted.ts';
 
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
@@ -71,7 +71,20 @@ const tilePorts = new Map<number, MessagePort>();
  * loads the table first, and the messages of a port wait in the port until then (#72). Without the table a name is
  * not a color, and the page shows the failure of the part once.
  */
-let names: Promise<unknown> | undefined;
+let names: Promise<unknown> | undefined, nameTries = 0, namesLoaded = false, nameFailed = 0;
+/**
+ * Loads the table, and again for a tile that is asked for at least `NAME_WAIT` ms after a failure, at most `NAME_TRIES` times over
+ * the life of the worker, so that a part that failed once (a dropped request) does not leave every name unresolved until the
+ * page reloads (#2449). (The tiles of one burst of needs share one try.)
+ * (`retryPart` drops the failure that `part` keeps.)
+ */
+const NAME_TRIES = 3, NAME_WAIT = 2000, NAME_HANG = 5000;
+const loadNames = () => names ??= (nameTries++, part('colors')).then(p => { useColorNames(p.NAMED); namesLoaded = true; }, (err: Error) => {
+    nameFailed = Date.now(); names = undefined; retryPart('colors'); // (the next need tries again, until the limit)
+    warnOnce(err.message.slice(12));
+});
+/** `loadNames`, but a request that never answers does not hold the tiles for more than `NAME_HANG` ms: they are served without the table. */
+const tryNames = () => Promise.race([loadNames(), new Promise(done => setTimeout(done, NAME_HANG))]).then(() => { if (!namesLoaded) nameFailed ||= Date.now(); });
 /** The engine does not start, or the worker cannot make the projection of its style: the page moves the engine to its own thread. */
 const fatal = (err: Error) => scope.postMessage({type: 'fatal', message: String(err.message)});
 /**
@@ -112,7 +125,17 @@ scope.onmessage = e => {
         relayWarnings(msg => tilePorts.values().next().value?.postMessage({type: 'warn', msg}));
         if (browserColors()) serveTiles(port);
         // (The text of a failed part starts with the prefix, which the page adds again: `isPartFailure`.)
-        else (names ??= part('colors').then(p => useColorNames(p.NAMED), (err: Error) => warnOnce(err.message.slice(12)))).then(() => serveTiles(port));
+        else tryNames().then(() => {
+            serveTiles(port);
+            // A tile that is asked for after a failed load tries the part again first, and the messages after it wait (#2449).
+            const serve = port.onmessage!;
+            let gate: Promise<unknown> | undefined;
+            port.onmessage = (ev: MessageEvent) => {
+                if (!gate && (namesLoaded || nameTries >= NAME_TRIES || ev.data.type !== 'load' || Date.now() - nameFailed < NAME_WAIT)) return serve.call(port, ev);
+                const w = gate = (gate ?? Promise.resolve()).then(() => ev.data.type === 'load' && !namesLoaded && nameTries < NAME_TRIES && !names && Date.now() - nameFailed >= NAME_WAIT ? tryNames() : undefined).then(() => serve.call(port, ev));
+                w.then(() => { if (gate === w) gate = undefined; }, () => { if (gate === w) gate = undefined; });
+            };
+        });
     }
     // The page drops the port of a map that it no longer uses (its engine worker ended, or the map was removed; #838).
     else if (m.role === 'drop') { const p = tilePorts.get(m.id); tilePorts.delete(m.id); if (p) { p.onmessage = null; p.close(); } }
