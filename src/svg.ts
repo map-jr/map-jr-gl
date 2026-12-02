@@ -210,7 +210,7 @@ export function renderSVG(s: SVGScene): string {
                 // Features that end up looking identical share one <path>.
                 const groups = new Map<string, string>();
                 // A value for each feature moves toward its value at the next zoom (`color1`, `width1`, `radius1`) as the map blends it (#2920).
-                const moves = b.color1 || b.width1 || b.radius1, tz = moves ? it.tile.z ?? it.id.z : zoom;
+                const moves = b.color1 || b.width1 || b.radius1 || b.edge1, tz = moves ? it.tile.z ?? it.id.z : zoom;
                 const [tc, ta] = moves ? colorT(p.color, p.opacity, tz, zoom) : [0, 0], tw = moves ? paintT(p.width ?? p.radius ?? p.color, tz, zoom) : 0;
                 const mix = (x: number, y: number | undefined, t: number) => y === undefined ? x : x + (y - x) * t;
                 const styleOf = (f: number) => {
@@ -242,7 +242,8 @@ export function renderSVG(s: SVGScene): string {
                 const oc = fill && p.outline ? p.outline.eval(zoom) as RGBA : null;
                 // The outline of a feature: its own color and opacity in `Batch.edge` when either depends on the feature (as the map draws it).
                 const outlineOf = (f: number) => {
-                    const e = b.edge, [c, a] = e ? [hex(e.subarray(f * 4, f * 4 + 3), 1), e[f * 4 + 3] / 255] : oc ? [hex(oc), oc[3]] : ['', 0];
+                    const e = b.edge, e1 = b.edge1 ?? e, o = f * 4, [et, ea] = b.edge1 ? colorT(p.outline, p.opacity, tz, zoom) : [0, 0];
+                    const [c, a] = e ? [hex([0, 1, 2].map(k => mix(e[o + k], e1![o + k], et)), 1), mix(e[o + 3], e1![o + 3], ea) / 255] : oc ? [hex(oc), oc[3]] : ['', 0];
                     return a > 0 ? ` stroke="${c}" stroke-width="1"${alpha('stroke-opacity', a * opacity)}` : '';
                 };
                 if (gap > 0) { if (!hollow.has(L.id)) { hollow.add(L.id); s.skipped?.(L.id, 'hollow lines (line-gap-width)'); } continue; } // a hollow stroke has no simple SVG equivalent; rare enough to leave to the client

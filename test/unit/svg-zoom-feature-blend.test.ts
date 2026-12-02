@@ -28,3 +28,9 @@ test('svg: a circle-radius and a circle-color of the zoom and the feature blend 
     assert.match(svg, /r="12"/, svg);
     assert.match(svg, /fill="#800080"/, svg);
 });
+
+test('svg: a fill-outline-color of the zoom and the feature blends toward the next zoom', async () => {
+    const polygon = {type: 'Polygon', coordinates: [[[-10, -5], [10, -5], [10, 5], [-10, 5], [-10, -5]]]};
+    const svg = await svgOf('fill', polygon, {'fill-color': '#00ff00', 'fill-outline-color': colored('a', 'b')}, 5.5);
+    assert.match(svg, /stroke="#800080"/, svg);
+});
