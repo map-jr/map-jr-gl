@@ -199,7 +199,7 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 ### Color values
 
 - **MapLibre GL JS:** `rgb()` and `hsl()` accept one separator style at a time (all commas, or spaces with an optional `/` before the alpha), `hsl()` needs `%` after the saturation and the lightness, and a channel or an alpha outside its range is clamped.
-- **This library:** Both entries read the same formats as MapLibre GL JS (see [Color values](description.md#color-values)), but the parser of `rgb()` and `hsl()` is more lenient. It also reads a mix of separators such as `rgb(255, 0 0)` and an alpha with no `/` such as `rgb(255 0 0 0.5)`. It does not clamp a channel or an alpha of `rgb()` or `hsl()`. Write colors in the form and the range of MapLibre GL JS, because the result for the other forms is not defined.
+- **This library:** Both entries read `rgb()` and `hsl()` as MapLibre GL JS does (see [Color values](description.md#color-values)): the same separators, the clamping, the required `%` and the unit `deg` for the hue. A string that does not follow these rules is not a color.
 
 ### 3D terrain
 

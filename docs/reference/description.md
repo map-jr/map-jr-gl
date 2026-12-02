@@ -120,15 +120,17 @@ A color of a style is a string in one of these CSS formats. Both entries read th
 |---|---|---|
 | Name | `red`, `rebeccapurple`, `transparent` | The 148 CSS color names. System colors such as `canvas` and `currentcolor` are not colors. |
 | Hex | `#f00`, `#f008`, `#ff0000`, `#ff000080` | 3, 4, 6 or 8 digits. The last digit or pair is the alpha. |
-| `rgb()`, `rgba()` | `rgb(255, 0, 0)`, `rgba(255, 0, 0, 0.5)`, `rgb(255 0 0 / 50%)`, `rgb(100% 0% 0%)` | Channels from 0 to 255 or from 0% to 100%. Alpha from 0 to 1 or from 0% to 100%. |
-| `hsl()`, `hsla()` | `hsl(120, 100%, 50%)`, `hsla(240, 100%, 50%, 0.5)`, `hsl(240deg 100% 50% / 25%)` | Hue in degrees, saturation and lightness in percent. |
+| `rgb()`, `rgba()` | `rgb(255, 0, 0)`, `rgba(255, 0, 0, 0.5)`, `rgb(255 0 0 / 50%)`, `rgb(100% 0% 0%)` | Channels from 0 to 255 or from 0% to 100%, all in one unit. Alpha from 0 to 1 or from 0% to 100%. A value outside the range is clamped to it. |
+| `hsl()`, `hsla()` | `hsl(120, 100%, 50%)`, `hsla(240, 100%, 50%, 0.5)`, `hsl(240deg 100% 50% / 25%)` | Hue in degrees (the unit `deg` is optional), saturation and lightness in percent (the `%` is required). |
 | `oklab()` | `oklab(62.8% 0.225 0.126)`, `oklab(0.7 0.1 0.05 / 0.2)` | Lightness from 0 to 1 or 0% to 100%. For `a` and `b`, 100% is 0.4. Separated by spaces, with `/` before the alpha. `none` is 0. |
 | `oklch()` | `oklch(70% 0.1 30)`, `oklch(0.6 0.1 0.25turn / 50%)` | The hue is in degrees, or has the unit `deg`, `grad`, `rad` or `turn`. For the chroma, 100% is 0.4. |
 | `color(display-p3 …)` | `color(display-p3 1 0 0)`, `color(display-p3 100% 0% 0% / 50%)` | Red, green and blue from 0 to 1 or 0% to 100%. The map converts the color to sRGB and clips it to the gamut of sRGB. |
 
 The expression `['to-color', …]` and the colors of `['interpolate-oklab', …]` and `['interpolate-oklch', …]` read the same strings. Other CSS formats, such as `hwb()`, `lab()`, `lch()` and `color(srgb …)`, cannot be read.
 
-A string that cannot be read is not a color, and the property uses its default value. See [Differences from MapLibre GL JS](maplibre-differences.md#color-values) for the forms that this library reads and MapLibre GL JS rejects.
+`rgb()` and `hsl()` clamp a saturation, a lightness, a channel and an alpha that is outside its range, and they read no unit for the hue other than `deg`. They use one separator style: all commas, or spaces with an optional `/` before the alpha.
+
+A string that cannot be read is not a color, and the property uses its default value. A number that is not valid, such as `rgb(a, b, c)`, makes the string unreadable. See [Differences from MapLibre GL JS](maplibre-differences.md#color-values) for the rules of `rgb()` and `hsl()`.
 
 ## `sources`
 
