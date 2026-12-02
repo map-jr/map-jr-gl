@@ -1918,7 +1918,7 @@ for (const renderer of renderers) {
             const layers = [{id: 'first', type: 'background', before: 'later', paint: {'background-color': '#eee'}}, {id: 'later', type: 'background', paint: {'background-color': '#ddd'}}];
             const spec = {style, initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
             const make = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
-            const idle = host => new Promise(r => { const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); });
+            const idle = host => t.idle(host);
             const count = () => said.filter(w => /E5 /.test(w) && /"later"/.test(w)).length;
             const el1 = make(), h1 = t.lib.createMap(el1, {...spec, layers});
             await idle(h1); await new Promise(r => setTimeout(r, 500));
@@ -5109,7 +5109,7 @@ for (const [build, file] of [['the development build, and the file of the checks
             // (An unknown option of an overlay warns only with the checks, #1647.)
             const ov = host.overlay(document.createElement('div'), {lngLat: [-74.0065, 40.7085], lnglat: [3, 3]});
             ov.update({lngLat: [-74.0065, 40.7085], colour: 'red'}); ov.patch({Anchor: 'top'}); ov.remove();
-            await t.idle(host);
+            await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
             await new Promise(r => setTimeout(r, 1200));
             const drawn = (await host.queryFeatures(undefined, {radius: 5})).length;
             host.destroy(); el.remove(); console.warn = log;
@@ -5606,7 +5606,7 @@ const prefetchPage = async (late = 0) => {
         const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
         const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
         window.host = lib.createMap(el, {style, initialView: {center: from, zoom: 13}, renderer: 'main', attribution: false});
-        await new Promise(r => window.host.state.subscribe(s => s.idle, idle => idle && r()));
+        await new Promise(r => { if (window.host.state.get().idle) r(); else window.host.state.subscribe(s => s.idle, idle => idle && r()); });
         await new Promise(r => setTimeout(r, 500));
     }, from);
     return {page, asked, failed};
@@ -5844,7 +5844,7 @@ for (const renderer of renderers) for (const [name, host, meta] of [['the same o
             const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
             window.host = lib.createMap(el, {style, initialView: {center: from, zoom: 13}, renderer: 'main', attribution: false});
-            await new Promise(r => window.host.state.subscribe(s => s.idle, idle => idle && r()));
+            await new Promise(r => { if (window.host.state.get().idle) r(); else window.host.state.subscribe(s => s.idle, idle => idle && r()); });
             return Date.now();
         }, from);
         check('a tile whose requests fail is covered by its overview tile before the first idle', overAt > 0 && overAt <= idleAt, JSON.stringify({over, overAt: overAt && overAt - idleAt}));
@@ -6311,7 +6311,7 @@ for (const renderer of ['worker', 'main']) {
             const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}}]};
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
             const map = lib.createMap(el, {style, renderer: 'main', attribution: false});
-            await new Promise(r => { const off = map.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); });
+            await new Promise(r => { if (map.state.get().idle) r(); else { const off = map.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); } });
             let n = 0;
             map.listen('render', () => n++);
             await frames(4);
@@ -6336,7 +6336,7 @@ for (const renderer of ['worker', 'main']) {
             const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff0000'}}]};
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px'}));
             const map = lib.createMap(el, {style, renderer: 'worker', attribution: false});
-            await new Promise(r => { const off = map.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); });
+            await new Promise(r => { if (map.state.get().idle) r(); else { const off = map.state.subscribe(s => s.idle, v => { if (v) { off(); r(); } }); } });
             let n = 0;
             map.listen('render', () => n++);
             await wait(300);
