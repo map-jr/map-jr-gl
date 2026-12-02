@@ -56,3 +56,38 @@ test('variable anchor: with icon-text-fit, an anchor where the fitted icon overl
     assert.equal(p.anchor, 'right');
     assert.ok(p.icon!.x - p.icon!.w / 2 < p.x && p.x < p.ax);
 });
+
+// As in MapLibre GL JS, a label is placed when its box reaches into the view grown by 100 pixels, also when its anchor is
+// further out (#1047). The point is 120 pixels right of the view here, 20 pixels past that border.
+const outside = (layout: Record<string, unknown>) => {
+    const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'A longer name', ...layout}})!;
+    const labels = buildTile(data, z, [layer], false).labels;
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lng - 520 / (512 * n) * 360, lat], z, 0, 0);
+    const shaper = new EstimateShaper();
+    const run = () => placeLabels(tr, renderItems(tr, [id], () => ({labels})), [layer], shaper, new CollisionGrid(), () => icon)[0];
+    // (The second placement uses the reach that the first one kept with the label.)
+    const first = run(), second = run();
+    assert.deepEqual([second?.x, second?.y, second?.icon?.x], [first?.x, first?.y, first?.icon?.x]);
+    return second;
+};
+
+test('a label whose anchor is outside the view is placed where its box reaches into the view', () => {
+    const p = outside({'text-variable-anchor': ['left', 'right']});
+    assert.ok(p, 'the label is placed');
+    assert.ok(p.ax > 900, `the anchor is at x ${p.ax}`);
+    assert.equal(p.anchor, 'right');
+    assert.ok(p.x < p.ax);
+    assert.ok(outside({'text-anchor': 'right'}), 'a fixed anchor whose text reaches into the view');
+    assert.ok(outside({'text-anchor': 'left', 'icon-image': 'pin', 'icon-offset': [-20, 0], 'text-optional': true})?.icon, 'an icon that reaches into the view');
+});
+
+test('a box outside the view that does not reach into the view grown by 100 pixels is not placed', () => {
+    assert.equal(outside({'text-variable-anchor': ['left']}), undefined);
+    assert.equal(outside({'text-anchor': 'left'}), undefined);
+    assert.equal(outside({'text-anchor': 'left', 'icon-image': 'pin', 'text-optional': true}), undefined);
+    // (The same for a label whose anchor is in the view: an offset of 40 ems takes the box at the anchor `left` 640 pixels to the right.)
+    assert.equal(place({'text-variable-anchor-offset': ['left', [40, 0], 'right', [0, 0]]}).anchor, 'right');
+    assert.equal(place({'text-offset': [0, -30]}), undefined);
+});

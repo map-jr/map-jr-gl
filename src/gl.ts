@@ -689,6 +689,8 @@ export interface TerrainTile {
     id: TileID; key: string; matrix: Float32Array;
     /** A straight-down view of exactly this tile, and what each source contributes to it. */
     view: Transform; items: Map<string, RenderItem<GLTile>[]>;
+    /** The size of the picture in pixels of the page (the texture has this size times the pixel ratio, at most 1024). */
+    px: number;
     /** Changes whenever the picture on this tile would. */
     signature: string;
     /** The direction of the light in the picture (a step of the map's bearing), for relief that is lit from the viewer's side. */
