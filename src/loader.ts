@@ -5,6 +5,7 @@
 import type {Renderer} from './host.ts';
 import {LOSE_CONTEXT, RARE_LAYERS} from './gl-names.ts';
 import {flatName, globeStops} from './geo.ts';
+import {trustedScriptURL} from './trusted.ts';
 
 declare const __WORKER_SRC__: string; // the worker's source, embedded only in the standalone build
 declare const __VERSION__: string; // the version of package.json, set by the build
@@ -206,7 +207,7 @@ export function startWorker(o: LoadOptions = {}): Promise<Worker> {
             entry.url.then(u => URL.revokeObjectURL(u), () => {});
         }, 10000);
     };
-    const started = entry.url.then(u => workerReady(new Worker(u)));
+    const started = entry.url.then(u => workerReady(new Worker(trustedScriptURL(u))));
     started.then(settle, settle);
     return started.catch(() => { noBlob.add(href); return plain(); });
 }
@@ -224,7 +225,7 @@ export function createWorker(o: LoadOptions = {}): Worker {
     let url = o.workerUrl ?? defaults.workerUrl;
     if (!url && __WORKER_SRC__) {
         // Standalone build: the worker travels inside this file.
-        const blob = URL.createObjectURL(new Blob([__WORKER_SRC__], {type: 'text/javascript'})), w = new Worker(blob);
+        const blob = URL.createObjectURL(new Blob([__WORKER_SRC__], {type: 'text/javascript'})), w = new Worker(trustedScriptURL(blob));
         revokeWhenLoaded(w, blob);
         return w;
     }
@@ -232,9 +233,9 @@ export function createWorker(o: LoadOptions = {}): Worker {
     // (The marker comment stops this library's own build from rewriting the line; it is not in the published file.)
     url ??= new URL(/* @vite-ignore */ './map-jr-gl-worker.js', import.meta.url);
     const abs = new URL(url, location.href);
-    if (abs.origin === location.origin || abs.protocol === 'blob:' || abs.protocol === 'data:') return new Worker(abs);
+    if (abs.origin === location.origin || abs.protocol === 'blob:' || abs.protocol === 'data:') return new Worker(trustedScriptURL(abs.href));
     // Browsers refuse to start a worker from another origin (a CDN, say), but a same-origin stub may import one.
-    const stub = URL.createObjectURL(new Blob([`importScripts(${JSON.stringify(abs.href)});`], {type: 'text/javascript'})), w = new Worker(stub);
+    const stub = URL.createObjectURL(new Blob([`importScripts(${JSON.stringify(abs.href)});`], {type: 'text/javascript'})), w = new Worker(trustedScriptURL(stub));
     revokeWhenLoaded(w, stub);
     return w;
 }

@@ -3,6 +3,7 @@ import {LngLat} from './lnglat.ts';
 import type {Map, PointLike} from './map.ts';
 import {cls, ui} from './controls.ts';
 import {Evented} from './evented.ts';
+import {pageHTML, trustedHTML} from './trusted.ts';
 import type {Anchor} from './markers.ts';
 
 /**
@@ -209,7 +210,7 @@ export class Popup extends Overlay {
 
     setText(text: string) { this.content.textContent = text; return this; }
     /** Sets HTML content. As in MapLibre, the caller is responsible for it being safe. */
-    setHTML(html: string) { this.content.innerHTML = html; return this; }
+    setHTML(html: string) { this.content.innerHTML = pageHTML(html); return this; }
     setDOMContent(node: Node) { this.content.replaceChildren(node); return this; }
     isOpen() { return !!this.map && !this.closing; }
     /** The popup's box relative to the map position it points at, in pixels: [left, top, right, bottom]. */
@@ -298,8 +299,8 @@ export interface MarkerOptions { element?: HTMLElement; color?: string; anchor?:
  */
 export function defaultPin(options: {color?: string; scale?: number} = {}): HTMLElement {
     const s = +(options.scale ?? 1) || 1, el = document.createElement('div');
-    el.innerHTML = `<svg width="${27 * s}" height="${41 * s}" viewBox="0 0 27 41">` +
-        `<path d="M13.5 0C6 0 0 6 0 13.5 0 23 13.5 41 13.5 41S27 23 27 13.5C27 6 21 0 13.5 0z"/><circle cx="13.5" cy="13.5" r="5.5" fill="#fff"/></svg>`;
+    el.innerHTML = trustedHTML(`<svg width="${27 * s}" height="${41 * s}" viewBox="0 0 27 41">` +
+        `<path d="M13.5 0C6 0 0 6 0 13.5 0 23 13.5 41 13.5 41S27 23 27 13.5C27 6 21 0 13.5 0z"/><circle cx="13.5" cy="13.5" r="5.5" fill="#fff"/></svg>`);
     // (The color can come from data: it is set as an attribute, never as HTML.)
     el.querySelector('path')!.setAttribute('fill', options.color ?? '#3fb1ce');
     // (A style property, not a `style` attribute in the HTML, which a strict `style-src` blocks.)

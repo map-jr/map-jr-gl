@@ -324,6 +324,15 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **MapLibre GL JS:** Rotation, pitch alignment, offsets, class names.
 - This library does the same methods. `pitchAlignment: 'map'` lays a marker on the ground of a map with pitch, and `'auto'` takes the value of `rotationAlignment`, as in MapLibre GL JS. The markers of the description (`MapDescription`) of `@map-jr/map-jr-gl` have no rotation or pitch alignment and stay upright on the screen. `Popup` has the options `focusAfterOpen`, `closeOnMove`, `trackPointer`, `subpixelPositioning` and `padding` with the defaults of MapLibre GL JS, and the methods `trackPointer()`, `setSubpixelPositioning()` and `setPadding()`. A popup without `anchor` chooses its anchor as MapLibre GL JS does: `top` when it is closer than its height to the padded top edge, `bottom` when it is that close to the padded bottom edge, and `left` or `right` when it is closer than half its width to the padded left or right edge. The parts combine (`top-left`, for example), and a popup that is near no edge takes `bottom`. `Marker` has the option `subpixelPositioning` (default `false`) and the method `setSubpixelPositioning()`, which returns the marker, as in MapLibre GL JS. With the default, the marker is on fractions of a pixel while the map moves and on a whole pixel after `moveend`, and `setLngLat()` writes a whole pixel even while the map moves, as in MapLibre GL JS. A popup without `subpixelPositioning` is on whole pixels in every frame, as in MapLibre GL JS. An element of `overlay()` of `@map-jr/map-jr-gl` is placed at subpixel positions in every frame and is never rounded to whole pixels. A popup that follows the pointer moves with the mouse and not with a touch, as in MapLibre GL JS. With the worker renderer, a marker or popup moves in the same frame as the map during a drag, but it can trail an `easeTo`, `flyTo`, a fling or a pinch by about one frame, because the page learns the camera from the worker after the frame. A symbol layer never trails. See [How closely an element of the page follows the map](map.md#overlay).
 
+### Trusted Types
+
+- MapLibre GL JS passes the attribution and the URL of its worker through the policy of `setTrustedTypesPolicy`, and
+  `Popup.setHTML` does not use that policy. Without a policy, a page with `require-trusted-types-for 'script'` blocks
+  its worker and its attribution.
+- This library also passes the HTML of `Popup.setHTML` through that policy. Without a policy, it uses its own policy
+  `map-jr-gl` for its icons, its attribution and its worker files, so that such a page works with no call. See
+  [Trusted Types](../guide/loading.md#trusted-types).
+
 ### `Point`
 
 - MapLibre GL JS re-exports `Point` of `@mapbox/point-geometry`.

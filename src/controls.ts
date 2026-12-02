@@ -1,5 +1,6 @@
 import type {Map} from './map.ts';
 import type {AttributionOptions} from './host.ts';
+import {trustedHTML} from './trusted.ts';
 
 /**
  * Controls use MapLibre's `IControl` contract (`onAdd` returns an element, `onRemove` cleans up) and its class names,
@@ -107,7 +108,7 @@ export function sanitizeAttribution(html: string, into: HTMLElement) {
             }
         }
     };
-    copy(new DOMParser().parseFromString(html, 'text/html').body, into);
+    copy(new DOMParser().parseFromString(trustedHTML(html), 'text/html').body, into);
 }
 
 /**

@@ -247,6 +247,36 @@ Two things of the application need `style-src 'unsafe-inline'`, because the poli
 - the markup of the [server renderer](server-rendering.md) in the page;
 - a `style` attribute in HTML that the application passes to a popup or a marker. Use classes instead.
 
+### Trusted Types
+
+A page with `require-trusted-types-for 'script'` works with both entries. The library creates a Trusted Types policy
+named `map-jr-gl` and uses it for its own icons (the pin of `defaultPin` and the buttons of the controls), for the
+parse of the attribution, and for the URLs of its worker files. The policy passes these values on unchanged. The
+attribution is safe without a change, because the library copies only its text and its http(s) links into the page.
+
+| The page's policy | What to do |
+|---|---|
+| `require-trusted-types-for 'script'` alone | Nothing. |
+| A `trusted-types` directive that lists the names of policies | Add `map-jr-gl` to the list. |
+| A `trusted-types` directive that does not allow `map-jr-gl` | In `@map-jr/map-jr-gl/maplibre-compat`, pass a policy of the page to `setTrustedTypesPolicy`. The main API has no such call. |
+
+`Popup.setHTML` of `@map-jr/map-jr-gl/maplibre-compat` uses only the policy that `setTrustedTypesPolicy` sets,
+because its HTML comes from the application. Without that policy, pass a `TrustedHTML` to it, or the browser throws a
+`TypeError`.
+
+```js
+import {Popup, setTrustedTypesPolicy} from '@map-jr/map-jr-gl/maplibre-compat';
+
+// A real policy sanitizes the HTML, for example with DOMPurify.
+setTrustedTypesPolicy(
+  window.trustedTypes.createPolicy('my-app', {
+    createHTML: html => html,
+    createScriptURL: url => url,
+  }),
+);
+new Popup().setHTML('<b>Hello</b>');
+```
+
 ## Referrer policy
 
 Most requests of the map are made in its workers. Each of them sends the URL of the page as its referrer under the

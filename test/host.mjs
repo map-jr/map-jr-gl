@@ -6334,6 +6334,62 @@ for (const renderer of ['worker', 'main']) {
         } finally { await page2.close(); }
     } catch (e) { check('the style sheet in a shadow root and with a nonce was checked', false, String(e.message).split('\n')[0]); }
 }
+// #2763: a page with `require-trusted-types-for 'script'`. In both entries the pin, the controls and the attribution
+// show, the workers start and load the part for GeoJSON, and the compat Popup.setHTML uses the policy of
+// setTrustedTypesPolicy (without one, the browser refuses the string).
+{
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    const refused = [], tt = /trusted ?type|TrustedHTML|TrustedScriptURL/i;
+    page.on('console', m => { if (tt.test(m.text())) refused.push(m.text().slice(0, 160)); });
+    page.on('pageerror', e => { if (tt.test(e.message)) refused.push(e.message.slice(0, 160)); });
+    try {
+        await page.route(`${origin}/tt-page`, r => r.fulfill({contentType: 'text/html', headers: {'Content-Security-Policy': "require-trusted-types-for 'script'"}, body: '<!doctype html><title>tt</title><body></body>'}));
+        await page.goto(`${origin}/tt-page`);
+        const out = await page.evaluate(async () => {
+            if (!window.trustedTypes) return {skip: true};
+            const seen = [];
+            document.addEventListener('securitypolicyviolation', e => seen.push(`${e.violatedDirective} ${e.sample}`));
+            // (Whether a worker can render: the probe needs a policy of its own on this page.)
+            const probe = trustedTypes.createPolicy('probe', {createScriptURL: s => s});
+            const gl = await new Promise(resolve => {
+                const w = new Worker(probe.createScriptURL(URL.createObjectURL(new Blob(['postMessage(typeof OffscreenCanvas !== "undefined" && !!new OffscreenCanvas(1, 1).getContext("webgl2"))'], {type: 'text/javascript'}))));
+                w.onmessage = e => { resolve(e.data); w.terminate(); }; w.onerror = e => { e.preventDefault(); resolve(false); };
+            });
+            const lib = await import('/dist/map-jr-gl.js'), compat = await import('/dist/map-jr-gl-maplibre-compat.js'), {navigation} = await import('/dist/controls.js');
+            const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]};
+            const style = {version: 8, sources: {p: {type: 'geojson', data, attribution: '<a href="https://example.com/">Example</a>'}}, layers: [{id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 20}}]};
+            const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const until = async f => { for (const end = Date.now() + 15000; !f() && Date.now() < end;) await new Promise(r => setTimeout(r, 50)); return f(); };
+            const look = el => ({nav: el.querySelectorAll('.map-jr-ctrl-zoom-in svg').length, link: el.querySelector('.map-jr-ctrl-attrib-inner a')?.href ?? null});
+            const el = box(), host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 2}, controls: [navigation()]});
+            await until(() => host.state.get().idle && look(el).nav);
+            const main = {...look(el), pin: !!lib.defaultPin().querySelector('svg path'), renderer: host.state.get().renderer, found: (await host.queryFeatures([0, 0], {layers: ['c']})).length, refused: seen.splice(0)};
+            host.destroy();
+            const el2 = box(), map = new compat.Map({container: el2, style, center: [0, 0], zoom: 2});
+            map.addControl(new compat.NavigationControl());
+            await new Promise(r => map.once('idle', r));
+            const marker = new compat.Marker().setLngLat([0, 0]).addTo(map);
+            let bare = '';
+            try { new compat.Popup().setHTML('<b>x</b>'); } catch (e) { bare = e.name; }
+            compat.setTrustedTypesPolicy(trustedTypes.createPolicy('test-page', {createHTML: s => s, createScriptURL: s => s}));
+            const popup = new compat.Popup().setLngLat([0, 0]).setHTML('<b>Hello</b>').addTo(map);
+            const comp = {...look(el2), pin: !!marker.getElement().querySelector('svg path'), bare, html: popup.getElement().querySelector('b')?.textContent ?? null,
+                found: map.queryRenderedFeatures([150, 100], {layers: ['c']}).length, renderer: map.renderer};
+            compat.setTrustedTypesPolicy(undefined);
+            map.remove();
+            return {gl, main, comp};
+        });
+        if (out.skip) skip("a page with require-trusted-types-for 'script' (#2763)", `${browserName} has no Trusted Types`);
+        else {
+            const ok = s => s.nav === 1 && s.link === 'https://example.com/' && s.pin && s.found >= 1 && s.renderer === (out.gl ? 'worker' : 'main');
+            // (The one refusal that is expected is that of the setHTML of a string without a policy: the console has it too.)
+            check("a page with require-trusted-types-for 'script': the main entry shows its pin, controls and attribution and starts its workers (#2763)", ok(out.main) && !out.main.refused.length && refused.length <= 1, JSON.stringify({...out.main, console: refused}));
+            check("a page with require-trusted-types-for 'script': the compat entry shows its marker, controls and attribution, and Popup.setHTML uses the policy of setTrustedTypesPolicy (#2763)",
+                ok(out.comp) && out.comp.bare === 'TypeError' && out.comp.html === 'Hello', JSON.stringify(out.comp));
+        }
+    } catch (e) { check("the maps of a page with require-trusted-types-for 'script' were checked (#2763)", false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // #828: a map in an open shadow root. The focus moves into a popup that opens and returns to the map after Escape, from
 // the close button and from a button in the content (#832), and the fullscreen control shows its state.
 {

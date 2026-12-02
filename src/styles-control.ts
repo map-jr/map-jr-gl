@@ -11,6 +11,7 @@ import type {StyleSpecification} from './compat-types.ts';
 import {applySSROverrides} from './style.ts';
 import type {LayerJSON} from './resolve.ts';
 import {styleFor} from './markers.ts';
+import {trustedHTML} from './trusted.ts';
 
 declare const __DEV__: boolean;
 
@@ -193,7 +194,7 @@ export class StylesControl implements Control {
                 b.setAttribute('aria-label', `${entry.label}, ${scheme === 'dark' ? ui(map, 'StylesControl.Dark', 'Dark') : ui(map, 'StylesControl.Light', 'Light')}`);
                 const mark = b.appendChild(document.createElement('span'));
                 mark.className = 'map-jr-styles-scheme';
-                mark.innerHTML = svg(scheme === 'dark' ? '<path d="M14 10.5A6 6 0 0 1 7.500 4 6 6 0 1 0 14 10.500z"/>' : '<circle cx="9" cy="9" r="3"/><path d="M9 1.500v2m0 11v2M1.500 9h2m11 0h2M3.700 3.700l1.400 1.400m7.800 7.800 1.400 1.400m0-10.600-1.400 1.400m-7.800 7.800-1.400 1.400"/>');
+                mark.innerHTML = trustedHTML(svg(scheme === 'dark' ? '<path d="M14 10.5A6 6 0 0 1 7.500 4 6 6 0 1 0 14 10.500z"/>' : '<circle cx="9" cy="9" r="3"/><path d="M9 1.500v2m0 11v2M1.500 9h2m11 0h2M3.700 3.700l1.400 1.400m7.800 7.800 1.400 1.400m0-10.600-1.400 1.400m-7.800 7.800-1.400 1.400"/>'));
             }
             b.addEventListener('click', () => this.choose(instance, entry, scheme));
             b.addEventListener('keydown', e => {
