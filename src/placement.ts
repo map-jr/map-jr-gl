@@ -623,6 +623,10 @@ export function placeLabels(
         // (The translates are paint properties: their values are the ones at the zoom of the map, not of the tile.)
         const tt = [L.p.translate.eval(tr.zoom), L.p.translateAnchor.eval(tr.zoom)], itt = [L.p.iconTranslate.eval(tr.zoom), L.p.iconTranslateAnchor.eval(tr.zoom)];
         const moved = [...tt[0] as number[], ...itt[0] as number[]].some(v => v); // (see `outOfReach`)
+        // (`text-rotation-alignment: viewport-glyph` keeps each glyph upright on the screen while the glyphs follow a line, as
+        // in MapLibre GL JS. Its text lies on the ground only with `text-pitch-alignment: map`: `auto` takes the value
+        // `viewport-glyph`, which is not `map` (#2716).)
+        const glyphsUp = L.p.textAlign.eval(tr.zoom) === 'viewport-glyph', glyphsFlat = glyphsUp && L.p.textPitch.eval(tr.zoom) === 'map';
         before?.(L, grid);
         // The same text is a duplicate only in its own layer (the same feature from two tiles, or a road name that
         // repeats). Two layers can show the same text at one point, as in MapLibre.
@@ -731,12 +735,8 @@ export function placeLabels(
                         // (In a layer with `icon-offset` each glyph drops the perspective ratio, as in MapLibre GL JS
                         // (`u_is_offset`), and keeps its place on the line, which has the ratio (#2188). On the ground the
                         // glyph has the size of the text then, and else the size of the text without the ratio.)
-                        // (`text-rotation-alignment: viewport-glyph` keeps each glyph upright on the screen while the glyphs
-                        // follow the line, as in MapLibre GL JS. Its text lies on the ground only with `text-pitch-alignment:
-                        // map`: `auto` takes the value `viewport-glyph`, which is not `map` (#2716).)
-                        const up = L.p.textAlign.eval(tr.zoom) === 'viewport-glyph';
-                        const ground = !!(tr.pitch || tr.globeness) && (up ? L.p.textPitch.eval(tr.zoom) === 'map' : l.flat), fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
-                        const curved = followLine(tr, it, l, shaped!.lines[0], s, ax, ay, w, h, ground ? s / persp / persp : 0, fit, up && !ground);
+                        const ground = !!(tr.pitch || tr.globeness) && (glyphsUp ? glyphsFlat : l.flat), up = glyphsUp && !ground, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
+                        const curved = followLine(tr, it, l, shaped!.lines[0], s, ax, ay, w, h, ground ? s / persp / persp : 0, fit, up);
                         if (!curved) continue;
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
                         const [mx, my] = translateAt(tr, it.id, l.x, l.y, ax, ay, tt);
@@ -746,7 +746,7 @@ export function placeLabels(
                         bentBoxes = l.ignore ? [] : curved.boxes;
                         const n = 2 ** it.id.z, q = 2 ** 22;
                         const key = `${L.id}|${l.text}||${Math.round((it.id.x + l.x / EXTENT) / n * q)},${Math.round((it.id.y + l.y / EXTENT) / n * q)},${it.id.w}`;
-                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up && !ground || undefined, ground: curved.ground, key, layer: L.id, tile: it.id, ax, ay, depth, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
+                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, key, layer: L.id, tile: it.id, ax, ay, depth, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
                         if (!meta) { for (const b of bentBoxes) grid.insert(...b); out.push(bent); continue; }
                     } else if (line && !l.upright) {
