@@ -2,8 +2,8 @@
 // MapLibre GL JS), and the images that draw themselves with WebGL (`StyleImageWebGLData`). The compat map loads this
 // file with its first custom layer or such image, after it has moved to the main-thread renderer, because the code of
 // the user draws into the WebGL context of the map.
-import {mercX, mercY, EARTH_CIRCUMFERENCE as EARTH, type Transform} from './geo.ts';
-import type {Scene} from './gl.ts';
+import {mercX, mercY, EARTH_CIRCUMFERENCE as EARTH, type TileID, type Transform} from './geo.ts';
+import type {GLRenderer, Scene} from './gl.ts';
 import type {Map} from './compat-map.ts';
 import type {CustomLayerInterface, CustomRenderMethodInput, ProjectionData, StyleImageInterface, StyleImageWebGLData} from './compat-types.ts';
 
@@ -155,7 +155,7 @@ function base(gl: WebGL2RenderingContext, align: number) {
  * Starts the custom layers of one map. `connect` gives the engine the function that draws them and answers with the
  * WebGL context; it is called again after the map has restored a lost context.
  */
-export function customLayers(map: Map, connect: (draw: (id: string, s: Scene) => void) => Promise<WebGL2RenderingContext>) {
+export function customLayers(map: Map, connect: (draw: NonNullable<GLRenderer['custom']>) => Promise<WebGL2RenderingContext>) {
     let gl: WebGL2RenderingContext | undefined, removed = false, added = new globalThis.Map<string, CustomLayerInterface>();
     let scene: Scene | undefined, args: CustomRenderMethodInput, cleared = false;
     const report = (error: unknown) => map.fire('error', {error});
@@ -169,14 +169,28 @@ export function customLayers(map: Map, connect: (draw: (id: string, s: Scene) =>
         added = now;
         for (const [id, layer] of now) if (before.get(id) !== layer) try { layer.onAdd?.(map, gl); } catch (error) { report(error); }
     };
-    const draw = (id: string, s: Scene) => {
-        const layer = added.get(id);
-        if (!layer || !gl) return;
+    const draw = (id: string, s: Scene, tile?: TileID, size?: number) => {
+        const layer = added.get(id), drape = !!s.terrain && !!layer?.renderToTerrainTile;
+        if (!layer || !gl || (tile && !drape)) return;
+        if (tile) {
+            // Into the picture of a ground tile, as `drawCustomTerrainTile` of MapLibre GL JS: with no depth and no
+            // stencil test, and with the framebuffer and the viewport of the picture before and after.
+            const fb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+            try {
+                base(gl, 4);
+                gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+                gl.viewport(0, 0, size!, size!);
+                layer.renderToTerrainTile!(gl, {tileID: {canonical: {x: tile.x, y: tile.y, z: tile.z}, wrap: tile.w}, width: size!, height: size!});
+            } catch (error) { report(error); } finally { base(gl, 1); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, size!, size!); }
+            return;
+        }
         // (The layers of one frame share the values of that frame.)
         if (s !== scene) { scene = s; args = inputs(s.tr, s.globe?.t ?? 0); cleared = false; }
         try {
             base(gl, 4);
             if (layer.prerender) { layer.prerender(gl, args); base(gl, 4); }
+            // (With 3D terrain, a layer that draws into the ground tiles does not draw on the screen.)
+            if (drape) return;
             if (layer.renderingMode === '3d') {
                 gl.enable(gl.DEPTH_TEST);
                 // The depth buffer holds the depth of the 3D terrain, or of the fill-extrusion layers below this layer.
@@ -188,6 +202,8 @@ export function customLayers(map: Map, connect: (draw: (id: string, s: Scene) =>
             layer.render(gl, args);
         } catch (error) { report(error); } finally { base(gl, 1); }
     };
+    // (What the pictures of the ground tiles show of the custom layers, see `Renderer.custom`.)
+    draw.revision = () => { let r = ''; for (const [id, layer] of added) if (layer.renderToTerrainTile) r += `|${id}:${layer.terrainTileRevision ?? 0}`; return r; };
     // (A map that is removed or loses its context rejects the question.) After a restored context, the layers get
     // `onAdd` again with the new context: what they made in the old one is gone.
     const start = (again?: unknown) => connect(draw).then(context => {
