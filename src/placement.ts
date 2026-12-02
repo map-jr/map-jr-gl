@@ -66,6 +66,8 @@ export interface Placed {
     alpha?: number;
     /** Text following a line: for each glyph, where its baseline starts relative to the label's anchor, and its rotation (x, y, angle triples). */
     curve?: number[];
+    /** The glyphs of `curve` stay upright on the screen (`text-rotation-alignment: viewport-glyph`): their angle stays 0 when the map turns. */
+    glyphsUp?: boolean;
     /**
      * Text following a line on a tilted map lies on the ground. For each glyph: the length on the screen of one pixel of
      * text along the line, and the direction on the screen of one pixel of text across it (scale, x, y triples). The
@@ -263,7 +265,7 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const curve = p.curve, ground = p.ground, dc = d.curve, dg = d.ground;
     // (Ground text: the size above gives the length of the glyphs, and the triples of `ground` only their direction.)
     const cc = gc * kc, cs = gs * kc;
-    if (curve && dc) for (let i = 0; i < curve.length; i += 3) { const cx = curve[i], cy = curve[i + 1]; dc[i] = cx * cc - cy * cs; dc[i + 1] = cx * cs + cy * cc; dc[i + 2] = curve[i + 2] + (rotate ? turn : 0); }
+    if (curve && dc) for (let i = 0; i < curve.length; i += 3) { const cx = curve[i], cy = curve[i + 1]; dc[i] = cx * cc - cy * cs; dc[i + 1] = cx * cs + cy * cc; dc[i + 2] = curve[i + 2] + (rotate && !p.glyphsUp ? turn : 0); }
     if (p.frame && d.frame && (rotate || turned)) turnFrame(p.frame, d.frame, gc, gs);
     if (ground && dg && (rotate || turned)) for (let i = 0; i < ground.length; i += 3) { const cx = ground[i + 1], cy = ground[i + 2]; dg[i] = ground[i]; dg[i + 1] = cx * gc - cy * gs; dg[i + 2] = cx * gs + cy * gc; }
     if (p.icon && d.icon) {
@@ -729,8 +731,12 @@ export function placeLabels(
                         // (In a layer with `icon-offset` each glyph drops the perspective ratio, as in MapLibre GL JS
                         // (`u_is_offset`), and keeps its place on the line, which has the ratio (#2188). On the ground the
                         // glyph has the size of the text then, and else the size of the text without the ratio.)
-                        const ground = !!(tr.pitch || tr.globeness) && l.flat, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
-                        const curved = followLine(tr, it, l, shaped!.lines[0], s, ax, ay, w, h, ground ? s / persp / persp : 0, fit);
+                        // (`text-rotation-alignment: viewport-glyph` keeps each glyph upright on the screen while the glyphs
+                        // follow the line, as in MapLibre GL JS. Its text lies on the ground only with `text-pitch-alignment:
+                        // map`: `auto` takes the value `viewport-glyph`, which is not `map` (#2716).)
+                        const up = L.p.textAlign.eval(tr.zoom) === 'viewport-glyph';
+                        const ground = !!(tr.pitch || tr.globeness) && (up ? L.p.textPitch.eval(tr.zoom) === 'map' : l.flat), fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
+                        const curved = followLine(tr, it, l, shaped!.lines[0], s, ax, ay, w, h, ground ? s / persp / persp : 0, fit, up && !ground);
                         if (!curved) continue;
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
                         const [mx, my] = translateAt(tr, it.id, l.x, l.y, ax, ay, tt);
@@ -740,7 +746,7 @@ export function placeLabels(
                         bentBoxes = l.ignore ? [] : curved.boxes;
                         const n = 2 ** it.id.z, q = 2 ** 22;
                         const key = `${L.id}|${l.text}||${Math.round((it.id.x + l.x / EXTENT) / n * q)},${Math.round((it.id.y + l.y / EXTENT) / n * q)},${it.id.w}`;
-                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, ground: curved.ground, key, layer: L.id, tile: it.id, ax, ay, depth, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
+                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up && !ground || undefined, ground: curved.ground, key, layer: L.id, tile: it.id, ax, ay, depth, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
                         if (!meta) { for (const b of bentBoxes) grid.insert(...b); out.push(bent); continue; }
                     } else if (line && !l.upright) {
@@ -1075,7 +1081,7 @@ export function lineCircles(mids: number[], r: number): Circle[] {
  * about its place on the line, for a glyph drawn at another size than the one that places it.
  */
 function followLine(
-    tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: {advances: number[]}, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1,
+    tr: Transform, it: RenderItem<unknown>, l: LabelSrc, line: {advances: number[]}, s: number, ax: number, ay: number, w: number, h: number, flat = 0, fit = 1, up = false,
 ): {curve: number[]; ground?: number[]; boxes: Circle[]} | null {
     const path = l.path!, n = path.length / 2;
     // On the globe the ground has the scale of the sphere at the anchor (MapLibre GL JS's `getPitchedTextCorrection`):
@@ -1166,7 +1172,10 @@ function followLine(
         }
         last = angle;
         if (!k) { bx = -dy; by = dx; }
-        curve.push(cx + bx * shift + (bx * drop - dx * a / 2) * fit - ax, cy + by * shift + (by * drop - dy * a / 2) * fit - ay, angle);
+        // (A glyph that stays upright (`up`) has its center on the line, moved across the line by `text-offset`, and its
+        // baseline and its half advance on the axes of the screen.)
+        if (up) curve.push(cx + bx * shift - a / 2 * fit - ax, cy + by * shift + drop * fit - ay, 0);
+        else curve.push(cx + bx * shift + (bx * drop - dx * a / 2) * fit - ax, cy + by * shift + (by * drop - dy * a / 2) * fit - ay, angle);
         if (k) ground.push(hidden ? 0 : Math.hypot(dx, dy), bx, by);
         mids.push(cx, cy);
         pen += a + spacing;
