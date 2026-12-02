@@ -18,6 +18,18 @@ let handler: ((definition: string) => ProjectionConverter) | null = null;
 const scripts = new Map<string, Promise<unknown>>();
 /** The scripts that this worker loads: a projection waits for them, because one of them can set the handler. */
 let scriptsLoading: Promise<unknown> = Promise.resolve();
+let policy: {createScriptURL(url: string): unknown} | null | undefined;
+/**
+ * The URL for `importScripts` in a worker of a page with `require-trusted-types-for 'script'` (#2895). A blob worker has the CSP of
+ * the page, and the page's policy is not in the worker, so the worker makes its own policy `map-jr-gl` (the name of trusted.ts).
+ * Where the browser has no Trusted Types or the page forbids the name, the plain URL goes on and the browser decides.
+ */
+const scriptURL = (url: string) => {
+    if (policy === undefined) {
+        try { policy = (self as unknown as {trustedTypes?: {createPolicy(name: string, rules: object): typeof policy}}).trustedTypes?.createPolicy('map-jr-gl', {createScriptURL: (s: string) => s}) ?? null; } catch { policy = null; }
+    }
+    return (policy?.createScriptURL(url) ?? url) as string;
+};
 /**
  * Runs a script of `importScriptInWorkers` once, as MapLibre GL JS 6 does: a module (a file `.mjs`, or one with a line
  * that starts with `import` or `export`) with `import()`, and a classic script with `importScripts`.
@@ -30,7 +42,7 @@ export function run(url: string) {
             const res = await fetch(url);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const code = await res.text(), blob = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
-            try { if (/^[ \t]*(import|export)\s/m.test(code)) await import(/* @vite-ignore */ blob); else (self as unknown as {importScripts(u: string): void}).importScripts(blob); } finally { URL.revokeObjectURL(blob); }
+            try { if (/^[ \t]*(import|export)\s/m.test(code)) await import(/* @vite-ignore */ blob); else (self as unknown as {importScripts(u: string): void}).importScripts(scriptURL(blob)); } finally { URL.revokeObjectURL(blob); }
         })());
         p.catch(() => scripts.delete(url));
         scriptsLoading = Promise.all([scriptsLoading, p.catch(() => {})]);
