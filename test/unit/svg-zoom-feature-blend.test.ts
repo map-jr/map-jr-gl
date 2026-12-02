@@ -34,3 +34,22 @@ test('svg: a fill-outline-color of the zoom and the feature blends toward the ne
     const svg = await svgOf('fill', polygon, {'fill-color': '#00ff00', 'fill-outline-color': colored('a', 'b')}, 5.5);
     assert.match(svg, /stroke="#800080"/, svg);
 });
+
+test('svg: a circle-stroke-color of the feature is the color of the stroke (#2929)', async () => {
+    const svg = await svgOf('circle', point, {'circle-radius': 5, 'circle-color': '#00ff00', 'circle-stroke-width': 2, 'circle-stroke-color': ['get', 'a']}, 5);
+    assert.match(svg, /stroke="#ff0000"/, svg);
+});
+
+test('svg: a circle-stroke-width and a circle-stroke-opacity of the feature are those of the stroke (#2929)', async () => {
+    const svg = await svgOf('circle', point, {'circle-radius': 5, 'circle-stroke-color': '#000000', 'circle-stroke-width': ['get', 'wa'], 'circle-stroke-opacity': ['/', ['get', 'wa'], 8]}, 5);
+    assert.match(svg, /r="7"/, svg);
+    assert.match(svg, /stroke-width="4"/, svg);
+    assert.match(svg, /stroke-opacity="0.5"/, svg);
+});
+
+test('svg: a circle-stroke-color, a circle-stroke-width and a circle-stroke-opacity of the zoom and the feature blend toward the next zoom (#2929)', async () => {
+    const svg = await svgOf('circle', point, {'circle-radius': 5, 'circle-stroke-color': colored('a', 'b'), 'circle-stroke-width': zoomed('wa', 'wb'), 'circle-stroke-opacity': 0.5}, 5.5);
+    assert.match(svg, /stroke="#800080"/, svg);
+    assert.match(svg, /stroke-width="12"/, svg);
+    assert.match(svg, /stroke-opacity="0.5"/, svg);
+});
