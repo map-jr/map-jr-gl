@@ -41,10 +41,10 @@ export default async function compatWarnings({page, mode}) {
             const projected = make({projection: {type: 'globe'}});
             await new Promise(r => projected.once('load', r));
             out.projected = [projected.getProjection()?.type ?? 'none', warnings.splice(0).filter(w => w.includes('the option projection has no effect')).length];
-            // The debug drawing is not available (#752): showCollisionBoxes = true warns once, false does not warn.
+            // The debug drawing is drawn (#3075): showCollisionBoxes = true and showTileBoundaries = false do not warn, and the value reads back.
             projected.showTileBoundaries = false;
             projected.showCollisionBoxes = true; projected.showCollisionBoxes = true;
-            out.debugDraw = [projected.showCollisionBoxes, warnings.splice(0).filter(w => w.startsWith('[map-jr-gl] E2145 showCollisionBoxes has no effect')).length, warnings.length];
+            out.debugDraw = [projected.showCollisionBoxes, projected.showTileBoundaries, warnings.splice(0).filter(w => w.startsWith('[map-jr-gl] ')).length];
             // The options of the drag handlers have no effect (#673): one warning each, and the handlers are on.
             const dragged = make({dragPan: {linearity: 0.5}, dragRotate: {around: 'center'}, rotateSpeed: 2, pitchSpeed: 1, aroundCenter: false});
             dragged.dragPan.disable(); dragged.dragPan.enable({maxSpeed: 1}); dragged.dragPan.enable({maxSpeed: 1}); dragged.dragRotate.enable({movement: 'linear'}); dragged.dragRotate.enable();
@@ -85,8 +85,8 @@ export default async function compatWarnings({page, mode}) {
             for (const x of [m, plain, strict]) { const el = x.getContainer(); x.remove(); el.remove(); }
             return {...out, thrown, thrownCall, thrownCode, thrownCallCode};
         });
-        check('[main] maplibre-compat: showCollisionBoxes = true gives one warning, and showTileBoundaries = false none (#752)',
-            JSON.stringify(quiet.debugDraw) === '[true,1,0]', JSON.stringify(quiet.debugDraw));
+        check('[main] maplibre-compat: showCollisionBoxes = true and showTileBoundaries = false give no warning and read back (#3075)',
+            JSON.stringify(quiet.debugDraw) === '[true,false,0]', JSON.stringify(quiet.debugDraw));
         check('[main] maplibre-compat: the options of dragPan and dragRotate, rotateSpeed, pitchSpeed and aroundCenter give one warning each, and the defaults none (#673)',
             JSON.stringify(quiet.drag) === '[true,true,7,0,0]', JSON.stringify(quiet.drag));
         check('[main] maplibre-compat: fonts and addFonts() as an array warn once each with the object to write, and an object of font faces does not warn (#2265)',

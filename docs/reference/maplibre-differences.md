@@ -695,7 +695,11 @@ Other:
 - The map option `terrainSkirtLength` of `@map-jr/map-jr-gl/maplibre-compat` has no effect. MapLibre GL JS 6.17 reads it (`"auto"` by default, `"none"` or a length in meters) for the skirts at the edges of terrain tiles. Where its skirts of `"auto"` show between tiles of very different heights (the render test `terrain/skirts-auto`), this library draws what MapLibre GL JS draws with `"none"`.
 - An option of `new Map()` of `@map-jr/map-jr-gl/maplibre-compat` that is not an option of MapLibre GL JS 6.17 or of this library has no effect. The development build suggests the known name for a misspelled option, and it says nothing for a name that is not close to one (wrappers pass their own props).
 - The right-to-left text plugin. The browser draws right-to-left text correctly without it, so `setRTLTextPlugin` is accepted and does nothing. This is a decision and will stay.
-- The debug drawing of MapLibre GL JS: collision boxes, padding lines, tile borders and the overdraw view (`showCollisionBoxes`, `showPadding`, `showTileBoundaries`, `showOverdrawInspector`). This is a decision and will stay.
+- Parts of the debug drawing of `@map-jr/map-jr-gl/maplibre-compat` (`showCollisionBoxes`, `showPadding`, `showTileBoundaries`, `showOverdrawInspector`). The map draws each of them as MapLibre GL JS does, with these differences:
+  - `showTileBoundaries` draws the red border of each tile and not the text with the ID and the size of the tile.
+  - `showCollisionBoxes` draws the boxes and circles of all symbol layers over the map, after the last layer. MapLibre GL JS draws them of each symbol layer above that layer. The boxes are where the last placement put them, and they move at the next placement, which comes at most a quarter of a second after the camera moves. Of a label with several anchors (`text-variable-anchor`) that collision hid, the map draws the box of the first anchor that it tried, faintly; MapLibre GL JS draws a faint box for each anchor.
+  - `showOverdrawInspector` counts each fragment that a draw call writes. A layer with an opacity below 1 that the map draws into a picture of its own first counts in that picture and again when it is added to the map.
+  - The code of the debug drawing loads on demand when one of the options is first set to `true` (the file `map-jr-gl-worker-debug.js` next to the worker, or a chunk of the page script), so the first frame with it can come a moment later.
 
 ## Map methods
 

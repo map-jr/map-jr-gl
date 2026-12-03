@@ -75,8 +75,7 @@ A custom layer (`type: 'custom'`) needs the renderer on the main thread. A map w
 With `strict: true`, the map throws an error in these cases, and otherwise the call or the option does nothing:
 
 - an option of the list above, with the value that the list names;
-- a method or a member of [`Map`](#map) that has no effect, with a value other than the default of MapLibre GL JS,
-  such as `showTileBoundaries = true`;
+- a method or a member of [`Map`](#map) that has no effect, with a value other than the default of MapLibre GL JS;
 - `setTransformConstrain` with a function, when the map does not draw on the main thread;
 - a change of the style that the map refuses and reports with an `error` event, such as `addLayer` with a layer id
   that the style has already. Without `strict`, the map fires `error`.
@@ -111,10 +110,10 @@ library" names a member that MapLibre GL JS does not have.
 | `setVerticalFieldOfView` | `(fov: number, eventData?: EventData \| undefined) => Map` | Sets the vertical field of view of the camera in degrees, as in MapLibre GL JS: the value is clamped to 0.1 to 150, the zoom stays, and the map fires `movestart`, `move` and `moveend`. |
 | `getVerticalFieldOfView` | `() => number` | Returns the vertical field of view of the camera in degrees (36.87 by default). |
 | `setCenterElevation` | `(elevation: number, eventData?: EventData \| undefined) => Map` | Sets the height of the map center in meters, as in MapLibre GL JS. |
-| `showTileBoundaries` | `boolean` | Has no effect: the map does not draw tile borders. |
-| `showPadding` | `boolean` | Has no effect: the map does not draw the padding. |
-| `showCollisionBoxes` | `boolean` | Has no effect: the map does not draw collision boxes. |
-| `showOverdrawInspector` | `boolean` | Has no effect: the map has no overdraw view. |
+| `showTileBoundaries` | `boolean` | Draws a red line around each tile of one source, as MapLibre GL JS does: of the sources of the visible layers, a source of vector tiles before others, and of those the one with the deepest tiles. |
+| `showPadding` | `boolean` | Draws the padding of the camera as a line on each side (top red, bottom green, left blue, right magenta) and a cyan cross at the center of the map, as MapLibre GL JS does. |
+| `showCollisionBoxes` | `boolean` | Draws the collision boxes of labels and icons, and the collision circles of text along a line: blue where the label is placed and red where a collision hid it, as MapLibre GL JS does. |
+| `showOverdrawInspector` | `boolean` | Draws the overdraw view, as MapLibre GL JS does: each fragment that the map draws adds one eighth of white to a black picture, so a pixel that is drawn eight times or more is white. |
 | `setTransformCameraUpdate` | `(fn?: ((tr: CameraLike) => CameraChanges \| undefined) \| null \| undefined) => Map` | As in MapLibre GL JS, the map calls the function before a frame in which the camera changed and draws the camera that it returns, when the map draws on the main thread (`renderer: 'main'`). |
 | `setAnisotropicFilterPitch` | `(pitch?: number \| null \| undefined) => Map` | Sets the pitch in degrees above which raster tiles are filtered anisotropically, as in MapLibre GL JS: the far part of a pitched raster map is then sharper. |
 | `getAnisotropicFilterPitch` | `() => number` | Returns the pitch in degrees above which raster tiles are filtered anisotropically (20 by default). |

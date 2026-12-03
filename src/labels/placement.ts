@@ -635,6 +635,12 @@ export function* placing(
      * the tiles of level 15, so it shows at 15.5, as in MapLibre GL JS.)
      */
     low?: number,
+    /**
+     * For `showCollisionBoxes` of the compat entry (#3075): the boxes that a collision rejected, each with a fifth number
+     * that is 1 for a circle of text along a line (the box around the circle), 2 for the first box of text with several
+     * anchors (which MapLibre GL JS draws faintly), and 0 for another box.
+     */
+    rejected?: number[][],
 ): Generator<void, Placed[]> {
     const out: Placed[] = [], seen = new SameText(), far = tr.depthRange()[1];
     // (`pause` is asked every PAUSE_EVERY labels, and not after each: a call of the clock costs less than a label, but not
@@ -788,7 +794,7 @@ export function* placing(
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
                         const [mx, my] = translateAt(tr, it.id, l.x, l.y, ax, ay, tt);
                         if (mx || my) for (const b of curved.boxes) { b[0] += mx; b[1] += my; b[2] += mx; b[3] += my; }
-                        if (!l.overlap && curved.boxes.some(b => grid.hits(...b))) continue;
+                        if (!l.overlap && curved.boxes.some(b => grid.hits(...b))) { for (const b of curved.boxes) rejected?.push([...b.slice(0, 4), 1]); continue; }
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = l.ignore ? [] : curved.boxes;
                         const n = 2 ** it.id.z, q = 2 ** 22;
@@ -949,7 +955,7 @@ export function* placing(
                     const f = iconAt(fit, ax + dx, ay + dy, flatSizes[0], flatSizes[1], isize * g);
                     return groundBox(f.iw, f.ih, f.ix - move[0] - ax, f.iy - move[1] - ay);
                 };
-                let textBox: Box | null = null, tx = ax, ty = ay;
+                let textBox: Box | null = null, tx = ax, ty = ay, missed: Box | undefined;
                 let justify: number | undefined, anchor: string | undefined, chosen = -1;
                 if (twin) { textBox = twin.box; tx = twin.x; ty = twin.y; justify = twin.justify; if (twin.columns && vshaped) { shaped = vshaped; [w, h] = vd; } }
                 else {
@@ -971,6 +977,7 @@ export function* placing(
                         const i = k % n, overlap = k >= n;
                         if (vstart < n) [w, h] = i < vstart ? hd : vd;
                         const [dx, dy] = candidates[i], box = flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, flatSizes[0], flatSizes[1], tpad) : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn);
+                        missed ??= box;
                         if (!inView(box) || !overlap && grid.hits(...box)) continue;
                         if (fitted && !overlap) {
                             const up = i >= vstart, f = fitAt(ic.fit, ax + dx, ay + dy, up);
@@ -984,6 +991,7 @@ export function* placing(
                         break;
                     }
                 }
+                if (hasText && !textBox && !bent && missed) rejected?.push([...missed, anchors.length > 1 ? 2 : 0]);
                 if (hasText && !textBox && !bent && !(meta && l.textOptional)) continue;
                 if (!textBox && vstart < Infinity) [w, h] = hd;
 
@@ -1065,7 +1073,11 @@ export function* placing(
                     if (inView(box) && (ic.overlap || !grid.hits(...box))) {
                         iconBox = box;
                         icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, rect: [meta.x, meta.y, meta.width, meta.height], custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
-                    } else if (!(hasText && (textBox || bent) && ic.optional)) continue; // (a required icon that is not placed drops its text too, as in MapLibre)
+                    } else {
+                        rejected?.push([...box, 0]);
+                        // (A required icon that is not placed drops its text too, as in MapLibre.)
+                        if (!(hasText && (textBox || bent) && ic.optional)) { if (textBox) rejected?.push([...textBox, 0]); continue; }
+                    }
                 }
                 // As in MapLibre GL JS (`u_is_offset`), the text of a layer with `icon-offset` is drawn without the perspective
                 // ratio, and so is an icon that `icon-text-fit` stretches around it. Their collision boxes above keep the ratio:

@@ -178,7 +178,7 @@ a dependency, and its tiles, which hold OpenStreetMap data under the ODbL 1.0, a
 fails, the six tests are skipped with the reason `@mapbox/mvt-fixtures`.
 
 The folder `test/conformance/render-expectations/` gives labels to tests that differ by a decision. It has one JSON
-file for each label, named after the label (`debug-drawing.json`), so that a pull request that adds a label adds a file
+file for each label, named after the label (`globe.json`), so that a pull request that adds a label adds a file
 and does not conflict with another one (#1862). A file has these fields:
 
 | Field | Value |
