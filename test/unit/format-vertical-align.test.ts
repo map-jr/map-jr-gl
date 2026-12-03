@@ -14,14 +14,35 @@ const shaper = () => {
     atlas.images = (name: string) => name === 'pin' ? {width: 12, height: 12, pixelRatio: 1} : undefined;
     return atlas;
 };
+const near = (a: number, b: number, what?: string) => assert.ok(Math.abs(a - b) < 1e-9, `${what ?? ''}: ${a} is not ${b}`);
 const shape = (expr: unknown[]) => shaper().shape(String(compileExpr(expr, 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, 24).lines[0].glyphs;
 
 test('format: vertical-align moves a smaller section within the line of a larger one', () => {
     const g = shape(['format', 'A', {'font-scale': 2}, 'b', {}, 'c', {'vertical-align': 'center'}, 'd', {'vertical-align': 'top'}, 'e', {'vertical-align': 'bottom'}]);
-    assert.equal(g[1].dy, undefined, 'without the option, a section sits on the baseline');
-    assert.equal(g[2].dy, -EM / 2, 'center');
-    assert.equal(g[3].dy, -EM, 'top');
-    assert.equal(g[4].dy, 0, 'bottom');
+    // (Each glyph also moves by the offsets of the next test: 3.5 units for scale 2, and 0.48 for the line of scale 2.)
+    const line = 0.48;
+    near(g[0].dy, 3.5 + line, 'the section of scale 2');
+    near(g[1].dy, line, 'without the option, a section sits at the bottom');
+    near(g[2].dy, -EM / 2 + line, 'center');
+    near(g[3].dy, -EM + line, 'top');
+    near(g[4].dy, line, 'bottom');
+});
+
+// MapLibre GL JS scales a glyph about the top of its glyph box, 27.5 units above the baseline of a local glyph and
+// 26.12 above that of a glyph file, and places the box as if it were 24 units tall, so a section of font-scale s sits
+// lower by (top - 24) * (s - 1) units. The baseline of a line of the largest scale l is 0.48 * (l - 1) units lower
+// than this library puts it (#3042).
+test('format: a section of another font-scale moves down as in MapLibre GL JS', () => {
+    const expr = ['format', 'a', {}, 'b', {'font-scale': 1.8}, 'c', {'font-scale': 0.5}];
+    const g = shape(expr), line = 0.48 * 0.8;
+    near(g[0].dy, line, 'local glyph, scale 1');
+    near(g[1].dy, 3.5 * 0.8 + line, 'local glyph, scale 1.8');
+    near(g[2].dy, 3.5 * -0.5 + line, 'local glyph, scale 0.5');
+    const atlas = shaper();
+    atlas.glyph = () => ({x: 0, y: 0, w: 10, h: 10, left: 0, top: 0, advance: EM, file: true});
+    const f = atlas.shape(String(compileExpr(expr, 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, 24).lines[0].glyphs;
+    near(f[1].dy, (17 + 0.38 * EM - EM) * 0.8 + line, 'glyph file, scale 1.8');
+    assert.equal(shape(['format', 'a', {}, 'b', {}])[0].dy ?? 0, 0, 'a line of scale 1 does not move');
 });
 
 test('format: vertical-align places an image in the line', () => {
@@ -46,7 +67,6 @@ const block = (expr: unknown[], sizePx = 24) => {
     atlas.images = (name: string) => ({pin: {width: 12, height: 12, pixelRatio: 1}, tall: {width: 40, height: 42, pixelRatio: 1}} as any)[name];
     return atlas.shape(String(compileExpr(expr, 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, sizePx);
 };
-const near = (a: number, b: number, what?: string) => assert.ok(Math.abs(a - b) < 1e-9, `${what ?? ''}: ${a} is not ${b}`);
 
 test('format: a line with a tall image makes room for it above its text, as in MapLibre GL JS', async () => {
     const {lineMiddle} = await import('../../src/labels/text.ts');

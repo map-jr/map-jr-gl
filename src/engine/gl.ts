@@ -2381,7 +2381,7 @@ export class GLRenderer {
                 const baseline = lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1);
                 for (const g of line.glyphs!) {
                     if (g.w) {
-                        if (g.scale || g.color) {
+                        if (g.scale || g.color || g.dy) {
                             // Rich text: this glyph has its own size or color. The label's values come back after it.
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
