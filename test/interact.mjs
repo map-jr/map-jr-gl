@@ -2372,6 +2372,22 @@ for (const mode of renderers) {
     check(`[${mode}] resize keeps the canvas matched to its container`, r.css[0] === 820 && r.css[1] === 560 && r.css[2] === 0 && r.css[3] === 0 && Math.abs(r.mid.x - 410) < 0.01 && Math.abs(r.mid.y - 280) < 0.01 && r.centre.lng === centreBefore.lng, JSON.stringify({css: r.css, mid: r.mid, before: centreBefore, after: r.centre}));
     await page.setViewportSize({width: 1000, height: 700});
     await page.waitForTimeout(300);
+    // resize() for the size that the canvas has draws no frame of its own. Five calls in one task fire `resize` five
+    // times, and the frame that follows them is drawn once, with `idle` after it.
+    await idle(page);
+    const sameSize = await page.evaluate(async () => {
+        const m = window.map, cv = m.getCanvas(), size = [cv.width, cv.height];
+        let renders = 0, resizes = 0;
+        const onRender = () => renders++, onResize = () => resizes++;
+        m.on('render', onRender); m.on('resize', onResize);
+        const done = Promise.race([new Promise(r => m.once('idle', () => r(true))), new Promise(r => setTimeout(() => r(false), 5000))]);
+        for (let i = 0; i < 5; i++) m.resize();
+        const idle = await done;
+        await new Promise(r => setTimeout(r, 200));
+        m.off('render', onRender); m.off('resize', onResize);
+        return {renders, resizes, idle, same: cv.width === size[0] && cv.height === size[1]};
+    });
+    check(`[${mode}] five calls of resize() for an unchanged size do not draw a frame each`, sameSize.idle && sameSize.resizes === 5 && sameSize.same && sameSize.renders >= 1 && sameSize.renders <= 3, JSON.stringify(sameSize));
     // Padding: with a panel over the left 300px, the map centre is drawn in the middle of what remains.
     const padded = await page.evaluate(async () => {
         const m = window.map;
