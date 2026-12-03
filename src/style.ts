@@ -1,6 +1,7 @@
 export * from './resolve.ts';
 import type {LayerJSON} from './resolve.ts';
 import {colorRamp, compileFilter, compileProp, parseColor, warnOnce, type Fn, type Prop, type PropKind} from './expr.ts';
+import {filterOnly} from './value-index.ts';
 
 /** Sources whose tiles are built into geometry by the tile workers (as opposed to images the engine draws directly). */
 export const isGeometrySource = (s: {type: string}) => s.type === 'vector' || s.type === 'geojson' || s.type === 'contour';
@@ -217,7 +218,7 @@ const HEATMAP_COLORS = ['interpolate', ['linear'], ['heatmap-density'], 0, 'rgba
 
 export interface CompiledLayer {
     id: string; type: string; source?: string; sourceLayer?: string; minzoom: number; maxzoom: number;
-    visible: boolean; /** Built also while it is not visible. */ keep?: boolean; filter: Fn | null; p: Record<string, Prop>;
+    visible: boolean; /** Built also while it is not visible. */ keep?: boolean; filter: Fn | null; /** A property and the values of it that a feature must have to pass the filter (see `filterOnly`). */ only?: {key: string; values: (string | number | boolean)[]}; p: Record<string, Prop>;
     /** The paint values as JSON, as they were when the layer was compiled (the page can change the style object in place). */
     paint: Record<string, string>;
     /** Fill layers: the style sets `fill-outline-color` (also to a transparent color, which draws no edges). Unset, the edges take the fill color. */
@@ -314,6 +315,7 @@ export function compileLayer(l: LayerJSON): CompiledLayer | null {
     }
     const own = compileFilter(l.filter), extra = compileFilter(l.metadata?.['map-jr:and-filter']);
     return {
+        only: filterOnly(l.filter) ?? filterOnly(l.metadata?.['map-jr:and-filter']) ?? undefined,
         ssr: l.metadata?.[SSR_KEY],
         group: l.type === 'symbol' ? JSON.stringify([l.source, l['source-layer'], l.minzoom, l.maxzoom, l.filter, l.layout]) : undefined,
         fixedSize: l.layout?.['icon-offset'] != null,

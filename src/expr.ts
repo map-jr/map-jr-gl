@@ -642,7 +642,7 @@ function substitute(body: any, name: string, value: any): any {
     return body.map(x => substitute(x, name, value));
 }
 
-function isExpressionFilter(f: any): boolean {
+export function isExpressionFilter(f: any): boolean {
     if (f === true || f === false) return true;
     if (!Array.isArray(f) || f.length === 0) return false;
     switch (f[0]) {
