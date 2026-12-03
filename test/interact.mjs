@@ -24,6 +24,16 @@ if (unknown?.length) {
     process.exit(1);
 }
 const runs = name => !chosen || chosen.includes(name);
+// The areas that printed a FAIL, for the second run of CI (#3053). A failure that no area owns (the floor, the page errors)
+// makes the list "all".
+const failedAreas = new Set();
+let owned = 0;
+const inArea = async (name, run) => {
+    const before = shared.failed;
+    try { await run(); } finally {
+        if (shared.failed > before) { failedAreas.add(name); owned += shared.failed - before; }
+    }
+};
 const message = err => String(err?.message ?? err).split('\n')[0];
 
 for (const mode of renderers) {
@@ -44,10 +54,12 @@ for (const mode of renderers) {
                 // (The areas share the page, as the checks did when they were one file: a new page for each area made a
                 // check of #759 fail in two of three runs. After an area that failed, the next one gets a new page.)
                 if (!page || page.isClosed()) page = await openDemo(mode, errors);
-                await (await import(`./interact/${name}.mjs`)).default({page, mode, errors, canWorker, workerCan, decodes});
+                await inArea(name, async () => (await import(`./interact/${name}.mjs`)).default({page, mode, errors, canWorker, workerCan, decodes}));
             } catch (err) {
                 // A browser that stops the area (a timeout, a feature that is not there) is reported as one failure.
+                const before = shared.failed;
                 check(`[${mode}] the test run was completed`, false, `(area ${name}) ${message(err)}`);
+                failedAreas.add(name); owned += shared.failed - before;
                 await page?.close().catch(() => {});
                 page = undefined;
             }
@@ -62,9 +74,11 @@ for (const mode of renderers) {
 if (only !== 'worker') {
     for (const name of after.filter(runs)) {
         try {
-            await (await import(`./interact/${name}.mjs`)).default();
+            await inArea(name, async () => (await import(`./interact/${name}.mjs`)).default());
         } catch (err) {
+            const before = shared.failed;
             check('[main] the test run was completed', false, `(area ${name}) ${message(err)}`);
+            failedAreas.add(name); owned += shared.failed - before;
         }
     }
 }
@@ -73,4 +87,6 @@ if (only !== 'worker') {
 // with --area has no floor.)
 tally(chosen ? 0 : (renderers.includes('main') ? 197 : 0) + (renderers.includes('worker') ? 146 : 0));
 await browser.close();
+// The last line for the CI rerun: the areas with a failure, or "all" when a failure belongs to no area.
+if (shared.failed) console.log(`AREAS-FAILED: ${shared.failed > owned ? 'all' : [...failedAreas].join(',')}`);
 process.exit(shared.failed ? 1 : 0);
