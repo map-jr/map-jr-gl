@@ -31,6 +31,8 @@ export interface Glyph {
     scale?: number; color?: number[];
     /** Rich text: "vertical-align" as in MapLibre (top 0, center 0.5, bottom 1), and the shift down that it gives in the line. */
     align?: number; dy?: number;
+    /** The glyph comes from a glyph file of the style, not from a local font. */
+    file?: boolean;
 }
 /** Images that can appear inside text: their size in pixels, or undefined while one is not available yet. */
 export type ImageSizes = (name: string) => {width: number; height: number; pixelRatio: number} | undefined;
@@ -279,7 +281,13 @@ abstract class BaseShaper implements Shaper {
                     // MapLibre. Without it, text and images sit at the bottom.
                     const h = Math.max(EM * l.scale, ...(l.glyphs ?? []).map(g => g.image ? g.imageHeight! : 0));
                     l.top = height + h - EM * l.scale; height = l.top + LINE_HEIGHT * l.scale;
-                    for (const g of l.glyphs ?? []) if (g.align != null || g.image) g.dy = (h - (g.image ? g.imageHeight! : EM * (g.scale ?? 1))) * ((g.align ?? 1) - (g.image ? 0.5 : 1)) - (g.image ? (h - EM * l.scale) / 2 : 0);
+                    for (const g of l.glyphs ?? []) {
+                        if (g.align != null || g.image) g.dy = (h - (g.image ? g.imageHeight! : EM * (g.scale ?? 1))) * ((g.align ?? 1) - (g.image ? 0.5 : 1)) - (g.image ? (h - EM * l.scale) / 2 : 0);
+                        // MapLibre GL JS scales a glyph about the top of its glyph box, which is 27.5 units above the baseline of a
+                        // local glyph and 26.12 above that of a glyph file, and places that box as if it were 24 units tall. A
+                        // section of font-scale s therefore sits lower by (top - 24) * (s - 1) units (#3042).
+                        if ((g.scale ?? 1) !== 1 && !g.image) g.dy = (g.dy ?? 0) + ((g.file ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1);
+                    }
                     tallest = Math.max(tallest, h - EM * l.scale + LINE_HEIGHT * l.scale);
                 }
                 // When the tallest line is not as tall as the line height, MapLibre centers the block from its baseline
@@ -589,7 +597,7 @@ export class GlyphAtlas extends BaseShaper {
         if (!f || (f[3] ?? 0) > 250 || (f[4] ?? 0) > 250 || f.bitmap && f.bitmap.length !== ((f[3] ?? 0) + 6) * ((f[4] ?? 0) + 6)) return null;
         // (The files have a border of 3 pixels about each glyph, the atlas one of SDF_BUFFER.)
         const pad = SDF_BUFFER - 3, gw = (f[3] ?? 0) + 6, w = gw + 2 * pad, h = (f[4] ?? 0) + 6 + 2 * pad;
-        const g: Glyph = {x: 0, y: 0, w: 0, h: 0, left: f[5] ?? 0, top: (f[6] ?? 0) + 17 + BASELINE * EM, advance: f[7] ?? 0};
+        const g: Glyph = {x: 0, y: 0, w: 0, h: 0, left: f[5] ?? 0, top: (f[6] ?? 0) + 17 + BASELINE * EM, advance: f[7] ?? 0, file: true};
         if (f.bitmap) {
             const cell = new Uint8Array(w * h);
             for (let row = 0; row < h - 2 * pad; row++) cell.set(f.bitmap.subarray(row * gw, row * gw + gw), (row + pad) * w + pad);

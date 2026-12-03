@@ -18,10 +18,27 @@ const shape = (expr: unknown[]) => shaper().shape(String(compileExpr(expr, 0 as 
 
 test('format: vertical-align moves a smaller section within the line of a larger one', () => {
     const g = shape(['format', 'A', {'font-scale': 2}, 'b', {}, 'c', {'vertical-align': 'center'}, 'd', {'vertical-align': 'top'}, 'e', {'vertical-align': 'bottom'}]);
-    assert.equal(g[1].dy, undefined, 'without the option, a section sits on the baseline');
+    // (The section of scale 2 sits 3.5 units lower: see the next test.)
+    assert.equal(g[0].dy, 3.5, 'the section of scale 2');
+    assert.equal(g[1].dy, undefined, 'without the option, a section sits at the bottom');
     assert.equal(g[2].dy, -EM / 2, 'center');
     assert.equal(g[3].dy, -EM, 'top');
     assert.equal(g[4].dy, 0, 'bottom');
+});
+
+// MapLibre GL JS scales a glyph about the top of its glyph box, 27.5 units above the baseline of a local glyph and
+// 26.12 above that of a glyph file, and places the box as if it were 24 units tall, so a section of font-scale s sits
+// lower by (top - 24) * (s - 1) units (#3042).
+test('format: a section of another font-scale moves down as in MapLibre GL JS', () => {
+    const expr = ['format', 'a', {}, 'b', {'font-scale': 1.8}, 'c', {'font-scale': 0.5}];
+    const g = shape(expr);
+    assert.equal(g[0].dy, undefined, 'scale 1 does not move');
+    assert.ok(Math.abs(g[1].dy - 3.5 * 0.8) < 1e-9, `local glyph, scale 1.8: ${g[1].dy}`);
+    assert.ok(Math.abs(g[2].dy - 3.5 * -0.5) < 1e-9, `local glyph, scale 0.5: ${g[2].dy}`);
+    const atlas = shaper();
+    atlas.glyph = () => ({x: 0, y: 0, w: 10, h: 10, left: 0, top: 0, advance: EM, file: true});
+    const f = atlas.shape(String(compileExpr(expr, 0 as any)({} as any)), '400\u0000Noto Sans', 100, 0, 1.2, 24).lines[0].glyphs;
+    assert.ok(Math.abs(f[1].dy - (17 + 0.38 * EM - EM) * 0.8) < 1e-9, `glyph file, scale 1.8: ${f[1].dy}`);
 });
 
 test('format: vertical-align places an image in the line', () => {
