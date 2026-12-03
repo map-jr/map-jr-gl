@@ -281,26 +281,117 @@ zone `map-jr.org` in that account. Without the secrets, the step writes a notice
 
 ## Source files
 
+Each file at the root of `src/` is an entry that `package.json` exports. The other files are in nine folders by the
+part of the library that they belong to (#104):
+
+| Folder | Content |
+|---|---|
+| `src/page/` | The map on the page: the main API, the core map class, the workers and the requests of the page |
+| `src/controls/` | The controls and their style sheets |
+| `src/compat/` | What only the compat entry needs |
+| `src/engine/` | The work for each frame and the WebGL2 renderer, and the parts of the worker that load on demand |
+| `src/tiles/` | The tile data: fetch, decode, build and query |
+| `src/style/` | The style, the expressions and the images of a style |
+| `src/labels/` | Text, the glyph atlas and the placement of labels |
+| `src/geo/` | The camera, the projections and the globe |
+| `src/server/` | The server renderer |
+
 | File | Content |
 |---|---|
-| `src/index.ts`, `src/page/host.ts`, `src/page/store.ts` | The main entry: `createMap`, a map from one description, and its state store |
+| `src/index.ts` | The main entry `@map-jr/map-jr-gl`: `createMap`, a map from one description, and its state store |
+| `src/maplibre-compat.ts` | The entry `@map-jr/map-jr-gl/maplibre-compat`: the map with the API of MapLibre GL JS, and the functions of the module |
 | `src/vue.ts` | The adapter for Vue (`@map-jr/map-jr-gl/vue`) |
-| `src/maplibre-compat.ts`, `src/compat/compat-map.ts`, `src/compat/compat-types.ts` | The entry `@map-jr/map-jr-gl/maplibre-compat`: the map with the rest of the API of MapLibre GL JS, the functions of the module, the types |
+| `src/react.ts` | The adapter for React (`@map-jr/map-jr-gl/react`) |
+| `src/svelte.ts` | The adapter for Svelte (`@map-jr/map-jr-gl/svelte`) |
+| `src/element.ts` | The custom element `<map-jr>` (`@map-jr/map-jr-gl/element`) |
+| `src/nuxt.ts` | The module for Nuxt (`@map-jr/map-jr-gl/nuxt`) |
+| `src/control-specs.ts` | The controls of the main API (`@map-jr/map-jr-gl/controls`) |
+| `src/standalone.ts` | The main API and its controls in one file, with the worker inside (`@map-jr/map-jr-gl/standalone`) |
+| `src/server.ts` | The server functions (`@map-jr/map-jr-gl/server`) |
+| `src/worker.ts` | The worker file, and what the parts that load on demand take from it |
+| `src/page/host.ts` | The main API: a map from one description (`MapDescription`), changed by `update` |
+| `src/page/store.ts` | The state store, a value that code can read and watch |
 | `src/page/map.ts` | The core map class, which the two entries use. It sends commands to the engine. |
+| `src/page/map-events.ts` | The events of `listen` that the Vue component and `<map-jr>` pass on |
+| `src/page/overlays.ts` | `Marker` and `Popup`, overlays of HTML |
+| `src/page/loader.ts` | How the library finds and starts its workers |
+| `src/page/mistakes.ts` | The checks for common mistakes of the main API, in the development build only |
+| `src/page/maplibre-members.ts` | The public members of the classes of MapLibre GL JS, which `build.mjs` writes |
+| `src/page/points.ts` | `points`: a GeoJSON `FeatureCollection` of points from records of the application |
+| `src/page/unset.ts` | A description after `unset` |
+| `src/page/protocols.ts` | The custom protocols of `addProtocol` |
+| `src/page/evented.ts` | The event methods of `Marker`, `Popup` and `GeolocateControl` |
+| `src/page/hash.ts` | The camera in the hash of the URL, which loads on demand |
+| `src/page/video.ts` | The page side of video and canvas sources, which loads on demand |
+| `src/page/element-attributes.ts` | The attributes of `<map-jr>`, which the server entry also writes |
+| `src/page/crs-page.ts` | The page side of the projections of `addProjection`, which loads on demand |
+| `src/page/projection-stubs.ts` | `addProjection`, `removeProjection` and `importScriptInWorkers` as small functions that record their input |
+| `src/page/trusted.ts` | The Trusted Types policy of the library (#2763) |
+| `src/controls/controls.ts` | The controls that the map adds itself, and the style sheets of the controls |
+| `src/controls/controls-more.ts` | The controls that an application adds, which load on demand |
+| `src/controls/styles-control.ts` | The control that picks the style, which loads on demand |
+| `src/controls/color-scheme-control.ts` | The control for the color scheme, which loads on demand |
+| `src/controls/cooperative-gestures.ts` | The option `cooperativeGestures` of the compat entry |
+| `src/controls/geolocate-track.ts` | `trackUserLocation` of `GeolocateControl`, which loads on demand |
+| `src/controls/glass-css.ts` | The look of the controls of the main API, in a module of its own so that the compat entry does not contain it |
+| `src/compat/compat-map.ts` | The map of the compat entry: the core map with the rest of the API of MapLibre GL JS |
+| `src/compat/compat-types.ts` | The types under the names of MapLibre GL JS |
+| `src/compat/compat-style-images.ts` | The images in `metadata['map-jr:images']` of a style for the compat entry, which load on demand |
+| `src/compat/custom-layers.ts` | The layers of the type `custom` and the images that draw themselves with WebGL |
+| `src/compat/sync-query.ts` | The GeoJSON queries of the compat entry on the page, without a worker. They use `src/tiles/query.ts` alone. |
+| `src/compat/tile-mesh.ts` | The options of `createTileMesh` |
+| `src/compat/gpu-error.ts` | The error that a map reports when it cannot start |
 | `src/engine/engine.ts` | The work for each frame: camera, tiles, labels. It does not use the DOM, so it can run in a worker. |
-| `src/engine/gl.ts` | The WebGL2 renderer. The GLSL of the globe (`GLOBE_GLSL`, `HALO`) is in `src/geo/globe.ts`, which loads on demand as the part `globe`, and its names get the same short names (`SHADER_FILES` in `scripts/private-names.mjs`). |
-| `src/engine/layers-more.ts` | The shaders and the drawing code of the layer types `heatmap`, `hillshade` and `color-relief`, which load on demand as the part `layers` (#2215). Its functions run as methods of the renderer, and its shaders get the same short names as those of `gl.ts` (`SHADER_FILES` in `scripts/private-names.mjs`). |
-| `src/engine/terrain.ts`, `src/engine/dem.ts` | 3D terrain, which loads on demand with the contour lines as the part `dem` (#1849). Its functions run as methods of the engine and the renderer. The shaders of `terrain.ts` get the same short names as those of `gl.ts` (`SHADER_FILES` in `scripts/private-names.mjs`). |
-| `src/engine/engine-query.ts`, `src/tiles/query.ts` | The queries of features, which load on demand as the part `query` (#2342): the engine and the tile workers start to load it after the first `idle` of a map. The functions of `engine-query.ts` run as methods of the engine. The GeoJSON queries of the compat entry on the page (`src/compat/sync-query.ts`) use `query.ts` alone. |
-| `src/server/svg.ts`, `src/server.ts` | The SVG renderer and the server functions |
+| `src/engine/engine-entry.ts` | What a map needs to render on the thread of the page, in a chunk of its own |
+| `src/engine/engine-query.ts` | The queries of features in the engine, which load on demand as the part `query` (#2342). Its functions run as methods of the engine. |
+| `src/engine/gl.ts` | The WebGL2 renderer |
+| `src/engine/gl-names.ts` | Names that the renderer and the files that load on demand share |
+| `src/engine/terrain.ts` | 3D terrain, which loads on demand with `src/engine/dem.ts` as the part `dem` (#1849). Its functions run as methods of the engine and the renderer. |
+| `src/engine/dem.ts` | The part `dem`: the contour lines and 3D terrain |
+| `src/engine/layers-more.ts` | The shaders and the drawing code of the layer types `heatmap`, `hillshade` and `color-relief`, which load on demand as the part `layers` (#2215). Its functions run as methods of the renderer. |
+| `src/engine/parts.ts` | The parts of the worker that load on demand (#79) |
+| `src/engine/rules.ts` | Which changes of a style need new tiles |
+| `src/engine/atlas-space.ts` | The places in the texture of images that are added at run time |
+| `src/tiles/tile.ts` | The geometry of a tile for any renderer |
+| `src/tiles/tiles.ts` | The building and the loading of tiles |
+| `src/tiles/tile-fetch.ts` | The fetch of a tile, with its expiry |
+| `src/tiles/mvt.ts` | The decoder of Mapbox Vector Tiles |
+| `src/tiles/mlt.ts` | MapLibre Tiles (MLT), a part of the worker that loads on demand |
+| `src/tiles/geojson.ts` | GeoJSON as a tile source |
+| `src/tiles/pmtiles.ts` | PMTiles archives |
+| `src/tiles/pmtiles-info.ts` | The function of the PMTiles reader that the style resolver uses, which loads on demand |
+| `src/tiles/contour.ts` | Contour lines from elevation tiles |
+| `src/tiles/elevation.ts` | The elevation of a `raster-dem` source |
+| `src/tiles/exact-pixels.ts` | The exact pixels of an image, without the noise that some browsers add |
+| `src/tiles/subdivide.ts` | The cut of tile geometry for the globe, a part of the worker that loads on demand |
+| `src/tiles/query.ts` | The queries of the tiles, which load on demand as the part `query` (#2342) |
+| `src/tiles/requests.ts` | `transformRequest`, custom protocols and the timeout of requests |
+| `src/tiles/value-index.ts` | The features of a source layer by the values of a property that a filter names |
+| `src/style/style.ts` | The style: its layer types and properties |
+| `src/style/expr.ts` | The expressions |
+| `src/style/expr-check.ts` | The type check of an expression, in the development build only |
+| `src/style/resolve.ts` | A style made ready for the engine on the page |
+| `src/style/within.ts` | The expressions `within` and `distance`, a part of the worker that loads on demand |
+| `src/style/markers.ts` | SVG templates, and the fields `data`, `sources` and `layers` of the description in a style |
+| `src/style/color-names.ts` | The CSS color names |
+| `src/style/style-images.ts` | The images in `metadata['map-jr:images']` of a style (#495) |
+| `src/style/style-spec-values.ts` | The values of the style specification for the development build, which `scripts/style-spec-values.mjs` writes |
+| `src/labels/text.ts` | Text shaping and the glyph atlas |
+| `src/labels/placement.ts` | The placement of labels |
+| `src/labels/collision.ts` | The boxes and circles of placed labels in a grid |
 | `src/geo/geo.ts` | Camera and projection calculations |
-| `src/style/style.ts`, `src/style/expr.ts` | The style and the expressions |
-| `src/tiles/tile.ts`, `src/tiles/tiles.ts`, `src/tiles/mvt.ts` | Tile data: decode, build, load |
-| `src/labels/text.ts`, `src/labels/placement.ts` | Text and label placement |
-| `src/style/markers.ts`, `src/page/overlays.ts`, `src/controls/controls.ts`, `src/controls/glass-css.ts` | SVG templates and the fields `data`, `sources` and `layers` in a style, `Marker` and `Popup`, controls, and the look of the controls of the main API (a module of its own, so that the compat entry does not contain it) |
-| `src/tiles/contour.ts`, `src/tiles/pmtiles.ts`, `src/tiles/geojson.ts` | Contour lines, PMTiles, GeoJSON |
+| `src/geo/globe.ts` | The globe projection and its GLSL (`GLOBE_GLSL`, `HALO`), which load on demand as the part `globe` |
+| `src/geo/crs.ts` | The projection of a coordinate reference system of `addProjection` |
+| `src/geo/lnglat.ts` | `LngLat` and `LngLatBounds` |
+| `src/geo/reproject.ts` | The flat projections that the map draws from Mercator tiles |
+| `src/geo/projection-handler.ts` | The part `crs` of the tile workers |
+| `src/geo/flat-of.ts` | The flat projection of a projection of `addProjection` without a tile grid |
+| `src/server/svg.ts` | The SVG renderer |
 | `src/server/webp.ts` | PNG and WebP decoders for the server |
-| `src/page/loader.ts`, `src/worker.ts` | How the workers start |
+| `src/server/server-controls.ts` | The controls of the first view from the server |
+
+The shaders of `src/engine/gl.ts`, `src/engine/terrain.ts`, `src/engine/layers-more.ts` and `src/geo/globe.ts` get the same
+short names (`SHADER_FILES` in `scripts/private-names.mjs`).
 
 The build and the scripts find a file of `src/` by its file name, in `src/` or in a subfolder of it
 (`scripts/src-files.mjs`, #104). Two files of `src/` must not have the same file name: the build names a chunk by the
