@@ -214,6 +214,11 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - MapLibre GL JS draws the map at height 0 at once while the elevation tile under the center loads.
 - This library keeps the last picture for up to 3 s while that tile loads, so that the view does not jump when the height arrives. After 3 s it draws all layers on flat ground until the tile arrives. When the tile fails (an HTTP error or a network error), the ground there is at height 0 at once, as in MapLibre GL JS, and the tile is requested again after 0.5 s, 1 s and 2 s, and then every 15 s while the view needs it. MapLibre GL JS does not request a failed elevation tile again.
 
+### Heights of elevation images wider than 1024 pixels
+
+- **MapLibre GL JS:** The mesh of 3D terrain, the camera and `queryTerrainElevation` read the height of each pixel of an elevation image, bilinear between the centers of the pixels.
+- **This library:** The same for an image of up to 1024 pixels a side. A wider image, or one that is not square, is read from a grid of 1024 heights a side (or of its larger side, when that is smaller), each the mean of the pixels that it covers, so that one tile keeps at most 4 MB of heights on each thread.
+
 ### Camera
 
 - **MapLibre GL JS:** Tilt to 180 degrees with `maxPitch: 180` (the default `maxPitch` is 60). Roll. Field of view.

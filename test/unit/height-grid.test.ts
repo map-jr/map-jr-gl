@@ -66,11 +66,11 @@ for (const [name, height] of [['a ridge', (x: number) => x === 301 ? 100 : 0], [
             worst = Math.max(worst, Math.abs(groundHeight(grids, (500 + px / W) / 1024, (300 + py / W) / 1024, 10) - full(px, py)));
         }
         assert.ok(worst < 1, `groundHeight is ${worst.toFixed(1)} m off the full image at worst`);
-        // The mesh of ground tiles 0, 1 and 3 levels below the elevation tile (with images as wide as the tileSize,
-        // a ground tile of level 11 reads the elevation tile of level 10, see demLevel).
+        // The mesh of ground tiles 1, 2 and 4 levels below the elevation tile: the tile of level 11 reads the elevation
+        // tile one level above it (see demLevel), and those of levels 12 and 14 overscale it by 1 and 3 levels.
         for (const gz of [11, 12, 14]) {
             const k = 2 ** (gz - 10), id = {z: gz, x: 500 * k + Math.floor(k * 300 / W), y: 300 * k + Math.floor(k * 200 / W), w: 0, key: ''};
-            const e = Object.assign(Object.create(Engine.prototype), {style: {sources: {dem: {type: 'raster-dem', tileSize: 512, minzoom: 0, maxzoom: 10}}, terrain: {source: 'dem'}}, heights: grids, rawElevation: 0, demWidths: new Map([['dem', W]])});
+            const e = Object.assign(Object.create(Engine.prototype), {style: {sources: {dem: {type: 'raster-dem', tileSize: 512, minzoom: 0, maxzoom: 10}}, terrain: {source: 'dem'}}, heights: grids, rawElevation: 0});
             const mesh = new Float32Array(129 * 129);
             fillMesh.call(e, mesh, id);
             let off = 0;

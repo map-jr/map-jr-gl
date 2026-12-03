@@ -49,14 +49,13 @@ const M = 128;
 
 /**
  * The level of the elevation tiles that shape a ground tile, as the TerrainTileManager of MapLibre GL JS chooses it: one
- * level above the ground tile (its `deltaZoom`), within the zoom range of the source. A ground tile of 512 pixels then
- * gets as many heights across as MapLibre GL JS gives it, which is half the width of the image of an elevation tile.
- * A source whose images have more pixels than its `tileSize` (`width`, once a tile has loaded) gets the level of the
- * ground tile. Where the source has no tile at
- * the level, a level above stands in. (#2725: one level deeper drew a spiky surface where MapLibre GL JS is smooth.)
+ * level above the ground tile (its `deltaZoom`), within the zoom range of the source, also for a source whose images
+ * are wider than its `tileSize`. A ground tile then gets as many heights across as MapLibre GL JS gives it, which is half
+ * the width of the image of an elevation tile. Where the source has no tile at the level, a level above stands in.
+ * (#2725: one level deeper drew a spiky surface where MapLibre GL JS is smooth.)
  */
-export function demLevel(id: TileID, src: {minzoom: number; maxzoom: number; tileSize: number}, width = src.tileSize) {
-    return Math.min(id.z, Math.max(src.minzoom, Math.min(id.z - (width > src.tileSize ? 0 : 1), src.maxzoom)));
+export function demLevel(id: TileID, src: {minzoom: number; maxzoom: number}) {
+    return Math.min(id.z, Math.max(src.minzoom, Math.min(id.z - 1, src.maxzoom)));
 }
 
 /**
@@ -65,7 +64,7 @@ export function demLevel(id: TileID, src: {minzoom: number; maxzoom: number; til
  * with no single grid under them go through the general lookup, which reads no level deeper than `demLevel`.
  */
 export function fillMesh(this: any, data: Float32Array, id: TileID) {
-    const n = 2 ** id.z, source = this.style.terrain!.source, src = this.style.sources[source], top = demLevel(id, src, this.demWidths.get(source));
+    const n = 2 ** id.z, source = this.style.terrain!.source, src = this.style.sources[source], top = demLevel(id, src);
     let grid: Float32Array | undefined, gz = top;
     for (; gz >= src.minzoom && !grid; gz--) grid = this.heights.get(`${gz}/${id.x >> (id.z - gz)}/${id.y >> (id.z - gz)}`);
     gz++;
@@ -200,7 +199,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         // `demLevel` that cover the tiles that the view selects for the source (which relief shading of the same source draws),
         // or those tiles themselves where they are coarser. Where the source has no tile at a level (the request failed),
         // the nearest level above that does have one is used.
-        const top = demLevel(id, demSrc, this.demWidths.get(terrain.source));
+        const top = demLevel(id, demSrc);
         for (const t of this.viewCover(terrain.source)) if (touches(t, id)) for (let dz = Math.min(t.z, top); dz >= demSrc.minzoom; dz--) {
             const x = t.x >> t.z - dz, y = t.y >> t.z - dz, dk = `${dz}/${x}/${y}`, demKey = terrain.source + '|' + dk;
             wanted.add(demKey);
