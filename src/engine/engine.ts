@@ -7,7 +7,7 @@ import {compileLayer, transition, isGeometrySource, screenTranslate, mapTranslat
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, type DemRef, type GLTile, type TerrainTile} from './gl.ts';
 import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, moveLabel, padBy, perspective, placeLabels, placing, quadBox, tooFar, renderItems, type Placed, type RenderItem} from '../labels/placement.ts';
-import {BASELINE, EM, GlyphAtlas} from '../labels/text.ts';
+import {BASELINE, EM, GlyphAtlas, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
 import {decodeElevation, sampleElevation, type DemEncoding} from '../tiles/elevation.ts';
 import type {QuerySet} from '../tiles/query.ts';
@@ -210,7 +210,7 @@ const PLACE_SLICE = 2;
  * are what its result brings, `until` is the end of the slice of this frame, and `cost` is the time of its slices so far.
  * `again` places in one piece with the same arguments.
  */
-type PlaceJob = {run: Generator<void, Placed[]>; again: () => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number};
+type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number};
 /**
  * Says whether the labels are placed again in this frame. `now` and `last` are the times of this frame and of the last
  * placement, and `cost` is how long the last placement took, all in milliseconds. While the camera moves, the time
@@ -413,6 +413,10 @@ export class Engine {
     private placeCost = 0;
     /** The placement that runs in slices while the camera moves, until it ends. */
     private placeJob: PlaceJob | null = null;
+    /** Whether the map has warned that the text of a view does not fit in the glyph atlas (#3046). */
+    private toldGlyphsFull = false;
+    /** The opacity of each label (by key) when the glyph atlas was emptied, until the next placement shows it again. */
+    private shownBeforeReset = new Map<string, number>();
     private placeAngle = 0;
     private placeZoom = 0;
     private fade = FADE;
@@ -450,7 +454,9 @@ export class Engine {
         (canvas as EventTarget).addEventListener('webglcontextlost', () => { if (!this.lost) { this.lost = true; this.emit({type: 'contextlost'}); } }); // (not when the map itself freed the context)
         this.atlas = new GlyphAtlas(o.fontFamily);
         this.atlas.images = name => this.icon(name);
-        this.atlas.onReset = () => this.labels.clear();
+        // (A reset of the atlas drops the labels, whose text points at stale glyphs. The next placement gives them their
+        // opacity back, so that they do not fade in again.)
+        this.atlas.onReset = () => { for (const [key, st] of this.labels) this.shownBeforeReset.set(key, st.opacity); this.labels.clear(); };
         this.atlas.flush = () => this.renderer.glyphs(this.atlas);
         this.atlas.fetchGlyphs = withTimeout(this.fetchAs('Glyphs'));
         this.atlas.onGlyphs = () => this.glyphsArrived();
@@ -524,6 +530,50 @@ export class Engine {
     /** The parameters of `setSourceTileLodParams` by source. */
     private lod: Record<string, number[]> = {};
     private invalidate() { this.placeDirty = true; this.repaint(); }
+
+    /**
+     * Places the labels of `job` again, to the end, from an empty glyph atlas, after the atlas was emptied part-way
+     * through the placement. When the text of the view does not fit in the atlas even then (#3046), the labels are
+     * placed a third time from an empty atlas, and only the text that fits is shaped: the text of the labels that come
+     * first in the order of placement. The other text is not shown, and the map warns once. (Before, the result of the
+     * second placement was used, and its first labels pointed at glyphs that the atlas no longer had.)
+     */
+    private placeAgain(job: PlaceJob): Placed[] {
+        const atlas = this.atlas, wait: Shaped = {lines: [], width: 0, height: 0, lineHeight: 0, wait: true};
+        // (Each text shaped, with the resets of the atlas after it, or -1 when the atlas was emptied while it was shaped.)
+        const made = new WeakMap<Shaped, number>();
+        let calls = 0, full = -1, limit = Infinity;
+        const call = <T extends Shaped | null | undefined>(shape: () => T): T => {
+            if (calls >= limit) return wait as T;
+            const before = atlas.resets, s = shape();
+            if (atlas.resets !== before && full < 0) full = calls;
+            calls++;
+            if (s && !made.has(s)) made.set(s, atlas.resets === before ? before : -1);
+            return s;
+        };
+        const shaper: Shaper = {
+            get generation() { return atlas.generation; },
+            shape: (...a) => call(() => atlas.shape(...a)),
+            vertical: (...a) => call(() => atlas.vertical(...a)),
+        };
+        atlas.clear(); atlas.onReset!();
+        let placed = job.again(shaper);
+        if (full < 0) return placed;
+        // The text of this view needs more than the whole atlas: the same placement from an empty atlas shapes the same
+        // texts in the same order, and it stops before the text that emptied the atlas.
+        atlas.clear(); atlas.onReset!();
+        calls = 0; limit = full; full = -1;
+        placed = job.again(shaper).filter(p => !p.shaped || made.get(p.shaped) === atlas.resets);
+        if (!this.toldGlyphsFull) {
+            this.toldGlyphsFull = true;
+            // E3046: The text of every label that the map places at one time must fit in one glyph atlas of 2048 × 2048
+            // pixels. A glyph has the same size in the atlas at each "text-size". Text with many different characters, or
+            // a font with tall glyphs, can need more. The map then shows the labels that come first in the order of
+            // placement, and leaves out the text of the others.
+            console.warn('[map-jr-gl] E3046 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so the text of some labels is not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.');
+        }
+        return placed;
+    }
 
     /** The deepest loaded elevation tile at or above a position, and its zoom. */
     /** Meters by which the ground reaches above the camera or above 9 points of the near clipping plane (MapLibre's 1/50 of the height); 0 or less while clear. */
@@ -2187,7 +2237,7 @@ export class Engine {
             const reserve = (L: CompiledLayer, g: CollisionGrid) => this.reserve(g, items, L, at);
             const made: PlaceJob = {
                 run: placing(at, all, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined),
-                again: () => placeLabels(at, all, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource), camera, layers, glyphGen: this.atlas.resets,
+                again: shaper => placeLabels(at, all, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource), camera, layers, glyphGen: this.atlas.resets,
                 angle: -tr.turn * Math.PI / 180, fade: zooming ? ZOOMING_FADE : FADE, until: 0, cost: 0};
             job = this.placeJob = made;
         }
@@ -2198,7 +2248,7 @@ export class Engine {
             let placed = step.done ? step.value : undefined;
             // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
             // again, to the end; the fresh atlas only has to hold this view's text.
-            if (this.atlas.resets !== job.glyphGen) placed = job.again();
+            if (this.atlas.resets !== job.glyphGen) placed = this.placeAgain(job);
             job.cost += performance.now() - start;
             if (placed) {
                 this.placeJob = null;
@@ -2212,8 +2262,9 @@ export class Engine {
                     // (Each label goes to the end of the map, so that labels are drawn in the order of this placement and
                     // not in the order in which they were first seen: that order depends on which tile came first.)
                     this.labels.delete(p.key);
-                    this.labels.set(p.key, st ? (st.placed = p, st.target = 1, st) : {placed: p, opacity: rest && this.freshTiles.has(p.tile.key) ? 1 : 0, target: 1});
+                    this.labels.set(p.key, st ? (st.placed = p, st.target = 1, st) : {placed: p, opacity: this.shownBeforeReset.get(p.key) ?? (rest && this.freshTiles.has(p.tile.key) ? 1 : 0), target: 1});
                 }
+                this.shownBeforeReset.clear();
                 // (A label of a new tile can be placed only later, when its glyphs or images have come: the tile stays new for a while.)
                 for (const [key, at] of this.freshTiles) if (now - at > 500) this.freshTiles.delete(key);
                 for (const [key, st] of this.labels) if (!keep.has(key)) st.target = 0;
