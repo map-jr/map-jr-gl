@@ -31,5 +31,5 @@ needs a strong reason.
 ## License
 
 MIT. By contributing you agree that your contribution has this license. If your change follows a method from
-another project, name it in `ACKNOWLEDGEMENTS.md`. Before a release, the [similarity scan](docs/development/similarity-scan.md)
-checks that the source contains no code of another project without its notice.
+another project, name it in `ACKNOWLEDGEMENTS.md`. Each release runs the [similarity scan](docs/development/similarity-scan.md) (a step of
+[How a release is made](docs/development.md#how-a-release-is-made)), which checks that the source contains no code of another project without its notice.
