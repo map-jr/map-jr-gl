@@ -80,3 +80,33 @@ test('the workers live 3 s after the last release, a map in that time takes them
         assert.deepEqual(ended(), [true, true, true, true, true]);
     } finally { mock.timers.reset(); }
 });
+
+test('a map that waits for the pool while the last other map is removed keeps the workers, and a pool that does not start keeps no count (#2998)', async () => {
+    const a: {terminated: boolean}[] = [];
+    const o = {createWorker: () => fakeWorker(a), tileWorkers: 2}, ended = () => a.map(w => w.terminated);
+    const first = await acquireTileWorkers(o);
+    mock.timers.enable({apis: ['setTimeout']});
+    try {
+        // A single-page app creates the next map and removes the old one in the same task.
+        const next = acquireTileWorkers(o);
+        first.release();
+        const second = await next;
+        mock.timers.tick(3000);
+        assert.deepEqual(ended(), [false, false]);
+        second.release();
+        mock.timers.tick(3000);
+        assert.deepEqual(ended(), [true, true]);
+        // Workers that never say hello: the acquire rejects after the start time of a worker (8 s).
+        const silent = {createWorker: () => { const t = new EventTarget() as any; t.postMessage = () => {}; t.terminate = () => {}; return t as Worker; }, tileWorkers: 1};
+        const failing = acquireTileWorkers(silent);
+        const waiting = acquireTileWorkers(silent);
+        const failed = Promise.all([failing, waiting].map(p => p.then(() => 'resolved', (e: Error) => e.message)));
+        mock.timers.tick(8000);
+        assert.deepEqual(await failed, ['the worker did not start', 'the worker did not start']);
+        // The next map starts its own workers, and they end 3 s after its release.
+        (await acquireTileWorkers(o)).release();
+        assert.equal(a.length, 4);
+        mock.timers.tick(3000);
+        assert.deepEqual(ended(), [true, true, true, true]);
+    } finally { mock.timers.reset(); }
+});

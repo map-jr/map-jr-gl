@@ -306,11 +306,13 @@ export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): Me
         mine.workers.catch(() => { if (pool === mine) pool = null; });
     }
     const mine = pool;
-    // (The map takes a pool that waits to end, and the timer is cleared before the await, so that it cannot run first.)
+    // The map counts itself and clears the timer before the await, so that the release of another map in that time does
+    // not set a timer that ends the workers of this one. A pool that does not start gives the count back.
     clearTimeout(mine.end);
     mine.end = undefined;
-    const workers = await mine.workers;
     mine.users++;
+    let workers: Worker[];
+    try { workers = await mine.workers; } catch (e) { mine.users--; throw e; }
     let ports: MessagePort[] = [], ids: number[] = [];
     const parts = partUrls(o);
     // The tile-worker end of a port that went to an engine worker can only be closed by the tile worker (#838).
