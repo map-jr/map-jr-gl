@@ -104,10 +104,9 @@ export const fontsMistake = (faces: unknown): string => {
     return shown.length > 80 ? shown.slice(0, 77) + '...' : shown;
 };
 
-/** The message with the number `code` for the names `a` and `b`. */
 texts[2967] = (sourceId, written) => `sources.${sourceId}.geometrySeed: ${written} is not true, false or the name of a property, so the polygons of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".`;
-texts[22967] = (sourceId, sourceType) => `sources.${sourceId}.geometrySeed: the source has the type "${sourceType}", and only a source of the type "vector" gives its polygons a seed, so the option has no effect. Remove it${sourceType === 'geojson' ? ', and add a property to the features of the data' : ''}.`;
-texts[12967] = (where, property) => `${where}: ["get", "${property}"] reads the property of "geometrySeed" of the source, which has a value only in the paint properties of a "fill" or "fill-extrusion" layer. Here it has no value. Read it in a paint property of a "fill" or "fill-extrusion" layer.`;
+texts[22967] = (sourceId, sourceType) => `sources.${sourceId}.geometrySeed: the source has the type "${sourceType}", and only a source of the type "vector" gives its polygons a seed, so the option has no effect. Remove it.`;
+texts[12967] = (where, property) => `${where}: ["get", "${property}"] has no value here. "${property}" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.`;
 /**
  * Calls `found` with the code of a message and its two parts for each mistake with `geometrySeed` of a source (#2967):
  * a value that is not a boolean or a name, a source that is not a vector source, and a layer that reads the property
@@ -127,6 +126,7 @@ function seedMistakes(style: {sources?: Record<string, any>; layers?: any[]} | u
         }
     }
 }
+/** The message with the number `code` for the names `a` and `b`. */
 export const mistake = (code: number, a = '', b = '') => '[map-jr-gl] E' + code + ' ' + texts[code]!(a, b);
 
 /** A value that JSON keeps as it is: no function, `undefined` in an array, number that is not finite, class instance or cycle. */

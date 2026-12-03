@@ -83,6 +83,27 @@ test('a filter and feature state apply to each polygon as to its feature', () =>
     assert.deepEqual([...hover.color.slice(0, 12)], [0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255]);
 });
 
+test('a filter and a sort key read the feature, which has no seed', () => {
+    // The paint reads the seed, so the layer is built for each polygon. The filter keeps a feature without a seed only.
+    const filtered = build(merged(), layer('fill', {'fill-color': RED()}, {filter: ['!', ['has', '$seed']]}));
+    assert.deepEqual(reds(filtered), want);
+    const none = buildTile(merged(), AT[0], [layer('fill', {'fill-color': RED()}, {filter: ['has', '$seed']})], false, undefined, undefined, undefined, undefined, SEED).layers.b;
+    assert.equal(none, undefined);
+    // A sort key from the seed is the same for all polygons, so they keep the order of the tile.
+    const sorted = build(merged(), layer('fill', {'fill-color': RED()}, {layout: {'fill-sort-key': ['-', 0, ['coalesce', ['get', '$seed'], 0]]}}));
+    assert.deepEqual(reds(sorted), want);
+});
+
+test('the polygons of a feature share one copy of its properties', () => {
+    // (A tile from another party can have a feature with many polygons and many properties.)
+    const many = Array.from({length: 4000}, (_, i) => square(10 + i % 80 * 50, 10 + Math.floor(i / 80) * 50, 20));
+    const properties = Object.fromEntries(Array.from({length: 2000}, (_, i) => ['p' + i, i]));
+    const before = performance.now(), b = build(tile(feature(many, properties)), layer('fill', {'fill-color': RED()}));
+    assert.equal(b.geom.featEnds.length, 4000);
+    assert.deepEqual(reds(b), many.map(r => ringSeed(flat(r), 0, r.length, AT) % 251));
+    assert.ok(performance.now() - before < 2000, `${Math.round(performance.now() - before)} ms`);
+});
+
 test('a polygon that two tiles show has one seed', () => {
     const E = 4096, right = [AT[0], AT[1] + 1, AT[2]], below = [AT[0], AT[1], AT[2] + 1];
     const moved = (r: Ring, dx: number, dy = 0): Ring => r.map(([x, y]) => [x + dx, y + dy]);

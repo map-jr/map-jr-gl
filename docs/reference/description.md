@@ -199,8 +199,8 @@ createMap('map', {
   color and one for the height.
 - **Where a layer can read it.** The data-driven paint properties of a `fill` or `fill-extrusion` layer read the seed:
   `fill-color`, `fill-opacity`, `fill-outline-color`, `fill-pattern`, `fill-extrusion-color`,
-  `fill-extrusion-height`, `fill-extrusion-base` and `fill-extrusion-pattern`. A filter, a layout property and a
-  layer of another type are not supported, and the features of a query do not have the property.
+  `fill-extrusion-height`, `fill-extrusion-base` and `fill-extrusion-pattern`. In a filter, in a layout property
+  and in a layer of another type, the property has no value. The features of a query do not have it.
 - **What stays the same.** A polygon keeps its seed while the map moves, in each tile that shows a part of it, and
   at each zoom above the `maxzoom` of the source. Below that zoom, each zoom level has tiles of its own, and a
   polygon can have another seed at each level.
@@ -208,7 +208,8 @@ createMap('map', {
   feature, as without the option.
 - **A large polygon on the edge of a tile.** Each tile has its own piece of such a polygon. The pieces get different
   seeds when the polygon has no corner within 1/64 of the width of the tile from that edge, or when it is wider than
-  a tile. A small polygon, such as a house, is not affected.
+  a tile. A small polygon, such as a house, is not affected. The tiles need a buffer of at least 1/64 of their width
+  (64 of 4096 units), which the tiles of OpenMapTiles have.
 - **In MapLibre GL JS.** MapLibre GL JS accepts the option on a `vector` source and does not read it. With
   `['coalesce', ['get', '$seed'], ['id'], 0]`, as in the example, the same style draws there by the id of the
   feature.

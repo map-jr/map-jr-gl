@@ -203,7 +203,7 @@ const WHITE: RGBA = [1, 1, 1, 1];
 
 /** A decoded tile: named layers of features. Vector tiles and sliced GeoJSON both take this shape. */
 export type TileLayers = Record<string, {features: TileFeature[]}>;
-export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number }
+export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in `buildTile`). */ whole?: TileFeature; seed?: number }
 
 export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}): TileIR {
     const vt: TileLayers = data instanceof Uint8Array ? decodeVectorTile(data) : data;
@@ -213,21 +213,24 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         if (!g) { g = {coords: [], ringEnds: []}; f.geometry(EXTENT, g.coords, g.ringEnds); geomCache.set(f, g); }
         return g;
     };
-    // `geometrySeed` of the source (#2967): each polygon of a feature as a feature of its own, with the seed of the polygon
-    // as the property `seed.name`. A `fill` or `fill-extrusion` layer whose paint reads the property is built from
-    // these, so that each of its values is found for each polygon. Two layers share the polygons of a feature.
+    // `geometrySeed` of the source (#2967): each polygon of a feature as a feature of its own, with the seed of the polygon.
+    // A `fill` or `fill-extrusion` layer whose paint reads the property `seed.name` is built from these, so that each of
+    // its paint values is found for each polygon. The polygons of a feature share one copy of its properties, and
+    // `seedOf` writes the seed of a polygon into the copy before a paint value of that polygon is found: a tile with
+    // many polygons and many properties then costs one copy for each feature. The filter and the sort key read the
+    // feature (`whole`), which has no seed. Two layers share the polygons of a feature.
     const seeded = new Map<TileFeature, TileFeature[]>(), seedKey = seed && JSON.stringify(seed.name);
     const seedParts = (f: TileFeature): TileFeature[] => {
         let parts = seeded.get(f);
         if (parts || f.type !== 3) return parts ?? [f];
         seeded.set(f, parts = []);
-        const g = geometry(f), c = g.coords;
+        const g = geometry(f), c = g.coords, properties = {...f.properties};
         let part: {coords: number[]; ringEnds: number[]} | undefined;
         // (An outer ring turns as the first ring of the feature does, and the rings after it that turn the other way are its holes: see `eachPolygon`.)
         for (let r = 0, start = 0, outer = 0; r < g.ringEnds.length; start = g.ringEnds[r++]) {
             const end = g.ringEnds[r], sign = Math.sign(ringArea(c as any, start, end));
             if (sign && sign === (outer ||= sign)) {
-                geomCache.set(parts[parts.push({type: 3, id: f.id, index: f.index, state: f.state, properties: {...f.properties, [seed!.name]: ringSeed(c, start, end, seed!.at)}, geometry: () => 0}) - 1], part = {coords: [], ringEnds: []});
+                geomCache.set(parts[parts.push({type: 3, id: f.id, index: f.index, properties, whole: f, seed: ringSeed(c, start, end, seed!.at), geometry: () => 0}) - 1], part = {coords: [], ringEnds: []});
             }
             if (!part) continue;
             for (let i = start * 2; i < end * 2; i++) part.coords.push(c[i]);
@@ -235,6 +238,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         }
         return parts;
     };
+    const seedOf = (f: TileFeature) => { if (f.whole) f.properties[seed!.name] = f.seed; };
     // A size is found at this zoom and at the next, and the map mixes the two. A tile that is built for the zoom of the
     // map (see `buildZoom` in the engine) has the correct size already. A tile of the deepest level that is shown at a
     // higher zoom finds its sizes at that zoom (`zs`), because the zoom part of a size that also reads the feature
@@ -407,12 +411,12 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         // in the order of the batches, and ends a run, see below: the layer then reads each feature, so that its batches
         // are the same.)
         if (L.only && !byPattern && !byDash && features.length > 32) { const all = features; features = places(byValue, vl, L.only).map(i => all[i]); }
-        if (seedKey && kind === 'fill' && Object.values(L.paint).some(v => v.includes(seedKey))) features = features.flatMap(seedParts);
         if (sortKey) {
             const keyed: {f: (typeof features)[number]; key: number; i: number}[] = [];
             for (let i = 0; i < features.length; i++) keyed.push({f: features[i], key: +sortKey.eval(zs, features[i]) || 0, i});
             features = keyed.sort((a, b) => a.key - b.key || a.i - b.i).map(k => k.f);
         }
+        if (seedKey && kind === 'fill' && Object.values(L.paint).some(v => v.includes(seedKey))) features = features.flatMap(seedParts);
         // fill-pattern, line-pattern and fill-extrusion-pattern with a value for each feature: the features of each image
         // are a batch of their own, drawn with that image (a feature with no image is not drawn, as in MapLibre GL JS).
         // A line-dasharray with a value for each feature (and no such pattern, which replaces the dashes) makes a batch for
@@ -425,6 +429,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         if (byPattern || byDash) {
             for (const f of features) {
                 ctx.f = f;
+                seedOf(f);
                 const name = byDash ? JSON.stringify(p.dash.eval(zs, f) ?? []) : String(p.pattern.eval(zs, f) ?? ''), last = groups[groups.length - 1];
                 if (!name) continue;
                 byName.get(name)?.push(f) ?? byName.set(name, [f]);
@@ -466,9 +471,11 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             for (const f of fs) {
                 // Circle and heatmap layers take any geometry: every vertex of a line or polygon is a point.
                 if (kind === 'circle' ? false : want ? f.type !== want : f.type === 1) continue;
-                ctx.f = f;
+                ctx.f = f.whole ?? f;
                     f.state = f.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${f.id}`];
                 if (L.filter && !L.filter(ctx)) continue;
+                ctx.f = f;
+                seedOf(f);
                 const g = geometry(f);
                 let start = 0;
                 for (const end of g.ringEnds) {
@@ -615,9 +622,11 @@ export function anchors(c: number[], start: number, end: number, type: number, a
  * The seed is made from the place in the world of the smallest point of the ring (by x, then y). A polygon that lies
  * within the tile is whole in the tile, and its largest point goes into the seed too, so that two polygons that share
  * a corner differ. A polygon that reaches past an edge of the tile can be clipped at the buffer of the tile, and the
- * next tile has another piece of it. Both tiles have the points that are closer to that edge than 1/64 of the tile (a
- * tile has a buffer of at least that), so only those points count. Without such a point (a long wall crosses the
- * edge), all points count, and the pieces can differ.
+ * next tile has another piece of it. Both tiles have the points that are closer to that edge than 1/64 of the tile
+ * when the buffer of the tiles is at least that wide (64 of 4096 units, as in OpenMapTiles), so only those points
+ * count. Without such a point (a long wall crosses the edge), all points count, and the pieces can differ. They can
+ * also differ with a narrower buffer, and for a polygon that reaches past two opposite edges of a tile. The place is
+ * taken modulo the width of the world, so the tiles on both sides of the antimeridian agree.
  */
 export function ringSeed(c: ArrayLike<number>, start: number, end: number, at: number[]): number {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;

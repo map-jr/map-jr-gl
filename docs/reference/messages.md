@@ -2614,7 +2614,7 @@ The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribu
 `Warning` `Main API` `Development build only`
 
 ```text
-<where>: ["get", "<property>"] reads the property of "geometrySeed" of the source, which has a value only in the paint properties of a "fill" or "fill-extrusion" layer. Here it has no value. Read it in a paint property of a "fill" or "fill-extrusion" layer.
+<where>: ["get", "<property>"] has no value here. "<property>" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.
 ```
 
 ## E20017
@@ -2860,10 +2860,6 @@ addProjection(): the projection <projection> has a "tileMatrixSet", so its tiles
 ## E22967
 
 `Warning` `Main API` `Development build only`
-
-```text
-sources.<source id>.geometrySeed: the source has the type "<source type>", and only a source of the type "vector" gives its polygons a seed, so the option has no effect. Remove it, and add a property to the features of the data.
-```
 
 ```text
 sources.<source id>.geometrySeed: the source has the type "<source type>", and only a source of the type "vector" gives its polygons a seed, so the option has no effect. Remove it.
