@@ -2,10 +2,9 @@
   "label": "line breaks in mixed scripts",
   "decision": "later",
   "issue": 1794,
-  "reason": "Arabic text is measured with the font of the browser, which is wider than the glyph file that MapLibre GL JS uses, so a label that mixes Arabic, Latin and numbers can wrap into more lines. A line can break before an ideograph, where MapLibre GL JS breaks only after one.",
+  "reason": "Arabic text is measured with the font of the browser, which is wider than the glyph file that MapLibre GL JS uses, so a label that mixes Arabic, Latin and numbers can wrap into more lines.",
   "tests": [
     "text-arabic/line-break-mixed",
-    "text-arabic/wrapped-mixed-and-numbers",
-    "text-writing-mode/point_label/cjk-variable-anchors-vertical-horizontal-mode-icon-text-fit"
+    "text-arabic/wrapped-mixed-and-numbers"
   ]
 }

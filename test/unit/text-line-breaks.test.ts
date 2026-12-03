@@ -57,3 +57,10 @@ test('a tab stays whitespace and allows a break, and CR LF adds no line (#2594)'
     assert.deepEqual(lines('Aaaaaaaa\tBbbbbbbb', 5), ['Aaaaaaaa', 'Bbbbbbbb']);
     assert.deepEqual(lines('one\r\ntwo', 50), ['one', 'two']);
 });
+
+test('a line breaks after an ideograph but not before one, as in MapLibre (#1794)', () => {
+    // "Aaaaaaaa" has no break inside it, so with the limit of 4 em no line ends before "中".
+    const out = lines('Aaaaaaaa中文字', 4);
+    assert.ok(!out.includes('Aaaaaaaa'), JSON.stringify(out));
+    assert.equal(out.join(''), 'Aaaaaaaa中文字');
+});
