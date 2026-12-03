@@ -563,6 +563,11 @@ In `equal-earth`, `equirectangular` and a projection of `addProjection` without 
 - Text and icons on the ground, and text along a line, keep their shape and their size on the sphere, as on the globe.
   The plane itself is not conformal: equirectangular at latitude 60 is twice as wide as on the sphere.
 - Custom layers and `calculateCameraOptionsFromTo` of the compat entry use the math of the sphere.
+- The style's `sky` has no effect. The world is a finite shape, and the page background shows past its edge. The sky
+  draws again once the map has turned into Mercator. The library does not warn about it.
+- The edge of the world is not smoothed: the outline has no antialiasing.
+- The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.20 ships neither, and a
+  later MapLibre GL JS may use other names (the issue 1623 of the repository `maplibre/maplibre-style-spec` is open).
 
 In `identity`:
 
