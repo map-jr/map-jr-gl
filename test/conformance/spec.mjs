@@ -18,14 +18,16 @@
 // - A root or source property counts as read when its name appears in src/ (quoted, or as a member). This is a
 //   search for the name, so a common name (`zoom`, `type`) can count as read when it is not; a name that is not
 //   found is certainly not read.
-import {readFileSync, readdirSync, realpathSync} from 'node:fs';
+import {readFileSync, realpathSync} from 'node:fs';
 import path from 'node:path';
+import {srcFiles} from '../../scripts/src-files.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const specDir = path.join(realpathSync(path.join(root, 'node_modules/maplibre-gl')), '../@maplibre/maplibre-gl-style-spec');
 const specVersion = JSON.parse(readFileSync(path.join(specDir, 'package.json'), 'utf8')).version;
 const ref = JSON.parse(readFileSync(path.join(specDir, 'src/reference/v8.json'), 'utf8'));
-const src = Object.fromEntries(readdirSync(path.join(root, 'src')).filter(f => f.endsWith('.ts')).map(f => [f, readFileSync(path.join(root, 'src', f), 'utf8')]));
+// (Each file of src/ and of its subfolders, by its file name, #104.)
+const src = Object.fromEntries(srcFiles(path.join(root, 'src')).map(f => [path.posix.basename(f), readFileSync(path.join(root, 'src', f), 'utf8')]));
 
 const ALL = ['zoom', 'feature', 'feature-state', 'global-state'];
 // The supported properties of each layer type, as src/style.ts lists them: name -> [kind, default as written].

@@ -302,6 +302,10 @@ zone `map-jr.org` in that account. Without the secrets, the step writes a notice
 | `src/webp.ts` | PNG and WebP decoders for the server |
 | `src/loader.ts`, `src/worker.ts` | How the workers start |
 
+The build and the scripts find a file of `src/` by its file name, in `src/` or in a subfolder of it
+(`scripts/src-files.mjs`, #104). Two files of `src/` must not have the same file name: the build names a chunk by the
+file name, and the scripts stop when two files share one.
+
 The build gives short names to private class members (`scripts/private-names.mjs`), because the minifier does not
 shorten property names. Declare a member `private` and use it as `this.name` to get a short name in the built files.
 Run `node scripts/private-names.mjs` to see the names that the build shortens.
@@ -467,7 +471,8 @@ were skipped. A group of the merge queue and a push to `main` run all of the job
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
 documentation, when a field, a member, an export or an event of the main API is not in its page of `docs/reference/`,
 when an example lacks one of its seven forms, when no document names an entry of the package, when a link between
-documents is broken, or when a number of a text or of a kind of check in `src/mistakes.ts` is taken twice.
+documents is broken, when a number of a text or of a kind of check in `src/mistakes.ts` is taken twice, or when a
+document, a script or a file of `src/` names a path `src/….ts` that does not exist (#104).
 
 The same command runs `node scripts/docs-lint.mjs --strict`, which fails on any finding in the user docs (a table
 cell of more than 200 characters, a block without its import, a line of code that is too long, a broken link).
