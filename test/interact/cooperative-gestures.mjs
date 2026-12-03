@@ -1,5 +1,5 @@
 // The checks of cooperativeGestures with the wheel and with one, two and three fingers. test/interact.mjs runs them
-// in each renderer, on a new page of the demo (see docs/development.md).
+// in each renderer, on the page of the demo (see docs/development.md).
 import {check, skip, noCDP} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 

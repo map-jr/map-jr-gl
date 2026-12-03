@@ -1,5 +1,5 @@
 // The checks of accessibility, Popup, the drags and clicks of a Marker, the attribution, the control corners, the
-// compass, rotate drags. test/interact.mjs runs them in each renderer, on a new page of the demo (see
+// compass, rotate drags. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
 import {check, skip, noCDP} from './setup.mjs';
 import {browserName} from '../launch.mjs';

@@ -2,8 +2,9 @@
 // (outDir is the directory for the screenshots, default .cache/shots.)
 //
 // The checks are in the files of test/interact/, one for each area (#1864). This file runs the areas of `areas` in each
-// renderer, each on a new page of the demo, and then the areas of `after` once. An error that stops an area prints one
-// FAIL and the next area goes on, and so does a check that hangs (the watchdog closes the pages after CHECK_TIMEOUT).
+// renderer, one after the other on one page of the demo, and then the areas of `after` once. An error that stops an area
+// prints one FAIL and the next area goes on, on a new page, and so does a check that hangs (the watchdog closes the
+// pages after CHECK_TIMEOUT).
 // `--area=globe,queries` runs only the areas that it names; without it the run has the floor of `tally` below.
 import {browser, check, shared, tally, only, renderers, openDemo} from './interact/setup.mjs';
 import {inWorker, workerRenders} from './launch.mjs';
@@ -40,16 +41,18 @@ for (const mode of renderers) {
         const decodes = await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
         for (const name of areas.filter(runs)) {
             try {
-                // (Each area starts on a new page, so that it does not depend on what an area before it did.)
+                // (The areas share the page, as the checks did when they were one file: a new page for each area made a
+                // check of #759 fail in two of three runs. After an area that failed, the next one gets a new page.)
                 if (!page || page.isClosed()) page = await openDemo(mode, errors);
                 await (await import(`./interact/${name}.mjs`)).default({page, mode, errors, canWorker, workerCan, decodes});
             } catch (err) {
                 // A browser that stops the area (a timeout, a feature that is not there) is reported as one failure.
                 check(`[${mode}] the test run was completed`, false, `(area ${name}) ${message(err)}`);
+                await page?.close().catch(() => {});
+                page = undefined;
             }
-            await page?.close().catch(() => {});
-            page = undefined;
         }
+        await page?.close().catch(() => {});
         check(`[${mode}] no page errors`, errors.length === 0, errors.slice(0, 3).join(' | '));
     } catch (err) {
         check(`[${mode}] the test run was completed`, false, message(err));

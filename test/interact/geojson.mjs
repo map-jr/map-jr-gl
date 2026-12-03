@@ -1,5 +1,5 @@
 // The checks of GeoJSON sources: setData, updateData, layer events, sourcedata of tiles, style edits.
-// test/interact.mjs runs them in each renderer, on a new page of the demo (see docs/development.md).
+// test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {out, check} from './setup.mjs';
 
 export default async function geojson({page, mode}) {

@@ -1,6 +1,6 @@
 // The checks of the compat Map: options with no effect, on and off, easeTo and flyTo, Marker, setStyle, addControl,
-// toBlob, the images of the style, the textures of color ramps. test/interact.mjs runs them in each renderer, on a
-// new page of the demo (see docs/development.md).
+// toBlob, the images of the style, the textures of color ramps. test/interact.mjs runs them in each renderer, on the
+// page of the demo (see docs/development.md).
 import {check, skip} from './setup.mjs';
 import {noWorkerRender} from '../launch.mjs';
 import {solidPNG} from '../png.mjs';

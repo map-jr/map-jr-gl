@@ -1,5 +1,5 @@
 // The checks of GeolocateControl, the members that wrappers read, locale, FullscreenControl. test/interact.mjs runs
-// them in each renderer, on a new page of the demo (see docs/development.md).
+// them in each renderer, on the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
 
 export default async function compatControls({page, mode}) {

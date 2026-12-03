@@ -1,5 +1,5 @@
 // The checks of what the compat entry warns about or refuses (strict), and custom layers. test/interact.mjs runs
-// them in each renderer, on a new page of the demo (see docs/development.md).
+// them in each renderer, on the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
 import {checkCustomLayers} from '../custom-layers.mjs';
 

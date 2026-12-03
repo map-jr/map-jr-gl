@@ -1,6 +1,6 @@
 // The checks of terrain off and on, the elevation of the center, the field of view, the options hash and bounds,
-// color-relief, the encoding custom, the labels of high zooms. test/interact.mjs runs them in each renderer, on a
-// new page of the demo (see docs/development.md).
+// color-relief, the encoding custom, the labels of high zooms. test/interact.mjs runs them in each renderer, on the
+// page of the demo (see docs/development.md).
 import {check, skip, idle} from './setup.mjs';
 
 export default async function elevationAndHash({page, mode, decodes}) {

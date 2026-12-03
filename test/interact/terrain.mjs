@@ -1,5 +1,5 @@
 // The checks of 3D terrain on the demo map: drags, and turning it on and off. test/interact.mjs runs them in each
-// renderer, on a new page of the demo (see docs/development.md).
+// renderer, on the page of the demo (see docs/development.md).
 import {out, check, idle} from './setup.mjs';
 
 export default async function terrain({page, mode, decodes}) {

@@ -1,6 +1,6 @@
 // The checks of the events of camera calls and gestures as in MapLibre GL JS (stop, easeTo, drag, pinch, resize,
-// jumpTo, roll), and drag pan and wheel zoom of the demo map. test/interact.mjs runs them in each renderer, on a
-// new page of the demo (see docs/development.md).
+// jumpTo, roll), and drag pan and wheel zoom of the demo map. test/interact.mjs runs them in each renderer, on the
+// page of the demo (see docs/development.md).
 import {browser, origin, check, skip, noCDP, settle} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 

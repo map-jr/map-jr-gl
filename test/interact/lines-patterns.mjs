@@ -1,5 +1,5 @@
 // The checks of lines, fills and patterns as MapLibre GL JS draws them, SDF images, updateImage, video and canvas
-// sources, coalesce of images. test/interact.mjs runs them in each renderer, on a new page of the demo (see
+// sources, coalesce of images. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
 import {browser, check, skip} from './setup.mjs';
 import {browserName} from '../launch.mjs';

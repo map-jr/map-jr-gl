@@ -1,6 +1,6 @@
 // The checks of interactive: false, Ctrl + drag, global state, two maps, sources and styles that fail, loaded(),
-// style.load, the events of a source, the results of setData. test/interact.mjs runs them in each renderer, on a
-// new page of the demo (see docs/development.md).
+// style.load, the events of a source, the results of setData. test/interact.mjs runs them in each renderer, on the
+// page of the demo (see docs/development.md).
 import {origin, check} from './setup.mjs';
 
 export default async function styleAndErrors({page, mode, errors}) {

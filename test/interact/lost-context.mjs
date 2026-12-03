@@ -1,5 +1,5 @@
 // The checks of a lost WebGL context: the restart, and an easeTo during it. test/interact.mjs runs them in each
-// renderer, on a new page of the demo (see docs/development.md).
+// renderer, on the page of the demo (see docs/development.md).
 import {check, skip} from './setup.mjs';
 import {noWorkerRender} from '../launch.mjs';
 

@@ -459,20 +459,21 @@ time, because the tiles come from the live network. A test that fails two times 
 ### Where a check of `test/interact.mjs` goes
 
 `test/interact.mjs` runs the checks of the files of `test/interact/`, one file for each area (#1864). An area is a
-function that gets a new page of the demo (`/?renderer=<mode>`, with `window.map`) and the renderer, and the runner
-calls the areas in the order of its list `areas` for each renderer. The areas of the list `after` (`pages-*.mjs`) run
+function that gets a page of the demo (`/?renderer=<mode>`, with `window.map`) and the renderer, and the runner calls
+the areas in the order of its list `areas` for each renderer, one after the other on the same page. The areas of the list `after` (`pages-*.mjs`) run
 once after that, with `RENDERER=main` or without `RENDERER`, and their checks open pages of their own. The shared
 setup is in `test/interact/setup.mjs`: the browser, the address of the demo server, `check`, `skip`, `settle`, `idle`
 and `openDemo`.
 
 An area that throws prints one `FAIL  [<mode>] the test run was completed (area <name>) <error>`, and the next area
-runs on a new page. A check that hangs stops only its own area in the same way, because the watchdog closes the pages
+runs on a new page of the demo. A check that hangs stops only its own area in the same way, because the watchdog closes the pages
 after `CHECK_TIMEOUT` seconds (default 120). `node test/interact.mjs .cache/shots --area=globe,queries` runs only the
 areas that it names, also through `node scripts/agents/suite.mjs test/interact.mjs .cache/shots --area=globe`. A run
 with `--area` has no floor of results.
 
 A new check goes into the file of its feature, next to the checks of the same feature. An area does not depend on
-what another area did on its page: a check that needs a camera, a layer or a route sets it up. A new area is a new file
+what another area did on its page, because `--area` and the page after a failure start it on a new page: a check that
+needs a camera, a layer or a route sets it up. A new area is a new file
 and its name in `areas` or `after`.
 
 | File | Its checks |

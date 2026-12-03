@@ -1,6 +1,6 @@
 // The checks of what the map draws at the start: a hidden container, image sources, paint transitions, text along
 // lines, the array of queryRenderedFeatures after a paint change. test/interact.mjs runs them in each renderer, on
-// a new page of the demo (see docs/development.md).
+// the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
 
 export default async function drawing({page, mode}) {

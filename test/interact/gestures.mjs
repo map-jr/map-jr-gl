@@ -1,5 +1,5 @@
 // The checks of pitch, the zoom control, a released drag, once, addLayer and fitBounds, Point, touch gestures.
-// test/interact.mjs runs them in each renderer, on a new page of the demo (see docs/development.md).
+// test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {out, check, settle, idle} from './setup.mjs';
 
 export default async function gestures({page, mode}) {

@@ -1,5 +1,5 @@
 // The checks of DOM marker and popup, PMTiles, resize, padding, feature state, setFilter, map events and handlers,
-// dblclick, taps, the time of a click. test/interact.mjs runs them in each renderer, on a new page of the demo (see
+// dblclick, taps, the time of a click. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
 import {check, settle, idle} from './setup.mjs';
 

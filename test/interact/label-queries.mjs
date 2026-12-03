@@ -1,5 +1,5 @@
 // The checks of idle after a change of data, and queryRenderedFeatures of labels, icons and placement (main
-// renderer). test/interact.mjs runs them in each renderer, on a new page of the demo (see docs/development.md).
+// renderer). test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
 import {readFileSync} from 'node:fs';
 

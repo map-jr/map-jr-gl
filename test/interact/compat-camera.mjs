@@ -1,6 +1,6 @@
 // The checks of the camera of the compat Map: maxBounds, fitBounds, calculateCameraOptions…, constraints,
 // coveringTiles, zoomIn, bearingSnap, zoomSnap, inertia, eventData. test/interact.mjs runs them in each renderer,
-// on a new page of the demo (see docs/development.md).
+// on the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
 
 export default async function compatCamera({page, mode}) {

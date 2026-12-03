@@ -1,5 +1,5 @@
 // The checks of the worker renderer: CSS, markers during drags, a worker without WebGL2, a worker whose context is
-// lost. test/interact.mjs runs them in each renderer, on a new page of the demo (see docs/development.md).
+// lost. test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {check, skip} from './setup.mjs';
 import {noWorkerRender} from '../launch.mjs';
 

@@ -1,5 +1,5 @@
 // The checks of getProjection and setProjection, addProjection, getFontFaces, getLight, ScaleControl,
-// setTransformCameraUpdate. test/interact.mjs runs them in each renderer, on a new page of the demo (see
+// setTransformCameraUpdate. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
 import {browser, check} from './setup.mjs';
 

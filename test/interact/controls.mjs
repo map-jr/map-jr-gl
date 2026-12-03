@@ -1,5 +1,5 @@
 // The checks of the class names of MapLibre GL JS, control buttons and corners, the development errors of a style,
-// validate, LogoControl, TerrainControl. test/interact.mjs runs them in each renderer, on a new page of the demo
+// validate, LogoControl, TerrainControl. test/interact.mjs runs them in each renderer, on the page of the demo
 // (see docs/development.md).
 import {check} from './setup.mjs';
 

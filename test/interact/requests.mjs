@@ -1,6 +1,6 @@
 // The checks of transformRequest, addProtocol, loadImage, glyphs and fonts, the development warnings for members of
-// MapLibre GL JS, aborted requests, a detached container. test/interact.mjs runs them in each renderer, on a new
-// page of the demo (see docs/development.md).
+// MapLibre GL JS, aborted requests, a detached container. test/interact.mjs runs them in each renderer, on the page(
+// )of the demo (see docs/development.md).
 import {browser, origin, check} from './setup.mjs';
 
 export default async function requests({page, mode}) {

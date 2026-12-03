@@ -1,5 +1,5 @@
 // The checks of the demo map: the CSS of the controls, marker hover and click, easeTo, frames while the page is
-// blocked, querySource, attribution, addImage. test/interact.mjs runs them in each renderer, on a new page of the
+// blocked, querySource, attribution, addImage. test/interact.mjs runs them in each renderer, on the page of the
 // demo (see docs/development.md).
 import {out, check, settle, shared} from './setup.mjs';
 import {browserName} from '../launch.mjs';

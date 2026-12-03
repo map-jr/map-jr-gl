@@ -1,5 +1,5 @@
 // The checks of the requests of the first style, raster sources (setTiles, decoding, fade, GPU upload, anisotropic
-// filtering), the members of map.style, overview tiles. test/interact.mjs runs them in each renderer, on a new page
+// filtering), the members of map.style, overview tiles. test/interact.mjs runs them in each renderer, on the page
 // of the demo (see docs/development.md).
 import {check} from './setup.mjs';
 import {solidPNG} from '../png.mjs';

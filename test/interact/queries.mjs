@@ -1,5 +1,5 @@
 // The checks of queryRenderedFeatures and querySourceFeatures of circles, lines and fills, sparse vector tiles,
-// GeoJSON clusters. test/interact.mjs runs them in each renderer, on a new page of the demo (see
+// GeoJSON clusters. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
 import {browser, check} from './setup.mjs';
 
