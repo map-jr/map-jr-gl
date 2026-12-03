@@ -12,6 +12,10 @@ export const BASELINE = 0.38;
 import {cssFamilies, fontKey, splitFontKey} from './resolve.ts';
 import {Pbf} from './mvt.ts';
 import {pickImage, warnOnce} from './expr.ts';
+import {finalFailure, httpError} from './requests.ts';
+
+/** How many times a glyph file whose request failed is requested again (#2951). */
+const GLYPH_RETRIES = 12;
 
 export const EM = 24;
 export {DEFAULT_FONT} from './resolve.ts';
@@ -484,6 +488,8 @@ export class GlyphAtlas extends BaseShaper {
     fetchGlyphs?: (url: string) => Promise<Response>;
     /** Called when a glyph file has arrived: text that waited for it can be shaped now. */
     onGlyphs?: () => void;
+    /** Called when the request of a glyph file fails: once for each file, at its first failure. */
+    onGlyphsError?: (err: Error) => void;
     /** How many glyph files are on their way. */
     loading = 0;
     /** By font stack and range: the glyphs of a file by character, 0 while it is on its way, null when there is none. */
@@ -495,14 +501,33 @@ export class GlyphAtlas extends BaseShaper {
         if (glyphs === undefined) {
             this.ranges.set(key, glyphs = 0);
             this.loading++;
-            const from = this.glyphsURL!, ranges = this.ranges;
-            // (A file that is not a glyph file, or that does not arrive, is the same as no file: the text then uses the
-            // canvas. The count of files on their way goes down in each case, or the map is never idle.)
-            this.fetchGlyphs!(from.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${range * 256}-${range * 256 + 255}`))
-                .then(res => res.ok ? res.arrayBuffer() : null).then(bytes => bytes && readGlyphs(new Uint8Array(bytes))).catch(() => null)
-                .then(found => { ranges.set(key, found); this.loading--; this.generation++; this.onGlyphs?.(); });
+            this.load(key, this.glyphsURL!.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${range * 256}-${range * 256 + 255}`), 0);
         }
         return glyphs;
+    }
+    /**
+     * Requests a glyph file. A file that is not a glyph file, or that does not arrive, is the same as no file: the text
+     * then uses the canvas, and the count of files on their way goes down in each case, or the map is never idle. A
+     * failed request is reported once, and a request that can succeed later (no network, an HTTP status 5xx) is made
+     * again after 0.5 s, 1 s and 2 s, and then every 15 s, up to GLYPH_RETRIES times, in the background: the map stays
+     * idle, and the text keeps the canvas until a request brings the file (#2951).
+     */
+    private load(key: string, url: string, tries: number) {
+        const ranges = this.ranges;
+        this.fetchGlyphs!(url).then(res => { if (!res.ok) throw httpError('glyphs', url, res.status); return res.arrayBuffer(); })
+            .then(bytes => readGlyphs(new Uint8Array(bytes)), err => {
+                if (ranges !== this.ranges) return null;
+                if (!tries) this.onGlyphsError?.(err);
+                if (tries < GLYPH_RETRIES && !finalFailure(err)) setTimeout(() => ranges === this.ranges && this.load(key, url, tries + 1), tries < 3 ? 500 * 2 ** tries : 15000);
+                return null;
+            }).catch(() => null)
+            .then(found => {
+                if (!tries) { ranges.set(key, found); this.loading--; }
+                else if (!found || ranges !== this.ranges) return;
+                // (A file that arrives at a later request replaces the glyphs that the canvas drew for its characters.)
+                else { ranges.set(key, found); this.clear(); this.onReset?.(); }
+                this.generation++; this.onGlyphs?.();
+            });
     }
     private fromFile(text: string, stack: string): Glyph | null | undefined {
         const code = text.codePointAt(0)!;

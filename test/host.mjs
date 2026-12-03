@@ -4927,6 +4927,59 @@ for (const renderer of renderers) {
     } catch (e) { check('glyph files: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A glyph file that fails to load (no network) is reported once with `onError`, and it is requested again: when the
+// network is back, the text is drawn with the glyphs of the file, as on a map whose file never failed (#2951). The file
+// has one glyph, a filled square for "A", so that the text drawn with it differs from the text of the device font.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 300}});
+    try {
+        // A glyph file of one glyph (field numbers of the format: stack 1 > glyph 3 > id 1, bitmap 2, width 3, height 4, left 5, top 6, advance 7).
+        const varint = n => { const out = []; while (n > 127) { out.push((n & 127) | 128); n >>>= 7; } out.push(n); return out; };
+        const field = (k, bytes) => [...varint(k << 3 | 2), ...varint(bytes.length), ...bytes];
+        const w = 16, h = 16, glyph = [8, 65, ...field(2, new Array((w + 6) * (h + 6)).fill(255)), 24, w, 32, h, 40, 0, 48, 2 * 14, 56, 20];
+        const file = Buffer.from(field(1, [...field(1, [...Buffer.from('Test Sans')]), ...field(2, [...Buffer.from('0-255')]), ...field(3, glyph)]));
+        let offline = true;
+        const asked = {fail: 0, late: 0};
+        await page.route(/\/test-glyphs-2951\//, route => {
+            const late = route.request().url().includes('map=late');
+            if (late && offline) { asked.fail++; return route.abort('internetdisconnected'); }
+            if (late) asked.late++;
+            return route.fulfill({status: 200, contentType: 'application/x-protobuf', body: file});
+        });
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            window.glyphMap = async (which, errors) => {
+                const style = {version: 8, glyphs: `/test-glyphs-2951/{fontstack}/{range}.pbf?map=${which}`, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'AAA', 'text-font': ['Test Sans'], 'text-size': 24}, paint: {'text-color': '#000'}}]};
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99;background:#fff'}));
+                const map = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 2}, attribution: false, onError: e => errors.push(e.message)});
+                await new Promise(r => { map.state.subscribe(s => s.idle, v => v && r()); setTimeout(r, 20000); });
+                await new Promise(r => setTimeout(r, 300));
+                return {map, el};
+            };
+        });
+        const shot = () => page.screenshot({clip: {x: 100, y: 100, width: 200, height: 100}}).then(b => b.toString('base64'));
+        // The map whose file never failed.
+        await page.evaluate(async () => { window.errorsGood = []; window.good = await window.glyphMap('good', window.errorsGood); });
+        const good = await shot();
+        await page.evaluate(() => { window.good.map.destroy(); window.good.el.remove(); });
+        // The map whose file fails while the network is away: it becomes idle with the device font and reports one error.
+        await page.evaluate(async () => { window.errorsLate = []; window.late = await window.glyphMap('late', window.errorsLate); });
+        const offlineShot = await shot(), failed = asked.fail;
+        await new Promise(r => setTimeout(r, 4000));
+        const errors = await page.evaluate(() => window.errorsLate.slice()), retried = asked.fail;
+        offline = false;
+        let recovered = false;
+        for (const start = Date.now(); !recovered && Date.now() - start < 30000;) { await new Promise(r => setTimeout(r, 500)); recovered = await shot() === good; }
+        const after = await page.evaluate(() => window.errorsLate.length);
+        await page.evaluate(() => { window.late.map.destroy(); window.late.el.remove(); });
+        check('a glyph file that fails to load is reported once with onError and requested again, and its glyphs are drawn when the network is back (#2951)',
+            offlineShot !== good && failed >= 1 && retried > failed && errors.length === 1 && /glyphs/.test(errors[0]) && asked.late >= 1 && recovered && after === 1,
+            JSON.stringify({differsOffline: offlineShot !== good, failed, retried, errors, late: asked.late, recovered, after}));
+    } catch (e) { check('glyph file that fails: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // Labels without glyph files are drawn with a canvas, and the engine reads no pixels back to make them (#1841): in
 // Firefox, getImageData (and readPixels, convertToBlob) in a worker waits until the page thread is free, and the map
 // stops while the page is busy. The check counts these calls in the page and in every worker, for each renderer.

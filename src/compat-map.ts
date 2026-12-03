@@ -238,6 +238,8 @@ export class Map extends CoreMap {
      * `idle` follows a frame that drew them (#2134).
      */
     protected override holdIdle() { return this.customStarting; }
+    /** A glyph file that did not load is a warning, as in MapLibre GL JS, and not an `error` (the owner's decision on #2951). */
+    protected override glyphsFailed(error: Error) { console.warn(error.message); }
     private customStarting = false;
     /** The custom layers by id. A copy of the style (made when the map restores a lost WebGL context) gets them back from here. */
     private customs?: globalThis.Map<string, CustomLayerInterface>;

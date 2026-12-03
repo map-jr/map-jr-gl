@@ -2762,6 +2762,35 @@ for (const mode of renderers) {
         check(`[${mode}] addProtocol: a range of glyphs and a font file have the request type arrayBuffer, as in MapLibre GL JS (#1675)`,
             r.glyphs === 'arrayBuffer' && r.font === 'arrayBuffer', JSON.stringify(r));
     }
+    // #2951 (the owner's decision): a glyph file that fails fires no `error` in the compat entry, as in MapLibre GL JS. It
+    // writes one warning for each file, which names the URL and the status, and the file is still requested again.
+    if (mode === 'main') {
+        const own = await browser.newPage({viewport: {width: 400, height: 300}});
+        try {
+            const asked = {}, warned = [];
+            await own.route(/\/glyphs2951\//, route => { const u = new URL(route.request().url()).pathname; asked[u] = (asked[u] ?? 0) + 1; route.fulfill({status: 503, body: ''}); });
+            own.on('console', m => { if (m.type() === 'warning' && m.text().includes('glyphs2951')) warned.push(m.text()); });
+            await own.goto(`${origin}/style.json`);
+            const errors = await own.evaluate(async () => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), errors = [];
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:60'}));
+                const m = new mod.Map({container: el, center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, glyphs: '/glyphs2951/{fontstack}/{range}.pbf',
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'A\u0100', 'text-font': ['Test Sans']}}]}});
+                m.on('error', e => errors.push(String(e.error?.message ?? e.error)));
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 20000); });
+                // (The retries after 0.5 s, 1 s and 2 s have run after 4.5 s.)
+                await new Promise(r => setTimeout(r, 4500));
+                m.remove(); el.remove();
+                return errors;
+            });
+            const files = Object.keys(asked);
+            check('[compat] a glyph file that fails fires no error, warns once for each file with its URL and status, and is requested again (#2951)',
+                !errors.length && files.length === 2 && files.every(f => asked[f] >= 3) && warned.length === 2
+                && files.every(f => warned.filter(w => w.startsWith('[map-jr-gl]') && w.includes(f) && w.includes('503')).length === 1), JSON.stringify({errors, asked, warned}));
+        } catch (e) { check('[compat] glyph file that fails: the test run was completed', false, String(e.message).split('\n')[0]); }
+        await own.close();
+    }
     // #1191: the option `fonts` and `addFonts` of the compat `Map` take an object of font faces by `text-font` name, as `fonts` of the main API.
     if (mode === 'main') {
         const asked = [];

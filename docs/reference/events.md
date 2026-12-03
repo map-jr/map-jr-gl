@@ -93,6 +93,13 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
   - A status 4xx other than 404, a rejection by a custom protocol, an error of `transformRequest` and a raster or
     raster-dem tile whose image cannot be decoded are final: the tile is not requested again. A 404 is a tile that the server does
     not have, and it is not an error.
+- A glyph file (`glyphs` of the style) whose request fails is handled as follows:
+  - The main entry fires `error` once for the file, also for a 404. The compat entry
+    (`@map-jr/map-jr-gl/maplibre-compat`) fires no `error`: it writes one warning to the console for each file.
+  - The labels draw the characters of the file with the fonts of the device, and the map is idle without the file.
+  - A network error or an HTTP status 5xx requests the file again after 0.5 s, 1 s and 2 s, and then every 15 s, up
+    to 12 times. These requests run in the background and report nothing. When one of them loads the file, the labels
+    are drawn with its glyphs.
 - `data` fires with each `styledata` and `sourcedata`, and `dataloading` with each `styledataloading` and
   `sourcedataloading`. `styledata` has `dataType: 'style'`.
 - When new data of a GeoJSON source starts to load, `sourcedataloading` and `dataloading` have `sourceId`,
@@ -104,7 +111,7 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
   placed. Icons that the map draws from buffers are not counted: see [Markers and popups](../guide/markers-and-popups.md#keep-many-markers-fast).
 - `error` has the value that failed, which can be other than an `Error`. `onError` of the description receives the
   same errors as `Error` objects. Without `onError`, the map writes each error to the console.
-- The `error` of a request that failed (a style, a TileJSON, a sprite, an image, a font file or a tile) has the number
+- The `error` of a request that failed (a style, a TileJSON, a sprite, an image, a font file, a glyph file or a tile) has the number
   `status` (the HTTP status, or 0 when the request got no response) and the string `url` (the URL before
   `transformRequest` changes it). A timeout, a rejection by a protocol or by `transformRequest`, and a failure that is
   not a request have neither. The main entry gives plain `Error` objects, because the class `AJAXError` exists only in
