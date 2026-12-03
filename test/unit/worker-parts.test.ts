@@ -23,7 +23,7 @@ test('each part of the worker has its URL on the page, and the worker file expor
     }
 });
 
-test('a tile of a GeoJSON source that is asked for while the part loads waits for the data, and a part that fails is asked for once', async () => {
+test('a tile of a GeoJSON source that is asked for while the part loads waits for the data, and a part that failed is asked for again at its next use (#2950)', async () => {
     const asked: PartName[] = [];
     setPartLoader(async name => {
         asked.push(name);
@@ -36,9 +36,12 @@ test('a tile of a GeoJSON source that is asked for while the part loads waits fo
     b.setGeoJSON('g', {type: 'Point', coordinates: [10, 20]});
     const ir = await b.loadIR({id: 1, source: 'g', url: 'geojson://g/0/0/0', z: 0, overscaled: false});
     assert.ok(Object.keys(ir.layers).length > 0, JSON.stringify(ir));
-    await assert.rejects(part('dem'), /no dem part/);
-    await assert.rejects(part('dem'), /no dem part/);
+    const first = part('dem');
+    await assert.rejects(first, /no dem part/);
     assert.deepEqual(asked, ['geojson', 'dem']);
+    // (Calls that wait for the same try share it; a call after the failure starts a new try.)
+    await assert.rejects(part('dem'), /no dem part/);
+    assert.deepEqual(asked, ['geojson', 'dem', 'dem']);
 });
 
 test('a style that uses "within" loads its part once, and its tiles wait for the part and get its result (#1707)', async () => {

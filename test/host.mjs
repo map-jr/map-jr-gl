@@ -1481,6 +1481,24 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] two maps with one extend object both load its source`, sharedExtend.idles.every(Boolean) && sharedExtend.drawn.every(n => n > 0), JSON.stringify(sharedExtend));
 
+        // 3d. A part that failed to load once loads again at the next use (the engine on the main thread imports a chunk of its own, so only the worker file shows the requests): the first request of the file of the queries fails, and a later query finds features (#2950).
+        const queryPartTries = [];
+        const failQueryPart = r => { queryPartTries.push(r.request().url()); return queryPartTries.length === 1 ? r.abort() : r.continue(); };
+        await page.route(/map-jr-gl-worker-query[^/]*$/, failQueryPart);
+        const afterFailedPart = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-74.02, 40.70], [-73.99, 40.70], [-73.99, 40.72], [-74.02, 40.72], [-74.02, 40.70]]]}};
+            const host = t.lib.createMap(el, {style: t.style, initialView: {center: [-74.005, 40.71], zoom: 12}, renderer, attribution: false, onError: () => {}, sources: {retry: {type: 'geojson', data: square}}, layers: [{id: 'retry-fill', type: 'fill', source: 'retry'}]});
+            await t.idle(host, 8000).catch(() => {});
+            const out = [];
+            for (let i = 0; i < 4; i++) { out.push(await host.queryFeatures(undefined, {layers: ['retry-fill']}).then(f => f.length, () => -1)); if (out[i] > 0) break; await new Promise(r => setTimeout(r, 300)); }
+            host.destroy(); el.remove();
+            return out;
+        }, renderer);
+        await page.unroute(/map-jr-gl-worker-query[^/]*$/, failQueryPart);
+        check(`[${renderer}] a part of the worker that failed to load once loads again, so that a later query finds features (#2950)`,
+            (renderer === 'worker' ? queryPartTries.length >= 2 : true) && afterFailedPart.at(-1) > 0, JSON.stringify({queryPartTries, afterFailedPart}));
+
         // 3d. `radius` widens a query for what the style layers draw, as it widens a query of `querySource` (#12).
         const radius = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
