@@ -458,8 +458,17 @@ try {
                 const trigger = page.getByRole('button', {name: 'On this page'});
                 const list = page.locator('nav').filter({has: trigger});
                 const entries = list.locator('[data-slot="content"][data-state="open"] a');
-                await trigger.tap();
-                await entries.first().waitFor();
+                // A tap before the page has hydrated does nothing, and a slow runner can reach that state even after
+                // `networkidle`: tap again until the list is open, and never tap while it is already open (#3068).
+                for (let attempt = 1; ; attempt++) {
+                    if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.tap();
+                    try {
+                        await entries.first().waitFor({timeout: 5000});
+                        break;
+                    } catch (error) {
+                        if (attempt === 6) throw error;
+                    }
+                }
                 await page.waitForTimeout(300);
                 const box = await list.boundingBox();
                 if (type === chromium) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
