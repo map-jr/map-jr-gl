@@ -1,5 +1,5 @@
-// For the hourly dispatcher (#2580; "The hourly dispatcher" in docs/agents/coordinating.md): one plan of what a fresh
-// coordinator session does in its round.
+// For a coordinator ("Taking issues" in docs/agents/coordinating.md): one plan of the open pull requests and of the
+// issues that are ready for a worker.
 //   node scripts/agents/dispatch.mjs          the plan in plain text
 //   node scripts/agents/dispatch.mjs --json   the same plan as JSON
 //   --repo owner/name selects another repository; --help prints this text.
@@ -17,7 +17,7 @@
 //    with an open pull request, a ready cluster, a cluster or an issue with the label `in progress`, or a ready issue before it. They are ranked by priority, then oldest
 //    first, each with a branch name and the model of its worker.
 // 4. The claims: an issue with the label `in progress` (CLAIM) that no open pull request names, labeled more than
-//    3 hours ago. Its worker has ended, so the round removes the label.
+//    3 hours ago. Its worker has ended, so the coordinator removes the label.
 // 5. The "Found" lines of the pull requests merged in the last day (the section or the line "Found" of the body)
 //    that have no issue yet by a search of their title: candidates that the session files.
 // It needs `gh` with access to the repository and uses only REST (`gh api`): GraphQL is blocked in cloud sessions.
@@ -26,7 +26,7 @@ import {fileURLToPath} from 'node:url';
 import {headState} from './prs.mjs';
 
 const HELP = `Usage: node scripts/agents/dispatch.mjs [--json] [--repo owner/name] [--help]
-Prints the plan of one round of the hourly dispatcher: the open pull requests with their action, the cluster issues
+Prints the plan of the coordinator: the open pull requests with their action, the cluster issues
 and the single issues that are ready to start and how many may start now, the labels "in progress" to remove, and the
 "Found" lines of the last day that have no issue yet.`;
 
@@ -73,9 +73,9 @@ export function foundLines(body) {
 /** The title of a Found line: the text before the first `|`. */
 export const foundTitle = line => line.split('|')[0].replace(/^Symptom of #\d+:\s*/, '').trim();
 
-/** The label that a round puts on an issue when it starts its worker, and removes when the worker ends with no pull request. */
+/** The label that the coordinator puts on an issue when it starts its worker, and removes when the worker ends with no pull request. */
 export const CLAIM = 'in progress';
-/** Labels that keep an issue from a worker of the dispatcher. */
+/** Labels that keep an issue from a worker of the coordinator. */
 export const HOLD = new Set(['parked', 'needs: owner', 'unverified', CLAIM, 'wontfix', 'duplicate', 'invalid', 'question']);
 /** Words of a title that name a device, a system or a browser that a worker cannot check on the cloud machine (it has Chromium only). */
 const DEVICE = /\b(iPhone|iPad|iOS|Safari|WebKit|Firefox|macOS|Windows|Android|Mac|M4|device)\b/i;
