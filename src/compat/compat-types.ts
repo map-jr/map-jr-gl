@@ -87,7 +87,7 @@ export type MapOptions = Omit<CoreMapOptions, 'dragPan' | 'dragRotate' | 'paddin
     bearingSnap?: number;
     /** No effect: ideographs use the font list of the style. */
     localIdeographFontFamily?: string | false;
-    /** No effect. */
+    /** The skirts at the edges of terrain tiles: `"auto"` (the default) hangs them a fifth of a tile at the zoom of the view, and `"none"` draws none. A number has no effect and warns. */
     terrainSkirtLength?: 'auto' | 'none' | number;
     /** No effect: labels show and hide without a fade. */
     fadeDuration?: number;

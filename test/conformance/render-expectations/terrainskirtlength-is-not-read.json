@@ -1,7 +1,0 @@
-{
-  "label": "terrainSkirtLength is not read",
-  "decision": "later",
-  "issue": 1788,
-  "reason": "The option terrainSkirtLength has no effect. In terrain/skirts-auto MapLibre GL JS draws its skirts of the default length \"auto\", and this library draws the image of terrain/skirts-none (0.3% of pixels differ from it; #2725).",
-  "pattern": "^terrain/skirts-auto$"
-}

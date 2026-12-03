@@ -1417,7 +1417,7 @@
 "terrain/occlusion-debug": "match",
 "terrain/pitched-world": "match",
 "terrain/rtt-mipmap-minification/pitch-70": "match",
-"terrain/skirts-auto": "differ",
+"terrain/skirts-auto": "match",
 "terrain/skirts-none": "match",
 "terrain/symbol": "match",
 "terrain/symbol-add-terrain": "near",

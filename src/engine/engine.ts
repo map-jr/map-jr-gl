@@ -35,6 +35,8 @@ export interface EngineOptions extends CameraOptions {
     noExpiry?: boolean;
     /** The labels of each source collide only with labels of the same source (`crossSourceCollisions: false` of the compat entry). */
     bySource?: boolean;
+    /** Terrain tiles have no skirts (`terrainSkirtLength: "none"` of the compat entry). */
+    noSkirt?: boolean;
 }
 export interface FeatureQuery { radius: number; zoom?: number; sources?: string[]; sourceLayers?: string[]; filter?: unknown; geometry?: boolean }
 export type Command =
@@ -451,6 +453,7 @@ export class Engine {
         this.emit = oncePerPart(emit);
         this.noExpiry = o.noExpiry;
         this.bySource = o.bySource;
+        this.noSkirt = o.noSkirt;
         this.renderer = new GLRenderer(canvas, o.antialias);
         this.renderer.iconOf = this.icon;
         (canvas as EventTarget).addEventListener('webglcontextlost', () => { if (!this.lost) { this.lost = true; this.emit({type: 'contextlost'}); } }); // (not when the map itself freed the context)
@@ -1842,7 +1845,7 @@ export class Engine {
         t.expires = t.late ? now + 1000 * 2 ** Math.min(t.late - 1, 20) : at;
     }
     /** One timer for the next tile to expire: a frame then requests it again (see `refresh`). */
-    private wakeAt = 0; private wakeTimer?: ReturnType<typeof setTimeout>; private noExpiry?: boolean; private bySource?: boolean;
+    private wakeAt = 0; private wakeTimer?: ReturnType<typeof setTimeout>; private noExpiry?: boolean; private bySource?: boolean; private noSkirt?: boolean;
     private wake(at: number) {
         if (this.wakeAt && this.wakeAt <= at) return;
         this.wakeAt = at;
@@ -2360,7 +2363,8 @@ export class Engine {
         const behind = hold || this.renderer.render({tr, layers: this.layers, items, labels, atlas: this.atlas, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
-            terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!} : undefined});
+            // (`noSkirt` is read by drawTerrain; the type of the scene is in gl.ts.)
+            terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, ...{noSkirt: this.noSkirt}} : undefined});
 
         if (cameraChanged || animating !== this.moving) {
             this.lastCamera = camera;
