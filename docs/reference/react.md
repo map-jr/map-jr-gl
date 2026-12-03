@@ -233,11 +233,7 @@ export default async function Page() {
   );
   return (
     <div style={{height: 500}}>
-      <MapJr
-        mapStyle={style}
-        initialView={initialView}
-        firstView={firstView}
-      />
+      <MapJr mapStyle={style} initialView={initialView} firstView={firstView} />
     </div>
   );
 }

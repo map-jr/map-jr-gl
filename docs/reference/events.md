@@ -229,8 +229,12 @@ React component. The map passes an object each time, also when the error belongs
 import {createMap} from '@map-jr/map-jr-gl';
 
 createMap('map', {
-    style: 'https://demotiles.maplibre.org/style.json',
-    onError: (error, {sourceId}) => console.warn(sourceId ? `the source "${sourceId}" failed:` : 'the map failed:', error.message),
+  style: 'https://demotiles.maplibre.org/style.json',
+  onError: (error, {sourceId}) =>
+    console.warn(
+      sourceId ? `the source "${sourceId}" failed:` : 'the map failed:',
+      error.message,
+    ),
 });
 ```
 

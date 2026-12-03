@@ -487,7 +487,8 @@ string in `images`, in `metadata["map-jr:images"]` of the style, or in `addImage
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
 
-const dot = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="{{color}}" stroke="#000"/></svg>';
+const dot =
+  '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="{{color}}" stroke="#000"/></svg>';
 
 createMap('map', {
   style: 'https://styles.map-jr.org/1/elevation-zero.json',
@@ -497,8 +498,16 @@ createMap('map', {
     places: {
       type: 'FeatureCollection',
       features: [
-        {type: 'Feature', properties: {kind: 'school'}, geometry: {type: 'Point', coordinates: [-74.006, 40.7128]}},
-        {type: 'Feature', properties: {kind: 'park'}, geometry: {type: 'Point', coordinates: [-73.996, 40.7158]}},
+        {
+          type: 'Feature',
+          properties: {kind: 'school'},
+          geometry: {type: 'Point', coordinates: [-74.006, 40.7128]},
+        },
+        {
+          type: 'Feature',
+          properties: {kind: 'park'},
+          geometry: {type: 'Point', coordinates: [-73.996, 40.7158]},
+        },
       ],
     },
   },
@@ -508,7 +517,15 @@ createMap('map', {
       type: 'symbol',
       source: 'places',
       layout: {
-        'icon-image': ['image', 'dot', {params: {color: ['match', ['get', 'kind'], 'school', '#d6453d', '#2e7d32']}}],
+        'icon-image': [
+          'image',
+          'dot',
+          {
+            params: {
+              color: ['match', ['get', 'kind'], 'school', '#d6453d', '#2e7d32'],
+            },
+          },
+        ],
       },
     },
   ],
