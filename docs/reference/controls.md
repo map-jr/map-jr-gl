@@ -241,9 +241,18 @@ const map = createMap('map', {
   controls: [
     styles({
       entries: [
-        {label: 'Elevation', style: 'https://styles.map-jr.org/1/elevation-zero.json'},
-        {label: 'Positron', style: 'https://styles.map-jr.org/1/openfreemap-positron.json'},
-        {label: 'Dark', style: 'https://styles.map-jr.org/1/openfreemap-dark.json'},
+        {
+          label: 'Elevation',
+          style: 'https://styles.map-jr.org/1/elevation-zero.json',
+        },
+        {
+          label: 'Positron',
+          style: 'https://styles.map-jr.org/1/openfreemap-positron.json',
+        },
+        {
+          label: 'Dark',
+          style: 'https://styles.map-jr.org/1/openfreemap-dark.json',
+        },
       ],
       onStyleChange: entry => console.log('The map shows', entry.label),
     }),
@@ -301,10 +310,20 @@ const map = createMap('map', {
   controls: [
     styles({
       entries: [
-        {label: 'Positron', style: 'https://styles.map-jr.org/1/openfreemap-positron.json'},
-        {label: 'Dark', style: 'https://styles.map-jr.org/1/openfreemap-dark.json'},
+        {
+          label: 'Positron',
+          style: 'https://styles.map-jr.org/1/openfreemap-positron.json',
+        },
+        {
+          label: 'Dark',
+          style: 'https://styles.map-jr.org/1/openfreemap-dark.json',
+        },
       ],
-      preview: {style: style => { style.layers = style.layers.filter(layer => layer.type !== 'symbol'); }},
+      preview: {
+        style: style => {
+          style.layers = style.layers.filter(layer => layer.type !== 'symbol');
+        },
+      },
     }),
   ],
 });
@@ -335,7 +354,11 @@ const map = createMap('map', {
       entries: [
         {label: 'Elevation', style: elevation},
         {label: 'Elevation flat', style: elevation, terrain: null},
-        {label: 'Radar', style: 'https://styles.map-jr.org/1/elevation-radar.json', globalState: {relief: false}},
+        {
+          label: 'Radar',
+          style: 'https://styles.map-jr.org/1/elevation-radar.json',
+          globalState: {relief: false},
+        },
       ],
     }),
   ],
@@ -436,9 +459,23 @@ const map = createMap('map', {
   controls: [
     styles({
       entries: [
-        {label: 'Elevation', style: base + 'elevation.json', colorSchemes: true},
-        {label: 'Elevation zero', style: base + 'elevation-zero.json', colorSchemes: true},
-        {label: 'Positron and Dark', style: {light: base + 'openfreemap-positron.json', dark: base + 'openfreemap-dark.json'}},
+        {
+          label: 'Elevation',
+          style: base + 'elevation.json',
+          colorSchemes: true,
+        },
+        {
+          label: 'Elevation zero',
+          style: base + 'elevation-zero.json',
+          colorSchemes: true,
+        },
+        {
+          label: 'Positron and Dark',
+          style: {
+            light: base + 'openfreemap-positron.json',
+            dark: base + 'openfreemap-dark.json',
+          },
+        },
       ],
     }),
   ],

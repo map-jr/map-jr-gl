@@ -277,7 +277,9 @@ labels of the first view are where the map draws them when it takes over. These 
 ## `renderFirstView`
 
 ```ts
-renderFirstView(options: FirstViewOptions): Promise<FirstViewResult>
+renderFirstView(
+  options: FirstViewOptions,
+): Promise<FirstViewResult>
 ```
 
 Returns a [`FirstViewResult`](#firstviewresult). Its `html` is the first view of a map: the SVG of `renderToSVG`, and
