@@ -739,6 +739,49 @@ export default async function labelQueries({page, mode}) {
         check('[compat] queryRenderedFeatures at once has the shown labels of a GeoJSON symbol layer and finds a map-aligned icon on the globe where the awaited result does, with both renderers (#2587)',
             ['main', 'worker'].every(r => symbolsAtOnce[r].awaited > 20 && symbolsAtOnce[r].awaited < 200 && symbolsAtOnce[r].same && symbolsAtOnce[r].extra === 0
                 && symbolsAtOnce['globe ' + r].awaited > 20 && symbolsAtOnce['globe ' + r].differ === 0), JSON.stringify(symbolsAtOnce));
+        // While the camera zooms in, a symbol layer whose minzoom the zoom has just reached waits until the zoom passes it by a
+        // quarter of a level or the camera stops, as MapLibre GL JS shows such a layer only with the tiles of its level. Before,
+        // it showed at its minzoom with the labels of the tiles of the level before, and a bus stop of Liberty swapped to its
+        // larger form for about 100 ms (#3057). The red icon of the layer `late` (minzoom 15) is read from the canvas in each
+        // `render` event of a zoom from 14.5 to 15.6, and of a zoom from 14.5 to 15.1, after which it shows at rest. (An icon
+        // that may overlap is drawn from the buffers of the tile and is not placed: it shows at the minzoom.)
+        const minzoomWait = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            const pad = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+                const m = new mod.Map({container: el, renderer, center: [10, 50], zoom: 14.5, attributionControl: false, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [10, 50]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'late', type: 'symbol', source: 'p', minzoom: 15, layout: {'icon-image': 'red'}}]}});
+                const red = new Uint8Array(40 * 40 * 4);
+                for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
+                m.addImage('red', {width: 40, height: 40, data: red});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                // (The zoom of each frame in which the icon shows, read in the frame's `render` event.)
+                let moving = false, shown = [];
+                const onRender = () => { const c = m.getCanvas(); pad.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1); if (moving && pad.getImageData(0, 0, 1, 1).data[1] < 230) shown.push(+m.getZoom().toFixed(3)); };
+                m.on('render', onRender);
+                const zoomTo = async zoom => {
+                    shown = []; moving = true;
+                    const ended = new Promise(r => m.once('moveend', r));
+                    m.easeTo({zoom, duration: 2000, easing: t => t});
+                    await ended; moving = false;
+                    await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                    const c = m.getCanvas(); pad.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1);
+                    return {first: shown[0] ?? null, atRest: pad.getImageData(0, 0, 1, 1).data[1] < 230};
+                };
+                const far = await zoomTo(15.6);
+                m.jumpTo({zoom: 14.5});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                out[renderer] = {far, near: await zoomTo(15.1)};
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] while the camera zooms in, a symbol layer shows a quarter of a level past its minzoom or when the camera stops, and not at its minzoom, with both renderers (#3057)',
+            ['main', 'worker'].every(r => minzoomWait[r].far.first >= 15.25 && minzoomWait[r].far.atRest && minzoomWait[r].near.first === null && minzoomWait[r].near.atRest), JSON.stringify(minzoomWait));
         // A label with an icon and text on a curved line draws both, as MapLibre GL JS does: the icon at the anchor and
         // the text bent along the line (#1732). The line is an arc of about 180 pixels radius with the label at its top
         // (`line-center`), inside one tile so that no tile cuts it, and the ends of the text are lower on the screen than its middle.
