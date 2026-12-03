@@ -593,7 +593,7 @@ function outOfReach(l: LabelSrc, ox: number, oy: number, size: number, pad: numb
     return ox > (t ? x + y : x) * size + px || oy > (t ? x + y : y) * size + px;
 }
 
-const PAUSE_EVERY = 8;
+const PAUSE_EVERY = 4;
 
 /** Places the labels in one piece: see `placing`, which takes the same arguments. */
 export function placeLabels(...args: Parameters<typeof placing>): Placed[] {
@@ -622,7 +622,8 @@ export function* placing(
     pause?: () => boolean,
 ): Generator<void, Placed[]> {
     const out: Placed[] = [], seen = new SameText(), far = tr.depthRange()[1];
-    // (`pause` is asked every PAUSE_EVERY labels: a label takes a few microseconds, a call of the clock less, but not nothing.)
+    // (`pause` is asked every PAUSE_EVERY labels, and not after each: a call of the clock costs less than a label, but not
+    // nothing. A label whose text is not shaped yet takes much longer than one whose text is.)
     let count = 0;
     // The tiles are placed in the order of MapLibre GL JS: the deepest level first, then by world copy, x and y. Where
     // the labels of two tiles collide, the same one wins (#2511). (The tiles of the view come nearest first.)
