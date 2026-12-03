@@ -2521,7 +2521,7 @@ export class Map {
         // Touch gestures, matching MapLibre's set: one-finger pan, pinch to zoom and (past a threshold) rotate,
         // two fingers moving vertically together to tilt, double-tap to zoom in, two-finger tap to zoom out, and
         // double-tap-then-drag to zoom with one hand.
-        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; start: {x: number; y: number}[]; t0: number; travel: number} | null = null;
+        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean} | null = null;
         let lastTap = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
         // With `cooperativeGestures`, a touch that stays one finger is blocked and reported (the hint). The report waits
         // 150 ms from the first finger, because a hand puts its two fingers down one after the other (iOS, #1687), and a
@@ -2581,7 +2581,13 @@ export class Map {
                 tapDrag = null;
                 pinchFrom = undefined; pinchMoved.clear(); pinchZ = this.tr.zoom; pinchB = this.tr.bearing; pinchSamples = [];
                 gesture = {mode: 'undecided', dist: f.dist, angle: f.angle, startAngle: f.angle, rotating: false, mid: f.mid, sum: {x: 0, y: 0}, start: [{...f.a}, {...f.b}], t0: now, travel: 0};
-            }
+            } else if (pointers.size === 3 && this.gated) {
+                // With `cooperativeGestures`, three fingers tilt, as in MapLibre GL JS, which measures the first two (#1762). The
+                // fingers of a hand land one after the other, so the gesture is decided again from where the first two are now.
+                const f = twoFingers();
+                pinchFrom = undefined; pinchMoved.clear(); pinchSamples = []; samples = []; rest();
+                gesture = {mode: 'undecided', dist: f.dist, angle: f.angle, startAngle: f.angle, rotating: false, mid: f.mid, sum: {x: 0, y: 0}, start: [{...f.a}, {...f.b}], t0: now, travel: 0, three: true};
+            } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
         });
         listen('pointermove', e => {
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
@@ -2608,7 +2614,7 @@ export class Map {
                 Object.assign(box.el.style, {left: Math.min(box.x, p.x) + 'px', top: Math.min(box.y, p.y) + 'px', width: Math.abs(p.x - box.x) + 'px', height: Math.abs(p.y - box.y) + 'px'});
                 return;
             }
-            if (pointers.size === 2 && gesture) {
+            if (gesture && (pointers.size === 2 || (pointers.size === 3 && gesture.three && this.gated))) {
                 const g = gesture, f = twoFingers();
                 g.travel += Math.abs(dx) + Math.abs(dy);
                 // Decide what the gesture is once both fingers have moved (events arrive one finger at a time).
@@ -2617,8 +2623,8 @@ export class Map {
                     // Tilt: both fingers travel vertically in the same direction while staying side by side.
                     const da = f.a.y - g.start[0].y, db = f.b.y - g.start[1].y, sideways = Math.abs(f.a.x - g.start[0].x) + Math.abs(f.b.x - g.start[1].x);
                     const together = Math.sign(da) === Math.sign(db) && Math.abs(da) > 4 && Math.abs(db) > 4 && sideways < Math.abs(da) + Math.abs(db);
-                    // (With `cooperativeGestures`, two fingers move the map and do not tilt it: MapLibre GL JS tilts with three there; #1687.)
-                    g.mode = together && !this.gated && Math.abs(f.a.y - f.b.y) < 120 && Math.abs(f.dist - g.dist) < 12 ? 'pitch' : 'pinch';
+                    // (With `cooperativeGestures`, two fingers move the map and do not tilt it, and three tilt it, as in MapLibre GL JS; #1687.)
+                    g.mode = together && (!this.gated || g.three) && Math.abs(f.a.y - f.b.y) < 120 && Math.abs(f.dist - g.dist) < 12 ? 'pitch' : 'pinch';
                     this.dragging = true;
                 }
                 const drag = () => { if (!this.dragged) this.fire('dragstart', {originalEvent: e}); this.dragged = true; this.fire('drag', {originalEvent: e}); };
@@ -2750,7 +2756,7 @@ export class Map {
             if (gesture && gesture.mode !== 'undecided' && pointers.size === 1 && this.dragged) axesFrame = requestAnimationFrame(() => { axesFrame = 0; if (pointers.size === 1 && this.dragging && !this.removed) this.endAxes(); });
             if (gesture) {
                 // Two fingers down and up again quickly, without moving: zoom out.
-                if (gesture.mode === 'undecided' && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.tr.zoom - 1, aroundPoint: [gesture.mid.x, gesture.mid.y], duration: 300});
+                if (gesture.mode === 'undecided' && !gesture.three && now - gesture.t0 < 300 && gesture.travel < 12 && this.touchZoomRotate.isEnabled()) this.easeTo({zoom: this.tr.zoom - 1, aroundPoint: [gesture.mid.x, gesture.mid.y], duration: 300});
                 lastMid = gesture.mid;
                 gesture = null;
                 pinched = true;
