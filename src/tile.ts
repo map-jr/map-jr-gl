@@ -242,7 +242,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         // (The `maxzoom` of a layer is checked at the zoom of the tile, not at the over-zoomed zoom: the map hides the layer
         // by its own zoom, and a tile built at zoom 16 is shown at 15.5 until it is built again, #994.)
         if (L.maxzoom <= z) continue;
-        const vl = vt[L.sourceLayer ?? GEOJSON_LAYER];
+        // (A layer of the tile has this name: a `source-layer` such as "constructor" names no member of every object.)
+        const from = L.sourceLayer ?? GEOJSON_LAYER, vl = Object.hasOwn(vt, from) ? vt[from] : undefined;
         if (!vl) continue;
         const p = L.p;
 

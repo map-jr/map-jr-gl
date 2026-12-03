@@ -149,7 +149,7 @@ BSD-3-Clause.
   A drag on the globe (`drag` in `src/globe.ts`) follows `versorSetLocationAtPoint` and `panSurfaceLocation` in
   `globe_utils.ts`: the rotation from the last pointer to the new one, the eased curve near the edge of the globe, and
   the dial near a pole. The fling follows `computeGlobePanCenter` in the same file, and the latitude that the center
-  can reach follows `_getMaxLatitude` in `vertical_perspective_transform.ts`. The size of the globe during `jumpTo`, `easeTo` and `flyTo` follows `getZoomAdjustment` and `VerticalPerspectiveCameraHelper` (`vertical_perspective_camera_helper.ts`): the zoom of the same size at the equator, the length of a flight on the great circle, and the way of the center (`interpolateLngLatForGlobe`). The size of text along a line on the globe follows `getPitchedTextCorrection` in `vertical_perspective_transform.ts`. The code is new.
+  can reach follows `_getMaxLatitude` in `vertical_perspective_transform.ts`. The size of the globe during `jumpTo`, `easeTo` and `flyTo` follows `getZoomAdjustment` and `VerticalPerspectiveCameraHelper` (`vertical_perspective_camera_helper.ts`): the zoom of the same size at the equator, the length of a flight on the great circle, and the way of the center (`interpolateLngLatForGlobe`). The size of text along a line on the globe follows `getPitchedTextCorrection` in `vertical_perspective_transform.ts`. The code is new, except two pieces of `src/globe.ts` that are close translations of MapLibre GL JS 6.20 (BSD-3-Clause), the notice being in `THIRD-PARTY-LICENSES.md`: the handover from the exact pointer ray to the eased angle near the edge of the globe (the constants and the formula of the lines after `handoverAngle` in `vertical_perspective_camera_solver.ts`, in the function that finds the location of a screen point), and the solution for the scale that fits a point against one side of the padding, with its test of the sides and of an invalid result (`vertical_perspective_camera_motions.ts`, the function that solves `t` for a vector).
 - The tests of MapLibre GL JS and of the MapLibre style specification measure the compatibility of this library.
   The tests are not part of this repository. The test commands download them. `test/conformance/render.mjs` applies
   the operations of a render test in the order and with the arguments of `applyOperations` in
@@ -180,7 +180,9 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   The code in this library is new.
 - [geojson-vt](https://github.com/mapbox/geojson-vt) (ISC, Mapbox): the method that simplifies the lines and polygons
   of a GeoJSON source for each zoom level (`tolerance`), and leaves out the lines and rings smaller than the tolerance.
-  The code in this library is new.
+  The code in this library is new, except `segDist` in `src/geojson.ts`, the squared distance of a point to a segment,
+  which is a close translation of `getSqSegDist` in `src/simplify.js` of geojson-vt 5.0.4 (the same steps in the same
+  order, with other names); the notice is in `THIRD-PARTY-LICENSES.md`.
 - [@mapbox/point-geometry](https://github.com/mapbox/point-geometry) (ISC, Mapbox): the `Point` class of the
   compat entry has the names and results of its methods. The code in this library is new.
 - [maplibre-contour](https://github.com/onthegomap/maplibre-contour) (BSD-3-Clause): the form of the `thresholds`

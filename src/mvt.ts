@@ -95,6 +95,7 @@ export class VTFeature {
             len--;
             if (cmd === 1 || cmd === 2) {
                 x += p.svarint();
+                if (p.pos >= p.end) break; // (a geometry that ends in the middle of a point)
                 y += p.svarint();
                 if (cmd === 1 && this.type !== 1) close();
                 coords.push(clampI16(Math.round(x * scale)), clampI16(Math.round(y * scale)));
@@ -126,7 +127,7 @@ export class VTLayer {
             const tag = p.varint(), field = tag >> 3;
             if (field === 1) { const s = p.sub(); this.name = utf8.decode(s.buf.subarray(s.pos, s.end)); } else if (field === 2) feats.push(p.sub());
             else if (field === 3) { const s = p.sub(); this.keys.push(utf8.decode(s.buf.subarray(s.pos, s.end))); } else if (field === 4) this.values.push(readValue(p.sub()));
-            else if (field === 5) this.extent = p.varint();
+            else if (field === 5) this.extent = p.varint() || 4096; // (an extent of 0 would give coordinates that are no numbers)
             else p.skip(tag & 7);
         }
         for (const f of feats) this.features.push(new VTFeature(f, this));
@@ -153,7 +154,8 @@ function readValue(p: Pbf): any {
  */
 export function decodeVectorTile(bytes: Uint8Array, promoteId?: string | Record<string, string>): Record<string, VTLayer> {
     const p = new Pbf(bytes);
-    const layers: Record<string, VTLayer> = {};
+    // (No prototype: a layer of a tile can have the name `__proto__`.)
+    const layers: Record<string, VTLayer> = Object.create(null);
     while (p.pos < p.end) {
         const tag = p.varint();
         // (Some programs give a tile in a larger buffer, with zeros after its end. No field has the number 0.)
