@@ -156,12 +156,18 @@ function partsFor(style: ResolvedStyle): PartName[] {
     return [...out];
 }
 
+/** The rules of the layers of one source, as `sourceSignature` makes its text from them. */
+interface RuleSet { /** What the text has after the rules of the layers: the globe, and the global state that a layer reads. */ tail: string; /** The type of each layer and the text of its rules, by its id. */ byId: Map<string, [string, string]> }
+/** More of `TileState`: the layers whose rules changed since the tile was built, when they can be built again alone (see `changedLayers`); `stateStale` is set with it. */
+interface TileState { part?: string[] }
+/** The types of the layers whose buffers in a tile can be built again alone (see `rebuildState`). */
+const ALONE = /^(fill|line|circle|heatmap|fill-extrusion)$/;
 /**
  * Describes what a source's tiles depend on: first the source itself, then everything about its layers that is baked
  * into tile buffers (filters, layout, and paint values that vary per feature). Paint values that are the same for a
  * whole layer are applied at draw time, so changing them needs no new tiles.
  */
-function sourceSignature(style: ResolvedStyle, name: string): [string, string] {
+function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules of each layer by its id (the type, and the text of its rules), and what follows them in the text. */ parts?: (set: RuleSet) => void): [string, string] {
     const src = style.sources[name] as any;
     // (3D terrain is not part of this: an elevation tile keeps its heights, so that terrain goes on and off with the
     // tiles that are there. See `ground`. New data of a GeoJSON source is not part of it either: see `newData`.)
@@ -172,8 +178,9 @@ function sourceSignature(style: ResolvedStyle, name: string): [string, string] {
     const layers = style.layers.filter(l => l.source === name).map(l => layerRules(l)).sort((a, b) => (a[0] as string) < (b[0] as string) ? -1 : 1);
     // Layers that read global state are rebuilt when it changes. A tile for a globe is cut along a grid (subdivide.ts),
     // so a change between the globe and Mercator builds the tiles again.
-    const json = JSON.stringify(layers) + (globeStops(style.projection?.type) ? 'globe' : '');
-    return [source, json.includes('"global-state"') ? json + JSON.stringify(style.state ?? {}) : json];
+    const json = JSON.stringify(layers) + (globeStops(style.projection?.type) ? 'globe' : ''), text = json.includes('"global-state"') ? json + JSON.stringify(style.state ?? {}) : json;
+    parts?.({tail: (globeStops(style.projection?.type) ? 'globe' : '') + (json.includes('"global-state"') ? JSON.stringify(style.state ?? {}) : ''), byId: new Map(layers.map(l => [l[0] as string, [l[1] as string, JSON.stringify(l)]]))});
+    return [source, text];
 }
 
 interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: Float32Array; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile arrived (`performance.now()`): a raster tile fades in from then (see `fadeIn`). */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean }
@@ -825,7 +832,7 @@ export class Engine {
             if (text !== this.sentContours) { this.sentContours = text; for (const b of this.backends) b.setContours(contours, ids, mlt); }
             // Only tiles whose contents the change can affect are touched. A changed source starts over; changed
             // layers rebuild their source's tiles in place, so the old ones stay on screen until the new are ready.
-            const sigs = new Map(Object.keys(style.sources).map(name => [name, sourceSignature(style, name)]));
+            const sigs = new Map(Object.keys(style.sources).map(name => { let set: RuleSet | undefined; const sig = sourceSignature(style, name, r => set = r); if (set) this.keepRules(sig[1], set); return [name, sig]; }));
             // The tile workers build tiles with the rules of the layers. A change that no tile depends on (a paint value
             // that is the same for the whole layer) does not go to them.
             const rules = JSON.stringify([...sigs].map(([name, s]) => [name, s[1]]));
@@ -841,7 +848,17 @@ export class Engine {
                     // A stale tile that is not on screen goes: kept, it would stand in for a tile of another zoom,
                     // drawn with the rules before until its rebuild arrives (#550).
                     if (stale && t.state === 'ok' && !t.rebuilding && t.used < this.frameNo - 1) this.dropTile(key, t);
-                    else if (stale !== !!t.stale) { t.stale = stale; t.rev = ++this.tilesVersion; }
+                    else {
+                        // Where the rules of a few layers changed, and each of them has buffers of its own in the tile,
+                        // only these layers are built again (`rebuildState`): a new filter of one layer built every
+                        // layer of every tile of the source, about a hundred layers of a street map.
+                        const part = stale && t.state === 'ok' && !t.rebuilding && !t.stale && t.gl && t.band !== undefined ? this.changedLayers(t.rules!, now[1]) : null;
+                        // (A tile that waited for such a build and has the rules of now again, or is built in full, waits for it no more.)
+                        if (t.part && !part && (this.stateLog.get(name)?.count ?? 0) === (t.stateSeen ?? 0)) t.stateStale = false;
+                        t.part = part ?? undefined;
+                        if (part) { t.stateStale = true; t.rev = ++this.tilesVersion; }
+                        else if (stale !== !!t.stale) { t.stale = stale; t.rev = ++this.tilesVersion; }
+                    }
                 }
             }
             this.sourceSigs = sigs;
@@ -1582,6 +1599,7 @@ export class Engine {
         // (A tile that is not built again in full gets the layers that read feature state, when that changed.)
         if (!t.stale && (t.band === this.buildZoom(source, id) || (this.contourWait ||= this.frameTime - this.zoomMovedAt <= CONTOUR_WAIT))) return void (t.stateStale && this.rebuildState(source, id, key, t));
         t.stale = t.stateStale = false;
+        t.part = undefined;
         t.stateSeen = this.stateLog.get(source)?.count ?? 0;
         this.rebuild(source, id, key, t);
     }
@@ -1604,24 +1622,56 @@ export class Engine {
     /** For each source, how many keys of feature state have changed, and the last of them (see `STATE_LOG`). */
     private stateLog = new Map<string, {count: number; keys: string[]}>();
 
+    /** The rules of the layers of the last styles, by the text that a tile keeps as its rules (see `sourceSignature`). */
+    private ruleSets = new Map<string, RuleSet>();
+    private keepRules(text: string, set: RuleSet) {
+        this.ruleSets.delete(text);
+        this.ruleSets.set(text, set);
+        if (this.ruleSets.size > 24) this.ruleSets.delete(this.ruleSets.keys().next().value!);
+    }
+    /**
+     * The layers whose rules differ between two texts of rules of one source, when a tile that was built for `was` gets
+     * the rules `now` with a build of these layers alone: the two have the same layers, each changed layer is a fill, a
+     * line, a circle, a heatmap or a fill extrusion before and after, and they are at most half of the layers. Null
+     * otherwise: the tile is then built in full.
+     */
+    private changedLayers(was: string, now: string): string[] | null {
+        const a = this.ruleSets.get(was), b = this.ruleSets.get(now), ids: string[] = [];
+        if (!a || !b || a.tail !== b.tail || a.byId.size !== b.byId.size) return null;
+        for (const [id, [type, text]] of b.byId) {
+            const old = a.byId.get(id);
+            if (!old) return null;
+            if (old[1] === text) continue;
+            if (!ALONE.test(type) || !ALONE.test(old[0])) return null;
+            ids.push(id);
+        }
+        return ids.length && ids.length * 2 <= b.byId.size ? ids : null;
+    }
+
     /**
      * Builds the layers of a tile that read feature state again, in place of all its layers, and puts their buffers in
      * place of the old ones. The tile worker gets the keys that changed since the tile had them, when the log still has
      * them, and builds nothing for a tile with none of these features.
      */
     private rebuildState(source: string, id: TileID, key: string, t: TileState) {
-        const layers = this.stateLayers(source), log = this.stateLog.get(source);
+        // (With `part`, the layers whose rules changed are built too, for every feature, and the tile then has the rules of now.)
+        const part = t.part, rules = this.sourceSigs.get(source)?.[1], log = this.stateLog.get(source) ?? (part && {count: t.stateSeen ?? 0, keys: []});
+        // (The state of the tile is that of now when the tile has seen each change of it: no layer is built for the state then.)
+        const read = !part || t.stateSeen !== log!.count ? this.stateLayers(source) : [];
         // (The style changed since the state did, and a symbol layer reads it now: the tile is built in full in the next frame.)
-        if (!layers || !log) { t.stateStale = false; t.stale = true; return this.repaint(); }
+        if (!read || !log) { t.stateStale = false; t.part = undefined; t.stale = true; return this.repaint(); }
+        const layers = part ? [...new Set([...part, ...read])] : read;
         const first = log.count - log.keys.length, seen = t.stateSeen, upTo = log.count;
         const backend = this.backends[t.backend ?? this.nextBackend++ % this.backends.length];
         t.stateStale = false;
+        t.part = undefined;
         t.rebuilding = true;
         this.tapTile(key, 'rebuild');
-        backend.load({...this.build(this.nextReq++, source, id, t, true), again: true, state: {layers, changed: seen !== undefined && seen >= first ? log.keys.slice(seen - first) : undefined}}).then(tile => {
+        backend.load({...this.build(this.nextReq++, source, id, t, true), again: true, state: {layers, changed: !part && seen !== undefined && seen >= first ? log.keys.slice(seen - first) : undefined}}).then(tile => {
             t.rebuilding = false;
             if (this.tiles.get(key) !== t || !t.gl) return;
             t.stateSeen = upTo;
+            if (part && !t.stale) t.rules = rules;
             // (A tile that became stale meanwhile, with new data or another style, is built in full: its old buffers are
             // not mixed with buffers of the new data.)
             if (!tile.same && !t.stale) {
@@ -2031,7 +2081,7 @@ export class Engine {
                     // A tile of another zoom level standing in for a missing one: bring its data up to date as well, in
                     // full, or the layers that read feature state when only that changed.
                     const [z, x, y] = k.split('/').map(Number), id = {z, x, y, w: 0, key: k};
-                    if (t.stale) { t.stale = t.stateStale = false; t.stateSeen = this.stateLog.get(source)?.count ?? 0; this.rebuild(source, id, source + '|' + k, t); }
+                    if (t.stale) { t.stale = t.stateStale = false; t.part = undefined; t.stateSeen = this.stateLog.get(source)?.count ?? 0; this.rebuild(source, id, source + '|' + k, t); }
                     else this.rebuildState(source, id, source + '|' + k, t);
                 }
                 return t.gl;
