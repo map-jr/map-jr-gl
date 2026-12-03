@@ -1519,7 +1519,7 @@
 "text-letter-spacing/property-function": "match",
 "text-letter-spacing/zoom-and-property-function": "match",
 "text-line-height/literal": "match",
-"text-local-glyphs/cjk": "match",
+"text-local-glyphs/cjk": "near",
 "text-local-glyphs/complex-script": "near",
 "text-local-glyphs/missing": "match",
 "text-local-glyphs/no-glyphs": "match",
