@@ -117,6 +117,8 @@ The other rules (the groups, the attribution, the scale, the icons) have no spec
 
 The controls, the popup, the scale and the attribution of the compat entry keep the look of MapLibre GL JS. The round, translucent look, the compass with a dial and the control `colorScheme()` belong to the main API (`@map-jr/map-jr-gl`) only. The popup of both entries fades and grows from its tip when it opens and closes, where the popup of MapLibre GL JS has no animation; `animate: false` turns it off.
 
+The box of the compat popup has the corners, padding, shadow and font of MapLibre GL JS. The tip is a rotated square instead of a border triangle, the corner next to the tip stays rounded, and the close button has no color change under the pointer.
+
 ## What is different
 
 ### The attribution after a change of the global state

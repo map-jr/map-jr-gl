@@ -37,6 +37,10 @@ export class Popup extends CorePopup {
     constructor(options: PopupOptions = {}) {
         super(options);
         accepted('Popup', options as any, ['locationOccludedOpacity']);
+        // The look of MapLibre GL JS (the core popup has the look of the main API): the same corners, padding, shadow and font.
+        this.box.style.cssText += ';border-radius:3px;padding:15px 10px;font:inherit;box-shadow:0 1px 2px rgba(0,0,0,.1);color:inherit';
+        const close = this.box.querySelector<HTMLElement>('button');
+        if (close) close.style.cssText = 'position:absolute;top:0;right:0;border:0;border-radius:0 3px 0 0;background:transparent;cursor:pointer;color:inherit;font:13.3333px Arial,sans-serif;padding:1px 6px;margin:0';
         const position = this.update;
         this.update = () => {
             if (this.pointer === null) return;
