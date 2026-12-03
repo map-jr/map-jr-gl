@@ -125,11 +125,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The browser driver is not a dependency of the package: the development machine has its own copy.
       - run: pnpm add -D playwright@1.65.1
-      # The system packages come from the Ubuntu mirror, which can be out of reach for a few minutes (#1091, #2865): try 5
-      # times, waiting 1, 2, 3 and 4 minutes between the attempts (10 minutes in all).
-      - name: Install the browser and its system packages
-        shell: bash
-        run: for i in 1 2 3 4 5; do pnpm exec playwright install --with-deps chromium && exit 0; echo "::warning::the install failed (attempt $i of 5)"; [ $i -lt 5 ] && sleep $((i * 60)); done; exit 1
+      # Cached browser and system packages, with a time limit on each attempt (#3060).
+      - uses: ./.github/actions/playwright
       - run: node build.mjs && node scripts/site.mjs
       - name: Behaviour tests
         env:
@@ -207,11 +204,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm add -D playwright@1.65.1
-      # The system packages come from the Ubuntu mirror, which can be out of reach for a few minutes (#1091, #2865): try 5
-      # times, waiting 1, 2, 3 and 4 minutes between the attempts (10 minutes in all).
-      - name: Install the browser and its system packages
-        shell: bash
-        run: for i in 1 2 3 4 5; do pnpm exec playwright install --with-deps chromium && exit 0; echo "::warning::the install failed (attempt $i of 5)"; [ $i -lt 5 ] && sleep $((i * 60)); done; exit 1
+      # Cached browser and system packages, with a time limit on each attempt (#3060).
+      - uses: ./.github/actions/playwright
       # The browser draws Khmer text with a system font, in this library and in MapLibre GL JS, whose CI installs
       # fonts-noto-core for its render tests. Without a Khmer font, the text is drawn unshaped (#1816).
       # Only Noto Sans Khmer (SIL Open Font License 1.1) is taken from that package, so that no other test changes. It
@@ -260,9 +254,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm add -D playwright@1.65.1
-      # Same retry as in the browser jobs (#2865).
-      - name: Install the browser and its system packages
-        shell: bash
-        run: for i in 1 2 3 4 5; do pnpm exec playwright install --with-deps chromium && exit 0; echo "::warning::the install failed (attempt $i of 5)"; [ $i -lt 5 ] && sleep $((i * 60)); done; exit 1
+      # Cached browser and system packages, with a time limit on each attempt (#3060).
+      - uses: ./.github/actions/playwright
       - run: node build.mjs
       - run: node test/nuxt.mjs
