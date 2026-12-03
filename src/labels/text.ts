@@ -88,7 +88,7 @@ const PUNCT_V = '︕＃＄％＆︵︶＊＋︐︲・／︓︔︿＝﹀︖＠﹇
 export const verticalText = (text: string) => UPRIGHT.test(text);
 /** Arabic: in a column, as in MapLibre GL JS, it lies on its side like whitespace. */
 const SIDEWAYS = /[\s\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
-const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RUNS = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+)*|\s+)/;
+const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RLM = '\u200F', PS = '\u2029', MIXED = /[^\s\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RUNS = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+)*|\s+)/;
 /**
  * The parts of a line of vertical text that has a script the browser shapes: each run of right-to-left text is one part,
  * which lies on its side in the column, and each other character is a part of its own. When the text starts with a
@@ -137,25 +137,32 @@ function splitWords(para: string): string[] {
  * Breaks text into lines the way MapLibre does: not by filling each line, but by choosing the breaks that leave the
  * lines closest to one even width (so a label is a balanced block rather than a long line and a stub). A short last
  * line is penalized less, a long one more. Widths ignore the spaces themselves, as MapLibre's do, and `measure` gives
- * a width with the letter spacing after every glyph.
+ * a width with the letter spacing after every glyph. `rtl` gets, for each line, whether its paragraph is right-to-left.
  */
-function wrap(text: string, maxWidth: number, measure: (s: string) => number): string[] {
+function wrap(text: string, maxWidth: number, measure: (s: string) => number, rtl: boolean[] = []): string[] {
     // C0 controls and DEL have no glyph and would draw as a box, so they go before shaping (the line break stays).
-    // Tab, VT, FF and CR stay as whitespace, as in MapLibre; the CR of "\r\n" goes so that it adds no line.
+    // Tab, VT, FF and CR stay as whitespace, as in MapLibre; the CR of "\r\n" goes so that it adds no line. In text with
+    // a right-to-left letter, the other separators of paragraphs (U+001C to U+001E, U+0085, U+2029) end a line after the
+    // breaking, and the next line has a direction of its own, as the bidirectional algorithm of MapLibre GL JS splits
+    // the text there (#1794). They become U+2029, which marks that place.
+    const bidi = RTL.test(text);
+    if (bidi) text = text.replace(/[\x1C-\x1E\x85\u2029]/g, PS);
     text = text.replace(/\r\n/g, '\n').replace(/[\x00-\x08\x0E-\x1F\x7F]/g, '');
     const lines: string[] = [], paras = text.split('\n');
     // (The even width comes from the whole text, also when it has line breaks of its own: a name over a short second
     // line stays on one line although it is a little wider than the limit, as in MapLibre.)
     let total = 0;
-    for (const para of paras) total += measure(para);
+    for (const para of paras) total += measure(bidi ? para.replaceAll(PS, '') : para);
     const target = total / Math.max(1, Math.ceil(total / maxWidth));
     const zwsp = text.includes('\u200B');
     for (let pi = 0; pi < paras.length; pi++) {
         const para = paras[pi];
         const words = splitWords(para);
+        // A paragraph has the direction of its first letter, as in the bidirectional algorithm of MapLibre GL JS (#1795).
+        const dirs = (bidi ? para.split(PS) : [para]).map(p => RTL.test(p.match(/\p{L}/u)?.[0] ?? ''));
         // (The number of lines comes from the full width, spaces included; the break positions from widths without them.)
         const widths = words.map(w => measure(w.trim()));
-        if (!words.length) { lines.push(''); continue; }
+        if (!words.length) { lines.push(''); rtl.push(dirs[0]); continue; }
         // best[i]: the least "badness" of any way of breaking before word i, and which earlier break it follows.
         const best: {badness: number; prev: number; x: number}[] = [{badness: 0, prev: -1, x: 0}];
         let x = 0;
@@ -177,8 +184,15 @@ function wrap(text: string, maxWidth: number, measure: (s: string) => number): s
         }
         const cuts: number[] = [];
         for (let i = words.length; i > 0; i = best[i].prev) cuts.unshift(i);
-        let from = 0;
-        for (const to of cuts) { const line = words.slice(from, to).join('').trim(); if (line) lines.push(line); from = to; }
+        let from = 0, d = 0;
+        for (const to of cuts) {
+            const line = words.slice(from, to).join('');
+            (bidi ? line.split(PS) : [line]).forEach((part, k) => {
+                d += k && 1;
+                if (part.trim()) { lines.push(part.trim()); rtl.push(dirs[d]); }
+            });
+            from = to;
+        }
     }
     return lines.length ? lines : [''];
 }
@@ -218,7 +232,8 @@ function cut(text: string, at: number): string {
 abstract class BaseShaper implements Shaper {
     private cache = new Map<string, Shaped>();
     generation = 0;
-    protected abstract line(text: string, font: string, spacing: number): ShapedLine;
+    /** `rtl`: the paragraph of the line is right-to-left, which decides the order of a line that mixes directions. */
+    protected abstract line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine;
 
     /** Set by whoever can supply images, to allow them inside text. */
     images?: ImageSizes;
@@ -245,7 +260,8 @@ abstract class BaseShaper implements Shaper {
             if (hasImages) text = text.replace(/\uE000([^\uE001]*)\uE001/g, (_, name) => this.images ? String.fromCharCode(IMAGE_CHAR + this.inline.push(name) - 1) : '');
             if (hasStyles) text = this.markStyles(text);
             // (For line breaking, each glyph counts with its letter spacing, also the last one, as in MapLibre.)
-            const lines = wrap(text, maxWidthEm * EM, t => { const l = this.line(t, font, spacing); return l.width + (l.chars.length && spacing); }).map(t => this.line(t, font, spacing));
+            const rtl: boolean[] = [];
+            const lines = wrap(text, maxWidthEm * EM, t => { const l = this.line(t, font, spacing); return l.width + (l.chars.length && spacing); }, rtl).map((t, i) => this.line(t, font, spacing, rtl[i]));
             let height = lines.length * LINE_HEIGHT;
             if (hasStyles || hasImages) {
                 // A line is as tall as its largest text, as in MapLibre. An image taller than that text adds its excess
@@ -432,10 +448,12 @@ export class GlyphAtlas extends BaseShaper {
         this.drawn = []; this.canvasX = this.canvasY = this.canvasShelf = 0;
     }
 
-    protected line(text: string, font: string, spacing: number): ShapedLine {
+    protected line(text: string, font: string, spacing: number, rtl = false): ShapedLine {
         // One atlas entry per grapheme, or per whole line when the browser must shape it.
-        // (Text that the browser shapes as a whole line has one style.)
-        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? runs(text, this.rtl) : [text.replace(STYLE_CHARS, '')];
+        // (Text that the browser shapes as a whole line has one style. A line of a right-to-left paragraph that has a
+        // character of another direction starts with RLM, which the canvas draws from right to left; see `glyph`.)
+        const whole = text.replace(STYLE_CHARS, ''), mixed = rtl && MIXED.test(whole);
+        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? runs(text, this.rtl) : [mixed ? RLM + whole : whole];
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;
@@ -605,8 +623,10 @@ export class GlyphAtlas extends BaseShaper {
             if (found) { this.glyphs.set(key, found); return found; }
         }
         const ctx = this.ctx, B = SDF_BUFFER;
-        const css = this.css(font);
+        const css = this.css(font), direction = text[0] === RLM ? 'rtl' : 'ltr';
         ctx.font = css;
+        // (The base direction orders a line that mixes directions; `left` keeps the measured box where it is drawn.)
+        ctx.direction = direction; ctx.textAlign = 'left';
         const m = ctx.measureText(text);
         const left = Math.ceil(m.actualBoundingBoxLeft), top = Math.ceil(m.actualBoundingBoxAscent);
         const gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)), gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
@@ -616,7 +636,7 @@ export class GlyphAtlas extends BaseShaper {
             // (The place in the atlas comes first: when the atlas is full, it is emptied, and the canvas with it.)
             this.pack(g, null, w, h);
             const [x, y] = this.place(w, h), c = this.ctx;
-            c.font = css;
+            c.font = css; c.direction = direction; c.textAlign = 'left';
             c.textBaseline = 'alphabetic';
             c.fillStyle = '#000';
             c.fillText(text, x + B + left, y + B + top);
