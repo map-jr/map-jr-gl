@@ -593,7 +593,23 @@ function outOfReach(l: LabelSrc, ox: number, oy: number, size: number, pad: numb
     return ox > (t ? x + y : x) * size + px || oy > (t ? x + y : y) * size + px;
 }
 
-export function placeLabels(
+const PAUSE_EVERY = 4;
+
+/** Places the labels in one piece: see `placing`, which takes the same arguments. */
+export function placeLabels(...args: Parameters<typeof placing>): Placed[] {
+    const run = placing(...args);
+    let step;
+    while (!(step = run.next()).done);
+    return step.value;
+}
+
+/**
+ * Places the labels of `items` in the order of the layers and returns them, as `placeLabels`. With `pause`, the placement
+ * stops where `pause` returns true (it is asked between tiles and every few labels) and goes on at the next `next()`, as
+ * `PauseablePlacement` of MapLibre GL JS does: a placement during a movement of the camera is spread over several frames
+ * (#2982). The arguments, `tr` included, must not change until it ends.
+ */
+export function* placing(
     tr: Transform, items: RenderItem<{labels: Record<string, LabelSrc[]>; z?: number}>[], layers: CompiledLayer[], shaper: Shaper, shared: CollisionGrid,
     icons?: IconLookup,
     /** Called when the placement comes to a symbol layer, before its labels: for what takes space with that layer and is not placed here, in `grid`. */
@@ -602,8 +618,13 @@ export function placeLabels(
     prev?: (key: string) => string | undefined,
     /** The labels of each source collide only with labels of the same source (`crossSourceCollisions: false` of the compat entry): `shared` is not used. */
     bySource?: boolean,
-): Placed[] {
+    /** Whether the placement stops here for now: see above. */
+    pause?: () => boolean,
+): Generator<void, Placed[]> {
     const out: Placed[] = [], seen = new SameText(), far = tr.depthRange()[1];
+    // (`pause` is asked every PAUSE_EVERY labels, and not after each: a call of the clock costs less than a label, but not
+    // nothing. A label whose text is not shaped yet takes much longer than one whose text is.)
+    let count = 0;
     // The tiles are placed in the order of MapLibre GL JS: the deepest level first, then by world copy, x and y. Where
     // the labels of two tiles collide, the same one wins (#2511). (The tiles of the view come nearest first.)
     items = [...items].sort(tileOrder);
@@ -636,7 +657,7 @@ export function placeLabels(
         // The labels of a layer with `symbol-sort-key` are placed in the order of the key over all tiles, as in MapLibre:
         // a label does not win only because its tile comes first.
         let runs: {it: typeof items[0]; labels: LabelSrc[]; no: number}[] = [];
-        for (const it of items) { const labels = it.tile.labels?.[L.id]; itemNo++; if (labels) runs.push({it, labels: lineLabels(labels, shaper, icons, tr.maxZoom, k => squaresInView(tr, it.id, k, cover), tr.globeness ? Math.floor(tr.zoom) : undefined, tr.globeness ? it.id.y : undefined, it.scale), no: itemNo}); }
+        for (const it of items) { const labels = it.tile.labels?.[L.id]; itemNo++; if (labels && pause?.()) yield; if (labels) runs.push({it, labels: lineLabels(labels, shaper, icons, tr.maxZoom, k => squaresInView(tr, it.id, k, cover), tr.globeness ? Math.floor(tr.zoom) : undefined, tr.globeness ? it.id.y : undefined, it.scale), no: itemNo}); }
         if (runs.length > 1 && (L.p.sortKey.dd || L.p.sortKey.eval(tr.zoom) !== 0)) {
             const all: typeof runs = [];
             for (const r of runs) for (const l of r.labels) all.push({it: r.it, labels: [l], no: r.no});
@@ -667,6 +688,7 @@ export function placeLabels(
             // (How far each size for each feature is from the zoom of the tile to the next zoom: see `sizeT`.)
             const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
             for (const l of labels) {
+                if (pause && ++count % PAUSE_EVERY === 0 && pause()) yield;
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
                 const [ax, ay, depth] = tr.projectTile(it.id, l.x, l.y);
                 // (`ox` and `oy`: how far the anchor is outside the grown view.)

@@ -6,7 +6,7 @@ import {layerRules} from './rules.ts';
 import {compileLayer, transition, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from './style.ts';
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, type DemRef, type GLTile, type TerrainTile} from './gl.ts';
-import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, moveLabel, padBy, perspective, placeLabels, quadBox, tooFar, renderItems, type Placed, type RenderItem} from './placement.ts';
+import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, moveLabel, padBy, perspective, placeLabels, placing, quadBox, tooFar, renderItems, type Placed, type RenderItem} from './placement.ts';
 import {BASELINE, EM, GlyphAtlas} from './text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from './requests.ts';
 import {decodeElevation, sampleElevation, type DemEncoding} from './elevation.ts';
@@ -203,6 +203,14 @@ const PREFETCH_TILES = 6;
 const PLACE_INTERVAL = 250, FADE = 200;
 /** While the zoom is changing quickly labels crowd together (or thin out) fast, so decide and fade sooner. */
 const ZOOMING_PLACE_INTERVAL = 100, ZOOMING_FADE = 100;
+/** How long a placement runs in one frame while the camera moves, in milliseconds (2 ms in MapLibre GL JS; #2982). */
+const PLACE_SLICE = 2;
+/**
+ * A placement that runs in slices (see `placing` in placement.ts): `camera` is the camera of its start, `angle` and `fade`
+ * are what its result brings, `until` is the end of the slice of this frame, and `cost` is the time of its slices so far.
+ * `again` places in one piece with the same arguments.
+ */
+type PlaceJob = {run: Generator<void, Placed[]>; again: () => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number};
 /**
  * Says whether the labels are placed again in this frame. `now` and `last` are the times of this frame and of the last
  * placement, and `cost` is how long the last placement took, all in milliseconds. While the camera moves, the time
@@ -403,6 +411,8 @@ export class Engine {
     private lastPlace = -Infinity;
     /** How long the last placement took, in milliseconds. */
     private placeCost = 0;
+    /** The placement that runs in slices while the camera moves, until it ends. */
+    private placeJob: PlaceJob | null = null;
     private placeAngle = 0;
     private placeZoom = 0;
     private fade = FADE;
@@ -476,6 +486,7 @@ export class Engine {
     /** Throws away placed labels (their shaped text is stale) and places again from scratch. */
     private relabel() {
         this.labels.clear();
+        this.placeJob = null;
         this.lastPlace = -Infinity;
         this.invalidate();
     }
@@ -2157,36 +2168,56 @@ export class Engine {
         // quarter of a second after the stop. (With the interval, the placement came up to 250 ms after the stop, and
         // `idle` 200 ms after that, when its labels had faded in.)
         const stopped = cameraStopped(animating, cameraChanged, !!this.grab, began - this.cameraMovedAt);
-        const place = this.placeDirty && placeDue(now, this.lastPlace, this.placeCost, zooming, cameraChanged, rest || stopped);
-        if (place) this.fade = zooming ? ZOOMING_FADE : FADE;
-        const grid = place ? new CollisionGrid() : null;
-        if (place) {
+        // While the camera moves, a placement runs in slices of PLACE_SLICE ms over several frames, with the camera of its
+        // start, and its result shows when it ends, as `PauseablePlacement` of MapLibre GL JS does (#2982). At rest, after
+        // the camera has stopped and before the first `idle`, a placement runs to its end in one frame.
+        const sliced = this.wentIdle && !rest && !stopped;
+        let job = this.placeJob;
+        // (A placement in slices for a view that the camera has left when it stops, or for layers or glyphs that changed,
+        // is dropped, and the labels are placed again.)
+        if (job && (job.layers !== this.layers || job.glyphGen !== this.atlas.resets || !sliced && job.camera !== camera)) { this.placeJob = job = null; this.placeDirty = true; }
+        if (!job && this.placeDirty && placeDue(now, this.lastPlace, this.placeCost, zooming, cameraChanged, rest || stopped)) {
             this.placeDirty = false;
             this.lastPlace = now;
             this.placeZoom = tr.zoom;
-            this.placeAngle = -tr.turn * Math.PI / 180;
-            const keep = new Set<string>(), resets = this.atlas.resets, start = performance.now();
+            // (A placement in slices keeps a copy of the camera of its start.)
+            const at = sliced ? Object.assign(new Transform(), tr, {padding: [...tr.padding]}) : tr, layers = this.layers;
             // (A label with several anchors tries the one that it shows first, as in MapLibre GL JS.)
             const shown = (key: string) => { const st = this.labels.get(key); return st?.target ? st.placed.anchor : undefined; };
-            let placed = placeLabels(tr, all, this.layers, this.atlas, grid!, this.icon, (L, g) => this.reserve(g, items, L), shown, this.bySource);
-            if (this.atlas.resets !== resets) {
-                // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale
-                // glyphs. Place again; the fresh atlas only has to hold this view's text.
-                const again = new CollisionGrid();
-                placed = placeLabels(tr, all, this.layers, this.atlas, again, this.icon, (L, g) => this.reserve(g, items, L), shown, this.bySource);
+            const reserve = (L: CompiledLayer, g: CollisionGrid) => this.reserve(g, items, L, at);
+            const made: PlaceJob = {
+                run: placing(at, all, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined),
+                again: () => placeLabels(at, all, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource), camera, layers, glyphGen: this.atlas.resets,
+                angle: -tr.turn * Math.PI / 180, fade: zooming ? ZOOMING_FADE : FADE, until: 0, cost: 0};
+            job = this.placeJob = made;
+        }
+        if (job) {
+            const start = performance.now();
+            job.until = sliced ? start + PLACE_SLICE : Infinity;
+            const step = job.run.next();
+            let placed = step.done ? step.value : undefined;
+            // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
+            // again, to the end; the fresh atlas only has to hold this view's text.
+            if (this.atlas.resets !== job.glyphGen) placed = job.again();
+            job.cost += performance.now() - start;
+            if (placed) {
+                this.placeJob = null;
+                this.placeCost = job.cost;
+                this.placeAngle = job.angle;
+                this.fade = job.fade;
+                const keep = new Set<string>();
+                for (const p of placed) {
+                    keep.add(p.key);
+                    const st = this.labels.get(p.key);
+                    // (Each label goes to the end of the map, so that labels are drawn in the order of this placement and
+                    // not in the order in which they were first seen: that order depends on which tile came first.)
+                    this.labels.delete(p.key);
+                    this.labels.set(p.key, st ? (st.placed = p, st.target = 1, st) : {placed: p, opacity: rest && this.freshTiles.has(p.tile.key) ? 1 : 0, target: 1});
+                }
+                // (A label of a new tile can be placed only later, when its glyphs or images have come: the tile stays new for a while.)
+                for (const [key, at] of this.freshTiles) if (now - at > 500) this.freshTiles.delete(key);
+                for (const [key, st] of this.labels) if (!keep.has(key)) st.target = 0;
             }
-            for (const p of placed) {
-                keep.add(p.key);
-                const st = this.labels.get(p.key);
-                // (Each label goes to the end of the map, so that labels are drawn in the order of this placement and
-                // not in the order in which they were first seen: that order depends on which tile came first.)
-                this.labels.delete(p.key);
-                this.labels.set(p.key, st ? (st.placed = p, st.target = 1, st) : {placed: p, opacity: rest && this.freshTiles.has(p.tile.key) ? 1 : 0, target: 1});
-            }
-            // (A label of a new tile can be placed only later, when its glyphs or images have come: the tile stays new for a while.)
-            for (const [key, at] of this.freshTiles) if (now - at > 500) this.freshTiles.delete(key);
-            for (const [key, st] of this.labels) if (!keep.has(key)) st.target = 0;
-            this.placeCost = performance.now() - start;
         }
         const labels: Placed[] = [];
         let fading = false;
@@ -2272,7 +2303,7 @@ export class Engine {
             this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
-        const busy = animating || fading || began < this.transitionEnd || this.placeDirty || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && this.demLoading;
+        const busy = animating || fading || began < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && this.demLoading;
         const idle = complete && !busy && !settling && !this.spritePending && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
@@ -2335,13 +2366,13 @@ export class Engine {
      * `w` and `h` are the size of the image, `turn` is `icon-rotate` in radians, and `pad` is `icon-padding`, which is
      * added before the box is turned. (The same rules as for an icon that is placed with the labels: see `placeLabels`.)
      */
-    private iconBox(L: CompiledLayer, w: number, h: number, size: number, turn: number, pad: number | readonly number[], f?: Feature, move = screenTranslate(L.p.iconTranslate.eval(this.tr.zoom), L.p.iconTranslateAnchor.eval(this.tr.zoom), this.tr.bearing)) {
-        const z = this.tr.zoom, anchor = L.p.iconAnchor.eval(z, f) as string, offset = L.p.iconOffset.eval(z, f) as number[];
-        const angle = (L.p.iconAlign.eval(z, f) === 'map' ? -this.tr.turn * Math.PI / 180 : 0) + turn, c = Math.cos(angle), s = Math.sin(angle);
+    private iconBox(L: CompiledLayer, w: number, h: number, size: number, turn: number, pad: number | readonly number[], f?: Feature, move = screenTranslate(L.p.iconTranslate.eval(this.tr.zoom), L.p.iconTranslateAnchor.eval(this.tr.zoom), this.tr.bearing), tr = this.tr) {
+        const z = tr.zoom, anchor = L.p.iconAnchor.eval(z, f) as string, offset = L.p.iconOffset.eval(z, f) as number[];
+        const angle = (L.p.iconAlign.eval(z, f) === 'map' ? -tr.turn * Math.PI / 180 : 0) + turn, c = Math.cos(angle), s = Math.sin(angle);
         // (`icon-offset` and the shift of `icon-anchor` turn with the icon; `icon-translate` does not.)
         const ox = (offset[0] + (anchor.includes('left') ? 0.5 : anchor.includes('right') ? -0.5 : 0) * w) * size, oy = (offset[1] + (anchor.includes('top') ? 0.5 : anchor.includes('bottom') ? -0.5 : 0) * h) * size;
         // (As in placement, `text-rotation-alignment` decides whether the box is turned by the bearing; #2037.)
-        const bt = L.p.placement.eval(z, f) === 'point' && L.p.textAlign.eval(z, f) === 'map' && (!this.tr.pitch || L.p.textPitch.eval(z, f) === 'viewport') ? -this.tr.turn * Math.PI / 180 : 0;
+        const bt = L.p.placement.eval(z, f) === 'point' && L.p.textAlign.eval(z, f) === 'map' && (!tr.pitch || L.p.textPitch.eval(z, f) === 'viewport') ? -tr.turn * Math.PI / 180 : 0;
         return boxAround(ox * c - oy * s + move[0], ox * s + oy * c + move[1], w * size, h * size, turn + bt, pad, bt);
     }
 
@@ -2349,8 +2380,8 @@ export class Engine {
      * `icon-translate` as an offset on the screen from the point (ax, ay) at Mercator x, y (0 to 1). The point is moved
      * in tile units and projected again, as the GPU draws it (see `drawIcons`).
      */
-    private iconMove(L: CompiledLayer, x: number, y: number, ax: number, ay: number): [number, number] {
-        const tr = this.tr, t = L.p.iconTranslate.eval(tr.zoom), a = L.p.iconTranslateAnchor.eval(tr.zoom);
+    private iconMove(L: CompiledLayer, x: number, y: number, ax: number, ay: number, tr = this.tr): [number, number] {
+        const t = L.p.iconTranslate.eval(tr.zoom), a = L.p.iconTranslateAnchor.eval(tr.zoom);
         const [mx, my] = mapTranslate(t, a, tr.bearing), ws = tr.worldSize;
         if (!mx && !my) return [0, 0];
         const [px, py] = tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, (x + mx / ws) * EXTENT, (y + my / ws) * EXTENT);
@@ -2391,8 +2422,7 @@ export class Engine {
         return out;
     }
 
-    private reserve(grid: CollisionGrid, items: Map<string, RenderItem<GLTile>[]>, only: CompiledLayer) {
-        const tr = this.tr;
+    private reserve(grid: CollisionGrid, items: Map<string, RenderItem<GLTile>[]>, only: CompiledLayer, tr: Transform) {
         const zoom = tr.zoom;
         for (const L of [only]) {
             for (const it of items.get(L.source!) ?? []) {
@@ -2408,7 +2438,7 @@ export class Engine {
                     // (`icon-padding` is added before the box is turned, as for a placed icon (#1734). The box and its padding have
                     // the perspective ratio (#2592), also where the drawn icon has none (`L.fixedSize`), as in placement and in
                     // MapLibre GL JS (#2168).)
-                    const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, padBy(pad, k), undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay));
+                    const [x0, y0, x1, y1] = this.iconBox(L, m.width / m.pixelRatio, m.height / m.pixelRatio, size, b.rotate ? b.rotate[i] : turn, padBy(pad, k), undefined, this.iconMove(L, (it.id.x + it.id.w * 2 ** it.id.z + x / EXTENT) / 2 ** it.id.z, (it.id.y + y / EXTENT) / 2 ** it.id.z, ax, ay, tr), tr);
                     grid.insert(ax + x0, ay + y0, ax + x1, ay + y1);
                 }
             }
