@@ -60,6 +60,15 @@ const sizes = [
     // download of a usual map. The part `mlt` is the decoder of MapLibre Tiles of the MLT project (`@maplibre/mlt`, 18 KB),
     // which only a map with a source with `encoding: 'mlt'` loads (#1436).
     ...readdirSync('dist').filter(f => /^map-jr-gl-worker-\w+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), f === 'map-jr-gl-worker-mlt.js' ? 20 : 12]),
+    // The standalone files (everything in one file, for a page without a bundler or an import map), the module for Nuxt,
+    // the adapter for Svelte and the on-demand chunks that are not parts of the worker. Their ceilings are about 15%
+    // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident.
+    ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 440],
+    ['map-jr-gl-maplibre-compat-standalone.js', gz(['map-jr-gl-maplibre-compat-standalone.js']), 425],
+    ['nuxt.js', gz(['nuxt.js']), 1],
+    ['svelte.js', gz(['svelte.js']), 1],
+    ...readdirSync('dist').filter(f => /^map-jr-gl-(geojson|query)-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 5]),
+    ...readdirSync('dist').filter(f => /^map-jr-gl-sync-query-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 1.5]),
     // The server renderer (`@map-jr/map-jr-gl/server`), with the files that it imports when it loads. It contains every
     // part that it uses, the decoder of MapLibre Tiles included (#1436). The ceiling is 100 KB since the owner's decision
     // of 2026-12-02 in #1047, which placed labels whose box reaches into the view from outside it.
