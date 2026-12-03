@@ -301,7 +301,7 @@ abstract class BaseShaper implements Shaper {
     }
     /** Puts a style character before each character of the styled sections, so that a part of the text keeps its styles. */
     private markStyles(text: string): string {
-        let out = '', mark = '';
+        let out = '', mark = '', last = '';
         for (const part of text.split(/(\uE002[^\uE003]*\uE003)/)) {
             if (part[0] === '\uE002') {
                 const [scale, font, color, align] = part.slice(1, -1).split('|');
@@ -309,7 +309,15 @@ abstract class BaseShaper implements Shaper {
                 this.styles.push({scale: +scale || 1, font: font ? fontKey(font.split(',')) : undefined, color: color ? color.split(',').map(Number) : undefined,
                     align: align === 'top' ? 0 : align === 'center' ? 0.5 : align ? 1 : undefined});
                 mark = String.fromCharCode(STYLE_CHAR + this.styles.length - 1);
-            } else out += mark ? graphemes(part).map(g => g === '\n' ? g : mark + g).join('') : part;
+            } else if (part) {
+                // A section that starts with a mark of the cluster before it (an accent with its own style) adds the mark
+                // to that cluster, which keeps the style of its base letter, as in MapLibre GL JS (#1775).
+                let gs = graphemes(last + part);
+                const joined = last && gs[0].startsWith(last) ? gs.shift()!.slice(last.length) : '';
+                if (last && !joined && gs.join('') !== part) gs = graphemes(part);
+                last = gs.length ? gs[gs.length - 1] : last + joined;
+                out += joined + (mark ? gs.map(g => g === '\n' ? g : mark + g).join('') : part.slice(joined.length));
+            }
         }
         return out;
     }
