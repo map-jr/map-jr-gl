@@ -219,6 +219,8 @@ abstract class BaseShaper implements Shaper {
     private cache = new Map<string, Shaped>();
     generation = 0;
     protected abstract line(text: string, font: string, spacing: number): ShapedLine;
+    /** The width of a piece of text for line breaking, with the letter spacing after its last glyph too. */
+    protected measure(text: string, font: string, spacing: number) { const l = this.line(text, font, spacing); return l.width + (l.chars.length && spacing); }
 
     /** Set by whoever can supply images, to allow them inside text. */
     images?: ImageSizes;
@@ -245,7 +247,7 @@ abstract class BaseShaper implements Shaper {
             if (hasImages) text = text.replace(/\uE000([^\uE001]*)\uE001/g, (_, name) => this.images ? String.fromCharCode(IMAGE_CHAR + this.inline.push(name) - 1) : '');
             if (hasStyles) text = this.markStyles(text);
             // (For line breaking, each glyph counts with its letter spacing, also the last one, as in MapLibre.)
-            const lines = wrap(text, maxWidthEm * EM, t => { const l = this.line(t, font, spacing); return l.width + (l.chars.length && spacing); }).map(t => this.line(t, font, spacing));
+            const lines = wrap(text, maxWidthEm * EM, t => this.measure(t, font, spacing)).map(t => this.line(t, font, spacing));
             let height = lines.length * LINE_HEIGHT;
             if (hasStyles || hasImages) {
                 // A line is as tall as its largest text, as in MapLibre. An image taller than that text adds its excess
@@ -434,6 +436,17 @@ export class GlyphAtlas extends BaseShaper {
         return {text, width, glyphs, chars, advances: glyphs.map(g => g.advance)};
     }
 
+    /**
+     * Line breaking measures the whole paragraph and each word of a label. Complex text is one atlas entry for each
+     * piece, so these pieces are measured with the canvas and not drawn: only the lines that the label draws go into
+     * the atlas (#3045). The widths are those of the drawn lines, because both come from `measureText` of the same text.
+     */
+    private measuring = false;
+    protected measure(text: string, font: string, spacing: number) {
+        this.measuring = true;
+        try { return super.measure(text, font, spacing); } finally { this.measuring = false; }
+    }
+
     /** Label fonts arrive as "style weight|family|font stack" (see `fontKey`); each family of the stack is tried in order before the map default. */
     private css(font: string) {
         const [variant, family, stack] = splitFontKey(font), list = cssFamilies(stack ?? family);
@@ -600,6 +613,7 @@ export class GlyphAtlas extends BaseShaper {
         const css = this.css(font);
         ctx.font = css;
         const m = ctx.measureText(text);
+        if (this.measuring && COMPLEX.test(text)) return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: m.width};
         const left = Math.ceil(m.actualBoundingBoxLeft), top = Math.ceil(m.actualBoundingBoxAscent);
         const gw = Math.max(0, left + Math.ceil(m.actualBoundingBoxRight)), gh = Math.max(0, top + Math.ceil(m.actualBoundingBoxDescent));
         const w = gw + 2 * B, h = gh + 2 * B;
