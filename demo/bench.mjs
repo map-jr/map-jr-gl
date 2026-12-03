@@ -418,7 +418,8 @@ const scenarios = [
                 try { creates.push(await settle(map, ids) - t); } finally { const r = performance.now(); map.remove(); removes.push(performance.now() - r); }
                 stage.replaceChildren();
             }
-            await sleep(500);
+            // (This library keeps its tile workers 3 s after the last map was removed, for the next map of the page, #2998.)
+            await sleep(3500);
             const values = {create: median(creates), remove: median(removes), workers: workers.started - workers.ended - before};
             const t = performance.now(), maps = [box('position:absolute;left:0;top:0;bottom:0;width:50%'), box('position:absolute;right:0;top:0;bottom:0;width:50%')].map(el => makeMap(lib, el, style, VIEW));
             try {

@@ -1003,7 +1003,7 @@ export class Map extends CoreMap {
     isPitching() { return this.pitching; }
     /** Returns the container of the map. MapLibre GL JS returns an element inside the container, which this library does not have. */
     getCanvasContainer() { return this.container; }
-    /** Removes the map and its controls from the page, as in MapLibre GL JS. */
+    /** Removes the map and its controls from the page, as in MapLibre GL JS. The tile workers of the page end 3 s after the last map was removed, where MapLibre GL JS ends its workers at once: a map that is created in that time uses them. */
     remove() { super.remove(); this.getContainer().classList.remove('maplibregl-map'); }
     /** Draws the map again in the next frame. */
     redraw() { this.triggerRepaint(); return this; }

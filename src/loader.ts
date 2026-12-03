@@ -65,7 +65,8 @@ export function configure(options: LoadOptions) {
     Object.assign(defaults, options);
     // (A new workerUrl or createWorker makes the next map start a new pool, which takes the new count.)
     const n = options.tileWorkers;
-    if (__DEV__ && n !== undefined && pool && pool.key === poolKey({}) && pool.count !== n && !warnedCount) {
+    // (A pool that no map uses and that waits to end is ended by the next map that asks for another count.)
+    if (__DEV__ && n !== undefined && pool && !pool.end && pool.key === poolKey({}) && pool.count !== n && !warnedCount) {
         warnedCount = true;
         console.warn(`[map-jr-gl] E1630 configure(): tileWorkers: ${n} has no effect while a map uses the ${pool.count} tile workers that exist. Call configure() before the first map is created, or destroy every map first.`);
     }
@@ -279,17 +280,39 @@ export const poolWorkers = () => pool?.workers;
 let channels = 0;
 /** The pool of tile workers is shared by the maps that make their workers the same way. */
 const poolKey = (o: LoadOptions): unknown => o.createWorker ?? defaults.createWorker ?? String(o.workerUrl ?? defaults.workerUrl ?? '');
-let pool: {key: unknown; count: number; workers: Promise<Worker[]>; users: number} | null = null;
+type Pool = {key: unknown; count: number; workers: Promise<Worker[]>; ws?: Worker[]; users: number; end?: ReturnType<typeof setTimeout>};
+let pool: Pool | null = null;
+/**
+ * How long the tile workers live after the last map of the page released them (ms). A page of a single-page app that
+ * leaves one map and opens another creates the next map within a second or two, and that map then takes the workers
+ * that exist instead of starting new ones and waiting for each to load the worker file: on a Galaxy S21 it is idle
+ * about 100 ms sooner (#2998). The time is short because each idle worker holds its memory, and a page that has left
+ * its maps for good should get it back soon. (The blob URL of the worker file lives 10 s, see `startWorker`.)
+ */
+const keepWorkers = 3000;
+/** Ends the workers of a pool that no map uses. The function is at module level so that its timer holds the pool only. */
+function endPool(p: Pool) {
+    clearTimeout(p.end);
+    if (pool === p) pool = null;
+    for (const w of p.ws ?? []) w.terminate();
+}
 export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): MessagePort[]; wake(): void; parts(): void; release(): void}> {
-    const key = poolKey(o);
+    const key = poolKey(o), count = o.tileWorkers ?? defaults.tileWorkers ?? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
+    // A pool that no map uses waits to end (`end`): a map with another worker URL or count ends it at once.
+    if (pool?.end && (pool.key !== key || pool.count !== count)) endPool(pool);
     if (!pool || pool.key !== key) {
-        const count = o.tileWorkers ?? defaults.tileWorkers ?? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
         // (The scripts of `importScriptInWorkers` run in each new worker before its first tile.)
-        const mine = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o))).then(ws => (poolStarts.f?.(ws, partUrls(o)), ws))};
+        const mine: Pool = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o))).then(ws => (mine.ws = ws, poolStarts.f?.(ws, partUrls(o)), ws))};
         mine.workers.catch(() => { if (pool === mine) pool = null; });
     }
-    const mine = pool, workers = await mine.workers;
+    const mine = pool;
+    // The map counts itself and clears the timer before the await, so that the release of another map in that time does
+    // not set a timer that ends the workers of this one. A pool that does not start gives the count back.
+    clearTimeout(mine.end);
+    mine.end = undefined;
     mine.users++;
+    let workers: Worker[];
+    try { workers = await mine.workers; } catch (e) { mine.users--; throw e; }
     let ports: MessagePort[] = [], ids: number[] = [];
     const parts = partUrls(o);
     // The tile-worker end of a port that went to an engine worker can only be closed by the tile worker (#838).
@@ -313,8 +336,12 @@ export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): Me
         release() {
             for (const p of ports) { try { p.postMessage({type: 'close'}); p.close(); } catch { /* already transferred to the engine worker */ } }
             drop();
-            // A pool that a map with another worker URL replaced is shared no more, so its last map ends it too.
-            if (--mine.users <= 0) { for (const w of workers) w.terminate(); if (pool === mine) pool = null; }
+            // The pool lives `keepWorkers` ms after its last map, for the next map of the page. A pool that a map with another
+            // worker URL replaced is shared no more, so its last map ends it at once.
+            if (--mine.users <= 0) {
+                clearTimeout(mine.end);
+                if (pool === mine) mine.end = setTimeout(endPool, keepWorkers, mine); else endPool(mine);
+            }
         },
     };
 }

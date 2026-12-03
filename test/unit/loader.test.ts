@@ -1,5 +1,5 @@
 // The shared pool of tile workers (src/loader.ts). Run with: pnpm test:unit
-import {test} from 'node:test';
+import {mock, test} from 'node:test';
 import assert from 'node:assert/strict';
 (globalThis as any).__VERSION__ = 'test';
 (globalThis as any).__WORKER_SRC__ = '';
@@ -22,8 +22,9 @@ test('the workers of a replaced pool end when its last map releases them', async
     first.release();
     assert.deepEqual(a.map(w => w.terminated), [true, true]);
     assert.deepEqual(b.map(w => w.terminated), [false, false]);
+    // (The pool of the page lives 3 s after its last release, #2998: a test below checks that.)
     second.release();
-    assert.deepEqual(b.map(w => w.terminated), [true, true]);
+    assert.deepEqual(b.map(w => w.terminated), [false, false]);
 });
 
 test('a map that connects again closes its old tile ports and leaves the other map\'s open (#838)', async () => {
@@ -46,4 +47,66 @@ test('a map that connects again closes its old tile ports and leaves the other m
     assert.deepEqual(sizes(), [1, 1]);
     b.release();
     assert.deepEqual(sizes(), [0, 0]);
+});
+
+test('the workers live 3 s after the last release, a map in that time takes them, and another count ends them at once (#2998)', async () => {
+    const a: {terminated: boolean}[] = [];
+    const o = {createWorker: () => fakeWorker(a), tileWorkers: 2}, ended = () => a.map(w => w.terminated);
+    // (The first map ends the pool that the test before left, with the real timers.)
+    const first = await acquireTileWorkers(o);
+    mock.timers.enable({apis: ['setTimeout']});
+    try {
+        first.release();
+        mock.timers.tick(2000);
+        // A map within the time takes the two workers, and the timer of the first release does not end them.
+        const second = await acquireTileWorkers(o);
+        assert.equal(a.length, 2);
+        mock.timers.tick(2000);
+        assert.deepEqual(ended(), [false, false]);
+        // Its release starts a new period of 3 s.
+        second.release();
+        mock.timers.tick(2999);
+        assert.deepEqual(ended(), [false, false]);
+        mock.timers.tick(1);
+        assert.deepEqual(ended(), [true, true]);
+        // After the time, a map starts new workers.
+        (await acquireTileWorkers(o)).release();
+        assert.equal(a.length, 4);
+        // A map with another count ends the pool that waits at once.
+        const other = await acquireTileWorkers({createWorker: o.createWorker, tileWorkers: 1});
+        assert.deepEqual(ended(), [true, true, true, true, false]);
+        other.release();
+        mock.timers.tick(3000);
+        assert.deepEqual(ended(), [true, true, true, true, true]);
+    } finally { mock.timers.reset(); }
+});
+
+test('a map that waits for the pool while the last other map is removed keeps the workers, and a pool that does not start keeps no count (#2998)', async () => {
+    const a: {terminated: boolean}[] = [];
+    const o = {createWorker: () => fakeWorker(a), tileWorkers: 2}, ended = () => a.map(w => w.terminated);
+    const first = await acquireTileWorkers(o);
+    mock.timers.enable({apis: ['setTimeout']});
+    try {
+        // A single-page app creates the next map and removes the old one in the same task.
+        const next = acquireTileWorkers(o);
+        first.release();
+        const second = await next;
+        mock.timers.tick(3000);
+        assert.deepEqual(ended(), [false, false]);
+        second.release();
+        mock.timers.tick(3000);
+        assert.deepEqual(ended(), [true, true]);
+        // Workers that never say hello: the acquire rejects after the start time of a worker (8 s).
+        const silent = {createWorker: () => { const t = new EventTarget() as any; t.postMessage = () => {}; t.terminate = () => {}; return t as Worker; }, tileWorkers: 1};
+        const failing = acquireTileWorkers(silent);
+        const waiting = acquireTileWorkers(silent);
+        const failed = Promise.all([failing, waiting].map(p => p.then(() => 'resolved', (e: Error) => e.message)));
+        mock.timers.tick(8000);
+        assert.deepEqual(await failed, ['the worker did not start', 'the worker did not start']);
+        // The next map starts its own workers, and they end 3 s after its release.
+        (await acquireTileWorkers(o)).release();
+        assert.equal(a.length, 4);
+        mock.timers.tick(3000);
+        assert.deepEqual(ended(), [true, true, true, true]);
+    } finally { mock.timers.reset(); }
 });

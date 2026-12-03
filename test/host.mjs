@@ -4299,7 +4299,9 @@ for (const renderer of ['worker', 'main']) {
         const others = list => list.filter(p => p !== 'query'), queries = list => list.filter(p => p === 'query').length;
         // The threads: the tile workers (src/loader.ts: max(1, min(4, cores - 2)), shared by the two maps), and with the worker renderer one engine worker for each map.
         const tileWorkers = Math.max(1, Math.min(4, (await page.evaluate(() => navigator.hardwareConcurrency || 4)) - 2));
-        const queryOnce = list => queries(list) >= 1 && queries(list) <= tileWorkers + (renderer === 'worker' ? 2 : 0);
+        // (The tile workers live 3 s after the maps of a run were removed, and the maps of the next run take them with the part
+        // that they have loaded, #2998: with the main renderer only the first run must request it.)
+        const queryOnce = (list, first) => queries(list) >= (first || renderer === 'worker' ? 1 : 0) && queries(list) <= tileWorkers + (renderer === 'worker' ? 2 : 0);
         // 3D terrain (#1849): the engine loads the part for elevation data. In an engine worker that is the file of the part,
         // which the page fetches once with the style; an engine on the page imports the chunk of the same part instead.
         check(`[${renderer}] the parts of the worker: a map with 3D terrain loads the part dem (${renderer === 'worker' ? 'one request of the file' : 'its chunk, not the file'}) and is idle with the height of the ground (#1849)`,
@@ -4307,7 +4309,7 @@ for (const renderer of ['worker', 'main']) {
             JSON.stringify({terrain, afterTerrain}));
         check(`[${renderer}] the parts of the worker: a map of vector tiles requests none but the part query, and two maps with a GeoJSON source request the GeoJSON part once in each tile worker and draw it (#79)`,
             vector.idle.every(Boolean) && !vector.errors.length && geojson.idle.every(Boolean) && !geojson.errors.length && geojson.centre[2] > 200 && geojson.centre[0] < 50 &&
-            (!seen || (others(afterVector).length === 0 && queryOnce(afterVector) && queryOnce(afterGeoJSON) && others(afterGeoJSON).length >= 1 && others(afterGeoJSON).length <= tileWorkers && others(afterGeoJSON).every(p => p === 'geojson'))), JSON.stringify({vector, afterVector, geojson, afterGeoJSON}));
+            (!seen || (others(afterVector).length === 0 && queryOnce(afterVector, true) && queryOnce(afterGeoJSON) && others(afterGeoJSON).length >= 1 && others(afterGeoJSON).length <= tileWorkers && others(afterGeoJSON).every(p => p === 'geojson'))), JSON.stringify({vector, afterVector, geojson, afterGeoJSON}));
         // `within` and `distance` (#1707): a style that uses one loads their part, and its tiles wait for it.
         check(`[${renderer}] the parts of the worker: two maps whose style uses "within" load the part within and draw its result (#1707)`,
             within.idle.every(Boolean) && !within.errors.length && within.centre[2] > 200 && within.centre[1] < 50 && (!seen || afterWithin.includes('within')), JSON.stringify({within, afterWithin}));
@@ -6728,6 +6730,67 @@ for (const renderer of ['worker', 'main']) {
         });
         check('configure({tileWorkers}) with another count while tile workers exist warns once, the same count does not warn, and a call with another workerUrl does not warn (#1252)', r.warns.length === 1 && r.other === 0, JSON.stringify(r));
     } finally { await page.close(); }
+}
+// #2998: the tile workers live 3 s after the last map was removed, so that a map created in that time takes them and
+// starts no worker. A pool that a map with another worker URL or count replaces ends at once.
+{
+    const page = await browser.newPage();
+    try {
+        await page.route(`${origin}/blank-page`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><title>blank</title><body></body>'}));
+        await page.addInitScript(() => {
+            const Real = window.Worker;
+            window.counts = {started: 0, ended: 0};
+            window.Worker = function (...a) { const w = new Real(...a), end = w.terminate.bind(w); window.counts.started++; w.terminate = () => { window.counts.ended++; end(); }; return w; };
+        });
+        await page.goto(`${origin}/blank-page`);
+        const r = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms)), style = await (await fetch('/style.json')).json();
+            const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)), c = window.counts, at = () => ({...c});
+            const make = () => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+                const host = lib.createMap(el, {style, renderer: 'main', attribution: false});
+                return {host, el, done: async () => { for (let i = 0; i < 200 && !host.state.get().loaded; i++) await wait(50); return host.state.get().loaded; }, remove: () => { host.destroy(); el.remove(); }};
+            };
+            const a = make(), loaded = [await a.done()];
+            const first = at();
+            a.remove();
+            await wait(300);
+            // A map 300 ms after the removal takes the workers; one that is removed starts a new period of 3 s.
+            const b = make();
+            loaded.push(await b.done());
+            const reused = at();
+            await wait(1500);
+            b.remove();
+            await wait(2000);
+            const kept = at();
+            await wait(2000);
+            const later = at();
+            // A pool that waits to end, and a map with another count: the old pool ends at once.
+            const c1 = make();
+            loaded.push(await c1.done());
+            c1.remove();
+            lib.configure({tileWorkers: 1});
+            const d = make();
+            loaded.push(await d.done());
+            const recount = at();
+            // A map with another worker URL replaces the pool, and the last map of the old pool ends it at once.
+            lib.configure({workerUrl: '/dist/map-jr-gl-worker.js?other'});
+            const e = make();
+            loaded.push(await e.done());
+            d.remove();
+            await wait(200);
+            const replaced = at();
+            e.remove();
+            lib.configure({tileWorkers: undefined, workerUrl: undefined});
+            return {n, loaded, first, reused, kept, later, recount, replaced};
+        });
+        const {n, first, reused, kept, later, recount, replaced} = r;
+        check('a map created 300 ms after the last map was removed starts no tile worker, and the workers end 3 s after the last removal with no map (#2998)',
+            r.loaded.every(Boolean) && first.started === n && first.ended === 0 && reused.started === n && reused.ended === 0 && kept.ended === 0 && later.ended === n, JSON.stringify(r));
+        check('a pool that waits to end ends at once for a map with another tileWorkers, and a pool that a map with another workerUrl replaced ends at its last removal (#2998)',
+            recount.started === later.started + n + 1 && recount.ended === later.ended + n && replaced.started === recount.started + 1 && replaced.ended === recount.ended + 1, JSON.stringify(r));
+    } catch (e) { check('the test of the tile workers kept after the last map was removed was completed (#2998)', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
 }
 // A touch screen gets buttons of 44px, as docs/reference/css.md says for `--map-control-size`, in both entries (#639). (A blank
 // page: /bench loads the CSS of MapLibre GL JS, which sets the size of the buttons itself.)
