@@ -678,7 +678,7 @@ export function placeLabels(
                 // (`behind`: such text with its anchor behind the horizon, which is placed only along its line.)
                 let behind = false;
                 if (tr.globeness) {
-                    const n = 2 ** it.id.z, alongGround = l.angle !== null && !l.upright && !!l.path && !l.icon && (glyphsUp ? glyphsFlat : l.flat);
+                    const n = 2 ** it.id.z, alongGround = l.angle !== null && !l.upright && !!l.path && !l.icon && l.flat;
                     if ((behind = tr.globe!.hidden(tr, (it.id.x + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) && !alongGround) continue;
                 }
                 if (tr.heightAt) { const n = 2 ** it.id.z; if (tr.occluded((it.id.x + it.id.w * n + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) continue; }
