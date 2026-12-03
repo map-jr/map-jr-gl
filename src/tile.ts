@@ -1,6 +1,7 @@
 import earcut from 'earcut';
 export {earcut};
 import {EXTENT} from './geo.ts';
+import {places, type ValueIndex} from './value-index.ts';
 import {decodeVectorTile} from './mvt.ts';
 import {GEOJSON_LAYER} from './geojson.ts';
 import {fontKey, type CompiledLayer} from './style.ts';
@@ -228,6 +229,10 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
     // A filter and each property see the zoom that the sizes are found at, as in MapLibre GL JS (the over-zoomed zoom of
     // the tile, #994).
     const ctx = {zoom: zs, f: null as Feature | null};
+    // The places of the features of a source layer by the value of a property, for the layers whose filter wants some
+    // values of it (see `filterOnly`): such a layer runs its filter for the features with these values only, in the
+    // order of the tile. (Each of about 25 layers of roads ran its filter for every road of the tile.)
+    const byValue: ValueIndex = new Map();
 
     for (const L of layers) {
         if (L.type === 'background' || !L.visible && !L.keep) continue;
@@ -249,9 +254,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const plain = direct && !sorted && !p.iconAnchor.dd && !p.iconOffset.dd && !p.iconAlign.dd && !p.iconPitch.dd && p.iconPitch.eval(zs) !== 'map' && !(p.iconPitch.eval(zs) === 'auto' && p.iconAlign.eval(zs) === 'map') && !p.iconColor.dd && !p.iconPadding.dd;
             const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [];
             let iconAvoid: boolean | undefined;
-            let at = -1;
-            for (const f of vl.features) {
-                at++;
+            const all = vl.features, some = L.only && all.length > 32 ? places(byValue, vl, L.only) : null;
+            for (let n = 0, count = some ? some.length : all.length; n < count; n++) {
+                const at = some ? some[n] : n, f = all[at];
                 ctx.f = f;
                 f.state = f.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${f.id}`];
                 if (L.filter && !L.filter(ctx)) continue;
@@ -374,6 +379,11 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         // A sort key puts the features of the layer in order: larger keys are drawn later, above the others.
         let features = vl.features;
         const sortKey = (L.type === 'fill' || L.type === 'line' || L.type === 'circle') && p.sortKey.dd ? p.sortKey : null;
+        const byPattern = (L.type === 'fill' || L.type === 'line' || extrude) && p.pattern.dd, byDash = !byPattern && L.type === 'line' && p.dash.dd;
+        // (With an image or a dasharray for each feature, a feature that the filter drops still gives its batch a place
+        // in the order of the batches, and ends a run, see below: the layer then reads each feature, so that its batches
+        // are the same.)
+        if (L.only && !byPattern && !byDash && features.length > 32) { const all = features; features = places(byValue, vl, L.only).map(i => all[i]); }
         if (sortKey) {
             const keyed: {f: (typeof features)[number]; key: number; i: number}[] = [];
             for (let i = 0; i < features.length; i++) keyed.push({f: features[i], key: +sortKey.eval(zs, features[i]) || 0, i});
@@ -388,7 +398,6 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         // again, and the key orders them only within the image (#1445).
         let groups: [string, typeof features][] = [];
         const byName = new Map<string, typeof features>();
-        const byPattern = (L.type === 'fill' || L.type === 'line' || extrude) && p.pattern.dd, byDash = !byPattern && L.type === 'line' && p.dash.dd;
         if (byPattern || byDash) {
             for (const f of features) {
                 ctx.f = f;
