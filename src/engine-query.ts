@@ -160,7 +160,19 @@ type Shown = {x: number; y: number; box: number[]; line?: boolean; icon?: boolea
  * the bottom edge is not in the box (#2507). A wider rectangle that touches an edge touches the box.
  */
 const touches = (b: number[], box: number[]) => (box[0] === box[2] ? b[0] <= box[0] && box[0] < b[2] : b[0] <= box[2] && b[2] >= box[0])
-    && (box[1] === box[3] ? b[1] <= box[1] && box[1] < b[3] : b[1] <= box[3] && b[3] >= box[1]);
+    && (box[1] === box[3] ? b[1] <= box[1] && box[1] < b[3] : b[1] <= box[3] && b[3] >= box[1])
+    && (b[4] === undefined || circleTouchesRect(b, box));
+
+/**
+ * Whether the circle of a box that has a radius (`b[4]`, one circle of text along a line) touches the rectangle `box`, as
+ * MapLibre GL JS tests the circles of its collision grid before it tests their boxes (`_circleAndRectCollide`): a point
+ * in the corner of the box of a circle is not in the circle (#2571).
+ */
+function circleTouchesRect(b: number[], box: number[]) {
+    const r = b[4], hw = (box[2] - box[0]) / 2, hh = (box[3] - box[1]) / 2, dx = Math.abs((b[0] + b[2]) / 2 - (box[0] + hw)), dy = Math.abs((b[1] + b[3]) / 2 - (box[1] + hh));
+    if (dx > hw + r || dy > hh + r) return false;
+    return dx <= hw || dy <= hh || (dx - hw) ** 2 + (dy - hh) ** 2 <= r * r;
+}
 
 /**
  * The collision boxes of the shown labels of a layer, in pixels of the screen, as MapLibre GL JS queries its collision
@@ -174,7 +186,7 @@ function labelBoxes(this: any, layer: string) {
     for (const [key, {placed: p, target}] of this.labels) {
         if (!target || !key.startsWith(layer + '|')) continue;
         const [x, y] = this.tr.projectTile(p.tile, p.src.x, p.src.y, undefined, at), dx = x - p.ax, dy = y - p.ay, of = labelOf(p), line = p.src.angle !== null;
-        const move = (b: number[]) => [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+        const move = (b: number[]) => b.length > 4 ? [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy, b[4]] : [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
         if (p.shaped) for (const b of p.boxes ?? []) out.push({x, y, line, text: p.src.text, of, box: move(b)});
         if (p.iconBox) out.push({x, y, line, icon: true, of, box: move(p.iconBox), m: [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z]});
     }
