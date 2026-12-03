@@ -50,5 +50,8 @@ export async function openDemo(mode, errors) {
     page.on('console', m => { if (m.type() === 'error' && !webkitList(m) && !(m.text().startsWith('Failed to load resource') && m.location().url?.includes('/no-such-'))) errors.push(m.text() + (m.location().url ? ' (' + m.location().url + ')' : '')); });
     await page.goto(`${origin}/?renderer=${mode}`);
     await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+    // (An area starts when the demo map has its tiles and stands still, as it did for the checks after the first ones when
+    // all of them ran on one page. A map that loads its tiles takes time on the thread of the page.)
+    await idle(page).catch(() => {});
     return page;
 }

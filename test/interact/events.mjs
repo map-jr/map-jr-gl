@@ -256,6 +256,11 @@ export default async function events({page, mode}) {
     };
     const zPrevented = await dbl(true), zDouble = await dbl(false);
     check(`[${mode}] dblclick: preventDefault() in a listener stops the zoom, and without it the map zooms in`, zPrevented === 14 && Math.abs(zDouble - 15) < 0.01, JSON.stringify({zPrevented, zDouble}));
+    // (A synthetic touch pointer on the canvas, as in gestures.mjs.)
+    await page.evaluate(() => {
+        const c = window.map.getCanvas();
+        window.touch = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true}));
+    });
     // A touch double-tap: preventDefault() in a `dblclick` listener stops its zoom too, and `defaultPrevented` reads true.
     const tap2 = async prevent => {
         await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14})); await settle(page);
