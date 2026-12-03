@@ -1,5 +1,5 @@
 import {heightsChanged} from './geo.ts';
-import {EXTENT, HEIGHT_GRID, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
+import {EXTENT, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from './geo.ts';
 import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, sizeT, type Feature, type MapStates} from './expr.ts';
 import {VARIANT, variantName} from './markers.ts';
 import {layerRules} from './rules.ts';

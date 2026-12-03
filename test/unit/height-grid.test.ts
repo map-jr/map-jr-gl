@@ -6,10 +6,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {TileBuilder} from '../../src/tiles.ts';
 import {groundHeight} from '../../src/geo.ts';
+import {Engine} from '../../src/engine.ts';
+import {fillMesh} from '../../src/terrain.ts';
 
-test('the height grid of a 512-pixel elevation tile agrees with the full image within 150 m (#1459)', async () => {
+test('the height grid of a 512-pixel elevation tile agrees with the full image within 1 m (#1459, #2947)', async () => {
     // A ridged terrain in the terrarium encoding, 900 m to 3100 m, with ridges 16 to 20 pixels apart. (The grid of one
-    // pixel in four was up to 418 m off here; a grid of means is about 100 m off, mostly from interpolation between cells.)
+    // pixel in four was up to 418 m off here, and a grid of 2 x 2 means about 100 m.)
     const W = 512, height = (x: number, y: number) => 2000 + 800 * Math.sin(x * 0.4) * Math.cos(y * 0.3) + 300 * Math.sin((x + 2 * y) * 0.15);
     const data = new Uint8Array(W * W * 4);
     for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
@@ -31,6 +33,52 @@ test('the height grid of a 512-pixel elevation tile agrees with the full image w
         const fx = (i + 0.37) / 40, fy = (j + 0.61) / 40, want = full(fx, fy);
         worst = Math.max(worst, Math.abs(groundHeight(grids, fx, fy, 0) - want));
     }
-    assert.ok(worst < 150, `the grid is ${worst.toFixed(0)} m off the full image at worst`);
+    assert.ok(worst < 1, `the grid is ${worst.toFixed(0)} m off the full image at worst`);
     assert.ok(tile.lo < 1000 && tile.hi > 3000, `lo and hi are those of the full image: ${tile.lo}, ${tile.hi}`);
 });
+
+// #2947: on a ridge of one pixel and a checkerboard of one pixel, a grid of 2 x 2 means was up to 60 m off in groundHeight and
+// 62 m off in the mesh, 3 levels below the elevation tile. Both now read the pixels, bilinear between their centers.
+async function dem(height: (x: number, y: number) => number) {
+    const W = 512, data = new Uint8Array(W * W * 4);
+    for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+        const v = height(x, y) + 32768, k = (y * W + x) * 4;
+        data[k] = Math.floor(v / 256); data[k + 1] = Math.floor(v % 256); data[k + 3] = 255;
+    }
+    const b = new TileBuilder((async () => new Response(new Uint8Array(1))) as typeof fetch);
+    b.decodeImage = () => ({width: W, height: W, data});
+    const tile = (await b.loadElevation({id: 1, url: 'https://tiles.test/10/500/300.png', encoding: 'terrarium'}))!;
+    // (px and py in pixels of the image, from its top-left corner.)
+    const full = (px: number, py: number) => {
+        const x = Math.min(Math.max(px - 0.5, 0), W - 1), y = Math.min(Math.max(py - 0.5, 0), W - 1), x0 = Math.floor(x), y0 = Math.floor(y);
+        const x1 = Math.min(W - 1, x0 + 1), y1 = Math.min(W - 1, y0 + 1), tx = x - x0, ty = y - y0;
+        return (height(x0, y0) * (1 - tx) + height(x1, y0) * tx) * (1 - ty) + (height(x0, y1) * (1 - tx) + height(x1, y1) * tx) * ty;
+    };
+    return {W, grids: new Map([['10/500/300', tile.grid]]), full};
+}
+
+for (const [name, height] of [['a ridge', (x: number) => x === 301 ? 100 : 0], ['a checkerboard', (x: number, y: number) => (x + y) % 2 ? 100 : 0]] as const) {
+    test(`groundHeight and the terrain mesh read the pixels of a 512-pixel elevation image on ${name} of one pixel (#2947)`, async () => {
+        const {W, grids, full} = await dem(height);
+        let worst = 0;
+        for (let j = 0; j < 60; j++) for (let i = 0; i < 60; i++) {
+            const px = 280 + i * 0.73, py = 180 + j * 0.61;
+            worst = Math.max(worst, Math.abs(groundHeight(grids, (500 + px / W) / 1024, (300 + py / W) / 1024, 10) - full(px, py)));
+        }
+        assert.ok(worst < 1, `groundHeight is ${worst.toFixed(1)} m off the full image at worst`);
+        // The mesh of ground tiles 0, 1 and 3 levels below the elevation tile (with images as wide as the tileSize,
+        // a ground tile of level 11 reads the elevation tile of level 10, see demLevel).
+        for (const gz of [11, 12, 14]) {
+            const k = 2 ** (gz - 10), id = {z: gz, x: 500 * k + Math.floor(k * 300 / W), y: 300 * k + Math.floor(k * 200 / W), w: 0, key: ''};
+            const e = Object.assign(Object.create(Engine.prototype), {style: {sources: {dem: {type: 'raster-dem', tileSize: 512, minzoom: 0, maxzoom: 10}}, terrain: {source: 'dem'}}, heights: grids, rawElevation: 0, demWidths: new Map([['dem', W]])});
+            const mesh = new Float32Array(129 * 129);
+            fillMesh.call(e, mesh, id);
+            let off = 0;
+            for (let j = 0; j < 128; j++) for (let i = 0; i < 128; i++) {
+                const px = ((id.x % k) + i / 128) / k * W, py = ((id.y % k) + j / 128) / k * W;
+                off = Math.max(off, Math.abs(mesh[j * 129 + i] - full(px, py)));
+            }
+            assert.ok(off < 1, `the mesh of level ${gz} is ${off.toFixed(1)} m off the full image at worst`);
+        }
+    });
+}

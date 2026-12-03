@@ -5,10 +5,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Engine} from '../../src/engine.ts';
-import {HEIGHT_GRID} from '../../src/geo.ts';
 import {fillMesh} from '../../src/terrain.ts';
 
-const grid = (h: number) => new Float32Array(HEIGHT_GRID * HEIGHT_GRID).fill(h);
+const grid = (h: number) => new Float32Array(256 * 256).fill(h);
 
 function engine(width?: number) {
     const e = Object.assign(Object.create(Engine.prototype), {
