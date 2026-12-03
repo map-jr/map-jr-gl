@@ -71,6 +71,11 @@ Gives the elevation at a position from a `raster-dem` source.
 Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells of its grid more than 1,000,000 times
 (for example elevation tiles read with the wrong `encoding`), and it warns one time for each source id on the page.
 
+### The source property `geometrySeed`
+
+- **MapLibre GL JS:** A paint value comes from the id and the properties of a feature, so all polygons of one feature look the same. Tiles that merge many buildings into one feature draw them in one color.
+- **This library (both entries):** `geometrySeed: true` on a `vector` source gives each polygon a number of its own as the property `$seed`, which the paint properties of a `fill` or `fill-extrusion` layer read. MapLibre GL JS accepts the option and does not read it. See [`geometrySeed`](description.md#geometryseed).
+
 ### PMTiles
 
 A source URL that starts with `pmtiles://` reads a PMTiles archive. You do not need a plugin. The zoom range and the bounds in the header of the archive limit the tile requests; `minzoom`, `maxzoom` and `bounds` in the style take precedence over them.

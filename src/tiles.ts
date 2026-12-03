@@ -62,8 +62,9 @@ export class TileBuilder {
     /** Image decoder for elevation tiles where there is no browser (server rendering). */
     decodeImage?: ImageDecoder;
     /** Tells the builder how each contour source derives its lines. */
-    /** `ids`: the `promoteId` of each vector source that has one. `mlt`: the vector sources of MapLibre Tiles (`encoding: 'mlt'`). */
-    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = []) { this.contours = new Map(Object.entries(sources)); this.ids = ids; this.mlt = new Set(mlt); this.asked.clear(); }
+    /** `ids`: the `promoteId` of each vector source that has one. `mlt`: the vector sources of MapLibre Tiles (`encoding: 'mlt'`). `seeds`: the property of `geometrySeed` of each vector source that has one. */
+    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = ids; this.mlt = new Set(mlt); this.seeds = seeds; this.asked.clear(); }
+    private seeds: Record<string, string> = {};
     private ids: Record<string, string | Record<string, string>> = {};
     private mlt = new Set<string>();
 
@@ -212,7 +213,8 @@ export class TileBuilder {
             const changed = req.state.changed && new Set(req.state.changed);
             if (changed && !layers.some(L => Object.hasOwn(data, L.sourceLayer ?? GEOJSON_LAYER) && data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: {}, same: true};
         }
-        return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom);
+        const seed = this.seeds[req.source];
+        return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom, seed && req.at ? {name: seed, at: req.at} : undefined);
     }
     async loadIR(req: TileRequest): Promise<TileIR> {
         if (this.geo) await this.geo;
@@ -349,8 +351,8 @@ export interface TileBackend {
     setFeatureState(source: string, states: FeatureStates, replace?: boolean): void;
     /** The slots of each image that is an SVG template. Tiles that are built later give each icon the name of its variant. */
     setTemplates(templates: Record<string, string[]>): void;
-    /** The sources of contour lines, the `promoteId` of each vector source that has one, and the vector sources of MapLibre Tiles. */
-    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[]): void;
+    /** The sources of contour lines, the `promoteId` of each vector source that has one, the vector sources of MapLibre Tiles, and the property of `geometrySeed` of each vector source that has one. */
+    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>): void;
     /** The first bytes of a PMTiles archive, which the page has read already. */
     setHead(url: string, bytes: Uint8Array): void;
     /** The parts of the tile code that the style needs (see parts.ts): the builder starts to load them. */
@@ -371,7 +373,7 @@ export class LocalBackend implements TileBackend {
     setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number) { return this.builder.setGeoJSON(source, data, options, maxzoom); }
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.builder.setFeatureState(source, states, replace); }
     setTemplates(templates: Record<string, string[]>) { this.builder.setTemplates(templates); }
-    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[]) { this.builder.setContours(sources, ids, mlt); }
+    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.builder.setContours(sources, ids, mlt, seeds); }
     setHead(url: string, bytes: Uint8Array) { heads.set(url, bytes); }
     need(names: PartName[]) { this.builder.need(names); }
     async load(req: TileRequest) { return (await finish(await this.builder.loadIR(req), req)).tile; }
@@ -426,7 +428,7 @@ export class PortBackend implements TileBackend {
     }
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.port.postMessage({type: 'featureState', source, states, replace}); }
     setTemplates(templates: Record<string, string[]>) { this.port.postMessage({type: 'templates', templates}); }
-    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[]) { this.port.postMessage({type: 'contours', sources, ids, mlt}); }
+    setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.port.postMessage({type: 'contours', sources, ids, mlt, seeds}); }
     setHead(url: string, bytes: Uint8Array) { this.port.postMessage({type: 'head', url, bytes}); }
     need(names: PartName[]) { this.port.postMessage({type: 'need', names}); }
     load(req: TileRequest) {
@@ -465,7 +467,7 @@ export function serveTiles(port: Port) {
         else if (m.type === 'need') builder.need(m.names);
         else if (m.type === 'featureState') builder.setFeatureState(m.source, m.states, m.replace);
         else if (m.type === 'templates') builder.setTemplates(m.templates);
-        else if (m.type === 'contours') builder.setContours(m.sources, m.ids, m.mlt);
+        else if (m.type === 'contours') builder.setContours(m.sources, m.ids, m.mlt, m.seeds);
         else if (m.type === 'head') heads.set(m.url, m.bytes);
         else if (m.type === 'cancel') builder.cancel(m.id);
         else if (m.type === 'forget') builder.forget(m.source);

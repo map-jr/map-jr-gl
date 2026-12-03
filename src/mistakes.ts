@@ -105,6 +105,28 @@ export const fontsMistake = (faces: unknown): string => {
 };
 
 /** The message with the number `code` for the names `a` and `b`. */
+texts[2967] = (sourceId, written) => `sources.${sourceId}.geometrySeed: ${written} is not true, false or the name of a property, so the polygons of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".`;
+texts[22967] = (sourceId, sourceType) => `sources.${sourceId}.geometrySeed: the source has the type "${sourceType}", and only a source of the type "vector" gives its polygons a seed, so the option has no effect. Remove it${sourceType === 'geojson' ? ', and add a property to the features of the data' : ''}.`;
+texts[12967] = (where, property) => `${where}: ["get", "${property}"] reads the property of "geometrySeed" of the source, which has a value only in the paint properties of a "fill" or "fill-extrusion" layer. Here it has no value. Read it in a paint property of a "fill" or "fill-extrusion" layer.`;
+/**
+ * Calls `found` with the code of a message and its two parts for each mistake with `geometrySeed` of a source (#2967):
+ * a value that is not a boolean or a name, a source that is not a vector source, and a layer that reads the property
+ * where it has no value (a filter, a layout property, or a layer that is not `fill` or `fill-extrusion`).
+ */
+function seedMistakes(style: {sources?: Record<string, any>; layers?: any[]} | undefined, found: (code: number, a: string, b: string) => void) {
+    for (const [id, s] of Object.entries(style?.sources ?? {})) {
+        const v = s?.geometrySeed;
+        if (v == null || v === false) continue;
+        if (v !== true && (typeof v !== 'string' || !v)) { found(2967, id, JSON.stringify(v) ?? String(v)); continue; }
+        if (s.type !== 'vector') { found(22967, id, String(s.type)); continue; }
+        const name = v === true ? '$seed' : v, reads = (o: unknown) => o != null && JSON.stringify(o).includes(`["get",${JSON.stringify(name)}]`);
+        for (const l of style?.layers ?? []) {
+            if (l?.source !== id) continue;
+            const fill = l.type === 'fill' || l.type === 'fill-extrusion';
+            for (const g of fill ? ['filter', 'layout'] : ['filter', 'layout', 'paint']) if (reads(l[g])) found(12967, `layers.${l.id}.${g}`, name);
+        }
+    }
+}
 export const mistake = (code: number, a = '', b = '') => '[map-jr-gl] E' + code + ' ' + texts[code]!(a, b);
 
 /** A value that JSON keeps as it is: no function, `undefined` in an array, number that is not finite, class instance or cycle. */
@@ -499,6 +521,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         const spec = c.spec();
         known(1, spec.interactiveLayers);
         properties(map.getStyle()?.layers);
+        seedMistakes(map.getStyle(), warn);
         for (const l of map.getStyle()?.layers ?? []) { const src = (l as {source?: unknown}).source; if (typeof src === 'string' && !map.getSource(src) && !c.warned.has(`6 ${l.id} ${src}`)) warn(2, l.id, src); }
     } else if (kind === 2) {
         const next = a as Given, before = b as Given | undefined;

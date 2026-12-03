@@ -48,6 +48,8 @@ export interface SourceInfo {
     data?: unknown; /** GeoJSON sources: clusters and the id property. */ options?: GeoJSONOptions; tiles: string[]; minzoom: number; maxzoom: number; tileSize: number; attribution?: string; /** A PMTiles archive: its URL and its first bytes (header and root directory). */ head?: {url: string; bytes: Uint8Array}; /** The rows of tiles are counted from the south (`scheme: 'tms'`). */ tms?: boolean; /** Vector sources: the ids of `vector_layers` of the TileJSON (for the compat entry). */ layerIds?: string[]; encoding?: 'terrarium' | 'mapbox' | number[]; /** A vector source of MapLibre Tiles (`encoding: 'mlt'`). */ mlt?: true; /** A vector source with `sparse: true`: a tile that the server does not have (404, or none in a PMTiles archive) is drawn from its nearest ancestor (#2761). */ sparse?: true;
     /** Vector sources: the property that gives the id of a feature, or such a property for each source layer. */
     promoteId?: string | Record<string, string>;
+    /** Vector sources with `geometrySeed`: the name of the property that each polygon gets (see `seedParts` in tile.ts). */
+    seed?: string;
     /** The area that has tiles: west, south, east, north. A tile outside it is not requested. */
     bounds?: number[];
 }
@@ -275,6 +277,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
             // (A vector source with `encoding: 'mlt'`, from the source or its TileJSON: the part `mlt` of the worker decodes its tiles; #1436.)
             mlt: raw.type === 'vector' && src.encoding === 'mlt' || undefined,
             promoteId: raw.type === 'vector' ? raw.promoteId : undefined,
+            seed: raw.type !== 'vector' ? undefined : raw.geometrySeed === true ? '$seed' : typeof raw.geometrySeed === 'string' && raw.geometrySeed || undefined,
             sparse: raw.type === 'vector' && src.sparse === true || undefined,
             layerIds: Array.isArray(src.vector_layers) ? src.vector_layers.map((l: any) => String(l?.id)) : undefined,
         };
@@ -362,6 +365,11 @@ export async function loadSprite(url: string, highDensity: boolean, fetchFn: typ
     let width = 0, height = 0;
     for (const i of Object.values(icons)) { width = Math.max(width, i.x + i.width); height = Math.max(height, i.y + i.height); }
     return {icons, image: base + '.png', width, height};
+}
+
+/** The name of the property of `geometrySeed` of each vector source that has one, for the tile builders. */
+export function geometrySeeds(style: ResolvedStyle): Record<string, string> {
+    return Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.seed).map(([name, s]) => [name, s.seed!]));
 }
 
 /** The `promoteId` of each vector source that has one, for the tile builders. */
