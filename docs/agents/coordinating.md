@@ -7,12 +7,12 @@ a batch shows a fault in them.
 ## Several coordinators
 
 - **The owner sets the count of coordinators,** and the coordination issue (#2255) names each one with its work. Since
-  2026-11-26 there are three: two take lanes of a tracking issue, and the third does triage of the issues with the
+  2026-11-26 there are three: two take ready issues, and the third does triage of the issues with the
   label `unverified` and opens almost no pull request that changes `src/`. Do not start a further coordinator. The
   limits are shared: the usage limit of the account, the runners of CI, the files that most pull requests change, and
   the time of the owner. From 2026-11-22 to 2026-11-26 the coordinators merged 389 pull requests and closed 398
-  issues while 432 new issues were filed, so one more coordinator on lanes adds issues as fast as it closes them.
-- **The coordination issue is the shared state.** It has the lanes of each coordinator, the holds, the open pull
+  issues while 432 new issues were filed, so one more coordinator that takes issues adds issues as fast as it closes them.
+- **The coordination issue is the shared state.** It has the work of each coordinator, the holds, the open pull
   requests by coordinator, the open decisions of the owner and the handoffs. Read it before a batch, before a series
   of merges and before a release. Edit your row when your state changes, and add a dated comment of one paragraph
   when a hold starts or ends. A tracking issue stays a list of links.
@@ -22,13 +22,11 @@ a batch shows a fault in them.
   Communication"). Between the Mac and a cloud session, each message can ask the owner for permission.
 - **The limit of pull requests in CI is a total** (see "Merging"). The coordination issue gives each coordinator its
   share of the eight, and a coordinator that needs more asks there.
-- **The coordinators move lanes between them without the owner** (the owner, 2026-11-26), to balance the work. The
-  coordinator that takes a lane edits the coordination issue before it starts work on it, and the one that gives it
-  up confirms in a dated comment. A lane moves only when it has no running worker and no open pull request, and a
-  move does not change the share of CI of a coordinator. The count of coordinators, the triage role and the choice of
-  the tracking issues stay with the owner.
-- **Lanes that change the same file belong to one coordinator,** and they move together. Lanes E, F and K of #46 all change `src/gl.ts`. When
-  the lanes are split again, keep such lanes together, and write the new split into the coordination issue first.
+- **Coordinators split work by files or by issue,** and write the split into the coordination issue before they start
+  on it. Issues that change the same file belong to one coordinator: `src/gl.ts` is such a file. The one that takes
+  over an issue edits the coordination issue first, and the one that gives it up confirms in a dated comment. Work
+  moves only when it has no running worker and no open pull request, and a move does not change the share of CI of a
+  coordinator. The count of coordinators and the triage role stay with the owner.
 - **The triage coordinator checks for new `unverified` issues in the background** (the owner, 2026-11-27). In a cloud
   session it checks every 55 minutes, so that its context stays in the prompt cache of one hour. A cron schedule
   (`create_trigger`) is refused below one hour, so it cannot give 55 minutes. Instead, the coordinator schedules the
@@ -60,8 +58,7 @@ subagent that still runs when the session ends is lost, with its report.
 
   ```
   You are a coordinator of map-jr/map-jr-gl. Read CLAUDE.md and docs/agents/coordinating.md first.
-  Read the coordination issue map-jr/map-jr-gl#2255, and take the row "Lanes 1" and its entry under "Handoff".
-  Tracking issue: map-jr/map-jr-gl#46, lanes A, B, C, G, H, I, J.
+  Read the coordination issue map-jr/map-jr-gl#2255, and take your row and its entry under "Handoff".
   Remove the entry of the handoff when you have read it, and write the date into your row.
   ```
 
@@ -71,43 +68,23 @@ subagent that still runs when the session ends is lost, with its report.
 - **The successor checks the state itself.** It lists the open pull requests (`node scripts/agents/prs.mjs`) and reads
   the coordination issue, and it does not take a number of the handoff as measured.
 
-## The hourly dispatcher
+## Taking issues
 
-The scheduled task "Map Jr Dispatcher" starts a fresh session each hour (#2580, approved by the owner on 2026-11-28).
-The owner created it on claude.ai with the repository and the GitHub connector, because a scheduled task that a
-session creates gets neither: on 2026-11-28 such a session got 403 from GitHub and had no `add_repo`,
-`create_session` or `send_message`. A coordinator therefore cannot change or start that task; its prompt is in the
-task, and this section is the rule that the prompt follows. The round reads its state from the pull requests, the
-issues and the coordination issue (#2255), not from a conversation. The lanes coordinators of "Several coordinators"
-stay until the dispatcher has run for one day.
+A coordinator session takes ready issues itself. Run `node scripts/agents/dispatch.mjs` (`--json` gives the same plan
+as JSON, `--help` the options). It lists each open pull request with its CI state, auto-merge, `mergeable_state`,
+changed files and action; the cluster issues and then the single issues that are ready, with a branch name and a model
+for each and how many may start now; the labels `in progress` to remove; and the "Found" lines of the pull requests
+merged in the last day that have no issue yet. Then do these steps in order:
 
-Each round does these steps in order:
-
-1. Check access: the checkout of `main`, `gh api` on the repository, and the tool `mcp__github__enable_pr_auto_merge`.
-   A step that fails goes into the row "Dispatcher" of #2255, and the round stops.
-2. The guard: when the row "Dispatcher" of #2255 says "Round running since" a time less than 2 hours ago, the round
-   only turns on auto-merge (step 4) and stops. Otherwise it writes that line with its own time. A coordinator session
-   that starts workers of its own writes the same line, or puts the label `in progress` on their issues.
-3. Run `node scripts/agents/dispatch.mjs` (`--json` gives the same plan as JSON, `--help` the options). It lists each
-   open pull request with its CI state, auto-merge, `mergeable_state`, changed files and action; the cluster issues
-   and then the single issues that are ready, with a branch name and a model for each and how many may start now; the
-   labels `in progress` to remove; and the "Found" lines of the pull requests merged in the last day that have no
-   issue yet.
-4. For each pull request marked "read the diff and turn on auto-merge", read the source diff at its head (see
+1. For each pull request marked "read the diff and turn on auto-merge", read the source diff at its head (see
    "Merging") and turn on auto-merge for that head.
-5. Remove each label `in progress` that the script lists: its worker ended with no pull request.
-6. Start at most four workers as subagents (type `worker`, `isolation: "worktree"`, the model that the script prints),
-   in the background, with the prompt of "The prompt of a worker": first one for each pull request marked "send the
-   failure to its author" (its prompt names the pull request and its branch), then one for each ready cluster and each
-   ready single issue, in the order of the plan, up to the count that may start now. Put the label `in progress` on
-   the issue of each worker when it starts.
-7. File each "Found" line that the script lists, after a search of its own (see "Issues" in `CLAUDE.md`).
-8. Wait for the workers: a subagent stops when its session ends. Turn on auto-merge for each green pull request of a
-   worker and file its "Found" lines. After 50 minutes the round ends anyway and names the branches of the workers
-   that have not reported in #2255. Their labels `in progress` stay, and a round 3 hours later removes them.
-9. Replace "Round running since" in the row "Dispatcher" of #2255 with "Last round <time>", and list the pull requests
-   put into the queue, the workers started (issue and branch) and the issues filed. Questions for the owner go into
-   that row; the round never waits for an answer.
+2. Remove each label `in progress` that the script lists: its worker ended with no pull request.
+3. Start workers as subagents (type `worker`, `isolation: "worktree"`, the model that the script prints), in the
+   background, with the prompt of "The prompt of a worker": first one for each pull request marked "send the failure
+   to its author" (its prompt names the pull request and its branch), then one for each ready cluster and each ready
+   single issue, in the order of the plan, up to the count that may start now. Put the label `in progress` on the
+   issue of each worker when it starts.
+4. File each "Found" line that the script lists, after a search of its own (see "Issues" in `CLAUDE.md`).
 
 A cluster is ready when no open pull request names it, no open pull request changes a file of its `**Where:**`, it
 has no label `in progress`, and no older ready cluster has one of its files. A single issue is ready when it has a
@@ -123,7 +100,7 @@ request, a ready cluster or a better issue. The share of CI is the number of pul
   tokens each and returns one table: what is still open, the file and line where the work starts, a rough size, and
   whether the owner is needed. A worker that finds its issue already fixed has spent about 80,000 tokens on it.
   Triage reads and does not run, so the brief still makes each worker check its issue on `main`. Triage also issues
-  that were filed the same day: on 2026-11-17 a round without triage gave #683 to a worker, although #446 had fixed
+  that were filed the same day: on 2026-11-17 a batch without triage gave #683 to a worker, although #446 had fixed
   it, and #753 did not reproduce.
 - **The table of triage has a column "checked by"** for each row (#1931). Its value is "ran" when a command reproduced
   the fault, "read" when only the code of this library was read, and "MapLibre read" when the source of MapLibre GL JS
