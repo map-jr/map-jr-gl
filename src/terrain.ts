@@ -48,25 +48,39 @@ export function groundChanged(this: any, id: TileID, version: number) {
 const M = 128;
 
 /**
+ * The level of the elevation tiles that shape a ground tile, as the TerrainTileManager of MapLibre GL JS chooses it: one
+ * level above the ground tile (its `deltaZoom`), within the zoom range of the source. A ground tile of 512 pixels then
+ * gets as many heights across as MapLibre GL JS gives it, which is half the width of the image of an elevation tile.
+ * A source whose images have more pixels than its `tileSize` (`width`, once a tile has loaded) gets the level of the
+ * ground tile, because the grid of heights has at most 256 cells across (HEIGHT_GRID). Where the source has no tile at
+ * the level, a level above stands in. (#2725: one level deeper drew a spiky surface where MapLibre GL JS is smooth.)
+ */
+export function demLevel(id: TileID, src: {minzoom: number; maxzoom: number; tileSize: number}, width = src.tileSize) {
+    return Math.min(id.z, Math.max(src.minzoom, Math.min(id.z - (width > src.tileSize ? 0 : 1), src.maxzoom)));
+}
+
+/**
  * Heights at the 129 x 129 corners of a ground tile's mesh. Nearly all of them lie inside one elevation tile's grid
  * and are read straight from it; only points on the far edges (which belong to the neighboring tiles) and tiles
- * with no single grid under them go through the general lookup.
+ * with no single grid under them go through the general lookup, which reads no level deeper than `demLevel`.
  */
 export function fillMesh(this: any, data: Float32Array, id: TileID) {
-    const n = 2 ** id.z, G = HEIGHT_GRID, src = this.style.sources[this.style.terrain!.source];
-    let grid: Float32Array | undefined, gz = Math.min(id.z, src.maxzoom);
+    const n = 2 ** id.z, G = HEIGHT_GRID, source = this.style.terrain!.source, src = this.style.sources[source], top = demLevel(id, src, this.demWidths.get(source));
+    let grid: Float32Array | undefined, gz = top;
     for (; gz >= src.minzoom && !grid; gz--) grid = this.heights.get(`${gz}/${id.x >> (id.z - gz)}/${id.y >> (id.z - gz)}`);
     gz++;
-    // The grid found is the deepest that is loaded at or above the level of this tile, which is also what the general
+    // The grid found is the deepest that is loaded at or above `demLevel`, which is also what the general
     // lookup finds for the points inside the tile. So the points inside are read straight from it.
     const direct = !!grid, k = 2 ** (id.z - gz), ox = (id.x % k) / k, oy = (id.y % k) / k;
     for (let j = 0; j <= M; j++) {
         for (let i = 0; i <= M; i++) {
-            if (direct && i < M && j < M) {
-                const fx = clamp((ox + i / M / k) * G - 0.5, 0, G - 1), fy = clamp((oy + j / M / k) * G - 0.5, 0, G - 1);
-                const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(G - 1, x0 + 1), y1 = Math.min(G - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
-                data[j * (M + 1) + i] = (grid![y0 * G + x0] * (1 - tx) + grid![y0 * G + x1] * tx) * (1 - ty) + (grid![y1 * G + x0] * (1 - tx) + grid![y1 * G + x1] * tx) * ty;
-            } else data[j * (M + 1) + i] = this.rawHeightAt((id.x + i / M) / n, Math.min((id.y + j / M) / n, 1 - 1e-12));
+            // (A point on a far edge whose neighbor has no heights takes the edge of this tile's grid, as MapLibre GL JS
+            // reads the edge of its elevation tile there, rather than the height of the center: #2725.)
+            const h = direct && i < M && j < M ? NaN : this.rawHeightAt((id.x + i / M) / n, Math.min((id.y + j / M) / n, 1 - 1e-12), top, NaN);
+            if (h === h || !direct) { data[j * (M + 1) + i] = h === h ? h : this.rawElevation; continue; }
+            const fx = clamp((ox + i / M / k) * G - 0.5, 0, G - 1), fy = clamp((oy + j / M / k) * G - 0.5, 0, G - 1);
+            const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(G - 1, x0 + 1), y1 = Math.min(G - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
+            data[j * (M + 1) + i] = (grid![y0 * G + x0] * (1 - tx) + grid![y0 * G + x1] * tx) * (1 - ty) + (grid![y1 * G + x0] * (1 - tx) + grid![y1 * G + x1] * tx) * ty;
         }
     }
 }
@@ -182,11 +196,12 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         for (const k of made.keys) wanted.add(k);
         if (!made.complete) this.groundWaits = true;
         const {view, px, items, around, signature, complete} = made;
-        // The heights themselves: make sure the elevation tiles for this ground tile are on their way. They are the
-        // tiles that the view selects for the source, which are also the ones that relief shading of the same source
-        // draws: the two then load one set of tiles, also when the relief layer is added after the terrain. Where the
-        // source has no tile at a level (the request failed), the nearest level above that does have one is used.
-        for (const t of this.viewCover(terrain.source)) if (touches(t, id)) for (let dz = t.z; dz >= demSrc.minzoom; dz--) {
+        // The heights themselves: make sure the elevation tiles for this ground tile are on their way. They are those of
+        // `demLevel` that cover the tiles that the view selects for the source (which relief shading of the same source draws),
+        // or those tiles themselves where they are coarser. Where the source has no tile at a level (the request failed),
+        // the nearest level above that does have one is used.
+        const top = demLevel(id, demSrc, this.demWidths.get(terrain.source));
+        for (const t of this.viewCover(terrain.source)) if (touches(t, id)) for (let dz = Math.min(t.z, top); dz >= demSrc.minzoom; dz--) {
             const x = t.x >> t.z - dz, y = t.y >> t.z - dz, dk = `${dz}/${x}/${y}`, demKey = terrain.source + '|' + dk;
             wanted.add(demKey);
             // (A failed elevation tile is requested again when its time to try again has come, as other tiles are; #2589.)
