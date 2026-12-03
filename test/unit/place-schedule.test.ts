@@ -1,7 +1,7 @@
 // When the engine places the labels again (#122): a placement that takes long must not run in every frame.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {placeDue, fadeStep, cameraStopped} from '../../src/engine.ts';
+import {placeDue, fadeStep, cameraStopped} from '../../src/engine/engine.ts';
 
 test('placement schedule: while the camera moves, a slow placement is not repeated in every frame', () => {
     // The last placement took 400 ms. Frames come 16 ms apart, so the frame after it comes 416 ms after its start.

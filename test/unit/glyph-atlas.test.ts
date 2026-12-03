@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
 (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
-const {GlyphAtlas} = await import('../../src/text.ts');
+const {GlyphAtlas} = await import('../../src/labels/text.ts');
 
 test('the glyph atlas starts small and grows, keeping the pixels it has', () => {
     const atlas = new GlyphAtlas('sans-serif') as any;

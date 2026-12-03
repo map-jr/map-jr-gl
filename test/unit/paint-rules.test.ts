@@ -2,10 +2,10 @@
 // tiles and moves over its transition (#972). `layerRules` is what the tiles are built from: such a change keeps it.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {layerRules} from '../../src/rules.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, toGL} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {layerRules} from '../../src/engine/rules.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, toGL} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 const same = (a: any, b: any) => JSON.stringify(layerRules(a)) === JSON.stringify(layerRules(b));
 const symbol = (paint: object) => ({id: 's', type: 'symbol', source: 'v', layout: {'text-field': 'A', 'icon-image': 'x'}, paint});

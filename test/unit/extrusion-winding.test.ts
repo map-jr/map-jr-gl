@@ -4,7 +4,7 @@
 // the ring of the polygon runs.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {tessellate} from '../../src/tile.ts';
+import {tessellate} from '../../src/tiles/tile.ts';
 
 /** A square of 100 units with a hole of 40 units in its middle; `flip` runs both rings the other way. */
 const square = (flip: boolean) => {

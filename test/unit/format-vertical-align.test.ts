@@ -4,8 +4,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
 (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
-const {GlyphAtlas, EM} = await import('../../src/text.ts');
-const {compileExpr} = await import('../../src/expr.ts');
+const {GlyphAtlas, EM} = await import('../../src/labels/text.ts');
+const {compileExpr} = await import('../../src/style/expr.ts');
 
 // A shaper whose glyphs are boxes one EM wide, so that the test needs no font.
 const shaper = () => {
@@ -49,7 +49,7 @@ const block = (expr: unknown[], sizePx = 24) => {
 const near = (a: number, b: number, what?: string) => assert.ok(Math.abs(a - b) < 1e-9, `${what ?? ''}: ${a} is not ${b}`);
 
 test('format: a line with a tall image makes room for it above its text, as in MapLibre GL JS', async () => {
-    const {lineMiddle} = await import('../../src/text.ts');
+    const {lineMiddle} = await import('../../src/labels/text.ts');
     const LH = 1.2 * EM, s = block(['format', 'Paris\n', {}, 'USA', {}, ['image', 'tall'], {}], 16);
     const img = s.lines[1].glyphs!.find((g: any) => g.image)!;
     assert.equal(img.imageHeight, 42 * EM / 16);
@@ -63,7 +63,7 @@ test('format: a line with a tall image makes room for it above its text, as in M
 });
 
 test('format: an image no taller than its text keeps the lines of plain text', async () => {
-    const {lineMiddle} = await import('../../src/text.ts');
+    const {lineMiddle} = await import('../../src/labels/text.ts');
     const LH = 1.2 * EM, s = block(['format', 'Paris\n', {}, 'USA', {}, ['image', 'pin'], {}]);
     assert.equal(s.height, 2 * LH);
     assert.equal(lineMiddle(s, 0), -LH / 2);

@@ -48,7 +48,8 @@ export default async function labelQueries({page, mode}) {
             for (let x = a.x + 5; x < b.x; x += 10) if (await ask(x, a.y) === 'A') found.push(x);
             // The runs of points where text is found, one for each label, as their numbers of points.
             const runs = [];
-            for (let i = 0; i < found.length; i++) if (i && found[i] - found[i - 1] === 10) runs[runs.length - 1]++; else runs.push(1);
+            // (The text is found on circles that leave gaps of a few pixels between them, so a run goes on over a gap of up to 20 pixels, and its size is its span in steps.)
+            for (let i = 0, start = 0; i < found.length; i++) { if (!i || found[i] - found[i - 1] > 20) { start = found[i]; runs.push(1); } else runs[runs.length - 1] = (found[i] - start) / 10 + 1; }
             const out = {found: found.length, runs, points: Math.floor((b.x - a.x) / 10), hidden: await ask(hidden.x, hidden.y) + await ask(hidden.x + 60, hidden.y)};
             m.remove(); el.remove();
             return out;
@@ -168,6 +169,33 @@ export default async function labelQueries({page, mode}) {
             const ours = await curvy('ours', renderer);
             check(`[main] text along four curvy lines on the ground at pitch 60 is placed where MapLibre GL JS places it, with renderer ${renderer} (#2942)`,
                 Array.isArray(curvyMl) && Array.isArray(ours) && curvyMl.every(n => n > 300) && ours.every((n, i) => Math.abs(n - curvyMl[i]) <= 0.12 * curvyMl[i]), JSON.stringify({ml: curvyMl, ours}));
+        }
+        // A query of text along a line finds it on the circles of its collision boxes, as MapLibre GL JS does, and not on the
+        // corners of the squares around them: on a grid of points over a map of 1000 x 700 pixels at zoom 4, the points where
+        // each library finds the label differ by a few at most, for a line in one tile and for a line that crosses the border
+        // of two tiles (#2571). (The row is `[points of MapLibre GL JS, points of the library, extra, missed]`.)
+        const lineGrid = (lib, renderer, coordinates) => page.evaluate(async ([lib, renderer, coordinates]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:1000px;height:700px'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 0], zoom: 4, fadeDuration: 0, attributionControl: false, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'text-field': 'A long label along the line', 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-size': 16, 'text-rotation-alignment': 'map'}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            await new Promise(r => setTimeout(r, 500));
+            const found = [];
+            for (let x = 0; x < 1000; x += 8) for (let y = 0; y < 700; y += 8) if ((await m.queryRenderedFeatures([x, y], {layers: ['t']})).length) found.push(x + ',' + y);
+            m.remove(); el.remove();
+            return found;
+        }, [lib, renderer, coordinates]).catch(e => String(e));
+        for (const [name, coordinates] of [['in one tile', [[2, -8], [10, 4], [20, 0]]], ['across a tile border', [[-18, -6], [-2, 5], [14, -4]]]]) {
+            const ml = await lineGrid('ml', 'main', coordinates);
+            for (const renderer of ['main', 'worker']) {
+                const ours = await lineGrid('ours', renderer, coordinates);
+                const extra = Array.isArray(ours) && Array.isArray(ml) ? ours.filter(k => !ml.includes(k)).length : -1, missed = Array.isArray(ours) && Array.isArray(ml) ? ml.filter(k => !ours.includes(k)).length : -1;
+                check(`[main] queryRenderedFeatures finds text along a line ${name} at the points where MapLibre GL JS finds it, with renderer ${renderer} (#2571)`,
+                    Array.isArray(ml) && ml.length > 10 && extra >= 0 && extra <= 2 && missed >= 0 && missed <= 2, JSON.stringify([Array.isArray(ml) ? ml.length : ml, Array.isArray(ours) ? ours.length : ours, extra, missed]));
+            }
         }
         // Of two point labels whose texts collide, the hidden one is not found at its own point, which lies under the
         // text of the shown one: MapLibre GL JS finds only placed symbols (#1968).

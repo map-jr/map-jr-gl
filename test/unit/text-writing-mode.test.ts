@@ -3,12 +3,12 @@
 // the writing modes in the order of the property. Text without such a character stays horizontal.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import {CollisionGrid, placeLabels, renderItems} from '../../src/placement.ts';
-import {EM, EstimateShaper} from '../../src/text.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {EM, EstimateShaper} from '../../src/labels/text.ts';
 
 test('vertical shaping: columns of one em for each upright glyph, punctuation in its vertical form (#1009)', () => {
     const shaper = new EstimateShaper();

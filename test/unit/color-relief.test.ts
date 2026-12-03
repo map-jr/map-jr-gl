@@ -1,8 +1,8 @@
 // The layer type `color-relief` (#568): the stops of `color-relief-color` and the colour at each. Run with: pnpm test:unit
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {resolveStyle} from '../../src/resolve.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {resolveStyle} from '../../src/style/resolve.ts';
 
 const layer = (paint: object) => compileLayer({id: 'cr', type: 'color-relief', source: 'dem', paint} as any);
 

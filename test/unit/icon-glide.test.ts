@@ -1,16 +1,16 @@
-// An upright icon is drawn on whole device pixels at rest (`iconQuads` in src/gl.ts), so that a one-pixel outline stays
+// An upright icon is drawn on whole device pixels at rest (`iconQuads` in src/engine/gl.ts), so that a one-pixel outline stays
 // sharp. While the map moves, the icon of a label with text is drawn where it falls and filtered, so that it moves with
 // its text, which is on fractions of a pixel. Before, the icon moved in steps of a whole pixel and its text moved
 // smoothly, and the number of a road shield wiggled by up to one device pixel against its shield (#2884; MapLibre GL JS
 // 6.20 does the same). At rest the icon is where MapLibre GL JS draws it, which the render tests compare.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import {CollisionGrid, placeLabels, renderItems} from '../../src/placement.ts';
-import {EstimateShaper} from '../../src/text.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
 
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z;
 const lngOf = (x: number) => x / n * 360 - 180, latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
@@ -32,7 +32,7 @@ function place(text = true): {layer: any; label: any} {
 
 /** The x of the first corner of the icon and of the first glyph, and the tint of the icon, as the renderer writes them. */
 async function corners(layer: any, label: any, dpr: number, moving = true) {
-    const {GLRenderer} = await import('../../src/gl.ts');
+    const {GLRenderer} = await import('../../src/engine/gl.ts');
     const self = Object.assign(Object.create(GLRenderer.prototype), {iconData: new Float32Array(0), textData: new ArrayBuffer(0), paint: new Map(), dpr, turning: false});
     const icon: Float32Array = self.iconQuads([label], false, () => ({x: 0, y: 0, width: 20 * dpr, height: 20 * dpr, pixelRatio: dpr}), {layers: [layer], tr, moving});
     const text: Uint8Array = label.shaped ? self.textQuads([label], 0, [0, 1], []) : new Uint8Array(4);

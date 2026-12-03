@@ -1,4 +1,4 @@
-// The plugin minify-shaders of build.mjs: comments and whitespace go from the GLSL templates of src/gl.ts, and nothing else changes (#902).
+// The plugin minify-shaders of build.mjs: comments and whitespace go from the GLSL templates of src/engine/gl.ts, and nothing else changes (#902).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -41,9 +41,9 @@ test('a block comment goes from a shader, and a block comment in a line comment 
     assert.equal(apply(code), 'const vs = `uniform float u_a;void main(){gl_Position=vec4(u_a);}`;');
 });
 
-test('an input with a location is written with the macro L of HEAD in src/gl.ts, which gives back the same text (#2342)', () => {
+test('an input with a location is written with the macro L of HEAD in src/engine/gl.ts, which gives back the same text (#2342)', () => {
     const code = 'const vs = `layout(location=0) in vec2 a_pos; layout(location=12) in float a_w; void main() { gl_Position = vec4(a_pos, a_w, 1.0); }`;';
     assert.equal(apply(code), 'const vs = `L(0)vec2 a_pos;L(12)float a_w;void main(){gl_Position=vec4(a_pos,a_w,1.);}`;');
-    const head = /const HEAD = '([^']*)'/.exec(readFileSync(new URL('../../src/gl.ts', import.meta.url), 'utf8'))?.[1] ?? '';
+    const head = /const HEAD = '([^']*)'/.exec(readFileSync(new URL('../../src/engine/gl.ts', import.meta.url), 'utf8'))?.[1] ?? '';
     assert.match(head, /\\n#define L\(n\) layout\(location=n\) in\\n/);
 });

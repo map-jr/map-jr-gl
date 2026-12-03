@@ -1,9 +1,9 @@
-// The shared pool of tile workers (src/loader.ts). Run with: pnpm test:unit
+// The shared pool of tile workers (src/page/loader.ts). Run with: pnpm test:unit
 import {mock, test} from 'node:test';
 import assert from 'node:assert/strict';
 (globalThis as any).__VERSION__ = 'test';
 (globalThis as any).__WORKER_SRC__ = '';
-const {acquireTileWorkers} = await import('../../src/loader.ts');
+const {acquireTileWorkers} = await import('../../src/page/loader.ts');
 
 /** A worker that says hello at once and records whether it was terminated. */
 function fakeWorker(all: {terminated: boolean}[]) {

@@ -7,12 +7,12 @@
  */
 import {Comment, computed, defineComponent, Fragment, getCurrentInstance, h, inject, mergeProps, provide, isProxy, isReactive, onBeforeUnmount, onMounted, onServerPrefetch, shallowRef, Teleport, toRaw, toValue, watch, type AllowedComponentProps, type ComponentCustomProps, type SetupContext, type SlotsType, type VNode, type VNodeProps, type MaybeRefOrGetter, type PropType, type ShallowRef} from 'vue';
 declare const __DEV__: boolean;
-import {earlyMethod, mistake} from './mistakes.ts';
-import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, MapEvents, MapPointer, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './host.ts';
-import {FORWARDED, type Forwarded} from './map-events.ts';
-import type {SSROverrides} from './style.ts';
-import type {RenderedFeature} from './map.ts';
-import type {QueriedFeature} from './query.ts';
+import {earlyMethod, mistake} from './page/mistakes.ts';
+import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, MapEvents, MapPointer, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
+import {FORWARDED, type Forwarded} from './page/map-events.ts';
+import type {SSROverrides} from './style/style.ts';
+import type {RenderedFeature} from './page/map.ts';
+import type {QueriedFeature} from './tiles/query.ts';
 
 /** A description whose fields are the objects behind Vue's reactive objects (a reactive object cannot go to a worker). */
 function unwrapped(spec: MapDescription): MapDescription {
@@ -44,7 +44,7 @@ function mapIn(container: MaybeRefOrGetter<HTMLElement | null | undefined>, spec
     onMounted(async () => {
         const el = toValue(container);
         if (!el) return;
-        const {makeMap} = await import('./host.ts');
+        const {makeMap} = await import('./page/host.ts');
         if (gone) return;
         const made = host.value = makeMap(el, unwrapped(toValue(spec)), name);
         state.value = made.state.get();
@@ -164,7 +164,7 @@ export const MapOverlay = defineComponent({
         const holder = shallowRef<HTMLElement | null>(null);
         watch([holder, () => props.color], async ([element, color]) => {
             if (!element) return;
-            const made = (await import('./host.ts')).defaultPin({color});
+            const made = (await import('./page/host.ts')).defaultPin({color});
             if (holder.value === element) element.replaceChildren(made);
         }, {flush: 'post', immediate: true});
         // (Not shown until it is on the map: on a server, and before the map has started, it has no position.)
@@ -552,7 +552,7 @@ export const MapJr = MapJrComponent as typeof MapJrComponent & (new (...args: an
 /**
  * Puts the code of the message in the field `code` of the error (`error.code === 'E63'`, #2148). `name` stays `Error`. An
  * error with no code in its message is not changed. The build wraps each `new Error(text)` of src/ whose text has a code
- * (a copy of src/requests.ts, which would make this file load the map chunk; scripts/message-codes.mjs, `errorCodes`), and `fire('error')` of the map does the same for the errors that it passes on.
+ * (a copy of src/tiles/requests.ts, which would make this file load the map chunk; scripts/message-codes.mjs, `errorCodes`), and `fire('error')` of the map does the same for the errors that it passes on.
  */
 function withCode<T extends Error>(error: T): T {
     const code = /^(?:\[map-jr-gl\] )?(?:\w+\(\): )?(E\d+) /.exec(error.message)?.[1];

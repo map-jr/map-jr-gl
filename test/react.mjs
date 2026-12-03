@@ -271,6 +271,19 @@ try {
         failing.infos === '[{}]' && failing.sourceInfos === '[{"sourceId":"broken"}]', JSON.stringify(failing));
     check('browser: onError gets each error, and without it the error is written to the console',
         failing.got.length === 1 && /^\[map-jr-gl\] E63 https:\/\/map-jr\.org\/e\/63 style="\S*no-such-style\.json" status=404$/.test(failing.got[0]) && failing.loggedWithProp === 0 && failing.logged.length === 1 && /^\[map-jr-gl\] E63 https:\/\/map-jr\.org\/e\/63 style="\S*no-such-style\.json" status=404$/.test(failing.logged[0]), JSON.stringify(failing));
+    // A failed style is requested once, also when the component renders again with the same props (#2949: `update()` with the same URL retries).
+    const rerender = await page.evaluate(async () => {
+        const {createElement: h} = await import('react'), {createRoot} = await import('react-dom/client'), {MapJr} = await import('/dist/react.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), root = createRoot(el), errs = [];
+        const view = () => h(MapJr, {mapStyle: '/no-such-style-2949.json', attribution: false, onError: e => errs.push(e.message)});
+        root.render(view());
+        await wait(1000);
+        for (let n = 1; n < 4; n++) { root.render(view()); await wait(200); }
+        await wait(500);
+        root.unmount(); el.remove();
+        return {errors: errs.length, requests: performance.getEntriesByType('resource').filter(r => r.name.includes('no-such-style-2949')).length};
+    });
+    check('browser: a failed style gives one error and one request when the component renders again with the same props (#2949)', rerender.errors === 1 && rerender.requests === 1, JSON.stringify(rerender));
     check('browser: no page errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
 

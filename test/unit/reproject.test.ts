@@ -1,10 +1,10 @@
-// The flat projections that the map draws from Mercator tiles (src/reproject.ts, a prototype): the functions of the
+// The flat projections that the map draws from Mercator tiles (src/geo/reproject.ts, a prototype): the functions of the
 // camera on the page, which must agree with the GLSL of the same file.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, flatName, flatY, flats, globeStops} from '../../src/geo.ts';
-import {PROJECTIONS, of as builtIn} from '../../src/reproject.ts';
-import {addProjection} from '../../src/projection-stubs.ts';
+import {Transform, flatName, flatY, flats, globeStops} from '../../src/geo/geo.ts';
+import {PROJECTIONS, of as builtIn} from '../../src/geo/reproject.ts';
+import {addProjection} from '../../src/page/projection-stubs.ts';
 import {MOLLWEIDE} from '../fixtures/mollweide.mjs';
 
 // (A projection of addProjection without a tile grid runs each test of the built-in ones: Mollweide in meters, with its

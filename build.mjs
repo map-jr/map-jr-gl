@@ -18,7 +18,7 @@ import {srcBase, srcPath} from './scripts/src-files.mjs';
 
 // The public members of the classes of MapLibre GL JS, read from its type declarations. The development build of the
 // entry maplibre-compat warns when code reads one of them that the class of this library does not have (see
-// `watchMembers` in src/mistakes.ts). They go into src/maplibre-members.ts, a file in git that this build rewrites when
+// `watchMembers` in src/page/mistakes.ts). They go into src/page/maplibre-members.ts, a file in git that this build rewrites when
 // the version of maplibre-gl changes them, so that each name in the built file has a line of src/ in the source map.
 const maplibreMembers = (() => {
     const text = readFileSync(createRequire(import.meta.url).resolve('maplibre-gl/dist/maplibre-gl.d.ts'), 'utf8');
@@ -53,7 +53,7 @@ rmSync('dist', {recursive: true, force: true});
 mkdirSync('dist', {recursive: true});
 
 /**
- * Makes the shader programs smaller: the GLSL in src/gl.ts, src/terrain.ts, src/globe.ts and src/layers-more.ts keeps its comments and layout
+ * Makes the shader programs smaller: the GLSL in src/engine/gl.ts, src/engine/terrain.ts, src/geo/globe.ts and src/engine/layers-more.ts keeps its comments and layout
  * in the source, but the built files do not need them. Whitespace and comments go, a number loses the zeros it does not
  * need (`1.0` is `1.`), and declarations of one type that follow each other become one (`uniform vec4 a,b;`), so the
  * programs stay the same (scripts/minify-shaders.mjs).
@@ -68,7 +68,7 @@ const shaders = {
     },
 };
 
-/** The names of the properties in `SPEC` of src/style.ts leave out their layer type, which the module puts back when it loads (scripts/spec-names.mjs). */
+/** The names of the properties in `SPEC` of src/style/style.ts leave out their layer type, which the module puts back when it loads (scripts/spec-names.mjs). */
 const specNamesPlugin = {
     name: 'spec-names',
     enforce: 'pre',
@@ -80,7 +80,7 @@ const specNamesPlugin = {
     },
 };
 
-/** For the page scripts: the style sheets of src/controls.ts and src/glass-css.ts lose their line breaks (scripts/minify-css.mjs). */
+/** For the page scripts: the style sheets of src/controls/controls.ts and src/controls/glass-css.ts lose their line breaks (scripts/minify-css.mjs). */
 const controlCss = {
     name: 'minify-css',
     enforce: 'pre',
@@ -97,7 +97,7 @@ const glConstants = {
     name: 'gl-constants',
     transform(code, id) {
         if (!srcBase(id)?.endsWith('.ts')) return null;
-        // (The standalone builds put the source of the built worker into src/loader.ts as one line (`workerConst` below). It is minified code, where a variable can be named `gl`: its line is not scanned.)
+        // (The standalone builds put the source of the built worker into src/page/loader.ts as one line (`workerConst` below). It is minified code, where a variable can be named `gl`: its line is not scanned.)
         const edits = inlineGlConstants(srcBase(id) === 'loader.ts' ? code.replace(/^(const|var|let) __WORKER_SRC__\b.*$/m, m => ' '.repeat(m.length)) : code);
         if (!edits.length) return null;
         const edited = new MagicString(code);
@@ -136,7 +136,7 @@ const allInOne = {
     name: 'all-in-one',
     enforce: 'pre',
     transform(code, id) {
-        // (The parts of the worker, src/parts.ts, are imported in the same way.)
+        // (The parts of the worker, src/engine/parts.ts, are imported in the same way.)
         if (srcBase(id) === 'parts.ts') {
             const edited = new MagicString(code);
             for (const m of code.matchAll(partImport)) {
@@ -154,30 +154,30 @@ const allInOne = {
 };
 
 /**
- * The parts of the worker that load on demand (#79): each line `name: () => import('./file.ts')` of src/parts.ts is a
+ * The parts of the worker that load on demand (#79): each line `name: () => import('./file.ts')` of src/engine/parts.ts is a
  * file `map-jr-gl-worker-<name>.js` of its own. The worker file does not contain them: the worker loads one from the
  * URL that the page sends (`fromUrl` in src/worker.ts). A part file is a classic script that sets the global
  * `MapJrPart`, and the modules that the part imports are read from `MapJrWorker`, the global of the worker file, so
  * that their code is not in two files (the exports of src/worker.ts).
  */
-// (A part can be in another folder of src/ than src/parts.ts: the first group is the folder, as the import writes it, and the second the file name, #104.)
+// (A part can be in another folder of src/ than src/engine/parts.ts: the first group is the folder, as the import writes it, and the second the file name, #104.)
 const partImport = /(?<=\(\) => )import\('((?:\.\.?\/)+(?:[\w-]+\/)*)([\w-]+)\.ts'\)/g;
 // The modules that only a part imports are in the file of that part, and not read from `MapJrWorker`: the part `dem`
-// is the contour lines and 3D terrain (src/dem.ts, #1849), the part `query` has the queries of the tiles (src/query.ts, #2342),
-// the part `crs` has the projection of a CRS of `addProjection` (src/crs.ts, #1729), and the part `reproject` has `flatOf` (src/flat-of.ts, which the page also loads on its own).
+// is the contour lines and 3D terrain (src/engine/dem.ts, #1849), the part `query` has the queries of the tiles (src/tiles/query.ts, #2342),
+// the part `crs` has the projection of a CRS of `addProjection` (src/geo/crs.ts, #1729), and the part `reproject` has `flatOf` (src/geo/flat-of.ts, which the page also loads on its own).
 // A package is in the file of the part that imports it: the decoder of MapLibre Tiles (`@maplibre/mlt`) is in the part `mlt` (#1436).
-// The small functions of src/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
+// The small functions of src/tiles/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
 // `new Error`, and the functions of the messages) are copied into the part too: the worker file need not export them,
 // and the module has no state that two copies could split (#2596).
 const partOwn = /(^\.\.?|\/src)\/(?:(?:\.\.|[\w-]+)\/)*(contour|terrain|query|crs|requests|flat-of)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
 const partsFile = 'src/' + srcPath('parts.ts');
 const workerParts = [...readFileSync(partsFile, 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('((?:\.\.?\/)+(?:[\w-]+\/)*[\w-]+\.ts)'\),$/gm)]
     .map(m => ({name: m[1], entry: path.posix.join(path.posix.dirname(partsFile), m[2])}));
-if (!workerParts.length) throw new Error('build.mjs: src/parts.ts has no parts.');
+if (!workerParts.length) throw new Error('build.mjs: src/engine/parts.ts has no parts.');
 /**
  * The page never loads the part `colors` (a thread of the page asks its own canvas for a color name, and only a tile
  * worker without `OffscreenCanvas` loads the table, #72): without this, the page build writes a chunk for it that no
- * code calls. The line `colors: () => import(...)` of src/parts.ts stays as it is for `workerParts` above.
+ * code calls. The line `colors: () => import(...)` of src/engine/parts.ts stays as it is for `workerParts` above.
  */
 const noColorsOnPage = {
     name: 'no-colors-on-page',
@@ -282,7 +282,7 @@ await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, unde
 // would be undefined there when the part runs, so the build stops (#2596).
 const partImports = part => {
     const missing = [];
-    // (After the other plugins, which can add imports: scripts/message-codes.mjs adds those of src/requests.ts.)
+    // (After the other plugins, which can add imports: scripts/message-codes.mjs adds those of src/tiles/requests.ts.)
     return {name: 'part-imports', transform: {order: 'post', handler(code, id) {
         if (!/^[\w-]+\.ts$/.test(srcBase(id))) return null;
         for (const n of parseAst(code, {lang: 'ts'}).body) {
@@ -313,7 +313,7 @@ const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-maplibre-compat': 'src/
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
 await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs
-// from the build above in `__DEV__` only: it loads the checks for common mistakes (src/mistakes.ts) after the map has
+// from the build above in `__DEV__` only: it loads the checks for common mistakes (src/page/mistakes.ts) after the map has
 // started, and the build above has no code for that. The name of a chunk has a hash of its content, so a chunk that is
 // the same in both builds is one file, and dist/ grows only by the files that differ. The build stops if it would
 // change a file of the production build.
@@ -324,7 +324,7 @@ for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production
 // Standalone: one self-contained file with the worker embedded, for places where shipping several files is awkward.
 // (One for each of the two APIs. The checks for common mistakes are inside the file of the main API, as the worker is:
 // a page with this file has no bundler that could choose a build, and the checks cost it no request.)
-// (src/loader.ts reads __WORKER_SRC__ in several places. A define would put a copy of the source at each read, so its
+// (src/page/loader.ts reads __WORKER_SRC__ in several places. A define would put a copy of the source at each read, so its
 // declaration becomes a constant with the source, which each read names; #2711.)
 const workerConst = {
     name: 'worker-source',
@@ -333,7 +333,7 @@ const workerConst = {
         const line = 'declare const __WORKER_SRC__: string;';
         if (srcBase(id) !== 'loader.ts') return null;
         const at = code.indexOf(line);
-        if (at < 0) throw new Error(`build.mjs: src/loader.ts has no line "${line}".`);
+        if (at < 0) throw new Error(`build.mjs: src/page/loader.ts has no line "${line}".`);
         return withMap(new MagicString(code).overwrite(at, at + line.length, `const __WORKER_SRC__: string = ${JSON.stringify(workerSrc)};`), id);
     },
 };
@@ -353,7 +353,7 @@ const contourOnly = {
     transform(code, id) {
         if (srcBase(id) !== 'parts.ts') return null;
         const edited = new MagicString(code);
-        // (The import of src/contour.ts is written from the folder of src/parts.ts, which can be another folder, #104.)
+        // (The import of src/tiles/contour.ts is written from the folder of src/engine/parts.ts, which can be another folder, #104.)
         const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
         for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts']]) {
             const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
@@ -369,7 +369,7 @@ const contourOnly = {
 // server.js still reads a removed name (`x.name`, `x['name']` or a destructuring key; `this.name` for a private method;
 // see scripts/server-reads.mjs), so that a method that the server renderer comes to call cannot go missing: remove its
 // name here then.
-// Of src/exact-pixels.ts, the server renderer needs only `decodePixels` with a decoder: it always has one (`decodeImage`,
+// Of src/tiles/exact-pixels.ts, the server renderer needs only `decodePixels` with a decoder: it always has one (`decodeImage`,
 // with a default), and it has no browser that could decode an image or an `ImageBitmap` to decode.
 const serverDrops = {
     'geo.ts': {Transform: ['perspectiveAt', 'mercToScreen', 'screenToGround', 'fogRange', 'project', 'unproject', 'panned', 'unprojectFlat', 'recenterOnGround', 'setLocationAt']},
@@ -459,8 +459,8 @@ if (process.env.COMPILE_HINTS === 'page') {
     }
 }
 // The compat entry does not set the class map-jr-glass, so the files that it loads up front do not have the look of the
-// main API (src/glass-css.ts, #2596).
-for (const f of withStaticImports('map-jr-gl-maplibre-compat.js', fromDist)) if (fromDist(f).includes(':where(.map-jr-glass)')) throw new Error(`build.mjs: dist/${f}, which the compat entry loads up front, has the style sheet of src/glass-css.ts. Only src/host.ts and src/server-controls.ts may import it.`);
+// main API (src/controls/glass-css.ts, #2596).
+for (const f of withStaticImports('map-jr-gl-maplibre-compat.js', fromDist)) if (fromDist(f).includes(':where(.map-jr-glass)')) throw new Error(`build.mjs: dist/${f}, which the compat entry loads up front, has the style sheet of src/controls/glass-css.ts. Only src/page/host.ts and src/server/server-controls.ts may import it.`);
 const upfront =[...withStaticImports('map-jr-gl.js', fromDist)];
 report('page script, up front (' + upfront.join(' + ') + ')', Buffer.concat(upfront.map(f => readFileSync('dist/' + f))));
 const upfrontDev = [...withStaticImports('map-jr-gl.dev.js', fromDist)];

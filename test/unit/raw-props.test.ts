@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileProp} from '../../src/expr.ts';
+import {compileProp} from '../../src/style/expr.ts';
 
 const f = (props: Record<string, unknown>) => ({properties: props}) as any;
 

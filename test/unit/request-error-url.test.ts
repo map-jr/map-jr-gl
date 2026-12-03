@@ -1,7 +1,7 @@
 // Unit test for #1163: a request that fails on the network names the resource and its URL and keeps the reason as `cause`.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {fetchWith} from '../../src/requests.ts';
+import {fetchWith} from '../../src/tiles/requests.ts';
 
 test('request rejection (#652): a protocol that rejects is final, and a rejection after an abort stays an abort', async () => {
     const rules = () => ({transform: false, protocols: ['p652']});

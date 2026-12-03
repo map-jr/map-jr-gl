@@ -3,9 +3,9 @@
 // The gap goes into the numbers of each feature (`feat`, bit 2 of `featMask`), which a constant gap does not use.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 test('line-gap-width: a data expression gives each feature its own gap in the vertices', () => {
     const z = 10, tx = 300, ty = 380, n = 2 ** z;

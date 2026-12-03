@@ -1,16 +1,16 @@
-export {Map, Map as MapLibreMap} from './compat-map.ts';
-export {InteractionHandler, type RenderedFeature, type PointLike, type FeatureOptions, type FeaturePlace} from './map.ts';
-export {addProtocol, removeProtocol, type ProtocolFunction} from './protocols.ts';
-export {LngLat, LngLatBounds, type LngLatInput, type LngLatBoundsInput} from './lnglat.ts';
-export type {Anchor} from './markers.ts';
-export type {FeatureQuery} from './engine.ts';
-export type {FontFaces} from './resolve.ts';
-export type {QueriedFeature} from './query.ts';
-export type {LngLatLike} from './geo.ts';
-export {AttributionControl, type Control, type ControlPosition} from './controls.ts';
-export {NavigationControl, ScaleControl, GeolocateControl, TerrainControl, LogoControl} from './controls-more.ts';
-export type {MarkerOptions, PopupOptions} from './overlays.ts';
-import {Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOptions} from './overlays.ts';
+export {Map, Map as MapLibreMap} from './compat/compat-map.ts';
+export {InteractionHandler, type RenderedFeature, type PointLike, type FeatureOptions, type FeaturePlace} from './page/map.ts';
+export {addProtocol, removeProtocol, type ProtocolFunction} from './page/protocols.ts';
+export {LngLat, LngLatBounds, type LngLatInput, type LngLatBoundsInput} from './geo/lnglat.ts';
+export type {Anchor} from './style/markers.ts';
+export type {FeatureQuery} from './engine/engine.ts';
+export type {FontFaces} from './style/resolve.ts';
+export type {QueriedFeature} from './tiles/query.ts';
+export type {LngLatLike} from './geo/geo.ts';
+export {AttributionControl, type Control, type ControlPosition} from './controls/controls.ts';
+export {NavigationControl, ScaleControl, GeolocateControl, TerrainControl, LogoControl} from './controls/controls-more.ts';
+export type {MarkerOptions, PopupOptions} from './page/overlays.ts';
+import {Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOptions} from './page/overlays.ts';
 /** Options of MapLibre GL JS that `Marker` and `Popup` accept with no effect: each warns once per page. */
 const noEffect: Record<string, 1> = {};
 const accepted = (type: string, options: Record<string, unknown>, names: string[]) => {
@@ -19,8 +19,8 @@ const accepted = (type: string, options: Record<string, unknown>, names: string[
         console.warn(`[map-jr-gl] E11510 ${type}: the option ${n} has no effect. Remove it; see "What is different" in docs/reference/maplibre-differences.md.`);
     }
 };
-import {toLngLat, type LngLatLike as Where} from './geo.ts';
-import type {Map as CoreMap} from './map.ts';
+import {toLngLat, type LngLatLike as Where} from './geo/geo.ts';
+import type {Map as CoreMap} from './page/map.ts';
 /**
  * The popup of the core with the options `focusAfterOpen`, `closeOnMove`, `trackPointer` and `subpixelPositioning` of
  * MapLibre GL JS. `locationOccludedOpacity` has no effect.
@@ -37,6 +37,10 @@ export class Popup extends CorePopup {
     constructor(options: PopupOptions = {}) {
         super(options);
         accepted('Popup', options as any, ['locationOccludedOpacity']);
+        // The look of MapLibre GL JS (the core popup has the look of the main API): the same corners, padding, shadow and font.
+        this.box.style.cssText += ';border-radius:3px;padding:15px 10px;font:inherit;box-shadow:0 1px 2px rgba(0,0,0,.1);color:inherit';
+        const close = this.box.querySelector<HTMLElement>('button');
+        if (close) close.style.cssText = 'position:absolute;top:0;right:0;border:0;border-radius:0 3px 0 0;background:transparent;cursor:pointer;color:inherit;font:13.3333px Arial,sans-serif;padding:1px 6px;margin:0;width:auto;height:auto';
         const position = this.update;
         this.update = () => {
             if (this.pointer === null) return;
@@ -87,8 +91,8 @@ export class Popup extends CorePopup {
         return super.remove();
     }
 }
-import {FullscreenControl as CoreFullscreen} from './controls-more.ts';
-import {Evented} from './evented.ts';
+import {FullscreenControl as CoreFullscreen} from './controls/controls-more.ts';
+import {Evented} from './page/evented.ts';
 export {Evented};
 /**
  * The marker of the core with the private members `_map` and `_lngLat` that wrappers for MapLibre GL JS read, and the
@@ -119,13 +123,13 @@ export class FullscreenControl extends CoreFullscreen {
     once(type: string, fn: (e: any) => void) { this.events.once(type, fn); return this; }
     protected override changed(on: boolean) { this.events.fire(on ? 'fullscreenstart' : 'fullscreenend', {target: this}); }
 }
-export {Point, AJAXError} from './compat-map.ts';
-import {Point, AJAXError} from './compat-map.ts';
-import {LogoControl as Empty, GlobeControl} from './controls-more.ts';
+export {Point, AJAXError} from './compat/compat-map.ts';
+import {Point, AJAXError} from './compat/compat-map.ts';
+import {LogoControl as Empty, GlobeControl} from './controls/controls-more.ts';
 export {GlobeControl};
-export {GPUInitializationError} from './gpu-error.ts';
-import {mercX, mercY, lngFromMerc, latFromMerc, EARTH_CIRCUMFERENCE as EARTH} from './geo.ts';
-import {LngLat as Position} from './lnglat.ts';
+export {GPUInitializationError} from './compat/gpu-error.ts';
+import {mercX, mercY, lngFromMerc, latFromMerc, EARTH_CIRCUMFERENCE as EARTH} from './geo/geo.ts';
+import {LngLat as Position} from './geo/lnglat.ts';
 /**
  * A position in the coordinates of Web Mercator, as in MapLibre GL JS: x and y run from 0 to 1 from the north-west
  * corner of the world to the south-east corner, and z is a height in the same units. Custom layers use it.
@@ -144,23 +148,23 @@ export class MercatorCoordinate {
     meterInMercatorCoordinateUnits() { return 1 / EARTH / Math.cos(latFromMerc(this.y) * Math.PI / 180); }
 }
 // In the development build only, reading a member of MapLibre GL JS that a class here does not have warns once (see
-// `watchMembers` in src/mistakes.ts). The production build has none of this.
-import {watchMembers} from './mistakes.ts';
-import {Map as CompatMap} from './compat-map.ts';
-import {AttributionControl as Attribution} from './controls.ts';
-import {NavigationControl as Navigation, ScaleControl as Scale, GeolocateControl as Geolocate, TerrainControl as Terrain} from './controls-more.ts';
+// `watchMembers` in src/page/mistakes.ts). The production build has none of this.
+import {watchMembers} from './page/mistakes.ts';
+import {Map as CompatMap} from './compat/compat-map.ts';
+import {AttributionControl as Attribution} from './controls/controls.ts';
+import {NavigationControl as Navigation, ScaleControl as Scale, GeolocateControl as Geolocate, TerrainControl as Terrain} from './controls/controls-more.ts';
 declare const __DEV__: boolean;
 if (__DEV__) watchMembers({Map: CompatMap, Marker, Popup, FullscreenControl, GlobeControl, NavigationControl: Navigation, ScaleControl: Scale, GeolocateControl: Geolocate, TerrainControl: Terrain, AttributionControl: Attribution, LogoControl: Empty});
-export {configure, supported, type LoadOptions} from './loader.ts';
-export {addProjection, importScriptInWorkers, removeProjection} from './projection-stubs.ts';
-export type {FlatProjection, ProjectionCRS, ProjectionConverter, TileMatrixSet} from './geo.ts';
-export type * from './compat-types.ts';
+export {configure, supported, type LoadOptions} from './page/loader.ts';
+export {addProjection, importScriptInWorkers, removeProjection} from './page/projection-stubs.ts';
+export type {FlatProjection, ProjectionCRS, ProjectionConverter, TileMatrixSet} from './geo/geo.ts';
+export type * from './compat/compat-types.ts';
 
 // Functions that code for MapLibre GL JS calls on the module. Here they set the same things through `configure`, or
 // they do nothing because the library has no need of them.
-import {configure as set, supported} from './loader.ts';
-import {addProjection, importScriptInWorkers, removeProjection} from './projection-stubs.ts';
-import {protocols} from './protocols.ts';
+import {configure as set, supported} from './page/loader.ts';
+import {addProjection, importScriptInWorkers, removeProjection} from './page/projection-stubs.ts';
+import {protocols} from './page/protocols.ts';
 declare const __VERSION__: string; // the version of package.json, set by the build
 let workerUrl = '', workerCount = 0, imageRequests = 16;
 /** The version of this library. */
@@ -189,7 +193,7 @@ export const getRTLTextPluginStatus = () => 'loaded';
  * it with `undefined`. `Popup.setHTML` passes its HTML through the policy's `createHTML`, and the library's icons, the
  * attribution and the worker files go through it in place of the library's own policy `map-jr-gl`.
  */
-export {setPagePolicy as setTrustedTypesPolicy, type TrustedTypesPolicy} from './trusted.ts';
+export {setPagePolicy as setTrustedTypesPolicy, type TrustedTypesPolicy} from './page/trusted.ts';
 /**
  * The settings object of MapLibre GL JS. `REGISTERED_PROTOCOLS` lists the protocols of `addProtocol` (a copy: write
  * with `addProtocol`). The other two are read and written like `getMaxParallelImageRequests` and `getWorkerUrl`.
@@ -201,7 +205,7 @@ export const config = {
     get WORKER_URL() { return workerUrl; },
     set WORKER_URL(url: string) { setWorkerUrl(url); },
 };
-import type * as T from './compat-types.ts';
+import type * as T from './compat/compat-types.ts';
 /**
  * A name that exists for `instanceof` only: `x instanceof Name` is true when `x.type` is `type`, as for the object
  * of `map.getSource(id)`. The class cannot make a source.
@@ -261,7 +265,7 @@ export class Hash {
         this.remove();
         const token = this.token = {}, found = this._onHashChange();
         this.map = map;
-        import('./hash.ts').then(m => { if (this.token === token) this.stop = m.watchHash(map, this.hashName || true, !found, found); });
+        import('./page/hash.ts').then(m => { if (this.token === token) this.stop = m.watchHash(map, this.hashName || true, !found, found); });
         return this;
     }
     remove() { this.stop?.(); this.stop = this.token = this.map = undefined; return this; }
@@ -278,13 +282,13 @@ export class Hash {
 // (4 of the 15 in test/conformance/plugins.mjs), and an application cannot change that line: it can only map the name
 // `maplibre-gl` to this library. An application itself uses the named exports.
 // (A bundler leaves the object out when nothing imports it.)
-import {Map} from './compat-map.ts';
-import {InteractionHandler} from './map.ts';
-import {LngLat, LngLatBounds} from './lnglat.ts';
-import {addProtocol, removeProtocol} from './protocols.ts';
-import {AttributionControl} from './controls.ts';
-import {NavigationControl, ScaleControl, GeolocateControl, TerrainControl, LogoControl} from './controls-more.ts';
-import {GPUInitializationError} from './gpu-error.ts';
+import {Map} from './compat/compat-map.ts';
+import {InteractionHandler} from './page/map.ts';
+import {LngLat, LngLatBounds} from './geo/lnglat.ts';
+import {addProtocol, removeProtocol} from './page/protocols.ts';
+import {AttributionControl} from './controls/controls.ts';
+import {NavigationControl, ScaleControl, GeolocateControl, TerrainControl, LogoControl} from './controls/controls-more.ts';
+import {GPUInitializationError} from './compat/gpu-error.ts';
 export default {
     GPUInitializationError,
     Map, MapLibreMap: Map, Point, MercatorCoordinate, InteractionHandler, LngLat, LngLatBounds, addProtocol, removeProtocol, Marker, Popup, configure: set, Hash, config, Evented, EXTENT,
@@ -294,4 +298,4 @@ export default {
     addProjection, removeProjection, importScriptInWorkers,
     supported, getVersion, setWorkerUrl, getWorkerUrl, setWorkerCount, getWorkerCount, setMaxParallelImageRequests, getMaxParallelImageRequests, setRTLTextPlugin, getRTLTextPluginStatus,
 };
-export {createTileMesh, type CreateTileMeshOptions, type TileMesh, type IndicesType} from './tile-mesh.ts';
+export {createTileMesh, type CreateTileMeshOptions, type TileMesh, type IndicesType} from './compat/tile-mesh.ts';

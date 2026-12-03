@@ -179,11 +179,11 @@ const british = new RegExp('(?:colour|behaviour|favour|honour|neighbour|flavour)
 /** Names of code that are British words, each with the files where it may appear. `*` is every file. */
 const codeNames = {
     rasteriser: ['*'], // the option of renderToImage
-    grey: ['src/color-names.ts'], // the CSS color names
-    metres: ['src/custom-layers.ts', 'src/geo.ts', 'src/globe.ts'],
-    centre: ['src/contour.ts', 'src/gl.ts', 'src/tile.ts'],
-    colour: ['src/webp.ts'],
-    colours: ['src/webp.ts'],
+    grey: ['src/style/color-names.ts'], // the CSS color names
+    metres: ['src/compat/custom-layers.ts', 'src/geo/geo.ts', 'src/geo/globe.ts'],
+    centre: ['src/tiles/contour.ts', 'src/engine/gl.ts', 'src/tiles/tile.ts'],
+    colour: ['src/server/webp.ts'],
+    colours: ['src/server/webp.ts'],
 };
 /** Data that is spelled this way on purpose: each line that contains one of these is not checked there. */
 const quoted = [

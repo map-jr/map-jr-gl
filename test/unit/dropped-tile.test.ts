@@ -1,7 +1,7 @@
 // Unit test for #400: a tile that is dropped while its answer waits for the GPU upload leaves no GPU tile behind.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Engine} from '../../src/engine.ts';
+import {Engine} from '../../src/engine/engine.ts';
 
 test('dropped tile: a tile dropped before or after its upload leaves no live GPU tile', async () => {
     let live = 0;

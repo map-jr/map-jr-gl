@@ -1264,7 +1264,7 @@ try {
             const gone = (await fetch(base + '/styles/elevation', {redirect: 'manual'})).status;
             check('/styles/elevation answers 404 (no page and no redirect for a style)', gone === 404, String(gone));
 
-            // The links of the messages of the production files (`E63 https://map-jr.org/e/63`, src/requests.ts) go to the
+            // The links of the messages of the production files (`E63 https://map-jr.org/e/63`, src/tiles/requests.ts) go to the
             // anchor of the message on /reference/messages (#2476). The redirect is the rule of public/_redirects.
             for (const code of ['63', '1163']) {
                 const response = await fetch(`${base}/e/${code}`, {redirect: 'manual'});

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileProp, paintT} from '../../src/expr.ts';
+import {compileProp, paintT} from '../../src/style/expr.ts';
 
 // The expected factors are those of `interpolationFactor(zoom, 10, 11)` of a composite expression of
 // @maplibre/maplibre-gl-style-spec 26.11.0, which the CompositeExpressionBinder of MapLibre GL JS sets as a uniform.

@@ -14,7 +14,7 @@ export function minifyShaders(code) {
         out.push([m.index, m.index + m[0].length, '`' + m[1].replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '').split(/\n(?=[ \t]*#)|(?<=^[ \t]*#[^\n]*)\n/m)
             .map(part => part.replace(/\s+/g, ' ').replace(/ ?([{};,()=*\/<>?:!&|]) ?/g, '$1').replace(/(?<![+-]) ?([+-]) (?![+-])|(?<![+-]) ([+-]) ?(?![+-])/g, '$1$2')
                 .replace(/(?<![\w.])(\d+)\.0(?![\w.])/g, '$1.').replace(/(?<![\w.])0\.(?=\d)/g, '.').trim().replace(DECLARATIONS, mergeDeclarations)
-                // (`L(n)` is the macro of `HEAD` in src/gl.ts that every shader starts with.)
+                // (`L(n)` is the macro of `HEAD` in src/engine/gl.ts that every shader starts with.)
                 .replace(/(?<![\w.])layout\(location=(\d+)\)in /g, 'L($1)')).filter(Boolean).join('\n')
             // (Text that ends with a preprocessor line keeps the end of that line: the shader that includes it goes on after it.)
             .replace(/(^|\n)(#[^\n]*)$/, '$1$2\n') + '`']);

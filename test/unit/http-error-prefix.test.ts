@@ -1,7 +1,7 @@
 // Unit test for #1377: a response with an HTTP error status reaches the caller as a `[map-jr-gl]` error that names the resource, the URL and the status.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveStyle, loadSprite} from '../../src/resolve.ts';
+import {resolveStyle, loadSprite} from '../../src/style/resolve.ts';
 
 const notFound = (() => Promise.resolve(new Response('no', {status: 404}))) as typeof fetch;
 

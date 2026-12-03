@@ -2,8 +2,8 @@
 // queries (#962). Before, each update went to every tile worker, and each one parsed and indexed the same data.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Engine} from '../../src/engine.ts';
-import {queryFeatures} from '../../src/engine-query.ts';
+import {Engine} from '../../src/engine/engine.ts';
+import {queryFeatures} from '../../src/engine/engine-query.ts';
 
 const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [10, 20]}}]};
 

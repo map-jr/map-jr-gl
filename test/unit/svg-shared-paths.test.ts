@@ -1,9 +1,9 @@
 // Two line layers that draw the same features (a road and its casing) write the geometry once and draw it with <use> (#982).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, EXTENT} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {renderSVG} from '../../src/svg.ts';
+import {Transform, EXTENT} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {renderSVG} from '../../src/server/svg.ts';
 
 test('a road and its casing write their path data once', () => {
     const tr = new Transform(); tr.width = 64; tr.height = 64; tr.set([0, 0], 12, 0, 0);

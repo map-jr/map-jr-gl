@@ -8,7 +8,7 @@
 import {createContext, createElement as h, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 declare const __DEV__: boolean;
-import {makeMap, watchHover, defaultPin, type MapEvents, type MapInstance, type MapOverlay as Overlay, type MapPointer, type MapDescription, type MapErrorInfo, type MapState, type OverlayOptions, type View} from './host.ts';
+import {makeMap, watchHover, defaultPin, type MapEvents, type MapInstance, type MapOverlay as Overlay, type MapPointer, type MapDescription, type MapErrorInfo, type MapState, type OverlayOptions, type View} from './page/host.ts';
 
 type Undotted<K extends string> = K extends `${infer A}.${infer B}` ? `${A}${B}` : K;
 /**
@@ -87,6 +87,7 @@ function same(a: any, b: any): boolean {
 export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(props, ref) {
     const {mapStyle, firstView, className, style, children, onHover, onLoad, onIdle, onError, ...rest} = props;
     const el = useRef<HTMLDivElement>(null), made = useRef<MapInstance | null>(null), [host, setHost] = useState<MapInstance | null>(null);
+    const sent = useRef<[string, unknown[]] | undefined>(undefined);
     // The functions of the last render are called, also from a map that an earlier render made.
     const last = useRef(props);
     last.current = props;
@@ -114,6 +115,7 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
     }, [host, events.join()]);
     useEffect(() => {
         const map = made.current = makeMap(el.current!, spec, '<MapJr>');
+        sent.current = undefined;
         setHost(map);
         const stops = [
             map.state.subscribe(s => s.loaded, v => { if (v) last.current.onLoad?.(); }),
@@ -122,7 +124,16 @@ export const MapJr = forwardRef<MapInstance | null, MapJrProps>(function MapJr(p
         ];
         return () => { for (const stop of stops) stop(); made.current = null; map.destroy(); setHost(null); };
     }, []);
-    useEffect(() => { made.current?.update(spec); });
+    // A render that leaves the description as it was sends no `update()`: after a style that failed to load, `update()` with the
+    // same URL requests it again (#2949), and a render must not repeat the request. The description of the last `update()` is
+    // kept as text, so that a change made in place shows. A function member other than the three wrappers is compared by identity.
+    useEffect(() => {
+        if (!made.current) return;
+        const text = JSON.stringify(spec), fns = Object.keys(spec).filter(k => typeof (spec as any)[k] === 'function' && k !== 'onViewChange' && k !== 'onClick' && k !== 'onError').flatMap(k => [k, (spec as any)[k]]);
+        if (sent.current && sent.current[0] === text && sent.current[1].length === fns.length && fns.every((f, i) => f === sent.current![1][i])) return;
+        sent.current = [text, fns];
+        made.current.update(spec);
+    });
     useImperativeHandle(ref, () => host as MapInstance, [host]);
     return h('div', {className: 'map-jr-react' + (className ? ' ' + className : ''), style: {position: 'relative', width: '100%', height: '100%', ...style}},
         // (The HTML of the server stays in this element until the map removes it: React does not look at its content.)

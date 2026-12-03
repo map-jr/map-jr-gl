@@ -1,9 +1,9 @@
 // renderToSVG draws an image inside `format` text in its place on the line, as the browser does (#1079).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {renderSVG} from '../../src/svg.ts';
-import {EstimateShaper, EM} from '../../src/text.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {renderSVG} from '../../src/server/svg.ts';
+import {EstimateShaper, EM} from '../../src/labels/text.ts';
 
 test('renderToSVG draws images inside format text', () => {
     const tr = new Transform(); tr.width = 200; tr.height = 100; tr.set([0, 0], 2, 0, 0);

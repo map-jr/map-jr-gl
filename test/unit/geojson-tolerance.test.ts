@@ -1,8 +1,8 @@
 // The `tolerance` of a GeoJSON source simplifies lines and polygons for each zoom level, as geojson-vt does in MapLibre GL JS (#1697).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareSource, sliceGeoJSON} from '../../src/geojson.ts';
-import {resolveStyle} from '../../src/resolve.ts';
+import {prepareSource, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {resolveStyle} from '../../src/style/resolve.ts';
 
 // A line along the equator with 1,000 vertices that wiggle by 0.0001 degrees.
 const line = {type: 'LineString', coordinates: Array.from({length: 1000}, (_, i) => [-50 + i * 0.1, i % 2 ? 0.0001 : 0])};

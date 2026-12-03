@@ -2,8 +2,8 @@
 // With `buffer: 0` a polygon is cut at the edge of the tile, so the walls of an extrusion start where MapLibre's do.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareSource, sliceGeoJSON} from '../../src/geojson.ts';
-import {resolveStyle} from '../../src/resolve.ts';
+import {prepareSource, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {resolveStyle} from '../../src/style/resolve.ts';
 
 const square = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Polygon',
     coordinates: [[[-60, -60], [60, -60], [60, 60], [-60, 60], [-60, -60]]]}}]};

@@ -2,7 +2,7 @@
 // 2048 stops. The development build warns once for each layer whose value is something else, or that has more stops (#645).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {check, type Checked} from '../../src/mistakes.ts';
+import {check, type Checked} from '../../src/page/mistakes.ts';
 
 test('color-relief-color: the main API warns once for a value that is not interpolate, and for more than 2048 stops', () => {
     const warnings: string[] = [], warn = console.warn;

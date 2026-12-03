@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {EstimateShaper} from '../../src/text.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
 
 const lines = (text: string, maxWidthEm: number, images = false, spacingEm = 0) => {
     const s = new EstimateShaper();

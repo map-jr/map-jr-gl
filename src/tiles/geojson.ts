@@ -1,0 +1,430 @@
+import {EXTENT, projectionOf, type Proj, type TileMatrixSet} from '../geo/geo.ts';
+import {compileExpr, compileFilter} from '../style/expr.ts';
+
+/**
+ * GeoJSON as a tile source. The data is projected once, then cut into tiles on demand with the same feature
+ * interface the vector-tile decoder exposes, so everything downstream (styling, labels, queries) is shared.
+ */
+export const GEOJSON_PREFIX = 'geojson://';
+export const GEOJSON_LAYER = '_geojson';
+const DEFAULT_BUFFER = 128;
+
+interface Prepared {
+    type: 1 | 2 | 3; id?: number | string; properties: Record<string, unknown>;
+    /** Rings or lines as flat mercator coordinates in 0..1. */
+    rings: Float64Array[];
+    bbox: [number, number, number, number];
+    /**
+     * With `tolerance`: for each vertex of each ring, the squared distance that simplification needs to remove it, and
+     * after the last vertex the length of the line or the area of the ring.
+     */
+    keep?: Float64Array[];
+    /** For a line, made when a tile first needs `line-progress`: the distance along the full line at each vertex, as geojson-vt measures it. */
+    dist?: Float64Array[];
+    /** Made when a ring is first sliced: the bounding box of each run of `RUN` vertices, so a tile skips the runs outside it. */
+    runs?: Float64Array[];
+}
+const RUN = 32;
+/** For each run of `RUN` vertices (the last vertex of a run is the first of the next): min x, min y, max x, max y. */
+function runBoxes(r: Float64Array): Float64Array {
+    const n = r.length / 2, out = new Float64Array(Math.ceil(n / RUN) * 4);
+    for (let c = 0; c * RUN < n; c++) {
+        let a = Infinity, b = Infinity, d = -Infinity, e = -Infinity;
+        for (let i = c * RUN; i <= Math.min(c * RUN + RUN, n - 1); i++) { const x = r[i * 2], y = r[i * 2 + 1]; if (x < a) a = x; if (y < b) b = y; if (x > d) d = x; if (y > e) e = y; }
+        out.set([a, b, d, e], c * 4);
+    }
+    return out;
+}
+export interface SlicedFeature {
+    type: number; id?: number | string; properties: Record<string, any>;
+    /** The place of the feature in the data of the source at this zoom level. It is the same in every tile, so a query can tell that two tiles hold one feature. */
+    index?: number;
+    geometry(extent: number, coords: number[], ringEnds: number[]): number;
+}
+
+/** The options of a GeoJSON source that change its features: clusters of points, and which property is the id. */
+export interface GeoJSONOptions {
+    cluster?: boolean; clusterRadius?: number; clusterMaxZoom?: number; clusterMinPoints?: number;
+    /** For each name: how to combine values (an operator or an expression with `accumulated`), and the value of one point. */
+    clusterProperties?: Record<string, [unknown, unknown]>;
+    /** The property that is the id. In the object form, MapLibre reads the name of the one layer of a GeoJSON source, `_geojsonTileLayer`. */
+    promoteId?: string | Record<string, string>;
+    /** Each feature's id is its index in the data, replacing any id (as in MapLibre). */
+    generateId?: boolean;
+    /** Only features that pass this filter are in the source. */
+    filter?: unknown;
+    /** How far past its edges a tile keeps the features, in pixels of a tile 512 pixels wide (MapLibre's `buffer`). */
+    buffer?: number;
+    /** How far a simplified line may stray from the data, in pixels of a tile 512 pixels wide (MapLibre's `tolerance`). */
+    tolerance?: number;
+    /** The name of the projection of the map (`projection.type`), in which the features are cut: Mercator without it. */
+    projection?: string;
+    /** For a projection of `addProjection`: its `definition` and tile grid, from which a tile worker makes it (projection-handler.ts). */
+    crs?: {definition?: string; tileMatrixSet: TileMatrixSet};
+}
+
+interface ClusterNode { x: number; y: number; count: number; id: number; props: Record<string, unknown>; children?: ClusterNode[]; taken: number; leaf?: Prepared }
+
+/**
+ * Clusters of the points of a GeoJSON source, for each zoom level. The method is the one of the supercluster
+ * library: from the largest zoom down, each point takes its neighbors within the radius into one cluster at their
+ * weighted center. A cluster's id is the same wherever the index is made from the same data.
+ */
+export class ClusterIndex {
+    /** levels[z] holds what a tile of zoom z shows; zooms above `maxZoom` show the points themselves. */
+    private levels: Prepared[][] = [];
+    private byId = new Map<number, ClusterNode>();
+    readonly maxZoom: number;
+    private total: number;
+    private P: Proj;
+    constructor(points: Prepared[], o: GeoJSONOptions, sourceMaxZoom: number) {
+        this.P = projectionOf(o.projection);
+        this.maxZoom = Math.min(o.clusterMaxZoom ?? sourceMaxZoom - 1, 24);
+        const radius = o.clusterRadius ?? 50, minPoints = o.clusterMinPoints ?? 2;
+        const names = Object.keys(o.clusterProperties ?? {});
+        const mapFns = names.map(k => compileExpr(o.clusterProperties![k][1] as any, {dd: false, zoom: false}));
+        const reduceFns = names.map(k => { const r = o.clusterProperties![k][0]; return compileExpr((typeof r === 'string' ? [r, ['accumulated'], ['get', k]] : r) as any, {dd: false, zoom: false}); });
+        let nodes: ClusterNode[] = points.map((p, i) => {
+            const props: Record<string, unknown> = {};
+            names.forEach((k, n) => { props[k] = mapFns[n]({zoom: 0, f: {type: 1, id: p.id, properties: p.properties} as any}); });
+            return {x: p.rings[0][0], y: p.rings[0][1], count: 1, id: i, props, taken: Infinity, leaf: p};
+        });
+        const total = this.total = points.length;
+        for (let z = this.maxZoom; z >= 0; z--) {
+            const r = radius / (512 * 2 ** z), cells = new Map<number, ClusterNode[]>(), size = Math.ceil(1 / r) + 2;
+            const cell = (n: ClusterNode) => Math.floor(n.x / r) + 1 + (Math.floor(n.y / r) + 1) * size;
+            for (const n of nodes) { const c = cell(n), list = cells.get(c); if (list) list.push(n); else cells.set(c, [n]); }
+            const next: ClusterNode[] = [];
+            nodes.forEach((n, i) => {
+                if (n.taken <= z) return;
+                n.taken = z;
+                const near: ClusterNode[] = [], c = cell(n);
+                for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) for (const m of cells.get(c + dx + dy * size) ?? []) {
+                    if (m !== n && m.taken > z && (m.x - n.x) ** 2 + (m.y - n.y) ** 2 <= r * r) near.push(m);
+                }
+                const count = near.reduce((sum, m) => sum + m.count, n.count);
+                if (near.length && count >= minPoints) {
+                    let x = n.x * n.count, y = n.y * n.count;
+                    const props = {...n.props};
+                    for (const m of near) {
+                        m.taken = z; x += m.x * m.count; y += m.y * m.count;
+                        names.forEach((k, j) => { props[k] = reduceFns[j]({zoom: 0, f: {type: 1, properties: {[k]: m.props[k]}} as any, accumulated: props[k]}); });
+                    }
+                    const cluster: ClusterNode = {x: x / count, y: y / count, count, id: (i << 5) + (z + 1) + total, props, children: [n, ...near], taken: Infinity};
+                    this.byId.set(cluster.id, cluster);
+                    next.push(cluster);
+                } else next.push(n);
+            });
+            for (const n of next) n.taken = Infinity;
+            nodes = next;
+            this.levels[z] = nodes.map(n => this.feature(n));
+        }
+    }
+    private feature(n: ClusterNode): Prepared {
+        if (n.leaf) return n.leaf;
+        const short = n.count >= 10000 ? Math.round(n.count / 1000) + 'k' : n.count >= 1000 ? Math.round(n.count / 100) / 10 + 'k' : n.count;
+        return {type: 1, id: n.id, rings: [Float64Array.of(n.x, n.y)], bbox: [n.x, n.y, n.x, n.y],
+            properties: {...n.props, cluster: true, cluster_id: n.id, point_count: n.count, point_count_abbreviated: short}};
+    }
+    /** The clusters and single points for a zoom level, or null where the points themselves show. */
+    at(z: number): Prepared[] | null { return z > this.maxZoom ? null : this.levels[z]; }
+    /** The zoom level at which a cluster divides. */
+    expansionZoom(id: number): number {
+        const n = this.byId.get(id);
+        if (!n) throw new Error('No cluster with the specified id.');
+        return (id - this.total) & 31; // the id holds the zoom level after the one where the cluster was made
+    }
+    private toGeoJSON(n: ClusterNode) {
+        const f = this.feature(n);
+        return {type: 'Feature', id: f.id, properties: f.properties, geometry: {type: 'Point', coordinates: [this.P.lng(n.x, n.y), this.P.lat(n.x, n.y)]}};
+    }
+    /** The clusters and points that a cluster divides into. */
+    children(id: number) {
+        const n = this.byId.get(id);
+        if (!n) throw new Error('No cluster with the specified id.');
+        return n.children!.map(c => this.toGeoJSON(c));
+    }
+    /** The points of a cluster. As in supercluster, the walk stops only when the result has exactly `limit` points, so -1, 0 and Infinity return all of them. */
+    leaves(id: number, limit = 10, offset = 0) {
+        const n = this.byId.get(id), out: ClusterNode[] = [];
+        if (!n) throw new Error('No cluster with the specified id.');
+        let skipped = 0;
+        const walk = (m: ClusterNode): boolean => {
+            if (m.children) return m.children.some(walk);
+            if (skipped < offset) skipped++; else out.push(m);
+            return out.length === limit;
+        };
+        walk(n);
+        return out.map(c => this.toGeoJSON(c));
+    }
+}
+
+/** Features and, with `cluster`, the cluster index of a GeoJSON source. */
+export interface PreparedSource { /** The world repeats: a feature past its east or west edge is also cut one world over. */ wraps?: boolean; features: Prepared[]; clusters?: ClusterIndex; points?: Prepared[]; /** In tile units. */ buffer?: number; /** In pixels of a tile 512 pixels wide. */ tolerance?: number; /** No simplification at and above this zoom. */ maxzoom?: number }
+export function prepareSource(data: unknown, o: GeoJSONOptions = {}, sourceMaxZoom = 18): PreparedSource {
+    const P = projectionOf(o.projection), wraps = P.wraps;
+    let all = prepareGeoJSON(data, typeof o.promoteId === 'string' ? o.promoteId : o.promoteId?._geojsonTileLayer, o.generateId, P);
+    const keep = o.filter ? compileFilter(o.filter) : null;
+    if (keep) all = all.filter(f => keep({zoom: 0, f: f as any}));
+    // (Without `buffer`, tiles keep 16 pixels. The compat entry passes 128, the default of MapLibre GL JS.)
+    const buffer = typeof o.buffer === 'number' && o.buffer >= 0 ? Math.min(o.buffer, 512) * EXTENT / 512 : undefined;
+    // (Without `tolerance`, 0.375 as in MapLibre GL JS; 0 does not simplify.)
+    const tolerance = typeof o.tolerance === 'number' && o.tolerance >= 0 ? o.tolerance : 0.375;
+    if (tolerance) for (const f of all) if (f.type !== 1) f.keep = f.rings.map(r => importance(r, f.type === 3));
+    if (!o.cluster) return {features: all, buffer, tolerance, maxzoom: sourceMaxZoom, wraps};
+    // Clusters are made of single points. Other features stay as they are.
+    const points = all.filter(f => f.type === 1 && f.rings.length === 1), rest = all.filter(f => !(f.type === 1 && f.rings.length === 1));
+    return {features: rest, points, clusters: new ClusterIndex(points, o, sourceMaxZoom), buffer, tolerance, maxzoom: sourceMaxZoom, wraps};
+}
+
+/**
+ * The method of geojson-vt (Douglas-Peucker, done once): for each vertex, the squared distance from the line between
+ * the vertices that it lies between when it is removed. A tile of zoom z keeps the vertices whose value is larger than
+ * its own squared tolerance. The ends of a ring are always kept. The last value is the length of the line or the area
+ * of the ring (which is closed implicitly): a tile whose tolerance is larger (squared for an area) leaves it out.
+ */
+function importance(r: Float64Array, area: boolean): Float64Array {
+    const n = r.length / 2, out = new Float64Array(n + 1);
+    out[0] = out[n - 1] = Infinity;
+    let s = 0;
+    for (let i = area ? 0 : 2, j = area ? r.length - 2 : 0; i < r.length; j = i, i += 2) s += area ? r[j] * r[i + 1] - r[i] * r[j + 1] : Math.sqrt((r[i] - r[j]) ** 2 + (r[i + 1] - r[j + 1]) ** 2);
+    out[n] = Math.abs(area ? s / 2 : s);
+    const stack = [0, n - 1];
+    while (stack.length) {
+        const last = stack.pop()!, first = stack.pop()!;
+        let max = -1, index = 0;
+        const ax = r[first * 2], ay = r[first * 2 + 1], bx = r[last * 2], by = r[last * 2 + 1];
+        for (let i = first + 1; i < last; i++) {
+            const d = segDist(r[i * 2], r[i * 2 + 1], ax, ay, bx, by);
+            if (d > max) { max = d; index = i; }
+        }
+        if (index) { out[index] = max; stack.push(first, index, index, last); }
+    }
+    return out;
+}
+function segDist(px: number, py: number, x: number, y: number, bx: number, by: number) {
+    let dx = bx - x, dy = by - y;
+    if (dx || dy) {
+        const t = ((px - x) * dx + (py - y) * dy) / (dx * dx + dy * dy);
+        if (t > 1) { x = bx; y = by; } else if (t > 0) { x += dx * t; y += dy * t; }
+    }
+    dx = px - x; dy = py - y;
+    return dx * dx + dy * dy;
+}
+
+export function prepareGeoJSON(data: any, promoteId?: string, generateId?: boolean, P = projectionOf(0)): Prepared[] {
+    const out: Prepared[] = [];
+    let index = 0;
+    const features = !data ? [] : data.type === 'FeatureCollection' ? data.features : data.type === 'Feature' ? [data] : [{type: 'Feature', geometry: data, properties: {}}];
+    const ring = (pts: number[][]) => {
+        const r = new Float64Array(pts.length * 2);
+        pts.forEach((p, i) => { const lat = Math.max(-P.maxLat, Math.min(P.maxLat, p[1])); r[i * 2] = P.x(p[0], lat); r[i * 2 + 1] = P.y(p[0], lat); });
+        return r;
+    };
+    const add = (f: any, type: 1 | 2 | 3, rings: Float64Array[]) => {
+        const bbox: Prepared['bbox'] = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const r of rings) for (let i = 0; i < r.length; i += 2) {
+            bbox[0] = Math.min(bbox[0], r[i]); bbox[1] = Math.min(bbox[1], r[i + 1]); bbox[2] = Math.max(bbox[2], r[i]); bbox[3] = Math.max(bbox[3], r[i + 1]);
+        }
+        const id = generateId ? index : promoteId ? f.properties?.[promoteId] : f.id;
+        // A string `id` of digits that is a safe integer becomes the number, as in MapLibre GL JS ('012' gives 12); any
+        // other string stays the string (#528). An id from `promoteId` is kept as it is.
+        const n = typeof id === 'string' && !promoteId && /^\d+$/.test(id) ? +id : NaN;
+        if (rings.length) out.push({type, id: Number.isSafeInteger(n) ? n : typeof id === 'number' || typeof id === 'string' ? id : undefined, properties: f.properties ?? {}, rings, bbox});
+    };
+    const open = (r: number[][]) => ring(r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r.slice(0, -1) : r);
+    // The rings of polygons, wound as geojson-vt `rewind` in MapLibre GL JS winds them: each outer ring with a negative
+    // and each hole with a positive signed area in mercator units (y down), so that `eachPolygon` of tile.ts reads ring 0
+    // of each polygon as outer and the others as holes, whatever their winding in the input (#1821, #2171). A reversed
+    // ring keeps its first point first, as the reversal of a closed ring in geojson-vt does.
+    const polygons = (ps: number[][][][]) => {
+        const out: Float64Array[] = [];
+        for (const p of ps) p.forEach((pts, i) => {
+            const r = open(pts);
+            let a = 0;
+            for (let k = 0, j = r.length - 2; k < r.length; j = k, k += 2) a += (r[k] - r[j]) * (r[k + 1] + r[j + 1]);
+            if (i ? a < 0 : a > 0) for (let k = 2, m = r.length; k < m; k += 2, m -= 2) {
+                const x = r[k], y = r[k + 1];
+                r[k] = r[m - 2]; r[k + 1] = r[m - 1]; r[m - 2] = x; r[m - 1] = y;
+            }
+            out.push(r);
+        });
+        return out;
+    };
+    const walk = (f: any, g: any) => {
+        if (!g) return;
+        const c = g.coordinates;
+        switch (g.type) {
+            case 'Point': add(f, 1, [ring([c])]); break;
+            case 'MultiPoint': add(f, 1, c.map((p: number[]) => ring([p]))); break;
+            case 'LineString': add(f, 2, [ring(c)]); break;
+            case 'MultiLineString': add(f, 2, c.map(ring)); break;
+            // Closing points are dropped: rings are implicitly closed, as in vector tiles. A ring without a closing
+            // point keeps its last point, as in MapLibre GL JS.
+            case 'Polygon': add(f, 3, polygons([c])); break;
+            case 'MultiPolygon': add(f, 3, polygons(c)); break;
+            case 'GeometryCollection': for (const part of g.geometries) walk(f, part); break;
+        }
+    };
+    for (const f of features) walk(f, f.geometry), index++;
+    return out;
+}
+
+/** The distance from the start of a line to each of its vertices. */
+function lengths(r: Float64Array): Float64Array {
+    const out = new Float64Array(r.length / 2);
+    for (let i = 2; i < r.length; i += 2) out[i / 2] = out[i / 2 - 1] + Math.hypot(r[i] - r[i - 2], r[i + 1] - r[i - 1]);
+    return out;
+}
+
+/** Clips a polygon ring to a rectangle (Sutherland-Hodgman). */
+function clipRing(pts: number[], lo: number, hi: number): number[] {
+    for (const [axis, bound, keepBelow] of [[0, lo, false], [0, hi, true], [1, lo, false], [1, hi, true]] as const) {
+        const out: number[] = [], n = pts.length / 2;
+        const inside = (i: number) => keepBelow ? pts[i * 2 + axis] <= bound : pts[i * 2 + axis] >= bound;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+            const a = inside(j), b = inside(i);
+            if (a !== b) {
+                const t = (bound - pts[j * 2 + axis]) / (pts[i * 2 + axis] - pts[j * 2 + axis]);
+                out.push(pts[j * 2] + (pts[i * 2] - pts[j * 2]) * t, pts[j * 2 + 1] + (pts[i * 2 + 1] - pts[j * 2 + 1]) * t);
+            }
+            if (b) out.push(pts[i * 2], pts[i * 2 + 1]);
+        }
+        pts = out;
+        if (!pts.length) break;
+    }
+    return pts;
+}
+
+/**
+ * Clips a line to a rectangle, returning the pieces that fall inside. With `skip`, a vertex that it marks is left out
+ * after the clip, unless a piece starts there: the line is clipped before it is simplified, as in geojson-vt.
+ */
+function clipLine(pts: number[], lo: number, hi: number, ranges?: number[], dist?: Float64Array, skip?: boolean[]): number[][] {
+    const pieces: number[][] = [];
+    let cur: number[] = [], from = 0, to = 0;
+    /** Ends a piece; `ranges` receives the distances along the full line (`dist` at each point) where it starts and ends. */
+    const push = () => { pieces.push(cur); ranges?.push(from, to); cur = []; };
+    for (let i = 0; i + 3 < pts.length; i += 2) {
+        let x0 = pts[i], y0 = pts[i + 1], x1 = pts[i + 2], y1 = pts[i + 3], t0 = 0, t1 = 1;
+        const dx = x1 - x0, dy = y1 - y0, before = dist ? dist[i / 2] : 0, len = dist ? dist[i / 2 + 1] - before : 0;
+        // (A segment that lies past one edge is left out at once: a long line has many of them in each tile.)
+        let visible = !(x0 < lo && x1 < lo || x0 > hi && x1 > hi || y0 < lo && y1 < lo || y0 > hi && y1 > hi);
+        // Liang-Barsky: narrow the visible parameter range against each edge.
+        if (visible) for (let e = 0; e < 4; e++) {
+            const v = e & 2 ? y0 : x0, p = (e & 2 ? dy : dx) * (e & 1 ? 1 : -1), q = e & 1 ? hi - v : v - lo;
+            if (p === 0) { if (q < 0) visible = false; } else {
+                const r = q / p;
+                if (p < 0) t0 = Math.max(t0, r); else t1 = Math.min(t1, r);
+            }
+        }
+        if (!visible || t0 > t1) { if (cur.length) push(); continue; }
+        const ax = x0 + dx * t0, ay = y0 + dy * t0, bx = x0 + dx * t1, by = y0 + dy * t1;
+        if (!cur.length || t0 > 0) { if (cur.length) push(); cur = [ax, ay]; from = before + len * t0; }
+        const m = cur.length;
+        if (t1 < 1 || !skip?.[i / 2 + 1] && (bx !== cur[m - 2] || by !== cur[m - 1])) cur.push(bx, by);
+        to = before + len * t1;
+        if (t1 < 1) push();
+    }
+    if (cur.length) push();
+    return pieces;
+}
+
+/**
+ * The features of the tile `to` (zoom, x and y), cut from those of its ancestor `from`, as MapLibre GL JS cuts the
+ * nearest ancestor of a tile of a `sparse` source that the server does not have (`sliceVectorTileLayer`): scaled, moved
+ * and clipped to the tile with a buffer of 128 tile units.
+ */
+export function cutLayers(layers: Record<string, {features: SlicedFeature[]}>, from: number[], to: number[]): Record<string, {features: SlicedFeature[]}> {
+    const s = 2 ** (to[0] - from[0]), ox = (to[1] - from[1] * s) * EXTENT, oy = (to[2] - from[2] * s) * EXTENT, lo = -DEFAULT_BUFFER, hi = EXTENT + DEFAULT_BUFFER;
+    const out: Record<string, {features: SlicedFeature[]}> = {};
+    for (const name in layers) {
+        const features: SlicedFeature[] = [];
+        for (const f of layers[name].features) {
+            const c: number[] = [], ends: number[] = [], rings: number[][] = [];
+            f.geometry(EXTENT, c, ends);
+            for (let i = 0, a = 0; i < ends.length; a = ends[i++]) {
+                const pts: number[] = [];
+                for (let j = a; j < ends[i]; j++) pts.push(c[j * 2] * s - ox, c[j * 2 + 1] * s - oy);
+                if (f.type === 1) { if (pts[0] >= lo && pts[0] <= hi && pts[1] >= lo && pts[1] <= hi) rings.push(pts); } else if (f.type === 2) rings.push(...clipLine(pts, lo, hi).filter(p => p.length >= 4));
+                else { const r = clipRing(pts, lo, hi); if (r.length >= 6) rings.push(r.map(t => Math.round(t * 2) / 2)); }
+            }
+            if (rings.length) features.push({type: f.type, id: f.id, properties: f.properties, geometry(extent, coords, ringEnds) {
+                const k = extent / EXTENT;
+                for (const r of rings) { for (const v of r) coords.push(v * k); ringEnds.push(coords.length / 2); }
+                return rings.length;
+            }});
+        }
+        if (features.length) out[name] = {features};
+    }
+    return out;
+}
+
+/** The features of one tile, clipped and in tile units. */
+export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: number, y: number, metrics = false): Record<string, {features: SlicedFeature[]}> {
+    const src: PreparedSource = Array.isArray(source) ? {features: source} : source, BUFFER = src.buffer ?? DEFAULT_BUFFER;
+    // (As in geojson-vt, a tile at the maxzoom of the source keeps every vertex, because it is drawn overzoomed.)
+    const sqTol = z >= (src.maxzoom ?? Infinity) ? 0 : ((src.tolerance ?? 0) / 512 / 2 ** z) ** 2;
+    const features = src.clusters ? [...src.features, ...(src.clusters.at(z) ?? src.points!)] : src.features;
+    const n = 2 ** z, pad = BUFFER / EXTENT / n, x0 = x / n - pad, y0 = y / n - pad, x1 = (x + 1) / n + pad, y1 = (y + 1) / n + pad;
+    const out: SlicedFeature[] = [];
+    // A feature past ±180° of longitude is also sliced shifted by one world, as the wrap step of geojson-vt does.
+    for (const w of src.wraps === false ? [0] : [0, -1, 1]) for (let index = 0; index < features.length; index++) {
+        const f = features[index];
+        if (f.bbox[2] + w < x0 || f.bbox[0] + w > x1 || f.bbox[3] < y0 || f.bbox[1] > y1) continue;
+        const rings: number[][] = [];
+        const feature = (rings: number[][], properties: Record<string, unknown>) => out.push({
+            type: f.type, id: f.id, index, properties,
+            geometry(extent, coords, ringEnds) {
+                const k = extent / EXTENT;
+                for (const r of rings) { for (const v of r) coords.push(v * k); ringEnds.push(coords.length / 2); }
+                return rings.length;
+            },
+        });
+        for (let ri = 0; ri < f.rings.length; ri++) {
+            const r = f.rings[ri], keep = f.keep?.[ri];
+            if (keep && keep[r.length / 2] < (f.type === 3 ? sqTol : Math.sqrt(sqTol))) continue;
+            let pts: number[] = [];
+            const g = f.type === 1 ? 1 : 2;
+            // With `lineMetrics`, the distance along the full line at each vertex, so that `line-progress` does not
+            // depend on simplification (#1890). Such a line keeps every vertex until it is clipped.
+            const d = f.type === 2 && metrics ? (f.dist ??= [])[ri] ??= lengths(r) : null, skip: boolean[] = [];
+            // A run of vertices that lies wholly past one edge of the tile (by more than a tile unit) keeps only its
+            // first and last kept vertex. The edges into the tile stay the same, and each clip step drops the vertices
+            // between them, so the result is the same (#1888). A run past the top or the bottom edge is skipped only
+            // when it lies within the left and right edges: the clip of a polygon cuts at x first, and a run that crosses
+            // x = lo or x = hi there would leave other points on that edge, so the ring would start or turn elsewhere.
+            const runs = d || f.type === 1 || r.length < RUN * 8 ? null : (f.runs ??= [])[ri] ??= runBoxes(r), m1 = 1 / EXTENT / n;
+            let to = -1;
+            for (let i = 0; i < r.length; i = to < 0 ? i + 2 : to * 2, to = -1) {
+                const v = i / 2;
+                if (runs && v % RUN === 1) {
+                    const c = (v - 1) / RUN * 4;
+                    if (runs[c + 2] + w < x0 - m1 || runs[c] + w > x1 + m1 || (runs[c + 3] < y0 - m1 || runs[c + 1] > y1 + m1) && runs[c] + w > x0 + m1 && runs[c + 2] + w < x1 - m1) {
+                        let s = v, e = Math.min(v - 1 + RUN, r.length / 2 - 1);
+                        if (keep) { while (s < e && keep[s] <= sqTol) s++; while (e > s && keep[e] <= sqTol) e--; }
+                        if (s < e) { to = e; i = s * 2; }
+                    }
+                }
+                const drop = !!keep && keep[i / 2] <= sqTol;
+                if (drop && !d) continue;
+                // (The vertices of a line or a polygon are rounded to halves of a tile unit, as geojson-vt rounds them to
+                // whole units of a tile 8192 wide; see tessellateLine and tessellateExtrusion. Points are rounded to whole units.)
+                const tx = Math.round(((r[i] + w) * n - x) * EXTENT * g) / g, ty = Math.round((r[i + 1] * n - y) * EXTENT * g) / g, m = pts.length;
+                if (d) pts.push(tx, ty), skip.push(drop);
+                else if (m < 2 || tx !== pts[m - 2] || ty !== pts[m - 1]) pts.push(tx, ty); // also thins vertices closer than the rounding step
+            }
+            if (d) {
+                // Each piece is a feature of its own that knows which part of the line it is, as in MapLibre.
+                const ranges: number[] = [], pieces = clipLine(pts, -BUFFER, EXTENT + BUFFER, ranges, d, skip), total = d[d.length - 1];
+                pieces.forEach((p, i) => feature([p], {...f.properties, mapbox_clip_start: ranges[i * 2] / total, mapbox_clip_end: ranges[i * 2 + 1] / total}));
+                continue;
+            }
+            if (f.type === 1) { if (pts[0] >= -BUFFER && pts[0] <= EXTENT + BUFFER && pts[1] >= -BUFFER && pts[1] <= EXTENT + BUFFER) rings.push(pts); } else if (f.type === 2) rings.push(...clipLine(pts, -BUFFER, EXTENT + BUFFER).filter(p => p.length >= 4));
+            else { pts = clipRing(pts, -BUFFER, EXTENT + BUFFER); if (pts.length >= 6) rings.push(pts.map(t => Math.round(t * 2) / 2)); }
+        }
+        if (!rings.length) continue;
+        feature(rings, f.properties);
+    }
+    return out.length ? {[GEOJSON_LAYER]: {features: out}} : {};
+}

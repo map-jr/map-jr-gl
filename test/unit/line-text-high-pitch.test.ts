@@ -4,12 +4,12 @@
 // that its text has at the zoom of its tile, or needed the line to reach the outer edges of its glyphs, and none was drawn.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import {CollisionGrid, placeLabels, renderItems} from '../../src/placement.ts';
-import {EstimateShaper} from '../../src/text.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
 
 /** The labels of the line from 60° W to 60° E along the equator, placed in a view of 400 by 300 pixels at zoom 2. */
 function place(pitch: number, lat: number, size: number, align: string) {

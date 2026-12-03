@@ -1,9 +1,9 @@
-// The parts of the worker that load on demand (#79, src/parts.ts).
+// The parts of the worker that load on demand (#79, src/engine/parts.ts).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {setPartLoader, part, type PartName} from '../../src/parts.ts';
-import {TileBuilder} from '../../src/tiles.ts';
+import {setPartLoader, part, type PartName} from '../../src/engine/parts.ts';
+import {TileBuilder} from '../../src/tiles/tiles.ts';
 // @ts-expect-error a script without type declarations
 import {srcPath} from '../../scripts/src-files.mjs';
 

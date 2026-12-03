@@ -1,7 +1,7 @@
 // The place of an image that the map no longer has goes to later images of any size that fits (#27).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {AtlasSpace} from '../../src/atlas-space.ts';
+import {AtlasSpace} from '../../src/engine/atlas-space.ts';
 
 test('500 updates of an image of changing size do not fill the texture', () => {
     const space = new AtlasSpace(2048);

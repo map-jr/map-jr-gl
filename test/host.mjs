@@ -1,4 +1,4 @@
-// Tests of the main API (`createMap`, see src/host.ts) in a real browser: node test/host.mjs (demo server running)
+// Tests of the main API (`createMap`, see src/page/host.ts) in a real browser: node test/host.mjs (demo server running)
 import {launch, browserName, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
@@ -1854,6 +1854,38 @@ for (const renderer of renderers) {
             return out;
         }, renderer);
         check(`[${renderer}] toBlob right after a new style URL shows the new style, also when the style comes 600 ms later, and a camera move during an equal style keeps idle (#1167)`, JSON.stringify(lateStyle) === '["blue","blue","blue","idle"]', JSON.stringify(lateStyle));
+
+        // 3d. update() with the same style URL asks for it again after a failed load, and sends no request after a loaded one (#2949).
+        const styleHits2949 = {};
+        await page.route(/\/test-style-2949\//, route => {
+            const url = route.request().url();
+            styleHits2949[url] = (styleHits2949[url] ?? 0) + 1;
+            if (url.includes('flaky') && styleHits2949[url] === 1) return route.fulfill({status: 500, body: ''});
+            return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#0f0'}}]})});
+        });
+        const sameUrl = await page.evaluate(async renderer => {
+            const t = window.t, out = {};
+            const make = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const wait = async (host, ok) => { for (let i = 0; i < 100 && !ok(); i++) await new Promise(r => setTimeout(r, 50)); };
+            const el = make(), spec = {style: '/test-style-2949/ok.json', initialView: {center: [0, 0], zoom: 2}, renderer, attribution: false};
+            const host = t.lib.createMap(el, spec);
+            await t.idle(host);
+            let errors = 0;
+            host._map.on('error', () => errors++);
+            const flaky = {...spec, style: '/test-style-2949/flaky.json'};
+            host.update(flaky);
+            await wait(host, () => errors > 0);
+            out.errors = errors;
+            host.update(flaky);
+            await t.idle(host);
+            out.loaded = !!host._map.getStyle()?.layers?.some(l => l.id === 'bg') && host._map.styleFailed === false;
+            host.update(flaky); // a loaded style with the same URL: no request
+            await new Promise(r => setTimeout(r, 300));
+            host.destroy(); el.remove();
+            return out;
+        }, renderer);
+        check(`[${renderer}] update() with the same style URL asks for it again after a failed load and sends no request after a loaded one (#2949)`,
+            sameUrl.errors === 1 && sameUrl.loaded && styleHits2949['http://localhost:' + new URL(page.url()).port + '/test-style-2949/flaky.json'] === 2, JSON.stringify({sameUrl, styleHits2949}));
 
         // 3d. A key of `data` with no source of that id makes a GeoJSON source: in the first description, as a new key, after
         // a new style, and a removed key removes it with a warning for the layer that still names it. A key that is the id of
@@ -4297,7 +4329,7 @@ for (const renderer of ['worker', 'main']) {
         const seen = browserName === 'chromium';
         // Every map loads the part `query` (#2342) after its second frame, in each thread: the tile workers, and the engine worker with the worker renderer. The other parts are counted without it.
         const others = list => list.filter(p => p !== 'query'), queries = list => list.filter(p => p === 'query').length;
-        // The threads: the tile workers (src/loader.ts: max(1, min(4, cores - 2)), shared by the two maps), and with the worker renderer one engine worker for each map.
+        // The threads: the tile workers (src/page/loader.ts: max(1, min(4, cores - 2)), shared by the two maps), and with the worker renderer one engine worker for each map.
         const tileWorkers = Math.max(1, Math.min(4, (await page.evaluate(() => navigator.hardwareConcurrency || 4)) - 2));
         // (The tile workers live 3 s after the maps of a run were removed, and the maps of the next run take them with the part
         // that they have loaded, #2998: with the main renderer only the first run must request it.)

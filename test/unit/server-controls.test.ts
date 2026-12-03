@@ -1,7 +1,7 @@
 // The first view from the server has the controls of the description as static markup (#1396).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {controlsMarkup, type FirstViewControls} from '../../src/server-controls.ts';
+import {controlsMarkup, type FirstViewControls} from '../../src/server/server-controls.ts';
 import {navigation, scale, fullscreen, geolocate, terrain, globe, colorScheme} from '../../src/control-specs.ts';
 import {renderFirstView, renderElement} from '../../src/server.ts';
 

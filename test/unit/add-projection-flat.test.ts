@@ -4,9 +4,9 @@
 // tiles of such a projection are tested with those of the built-in ones in reproject.test.ts.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {flatName, flats, globeStops, projections, type FlatProjection} from '../../src/geo.ts';
-import {flatIn, flatOf, glslError, inverse} from '../../src/reproject.ts';
-import {addProjection, crsLoaded, projectionWait, removeProjection} from '../../src/projection-stubs.ts';
+import {flatName, flats, globeStops, projections, type FlatProjection} from '../../src/geo/geo.ts';
+import {flatIn, flatOf, glslError, inverse} from '../../src/geo/reproject.ts';
+import {addProjection, crsLoaded, projectionWait, removeProjection} from '../../src/page/projection-stubs.ts';
 import {MOLLWEIDE} from '../fixtures/mollweide.mjs';
 
 /** The errors and the warnings that `fn` writes. */

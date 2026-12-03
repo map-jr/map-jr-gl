@@ -117,6 +117,8 @@ The other rules (the groups, the attribution, the scale, the icons) have no spec
 
 The controls, the popup, the scale and the attribution of the compat entry keep the look of MapLibre GL JS. The round, translucent look, the compass with a dial and the control `colorScheme()` belong to the main API (`@map-jr/map-jr-gl`) only. The popup of both entries fades and grows from its tip when it opens and closes, where the popup of MapLibre GL JS has no animation; `animate: false` turns it off.
 
+The box of the compat popup has the corners, padding, shadow and font of MapLibre GL JS. The tip is a rotated square instead of a border triangle, the corner next to the tip stays rounded, and the close button has no color change under the pointer.
+
 ## What is different
 
 ### The attribution after a change of the global state
@@ -192,7 +194,7 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 ### Queries on labels
 
 - **MapLibre GL JS:** A label is found on the collision boxes of its text and of its icon.
-- **This library:** A label is found on the collision boxes that placement made for its text and its icon, each with the feature that made the label, as in MapLibre GL JS. Text that follows a line is found on the square box around each of its collision circles. Between two placements, each box moves with the point of its label. A label that collision hid is not found. An icon without text that may overlap is found on its own box. Where a collision box differs from the one of MapLibre GL JS, the query differs in the same way: an icon along a line on a map with pitch, an icon with `icon-pitch-alignment: map` at pitch, and text along a line with `text-rotation-alignment: map`. In a layer with `text-variable-anchor` and `icon-text-fit`, the icon of a feature that has no text is placed and not drawn, as in MapLibre GL JS, and its box keeps other labels away. MapLibre GL JS finds that feature on the box of the icon, and this library does not find it.
+- **This library:** A label is found on the collision boxes that placement made for its text and its icon, each with the feature that made the label, as in MapLibre GL JS. Text that follows a line is found on each of its collision circles. Between two placements, each box moves with the point of its label. A label that collision hid is not found. An icon without text that may overlap is found on its own box. Where a collision box differs from the one of MapLibre GL JS, the query differs in the same way: an icon along a line on a map with pitch, an icon with `icon-pitch-alignment: map` at pitch, and text along a line with `text-rotation-alignment: map`. In a layer with `text-variable-anchor` and `icon-text-fit`, the icon of a feature that has no text is placed and not drawn, as in MapLibre GL JS, and its box keeps other labels away. MapLibre GL JS finds that feature on the box of the icon, and this library does not find it.
 
 ### Feature state
 
@@ -381,7 +383,7 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 ### TypeScript types
 
 - MapLibre GL JS exports types and classes such as `MapMouseEvent`, `StyleSpecification`, `GeoJSONSource`.
-- This library exports types with the same names (`src/compat-types.ts`). The event names are types only: you cannot use them with `new` or `instanceof`. The source names are also values for `instanceof`, which tests the `type` of the source, and `new` does not make a source. `new Event(type, data)` works, but the events that the map fires are not instances of `Event`. The style types do not check each property: `LayerSpecification` accepts any string as `type` and any names in `paint` and `layout`. `map.on`, `map.once` and `map.off` give the listener the event type that belongs to the name of the event (`MapEventType`, `MapLayerEventType`), and an event name that is not in those lists gets an event of the type `any`. The `Geometry` type has a `GeometryCollection` member, as the GeoJSON types of MapLibre GL JS do, but the geometry of a feature from `queryRenderedFeatures` or `querySourceFeatures` is never a `GeometryCollection`: the query returns each part as its own feature. A GeoJSON source accepts a `GeometryCollection`. The compat types accept values that are typed with `maplibre-gl`, such as a `StyleSpecification`, a layer, a source or a filter. The reverse direction does not work: a value typed with the compat entry is not always assignable to a type of `maplibre-gl`, and a compat `MapLayerMouseEvent` is not assignable to the one of react-map-gl. A project that uses react-map-gl therefore keeps `maplibre-gl` installed and imports its types from `maplibre-gl`.
+- This library exports types with the same names (`src/compat/compat-types.ts`). The event names are types only: you cannot use them with `new` or `instanceof`. The source names are also values for `instanceof`, which tests the `type` of the source, and `new` does not make a source. `new Event(type, data)` works, but the events that the map fires are not instances of `Event`. The style types do not check each property: `LayerSpecification` accepts any string as `type` and any names in `paint` and `layout`. `map.on`, `map.once` and `map.off` give the listener the event type that belongs to the name of the event (`MapEventType`, `MapLayerEventType`), and an event name that is not in those lists gets an event of the type `any`. The `Geometry` type has a `GeometryCollection` member, as the GeoJSON types of MapLibre GL JS do, but the geometry of a feature from `queryRenderedFeatures` or `querySourceFeatures` is never a `GeometryCollection`: the query returns each part as its own feature. A GeoJSON source accepts a `GeometryCollection`. The compat types accept values that are typed with `maplibre-gl`, such as a `StyleSpecification`, a layer, a source or a filter. The reverse direction does not work: a value typed with the compat entry is not always assignable to a type of `maplibre-gl`, and a compat `MapLayerMouseEvent` is not assignable to the one of react-map-gl. A project that uses react-map-gl therefore keeps `maplibre-gl` installed and imports its types from `maplibre-gl`.
 
 ### `isSourceLoaded`
 
@@ -786,7 +788,7 @@ The events differ from MapLibre GL JS in these ways:
 
 ## Types
 
-The entry `@map-jr/map-jr-gl/maplibre-compat` exports types under the names of MapLibre GL JS 6.20 (`src/compat-types.ts`). Each type describes what this library accepts, so a type can have fewer members than the type of MapLibre GL JS. The row "TypeScript types" in [What is different](#what-is-different) describes the event, source and style types.
+The entry `@map-jr/map-jr-gl/maplibre-compat` exports types under the names of MapLibre GL JS 6.20 (`src/compat/compat-types.ts`). Each type describes what this library accepts, so a type can have fewer members than the type of MapLibre GL JS. The row "TypeScript types" in [What is different](#what-is-different) describes the event, source and style types.
 
 These types differ from MapLibre GL JS:
 

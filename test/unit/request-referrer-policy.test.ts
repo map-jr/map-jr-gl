@@ -1,7 +1,7 @@
 // Unit test for #2351: the `referrerPolicy` that `transformRequest` returns reaches the request, and a policy that the caller set stays.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {fetchWith} from '../../src/requests.ts';
+import {fetchWith} from '../../src/tiles/requests.ts';
 
 test('referrerPolicy of the answer is applied to the request (#2351)', async () => {
     const real = globalThis.fetch, seen: (RequestInit | undefined)[] = [];

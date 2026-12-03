@@ -2,7 +2,7 @@
 // property takes its default and a filter is false (#3027).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileProp, compileFilter} from '../../src/expr.ts';
+import {compileProp, compileFilter} from '../../src/style/expr.ts';
 
 const I = ['interpolate', ['linear'], ['get', 'v'], 0, 0, 10, 100];
 const S = ['step', ['get', 'v'], 'a', 5, 'b'];

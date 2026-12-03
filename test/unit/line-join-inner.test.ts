@@ -3,9 +3,9 @@
 // the inner side, and a corner sharper than 75 degrees has one more pair of vertices on each segment.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate, LINE_VERTEX, LINE_NORMAL} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate, LINE_VERTEX, LINE_NORMAL} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 test('line joins: a right angle meets at the inner miter point and has a pair of vertices 15 pixels from the corner', () => {
     const z = 10, tx = 300, ty = 380, n = 2 ** z;
@@ -42,7 +42,7 @@ test('line joins: line-offset moves the four vertices of a bevel corner along it
     const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: coords}} as any), z, tx, ty);
     const out = tessellate(buildTile(data, z, [compileLayer({id: 'l', type: 'line', source: 'g', layout: {'line-join': 'bevel'}})!], false).layers.l)!;
     const view = new DataView(out.v.buffer, out.v.byteOffset, out.v.byteLength);
-    // The position that the vertex shader of src/gl.ts gives a vertex for a half width hw and an offset off (tile units).
+    // The position that the vertex shader of src/engine/gl.ts gives a vertex for a half width hw and an offset off (tile units).
     const at = (o: number, hw: number, off: number) => {
         const x = view.getInt16(o, true) / 2, y = view.getInt16(o + 2, true) / 2, ex = view.getInt16(o + 4, true) / LINE_NORMAL, ey = view.getInt16(o + 6, true) / LINE_NORMAL;
         const raw = view.getInt16(o + 8, true), side = Math.sign(raw), c = Math.abs(raw) > 1.5 ? (Math.abs(raw) - 2) / 4096 - 2 : 0;
@@ -75,7 +75,7 @@ test('line joins: line-offset moves a round join and a round cap as a whole, so 
     const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: coords}} as any), z, tx, ty);
     const out = tessellate(buildTile(data, z, [compileLayer({id: 'l', type: 'line', source: 'g', layout: {'line-join': 'round', 'line-cap': 'round'}})!], false).layers.l)!;
     const view = new DataView(out.v.buffer, out.v.byteOffset, out.v.byteLength);
-    // The position that the vertex shader of src/gl.ts gives a vertex for a half width hw and an offset off (tile units).
+    // The position that the vertex shader of src/engine/gl.ts gives a vertex for a half width hw and an offset off (tile units).
     const at = (o: number, hw: number, off: number) => {
         const x = view.getInt16(o, true) / 2, y = view.getInt16(o + 2, true) / 2, nx = view.getInt16(o + 4, true) / LINE_NORMAL, ny = view.getInt16(o + 6, true) / LINE_NORMAL;
         const raw = view.getInt16(o + 8, true), sa = Math.abs(raw), side = Math.sign(raw), c = sa > 1.5 && sa < 16383.5 ? (sa - 2) / 4096 - 2 : 0, t = (sa - 24575) / 8191 * Math.PI;
@@ -113,7 +113,7 @@ test('line caps: the middle of a round cap is a corner of each triangle whose ed
         const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: coords}} as any), z, tx, ty);
         const out = tessellate(buildTile(data, z, [compileLayer({id: 'l', type: 'line', source: 'g', layout: {'line-cap': 'round'}})!], false).layers.l)!;
         const view = new DataView(out.v.buffer, out.v.byteOffset, out.v.byteLength);
-        // Where the vertex shader of src/gl.ts puts a vertex for a half width of 10 tile units, without an offset.
+        // Where the vertex shader of src/engine/gl.ts puts a vertex for a half width of 10 tile units, without an offset.
         const at = (i: number) => {
             const o = i * LINE_VERTEX, x = view.getInt16(o, true) / 2, y = view.getInt16(o + 2, true) / 2, raw = view.getInt16(o + 8, true), sa = Math.abs(raw);
             const t = (sa - 24575) / 8191 * Math.PI, [ex, ey] = sa > 16383.5 ? [Math.cos(t), Math.sin(t)] : [view.getInt16(o + 4, true) / LINE_NORMAL * Math.abs(Math.sign(raw)), view.getInt16(o + 6, true) / LINE_NORMAL * Math.abs(Math.sign(raw))];
@@ -142,7 +142,7 @@ test('line joins: past a turn of 120 degrees, line-offset moves the pairs of a r
         const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: coords}} as any), z, tx, ty);
         const out = tessellate(buildTile(data, z, [compileLayer({id: 'l', type: 'line', source: 'g', layout: {'line-join': 'round'}})!], false).layers.l)!;
         const view = new DataView(out.v.buffer, out.v.byteOffset, out.v.byteLength);
-        // The position that the vertex shader of src/gl.ts gives a vertex for a half width hw and an offset off.
+        // The position that the vertex shader of src/engine/gl.ts gives a vertex for a half width hw and an offset off.
         const at = (o: number, hw: number, off: number) => {
             const x = view.getInt16(o, true) / 2, y = view.getInt16(o + 2, true) / 2, nx = view.getInt16(o + 4, true) / LINE_NORMAL, ny = view.getInt16(o + 6, true) / LINE_NORMAL;
             const raw = view.getInt16(o + 8, true), sa = Math.abs(raw), side = Math.sign(raw), c = sa > 1.5 && sa < 16383.5 ? (sa - 2) / 4096 - 2 : 0, t = (sa - 24575) / 8191 * Math.PI;
@@ -220,7 +220,7 @@ test('line joins: line-offset moves a flipbevel corner along the bisector and ea
         const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: coords}} as any), z, tx, ty);
         const out = tessellate(buildTile(data, z, [compileLayer({id: 'l', type: 'line', source: 'g', layout: {'line-join': 'miter'}})!], false).layers.l)!;
         const view = new DataView(out.v.buffer, out.v.byteOffset, out.v.byteLength);
-        // The position that the vertex shader of src/gl.ts gives a vertex for a half width hw and an offset off.
+        // The position that the vertex shader of src/engine/gl.ts gives a vertex for a half width hw and an offset off.
         const at = (o: number, hw: number, off: number) => {
             const x = view.getInt16(o, true) / 2, y = view.getInt16(o + 2, true) / 2, nx = view.getInt16(o + 4, true) / LINE_NORMAL, ny = view.getInt16(o + 6, true) / LINE_NORMAL;
             const raw = view.getInt16(o + 8, true), sa = Math.abs(raw), side = Math.sign(raw), u = sa - 15872, flip = sa > 15360.5 && sa < 16383.5;

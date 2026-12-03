@@ -1,4 +1,4 @@
-// A vector source with `encoding: 'mlt'` has MapLibre Tiles, which the part `mlt` of the worker decodes (src/mlt.ts,
+// A vector source with `encoding: 'mlt'` has MapLibre Tiles, which the part `mlt` of the worker decodes (src/tiles/mlt.ts,
 // #1436). The fixture tile is encoded again as MLT with the encoder of `@maplibre/mlt`: the tile builder and the
 // queries give the same results for both encodings.
 // Run with: pnpm test:unit
@@ -8,16 +8,16 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {register} from 'node:module';
 import type {Layer} from '@maplibre/mlt';
-import {resolveStyle, mltSources} from '../../src/resolve.ts';
-import {decodeVectorTile} from '../../src/mvt.ts';
-import {TileBuilder, type TileRequest} from '../../src/tiles.ts';
-import {toGL} from '../../src/tile.ts';
-import {fetchWith} from '../../src/requests.ts';
+import {resolveStyle, mltSources} from '../../src/style/resolve.ts';
+import {decodeVectorTile} from '../../src/tiles/mvt.ts';
+import {TileBuilder, type TileRequest} from '../../src/tiles/tiles.ts';
+import {toGL} from '../../src/tiles/tile.ts';
+import {fetchWith} from '../../src/tiles/requests.ts';
 
 // (The files of `@maplibre/mlt` import each other without the extension `.js`, which a bundler adds and Node does not.)
 register('data:text/javascript,' + encodeURIComponent("export async function resolve(s, c, next) { try { return await next(s, c); } catch (e) { if (/^\\.\\.?\\//.test(s) && c.parentURL?.includes('/@maplibre/mlt/')) return next(s + '.js', c); throw e; } }"));
 const {encodeTile} = await import('@maplibre/mlt');
-const {decodeMLT} = await import('../../src/mlt.ts');
+const {decodeMLT} = await import('../../src/tiles/mlt.ts');
 
 const mvt = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 
