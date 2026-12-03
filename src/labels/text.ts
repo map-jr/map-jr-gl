@@ -284,9 +284,10 @@ abstract class BaseShaper implements Shaper {
                     for (const g of l.glyphs ?? []) {
                         if (g.align != null || g.image) g.dy = (h - (g.image ? g.imageHeight! : EM * (g.scale ?? 1))) * ((g.align ?? 1) - (g.image ? 0.5 : 1)) - (g.image ? (h - EM * l.scale) / 2 : 0);
                         // MapLibre GL JS scales a glyph about the top of its glyph box, which is 27.5 units above the baseline of a
-                        // local glyph and 26.12 above that of a glyph file, and places that box as if it were 24 units tall. A
-                        // section of font-scale s therefore sits lower by (top - 24) * (s - 1) units (#3042).
-                        if ((g.scale ?? 1) !== 1 && !g.image) g.dy = (g.dy ?? 0) + ((g.file ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1);
+                        // local glyph and 26.12 above that of a glyph file, and places that box as if it were 24 units tall: a
+                        // section of font-scale s sits lower by (top - 24) * (s - 1) units. It also puts the baseline of a line of
+                        // scale l 0.4 * 24 * l units below its top, where this library puts it BASELINE * 24 * l (#3042).
+                        if (!g.image) g.dy = (g.dy ?? 0) + ((g.file ? 17 + BASELINE * EM : 27.5) - EM) * ((g.scale ?? 1) - 1) + (0.4 - BASELINE) * EM * (l.scale - 1);
                     }
                     tallest = Math.max(tallest, h - EM * l.scale + LINE_HEIGHT * l.scale);
                 }
