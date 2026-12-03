@@ -544,6 +544,11 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **MapLibre GL JS:** The result is synchronous.
 - **This library:** The promise of a query that has no answer yet, or that is asked after `remove()`, rejects with the error `[map-jr-gl] E10022 The query has no answer: the map was removed.` After a lost WebGL context it rejects in the same way, and the message says to ask again. A result whose promise nobody awaits gives no unhandled rejection.
 
+### The workers after `remove()`
+
+- **MapLibre GL JS:** `remove()` of the last map of the page ends the workers at once.
+- **This library (both entries):** The tile workers end 3 s after the last map of the page was removed (`remove()`, or `destroy()` of the main entry). A map that is created in that time uses them and does not wait for new workers to start. A map with another `workerUrl`, `createWorker` or `tileWorkers` ends them at once and starts its own.
+
 ### `strict`
 
 - **MapLibre GL JS:** 

@@ -204,6 +204,10 @@ closing animation of a popup, and it does not call `onClose`. After `destroy`:
 - [`watchFeatures`](#watchfeatures) and [`watchSource`](#watchsource) no longer call their listeners.
 - [`setFeatureState`](#setfeaturestate) and [`removeFeatureState`](#removefeaturestate) have no effect.
 
+The tile workers are shared by the maps of the page. They end 3 s after the last map of the page was destroyed. A map
+that is created in that time uses them and does not wait for new workers to start. The compat entry
+(`@map-jr/map-jr-gl/maplibre-compat`) keeps the workers in the same way after `remove()`.
+
 ## `state`
 
 `map.state` holds the state of the map: the view, whether the map has loaded, the features under the pointer. See

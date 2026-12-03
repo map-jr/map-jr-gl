@@ -6725,6 +6725,67 @@ for (const renderer of ['worker', 'main']) {
         check('configure({tileWorkers}) with another count while tile workers exist warns once, the same count does not warn, and a call with another workerUrl does not warn (#1252)', r.warns.length === 1 && r.other === 0, JSON.stringify(r));
     } finally { await page.close(); }
 }
+// #2998: the tile workers live 3 s after the last map was removed, so that a map created in that time takes them and
+// starts no worker. A pool that a map with another worker URL or count replaces ends at once.
+{
+    const page = await browser.newPage();
+    try {
+        await page.route(`${origin}/blank-page`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><title>blank</title><body></body>'}));
+        await page.addInitScript(() => {
+            const Real = window.Worker;
+            window.counts = {started: 0, ended: 0};
+            window.Worker = function (...a) { const w = new Real(...a), end = w.terminate.bind(w); window.counts.started++; w.terminate = () => { window.counts.ended++; end(); }; return w; };
+        });
+        await page.goto(`${origin}/blank-page`);
+        const r = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms)), style = await (await fetch('/style.json')).json();
+            const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)), c = window.counts, at = () => ({...c});
+            const make = () => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+                const host = lib.createMap(el, {style, renderer: 'main', attribution: false});
+                return {host, el, done: async () => { for (let i = 0; i < 200 && !host.state.get().loaded; i++) await wait(50); return host.state.get().loaded; }, remove: () => { host.destroy(); el.remove(); }};
+            };
+            const a = make(), loaded = [await a.done()];
+            const first = at();
+            a.remove();
+            await wait(300);
+            // A map 300 ms after the removal takes the workers; one that is removed starts a new period of 3 s.
+            const b = make();
+            loaded.push(await b.done());
+            const reused = at();
+            await wait(1500);
+            b.remove();
+            await wait(2000);
+            const kept = at();
+            await wait(2000);
+            const later = at();
+            // A pool that waits to end, and a map with another count: the old pool ends at once.
+            const c1 = make();
+            loaded.push(await c1.done());
+            c1.remove();
+            lib.configure({tileWorkers: 1});
+            const d = make();
+            loaded.push(await d.done());
+            const recount = at();
+            // A map with another worker URL replaces the pool, and the last map of the old pool ends it at once.
+            lib.configure({workerUrl: '/dist/map-jr-gl-worker.js?other'});
+            const e = make();
+            loaded.push(await e.done());
+            d.remove();
+            await wait(200);
+            const replaced = at();
+            e.remove();
+            lib.configure({tileWorkers: undefined, workerUrl: undefined});
+            return {n, loaded, first, reused, kept, later, recount, replaced};
+        });
+        const {n, first, reused, kept, later, recount, replaced} = r;
+        check('a map created 300 ms after the last map was removed starts no tile worker, and the workers end 3 s after the last removal with no map (#2998)',
+            r.loaded.every(Boolean) && first.started === n && first.ended === 0 && reused.started === n && reused.ended === 0 && kept.ended === 0 && later.ended === n, JSON.stringify(r));
+        check('a pool that waits to end ends at once for a map with another tileWorkers, and a pool that a map with another workerUrl replaced ends at its last removal (#2998)',
+            recount.started === later.started + n + 1 && recount.ended === later.ended + n && replaced.started === recount.started + 1 && replaced.ended === recount.ended + 1, JSON.stringify(r));
+    } catch (e) { check('the test of the tile workers kept after the last map was removed was completed (#2998)', false, String(e.message).split('\n')[0]); }
+    finally { await page.close(); }
+}
 // A touch screen gets buttons of 44px, as docs/reference/css.md says for `--map-control-size`, in both entries (#639). (A blank
 // page: /bench loads the CSS of MapLibre GL JS, which sets the size of the buttons itself.)
 {
