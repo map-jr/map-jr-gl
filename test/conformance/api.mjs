@@ -32,9 +32,9 @@ const declared = new Set(publicMethods(dts, ['Map', 'Map$1', 'Evented']));
 const internal = new Set([...publicMethods(dts, ['Map', 'Map$1', 'Evented'], true), ...[...publicMethods(dts, ['Camera'])].filter(n => !declared.has(n))]);
 const theirs = new Set([...declared].filter(n => !internal.has(n)));
 // (The map of the entry maplibre-compat: the core class and the class that extends it.)
-const ours = new Set([...publicMethods(path.join(root, 'src/map.ts'), ['Map']), ...publicMethods(path.join(root, 'src/compat-map.ts'), ['Map'])]);
-// Methods that are accepted and have no effect are counted apart (see "Accepted, with no effect" in src/compat-map.ts).
-const inert = inertSetters(readFileSync(path.join(root, 'src/compat-map.ts'), 'utf8'));
+const ours = new Set([...publicMethods(path.join(root, 'src/page/map.ts'), ['Map']), ...publicMethods(path.join(root, 'src/compat/compat-map.ts'), ['Map'])]);
+// Methods that are accepted and have no effect are counted apart (see "Accepted, with no effect" in src/compat/compat-map.ts).
+const inert = inertSetters(readFileSync(path.join(root, 'src/compat/compat-map.ts'), 'utf8'));
 const have = [...theirs].filter(n => ours.has(n) && !inert.has(n)).sort(), accepted = [...theirs].filter(n => ours.has(n) && inert.has(n)).sort(), missing = [...theirs].filter(n => !ours.has(n)).sort();
 const extra = [...ours].filter(n => !theirs.has(n)).sort(), notCounted = [...internal].sort();
 console.log(`MapLibre Map API coverage: ${have.length} of ${theirs.size} methods (${(100 * have.length / theirs.size).toFixed(0)}%)`);

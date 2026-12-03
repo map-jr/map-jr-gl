@@ -2,7 +2,7 @@
 // the tiles are built from: the page marks a layer that it hides or shows with `keep`, and the rules stay as they were.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {layerRules} from '../../src/rules.ts';
+import {layerRules} from '../../src/engine/rules.ts';
 
 const same = (a: any, b: any) => JSON.stringify(layerRules(a)) === JSON.stringify(layerRules(b));
 const layer = (visibility?: unknown, keep?: boolean) => ({id: 's', type: 'symbol', source: 'v', layout: {'text-field': 'A', ...visibility !== undefined && {visibility}}, ...keep && {keep}});

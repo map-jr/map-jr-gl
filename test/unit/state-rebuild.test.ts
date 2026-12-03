@@ -3,9 +3,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {TileBuilder, type TileRequest} from '../../src/tiles.ts';
-import {decodeVectorTile} from '../../src/mvt.ts';
-import {toGL} from '../../src/tile.ts';
+import {TileBuilder, type TileRequest} from '../../src/tiles/tiles.ts';
+import {decodeVectorTile} from '../../src/tiles/mvt.ts';
+import {toGL} from '../../src/tiles/tile.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const hover = ['boolean', ['feature-state', 'hover'], false];
@@ -66,8 +66,8 @@ test('state rebuild: the builds read the tile that the worker keeps decoded, and
 });
 
 test('feature state: a tile whose batches are replaced has a new number, so the ground of 3D terrain draws it again', async () => {
-    // (The picture of the ground is kept while the numbers of its tiles are the same: `signature` in src/terrain.ts.)
-    const {GLRenderer} = await import('../../src/gl.ts');
+    // (The picture of the ground is kept while the numbers of its tiles are the same: `signature` in src/engine/terrain.ts.)
+    const {GLRenderer} = await import('../../src/engine/gl.ts');
     // A WebGL context that accepts every call: a constant is 1, and a call gives an object.
     const gl = new Proxy({}, {get: (_, k) => typeof k === 'string' && /^[A-Z_0-9]+$/.test(k) ? 1 : () => ({})});
     const r = Object.assign(Object.create(GLRenderer.prototype), {gl, uids: 0}) as any;

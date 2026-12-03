@@ -2,9 +2,9 @@
 // color and not from transparent (#2736; the render test regressions/mapbox-gl-js#6238).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer, transition} from '../../src/style.ts';
-import {NAMED} from '../../src/color-names.ts';
-import {useColorNames} from '../../src/expr.ts';
+import {compileLayer, transition} from '../../src/style/style.ts';
+import {NAMED} from '../../src/style/color-names.ts';
+import {useColorNames} from '../../src/style/expr.ts';
 useColorNames(NAMED);
 
 test('transition: a fill-outline-color that was unset starts at the fill color', () => {

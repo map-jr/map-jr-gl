@@ -2,12 +2,12 @@
 // camera: its anchor projects to the top of the screen there, and the label was drawn in the sky, large (#924).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import * as placement from '../../src/placement.ts';
-import {EstimateShaper} from '../../src/text.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import * as placement from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
 
 const {CollisionGrid, placeLabels, renderItems} = placement;
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z;

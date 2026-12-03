@@ -4,12 +4,12 @@
 // a distance-field image needs.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate} from '../../src/tile.ts';
-import {cutFill, cutLine, cutRings, globeFill} from '../../src/subdivide.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import {NAMED} from '../../src/color-names.ts';
-import {useColorNames} from '../../src/expr.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate} from '../../src/tiles/tile.ts';
+import {cutFill, cutLine, cutRings, globeFill} from '../../src/tiles/subdivide.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {NAMED} from '../../src/style/color-names.ts';
+import {useColorNames} from '../../src/style/expr.ts';
 useColorNames(NAMED);
 
 const z = 10, tx = 300, ty = 380, n = 2 ** z;

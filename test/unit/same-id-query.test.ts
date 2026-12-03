@@ -2,8 +2,8 @@
 // that several tiles hold is still one result (#606, #613, #755).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {queryGeoJSON} from '../../src/sync-query.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {queryGeoJSON} from '../../src/compat/sync-query.ts';
 
 const point = (id: number | string | undefined, lng: number, name: string) => ({type: 'Feature', ...(id === undefined ? {} : {id}), properties: {name}, geometry: {type: 'Point', coordinates: [lng, 0]}});
 

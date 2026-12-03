@@ -2,7 +2,7 @@
 // linearity 0.3, deceleration 20 and maximum speed 1400 for the zoom) on the same recorded samples.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {zoomInertia} from '../../src/geo.ts';
+import {zoomInertia} from '../../src/geo/geo.ts';
 
 function maplibre(entries: {t: number; z: number}[], now: number) {
     let i = Math.max(0, entries.length - 2);

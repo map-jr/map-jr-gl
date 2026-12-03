@@ -2,9 +2,9 @@
 // test `line-offset/property-function`). The offset goes into the line vertex, in eighths of a pixel.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate, LINE_VERTEX} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate, LINE_VERTEX} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 test('line-offset: a data expression gives each feature its own offset in the vertices', () => {
     const z = 10, tx = 300, ty = 380, n = 2 ** z;

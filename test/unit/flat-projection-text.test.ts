@@ -3,14 +3,14 @@
 // and the text is not.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, globeStops} from '../../src/geo.ts';
-import * as globe from '../../src/globe.ts';
-import {of} from '../../src/reproject.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import {CollisionGrid, placeLabels, renderItems} from '../../src/placement.ts';
-import {EstimateShaper} from '../../src/text.ts';
+import {Transform, globeStops} from '../../src/geo/geo.ts';
+import * as globe from '../../src/geo/globe.ts';
+import {of} from '../../src/geo/reproject.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
 
 const id = {z: 0, x: 0, y: 0, w: 0, key: '0/0/0'};
 

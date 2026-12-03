@@ -4,13 +4,13 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {register} from 'node:module';
-import {Transform, mercX, mercY} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import * as placement from '../../src/placement.ts';
+import {Transform, mercX, mercY} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import * as placement from '../../src/labels/placement.ts';
 
 const {CollisionGrid, placeLabels, renderItems} = placement;
-import {EstimateShaper} from '../../src/text.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
 
 const TILE = {z: 14, x: 4823, y: 6160}, bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 
@@ -47,7 +47,7 @@ test('placement in slices: a placement that pauses at every chance places the sa
 // asks for them.
 const fakeGL = new URL('./fixtures/fake-gl.mjs', import.meta.url).href;
 register('data:text/javascript,' + encodeURIComponent(
-    `export async function resolve(s, c, next) { return s === './gl.ts' ? {url: ${JSON.stringify(fakeGL)}, shortCircuit: true} : next(s, c); }`));
+    `export async function resolve(s, c, next) { return s.endsWith('/gl.ts') ? {url: ${JSON.stringify(fakeGL)}, shortCircuit: true} : next(s, c); }`));
 const nothing: any = new Proxy(function () {}, {get: (_, k) => k === Symbol.toPrimitive ? () => 0 : k === 'then' ? undefined : nothing, apply: () => nothing, construct: () => nothing});
 (globalThis as any).OffscreenCanvas ??= class { constructor(public width: number, public height: number) {} getContext() { return nothing; } };
 
@@ -56,9 +56,9 @@ test('placement in slices: a frame while the camera moves runs a slice of the pl
     const raf = globalThis.requestAnimationFrame;
     globalThis.requestAnimationFrame = (cb => { frames.push(cb); return frames.length; }) as typeof requestAnimationFrame;
     try {
-        const {Engine} = await import('../../src/engine.ts');
-        const {resolveStyle} = await import('../../src/resolve.ts');
-        const {LocalBackend} = await import('../../src/tiles.ts');
+        const {Engine} = await import('../../src/engine/engine.ts');
+        const {resolveStyle} = await import('../../src/style/resolve.ts');
+        const {LocalBackend} = await import('../../src/tiles/tiles.ts');
         // 400 points with names on a grid around the center of the view.
         const features = Array.from({length: 400}, (_, i) => ({type: 'Feature', properties: {name: 'Place ' + i}, geometry: {type: 'Point', coordinates: [(i % 20 - 10) * 0.002, (Math.floor(i / 20) - 10) * 0.002]}}));
         const style = await resolveStyle({version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features}}},

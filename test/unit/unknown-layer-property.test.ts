@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {check, layerProperties, zoomCurveErrors, type Checked} from '../../src/mistakes.ts';
+import {check, layerProperties, zoomCurveErrors, type Checked} from '../../src/page/mistakes.ts';
 
 // (The style specification that MapLibre GL JS of the devDependencies uses.)
 const require = createRequire(createRequire(import.meta.url).resolve('maplibre-gl/package.json'));

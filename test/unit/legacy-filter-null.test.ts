@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {compileFilter} from '../../src/expr.ts';
+import {compileFilter} from '../../src/style/expr.ts';
 
 const require = createRequire(import.meta.url);
 const spec = createRequire(require.resolve('maplibre-gl/package.json'))('@maplibre/maplibre-gl-style-spec');

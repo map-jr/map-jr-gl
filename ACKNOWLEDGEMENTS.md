@@ -14,24 +14,24 @@ BSD-3-Clause.
 - The development build of the compat entry checks the required fields of a style, the types of its values and the types
   of its expressions as the validation of the MapLibre style specification (BSD-3-Clause) does, and its `error` events
   repeat the short texts of that validation, such as `missing required property "source"`. The type check of expressions
-  (`src/expr-check.ts`) is a close translation, changed, of the type check of expressions of that project (`checkSubtype` of `types.ts`, `ParsingContext` and the `parse` of each expression); `THIRD-PARTY-LICENSES.md` has its licence text. The rest of the code is new; `scripts/style-spec-values.mjs` writes the types, enum values and
+  (`src/style/expr-check.ts`) is a close translation, changed, of the type check of expressions of that project (`checkSubtype` of `types.ts`, `ParsingContext` and the `parse` of each expression); `THIRD-PARTY-LICENSES.md` has its licence text. The rest of the code is new; `scripts/style-spec-values.mjs` writes the types, enum values and
   limits of the paint and layout properties from the specification file of that project.
-- The expressions `within` and `distance` (`src/within.ts`, a part of the worker) are a close translation, changed, of
+- The expressions `within` and `distance` (`src/style/within.ts`, a part of the worker) are a close translation, changed, of
   `within.ts`, `distance.ts` and `geometry_util.ts` of the MapLibre style specification (BSD-3-Clause), and their
   distances of `cheap_ruler.ts` there, which comes from [cheap-ruler](https://github.com/mapbox/cheap-ruler) (ISC,
   Mapbox). `THIRD-PARTY-LICENSES.md` has both license texts.
-- Vertical text (`text-writing-mode`, in `src/text.ts`, `src/placement.ts` and `src/gl.ts`) follows the shaping and the
+- Vertical text (`text-writing-mode`, in `src/labels/text.ts`, `src/labels/placement.ts` and `src/engine/gl.ts`) follows the shaping and the
   placement of vertical text of MapLibre GL JS 6.17 (BSD-3-Clause): the table of vertical punctuation
   (`verticalizedCharacterMap`) and the code point ranges of upright and neutral characters
   (`codePointHasUprightVerticalOrientation`, `codePointHasNeutralVerticalOrientation`) are copied from it, and the
   offsets of the glyphs in a column follow `getGlyphQuads`. `THIRD-PARTY-LICENSES.md` has its license text. The code is new.
 - The colors `oklab()` and `oklch()`, the expressions `interpolate-oklab` and `interpolate-oklch`, and the `colorSpace`
-  values `oklab` and `oklch` of legacy functions (`src/expr.ts`) follow `parse_css_color.ts`, `color_spaces.ts` and
+  values `oklab` and `oklch` of legacy functions (`src/style/expr.ts`) follow `parse_css_color.ts`, `color_spaces.ts` and
   `Color.interpolate` of the MapLibre style specification (BSD-3-Clause): the grammar of the two colors, the matrices
   between sRGB and OKLab (the products of its matrices, rounded to eight digits), the limit of the chroma, and the
   interpolation with premultiplied alpha and the shorter hue. `THIRD-PARTY-LICENSES.md` has its license text. The code is new.
-- `parseColor` in `src/expr.ts` reads `rgb()`, `rgba()`, `hsl()` and `hsla()` with the regular expressions and the rules of `parseCssColor` (`parse_css_color.ts`) of the MapLibre style specification (BSD-3-Clause), copied: the separators, the clamping, the required `%` and the unit `deg`. The notice is in `THIRD-PARTY-LICENSES.md`.
-- A layer with the legacy property `ref` takes the keys of the layer that it names as `derefLayers` of the MapLibre style specification (BSD-3-Clause) does, with the same list of keys. The code in `src/resolve.ts` is new.
+- `parseColor` in `src/style/expr.ts` reads `rgb()`, `rgba()`, `hsl()` and `hsla()` with the regular expressions and the rules of `parseCssColor` (`parse_css_color.ts`) of the MapLibre style specification (BSD-3-Clause), copied: the separators, the clamping, the required `%` and the unit `deg`. The notice is in `THIRD-PARTY-LICENSES.md`.
+- A layer with the legacy property `ref` takes the keys of the layer that it names as `derefLayers` of the MapLibre style specification (BSD-3-Clause) does, with the same list of keys. The code in `src/style/resolve.ts` is new.
 - The workers send the page's URL as the referrer of their requests, because a worker that starts from a `blob:` URL
   sends none. This follows `getReferrer` of `util/ajax.ts` in MapLibre GL JS (BSD-3-Clause). The code is new.
 - Paint transitions follow the method of `Transitionable` and `TransitioningPropertyValue` of MapLibre GL JS
@@ -41,34 +41,34 @@ BSD-3-Clause.
   (`perspectiveRatioCutoff`) follow MapLibre GL JS (BSD-3-Clause). The code is new.
 - A vector tile of a `sparse` source that the server does not have is cut from its nearest ancestor as
   `_loadFromNearestAncestor` and `sliceVectorTileLayer` of MapLibre GL JS 6.20 (BSD-3-Clause) cut it: scaled to the tile
-  and clipped with a buffer of 128 tile units (`cutLayers` in `src/geojson.ts`). The code is new.
-- The projections of `addProjection` (`crsProj` in `src/geo.ts`, `src/projection-handler.ts`) follow
+  and clipped with a buffer of 128 tile units (`cutLayers` in `src/tiles/geojson.ts`). The code is new.
+- The projections of `addProjection` (`crsProj` in `src/geo/geo.ts`, `src/geo/projection-handler.ts`) follow
   `CRSWorldCoordinateHelper`, `addProjection` and `projection_handler_worker.ts` of MapLibre GL JS 6 (BSD-3-Clause): the
   world coordinates of the tile grid, the test of the inverse by `forward`, the search toward the center of the world
   square, the token `{bbox}` and the projection handler of the workers. The code is new.
 - An image source whose corners are not convex follows `calculateImageWarp`, `getMesh` and `hasWrongWindingOrder` of
   `image_source.ts` in MapLibre GL JS 6.17 (BSD-3-Clause): the picture is stretched bilinearly on a grid of 16 x 16
   cells, and the parts that the stretch turns over are not drawn. A convex image source whose foreshortening is above 4
-  is blended toward that bilinear stretch by the ramp of `bilinearBlend`. The code in `src/gl.ts` is new.
+  is blended toward that bilinear stretch by the ramp of `bilinearBlend`. The code in `src/engine/gl.ts` is new.
 - The anchors of labels along a line (`symbol-placement: line`) follow `clipLine`, `getAnchors`, `resample`, `checkMaxAngle`
   and `anchorIsTooClose` of MapLibre GL JS (BSD-3-Clause): the offset of the first anchor, the spacing, the fit of the
-  label on the line and the largest bend under it. The code in `src/placement.ts` is new.
-- `vertical-align` in `format` text follows the method of `shapeTextSection` and `shapeImageSection` of MapLibre GL JS (BSD-3-Clause): a section moves within the height of the largest text or image of its line. The code in `src/text.ts` is new.
-- The sky and the fog of the root property `sky` follow the formulas of MapLibre GL JS (BSD-3-Clause; the shaders `sky` and `terrain` and `fog` in `shaders/_prelude_fog`). The code in `src/gl.ts` is new; the sky on the globe follows the blend of `u_sky_blend` in `sky.fragment.glsl` and `skyUniformValues`. The atmosphere on the globe is a close translation of `atmosphere.fragment.glsl` of MapLibre GL JS (BSD-3-Clause), changed, and follows its `drawAtmosphere`, `getSunPos` and `getAtmosphereAltitudeBlend`; the notice is in `THIRD-PARTY-LICENSES.md`.
+  label on the line and the largest bend under it. The code in `src/labels/placement.ts` is new.
+- `vertical-align` in `format` text follows the method of `shapeTextSection` and `shapeImageSection` of MapLibre GL JS (BSD-3-Clause): a section moves within the height of the largest text or image of its line. The code in `src/labels/text.ts` is new.
+- The sky and the fog of the root property `sky` follow the formulas of MapLibre GL JS (BSD-3-Clause; the shaders `sky` and `terrain` and `fog` in `shaders/_prelude_fog`). The code in `src/engine/gl.ts` is new; the sky on the globe follows the blend of `u_sky_blend` in `sky.fragment.glsl` and `skyUniformValues`. The atmosphere on the globe is a close translation of `atmosphere.fragment.glsl` of MapLibre GL JS (BSD-3-Clause), changed, and follows its `drawAtmosphere`, `getSunPos` and `getAtmosphereAltitudeBlend`; the notice is in `THIRD-PARTY-LICENSES.md`.
 - The blend modes of `fill-layer-blend`, `line-layer-blend` and `raster-layer-blend` use the formulas of the W3C
   Compositing and Blending specification, from a copy of the colors underneath, as `draw_layer_composite.ts` of
-  MapLibre GL JS 6.20 (BSD-3-Clause) does. The shader `composite` in `src/gl.ts` is new.
-- The prelude that custom layers get on the globe (`src/custom-layers.ts`) is a close translation of `_projection_globe.vertex.glsl` of MapLibre GL JS 6.17 (BSD-3-Clause), shortened; the notice is in `THIRD-PARTY-LICENSES.md`.
+  MapLibre GL JS 6.20 (BSD-3-Clause) does. The shader `composite` in `src/engine/gl.ts` is new.
+- The prelude that custom layers get on the globe (`src/compat/custom-layers.ts`) is a close translation of `_projection_globe.vertex.glsl` of MapLibre GL JS 6.17 (BSD-3-Clause), shortened; the notice is in `THIRD-PARTY-LICENSES.md`.
 - The placement of `text-variable-anchor` and `text-variable-anchor-offset` follows `placeLayerBucketPart` and `attemptAnchorPlacement` of MapLibre GL JS 6.17 (BSD-3-Clause): the anchor of the previous placement first, then every anchor without overlap, then every anchor with overlap, and an icon of `icon-text-fit` tested at each anchor. The code is new.
-- While the camera moves, the placement of the labels runs in slices of 2 ms over several frames, with the camera of its start, and its result shows when it ends, as `PauseablePlacement` and `LayerPlacement` of MapLibre GL JS 6.20 (BSD-3-Clause) do. The code in `src/placement.ts` and `src/engine.ts` is new.
-- A query of rendered features tests a line with `line-offset` at the line moved along the bisector of its corners, as `offsetLine` of MapLibre GL JS 6.17 (BSD-3-Clause) does. The code in `src/query.ts` is new.
-- The reload of expired tiles follows `setExpiryData`, `getExpiryTimeout` and `_setTileReloadTimer` of MapLibre GL JS 6.17 (BSD-3-Clause): `max-age` of `Cache-Control` before `Expires`, and a delay of 1 s, 2 s, 4 s and so on for a response that is out of date when it arrives. The code in `src/tile-fetch.ts` and `src/engine.ts` is new.
+- While the camera moves, the placement of the labels runs in slices of 2 ms over several frames, with the camera of its start, and its result shows when it ends, as `PauseablePlacement` and `LayerPlacement` of MapLibre GL JS 6.20 (BSD-3-Clause) do. The code in `src/labels/placement.ts` and `src/engine/engine.ts` is new.
+- A query of rendered features tests a line with `line-offset` at the line moved along the bisector of its corners, as `offsetLine` of MapLibre GL JS 6.17 (BSD-3-Clause) does. The code in `src/tiles/query.ts` is new.
+- The reload of expired tiles follows `setExpiryData`, `getExpiryTimeout` and `_setTileReloadTimer` of MapLibre GL JS 6.17 (BSD-3-Clause): `max-age` of `Cache-Control` before `Expires`, and a delay of 1 s, 2 s, 4 s and so on for a response that is out of date when it arrives. The code in `src/tiles/tile-fetch.ts` and `src/engine/engine.ts` is new.
 - `fill-extrusion-pattern` follows the method of the shader `fill_extrusion_pattern` and of `FillExtrusionBucket` of MapLibre GL JS 6.17 (BSD-3-Clause): the image lies on the roof by tile position and on the walls by the distance along the ring and the height, and the light of a patterned wall is computed with a gray of 0.5. The code is new.
-- Building extrusions follow `FillExtrusionBucket` of MapLibre GL JS 6.17 (BSD-3-Clause): a polygon whose outer ring lies wholly in the buffer of the tile gets no roof and no walls (`isEntirelyOutside`), and an edge along the buffer gets no wall (`isBoundaryEdge`). The code in `src/tile.ts` is new.
-- A paint value of a line, fill, fill-extrusion, circle or heatmap that reads the zoom and the feature follows the method of `CompositeExpressionBinder` of MapLibre GL JS 6.17 (BSD-3-Clause): the tile keeps the value of each feature at the zoom of the tile and at the next zoom, and the shader mixes the two by the factor of the zoom curve. The code in `src/tile.ts` and `src/gl.ts` is new.
-- The level of detail of a pitched view (`lodZoom` in `src/geo.ts`, used with 3D terrain and by `setSourceTileLodParams`) follows the formula of `createCalculateTileZoomFunction` of MapLibre GL JS 6.17 (BSD-3-Clause). The code is new.
-- The globe leaves out a tile (`covering` in `src/globe.ts`) when a hull around it is more than 60 pixels outside one edge of the view, as `coveringTiles` of MapLibre GL JS 6.17 (BSD-3-Clause) leaves out a tile whose volume is outside the view. The hull and the code are new.
-- The zoom of the scroll wheel (`src/engine.ts`), and its snap to `zoomSnap` in the compat entry, follow the method of `ScrollZoomHandler` and `evaluateZoomSnap` of MapLibre GL JS 6.17 (BSD-3-Clause). The code is new.
+- Building extrusions follow `FillExtrusionBucket` of MapLibre GL JS 6.17 (BSD-3-Clause): a polygon whose outer ring lies wholly in the buffer of the tile gets no roof and no walls (`isEntirelyOutside`), and an edge along the buffer gets no wall (`isBoundaryEdge`). The code in `src/tiles/tile.ts` is new.
+- A paint value of a line, fill, fill-extrusion, circle or heatmap that reads the zoom and the feature follows the method of `CompositeExpressionBinder` of MapLibre GL JS 6.17 (BSD-3-Clause): the tile keeps the value of each feature at the zoom of the tile and at the next zoom, and the shader mixes the two by the factor of the zoom curve. The code in `src/tiles/tile.ts` and `src/engine/gl.ts` is new.
+- The level of detail of a pitched view (`lodZoom` in `src/geo/geo.ts`, used with 3D terrain and by `setSourceTileLodParams`) follows the formula of `createCalculateTileZoomFunction` of MapLibre GL JS 6.17 (BSD-3-Clause). The code is new.
+- The globe leaves out a tile (`covering` in `src/geo/globe.ts`) when a hull around it is more than 60 pixels outside one edge of the view, as `coveringTiles` of MapLibre GL JS 6.17 (BSD-3-Clause) leaves out a tile whose volume is outside the view. The hull and the code are new.
+- The zoom of the scroll wheel (`src/engine/engine.ts`), and its snap to `zoomSnap` in the compat entry, follow the method of `ScrollZoomHandler` and `evaluateZoomSnap` of MapLibre GL JS 6.17 (BSD-3-Clause). The code is new.
 - glsl-atmosphere (github.com/wwwtyro/glsl-atmosphere, Unlicense): the atmosphere shader of MapLibre GL JS, which the shader of the atmosphere on the globe copies, follows its scattering method.
 - Some methods follow MapLibre GL JS, so that a map looks the same in the two libraries. Examples: the line breaks
   in labels, the light on buildings, the size of dashes, the joins of lines (`LineBucket`: the inner vertices of a
@@ -77,41 +77,41 @@ BSD-3-Clause.
 - The ends of the dashes of `line-dasharray` follow the dash texture of MapLibre GL JS 6.17 (BSD-3-Clause; `LineAtlas`
   and the shader `line_sdf`): the end is soft over `sdfgamma`, one device pixel to each side, a round cap is half an
   ellipse, and a dash is one texel of that texture longer. The shader computes the distance instead of reading a
-  texture, and the code in `src/gl.ts` is new.
+  texture, and the code in `src/engine/gl.ts` is new.
 - The texture of an elevation tile has a border of 2 pixels that takes the edges of the neighbor tiles, as `DEMData`
   and `backfillBorder` of MapLibre GL JS 6.17 do (BSD-3-Clause; `src/data/dem_data.ts`), and the ground under a
-  building is read from it as `get_elevation` reads it. The code in `src/gl.ts` and `src/engine.ts` is new.
+  building is read from it as `get_elevation` reads it. The code in `src/engine/gl.ts` and `src/engine/engine.ts` is new.
 - The layer type `color-relief` follows the method of MapLibre GL JS (BSD-3-Clause; `color_relief_style_layer.ts` and
   the shader `color_relief`): the stops of the `interpolate` expression go to the GPU, and the shader searches the two
-  stops around an elevation and mixes their colors. The code in `src/style.ts`, `src/gl.ts` and `src/layers-more.ts` is new.
+  stops around an elevation and mixes their colors. The code in `src/style/style.ts`, `src/engine/gl.ts` and `src/engine/layers-more.ts` is new.
 - The methods of `hillshade-method` (`basic`, `combined`, `igor`, `multidirectional`) and
   `hillshade-illumination-altitude` follow the formulas of MapLibre GL JS (BSD-3-Clause; the shader `hillshade` and
-  `hillshade_style_layer.ts`), which says that it bases them on `gdaldem` of GDAL (MIT). The code in `src/style.ts`
-  and `src/layers-more.ts` is new.
+  `hillshade_style_layer.ts`), which says that it bases them on `gdaldem` of GDAL (MIT). The code in `src/style/style.ts`
+  and `src/engine/layers-more.ts` is new.
 - With `cooperativeGestures`, a move of two fingers cancels the default of `touchmove` on the canvas, which has
   `touch-action: pan-x pan-y`. This follows the method of MapLibre GL JS (BSD-3-Clause; the non-passive `touchmove`
-  listener of `src/ui/handler_manager.ts` and `preventDefault` in `two_fingers_touch.ts`). The code in `src/map.ts` is new.
+  listener of `src/ui/handler_manager.ts` and `preventDefault` in `two_fingers_touch.ts`). The code in `src/page/map.ts` is new.
 - The tile URL tokens `{prefix}` and `{ratio}` follow the rules of `CanonicalTileID.url` in `src/source/tile_id.ts`
-  of MapLibre GL JS (BSD-3-Clause). The code in `src/resolve.ts` is new.
+  of MapLibre GL JS (BSD-3-Clause). The code in `src/style/resolve.ts` is new.
 - New data of a GeoJSON source follows the method of `GeoJSONSource` in `src/source/geojson_source.ts` of MapLibre
   GL JS (BSD-3-Clause): one update of each source is on its way to the workers at a time, and a newer one replaces the
-  update that waits. The code in `src/map.ts`, `src/engine.ts` and `src/tiles.ts` is new.
+  update that waits. The code in `src/page/map.ts`, `src/engine/engine.ts` and `src/tiles/tiles.ts` is new.
 - The inertia after a rotate drag follows the method of `HandlerInertia` in `src/ui/handler_inertia.ts` of MapLibre GL JS
-  (BSD-3-Clause): the window of 60 ms, the linearity 0.3, the deceleration and the easing. The code in `src/map.ts` is new.
+  (BSD-3-Clause): the window of 60 ms, the linearity 0.3, the deceleration and the easing. The code in `src/page/map.ts` is new.
 - `calculateCameraOptionsFromTo`, `calculateCameraOptionsFromCameraLngLatAltRotation` and
   `calculateAnchoredCameraOptions` of the compat entry follow the Mercator camera math of MapLibre GL JS 6.17
   (BSD-3-Clause; `mercator_transform.ts`, `mercator_camera_helper.ts` and `camera.ts`), including its earth radius and its search
   for the center along the view, and on a globe the camera math of its globe transform and globe camera helper
-  (`calculateCameraOptionsFromTo`, and a zoom then a drag for `calculateAnchoredCameraOptions`). The code in `src/compat-map.ts` is new.
+  (`calculateCameraOptionsFromTo`, and a zoom then a drag for `calculateAnchoredCameraOptions`). The code in `src/compat/compat-map.ts` is new.
 - The texts and the CSS of the hint of `cooperativeGestures` in the compat entry follow MapLibre GL JS
   (BSD-3-Clause): `src/ui/handler/cooperative_gestures.ts` and `maplibre-gl.css`.
 - The option `locale` of the compat entry reads the keys of `src/ui/default_locale.ts` of MapLibre GL JS 6.17.0
   (BSD-3-Clause), so that a `locale` object for MapLibre GL JS works unchanged. The English texts are not copied.
 - `createTileMesh` of the compat entry follows the method of `createTileMesh` in `src/util/create_tile_mesh.ts` of MapLibre GL JS 6.17 (BSD-3-Clause): the order of the vertices and of the indices,
-  the border of 64 units and the pole vertices, so that the bytes are the same. The code in `src/tile-mesh.ts` is new.
+  the border of 64 units and the pole vertices, so that the bytes are the same. The code in `src/compat/tile-mesh.ts` is new.
 - The rotate drag on the map (the right mouse button, or Ctrl with the left one) follows the method of
   `generateMouseRotationHandler` in `src/ui/handler/mouse.ts` of MapLibre GL JS (BSD-3-Clause). The code in
-  `src/map.ts` is new.
+  `src/page/map.ts` is new.
 - A map at rest places labels in the next frame after a tile arrives and shows the labels of a newly loaded tile
   without a fade. This follows the method of `skipFade` in the placement of MapLibre GL JS (BSD-3-Clause); the code
   is new.
@@ -126,31 +126,31 @@ BSD-3-Clause.
   (2003), with the same options and defaults.
 - `cameraForBounds`, `fitBounds` and `fitScreenCoordinates` of the compat entry follow the method of `_cameraForBoxAndBearing` of MapLibre GL JS 6.17
   (`src/ui/camera.ts`, BSD-3-Clause) for the zoom and the center of a box at a bearing, with the padding and `offset`. The code is new.
-- The check for a canvas that adds noise to `getImageData` (`src/exact-pixels.ts`) follows `isOffscreenCanvasDistorted`
+- The check for a canvas that adds noise to `getImageData` (`src/tiles/exact-pixels.ts`) follows `isOffscreenCanvasDistorted`
   of MapLibre GL JS 6.17.0 (`src/util/offscreen_canvas_distorted.ts`, BSD-3-Clause), and so does reading elevation
   tiles through WebGL when the canvas is distorted. The code is new.
-- Custom layers of the compat entry (`src/custom-layers.ts`) follow `drawCustom`, `getProjectionDataForCustomLayer`
+- Custom layers of the compat entry (`src/compat/custom-layers.ts`) follow `drawCustom`, `getProjectionDataForCustomLayer`
   and `setCustomLayerDefaults` of MapLibre GL JS 6.17.0 (`src/webgl/draw/draw_custom.ts`,
   `src/geo/projection/mercator_transform.ts`, `src/webgl/context.ts`, BSD-3-Clause): the values that `render` gets,
   the GL state before the code of the layer, and the names of the functions of the shader prelude for the Mercator
   projection. `MercatorCoordinate` follows `src/geo/mercator_coordinate.ts` and uses the same radius of the earth.
   The code is new.
-- The cut of fills and lines for the globe (`src/subdivide.ts`) follows the subdivision of MapLibre GL JS 6.17
+- The cut of fills and lines for the globe (`src/tiles/subdivide.ts`) follows the subdivision of MapLibre GL JS 6.17
   (`src/render/subdivision.ts`, BSD-3-Clause): the triangles of a polygon are clipped to the cells of a grid and share
   their vertices, and a tile at the north or south edge of the world gets triangles to the pole, with the y values
   -32768 and 32767 for the pole vertices. The code is new, and the size of the grid is not that of MapLibre. A point
   of a heatmap on the globe is a grid of 4 × 4 corners at the extrusions of `CircleBucket` with the granularity 3
-  (`src/data/bucket/circle_bucket.ts`), and the code that draws it (`tessellate` in `src/tile.ts`) is new.
-- The globe (`src/globe.ts`, with `GLOBE_GLSL`, the `GLOBE` variant of the programs in `src/gl.ts`) follows the globe of MapLibre GL JS
+  (`src/data/bucket/circle_bucket.ts`), and the code that draws it (`tessellate` in `src/tiles/tile.ts`) is new.
+- The globe (`src/geo/globe.ts`, with `GLOBE_GLSL`, the `GLOBE` variant of the programs in `src/engine/gl.ts`) follows the globe of MapLibre GL JS
   6.17 (`src/geo/projection/vertical_perspective_transform.ts`, `globe_utils.ts`, `_projection_globe.vertex.glsl`,
   BSD-3-Clause): the radius that keeps the scale of Mercator at the center, the matrix from the unit sphere to clip
   space, the plane of the horizon as clip-space z, the mix with Mercator between zoom 11 and 12, the formula with
   `exp` for the sphere, the width of lines toward the poles, `*-translate` in tile units that move the point before
   it is put on the sphere (`translatePosition`), and the change of zoom with the latitude during a drag.
-  A drag on the globe (`drag` in `src/globe.ts`) follows `versorSetLocationAtPoint` and `panSurfaceLocation` in
+  A drag on the globe (`drag` in `src/geo/globe.ts`) follows `versorSetLocationAtPoint` and `panSurfaceLocation` in
   `globe_utils.ts`: the rotation from the last pointer to the new one, the eased curve near the edge of the globe, and
   the dial near a pole. The fling follows `computeGlobePanCenter` in the same file, and the latitude that the center
-  can reach follows `_getMaxLatitude` in `vertical_perspective_transform.ts`. The size of the globe during `jumpTo`, `easeTo` and `flyTo` follows `getZoomAdjustment` and `VerticalPerspectiveCameraHelper` (`vertical_perspective_camera_helper.ts`): the zoom of the same size at the equator, the length of a flight on the great circle, and the way of the center (`interpolateLngLatForGlobe`). The size of text along a line on the globe follows `getPitchedTextCorrection` in `vertical_perspective_transform.ts`. The code is new, except two pieces of `src/globe.ts` that are close translations of MapLibre GL JS 6.20 (BSD-3-Clause), the notice being in `THIRD-PARTY-LICENSES.md`: the handover from the exact pointer ray to the eased angle near the edge of the globe (the constants and the formula of the lines after `handoverAngle` in `vertical_perspective_camera_solver.ts`, in the function that finds the location of a screen point), and the solution for the scale that fits a point against one side of the padding, with its test of the sides and of an invalid result (`vertical_perspective_camera_motions.ts`, the function that solves `t` for a vector).
+  can reach follows `_getMaxLatitude` in `vertical_perspective_transform.ts`. The size of the globe during `jumpTo`, `easeTo` and `flyTo` follows `getZoomAdjustment` and `VerticalPerspectiveCameraHelper` (`vertical_perspective_camera_helper.ts`): the zoom of the same size at the equator, the length of a flight on the great circle, and the way of the center (`interpolateLngLatForGlobe`). The size of text along a line on the globe follows `getPitchedTextCorrection` in `vertical_perspective_transform.ts`. The code is new, except two pieces of `src/geo/globe.ts` that are close translations of MapLibre GL JS 6.20 (BSD-3-Clause), the notice being in `THIRD-PARTY-LICENSES.md`: the handover from the exact pointer ray to the eased angle near the edge of the globe (the constants and the formula of the lines after `handoverAngle` in `vertical_perspective_camera_solver.ts`, in the function that finds the location of a screen point), and the solution for the scale that fits a point against one side of the padding, with its test of the sides and of an invalid result (`vertical_perspective_camera_motions.ts`, the function that solves `t` for a vector).
 - The tests of MapLibre GL JS and of the MapLibre style specification measure the compatibility of this library.
   The tests are not part of this repository. The test commands download them. `test/conformance/render.mjs` applies
   the operations of a render test in the order and with the arguments of `applyOperations` in
@@ -164,7 +164,7 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
 - [earcut](https://github.com/mapbox/earcut) (ISC, Mapbox) triangulates polygons.
 - [@maplibre/mlt](https://github.com/maplibre/maplibre-tile-spec) (MIT OR Apache-2.0, MapLibre contributors) decodes
   MapLibre Tiles, for a vector source with `encoding: 'mlt'`. It is the decoder that MapLibre GL JS uses, and it is in
-  the part of the worker `map-jr-gl-worker-mlt.js` (`src/mlt.ts`), in the worker inside the standalone files and in the
+  the part of the worker `map-jr-gl-worker-mlt.js` (`src/tiles/mlt.ts`), in the worker inside the standalone files and in the
   server renderer. Map Jr. GL uses it under the MIT license. It contains
   [@mapbox/point-geometry](https://github.com/mapbox/point-geometry) (ISC, Mapbox).
 - [Material Symbols](https://github.com/google/material-design-icons) (Apache-2.0, Google): the button of the
@@ -181,7 +181,7 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   The code in this library is new.
 - [geojson-vt](https://github.com/mapbox/geojson-vt) (ISC, Mapbox): the method that simplifies the lines and polygons
   of a GeoJSON source for each zoom level (`tolerance`), and leaves out the lines and rings smaller than the tolerance.
-  The code in this library is new, except `segDist` in `src/geojson.ts`, the squared distance of a point to a segment,
+  The code in this library is new, except `segDist` in `src/tiles/geojson.ts`, the squared distance of a point to a segment,
   which is a close translation of `getSqSegDist` in `src/simplify.js` of geojson-vt 5.0.4 (the same steps in the same
   order, with other names); the notice is in `THIRD-PARTY-LICENSES.md`.
 - [@mapbox/point-geometry](https://github.com/mapbox/point-geometry) (ISC, Mapbox): the `Point` class of the
@@ -190,7 +190,7 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   option of a contour source is the same as in this plugin. The code in this library is new.
 - Šavrič, Patterson and Jenny, "The Equal Earth map projection", International Journal of Geographical Information
   Science 33 (2019; published online 2018): the formulas and the coefficients of the projection `equal-earth`
-  (`src/reproject.ts`). A published formula is not protected by copyright, and the paper has no license that
+  (`src/geo/reproject.ts`). A published formula is not protected by copyright, and the paper has no license that
   restricts its use. The code is new and copies no code of d3-geo, PROJ or another library. The inverse is a Newton
   iteration of this library.
 

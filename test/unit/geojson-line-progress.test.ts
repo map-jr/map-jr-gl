@@ -2,8 +2,8 @@
 // simplified points of each tile (#1890).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareSource, sliceGeoJSON} from '../../src/geojson.ts';
-import {mercX, mercY} from '../../src/geo.ts';
+import {prepareSource, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {mercX, mercY} from '../../src/geo/geo.ts';
 
 // 10,000 vertices that zigzag by 0.002 degrees from -20° to -2°, then a straight part to a corner at 5° and on north.
 // Simplification removes the zigzag at low zoom levels and keeps it at high ones.

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {distance} from '../../src/within.ts';
+import {distance} from '../../src/style/within.ts';
 
 const tile: [number, number, number] = [10, 512, 340];
 const lngLat = (x: number, y: number) => {

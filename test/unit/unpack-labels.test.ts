@@ -2,7 +2,7 @@
 // afterwards much slower (#332).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {packLabels, unpackLabels, type LabelSrc} from '../../src/tile.ts';
+import {packLabels, unpackLabels, type LabelSrc} from '../../src/tiles/tile.ts';
 
 test('unpackLabels returns plain objects that keep the shared values', () => {
     const base = {text: 'Main St', size0: 12, len: 0, color: [0, 0, 0, 1]};

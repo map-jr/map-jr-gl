@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {cssFamilies, fontKey} from '../../src/resolve.ts';
+import {cssFamilies, fontKey} from '../../src/style/resolve.ts';
 
 test('a text-font stack becomes a CSS family list with generic keywords unquoted (#927)', () => {
     assert.equal(cssFamilies('system-ui Bold'), 'system-ui');
@@ -12,7 +12,7 @@ test('a text-font stack becomes a CSS family list with generic keywords unquoted
 });
 
 test('a text-font name with "|" keeps its family and the whole stack in the font key (#937)', async () => {
-    const {splitFontKey} = await import('../../src/resolve.ts');
+    const {splitFontKey} = await import('../../src/style/resolve.ts');
     const key = fontKey(['a|b Bold', 'Noto Sans']);
     assert.deepEqual(splitFontKey(key), ['700', 'ab', 'a|b Bold,Noto Sans']);
     assert.equal(cssFamilies(splitFontKey(key)[2]!), '"ab", "Noto Sans"');
@@ -21,8 +21,8 @@ test('a text-font name with "|" keeps its family and the whole stack in the font
 
 test('a format section with the font "a|b Bold" keeps its font and its color (#937)', async () => {
     (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
-    const {compileExpr} = await import('../../src/expr.ts');
-    const {GlyphAtlas} = await import('../../src/text.ts');
+    const {compileExpr} = await import('../../src/style/expr.ts');
+    const {GlyphAtlas} = await import('../../src/labels/text.ts');
     const text = compileExpr(['format', 'x', {'text-font': ['literal', ['a|b Bold']], 'text-color': '#ff0000'}], {dd: false, zoom: false})({zoom: 0, f: null});
     const atlas = new GlyphAtlas('sans-serif') as any;
     atlas.markStyles(text);

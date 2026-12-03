@@ -2,12 +2,12 @@
 // camera, as at their next placement, and do not change size in a step at each placement (#914).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import * as placement from '../../src/placement.ts';
-import {BASELINE, EM, EstimateShaper} from '../../src/text.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import * as placement from '../../src/labels/placement.ts';
+import {BASELINE, EM, EstimateShaper} from '../../src/labels/text.ts';
 
 const {CollisionGrid, flatSize, perspective, placeLabels, renderItems} = placement;
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z;
@@ -160,7 +160,7 @@ for (const align of ['viewport', 'map'] as const) test(`placeLabels: text along 
         const [p] = (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), grid, icons);
         return {p, boxes, tr};
     };
-    // The center of each glyph on the screen, relative to the anchor, as `textBoxes` of `src/engine-query.ts` finds it.
+    // The center of each glyph on the screen, relative to the anchor, as `textBoxes` of `src/engine/engine-query.ts` finds it.
     const centers = (p: any) => {
         const out: number[] = [], g = p.ground, s = p.size / EM, shift = (p.src.offset[1] + BASELINE) * p.size, adv = p.shaped.lines[0].advances;
         for (let i = 0; i < p.curve.length / 3; i++) {

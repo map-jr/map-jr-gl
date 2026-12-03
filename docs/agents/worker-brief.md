@@ -32,7 +32,7 @@ writing); this brief has the steps.
    A demo server that you start yourself (`PORT=… node demo/serve.mjs`) gets a port of its own, and you stop it by
    its process id. Do not use `pkill -f demo/serve.mjs` or a similar pattern: it also stops the servers of the suites
    of other workers on the machine.
-   A change of placement, of the engine or of `src/gl.ts` runs both `test/host.mjs` and `test/interact.mjs`, because
+   A change of placement, of the engine or of `src/engine/gl.ts` runs both `test/host.mjs` and `test/interact.mjs`, because
    CI runs both (#1074).
    Before a push, also run `pnpm test:consistency`. It runs `scripts/messages.mjs --check`, which checks each message
    text of `src/`.
@@ -87,7 +87,7 @@ writing); this brief has the steps.
   worktree of `origin/main`); do not write "not measured".
 - A file with the decision `wontfix` in `test/conformance/render-expectations/` needs the owner: write it under
   "Needs owner".
-- A new text or check kind of `src/mistakes.ts` takes the number of its issue (the comment above `texts[30]` says
+- A new text or check kind of `src/page/mistakes.ts` takes the number of its issue (the comment above `texts[30]` says
   how). Do not take the next free number: another branch takes it too.
 - A test that fails locally but passes in the `checks` and `browser` jobs of `main` is load on this machine. Say so
   in the report, and do not change the test for it. A test that fails in CI too is a fault.

@@ -2,9 +2,9 @@
 // feature (`addFeature` in `symbol_bucket`), not at the middle of the line.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 test('a point label of a MultiLineString sits at the first point of each line, as in MapLibre GL JS', () => {
     // At z0 the tile is 4096 units across 360 degrees of longitude.

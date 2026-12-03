@@ -4,7 +4,7 @@
 // depend on how busy the machine is (#919).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Engine} from '../../src/engine.ts';
+import {Engine} from '../../src/engine/engine.ts';
 
 let clock = 0;
 test.beforeEach(t => { clock = 0; t.mock.method(performance, 'now', () => clock); });

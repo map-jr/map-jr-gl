@@ -4,11 +4,11 @@
 // For each layout and paint property of each layer type, each root property, the properties of `light`, `sky`,
 // `terrain`, `projection` and `transition`, and each source property, the check says whether the library reads it,
 // and compares the expression inputs that it evaluates with `expression.parameters` of the reference. It also
-// compares the default of each property in the list `SPEC` of src/style.ts with the default of the reference.
+// compares the default of each property in the list `SPEC` of src/style/style.ts with the default of the reference.
 // `--min` fails the run when fewer properties than that are supported in full, so a new gap fails `pnpm test`.
 //
 // How a property counts as read:
-// - A layer property in `SPEC` (src/style.ts) is compiled by `compileProp`. It takes any expression, so it
+// - A layer property in `SPEC` (src/style/style.ts) is compiled by `compileProp`. It takes any expression, so it
 //   evaluates zoom, feature, feature-state and global-state. A value of kind `raw` whose first item is no operator
 //   is a list of values (fonts, anchors), as in MapLibre GL JS (#1004).
 // - The table `OTHER` below lists the properties that the code reads in another way, with the inputs that it
@@ -30,7 +30,7 @@ const ref = JSON.parse(readFileSync(path.join(specDir, 'src/reference/v8.json'),
 const src = Object.fromEntries(srcFiles(path.join(root, 'src')).map(f => [path.posix.basename(f), readFileSync(path.join(root, 'src', f), 'utf8')]));
 
 const ALL = ['zoom', 'feature', 'feature-state', 'global-state'];
-// The supported properties of each layer type, as src/style.ts lists them: name -> [kind, default as written].
+// The supported properties of each layer type, as src/style/style.ts lists them: name -> [kind, default as written].
 const SPEC = {};
 {
     let type;
@@ -39,14 +39,14 @@ const SPEC = {};
         else SPEC[type][m[2]] = [m[3], m[4]];
     }
 }
-if (Object.keys(SPEC).length < 10) { console.error('FAIL: could not read the list SPEC of src/style.ts'); process.exit(1); }
+if (Object.keys(SPEC).length < 10) { console.error('FAIL: could not read the list SPEC of src/style/style.ts'); process.exit(1); }
 
 // Properties that the code reads outside `SPEC`: [layer type or group ('*' for each layer type), name, inputs, file, pattern].
 const OTHER = [
     ['*', 'visibility', ['global-state'], 'style.ts', /compileProp\(l\.layout\.visibility, 'string', 'visible'\)/],
     ['line', 'line-gradient', ['line-progress'], 'style.ts', /l\.paint\?\.\['line-gradient'\]/],
     ['heatmap', 'heatmap-color', ['heatmap-density'], 'style.ts', /l\.paint\?\.\['heatmap-color'\]/],
-    // (Only an `interpolate` expression gives stops; see `relief` in src/style.ts.)
+    // (Only an `interpolate` expression gives stops; see `relief` in src/style/style.ts.)
     ['color-relief', 'color-relief-color', ['elevation'], 'style.ts', /l\.paint\?\.\['color-relief-color'\]/],
     ...['sky-color', 'horizon-color', 'fog-color', 'sky-horizon-blend', 'horizon-fog-blend', 'fog-ground-blend', 'atmosphere-blend'].map(n => ['sky', n, ['zoom', 'global-state'], 'gl.ts', new RegExp(`at\\('${n}'`)]),
     ['light', 'anchor', ['zoom', 'global-state'], 'gl.ts', /lightOnMap\(light/],
@@ -137,7 +137,7 @@ if (process.argv.includes('--markdown')) console.log('\n' + table([...gaps, ...n
 else if (process.argv.includes('--gaps')) for (const r of [...gaps, ...notes.filter(r => !r.gap)]) console.log(`  ${r.group}: ${r.name}: ${r.gap || r.note}${r.gap && r.note ? `; ${r.note}` : ''}`);
 let fail = false;
 for (const [g, n, , f] of stale) { console.error(`FAIL: the entry ${g} ${n} of OTHER in test/conformance/spec.mjs no longer matches src/${f}. Update the entry.`); fail = true; }
-for (const r of gaps.filter(r => r.gap === 'not classified')) { console.error(`FAIL: src/ names ${r.group} ${r.name}, which is not in SPEC of src/style.ts or in OTHER of test/conformance/spec.mjs. Add it to OTHER with the inputs that it evaluates.`); fail = true; }
+for (const r of gaps.filter(r => r.gap === 'not classified')) { console.error(`FAIL: src/ names ${r.group} ${r.name}, which is not in SPEC of src/style/style.ts or in OTHER of test/conformance/spec.mjs. Add it to OTHER with the inputs that it evaluates.`); fail = true; }
 const min = +(process.argv.find(a => a.startsWith('--min='))?.slice(6) ?? 0);
 if (full < min) { console.error(`FAIL: expected at least ${min} properties supported in full (run with --gaps to see the gaps)`); fail = true; }
 if (fail) process.exit(1);

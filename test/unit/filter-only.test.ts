@@ -1,8 +1,8 @@
-// `filterOnly` of src/value-index.ts: a feature that passes the filter has one of the values that it names.
+// `filterOnly` of src/tiles/value-index.ts: a feature that passes the filter has one of the values that it names.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileFilter} from '../../src/expr.ts';
-import {filterOnly} from '../../src/value-index.ts';
+import {compileFilter} from '../../src/style/expr.ts';
+import {filterOnly} from '../../src/tiles/value-index.ts';
 
 const FILTERS: [unknown, {key: string; values: unknown[]} | null][] = [
     [['==', 'class', 'minor'], {key: 'class', values: ['minor']}],
@@ -46,7 +46,7 @@ test('a feature that passes a filter has one of the values of filterOnly', () =>
 });
 
 test('buildTile gives the same tile with and without the values of filterOnly', async () => {
-    const {buildTile} = await import('../../src/tile.ts'), {compileLayer} = await import('../../src/style.ts');
+    const {buildTile} = await import('../../src/tiles/tile.ts'), {compileLayer} = await import('../../src/style/style.ts');
     let seed = 11;
     const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
     const classes = ['minor', 'service', 'path', 'primary', 'rail'];

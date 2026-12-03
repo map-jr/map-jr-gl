@@ -39,11 +39,11 @@ pnpm install
 
 `build.mjs` builds the page entries twice. The production build is `dist/<entry>.js`. The development build is
 `dist/<entry>.dev.js`, and `exports` of `package.json` names it under the `development` condition. The two builds
-differ in the constant `__DEV__` only (`define` in `build.mjs`): with `__DEV__` true, `src/host.ts` loads the checks
-for common mistakes (`src/mistakes.ts`), and `src/compat-map.ts`, `src/maplibre-compat.ts` and `src/controls-more.ts`
+differ in the constant `__DEV__` only (`define` in `build.mjs`): with `__DEV__` true, `src/page/host.ts` loads the checks
+for common mistakes (`src/page/mistakes.ts`), and `src/compat/compat-map.ts`, `src/maplibre-compat.ts` and `src/controls/controls-more.ts`
 keep the warnings of the compat entry for mistakes and for options with no effect (#2133). The shared map chunk keeps
-four warnings for a mistake of configuration or a call with no effect behind `__DEV__` too (`src/map.ts`,
-`src/loader.ts`, `src/protocols.ts`); its other warnings, those for a logic error at run time included, are in both
+four warnings for a mistake of configuration or a call with no effect behind `__DEV__` too (`src/page/map.ts`,
+`src/page/loader.ts`, `src/page/protocols.ts`); its other warnings, those for a logic error at run time included, are in both
 builds. A chunk that is the same in both builds is one file in `dist/`. The size
 budgets measure the production build. `test/host.mjs` imports `dist/map-jr-gl.dev.js` for its checks of mistakes and
 `dist/map-jr-gl.js` for the check that the production build does not request the file of the checks. The standalone
@@ -87,7 +87,7 @@ Three tests compare the library with MapLibre GL JS:
   expression inputs that the property allows. A property passes when the library reads it with every expression
   input that the specification allows. `--gaps` lists the properties that are not read and the ones that take fewer
   inputs, and `docs/status.json` has the two counts (`styleProperties`). A layer property that the code reads outside
-  the list `SPEC` of `src/style.ts` needs an entry in the table `OTHER` of `test/conformance/spec.mjs`, and the check
+  the list `SPEC` of `src/style/style.ts` needs an entry in the table `OTHER` of `test/conformance/spec.mjs`, and the check
   fails until it has one.
 - **Render tests.** `pnpm test:render` draws each MapLibre render test and compares the result with the expected
   image. The first run downloads the MapLibre GL JS repository and two fonts, and five font packages of `@fontsource` (for the `font-faces` tests, checked against the npm registry) into `.cache`.
@@ -283,24 +283,24 @@ zone `map-jr.org` in that account. Without the secrets, the step writes a notice
 
 | File | Content |
 |---|---|
-| `src/index.ts`, `src/host.ts`, `src/store.ts` | The main entry: `createMap`, a map from one description, and its state store |
+| `src/index.ts`, `src/page/host.ts`, `src/page/store.ts` | The main entry: `createMap`, a map from one description, and its state store |
 | `src/vue.ts` | The adapter for Vue (`@map-jr/map-jr-gl/vue`) |
-| `src/maplibre-compat.ts`, `src/compat-map.ts`, `src/compat-types.ts` | The entry `@map-jr/map-jr-gl/maplibre-compat`: the map with the rest of the API of MapLibre GL JS, the functions of the module, the types |
-| `src/map.ts` | The core map class, which the two entries use. It sends commands to the engine. |
-| `src/engine.ts` | The work for each frame: camera, tiles, labels. It does not use the DOM, so it can run in a worker. |
-| `src/gl.ts` | The WebGL2 renderer. The GLSL of the globe (`GLOBE_GLSL`, `HALO`) is in `src/globe.ts`, which loads on demand as the part `globe`, and its names get the same short names (`SHADER_FILES` in `scripts/private-names.mjs`). |
-| `src/layers-more.ts` | The shaders and the drawing code of the layer types `heatmap`, `hillshade` and `color-relief`, which load on demand as the part `layers` (#2215). Its functions run as methods of the renderer, and its shaders get the same short names as those of `gl.ts` (`SHADER_FILES` in `scripts/private-names.mjs`). |
-| `src/terrain.ts`, `src/dem.ts` | 3D terrain, which loads on demand with the contour lines as the part `dem` (#1849). Its functions run as methods of the engine and the renderer. The shaders of `terrain.ts` get the same short names as those of `gl.ts` (`SHADER_FILES` in `scripts/private-names.mjs`). |
-| `src/engine-query.ts`, `src/query.ts` | The queries of features, which load on demand as the part `query` (#2342): the engine and the tile workers start to load it after the first `idle` of a map. The functions of `engine-query.ts` run as methods of the engine. The GeoJSON queries of the compat entry on the page (`src/sync-query.ts`) use `query.ts` alone. |
-| `src/svg.ts`, `src/server.ts` | The SVG renderer and the server functions |
-| `src/geo.ts` | Camera and projection calculations |
-| `src/style.ts`, `src/expr.ts` | The style and the expressions |
-| `src/tile.ts`, `src/tiles.ts`, `src/mvt.ts` | Tile data: decode, build, load |
-| `src/text.ts`, `src/placement.ts` | Text and label placement |
-| `src/markers.ts`, `src/overlays.ts`, `src/controls.ts`, `src/glass-css.ts` | SVG templates and the fields `data`, `sources` and `layers` in a style, `Marker` and `Popup`, controls, and the look of the controls of the main API (a module of its own, so that the compat entry does not contain it) |
-| `src/contour.ts`, `src/pmtiles.ts`, `src/geojson.ts` | Contour lines, PMTiles, GeoJSON |
-| `src/webp.ts` | PNG and WebP decoders for the server |
-| `src/loader.ts`, `src/worker.ts` | How the workers start |
+| `src/maplibre-compat.ts`, `src/compat/compat-map.ts`, `src/compat/compat-types.ts` | The entry `@map-jr/map-jr-gl/maplibre-compat`: the map with the rest of the API of MapLibre GL JS, the functions of the module, the types |
+| `src/page/map.ts` | The core map class, which the two entries use. It sends commands to the engine. |
+| `src/engine/engine.ts` | The work for each frame: camera, tiles, labels. It does not use the DOM, so it can run in a worker. |
+| `src/engine/gl.ts` | The WebGL2 renderer. The GLSL of the globe (`GLOBE_GLSL`, `HALO`) is in `src/geo/globe.ts`, which loads on demand as the part `globe`, and its names get the same short names (`SHADER_FILES` in `scripts/private-names.mjs`). |
+| `src/engine/layers-more.ts` | The shaders and the drawing code of the layer types `heatmap`, `hillshade` and `color-relief`, which load on demand as the part `layers` (#2215). Its functions run as methods of the renderer, and its shaders get the same short names as those of `gl.ts` (`SHADER_FILES` in `scripts/private-names.mjs`). |
+| `src/engine/terrain.ts`, `src/engine/dem.ts` | 3D terrain, which loads on demand with the contour lines as the part `dem` (#1849). Its functions run as methods of the engine and the renderer. The shaders of `terrain.ts` get the same short names as those of `gl.ts` (`SHADER_FILES` in `scripts/private-names.mjs`). |
+| `src/engine/engine-query.ts`, `src/tiles/query.ts` | The queries of features, which load on demand as the part `query` (#2342): the engine and the tile workers start to load it after the first `idle` of a map. The functions of `engine-query.ts` run as methods of the engine. The GeoJSON queries of the compat entry on the page (`src/compat/sync-query.ts`) use `query.ts` alone. |
+| `src/server/svg.ts`, `src/server.ts` | The SVG renderer and the server functions |
+| `src/geo/geo.ts` | Camera and projection calculations |
+| `src/style/style.ts`, `src/style/expr.ts` | The style and the expressions |
+| `src/tiles/tile.ts`, `src/tiles/tiles.ts`, `src/tiles/mvt.ts` | Tile data: decode, build, load |
+| `src/labels/text.ts`, `src/labels/placement.ts` | Text and label placement |
+| `src/style/markers.ts`, `src/page/overlays.ts`, `src/controls/controls.ts`, `src/controls/glass-css.ts` | SVG templates and the fields `data`, `sources` and `layers` in a style, `Marker` and `Popup`, controls, and the look of the controls of the main API (a module of its own, so that the compat entry does not contain it) |
+| `src/tiles/contour.ts`, `src/tiles/pmtiles.ts`, `src/tiles/geojson.ts` | Contour lines, PMTiles, GeoJSON |
+| `src/server/webp.ts` | PNG and WebP decoders for the server |
+| `src/page/loader.ts`, `src/worker.ts` | How the workers start |
 
 The build and the scripts find a file of `src/` by its file name, in `src/` or in a subfolder of it
 (`scripts/src-files.mjs`, #104). Two files of `src/` must not have the same file name: the build names a chunk by the
@@ -314,13 +314,13 @@ has such names, and the build shortens them too. Add a name to the list only whe
 and no browser object has a property with that name. The build fails if the name is also a key of an object
 literal, a field of a type, a string, or a member that `src/` reads from the WebGL context (`gl.depthRange`).
 
-Three more steps of the build change text that a reader of a built file can meet (#2342). In `SPEC` of `src/style.ts`,
+Three more steps of the build change text that a reader of a built file can meet (#2342). In `SPEC` of `src/style/style.ts`,
 the name of a property loses the layer type at its start (`'-opacity'` in `fill`; in `symbol`, the `text` of `text-`),
 and a loop after `SPEC` puts it back when the module loads (`scripts/spec-names.mjs`). Write each name of `SPEC` in full;
 the build stops when it finds no name to shorten. The page scripts have the style sheets of the controls (`CONTROL_CSS`
-and `LAST_CSS` of `src/controls.ts`, `GLASS_CSS` of `src/glass-css.ts`) without their line breaks
+and `LAST_CSS` of `src/controls/controls.ts`, `GLASS_CSS` of `src/controls/glass-css.ts`) without their line breaks
 (`scripts/minify-css.mjs`), and `server.js` keeps them. In the shaders, `layout(location=0) in` becomes
-`L(0)`, a macro that `HEAD` of `src/gl.ts` defines (`scripts/minify-shaders.mjs`).
+`L(0)`, a macro that `HEAD` of `src/engine/gl.ts` defines (`scripts/minify-shaders.mjs`).
 
 The production files (the page scripts, their chunks, the worker and its parts) keep the code of each message and not
 its text (`scripts/message-codes.mjs`, #2148): `[map-jr-gl] E1163 the request for the ${what} ${url} failed: ${reason}`
@@ -330,8 +330,8 @@ prints in quotes. Where the expression gives no clear name (`name`, `v`, a longe
 list `valueNames` of the script names it. Users read these names in logs and on `docs/reference/messages.md`, so
 a change that renames a variable of a message adds its old name to `valueNames`. The development build, the standalone files and `server.js` keep the full texts. A check of a test that reads a message of a production file compares the
 code and the values, not the text. Code of `src/` that tests a message tests its code (`isPartFailure` in
-`src/parts.ts`). A message whose code the source adds at run time needs an entry in the list `special` of the script,
-and the build stops when an entry no longer matches `src/`. In a module that imports `src/requests.ts` and in the
+`src/engine/parts.ts`). A message whose code the source adds at run time needs an entry in the list `special` of the script,
+and the build stops when an entry no longer matches `src/`. In a module that imports `src/tiles/requests.ts` and in the
 worker file, the function `messageHead` of that file writes the code and the link, so the number of the code is in the
 built file once.
 
@@ -347,7 +347,7 @@ budgets.
 The build also replaces the helper that Vite puts around each `import()` (the plugin `noPreload` in `build.mjs`).
 The helper loads CSS files and other chunks before the imported file. The library has no CSS files, so the built
 files call `import()` directly.
-The same step gives short names to the uniforms, attributes and varyings in the shaders of `src/gl.ts`. Name them
+The same step gives short names to the uniforms, attributes and varyings in the shaders of `src/engine/gl.ts`. Name them
 `u_...`, `a_...` and `v_...`, and use those names only for that.
 It also gives short names to the local names in the shaders. Do not give a uniform a name without `u_`, and do not
 use the name of a local variable of a shader in JavaScript.
@@ -365,7 +365,7 @@ member of `Math`. Do not give a variable a name that starts with `Math_` or `Arr
 
 The plugin `server-browser-only` of `build.mjs` leaves out of `server.js` the methods of the classes that the map and
 the server renderer share and that only the map calls, such as `project` of `Transform` and `query` of `TileBuilder`
-(the list `serverDrops`), and the decoding of images by a browser in `src/exact-pixels.ts` (#2041). The minifier keeps
+(the list `serverDrops`), and the decoding of images by a browser in `src/tiles/exact-pixels.ts` (#2041). The minifier keeps
 every method of a class, so these would otherwise be in the file. The build stops when `server.js` still reads a method
 of the list: when the server renderer comes to call one, remove its name from `serverDrops`. The check sees `x.name`,
 `x['name']` and a destructuring key `{name}`, and for a private method only `this.name`. It does not see a key that
@@ -529,7 +529,7 @@ were skipped. A group of the merge queue and a push to `main` run all of the job
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
 documentation, when a field, a member, an export or an event of the main API is not in its page of `docs/reference/`,
 when an example lacks one of its seven forms, when no document names an entry of the package, when a link between
-documents is broken, when a number of a text or of a kind of check in `src/mistakes.ts` is taken twice, or when a
+documents is broken, when a number of a text or of a kind of check in `src/page/mistakes.ts` is taken twice, or when a
 document, a script or a file of `src/` names a path `src/….ts` that does not exist (#104).
 
 The same command runs `node scripts/docs-lint.mjs --strict`, which fails on any finding in the user docs (a table
@@ -553,7 +553,7 @@ commit the pages.
 
 It also runs `node scripts/messages.mjs --check`. The script reads `src/` with a parser and checks the messages: the
 texts that start with `[map-jr-gl]`, the texts that `warnOnce`, `refused`, `reject` and `complete` give the prefix to, and
-the numbered texts of `src/mistakes.ts`. It fails when a placeholder says nothing about what it stands for, when a
+the numbered texts of `src/page/mistakes.ts`. It fails when a placeholder says nothing about what it stands for, when a
 message cannot be classed as a warning or an error, and when the source adds the prefix to a text that the script
 cannot read; the message of the failure says which entry to add to `prefixHelpers`.
 
@@ -860,10 +860,10 @@ faulty version with `npm deprecate` and a message that names the version to use.
 See [Browser support](guide/browser-support.md) for what was seen in which browser.
 
 - **WebGL2 is required.** `supported()` of both entries tests for it. Without it the map fires one `error` and puts
-  a message into the container (`.map-jr-unavailable`; see `cannotShow` in `src/map.ts`).
+  a message into the container (`.map-jr-unavailable`; see `cannotShow` in `src/page/map.ts`).
 - **The page file and the worker file must be of one version.** The build puts the version of `package.json` into
   both (`__VERSION__`). The worker sends its version with its first message, and the page warns once when the two
-  differ (`workerReady` in `src/loader.ts`).
+  differ (`workerReady` in `src/page/loader.ts`).
 - **Worker rendering** needs `transferControlToOffscreen` and WebGL2 in a worker. Where one is missing, the map
   renders on the main thread. WebKit on Linux and Windows (the builds that Playwright uses) is such a case; Safari
   on macOS and iOS can render in a worker.

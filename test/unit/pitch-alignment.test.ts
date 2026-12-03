@@ -2,12 +2,12 @@
 // one with `viewport` faces the screen, and `auto` follows the rotation alignment, as in MapLibre GL JS.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import {CollisionGrid, placeLabels, renderItems} from '../../src/placement.ts';
-import {EstimateShaper} from '../../src/text.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
 
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z;
 const lngOf = (x: number) => x / n * 360 - 180, latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
@@ -59,7 +59,7 @@ test('an icon along a line with icon-pitch-alignment map lies on the ground, and
     assert.ok(Math.abs(dx) < dy / 2 && dy > 3 && dy < 10, `the icon is at ${dx}, ${dy}`);
 });
 test('an image inside text with text-pitch-alignment map uses the frame of its label (#1064)', async () => {
-    const {GLRenderer} = await import('../../src/gl.ts');
+    const {GLRenderer} = await import('../../src/engine/gl.ts');
     const p = place({'text-pitch-alignment': 'map'}, point, 60);
     // One line with one square image as wide as the em.
     const label = {...p, opacity: 1, curve: undefined, justify: 0, shaped: {width: 24, height: 24, lineHeight: 24, lines: [{width: 24, glyphs: [{image: 'a', advance: 24, imageHeight: 24}]}]}};

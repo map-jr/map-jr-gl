@@ -4,7 +4,7 @@
 // The test stubs `frame()` and records whether the frame would skip `render()`.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Engine} from '../../src/engine.ts';
+import {Engine} from '../../src/engine/engine.ts';
 
 const engine = () => {
     const skips: boolean[] = [];

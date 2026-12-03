@@ -3,7 +3,7 @@
 // away again, and the camera went back and forth between two places, so the map never became idle.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Engine} from '../../src/engine.ts';
+import {Engine} from '../../src/engine/engine.ts';
 
 test('an elevation tile with heights counts as built while its upload is on its way', async () => {
     const grounded: string[] = [];

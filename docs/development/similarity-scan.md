@@ -66,28 +66,28 @@ source of MapLibre GL JS 6.20.0 (test files and `.d.ts` files left out). The oth
 kdbush 4.0.2, maplibre-contour 0.1.0 and geojson-vt 5.0.4.
 
 - **jscpd** (25 tokens) found 12 clones between `src/` and the other projects, and 6 of them have 50 tokens or more.
-  All 12 are declarations of types and options that follow the API of MapLibre GL JS (`src/compat-types.ts`,
-  `src/tile-mesh.ts`, `src/compat-map.ts:25-28`, the class `AJAXError` with the same constructor and message), the
+  All 12 are declarations of types and options that follow the API of MapLibre GL JS (`src/compat/compat-types.ts`,
+  `src/compat/tile-mesh.ts`, `src/compat/compat-map.ts:25-28`, the class `AJAXError` with the same constructor and message), the
   `createTileMesh` options that `ACKNOWLEDGEMENTS.md` names, or the `gl.texParameteri` calls of
-  `src/gl.ts:848-853`. The longest has 94 tokens (`compat-types.ts:358-375`, the `StyleImageInterface` type).
+  `src/engine/gl.ts:848-853`. The longest has 94 tokens (`compat-types.ts:358-375`, the `StyleImageInterface` type).
 - **`scripts/similarity-scan.mjs`** found 89 runs of at least 40 tokens. The longest run has 157 tokens. The largest
   runs are these:
 
 | Tokens | Map Jr. GL | Other project | Decision |
 |---|---|---|---|
-| 157, 60, 57 | `src/text.ts:82-83`, `:114` | MapLibre `util/unicode_properties.g.ts` | Copied and acknowledged: the code point ranges of upright and neutral characters. The notice is in `THIRD-PARTY-LICENSES.md`. |
+| 157, 60, 57 | `src/labels/text.ts:82-83`, `:114` | MapLibre `util/unicode_properties.g.ts` | Copied and acknowledged: the code point ranges of upright and neutral characters. The notice is in `THIRD-PARTY-LICENSES.md`. |
 | 121 | `src/index.ts:3` | MapLibre `index.ts:283-323` | Unrelated: a list of exported names. |
-| 95 | `src/geojson.ts:207-213` | geojson-vt `src/simplify.js:59-77` | Copied, acknowledged by #2971: the distance from a point to a segment. |
-| 80 | `src/gl.ts:847-852` | MapLibre `webgl/draw/draw_heatmap.ts:214-219` | Unrelated: the same WebGL calls to set up a texture. |
-| 71, 64, 64 | `src/mistakes.ts:126`, `src/element.ts:25`, `src/map-events.ts:9` | MapLibre `util/dom.ts:10-14` | Unrelated: the same DOM calls. |
+| 95 | `src/tiles/geojson.ts:207-213` | geojson-vt `src/simplify.js:59-77` | Copied, acknowledged by #2971: the distance from a point to a segment. |
+| 80 | `src/engine/gl.ts:847-852` | MapLibre `webgl/draw/draw_heatmap.ts:214-219` | Unrelated: the same WebGL calls to set up a texture. |
+| 71, 64, 64 | `src/page/mistakes.ts:126`, `src/element.ts:25`, `src/page/map-events.ts:9` | MapLibre `util/dom.ts:10-14` | Unrelated: the same DOM calls. |
 | 69 | `src/vue.ts:527-529` | MapLibre `style/style.ts:1569-1580` | Unrelated: a list of property names. |
-| 67 | `src/engine.ts:241-244` | MapLibre `ui/camera.ts:1588-1591` | Method, acknowledged: the formula of `flyTo` by van Wijk and Nuij, with names changed. |
-| 58, 56, 53, 51, 50, 48 | `src/compat-types.ts`, `src/geo.ts:79-85`, `src/vue.ts:466`, `src/host.ts:20`, `src/engine.ts`, `src/map.ts`, `src/tile.ts` | MapLibre `style/style_image.ts`, `geo/world_types.ts`, `ui/map.ts`, `data/bucket/symbol_bucket.ts` | Unrelated: declarations of types, options and fields with the same names as the API. |
-| 57 | `src/lnglat.ts:14-16` | MapLibre `geo/lng_lat.ts:136-139` | Unrelated: the spherical law of cosines with the mean radius of the Earth. |
-| 52, 52 | `src/globe.ts:193-194`, `src/globe.ts:277-278` | MapLibre `camera/vertical_perspective_camera_solver.ts:255-256`, `camera/vertical_perspective_camera_motions.ts:90-95` | Copied, acknowledged by #2971: the formulas of the globe. |
+| 67 | `src/engine/engine.ts:241-244` | MapLibre `ui/camera.ts:1588-1591` | Method, acknowledged: the formula of `flyTo` by van Wijk and Nuij, with names changed. |
+| 58, 56, 53, 51, 50, 48 | `src/compat/compat-types.ts`, `src/geo/geo.ts:79-85`, `src/vue.ts:466`, `src/page/host.ts:20`, `src/engine/engine.ts`, `src/page/map.ts`, `src/tiles/tile.ts` | MapLibre `style/style_image.ts`, `geo/world_types.ts`, `ui/map.ts`, `data/bucket/symbol_bucket.ts` | Unrelated: declarations of types, options and fields with the same names as the API. |
+| 57 | `src/geo/lnglat.ts:14-16` | MapLibre `geo/lng_lat.ts:136-139` | Unrelated: the spherical law of cosines with the mean radius of the Earth. |
+| 52, 52 | `src/geo/globe.ts:193-194`, `src/geo/globe.ts:277-278` | MapLibre `camera/vertical_perspective_camera_solver.ts:255-256`, `camera/vertical_perspective_camera_motions.ts:90-95` | Copied, acknowledged by #2971: the formulas of the globe. |
 
-Fixed by #2971 (#2970): the run found three blocks that lacked a notice (`src/geojson.ts:207-213`, `src/globe.ts:193-194`
-and `src/globe.ts:277-278`). `ACKNOWLEDGEMENTS.md` now names geojson-vt for `segDist`, with its ISC notice in
+Fixed by #2971 (#2970): the run found three blocks that lacked a notice (`src/tiles/geojson.ts:207-213`, `src/geo/globe.ts:193-194`
+and `src/geo/globe.ts:277-278`). `ACKNOWLEDGEMENTS.md` now names geojson-vt for `segDist`, with its ISC notice in
 `THIRD-PARTY-LICENSES.md`, and MapLibre GL JS 6.20 for the two blocks of the globe. No other block is a copy.
 
 ## Result of 2026-11-14
@@ -96,23 +96,23 @@ The scan ran on `main` at the time of this document, with 13,411 lines in `src/`
 MapLibre GL JS.
 
 - **jscpd** found no clone between `src/` and the other projects at 50 tokens. At 25 tokens it found 2 overlapping
-  clones of 4 lines (`src/gl.ts:486-491`, `draw_layer_opacity.ts:49-54` of MapLibre GL JS). They are the four
+  clones of 4 lines (`src/engine/gl.ts:486-491`, `draw_layer_opacity.ts:49-54` of MapLibre GL JS). They are the four
   `gl.texParameteri` calls that every WebGL program writes to set up a texture.
 - **`scripts/similarity-scan.mjs`** found 36 runs of at least 40 tokens. The longest run has 80 tokens, about six
   lines. The largest runs are these:
 
 | Tokens | Map Jr. GL | Other project | Decision |
 |---|---|---|---|
-| 80 | `src/gl.ts:485-490` | MapLibre `webgl/draw/draw_heatmap.ts:213-218` | Unrelated: the same WebGL calls to set up a texture. |
+| 80 | `src/engine/gl.ts:485-490` | MapLibre `webgl/draw/draw_heatmap.ts:213-218` | Unrelated: the same WebGL calls to set up a texture. |
 | 76 | `src/index.ts:3` | MapLibre `index.ts:282-307` | Unrelated: a list of exported names. |
-| 67 | `src/engine.ts:149-152` | MapLibre `ui/camera.ts:1453-1456` | Method, acknowledged: the formula of `flyTo` by van Wijk and Nuij. The code is written new (other names, one function for both cases). |
+| 67 | `src/engine/engine.ts:149-152` | MapLibre `ui/camera.ts:1453-1456` | Method, acknowledged: the formula of `flyTo` by van Wijk and Nuij. The code is written new (other names, one function for both cases). |
 | 64 | `src/vue.ts:148-150` | MapLibre `util/dom.ts:11-13` | Unrelated: the same DOM calls with other names. |
-| 57 | `src/lnglat.ts:14-16` | MapLibre `geo/lng_lat.ts:136-139` | Unrelated: `distanceTo` uses the spherical law of cosines, a public formula, with the mean radius of the Earth (6371008.8 m). |
+| 57 | `src/geo/lnglat.ts:14-16` | MapLibre `geo/lng_lat.ts:136-139` | Unrelated: `distanceTo` uses the spherical law of cosines, a public formula, with the mean radius of the Earth (6371008.8 m). |
 | 57 | `src/vue.ts:10-15` | MapLibre `webgl/context.ts:9-15` | Unrelated: a list of imported names. |
 | 53 | `src/vue.ts:320-321` | MapLibre `render/image_manager.ts:320-329` | Unrelated: a chain of short conditions. |
-| 50 | `src/gl.ts:1298-1300` | MapLibre `webgl/draw/draw_layer_opacity.ts:52-54` | Unrelated: the same WebGL calls to set up a texture. |
-| 45 | `src/overlays.ts:196-198` | maplibre-contour `src/types.ts:31-59` | Unrelated: type declarations of option objects. The form of `thresholds` is acknowledged. |
-| 43 | `src/map.ts:1755-1758` | MapLibre `util/image.ts:160-163` | Unrelated: a loop that premultiplies alpha, with a different formula. |
+| 50 | `src/engine/gl.ts:1298-1300` | MapLibre `webgl/draw/draw_layer_opacity.ts:52-54` | Unrelated: the same WebGL calls to set up a texture. |
+| 45 | `src/page/overlays.ts:196-198` | maplibre-contour `src/types.ts:31-59` | Unrelated: type declarations of option objects. The form of `thresholds` is acknowledged. |
+| 43 | `src/page/map.ts:1755-1758` | MapLibre `util/image.ts:160-163` | Unrelated: a loop that premultiplies alpha, with a different formula. |
 
 No block is a copy of code. No change to `ACKNOWLEDGEMENTS.md` or `THIRD-PARTY-LICENSES.md` was needed. The CSS that
 the compat entry copies from `maplibre-gl.css` (the rule for pseudo fullscreen and the hint of

@@ -2,9 +2,9 @@
 // in its fill color (#2736). The layer says so in `outlined`; an unset property leaves it false.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {NAMED} from '../../src/color-names.ts';
-import {useColorNames} from '../../src/expr.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {NAMED} from '../../src/style/color-names.ts';
+import {useColorNames} from '../../src/style/expr.ts';
 useColorNames(NAMED);
 
 test('compileLayer: outlined tells a transparent fill-outline-color of the style from an unset one (#2736)', () => {

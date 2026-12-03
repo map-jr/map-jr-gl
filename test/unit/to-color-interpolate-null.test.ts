@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileProp} from '../../src/expr.ts';
+import {compileProp} from '../../src/style/expr.ts';
 
 // A `to-color` that converts nothing is an error in MapLibre GL JS, so only the feature that has it takes the default of
 // the property (black for fill-color). Before the fix, the interpolation threw on the null and the whole tile failed (#2918).

@@ -2,7 +2,7 @@
 // (`sliceVectorTileLayer`): the features are scaled and moved to the tile and clipped with a buffer of 128 units (#2850).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {cutLayers} from '../../src/geojson.ts';
+import {cutLayers} from '../../src/tiles/geojson.ts';
 
 const feature = (type: number, rings: number[][]) => ({type, id: 7, properties: {name: 'a'}, geometry(extent: number, coords: number[], ends: number[]) {
     for (const r of rings) { for (const v of r) coords.push(v * extent / 4096); ends.push(coords.length / 2); }

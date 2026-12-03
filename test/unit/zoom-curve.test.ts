@@ -3,7 +3,7 @@
 // style specification allows it. The texts are those of MapLibre's style specification 26.6.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {check, zoomCurveError, type Checked} from '../../src/mistakes.ts';
+import {check, zoomCurveError, type Checked} from '../../src/page/mistakes.ts';
 
 const curve = ['interpolate', ['linear'], ['zoom'], 5, 1, 10, 4];
 test('a nested or repeated zoom curve, or a bare zoom, warns with the layer and the property', () => {

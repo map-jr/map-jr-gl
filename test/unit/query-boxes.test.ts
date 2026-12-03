@@ -1,12 +1,12 @@
 // A tile worker keeps the tiles that were asked last, decoded, with the box of each feature (`TileBuilder.asked` in
-// src/tiles.ts, `boxes` of `queryTile` in src/query.ts): a later question reads only the features near it. The answers
+// src/tiles/tiles.ts, `boxes` of `queryTile` in src/tiles/query.ts): a later question reads only the features near it. The answers
 // are those of a question that reads the whole tile.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {queryTile, type TileBoxes, type TileQuery} from '../../src/query.ts';
-import {decodeVectorTile} from '../../src/mvt.ts';
-import {TileBuilder} from '../../src/tiles.ts';
+import {queryTile, type TileBoxes, type TileQuery} from '../../src/tiles/query.ts';
+import {decodeVectorTile} from '../../src/tiles/mvt.ts';
+import {TileBuilder} from '../../src/tiles/tiles.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const road = (classes: string[]) => ['match', ['get', 'class'], classes, true, false];

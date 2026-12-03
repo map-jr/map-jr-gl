@@ -1,7 +1,7 @@
 // createTileMesh of the compat entry (#1465, exported by src/maplibre-compat.ts) gives the same bytes as createTileMesh of MapLibre GL JS 6.17.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import * as compat from '../../src/tile-mesh.ts';
+import * as compat from '../../src/compat/tile-mesh.ts';
 import {createTileMesh as theirs} from 'maplibre-gl';
 
 const bytes = (m: {vertices: ArrayBuffer; indices: ArrayBuffer; uses32bitIndices: boolean}) =>

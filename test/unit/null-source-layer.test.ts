@@ -2,7 +2,7 @@
 // Run with: pnpm test:unit
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveStyle} from '../../src/resolve.ts';
+import {resolveStyle} from '../../src/style/resolve.ts';
 
 test('null source and null layer: each is reported and left out', async () => {
     const errors: string[] = [];

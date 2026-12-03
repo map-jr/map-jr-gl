@@ -4,10 +4,10 @@
 // Run with: pnpm test:unit
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {TileBuilder} from '../../src/tiles.ts';
-import {groundHeight} from '../../src/geo.ts';
-import {Engine} from '../../src/engine.ts';
-import {fillMesh} from '../../src/terrain.ts';
+import {TileBuilder} from '../../src/tiles/tiles.ts';
+import {groundHeight} from '../../src/geo/geo.ts';
+import {Engine} from '../../src/engine/engine.ts';
+import {fillMesh} from '../../src/engine/terrain.ts';
 
 test('the height grid of a 512-pixel elevation tile agrees with the full image within 1 m (#1459, #2947)', async () => {
     // A ridged terrain in the terrarium encoding, 900 m to 3100 m, with ridges 16 to 20 pixels apart. (The grid of one

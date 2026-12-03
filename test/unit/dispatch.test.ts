@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {parseCluster, foundLines, foundTitle, readyClusters, ciShare, prAction, sessionId, readyIssues, staleClaims, branchName, workerModel, CLAIM} from '../../scripts/agents/dispatch.mjs';
 
 const cluster = `**Fault:** queries test symbols on rebuilt boxes.
-**Where:** \`src/engine-query.ts:159-265\` (\`textBoxes\`); \`src/engine.ts:2070-2078\`; MapLibre GL JS: \`maplibre-gl-dev.mjs:40719\`.
+**Where:** \`src/engine/engine-query.ts:159-265\` (\`textBoxes\`); \`src/engine/engine.ts:2070-2078\`; MapLibre GL JS: \`maplibre-gl-dev.mjs:40719\`.
 **Evidence:** read.
 **Done when:** the checks agree.
 **From:** #2581
@@ -16,7 +16,7 @@ const cluster = `**Fault:** queries test symbols on rebuilt boxes.
 **Moved (2026-11-28):** #2330 stays an issue of its own.`;
 
 test('a cluster body gives its symptoms and the files of its Where', () => {
-    assert.deepEqual(parseCluster(cluster), {symptoms: [2070, 2098], related: [2070, 2098], files: ['src/engine-query.ts', 'src/engine.ts']});
+    assert.deepEqual(parseCluster(cluster), {symptoms: [2070, 2098], related: [2070, 2098], files: ['src/engine/engine-query.ts', 'src/engine/engine.ts']});
 });
 
 test('an issue without Symptoms is not a cluster', () => {
@@ -25,15 +25,15 @@ test('an issue without Symptoms is not a cluster', () => {
 });
 
 test('Found lines come from the report line, with "none" left out', () => {
-    const body = '## Report\n- PR: x\n- Found: Engine drops a tile on resize | `src/engine.ts:12` | ran; Symptom of #2586: Query misses icons | `src/q.ts:3` | read\n- Needs owner: no';
-    assert.deepEqual(foundLines(body), ['Engine drops a tile on resize | `src/engine.ts:12` | ran', 'Symptom of #2586: Query misses icons | `src/q.ts:3` | read']);
+    const body = '## Report\n- PR: x\n- Found: Engine drops a tile on resize | `src/engine/engine.ts:12` | ran; Symptom of #2586: Query misses icons | `src/q.ts:3` | read\n- Needs owner: no';
+    assert.deepEqual(foundLines(body), ['Engine drops a tile on resize | `src/engine/engine.ts:12` | ran', 'Symptom of #2586: Query misses icons | `src/q.ts:3` | read']);
     assert.deepEqual(foundLines('- Found: none'), []);
     assert.equal(foundTitle('Symptom of #2586: Query misses icons | `src/q.ts:3` | read'), 'Query misses icons');
 });
 
 test('Found lines come from a section, until the next heading', () => {
-    const body = '## What\ntext\n## Found\n- Hash drops the bearing | `src/hash.ts:4` | ran\n- Popup leaks | `src/popup.ts:9` | read\n## Needs the owner?\nno';
-    assert.deepEqual(foundLines(body), ['Hash drops the bearing | `src/hash.ts:4` | ran', 'Popup leaks | `src/popup.ts:9` | read']);
+    const body = '## What\ntext\n## Found\n- Hash drops the bearing | `src/page/hash.ts:4` | ran\n- Popup leaks | `src/popup.ts:9` | read\n## Needs the owner?\nno';
+    assert.deepEqual(foundLines(body), ['Hash drops the bearing | `src/page/hash.ts:4` | ran', 'Popup leaks | `src/popup.ts:9` | read']);
 });
 
 test('a sentence that only mentions "Found" is not a Found line', () => {
@@ -60,8 +60,8 @@ test('the ready rule holds a cluster that a pull request names or whose files it
 
 test('of two ready clusters that change the same file, only the older one is ready', () => {
     const r = readyClusters([
-        {number: 2, created: '2026-11-28T02:00:00Z', files: ['src/terrain.ts', 'src/b.ts']},
-        {number: 1, created: '2026-11-28T01:00:00Z', files: ['src/a.ts', 'src/terrain.ts']},
+        {number: 2, created: '2026-11-28T02:00:00Z', files: ['src/engine/terrain.ts', 'src/b.ts']},
+        {number: 1, created: '2026-11-28T01:00:00Z', files: ['src/a.ts', 'src/engine/terrain.ts']},
     ], []);
     assert.deepEqual(r.map((c: {ready: boolean}) => c.ready), [true, false]);
     assert.equal(r[1].why, 'shares files with #1');
@@ -123,8 +123,8 @@ test('single issues: one named by an open pull request, or sharing a file with o
 
 test('a branch name and a model for each worker', () => {
     assert.equal(branchName(1868, 'Parcel 2 build: the worker parts do not run (E31846)'), 'fix/1868-parcel-build-the-worker-parts');
-    assert.equal(workerModel({files: ['src/placement.ts']}), 'opus');
-    assert.equal(workerModel({files: ['src/tiles.ts']}), 'sonnet');
+    assert.equal(workerModel({files: ['src/labels/placement.ts']}), 'opus');
+    assert.equal(workerModel({files: ['src/tiles/tiles.ts']}), 'sonnet');
     assert.equal(workerModel({files: [], symptoms: [1]}), 'opus');
 });
 
@@ -135,7 +135,7 @@ test('a claim is stale when no open pull request names it and it is older than 3
 });
 
 test('single issues: the files of a cluster or an issue that a worker has are taken', () => {
-    const clusters = readyClusters([{number: 90, title: 'c', created: '2026-11-01', files: ['src/terrain.ts'], symptoms: [], labels: [CLAIM]}], []);
-    const issues = [issue(1, 'terrain jump', '`src/terrain.ts:5`', ['P2']), issue(2, 'claimed', '`src/tiles.ts:1`', ['P2', CLAIM]), issue(3, 'tiles', '`src/tiles.ts:9`'), issue(4, 'free', '`src/free.ts:1`')];
+    const clusters = readyClusters([{number: 90, title: 'c', created: '2026-11-01', files: ['src/engine/terrain.ts'], symptoms: [], labels: [CLAIM]}], []);
+    const issues = [issue(1, 'terrain jump', '`src/engine/terrain.ts:5`', ['P2']), issue(2, 'claimed', '`src/tiles/tiles.ts:1`', ['P2', CLAIM]), issue(3, 'tiles', '`src/tiles/tiles.ts:9`'), issue(4, 'free', '`src/free.ts:1`')];
     assert.deepEqual(readyIssues(issues, clusters, []).map(i => i.number), [4]);
 });

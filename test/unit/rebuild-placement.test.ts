@@ -3,7 +3,7 @@
 // got `setData` in each frame placed all labels of the map in each frame.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Engine} from '../../src/engine.ts';
+import {Engine} from '../../src/engine/engine.ts';
 
 type IR = {labels: Record<string, unknown[]>; icons?: Record<string, {avoid?: boolean}>; empty?: true};
 

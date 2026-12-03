@@ -12,14 +12,14 @@ const root = path.resolve(import.meta.dirname, '../..'), repo = path.join(root, 
 // here, delete the folder in .cache, and set the floor (--min) in package.json again.
 const commit = 'f94442fd4c768a40f1896630ccb64dd50067d94b';
 if (!existsSync(repo)) execSync(`git init -q "${repo}" && git -C "${repo}" fetch -q --depth 1 https://github.com/maplibre/maplibre-style-spec.git ${commit} && git -C "${repo}" checkout -q FETCH_HEAD`, {stdio: 'inherit'});
-// (Node has no canvas to ask for the value of a color name: each bundle takes the table, src/color-names.ts.)
-await build({stdin: {contents: "export * from './src/expr.ts'; import {useColorNames} from './src/expr.ts'; import {NAMED} from './src/color-names.ts'; useColorNames(NAMED);", resolveDir: root, loader: 'ts'}, bundle: true, format: 'esm', outfile: path.join(root, '.cache/expr.mjs'), logLevel: 'error'});
+// (Node has no canvas to ask for the value of a color name: each bundle takes the table, src/style/color-names.ts.)
+await build({stdin: {contents: "export * from './src/style/expr.ts'; import {useColorNames} from './src/style/expr.ts'; import {NAMED} from './src/style/color-names.ts'; useColorNames(NAMED);", resolveDir: root, loader: 'ts'}, bundle: true, format: 'esm', outfile: path.join(root, '.cache/expr.mjs'), logLevel: 'error'});
 const {compileExpr, compileProp, parseColor, compileFor, pickImage, geo} = await import(path.join(root, '.cache/expr.mjs'));
-// The code of "within" and "distance", which the tile builder loads on demand (src/within.ts, #1707).
-await build({entryPoints: [path.join(root, 'src/within.ts')], bundle: true, format: 'esm', outfile: path.join(root, '.cache/within.mjs'), logLevel: 'error'});
+// The code of "within" and "distance", which the tile builder loads on demand (src/style/within.ts, #1707).
+await build({entryPoints: [path.join(root, 'src/style/within.ts')], bundle: true, format: 'esm', outfile: path.join(root, '.cache/within.mjs'), logLevel: 'error'});
 geo.code = await import(path.join(root, '.cache/within.mjs'));
 // The type check of the development build (#1748): the fixtures that expect a compile error run against it.
-await build({stdin: {contents: "export {expressionErrors} from './src/expr-check.ts'; export {zoomCurveError} from './src/mistakes.ts'; import {useColorNames} from './src/expr.ts'; import {NAMED} from './src/color-names.ts'; useColorNames(NAMED);", resolveDir: root, loader: 'ts'},
+await build({stdin: {contents: "export {expressionErrors} from './src/style/expr-check.ts'; export {zoomCurveError} from './src/page/mistakes.ts'; import {useColorNames} from './src/style/expr.ts'; import {NAMED} from './src/style/color-names.ts'; useColorNames(NAMED);", resolveDir: root, loader: 'ts'},
     bundle: true, format: 'esm', outfile: path.join(root, '.cache/expr-check.mjs'), logLevel: 'error', define: {__DEV__: 'true'}});
 const {expressionErrors, zoomCurveError} = await import(path.join(root, '.cache/expr-check.mjs'));
 const {expressionCode} = await import('../../scripts/style-spec-values.mjs');
@@ -51,7 +51,7 @@ const same = (a, b) => {
     return a === b || (a == null && b == null);
 };
 // The library keeps the result of "format" and of "image" as one text, and the fixtures write it as an object. This
-// gives the text that the library has for the object of a fixture (see STYLE_OPEN and IMAGE_OPEN in src/expr.ts), so
+// gives the text that the library has for the object of a fixture (see STYLE_OPEN and IMAGE_OPEN in src/style/expr.ts), so
 // that the two are compared in one form. "vertical-align" is a fourth field of the style marker, and an image with it
 // is inside a style marker that has only that field. One thing has no place in the text, and it differs as follows.
 // - The expression gives the name of an image and does not know whether the image is available, so `available` is
@@ -75,7 +75,7 @@ const internal = want => {
 // library will not do it). Only the owner adds an entry with 'wontfix'.
 const deliberate = [
     {label: 'compile-error', decision: 'wontfix', match: f => f.compileError,
-        reason: 'The fixture expects a compile error. By a decision of the owner of 2026-11-16, the production build does not check the types of an expression or validate a style. The development build checks them (src/expr-check.ts, #1748), and the line "Development build" counts them.'},
+        reason: 'The fixture expects a compile error. By a decision of the owner of 2026-11-16, the production build does not check the types of an expression or validate a style. The development build checks them (src/style/expr-check.ts, #1748), and the line "Development build" counts them.'},
     {label: 'projection-transition', decision: 'later', match: f => f.id.startsWith('interpolate/projection'),
         reason: 'An "interpolate" between two projections gives the first projection, and not the transition between the two ({from, to, transition}).'},
     {label: 'upstream-fixture', decision: 'later', match: f => f.id === 'legacy/identity/enum',
@@ -107,7 +107,7 @@ const walk = dir => {
             const isColor = t.propertySpec?.type === 'color' || t.expected.compiled.type === 'color';
             // Legacy "function" objects ({stops: ...}) go through the property compiler, as they do in a real style.
             const legacy = !Array.isArray(t.expression) && typeof t.expression === 'object' && t.expression !== null;
-            // The kind is the one that the table of properties in src/style.ts gives to such a property: 'discrete' is a
+            // The kind is the one that the table of properties in src/style/style.ts gives to such a property: 'discrete' is a
             // property that the specification does not interpolate, whose function steps between its zoom levels.
             const prop = legacy ? compileProp(t.expression, isColor ? 'color' : ['padding', 'colorArray', 'numberArray'].includes(t.propertySpec?.type) ? t.propertySpec.type : t.propertySpec?.expression?.interpolated === false ? 'discrete' : t.propertySpec?.type === 'number' ? 'number' : 'string', t.propertySpec?.default ?? null, t.propertySpec?.values && Object.keys(t.propertySpec.values)) : null;
             const fn = prop ? c => prop.eval(c.zoom, c.f) : compileExpr(t.expression, {dd: false, zoom: false});
@@ -125,7 +125,7 @@ const walk = dir => {
                 const type = t.propertySpec?.type;
                 if (!legacy && (type === 'string' || type === 'formatted')) got = String(got ?? '');
                 // A property with tokens ("text-field", "icon-image"): the tile builder puts the properties of the feature
-                // in place of the tokens of a constant and of a zoom function (src/tile.ts). It also trims the text, which is
+                // in place of the tokens of a constant and of a zoom function (src/tiles/tile.ts). It also trims the text, which is
                 // left out here.
                 if (prop?.tokens && t.propertySpec?.tokens && typeof got === 'string') got = got.replace(/\{([^}]+)\}/g, (_, k) => feature?.properties?.[k] ?? '');
                 if (typeof got === 'string') got = pickImage(got, name => globals?.availableImages?.includes(name));

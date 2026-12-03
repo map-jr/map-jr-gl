@@ -1,9 +1,9 @@
-// The view test of the renderer for the cells of a batch (`sidesOf` and `hidden` in src/gl.ts): a box with a point in
+// The view test of the renderer for the cells of a batch (`sidesOf` and `hidden` in src/engine/gl.ts): a box with a point in
 // the view is never left out, at any pitch and bearing, and a box that is far outside the view is.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, EXTENT} from '../../src/geo.ts';
-import {hidden, sidesOf} from '../../src/gl.ts';
+import {Transform, EXTENT} from '../../src/geo/geo.ts';
+import {hidden, sidesOf} from '../../src/engine/gl.ts';
 
 function rng(seed: number) {
     return () => {
@@ -62,9 +62,9 @@ test('cells: a box beside the view, or behind the camera, is left out, and a box
 
 // ---- The ranges that the renderer draws, for a real tile ----
 import {readFileSync} from 'node:fs';
-import {compileLayer} from '../../src/style.ts';
-import {CELL, CELL_HEAD, LINE_NORMAL, LINE_VERTEX, buildTile, toGL, type GLBatch} from '../../src/tile.ts';
-import {cellRanges, lineReach} from '../../src/gl.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {CELL, CELL_HEAD, LINE_NORMAL, LINE_VERTEX, buildTile, toGL, type GLBatch} from '../../src/tiles/tile.ts';
+import {cellRanges, lineReach} from '../../src/engine/gl.ts';
 
 const WIDTH = 24, HEIGHT = 30;
 const tile = toGL(buildTile(new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url))), 14, [

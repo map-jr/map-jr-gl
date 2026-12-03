@@ -2,9 +2,9 @@
 // `fill-extrusion-height/negative` and `fill-extrusion-base/negative`).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 test('fill-extrusion: a negative height or base is 0', () => {
     const z = 10, tx = 300, ty = 380, n = 2 ** z;

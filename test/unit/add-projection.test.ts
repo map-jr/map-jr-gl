@@ -3,15 +3,15 @@
 // out here, in the tile grid of NASA GIBS for EPSG:3413 (the example pages of MapLibre GL JS use proj4 for the same).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {MERCATOR, Transform, projectionOf, projections, type ProjectionConverter} from '../../src/geo.ts';
-import {addProjection, crsLoaded, removeProjection} from '../../src/projection-stubs.ts';
-import {resolveStyle, tileURL, type SourceInfo} from '../../src/resolve.ts';
-import {prepareSource} from '../../src/geojson.ts';
-import {fromWorld} from '../../src/query.ts';
-import {crsReady} from '../../src/projection-handler.ts';
+import {MERCATOR, Transform, projectionOf, projections, type ProjectionConverter} from '../../src/geo/geo.ts';
+import {addProjection, crsLoaded, removeProjection} from '../../src/page/projection-stubs.ts';
+import {resolveStyle, tileURL, type SourceInfo} from '../../src/style/resolve.ts';
+import {prepareSource} from '../../src/tiles/geojson.ts';
+import {fromWorld} from '../../src/tiles/query.ts';
+import {crsReady} from '../../src/geo/projection-handler.ts';
 
 const setProjectionHandler = (fn: ((d: string) => ProjectionConverter) | null) => (globalThis as any).setProjectionHandler(fn);
-import {projectionName} from '../../src/map.ts';
+import {projectionName} from '../../src/page/map.ts';
 
 const R = 6378137, L0 = -45 * Math.PI / 180, rad = Math.PI / 180;
 const polar: ProjectionConverter = {

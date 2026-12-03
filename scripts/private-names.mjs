@@ -121,7 +121,7 @@ function shortenShaderNames(code, files = [code]) {
 
 /**
  * The local names in the shaders (variables, parameters, functions and the values that go from the vertex shader to the
- * fragment shader) get short names. Only the GLSL text changes: the template strings of src/gl.ts that hold GLSL, and
+ * fragment shader) get short names. Only the GLSL text changes: the template strings of src/engine/gl.ts that hold GLSL, and
  * in them not the `${...}` parts, which are JavaScript. A name is changed only when the GLSL declares it with a type
  * and without `uniform`, so the names that JavaScript uses (the uniforms) and the names of GLSL itself stay. The later
  * names of a declaration of several variables (`float a = 1.0, b = 2.0;`) are local names too, unless a name is also

@@ -2,10 +2,10 @@
 // "valueOf", "__proto__") is a name as any other, and a tile that is cut off or has an extent of 0 still builds.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileExpr, compileFilter} from '../../src/expr.ts';
-import {decodeVectorTile} from '../../src/mvt.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
+import {compileExpr, compileFilter} from '../../src/style/expr.ts';
+import {decodeVectorTile} from '../../src/tiles/mvt.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
 
 const varint = (n: number) => { const b: number[] = []; while (n > 127) { b.push((n & 127) | 128); n >>>= 7; } b.push(n); return b; };
 const field = (n: number, bytes: number[]) => [...varint(n << 3 | 2), ...varint(bytes.length), ...bytes];
