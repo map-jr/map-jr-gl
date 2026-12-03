@@ -19,6 +19,8 @@ import {part, type PartName, type Parts} from './parts.ts';
  */
 /** The decoded tiles that a tile worker keeps for queries (see `TileBuilder.asked`). */
 const ASKED_TILES = 6;
+/** The longest time in milliseconds that a vector tile build waits for the decodes of raster tiles (see `TileBuilder.imagesFirst`). */
+const IMAGES_FIRST_MS = 100;
 async function finish(ir: TileIR, req: TileRequest) {
     let fault: string | undefined;
     const cut: GlobeCut | undefined = req.globe && await part('subdivide').then(m => ({...req.globe!, ...m}), (err: Error) => void (fault = err.message));
@@ -133,6 +135,24 @@ export class TileBuilder {
         } finally { this.aborts.delete(req.id); }
     }
 
+    /** The raster tiles that this builder loads now, and the decodes of those whose answer has arrived (see `imagesFirst`). */
+    private images = 0;
+    private decodes = new Set<Promise<void>>();
+    /**
+     * Lets the raster tiles whose answer has arrived finish and go to the engine before a vector tile is built. The
+     * build of a tile takes this thread for 100 ms and more on a phone, and an image that was decoded in that time
+     * waited for its end: the raster tiles of a first view came on screen 200 to 300 ms after their answers (#2983).
+     * The wait is for the decodes that have started when it begins, and for at most `IMAGES_FIRST_MS` of them, so a
+     * decode that never ends does not hold the builds. (A builder on the thread of a hidden page does not wait: nothing is
+     * drawn there, and its timers wait a second.)
+     */
+    private async imagesFirst() {
+        if (!this.images || globalThis.document?.hidden) return;
+        // (A turn of the event loop: an answer that has arrived starts its decode, and a decoded image is posted.)
+        const turn = (ms?: number) => new Promise(r => setTimeout(r, ms));
+        await turn();
+        if (this.decodes.size) { await Promise.race([Promise.all(this.decodes), turn(IMAGES_FIRST_MS)]); await turn(); }
+    }
     /**
      * A raster tile, decoded. A custom protocol can answer with an image that is decoded already. (In WebKit an image is
      * decoded on the thread that asks for it, and decodes on the thread that draws held its frames for up to 230 ms in a
@@ -142,13 +162,16 @@ export class TileBuilder {
         const ac = new AbortController();
         this.aborts.set(req.id, ac);
         try {
+            this.images++;
             const st: TileFetchState = {}, got = await fetchTile(req.url, this.fetchFn, ac.signal, st, true);
+            const decode = got && 'length' in got ? createImageBitmap(new Blob([got as BlobPart])) : undefined;
+            if (decode) { const d = decode.then(() => {}, () => {}); this.decodes.add(d); d.then(() => this.decodes.delete(d)); }
             // An image that cannot be decoded would fail again, so it is final: it is not requested again, as in MapLibre GL JS (#2099).
-            const image = got && 'length' in got ? await createImageBitmap(new Blob([got as BlobPart])).catch(e => {
+            const image = decode ? await decode.catch(e => {
                 throw Object.assign(requestError('tile', req.url, __DEV__ ? 'the response is not an image that the browser can decode. Check that the tile URLs of the source give PNG, JPEG or WebP images.' : 'undecodable image', e), {final: true});
-            }) : got;
+            }) : got as ImageBitmap | null;
             return {...st, image};
-        } finally { this.aborts.delete(req.id); }
+        } finally { this.images--; this.aborts.delete(req.id); }
     }
 
     /** Replaces a GeoJSON source's data. Its tiles are cut from this on demand. */
@@ -232,6 +255,11 @@ export class TileBuilder {
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
             }
             if (!bytes) return {layers: {}, labels: {}, expires: st.expires, etag: st.etag, empty: st.missing || req.url.startsWith(PM_PREFIX) || undefined};
+            if (bytes.length) {
+                await this.imagesFirst();
+                // (A request that was canceled in the wait is not built.)
+                ac.signal.throwIfAborted();
+            }
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
@@ -287,6 +315,7 @@ export class TileBuilder {
             const shared = this.loading.get(key), fetched = shared && await shared.catch(() => undefined) || await fetchTile(url, this.fetchFn);
             if (!fetched) return [];
             bytes = fetched;
+            if (bytes.length) await this.imagesFirst();
             if (n === this.forgotten) this.remember(key, bytes);
         }
         if (!bytes.length) return [];
