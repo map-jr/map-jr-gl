@@ -4295,7 +4295,9 @@ for (const renderer of ['worker', 'main']) {
         const others = list => list.filter(p => p !== 'query'), queries = list => list.filter(p => p === 'query').length;
         // The threads: the tile workers (src/loader.ts: max(1, min(4, cores - 2)), shared by the two maps), and with the worker renderer one engine worker for each map.
         const tileWorkers = Math.max(1, Math.min(4, (await page.evaluate(() => navigator.hardwareConcurrency || 4)) - 2));
-        const queryOnce = list => queries(list) >= 1 && queries(list) <= tileWorkers + (renderer === 'worker' ? 2 : 0);
+        // (The tile workers live 3 s after the maps of a run were removed, and the maps of the next run take them with the part
+        // that they have loaded, #2998: with the main renderer only the first run must request it.)
+        const queryOnce = (list, first) => queries(list) >= (first || renderer === 'worker' ? 1 : 0) && queries(list) <= tileWorkers + (renderer === 'worker' ? 2 : 0);
         // 3D terrain (#1849): the engine loads the part for elevation data. In an engine worker that is the file of the part,
         // which the page fetches once with the style; an engine on the page imports the chunk of the same part instead.
         check(`[${renderer}] the parts of the worker: a map with 3D terrain loads the part dem (${renderer === 'worker' ? 'one request of the file' : 'its chunk, not the file'}) and is idle with the height of the ground (#1849)`,
@@ -4303,7 +4305,7 @@ for (const renderer of ['worker', 'main']) {
             JSON.stringify({terrain, afterTerrain}));
         check(`[${renderer}] the parts of the worker: a map of vector tiles requests none but the part query, and two maps with a GeoJSON source request the GeoJSON part once in each tile worker and draw it (#79)`,
             vector.idle.every(Boolean) && !vector.errors.length && geojson.idle.every(Boolean) && !geojson.errors.length && geojson.centre[2] > 200 && geojson.centre[0] < 50 &&
-            (!seen || (others(afterVector).length === 0 && queryOnce(afterVector) && queryOnce(afterGeoJSON) && others(afterGeoJSON).length >= 1 && others(afterGeoJSON).length <= tileWorkers && others(afterGeoJSON).every(p => p === 'geojson'))), JSON.stringify({vector, afterVector, geojson, afterGeoJSON}));
+            (!seen || (others(afterVector).length === 0 && queryOnce(afterVector, true) && queryOnce(afterGeoJSON) && others(afterGeoJSON).length >= 1 && others(afterGeoJSON).length <= tileWorkers && others(afterGeoJSON).every(p => p === 'geojson'))), JSON.stringify({vector, afterVector, geojson, afterGeoJSON}));
         // `within` and `distance` (#1707): a style that uses one loads their part, and its tiles wait for it.
         check(`[${renderer}] the parts of the worker: two maps whose style uses "within" load the part within and draw its result (#1707)`,
             within.idle.every(Boolean) && !within.errors.length && within.centre[2] > 200 && within.centre[1] < 50 && (!seen || afterWithin.includes('within')), JSON.stringify({within, afterWithin}));
