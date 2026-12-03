@@ -279,4 +279,42 @@ export default async function pagesTerrain() {
         } catch (e) { check(`[${mode}] 3D terrain: the check of idle and the tiles of the ground pictures ran (#1493)`, false, String(e.message).split('\n')[0]); }
         await page.close();
     }
+    // 3D terrain: the first `idle` comes with the center on the ground (#3056). The elevation tile under the center at the
+    // level that the center waits for fails, so the center takes its height from the level above once no elevation tile
+    // of the view is loading. Before, the frame in which the last elevation tile arrived could fire `idle` with the
+    // center still at sea level; the next frame raised the camera and showed far ground and the tiles on it after `idle`.
+    // The elevation tiles answer late, so that one of them is the last tile of the map, which is when that happened.
+    for (const mode of renderers) {
+        const page = await browser.newPage({viewport: {width: 1000, height: 700}});
+        await page.goto(origin + `/?renderer=${mode}&nomarkers`);
+        await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+        try {
+            const got = await page.evaluate(async ([mode]) => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                // Terrarium: (R * 256 + G + B / 256) - 32768 is 2000 m everywhere.
+                const c = new OffscreenCanvas(256, 256), g = c.getContext('2d');
+                g.fillStyle = 'rgb(135,208,0)'; g.fillRect(0, 0, 256, 256);
+                const ground = await (await c.convertToBlob()).arrayBuffer();
+                const lng = 10, lat = 45, n = 2 ** 12, cx = Math.floor((lng + 180) / 360 * n);
+                const cy = Math.floor((1 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / Math.PI) / 2 * n);
+                try { mod.removeProtocol('dem3056'); } catch { /* not added yet */ }
+                mod.addProtocol('dem3056', async request => {
+                    await new Promise(r => setTimeout(r, 300));
+                    const [z, x, y] = request.url.slice('dem3056://'.length).split('/').map(Number);
+                    if (z === 12 && x === cx && y === cy) throw new Error('no tile 3056');
+                    return {data: ground.slice(0)};
+                });
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:9'}));
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['dem3056://{z}/{x}/{y}'], tileSize: 256, encoding: 'terrarium', maxzoom: 12}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ccc'}}], terrain: {source: 'dem', exaggeration: 1}};
+                const m = new mod.Map({container: el, renderer: mode, style, center: [lng, lat], zoom: 13, pitch: 60, attributionControl: false});
+                m.on('error', () => {});
+                const elevation = await new Promise(r => { m.once('idle', () => r(m.getCenterElevation())); setTimeout(() => r(null), 20000); });
+                m.remove(); el.remove();
+                return {elevation};
+            }, [mode]);
+            check(`[${mode}] 3D terrain: the first idle comes with the center on the ground, also when the elevation tile under the center fails (#3056)`, got.elevation !== null && Math.abs(got.elevation - 2000) < 1, JSON.stringify(got));
+        } catch (e) { check(`[${mode}] 3D terrain: the check of the center at the first idle ran (#3056)`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
 }
