@@ -1,4 +1,4 @@
-// The site build survives a request that never answers (#2990): it retries, then answers 504 so the render goes on.
+// The site build survives a request that never answers (#2990): it retries, then answers an empty tile (HTTP 504 for a URL that is not a tile) so the render goes on.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
