@@ -297,6 +297,13 @@ function packGeoJSON(data: unknown): () => Uint8Array | null {
     return () => bytes !== undefined ? bytes : (bytes = data && typeof data === 'object' ? new TextEncoder().encode(JSON.stringify(data)) : null);
 }
 
+/** Says whether a tile has something that the placement of labels reads: labels, icons that labels avoid, or elevation data. */
+function changesLabels(gl: GLTile) {
+    for (const k in gl.labels) if (gl.labels[k].length) return true;
+    for (const k in gl.icons) if (gl.icons[k].src.avoid) return true;
+    return !!gl.raw;
+}
+
 /**
  * The message of a tile that failed names its source, after the prefix (#2099). A part of the worker that did not load
  * is not a fault of the source, and its message stays the same for each source, so that the map reports it once (#79).
@@ -318,6 +325,16 @@ export class Engine {
     private scheduled = false;
     private nextReq = 1;
     private nextBackend = 0;
+    /**
+     * The tile worker of each GeoJSON source. One worker has the data of a source and builds its tiles, as in MapLibre GL
+     * JS, so that an update is parsed and indexed once and not once in each tile worker (#962). Sources take turns.
+     */
+    private geoHomes = new Map<string, number>();
+    private geoHome(source: string) {
+        let i = this.geoHomes.get(source);
+        if (i === undefined) this.geoHomes.set(source, i = this.nextBackend++ % this.backends.length);
+        return i;
+    }
     private lastCamera = '';
     /** `lastCamera` without the height of the ground and the exaggeration of the terrain. */
     private lastView = '';
@@ -825,7 +842,7 @@ export class Engine {
             const parts = partsFor(style).filter(n => !this.partsSent.has(n));
             if (parts.length) { for (const n of parts) this.partsSent.add(n); for (const b of this.backends) b.need(parts); if (parts.includes('pmtiles')) part('pmtiles').catch(() => {}); }
             // Only the GeoJSON sources whose data or options changed are indexed again (#8).
-            for (const name in data) { const src = style.sources[name]; if (src?.type === 'geojson') { const packed = packGeoJSON(data[name]); for (const b of this.backends) Promise.resolve(b.setGeoJSON(name, data[name], src.options, src.maxzoom, packed)).catch(err => this.emit({type: 'error', message: String(err.message), source: name})); } }
+            for (const name in data) { const src = style.sources[name]; if (src?.type === 'geojson') { const packed = packGeoJSON(data[name]); Promise.resolve(this.backends[this.geoHome(name)].setGeoJSON(name, data[name], src.options, src.maxzoom, packed)).catch(err => this.emit({type: 'error', message: String(err.message), source: name})); } }
             // The page has read the first bytes of each PMTiles archive: the readers of the tiles do not fetch them again.
             for (const {head} of Object.values(style.sources)) if (head && !heads.has(head.url)) { heads.set(head.url, head.bytes); for (const b of this.backends) b.setHead(head.url, head.bytes); }
             const contours = Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.contour).map(([name, s]) => [name, s.contour!])), ids = promoteIds(style), mlt = mltSources(style), seeds = geometrySeeds(style), text = JSON.stringify([contours, ids, mlt, seeds]);
@@ -1176,7 +1193,7 @@ export class Engine {
             case 'geojson': {
                 const done = () => this.emit({type: 'geojsonDone', source: c.source});
                 const bytes = c.bytes, packed = bytes ? () => bytes : packGeoJSON(c.data);
-                Promise.all(this.backends.map(b => b.setGeoJSON(c.source, c.data, this.style.sources[c.source]?.options, this.style.sources[c.source]?.maxzoom, packed))).then(done, done);
+                Promise.resolve(this.backends[this.geoHome(c.source)].setGeoJSON(c.source, c.data, this.style.sources[c.source]?.options, this.style.sources[c.source]?.maxzoom, packed)).then(done, done);
                 this.newData(c.source);
                 break;
             }
@@ -1499,7 +1516,7 @@ export class Engine {
         // A tile outside the bounds of the source is empty, without a request.
         if (P && (id.x + 1 <= P.x(b[0], b[3]) * n || id.x >= P.x(b[2], b[1]) * n || id.y + 1 <= P.y(b[0], b[3]) * n || id.y >= P.y(b[2], b[1]) * n)) load = Promise.resolve({labels: {}, batches: {}});
         else if (isGeometrySource(src)) {
-            const backend = this.backends[t.backend = this.nextBackend++ % this.backends.length], req = this.nextReq++;
+            const backend = this.backends[t.backend = src.type === 'geojson' ? this.geoHome(source) : this.nextBackend++ % this.backends.length], req = this.nextReq++;
             t.cancel = () => backend.cancel(req);
             load = backend.load(this.build(req, source, id, t)).then(tile => (t.built = true, t.expires = tile.expires, t.etag = tile.etag, t.missing = src.sparse && tile.empty, tile.fault && this.emit({type: 'error', message: tile.fault, source}), this.tapTile(key, 'ans'), t.used < 0 || this.askImages(tile), this.upload(tile, () => this.tiles.get(key) === t)));
         } else {
@@ -1707,6 +1724,7 @@ export class Engine {
         // A reload of new data or of an expired tile reports the tile once it is there; a rebuild for another zoom or style does not.
         const report = fresh || t.reload;
         t.reload = false;
+        const missing = t.missing;
         const src = this.style.sources[source];
         // A reload that answers 404 makes the tile one that the server does not have, as a first load does: a tile of a lower
         // zoom stands in (MapLibre GL JS marks it `errored`, #2124).
@@ -1734,9 +1752,14 @@ export class Engine {
             t.gl = gl;
             this.backfill(source, id, key, gl);
             t.rev = ++this.tilesVersion;
+            // The labels are placed again only when this tile changes what the placement reads: its labels, the icons
+            // that labels avoid, the heights of 3D terrain, or which tile is drawn here (a tile that the server has no
+            // more, or has again). A GeoJSON source of circles that gets `setData` in each frame placed all labels of
+            // the map in each frame before (#2980).
+            const place = !old || !t.missing !== !missing || changesLabels(gl) || changesLabels(old);
             if (old) this.renderer.destroyTile(old);
             if (report && !same && this.tellLoads && !t.quiet) this.emit({type: 'tileLoaded', key});
-            this.invalidate();
+            if (place) this.invalidate(); else this.repaint();
         }, err => {
             t.rebuilding = false;
             t.stateSeen = undefined; // (the tile that stays was built before: which states it has is not known)

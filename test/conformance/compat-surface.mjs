@@ -3,6 +3,10 @@
 // ecosystem.mjs compares these with what plugins and wrappers for MapLibre GL JS use.
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
+import {srcPath} from '../../scripts/src-files.mjs';
+
+/** A file of `src/` of the library at `root`, by its file name, in src/ or in a subfolder of it (#104). */
+const readSrc = (root, file) => readFileSync(path.join(root, 'src', srcPath(file, path.join(root, 'src')) ?? file), 'utf8');
 
 /** The public method names of a class, read from source text (declaration files and the source of this library share this layout). */
 export const methodsOf = (text, classNames) => {
@@ -42,11 +46,11 @@ export const INSTANCE_CLASSES = ['Marker', 'Popup', 'AttributionControl', 'Navig
  * found in the same file or through an `import {Name as Alias} from './x.ts'` of that file.
  */
 const methodsWithParents = (root, file, cls) => {
-    const text = readFileSync(path.join(root, 'src', file), 'utf8'), names = methodsOf(text, [cls]);
+    const text = readSrc(root, file), names = methodsOf(text, [cls]);
     const parent = new RegExp(`^(?:export )?(?:abstract )?class ${cls}\\b[^{]*?\\bextends (\\w+)`, 'm').exec(text)?.[1];
     if (!parent) return names;
     let where = [file, parent];
-    for (const m of text.matchAll(/^import \{([^}]*)\} from '\.\/([\w-]+\.ts)'/gm)) {
+    for (const m of text.matchAll(/^import \{([^}]*)\} from '(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+\.ts)'/gm)) {
         for (const part of m[1].split(',').map(s => s.trim().replace(/^type /, ''))) {
             const [orig, alias = orig] = part.split(' as ').map(s => s.trim());
             if (alias === parent) where = [m[2], orig];
@@ -65,7 +69,7 @@ export function inertSetters(compat) {
     return new Set(compat.split(/\n(?=    \S)/).filter(c => c.split('\n').length <= 3 && /this\.unsupported\(/.test(c)).map(c => c.match(/^    (set[A-Z]\w*)\(/)?.[1]).filter(Boolean));
 }
 export function compatSurface(root) {
-    const src = file => readFileSync(path.join(root, 'src', file), 'utf8');
+    const src = file => readSrc(root, file);
     const core = src('map.ts'), compat = src('compat-map.ts'), entry = src('maplibre-compat.ts');
     // The map of the entry is the core class and the class that extends it.
     const methods = new Set([...methodsOf(core, ['Map']), ...methodsOf(compat, ['Map'])]);
@@ -80,8 +84,8 @@ export function compatSurface(root) {
     const instanceMethods = {};
     for (const name of INSTANCE_CLASSES) {
         const local = new RegExp(`^export class ${name}\\b`, 'm').test(entry);
-        const from = new RegExp(`^export \\{[^}]*\\b${name}\\b[^}]*\\} from '\\./([\\w-]+\\.ts)'`, 'm').exec(entry)?.[1]
-            ?? new RegExp(`^import \\{[^}]*\\b${name}\\b[^}]*\\} from '\\./([\\w-]+\\.ts)'`, 'm').exec(entry)?.[1];
+        const from = new RegExp(`^export \\{[^}]*\\b${name}\\b[^}]*\\} from '(?:\\.\\.?/)+(?:[\\w-]+/)*([\\w-]+\\.ts)'`, 'm').exec(entry)?.[1]
+            ?? new RegExp(`^import \\{[^}]*\\b${name}\\b[^}]*\\} from '(?:\\.\\.?/)+(?:[\\w-]+/)*([\\w-]+\\.ts)'`, 'm').exec(entry)?.[1];
         instanceMethods[name] = methodsWithParents(root, local ? 'maplibre-compat.ts' : from, name);
     }
     return {methods, inert, values, types, events, instanceMethods};

@@ -20,10 +20,11 @@ export * from './query.ts';
 
 /**
  * The tile worker that answers a query about a tile: the one that loaded the tile, because it has the bytes that
- * the map shows. A tile that the map does not have goes to the next worker in turn.
+ * the map shows. A tile of a GeoJSON source goes to the one worker that has the data of the source (`geoHome`, #962),
+ * and another tile that the map does not have to the next worker in turn.
  */
 function queryBackend(this: any, source: string, z: number, x: number, y: number) {
-    return this.backends[this.tiles.get(`${source}|${z}/${x}/${y}`)?.backend ?? this.nextBackend++ % this.backends.length];
+    return this.backends[this.style.sources[source]?.type === 'geojson' ? this.geoHome(source) : this.tiles.get(`${source}|${z}/${x}/${y}`)?.backend ?? this.nextBackend++ % this.backends.length];
 }
 
 /**

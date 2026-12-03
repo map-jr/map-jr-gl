@@ -18,6 +18,7 @@
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import MagicString from 'magic-string';
+import {srcPath} from './src-files.mjs';
 
 const {parseAst} = await import(pathToFileURL(createRequire(createRequire(import.meta.url).resolve('vite')).resolve('rolldown/parseAst')).href);
 
@@ -33,7 +34,9 @@ const QUOTE = '__mjrValue';
 /** The function that writes the code and the link of a production message (`messageHead` of src/requests.ts). */
 const HEAD = '__mjrHead';
 const quoteFunction = `\nfunction ${QUOTE}(v) { return typeof v == 'string' ? JSON.stringify(v) : v; }\n`;
-const REQUESTS = new URL('../src/requests.ts', import.meta.url).pathname;
+const REQUESTS = new URL('../src/' + srcPath('requests.ts'), import.meta.url).pathname;
+/** The file name of a module of src/ or of a subfolder of it (`/…/src/engine/gl.ts` gives `gl.ts`), or undefined (#104). */
+const srcName = id => /\/src\/(?:[\w-]+\/)*([^/]+\.ts)$/.exec(id)?.[1];
 
 /**
  * The places where the source adds the code at run time: [file, text in src/, text in production, and the code and the names
@@ -110,7 +113,7 @@ const sameValue = /^(join|slice|substring|trim|toFixed|toString|toLowerCase|toUp
 
 /** The name that a production message prints before a value: from `valueNames`, else the plain word of the expression. */
 function valueName(node, src, file, code) {
-    const own = valueNames.find(([f, c, text]) => file.endsWith('/src/' + f) && c === +code && text === src(node).replace(/\s+/g, ' '));
+    const own = valueNames.find(([f, c, text]) => srcName(file) === f && c === +code && text === src(node).replace(/\s+/g, ' '));
     if (own) return own[3];
     const word = n => {
         switch (n?.type) {
@@ -159,7 +162,7 @@ function shortenMessages(code, file, found = [], shared = false) {
     /** Drops a text argument: a string becomes '' and a template keeps its values. */
     const dropText = n => edits.push([n.start, n.end, n.type === 'Literal' ? "''" : '`' + n.expressions.map(e => '${' + src(e) + '}').join(' ') + '`']);
     for (const [name, from, to, names] of special) {
-        if (!file.endsWith('/src/' + name)) continue;
+        if (srcName(file) !== name) continue;
         const at = code.indexOf(from);
         if (at < 0) throw new Error(`scripts/message-codes.mjs: src/${name} has no text "${from}". Change the list "special".`);
         edits.push([at, at + from.length, to]);
@@ -184,7 +187,7 @@ function shortenMessages(code, file, found = [], shared = false) {
         edits.push([top.start, top.end, list.length || shared ? '`' + head + list.map((v, i) => ` ${names[i]}=\${${QUOTE}(${src(v)})}`).join('') + space + '`' : JSON.stringify(head + space)]);
     });
     // The texts that `complete(spec, method, fix)` and `reject(code, value, short)` of src/host.ts get go: the code is added by those functions.
-    if (file.endsWith('/src/host.ts')) walk(ast, n => {
+    if (srcName(file) === 'host.ts') walk(ast, n => {
         if (n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'complete' && n.arguments.length === 3 && isText(n.arguments[2])) dropText(n.arguments[2]);
         if (n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'reject' && n.arguments.length === 3 && isText(n.arguments[2])) dropText(n.arguments[2]);
     });
@@ -198,10 +201,10 @@ function shortenMessages(code, file, found = [], shared = false) {
  */
 export function productionMessages(code, id, shared = false) {
     id = id.replaceAll('\\', '/'); // (A path of Windows, as scripts/messages.mjs gives it.)
-    if (!/\/src\/[^/]+\.ts$/.test(id) || !/E\d+ |\[map-jr-gl\] E'/.test(code)) return null;
+    if (!srcName(id) || !/E\d+ |\[map-jr-gl\] E'/.test(code)) return null;
     // (Only an import that src/ writes counts: the plugin `errorCodes` adds one for a `new Error` that can be in the
     // development build only, which the bundler then drops.)
-    const own = id.endsWith('/src/requests.ts'), share = own || shared || /^import (?!type )[^;]*from '\.\/requests\.ts';$/m.test(code);
+    const own = srcName(id) === 'requests.ts', share = own || shared || /^import (?!type )[^;]*from '(?:\.\.?\/)+(?:[\w-]+\/)*requests\.ts';$/m.test(code);
     const edits = shortenMessages(code, id, [], share);
     if (!edits.length) return null;
     // (An edit inside another one, such as a text with a code inside a longer message, is left out, and of two edits of
@@ -222,7 +225,7 @@ export function productionNames(code, id) {
     const found = [];
     id = id.replaceAll('\\', '/');
     // (server.js keeps the full texts.)
-    if (/E\d+ /.test(code) && !id.endsWith('/src/server.ts')) shortenMessages(code, id, found);
+    if (/E\d+ /.test(code) && srcName(id) !== 'server.ts') shortenMessages(code, id, found);
     return found;
 }
 
@@ -239,7 +242,7 @@ export const errorCodes = {
     name: 'error-codes', enforce: 'pre',
     transform(code, id) {
         id = id.replaceAll('\\', '/');
-        if (!/\/src\/[^/]+\.ts$/.test(id) || id.endsWith('/src/mistakes.ts') || !/E\d+ /.test(code)) return null;
+        if (!srcName(id) || srcName(id) === 'mistakes.ts' || !/E\d+ /.test(code)) return null;
         const ast = parseAst(code, {lang: 'ts'}, id), edited = new MagicString(code);
         let any = false;
         walk(ast, n => {
@@ -252,7 +255,7 @@ export const errorCodes = {
         });
         if (!any) return null;
         // (vue.js sets the code itself: an import of src/requests.ts would make it load the map chunk.)
-        if (!/\/src\/(requests|vue)\.ts$/.test(id) && !code.includes('withCode')) edited.prepend(`import {withCode} from ${JSON.stringify(new URL('../src/requests.ts', import.meta.url).pathname)};\n`);
+        if (!/^(requests|vue)\.ts$/.test(srcName(id)) && !code.includes('withCode')) edited.prepend(`import {withCode} from ${JSON.stringify(REQUESTS)};\n`);
         return {code: edited.toString(), map: edited.generateMap({source: id, hires: true})};
     },
 };

@@ -21,13 +21,14 @@
 // reads src/ with a parser. A piece of a message that the source builds at run time is written `<words>`, with the words
 // of `placeholderNames` or the name of the variable. A placeholder that is only `name`, `value` or `v` fails the check.
 // A place that adds the prefix to a text that the script cannot read fails the check: add it to `prefixHelpers`.
-import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {transformSync} from 'esbuild';
 import {parseAst} from 'vite';
 import {LINK, productionNames} from './message-codes.mjs';
 import {paragraphProblems, paragraphText, readParagraphs} from './message-paragraphs.mjs';
+import {srcFiles} from './src-files.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const mode = ['--check', '--write', '--json'].find(m => process.argv.includes(m));
@@ -91,7 +92,12 @@ const placeholderNames = [
 const genericNames = new Set(['name', 'value', 'v']);
 
 
-const files = readdirSync(path.join(root, 'src')).filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts')).sort();
+// (A file of src/ is named by its file name, `gl.ts`, also when it is in a subfolder: `srcPath` gives its path, #104.)
+const srcPath = new Map(srcFiles().filter(f => !f.endsWith('.d.ts')).map(f => [path.posix.basename(f), path.join(root, 'src', f)]));
+const files = [...srcPath.keys()].sort();
+const readSrc = file => readFileSync(srcPath.get(file), 'utf8');
+/** An import from src/mistakes.ts, from a file in the same folder or in another folder of src/. */
+const mistakesImport = /import\s*\{([^}]*)\}\s*from\s*'(?:\.\.?\/)+(?:[\w-]+\/)*mistakes\.ts'/g;
 const problems = [];
 const messages = [];
 /** Each place in src/ that writes a message: its file, its kind, its code and the texts that it can give. */
@@ -103,7 +109,7 @@ const limit = list => list.length > 4 ? [list[0]] : list;
 const cross = (a, b) => limit(a.flatMap(x => b.map(y => x + y)));
 
 for (const file of files) {
-    const source = readFileSync(path.join(root, 'src', file), 'utf8');
+    const source = readSrc(file);
     const code = transformSync(source, {loader: 'ts', target: 'esnext', define: {}}).code;
     const ast = parseAst(code);
     const text = node => code.slice(node.start, node.end);
@@ -317,7 +323,7 @@ for (const site of sites.filter(x => x.code === undefined)) {
     site.code = template.code; site.alias = true; site.texts = site.texts.map(t => t.replace(PREFIX + ' ', `${PREFIX} E${template.code} `));
 }
 // A text of src/mistakes.ts that the source throws or rejects is an error.
-const mistakesSource = readFileSync(path.join(root, 'src', 'mistakes.ts'), 'utf8');
+const mistakesSource = readSrc('mistakes.ts');
 for (const site of sites) if (site.file === 'mistakes.ts' && (new RegExp(`new Error\\(mistake\\(${site.code}\\b`).test(mistakesSource) || sites.some(x => x.alias && x.code === site.code && x.file === 'host.ts'))) site.kind = 'Error';
 
 // Each code belongs to one place. (A short text that reject() of host.ts gives in production shares the code of its text in
@@ -347,11 +353,11 @@ for (const [code, section] of before) if (isRemoved(section) && byCode.has(code)
 // function of src/mistakes.ts shares with the imports of compat-*.ts or maplibre-compat.ts (and with no other file) belongs to
 // the compat entry. (A raise is a call `mistake(N`, `warnOnce(N`, `warn(N` or a literal with `E<N> `, outside comments.)
 const compatNames = new Set();
-for (const f of readdirSync(path.join(root, 'src')).filter(f => /^(compat-|maplibre-compat)/.test(f)))
-    for (const m of readFileSync(path.join(root, 'src', f), 'utf8').matchAll(/import\s*\{([^}]*)\}\s*from\s*'\.\/mistakes\.ts'/g)) for (const n of m[1].split(',')) compatNames.add(n.trim().split(/\s+as\s+/)[0]);
+for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
+    for (const m of readSrc(f).matchAll(mistakesImport)) for (const n of m[1].split(',')) compatNames.add(n.trim().split(/\s+as\s+/)[0]);
 const otherNames = new Set();
-for (const f of readdirSync(path.join(root, 'src')).filter(f => f.endsWith('.ts') && f !== 'mistakes.ts' && !/^(compat-|maplibre-compat)/.test(f)))
-    for (const m of readFileSync(path.join(root, 'src', f), 'utf8').matchAll(/import\s*\{([^}]*)\}\s*from\s*'\.\/mistakes\.ts'/g)) for (const n of m[1].split(',')) otherNames.add(n.trim().split(/\s+as\s+/)[0]);
+for (const f of files.filter(f => f !== 'mistakes.ts' && !/^(compat-|maplibre-compat)/.test(f)))
+    for (const m of readSrc(f).matchAll(mistakesImport)) for (const n of m[1].split(',')) otherNames.add(n.trim().split(/\s+as\s+/)[0]);
 /** The codes that only the compat entry raises, from the top-level declaration in src/mistakes.ts that contains each raise. */
 const compatCodes = (() => {
     const raisedBy = new Map();
@@ -366,8 +372,8 @@ const compatCodes = (() => {
 })();
 /** The codes of src/mistakes.ts that the compat files raise directly as well (`mistake(N`, `warnOnce(N` or `warn(N` outside comments, #2421). */
 const compatRaised = new Set();
-for (const f of readdirSync(path.join(root, 'src')).filter(f => /^(compat-|maplibre-compat)/.test(f)))
-    for (const line of readFileSync(path.join(root, 'src', f), 'utf8').split('\n'))
+for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
+    for (const line of readSrc(f).split('\n'))
         if (!/^\s*(\*|\/\/|\/\*)/.test(line)) for (const m of line.matchAll(/\b(?:mistake|warnOnce|warn)\((\d+)\b/g)) compatRaised.add(+m[1]);
 const entryOf = (code, file) => file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
     : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : file === 'nuxt.ts' ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries';
@@ -380,7 +386,7 @@ const tags = (code, x) => {
 };
 // The names of the values that the production build prints for each code (scripts/message-codes.mjs).
 const valueNames = new Map();
-for (const file of files) for (const [code, names] of productionNames(readFileSync(path.join(root, 'src', file), 'utf8'), path.join(root, 'src', file))) valueNames.set(code, names);
+for (const file of files) for (const [code, names] of productionNames(readSrc(file), srcPath.get(file))) valueNames.set(code, names);
 /** What the production build prints for a code, with each value as `name=…`; nothing for a message that production does not have. */
 const production = (code, x) => /development build only|server renderer/.test(entryOf(code, x.file)) ? ''
     : `\`Production build\`\n\n\`\`\`text\n[map-jr-gl] ${x.texts.some(t => t.startsWith(`${PREFIX} <method>(): `)) ? '<method>(): ' : ''}E${code} ${LINK}${code}${(valueNames.get(code) ?? []).map(n => ` ${n}=…`).join('')}\n\`\`\`\n\n`;
@@ -389,7 +395,7 @@ const production = (code, x) => /development build only|server renderer/.test(en
  * The paragraph goes on in each `//` line that follows directly, and it ends at a line that is not a `//` comment, at an empty
  * `//` line, or at the next `// E<code>:` line. The lines are joined with one space. The build drops comments, so a paragraph adds no bytes.
  */
-const paragraphs = readParagraphs(files.map(f => [f, readFileSync(path.join(root, 'src', f), 'utf8')]));
+const paragraphs = readParagraphs(files.map(f => [f, readSrc(f)]));
 problems.push(...paragraphProblems(paragraphs, code => byCode.has(code)));
 const paragraphOf = code => { const x = paragraphs.get(code)?.[0]; return x ? paragraphText(x) + '\n\n' : ''; };
 const sections = new Map();

@@ -88,7 +88,7 @@ function withBuildLock(fn) {
     try { fn(); } finally { free(); process.off('exit', free); }
 }
 if (!noBuild) withBuildLock(() => {
-    if (newest(['src', 'build.mjs', 'scripts/private-names.mjs', 'package.json']) > age('dist/map-jr-gl.js')) run('building dist/ (node build.mjs)', process.execPath, ['build.mjs']);
+    if (newest(['src', 'build.mjs', 'scripts/private-names.mjs', 'scripts/src-files.mjs', 'package.json']) > age('dist/map-jr-gl.js')) run('building dist/ (node build.mjs)', process.execPath, ['build.mjs']);
     if (usesServer && newest(['examples', 'dist', 'demo', 'scripts/site.mjs', 'scripts/examples-plugins.mjs']) > age('site-dist/examples/run.html')) run('building site-dist (node scripts/site.mjs)', process.execPath, ['scripts/site.mjs']);
 });
 

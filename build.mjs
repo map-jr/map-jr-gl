@@ -4,6 +4,7 @@ import {gzipSync, brotliCompressSync} from 'node:zlib';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
+import path from 'node:path';
 import MagicString from 'magic-string';
 import {privateNames, shortenPrivateNames} from './scripts/private-names.mjs';
 import {minifyShaders} from './scripts/minify-shaders.mjs';
@@ -13,6 +14,7 @@ import {inlineGlConstants} from './scripts/gl-constants.mjs';
 import {removedReads} from './scripts/server-reads.mjs';
 import {aliasGlobals, globalsModule, GLOBALS_MODULE} from './scripts/global-names.mjs';
 import {messageCodes, workerMessageCodes, errorCodes} from './scripts/message-codes.mjs';
+import {srcBase, srcPath} from './scripts/src-files.mjs';
 
 // The public members of the classes of MapLibre GL JS, read from its type declarations. The development build of the
 // entry maplibre-compat warns when code reads one of them that the class of this library does not have (see
@@ -36,8 +38,9 @@ const maplibreMembers = (() => {
     const text = '// Written by build.mjs from the type declarations of maplibre-gl: the public members of its classes. Do not edit.\n' +
         '// (One string for each class, so that no string is the name of a member: scripts/private-names.mjs rejects that.)\n' +
         'export const maplibreMembers: Record<string, string> = {\n' + Object.entries(maplibreMembers).map(([c, n]) => `    ${c}: '${n.join(' ')}',\n`).join('') + '};\n';
-    let old = ''; try { old = readFileSync('src/maplibre-members.ts', 'utf8'); } catch { /* the first build */ }
-    if (old !== text) writeFileSync('src/maplibre-members.ts', text);
+    const file = 'src/' + (srcPath('maplibre-members.ts') ?? 'maplibre-members.ts');
+    let old = ''; try { old = readFileSync(file, 'utf8'); } catch { /* the first build */ }
+    if (old !== text) writeFileSync(file, text);
 }
 const privates = shortenPrivateNames();
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -58,7 +61,7 @@ mkdirSync('dist', {recursive: true});
 const shaders = {
     name: 'minify-shaders',
     transform(code, id) {
-        if (!/\/src\/(gl|terrain|globe|layers-more)\.ts$/.test(id)) return null;
+        if (!/^(gl|terrain|globe|layers-more)\.ts$/.test(srcBase(id))) return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of minifyShaders(code)) edited.overwrite(start, end, text);
         return withMap(edited, id);
@@ -70,7 +73,7 @@ const specNamesPlugin = {
     name: 'spec-names',
     enforce: 'pre',
     transform(code, id) {
-        if (!id.endsWith('/src/style.ts')) return null;
+        if (srcBase(id) !== 'style.ts') return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of specNames(code)) if (start === end) edited.appendLeft(start, text); else if (!text) edited.remove(start, end); else edited.overwrite(start, end, text);
         return withMap(edited, id);
@@ -82,7 +85,7 @@ const controlCss = {
     name: 'minify-css',
     enforce: 'pre',
     transform(code, id) {
-        if (!/\/src\/(controls|glass-css)\.ts$/.test(id)) return null;
+        if (!/^(controls|glass-css)\.ts$/.test(srcBase(id))) return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of minifyControlCss(code)) edited.overwrite(start, end, text);
         return withMap(edited, id);
@@ -93,9 +96,9 @@ const controlCss = {
 const glConstants = {
     name: 'gl-constants',
     transform(code, id) {
-        if (!/\/src\/[^/]+\.ts$/.test(id)) return null;
+        if (!srcBase(id)?.endsWith('.ts')) return null;
         // (The standalone builds put the source of the built worker into src/loader.ts as one line (`workerConst` below). It is minified code, where a variable can be named `gl`: its line is not scanned.)
-        const edits = inlineGlConstants(id.endsWith('/src/loader.ts') ? code.replace(/^(const|var|let) __WORKER_SRC__\b.*$/m, m => ' '.repeat(m.length)) : code);
+        const edits = inlineGlConstants(srcBase(id) === 'loader.ts' ? code.replace(/^(const|var|let) __WORKER_SRC__\b.*$/m, m => ' '.repeat(m.length)) : code);
         if (!edits.length) return null;
         const edited = new MagicString(code);
         for (const [start, end, text] of edits) edited.overwrite(start, end, text);
@@ -113,8 +116,9 @@ const globalNames = {
     resolveId: id => id === GLOBALS_MODULE ? id : null,
     load: id => id === GLOBALS_MODULE ? globalsModule() : null,
     transform(code, id) {
-        // (And the decoder of MapLibre Tiles, which the server renderer and the worker inside the standalone files contain; #1436.)
-        if (!/\/src\/[^/]+\.[jt]s$|\/@maplibre\/mlt\/dist\/.+\.js$|\/@mapbox\/point-geometry\/index\.js$/.test(id)) return null;
+        // (And the decoder of MapLibre Tiles, which the server renderer and the worker inside the standalone files contain; #1436.
+        // And earcut, whose file src/earcut.js the pattern of src/ took in before src/ had subfolders, #104.)
+        if (!/\.[jt]s$/.test(srcBase(id)) && !/\/@maplibre\/mlt\/dist\/.+\.js$|\/@mapbox\/point-geometry\/index\.js$|\/earcut\/src\/earcut\.js$/.test(id)) return null;
         const {edits, import: line} = aliasGlobals(code, id);
         if (!edits.length) return null;
         const edited = new MagicString(code);
@@ -133,18 +137,18 @@ const allInOne = {
     enforce: 'pre',
     transform(code, id) {
         // (The parts of the worker, src/parts.ts, are imported in the same way.)
-        if (id.endsWith('/src/parts.ts')) {
+        if (srcBase(id) === 'parts.ts') {
             const edited = new MagicString(code);
             for (const m of code.matchAll(partImport)) {
-                const name = 'part_' + m[1].replace(/-/g, '_'); // (a file name can have a hyphen: layers-more.ts)
-                edited.overwrite(m.index, m.index + m[0].length, `Promise.resolve(${name})`).append(`\nimport * as ${name} from './${m[1]}.ts';\n`);
+                const name = 'part_' + m[2].replace(/-/g, '_'); // (a file name can have a hyphen: layers-more.ts)
+                edited.overwrite(m.index, m.index + m[0].length, `Promise.resolve(${name})`).append(`\nimport * as ${name} from '${m[1]}${m[2]}.ts';\n`);
             }
             return withMap(edited, id);
         }
-        const lazy = "await import('./pmtiles-info.ts')";
-        if (!id.endsWith('/src/resolve.ts') || !code.includes(lazy)) return null;
-        const edited = new MagicString(code), at = code.indexOf(lazy);
-        edited.overwrite(at, at + lazy.length, 'pmtilesInfo').append("\nimport * as pmtilesInfo from './pmtiles-info.ts';\n");
+        const lazy = /await import\('((?:\.\.?\/)+(?:[\w-]+\/)*pmtiles-info\.ts)'\)/.exec(code);
+        if (srcBase(id) !== 'resolve.ts' || !lazy) return null;
+        const edited = new MagicString(code);
+        edited.overwrite(lazy.index, lazy.index + lazy[0].length, 'pmtilesInfo').append(`\nimport * as pmtilesInfo from '${lazy[1]}';\n`);
         return withMap(edited, id);
     },
 };
@@ -156,7 +160,8 @@ const allInOne = {
  * `MapJrPart`, and the modules that the part imports are read from `MapJrWorker`, the global of the worker file, so
  * that their code is not in two files (the exports of src/worker.ts).
  */
-const partImport = /(?<=\(\) => )import\('\.\/([\w-]+)\.ts'\)/g;
+// (A part can be in another folder of src/ than src/parts.ts: the first group is the folder, as the import writes it, and the second the file name, #104.)
+const partImport = /(?<=\(\) => )import\('((?:\.\.?\/)+(?:[\w-]+\/)*)([\w-]+)\.ts'\)/g;
 // The modules that only a part imports are in the file of that part, and not read from `MapJrWorker`: the part `dem`
 // is the contour lines and 3D terrain (src/dem.ts, #1849), the part `query` has the queries of the tiles (src/query.ts, #2342),
 // the part `crs` has the projection of a CRS of `addProjection` (src/crs.ts, #1729), and the part `reproject` has `flatOf` (src/flat-of.ts, which the page also loads on its own).
@@ -164,8 +169,10 @@ const partImport = /(?<=\(\) => )import\('\.\/([\w-]+)\.ts'\)/g;
 // The small functions of src/requests.ts that a part uses (`withCode`, which the plugin `errorCodes` adds to each coded
 // `new Error`, and the functions of the messages) are copied into the part too: the worker file need not export them,
 // and the module has no state that two copies could split (#2596).
-const partOwn = /(^\.|\/src)\/(contour|terrain|query|crs|requests|flat-of)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
-const workerParts = [...readFileSync('src/parts.ts', 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('\.\/([\w-]+)\.ts'\),$/gm)].map(m => ({name: m[1], file: m[2]}));
+const partOwn = /(^\.\.?|\/src)\/(?:(?:\.\.|[\w-]+)\/)*(contour|terrain|query|crs|requests|flat-of)\.ts$|^@maplibre\/mlt\b|[\\/]node_modules[\\/]/;
+const partsFile = 'src/' + srcPath('parts.ts');
+const workerParts = [...readFileSync(partsFile, 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('((?:\.\.?\/)+(?:[\w-]+\/)*[\w-]+\.ts)'\),$/gm)]
+    .map(m => ({name: m[1], entry: path.posix.join(path.posix.dirname(partsFile), m[2])}));
 if (!workerParts.length) throw new Error('build.mjs: src/parts.ts has no parts.');
 /**
  * The page never loads the part `colors` (a thread of the page asks its own canvas for a color name, and only a tile
@@ -176,20 +183,20 @@ const noColorsOnPage = {
     name: 'no-colors-on-page',
     enforce: 'pre',
     transform(code, id) {
-        const line = "colors: () => import('./color-names.ts')";
-        if (!id.endsWith('/src/parts.ts') || !code.includes(line)) return null;
-        const edited = new MagicString(code), at = code.indexOf(line);
-        return withMap(edited.overwrite(at, at + line.length, 'colors: () => Promise.reject()'), id);
+        const line = /colors: \(\) => import\('(?:\.\.?\/)+(?:[\w-]+\/)*color-names\.ts'\)/.exec(code);
+        if (srcBase(id) !== 'parts.ts' || !line) return null;
+        const edited = new MagicString(code);
+        return withMap(edited.overwrite(line.index, line.index + line[0].length, 'colors: () => Promise.reject()'), id);
     },
 };
 const splitParts = {
     name: 'worker-parts',
     enforce: 'pre',
     transform(code, id) {
-        if (!id.endsWith('/src/parts.ts')) return null;
+        if (srcBase(id) !== 'parts.ts') return null;
         const edited = new MagicString(code);
         // (One function gives the error for each part, so that the worker file does not repeat its text.)
-        for (const m of code.matchAll(partImport)) edited.overwrite(m.index, m.index + m[0].length, `noPartUrl('${m[1]}')`);
+        for (const m of code.matchAll(partImport)) edited.overwrite(m.index, m.index + m[0].length, `noPartUrl('${m[2]}')`);
         edited.append('\nfunction noPartUrl(file: string) { return Promise.reject(Error(`[map-jr-gl] The page sent no URL for the part ${file} of the worker.`)); }\n');
         return withMap(edited, id);
     },
@@ -205,7 +212,7 @@ const splitParts = {
 const keepEnv = {
     name: 'keep-import-meta-env',
     enforce: 'pre',
-    transform: (code, id) => /src[\\/]vue\.ts$/.test(id) ? {code: code.replaceAll('import.meta.env', '__IMPORT_META__'), map: null} : null,
+    transform: (code, id) => srcBase(id) === 'vue.ts' ? {code: code.replaceAll('import.meta.env', '__IMPORT_META__'), map: null} : null,
     renderChunk: code => code.includes('__IMPORT_META__') ? {code: code.replaceAll('__IMPORT_META__', 'import.meta.env'), map: null} : null,
 };
 const noPreload = {
@@ -277,9 +284,9 @@ const partImports = part => {
     const missing = [];
     // (After the other plugins, which can add imports: scripts/message-codes.mjs adds those of src/requests.ts.)
     return {name: 'part-imports', transform: {order: 'post', handler(code, id) {
-        if (!/\/src\/[\w-]+\.ts$/.test(id)) return null;
+        if (!/^[\w-]+\.ts$/.test(srcBase(id))) return null;
         for (const n of parseAst(code, {lang: 'ts'}).body) {
-            if (n.type !== 'ImportDeclaration' || n.importKind === 'type' || !/^\.\/|\/src\/[\w-]+\.ts$/.test(n.source.value) || partOwn.test(n.source.value)) continue;
+            if (n.type !== 'ImportDeclaration' || n.importKind === 'type' || !/^\.\.?\/|\/src\/(?:[\w-]+\/)*[\w-]+\.ts$/.test(n.source.value) || partOwn.test(n.source.value)) continue;
             for (const sp of n.specifiers) if (sp.type === 'ImportSpecifier' && sp.importKind !== 'type' && !workerExports.has(sp.imported.name)) missing.push(`"${sp.imported.name}" of ${n.source.value.replace(/.*\/src\//, './')} (in ${id.replace(/.*\/src\//, 'src/')})`);
         }
         return null;
@@ -287,8 +294,8 @@ const partImports = part => {
         if (missing.length) throw new Error(`build.mjs: the part ${part} imports ${missing.join(', ')}, and src/worker.ts does not export it. Export each from src/worker.ts.`);
     }};
 };
-for (const {name, file} of workerParts) {
-    await run({lib: {entry: `src/${file}.ts`, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
+for (const {name, entry} of workerParts) {
+    await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
         rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, partImports(name)]);
 }
 
@@ -297,7 +304,7 @@ for (const {name, file} of workerParts) {
 const esm = (input, extra = {}) => ({
     rollupOptions: {input, external: ['vue', 'react', 'react-dom', '@nuxt/kit', '@map-jr/map-jr-gl/server'], preserveEntrySignatures: 'strict', output: {format: 'es', entryFileNames: '[name].js', chunkFileNames: 'map-jr-gl-[name]-[hash].js',
         // (The map and the styles of its controls are always loaded together: one file is smaller after gzip than two.)
-        ...(extra.codeSplitting === false ? {} : {manualChunks: id => /src[\\/](map|controls|lnglat|markers|overlays)\.ts$/.test(id) ? 'map' : undefined}), ...extra}},
+        ...(extra.codeSplitting === false ? {} : {manualChunks: id => /^(map|controls|lnglat|markers|overlays)\.ts$/.test(srcBase(id)) ? 'map' : undefined}), ...extra}},
 });
 // Two entries in one build, so that they share their chunks: the main entry (the new API) and the entry that is a
 // replacement for MapLibre GL JS.
@@ -324,7 +331,7 @@ const workerConst = {
     enforce: 'pre',
     transform(code, id) {
         const line = 'declare const __WORKER_SRC__: string;';
-        if (!id.endsWith('/src/loader.ts')) return null;
+        if (srcBase(id) !== 'loader.ts') return null;
         const at = code.indexOf(line);
         if (at < 0) throw new Error(`build.mjs: src/loader.ts has no line "${line}".`);
         return withMap(new MagicString(code).overwrite(at, at + line.length, `const __WORKER_SRC__: string = ${JSON.stringify(workerSrc)};`), id);
@@ -344,12 +351,14 @@ const contourOnly = {
     name: 'server-dem',
     enforce: 'pre',
     transform(code, id) {
-        if (!id.endsWith('/src/parts.ts')) return null;
+        if (srcBase(id) !== 'parts.ts') return null;
         const edited = new MagicString(code);
-        for (const [from, to] of [["dem: () => import('./dem.ts')", "dem: () => import('./contour.ts')"], ["globe: () => import('./globe.ts')", "globe: () => Promise.reject(Error('globe'))"], ["reproject: () => import('./reproject.ts')", "reproject: () => Promise.reject(Error('reproject'))"], ["subdivide: () => import('./subdivide.ts')", "subdivide: () => Promise.reject(Error('subdivide'))"], ["layers: () => import('./layers-more.ts')", "layers: () => Promise.reject(Error('layers'))"], ["query: () => import('./engine-query.ts')", "query: () => Promise.reject(Error('query'))"]]) {
-            const at = code.indexOf(from);
-            if (at < 0) throw new Error(`build.mjs: src/parts.ts has no line "${from}".`);
-            edited.overwrite(at, at + from.length, to);
+        // (The import of src/contour.ts is written from the folder of src/parts.ts, which can be another folder, #104.)
+        const contour = path.posix.relative(path.posix.dirname(partsFile), 'src/' + srcPath('contour.ts')).replace(/^(?!\.)/, './');
+        for (const [part, file, to] of [['dem', 'dem.ts', `import('${contour}')`], ['globe', 'globe.ts'], ['reproject', 'reproject.ts'], ['subdivide', 'subdivide.ts'], ['layers', 'layers-more.ts'], ['query', 'engine-query.ts']]) {
+            const from = new RegExp(`${part}: \\(\\) => import\\('(?:\\.\\.?/)+(?:[\\w-]+/)*${file.replace('.', '\\.')}'\\)`).exec(code);
+            if (!from) throw new Error(`build.mjs: ${partsFile} has no line "${part}: () => import('./${file}')".`);
+            edited.overwrite(from.index, from.index + from[0].length, `${part}: () => ${to ?? `Promise.reject(Error('${part}'))`}`);
         }
         return withMap(edited, id);
     },
@@ -376,10 +385,10 @@ const browserOnly = () => {
     };
     return {
         name: 'server-browser-only',
-        load: id => id.endsWith('/src/exact-pixels.ts') ? 'export const decodePixels = async (bytes, decode) => decode(bytes);' : null,
+        load: id => srcBase(id) === 'exact-pixels.ts' ? 'export const decodePixels = async (bytes, decode) => decode(bytes);' : null,
         // (Before the private names are shortened, so that the names here are those of src/.)
         transform: {order: 'pre', handler(code, id) {
-            const file = /\/src\/([\w-]+\.ts)$/.exec(id)?.[1], drops = serverDrops[file];
+            const file = srcBase(id), drops = serverDrops[file];
             if (!drops) return null;
             const edited = new MagicString(code);
             walk(parseAst(code, {lang: 'ts'}), n => {

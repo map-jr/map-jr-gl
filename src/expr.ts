@@ -388,20 +388,42 @@ export function compileExpr(e: any, flags: Flags): Fn {
         }
         case '==': case '!=': case '<': case '<=': case '>': case '>=': {
             const a = arg(1), b = arg(2), f = cmp[op];
+            // `<`, `<=`, `>` and `>=` compare two numbers or two strings. Other values (a missing property, a number
+            // and a string) are an error in MapLibre GL JS, which gives null here: a filter does not match, and a
+            // property takes its default (#3001).
+            const order = op !== '==' && op !== '!=';
             if (e.length > 3) {
                 // With a collator, texts are compared by the rules of a language (for example, without case).
                 const collator = arg(3);
-                return c => { const x = a(c), y = b(c), k = collator(c); return k instanceof Intl.Collator && typeof x === 'string' && typeof y === 'string' ? f(k.compare(x, y), 0) : f(x, y); };
+                return c => {
+                    const x = a(c), y = b(c), k = collator(c), t = typeof x;
+                    if (order && (t !== typeof y || t !== 'number' && t !== 'string')) return null;
+                    return k instanceof Intl.Collator && t === 'string' && typeof y === 'string' ? f(k.compare(x, y), 0) : f(x, y);
+                };
             }
-            return c => f(a(c), b(c));
+            if (!order) return c => f(a(c), b(c));
+            // A literal on one side fixes the type that the other side must have.
+            const lit = !Array.isArray(e[2]) ? 2 : !Array.isArray(e[1]) ? 1 : 0, v = e[lit], t = typeof v;
+            if (lit && t !== 'number' && t !== 'string') return () => null;
+            if (lit === 2) return c => { const x = a(c); return typeof x === t ? f(x, v) : null; };
+            if (lit === 1) return c => { const y = b(c); return typeof y === t ? f(v, y) : null; };
+            return c => { const x = a(c), y = b(c), t = typeof x; return t === typeof y && (t === 'number' || t === 'string') ? f(x, y) : null; };
         }
-        case 'all': { const a = args(); return c => a.every(f => f(c)); }
-        case 'any': { const a = args(); return c => a.some(f => f(c)); }
-        case '!': { const a = arg(1); return c => !a(c); }
+        // A value that is not a boolean (null, the error of a comparison) is an error where a boolean is expected in
+        // MapLibre GL JS: these give null for it, so that the error reaches the filter or the property.
+        case 'all': {
+            const a = args();
+            return c => { for (const f of a) { const v = f(c); if (!v) return v === null ? null : false; } return true; };
+        }
+        case 'any': {
+            const a = args();
+            return c => { for (const f of a) { const v = f(c); if (v === null) return null; if (v) return true; } return false; };
+        }
+        case '!': { const a = arg(1); return c => { const v = a(c); return v === null ? null : !v; }; }
         case 'case': {
             const a = args();
             return c => {
-                for (let i = 0; i + 1 < a.length; i += 2) if (a[i](c)) return a[i + 1](c);
+                for (let i = 0; i + 1 < a.length; i += 2) { const v = a[i](c); if (v === null) return null; if (v) return a[i + 1](c); }
                 return a[a.length - 1](c);
             };
         }
@@ -516,7 +538,15 @@ export function compileExpr(e: any, flags: Flags): Fn {
         case 'upcase': { const a = arg(1); return c => String(a(c) ?? '').toUpperCase(); }
         case 'downcase': { const a = arg(1); return c => String(a(c) ?? '').toLowerCase(); }
         case 'length': { const a = arg(1); return c => { const v = a(c); return typeof v === 'string' ? [...v].length : v?.length ?? 0; }; }
-        case 'in': { const a = arg(1), b = arg(2); return c => { const h = b(c); return h ? h.indexOf(a(c)) >= 0 : false; }; }
+        case 'in': {
+            // MapLibre GL JS raises an evaluation error for a needle that is not a primitive or a haystack that is not text or an array: the result is false here.
+            const a = arg(1), b = arg(2);
+            return c => {
+                const h = b(c), n = a(c);
+                if ((typeof h !== 'string' && !Array.isArray(h)) || (n !== null && typeof n === 'object')) return false;
+                return h.length > 0 && h.indexOf(n) >= 0; // an empty text has nothing in it, also for an empty needle (the fixture in/empty-string)
+            };
+        }
         case 'index-of': {
             const a = arg(1), b = arg(2), from = e.length > 3 ? arg(3) : null;
             return c => {
