@@ -166,7 +166,9 @@ Each run also prints a line that starts with `CHANGED:` for a test whose status 
 tests at once load the machine and a test near a limit can move under that load only. The second result counts, and
 the run prints a line that starts with `AGAIN:` when it differs from the first. When more than 50 tests changed, none runs again, so that a change of many tests is not hidden. A test that is close to a limit can
 also have another status on another machine, because the fonts and the software renderer are not the same on each
-system (#1036). Commit the lines from the render job of CI, or from a run where each test of a `CHANGED:`
+system (#1036). The render job installs Noto Sans Khmer from the Ubuntu package `fonts-noto-core`, as the CI of MapLibre
+GL JS does, because the browser draws Khmer text with a system font. A machine without a Khmer font draws
+`regressions/mapbox-gl-native#11729` unshaped (#1816). Commit the lines from the render job of CI, or from a run where each test of a `CHANGED:`
 line that the change cannot reach was run alone at `main` and gave the same status.
 
 The six `real-world/*` tests draw the tiles of the package `@mapbox/mvt-fixtures`, which MapLibre's harness serves on
@@ -565,7 +567,9 @@ An area that throws prints one `FAIL  [<mode>] the test run was completed (area 
 runs on a new page of the demo. A check that hangs stops only its own area in the same way, because the watchdog closes the pages
 after `CHECK_TIMEOUT` seconds (default 120). `node test/interact.mjs .cache/shots --area=globe,queries` runs only the
 areas that it names, also through `node scripts/agents/suite.mjs test/interact.mjs .cache/shots --area=globe`. A run
-with `--area` has no floor of results.
+with `--area` has no floor of results. A run that fails ends with the line `AREAS-FAILED: <areas>` (the areas that printed a
+FAIL, or `all` when a failure belongs to no area, such as the floor). The second run of the CI job (#3053) runs only
+those areas; with `all`, or with no such line (a crash), it runs the whole suite again.
 
 A new check goes into the file of its feature, next to the checks of the same feature. An area does not depend on
 what another area did on its page, because `--area` and the page after a failure start it on a new page: a check that

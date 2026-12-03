@@ -5080,6 +5080,64 @@ for (const renderer of renderers) {
     } catch (e) { check('labels drawn with the canvas, no readback: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+
+// Text of one view that needs more glyphs than the glyph atlas holds (#3046): 9000 different ideographs, about two and
+// a half atlases. The map shows the labels whose text fits, warns once, and is idle. After a pan away and back, the view
+// is the same to the pixel. (Before, the atlas was emptied twice in each placement, and the first labels of the result
+// pointed at glyphs that it no longer had: what they showed depended on what the atlas held before.) About three
+// quarters of the cells of 30 × 30 pixels have text.
+{
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    const warnings = [];
+    page.on('console', m => { if (m.text().includes('E3046')) warnings.push(m.text()); });
+    try {
+        await page.goto(`${origin}/style.json`);
+        const r = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.dev.js'), features = [];
+            for (let i = 0; i < 900; i++) {
+                let text = '';
+                for (let k = 0; k < 10; k++) text += String.fromCodePoint(0x4E00 + i * 10 + k);
+                features.push({type: 'Feature', properties: {t: text}, geometry: {type: 'Point', coordinates: [(i % 25 - 12) * 0.012, (Math.floor(i / 25) - 18) * 0.006]}});
+            }
+            const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 10, 'text-allow-overlap': true, 'text-ignore-placement': true}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const spec = {style, renderer: 'main', initialView: {center: [0, 0], zoom: 12}, attribution: false};
+            const host = lib.createMap(el, spec);
+            const idle = () => Promise.race([new Promise(r => { if (host.state.get().idle) r(true); const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 30000))]);
+            const pixels = async () => {
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                return g.getImageData(0, 0, bmp.width, bmp.height);
+            };
+            const inked = ({data: d, width, height}) => {
+                let cells = 0, ink = 0;
+                for (let y = 0; y + 30 <= height; y += 30) for (let x = 0; x + 30 <= width; x += 30) {
+                    cells++;
+                    find: for (let yy = y; yy < y + 30; yy++) for (let xx = x; xx < x + 30; xx++) if (d[(yy * width + xx) * 4] < 128) { ink++; break find; }
+                }
+                return +(ink / cells).toFixed(2);
+            };
+            // (Waits until the state has the new center, and then until the map is idle.)
+            const go = async center => {
+                host.moveTo({center, zoom: 12});
+                for (let i = 0; i < 100 && Math.hypot(host.state.get().view.center[0] - center[0], host.state.get().view.center[1] - center[1]) > 1e-9; i++) await new Promise(r => setTimeout(r, 50));
+                await new Promise(r => setTimeout(r, 100));
+                return idle();
+            };
+            const first = await idle(), before = await pixels();
+            // (Each placement of a view that does not fit empties the atlas: the warning comes once all the same.)
+            const away = await go([0.03, 0.02]), back = await go([0, 0]), after = await pixels();
+            let changed = 0;
+            for (let i = 0; i < before.data.length; i += 4) if (before.data[i] !== after.data[i]) changed++;
+            host.destroy(); el.remove();
+            return {first, away, back, share: inked(before), changed};
+        });
+        check('text of one view that needs more than the glyph atlas: the map is idle, the labels that fit are drawn and are the same after a pan away and back, and one warning says why (#3046)',
+            r.first && r.away && r.back && r.share > 0.5 && r.changed === 0 && warnings.length === 1 && warnings[0].startsWith('[map-jr-gl] E3046 '), JSON.stringify({...r, warnings}));
+    } catch (e) { check('text of one view that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // Web fonts of the description (#494): `fonts` in the shape of `font-faces` follows update(). A font that is added draws
 // the labels again with it, and a font file that does not load is an error that names the font.
 {

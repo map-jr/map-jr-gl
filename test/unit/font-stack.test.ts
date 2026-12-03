@@ -29,3 +29,14 @@ test('a format section with the font "a|b Bold" keeps its font and its color (#9
     assert.equal(atlas.styles[0].font, '700|ab|ab Bold');
     assert.deepEqual(atlas.styles[0].color, [1, 0, 0, 1]);
 });
+
+test('a combining mark in its own format section joins its base letter and keeps the style of that letter (#1775)', async () => {
+    (globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
+    const {compileExpr} = await import('../../src/style/expr.ts');
+    const {GlyphAtlas} = await import('../../src/labels/text.ts');
+    const text = compileExpr(['format', 'a', {'font-scale': 1}, '\u0301', {'font-scale': 0.55}, 'b', {'font-scale': 1.8}], {dd: false, zoom: false})({zoom: 0, f: null});
+    const atlas = new GlyphAtlas('sans-serif') as any;
+    assert.equal(atlas.markStyles(text), '\uE800a\u0301\uE802b');
+    // A mark in the section of its letter is one cluster with one style character before it, as before.
+    assert.equal((new GlyphAtlas('sans-serif') as any).markStyles(compileExpr(['format', 'a\u0301b', {'font-scale': 2}], {dd: false, zoom: false})({zoom: 0, f: null})), '\uE800a\u0301\uE800b');
+});

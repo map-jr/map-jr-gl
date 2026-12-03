@@ -148,8 +148,13 @@ jobs:
             # shellcheck disable=SC2086
             if ! node $suite > out.txt 2>&1 || grep -q "^FAIL" out.txt; then
               echo "::warning::$suite failed one time; running it again"; grep "^FAIL" out.txt || tail -5 out.txt
+              # test/interact.mjs ends with "AREAS-FAILED: a,b" when it failed: the second run has only those areas, which
+              # keeps the job inside its time limit (#3053). With "all", or with no such line (a crash), the whole suite runs again.
+              again=$suite
+              areas=$(sed -n 's/^AREAS-FAILED: //p' out.txt | tail -1)
+              case "$suite" in test/interact.mjs*) if [ -n "$areas" ] && [ "$areas" != all ]; then again="$suite --area=$areas"; echo "running only the areas $areas"; fi;; esac
               # shellcheck disable=SC2086
-              if ! node $suite > out.txt 2>&1 || grep -q "^FAIL" out.txt; then grep "^FAIL" out.txt || tail -20 out.txt; echo "::error::$suite failed"; status=1; fi
+              if ! node $again > out.txt 2>&1 || grep -q "^FAIL" out.txt; then grep "^FAIL" out.txt || tail -20 out.txt; echo "::error::$suite failed"; status=1; fi
             fi
             echo "$suite: $(grep -c '^PASS' out.txt) passed, $(grep -c '^FAIL' out.txt) failed" | tee -a "$GITHUB_STEP_SUMMARY"
           done
@@ -207,6 +212,24 @@ jobs:
       - name: Install the browser and its system packages
         shell: bash
         run: for i in 1 2 3 4 5; do pnpm exec playwright install --with-deps chromium && exit 0; echo "::warning::the install failed (attempt $i of 5)"; [ $i -lt 5 ] && sleep $((i * 60)); done; exit 1
+      # The browser draws Khmer text with a system font, in this library and in MapLibre GL JS, whose CI installs
+      # fonts-noto-core for its render tests. Without a Khmer font, the text is drawn unshaped (#1816).
+      # Only Noto Sans Khmer (SIL Open Font License 1.1) is taken from that package, so that no other test changes. It
+      # stays on the runner. The download comes from the Ubuntu mirror, with the same retry as the step above.
+      - name: Install a Khmer font
+        shell: bash
+        run: |
+          for i in 1 2 3 4 5; do
+            (cd "$RUNNER_TEMP" && apt-get download fonts-noto-core) && break
+            echo "::warning::the download failed (attempt $i of 5)"
+            if [ "$i" -eq 5 ]; then exit 1; fi
+            sleep $((i * 60))
+          done
+          dpkg-deb -x "$RUNNER_TEMP"/fonts-noto-core_*.deb "$RUNNER_TEMP/noto"
+          mkdir -p ~/.local/share/fonts
+          cp "$RUNNER_TEMP"/noto/usr/share/fonts/truetype/noto/NotoSansKhmer-*.ttf ~/.local/share/fonts/
+          fc-cache -f
+          fc-list :lang=km family | grep -q 'Noto Sans Khmer'
       - uses: actions/cache@v6
         with:
           path: .cache/maplibre-gl-js

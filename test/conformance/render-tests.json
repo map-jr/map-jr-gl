@@ -1444,7 +1444,7 @@
 "text-arabic/line-break": "differ",
 "text-arabic/line-break-mixed": "near",
 "text-arabic/mixed-numeric": "near",
-"text-arabic/multi-paragraph": "differ",
+"text-arabic/multi-paragraph": "near",
 "text-arabic/persian-and-urdu": "near",
 "text-arabic/wrapped-mixed-and-numbers": "near",
 "text-breaking/left-parenthesis": "match",

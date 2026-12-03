@@ -1,7 +1,7 @@
 // The checks of the compat Map: options with no effect, on and off, easeTo and flyTo, Marker, setStyle, addControl,
 // toBlob, the images of the style, the textures of color ramps. test/interact.mjs runs them in each renderer, on the
 // page of the demo (see docs/development.md).
-import {check, skip} from './setup.mjs';
+import {browser, check, skip} from './setup.mjs';
 import {noWorkerRender} from '../launch.mjs';
 import {solidPNG} from '../png.mjs';
 
@@ -323,10 +323,19 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
     // (In worker mode it also runs with a worker that has no WebGL2: the images of the style stay images of the style
     // after the fall back to the main thread; #853.)
     // (The style has a sprite with a yellow image "box" too: the image of the style takes its place, #1199.)
-    await page.route(/\/test-sprite-1199\//, r => r.request().url().includes('.json') ? r.fulfill({contentType: 'application/json', body: JSON.stringify({box: {x: 0, y: 0, width: 40, height: 40, pixelRatio: 1}})})
+    // (It also runs on a page of its own where the code of the images of the style comes 1.5 s late, after the first tile
+    // has asked for "pin": the resolver of the page still does not get "pin"; #3025.)
+    const sprite1199 = pg => pg.route(/\/test-sprite-1199\//, r => r.request().url().includes('.json') ? r.fulfill({contentType: 'application/json', body: JSON.stringify({box: {x: 0, y: 0, width: 40, height: 40, pixelRatio: 1}})})
         : r.fulfill({contentType: 'image/png', body: solidPNG(40, [0xff, 0xff, 0x00])}));
-    for (const fall of mode === 'worker' ? [false, true] : [false]) {
-        const r = await page.evaluate(async ([mode, fall]) => {
+    await sprite1199(page);
+    for (const [fall, late] of mode === 'worker' ? [[false, false], [true, false], [false, true]] : [[false, false], [false, true]]) {
+        const pg = late ? await browser.newPage() : page;
+        if (late) {
+            await sprite1199(pg);
+            await pg.route(/map-jr-gl-compat-style-images-/, async r => { await new Promise(res => setTimeout(res, 1500)); await r.continue(); });
+            await pg.goto(page.url());
+        }
+        const r = await pg.evaluate(async ([mode, fall]) => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms));
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
             const bg = {id: 'bg', type: 'background', paint: {'background-color': '#fff'}};
@@ -355,8 +364,8 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
             const after = ['pin', 'box', 'other'].map(n => m.hasImage(n));
             m.remove(); el.remove();
             return {renderer: m.renderer, pin, box, other, had, after, resolved, took};
-        }, [mode, fall]);
-        check(`[${mode}${fall ? ', fell back' : ''}] compat: the images in metadata["map-jr:images"] of the style are drawn (a template with params, an image on demand), an image of the style wins over the sprite image of the same name (#1199), an image of addImage wins, a resolver of the page gets only other names, and setStyle without the key removes them (#759)`,
+        }, [mode, fall]).finally(() => late && pg.close());
+        check(`[${mode}${fall ? ', fell back' : ''}${late ? ', the code of the images late' : ''}] compat: the images in metadata["map-jr:images"] of the style are drawn (a template with params, an image on demand), an image of the style wins over the sprite image of the same name (#1199), an image of addImage wins, a resolver of the page gets only other names, and setStyle without the key removes them (#759)`,
             (!fall || r.renderer === 'main') && r.pin === '255,0,0' && r.box === '255,0,255' && r.other === '0,255,0' && r.had.join() === 'true,true,false' && r.after.join() === 'false,true,true' && r.resolved.join() === 'other', JSON.stringify(r));
     }
     // #2381: hasImage and listImages count the icons of the sprites, with the prefix of the id for a sheet that is not `default`.
