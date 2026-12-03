@@ -1,0 +1,804 @@
+// The checks of idle after a change of data, and queryRenderedFeatures of labels, icons and placement (main
+// renderer). test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
+import {check} from './setup.mjs';
+import {readFileSync} from 'node:fs';
+
+export default async function labelQueries({page, mode}) {
+    // `idle` comes after changed data is drawn, not before. With the engine on the main thread, a listener can read the
+    // canvas in the event: it must show the new picture. A source is not loaded directly after its data changed.
+    if (mode === 'main') {
+        const late = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const square = id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}});
+            const full = {type: 'FeatureCollection', features: [square(1)]}, empty = {type: 'FeatureCollection', features: []};
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {g: {type: 'geojson', data: full}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'fill', type: 'fill', source: 'g', paint: {'fill-color': ['case', ['boolean', ['feature-state', 'on'], false], '#00f', '#f00']}}]}});
+            await new Promise(r => m.once('load', r));
+            const pad = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+            // The colour of the middle of the map in the next `idle` event, as 'r,g,b'.
+            const atIdle = () => new Promise(r => { m.once('idle', () => { const c = m.getCanvas(); pad.drawImage(c, c.width / 2, c.height / 2, 1, 1, 0, 0, 1, 1); r([...pad.getImageData(0, 0, 1, 1).data].slice(0, 3).join()); }); setTimeout(() => r('no idle'), 5000); });
+            const out = {};
+            let wait = atIdle(); m.getSource('g').setData(empty); out.loadedAfterSetData = m.isSourceLoaded('g'); out.setData = await wait;
+            wait = atIdle(); m.getSource('g').setData(full); out.back = await wait;
+            wait = atIdle(); m.setFeatureState({source: 'g', id: 1}, {on: true}); out.featureState = await wait;
+            wait = atIdle(); m.setFilter('fill', ['==', ['id'], 2]); out.setFilter = await wait;
+            wait = atIdle(); m.setFilter('fill', null); m.refreshTiles('g'); out.loadedAfterRefresh = m.isSourceLoaded('g'); out.refreshTiles = await wait;
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] idle comes after changed data is drawn (setData, setFeatureState, setFilter, refreshTiles), and the source is not loaded before that',
+            late.setData === '255,255,255' && late.back === '255,0,0' && late.featureState === '0,0,255' && late.setFilter === '255,255,255' && late.refreshTiles === '0,0,255' && !late.loadedAfterSetData && !late.loadedAfterRefresh, JSON.stringify(late));
+
+        // A query finds text on a line on the boxes of its glyphs, as MapLibre GL JS does: along the whole text, and not
+        // on the rest of the line. A label whose text does not fit its line is not shown, and a query does not find it (#1735).
+        const onLine = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:200px'}));
+            const line = (y, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'LineString', coordinates: [[-40, y], [40, y]]}});
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line(0, 'A long label along the line'), line(-10, 'This label is far too long to fit on its short line at all, ever')]}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-size': 16}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+            const ask = async (x, y) => (await m.queryRenderedFeatures([x, y], {layers: ['t']})).map(f => f.properties.name[0]).join();
+            // The points of the line every 10 pixels, from one end to the other. Since #1095 the line of about 455 pixels
+            // carries two labels, one every `symbol-spacing` (250 pixels) as in MapLibre GL JS, and the text of each covers
+            // a run of about 175 pixels.
+            const a = m.project([-40, 0]), b = m.project([40, 0]), hidden = m.project([0, -10]), found = [];
+            for (let x = a.x + 5; x < b.x; x += 10) if (await ask(x, a.y) === 'A') found.push(x);
+            // The runs of points where text is found, one for each label, as their numbers of points.
+            const runs = [];
+            for (let i = 0; i < found.length; i++) if (i && found[i] - found[i - 1] === 10) runs[runs.length - 1]++; else runs.push(1);
+            const out = {found: found.length, runs, points: Math.floor((b.x - a.x) / 10), hidden: await ask(hidden.x, hidden.y) + await ask(hidden.x + 60, hidden.y)};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] queryRenderedFeatures finds text on a line along all of its glyphs and not on the rest of the line, and does not find a label that is not shown (#1735)',
+            onLine.runs.length === 2 && onLine.runs.every(n => n >= 15 && n <= 21) && onLine.found < onLine.points - 2 && onLine.hidden === '', JSON.stringify(onLine));
+        // A query finds turned text on the box of placement: `text-padding` is added before the box is turned, as in
+        // MapLibre GL JS. At 45 degrees, a padding of 10 widens the box by 10 * (cos + sin), about 14 pixels, and not by 10 (#1734).
+        const turned = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+            const point = (x, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [x, 0]}});
+            const layer = (id, padding) => ({id, type: 'symbol', source: 'p', filter: ['==', ['get', 'name'], id], layout: {'text-field': 'Turned', 'text-size': 16, 'text-rotate': 45, 'text-padding': padding, 'text-allow-overlap': true}});
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(-30, 'a'), point(30, 'b')]}}},
+                layers: [layer('a', 0), layer('b', 10)]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+            // The half width of the box that a query finds, from the point of the label to the right, in pixels.
+            const reach = async (lng, id) => {
+                const c = m.project([lng, 0]);
+                let x = 0;
+                while (x < 150 && (await m.queryRenderedFeatures([c.x + x + 1, c.y], {layers: [id]})).length) x++;
+                return x;
+            };
+            const out = {plain: await reach(-30, 'a'), padded: await reach(30, 'b')};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] queryRenderedFeatures finds turned text on its box with text-padding added before the turn (#1734)',
+            turned.plain > 10 && turned.padded - turned.plain >= 13 && turned.padded - turned.plain <= 15.5, JSON.stringify(turned));
+        // On a map with bearing 45, text with `text-rotate` 45 and `text-rotation-alignment` map is boxed at 45 degrees, and
+        // that box is turned by the bearing, as in MapLibre GL JS: half of its width is about (width + height) / 2. Text at
+        // 90 degrees that faces the viewport is drawn the same way and keeps a box of half its height (#2037).
+        const withBearing = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+            const point = (x, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [x, 0]}});
+            const layer = (id, rotate, align) => ({id, type: 'symbol', source: 'p', filter: ['==', ['get', 'name'], id], layout: {'text-field': 'Turned', 'text-size': 16, 'text-rotate': rotate, 'text-rotation-alignment': align, 'text-padding': 0, 'text-allow-overlap': true}});
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, bearing: 45, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(-30, 'a'), point(30, 'b')]}}},
+                layers: [layer('a', 45, 'map'), layer('b', 90, 'viewport')]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+            const reach = async (lng, id) => {
+                const c = m.project([lng, 0]);
+                let x = 0;
+                while (x < 150 && (await m.queryRenderedFeatures([c.x + x + 1, c.y], {layers: [id]})).length) x++;
+                return x;
+            };
+            const out = {map: await reach(-30, 'a'), viewport: await reach(30, 'b')};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] queryRenderedFeatures finds map-aligned turned text on a map with bearing on the box of MapLibre GL JS (#2037)',
+            withBearing.viewport > 3 && withBearing.map - withBearing.viewport >= 15, JSON.stringify(withBearing));
+        // A line too short for its label shows no text, and a query does not find it anywhere along the line. With a
+        // `symbol-spacing` that leaves one label, the line is found only on the glyphs of that label. (The lines lie inside one
+        // tile, and the spacing is shorter than the line: see the Found lines of #1916.)
+        const fewLabels = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) for (const [name, x0, spacing] of [['short', 25, 250], ['spacing', 40, 600]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:200px'}));
+                const line = (y, text) => ({type: 'Feature', properties: {name: text}, geometry: {type: 'LineString', coordinates: [[45 - x0, y], [45 + x0, y]]}});
+                const m = new mod.Map({container: el, renderer, center: [45, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line(0, name === 'short' ? 'This label is far too long to fit on its short line at all, ever' : 'A long label along the line')]}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': spacing, 'text-field': ['get', 'name'], 'text-size': 16}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const a = m.project([45 - x0, 0]), b = m.project([45 + x0, 0]);
+                let found = 0, points = 0;
+                for (let x = a.x + 5; x < b.x; x += 10, points++) if ((await m.queryRenderedFeatures([x, a.y], {layers: ['t']})).length) found++;
+                out[`${renderer}-${name}`] = {found, points};
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures does not find a line whose label does not fit on it, and finds a line with one label only on its glyphs, with both renderers (#1916)',
+            ['main', 'worker'].every(r => fewLabels[`${r}-short`].found === 0 && fewLabels[`${r}-spacing`].found >= 12 && fewLabels[`${r}-spacing`].found <= 24), JSON.stringify(fewLabels));
+        // Text along four curvy lines on the ground of a map at pitch 60 (`text-pitch-alignment: map`, the default
+        // `text-max-angle`, the Open Sans Semibold glyph file of the render tests) is placed where MapLibre GL JS places it (#2942).
+        // The turns of the text are measured on the screen, as MapLibre GL JS does for a flat map: measured in the tile, the
+        // most curved line lost a third of its labels (the first form of #2939). The labels of a line are counted by the
+        // points along the line, 8 for each of its 200 segments, where a query finds its text.
+        // (The glyph range 0-255 of Open Sans Semibold, the font of the render tests, is a file of the repository: MapLibre GL JS needs glyph files.)
+        const curvyGlyphs = readFileSync(new URL('../fixtures/glyphs/open-sans-semibold-0-255.pbf', import.meta.url));
+        await page.route(/\/test-glyphs-2942\//, route => route.fulfill({status: 200, contentType: 'application/x-protobuf', body: curvyGlyphs}));
+        const curvy = (lib, renderer) => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:700px;height:700px'}));
+            const feats = [];
+            for (const [i, amp] of [0.1, 0.2, 0.35, 0.6].entries()) {
+                const c = [];
+                for (let k = 0; k <= 200; k++) { const x = -0.6 + k * 0.006; c.push([x * 20, (0.5 - i * 0.3 + Math.sin(x * 28) * amp * 0.12) * 20 - 1]); }
+                feats.push({type: 'Feature', properties: {i}, geometry: {type: 'LineString', coordinates: c}});
+            }
+            const m = new mod.Map({container: el, renderer, center: [0, -1], zoom: 5, pitch: 60, fadeDuration: 0, attributionControl: false, style: {version: 8, glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf',
+                sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: feats}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'symbol-spacing': 150, 'text-field': 'Curvy road label', 'text-font': ['Open Sans Semibold,Arial Unicode MS Bold'], 'text-size': 16, 'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map'}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            await new Promise(r => setTimeout(r, 500));
+            const found = [];
+            for (const f of feats) {
+                let n = 0;
+                const pts = f.geometry.coordinates;
+                for (let k = 0; k < pts.length - 1; k++) for (let s = 0; s < 8; s++) {
+                    const a = m.project(pts[k]), b = m.project(pts[k + 1]), t = s / 8;
+                    if ((await m.queryRenderedFeatures([a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t], {layers: ['t']})).length) n++;
+                }
+                found.push(n);
+            }
+            m.remove(); el.remove();
+            return found;
+        }, [lib, renderer]).catch(e => String(e));
+        const curvyMl = await curvy('ml', 'main');
+        for (const renderer of ['main', 'worker']) {
+            const ours = await curvy('ours', renderer);
+            check(`[main] text along four curvy lines on the ground at pitch 60 is placed where MapLibre GL JS places it, with renderer ${renderer} (#2942)`,
+                Array.isArray(curvyMl) && Array.isArray(ours) && curvyMl.every(n => n > 300) && ours.every((n, i) => Math.abs(n - curvyMl[i]) <= 0.12 * curvyMl[i]), JSON.stringify({ml: curvyMl, ours}));
+        }
+        // Of two point labels whose texts collide, the hidden one is not found at its own point, which lies under the
+        // text of the shown one: MapLibre GL JS finds only placed symbols (#1968).
+        const hiddenPoint = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const point = (x, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [x, 0]}});
+                const m = new mod.Map({container: el, renderer, center: [1.5, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(0, 'First label'), point(3, 'Second label')]}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'name'], 'text-size': 16}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const ask = async lng => (await m.queryRenderedFeatures(m.project([lng, 0]), {layers: ['t']})).map(f => f.properties.name).sort().join('/');
+                out[renderer] = [await ask(0), await ask(3)];
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures does not find a point label whose text is hidden by collision, with both renderers (#1968)',
+            ['main', 'worker'].every(r => hiddenPoint[r][0] === 'First label' && hiddenPoint[r][1] === 'First label'), JSON.stringify(hiddenPoint));
+        // A polygon in a symbol layer has its label at a point inside it. A query finds the polygon on the box of that label
+        // and not elsewhere in the polygon, as MapLibre GL JS does (#1969).
+        const polygonLabel = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const m = new mod.Map({container: el, renderer, center: [45, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {name: 'Area'}, geometry: {type: 'Polygon', coordinates: [[[35, -10], [55, -10], [55, 10], [35, 10], [35, -10]]]}}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'name'], 'text-size': 16}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const c = m.project([45, 0]), corner = m.project([37, 8]);
+                const ask = async p => (await m.queryRenderedFeatures(p, {layers: ['t']})).length;
+                out[renderer] = [await ask([c.x, c.y]), await ask([c.x + 8, c.y]), await ask([c.x + 60, c.y]), await ask([corner.x, corner.y])];
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures finds a polygon of a symbol layer on its shown point label and not elsewhere, with both renderers (#1969)',
+            ['main', 'worker'].every(r => polygonLabel[r].join() === '1,1,0,0'), JSON.stringify(polygonLabel));
+        // The same, when the text of the label has a `{name}` token (#2324).
+        const tokenLabel = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const m = new mod.Map({container: el, renderer, center: [45, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {name: 'Area'}, geometry: {type: 'Polygon', coordinates: [[[35, -10], [55, -10], [55, 10], [35, 10], [35, -10]]]}}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': '{name}', 'text-size': 16}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const c = m.project([45, 0]);
+                const ask = async p => (await m.queryRenderedFeatures(p, {layers: ['t']})).length;
+                out[renderer] = [await ask([c.x, c.y]), await ask([c.x + 60, c.y])];
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures finds a polygon whose text-field has a {token} on its label, with both renderers (#2324)',
+            ['main', 'worker'].every(r => tokenLabel[r].join() === '1,0'), JSON.stringify(tokenLabel));
+        // With `icon-optional`, the wide icon of B collides with the text of A and is hidden, and the text of B is shown. A
+        // query at the point of A, under the hidden icon, finds only A, as MapLibre GL JS 6.17 does (#2089).
+        const hiddenIcon = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const point = (x, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [x, 0]}});
+                const m = new mod.Map({container: el, renderer, center: [5, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(0, 'A'), point(10, 'B')]}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'name'], 'text-size': 16,
+                        'icon-image': ['case', ['==', ['get', 'name'], 'B'], 'bar', ''], 'icon-optional': true}}]}});
+                m.addImage('bar', {width: 160, height: 16, data: new Uint8Array(160 * 16 * 4).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const ask = async lng => (await m.queryRenderedFeatures(m.project([lng, 0]), {layers: ['t']})).map(f => f.properties.name).sort().join('/');
+                out[renderer] = [await ask(0), await ask(10)];
+                m.remove(); el.remove();
+                // (A second label B at the point of A, with its text hidden and its icon shown, is still found on its icon,
+                // 60 pixels right of the point: the shown text there is A's.)
+                const el2 = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const m2 = new mod.Map({container: el2, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(0, 'A'), point(0, 'B')]}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'name'], 'text-size': 16,
+                        'icon-image': ['case', ['==', ['get', 'name'], 'B'], 'bar', ''], 'text-optional': true, 'icon-allow-overlap': true}}]}});
+                m2.addImage('bar', {width: 160, height: 16, data: new Uint8Array(160 * 16 * 4).fill(255)});
+                await new Promise(r => { m2.once('idle', r); setTimeout(r, 8000); });
+                const c = m2.project([0, 0]);
+                out[renderer].push((await m2.queryRenderedFeatures([c.x + 60, c.y], {layers: ['t']})).map(f => f.properties.name).sort().join('/'));
+                m2.remove(); el2.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures does not find a label on its icon that collision hid with icon-optional, and finds a shown icon under the text of another label, with both renderers (#2089)',
+            ['main', 'worker'].every(r => hiddenIcon[r].join() === 'A,B,B'), JSON.stringify(hiddenIcon));
+        // A query tests the collision boxes that placement made, each with its feature, as MapLibre GL JS does (#2586):
+        // an icon that icon-text-fit stretches 40 px around the text "A" is found 35 px right of and below its point (#2070); of
+        // two labels "Same" at one point whose icons collide, only the one whose icon is shown is found (#2098); and line text
+        // with text-translate [0, 40] is found in a band 16 px high 40 px below its line and not in one on the line (#2546).
+        const placedBoxes = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            const point = (name, text) => ({type: 'Feature', properties: {name, text}, geometry: {type: 'Point', coordinates: [0, 0]}});
+            const make = async (renderer, data, layout, paint = {}) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data}}, layers: [{id: 't', type: 'symbol', source: 'p', layout, paint}]}});
+                for (const name of ['a', 'b']) m.addImage(name, {width: 60, height: 20, data: new Uint8Array(60 * 20 * 4).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const c = m.project([0, 0]), ask = async (dx, dy, r = 0) => (await m.queryRenderedFeatures(r ? [[c.x + dx - 280, c.y + dy - r], [c.x + dx + 280, c.y + dy + r]] : [c.x + dx, c.y + dy], {layers: ['t']})).map(f => f.properties.name).sort().join('/') || '-';
+                return {ask, done: () => { m.remove(); el.remove(); }};
+            };
+            for (const renderer of ['main', 'worker']) {
+                const fit = await make(renderer, point('F', 'A'), {'text-field': ['get', 'text'], 'icon-image': 'a', 'icon-text-fit': 'both', 'icon-text-fit-padding': [40, 40, 40, 40]});
+                out[renderer] = [await fit.ask(35, 0), await fit.ask(0, 35)];
+                fit.done();
+                const same = await make(renderer, {type: 'FeatureCollection', features: [point('a', 'Same'), point('b', 'Same')]}, {'text-field': ['get', 'text'], 'icon-image': ['get', 'name'], 'icon-optional': true});
+                out[renderer].push(await same.ask(0, 0));
+                same.done();
+                const line = await make(renderer, {type: 'Feature', properties: {name: 'L'}, geometry: {type: 'LineString', coordinates: [[-20, 0], [20, 0]]}}, {'text-field': 'Line text here', 'symbol-placement': 'line'}, {'text-translate': [0, 40]});
+                out[renderer].push(await line.ask(0, 40, 8), await line.ask(0, 0, 8));
+                line.done();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures tests the collision boxes of placement: a fitted icon, the feature of a label, translated line text, with both renderers (#2586)',
+            ['main', 'worker'].every(r => placedBoxes[r].join() === 'F,F,a,L,-'), JSON.stringify(placedBoxes));
+        // Of two icons without text whose boxes collide, the hidden one is not found, at its own point or over the whole
+        // view: MapLibre GL JS finds only placed symbols (#2181).
+        const hiddenIcons = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const point = (x, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [x, 0]}});
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(0, 'A'), point(0.5, 'B')]}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'icon-image': 'sq'}}]}});
+                m.addImage('sq', {width: 32, height: 32, data: new Uint8Array(32 * 32 * 4).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const names = fs => fs.map(f => f.properties.name).sort().join('/');
+                out[renderer] = [names(await m.queryRenderedFeatures({layers: ['t']})), names(await m.queryRenderedFeatures(m.project([0.5, 0]), {layers: ['t']}))];
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures does not find an icon that collision hid, with both renderers (#2181)',
+            ['main', 'worker'].every(r => hiddenIcons[r].join() === 'A,A'), JSON.stringify(hiddenIcons));
+        // Of two identical lines with an icon each, whose icons collide, the hidden one is not found over the view, and the
+        // shown one is found on its icon and not along the whole line: MapLibre GL JS finds only placed symbols (#2243).
+        const hiddenLineIcons = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const line = name => ({type: 'Feature', properties: {name}, geometry: {type: 'LineString', coordinates: [[-30, 0], [30, 0]]}});
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line('A'), line('B')]}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': 250, 'icon-image': 'sq'}}]}});
+                m.addImage('sq', {width: 32, height: 32, data: new Uint8Array(32 * 32 * 4).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const all = await m.queryRenderedFeatures({layers: ['t']}), a = m.project([-30, 0]), b = m.project([30, 0]);
+                let found = 0, points = 0;
+                for (let x = a.x + 5; x < b.x; x += 10, points++) if ((await m.queryRenderedFeatures([x, a.y], {layers: ['t']})).length) found++;
+                out[renderer] = {all: all.length, found, points};
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures finds a line with an icon only on its shown icon, with both renderers (#2243)',
+            ['main', 'worker'].every(r => hiddenLineIcons[r].all >= 1 && hiddenLineIcons[r].found >= 2 && hiddenLineIcons[r].found <= 12), JSON.stringify(hiddenLineIcons));
+        // A label of a layer with an icon belongs to the line that made it, as in MapLibre GL JS: a street V of the same
+        // layer that crosses the label of A at its icon is not found on that icon or on a glyph of A. The text has a token (#2243).
+        const crossedLabel = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const line = (c, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'LineString', coordinates: c}});
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                // (Each line is shorter than `symbol-spacing`, so it has one label, with its point and its icon at the middle
+                // of the line. A's middle is where V crosses, and V's middle is out of view to the north. Both lie in one tile.)
+                const m = new mod.Map({container: el, renderer, center: [45, 20], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line([[25, 20], [65, 20]], 'Main street'), line([[45, 18], [45, 64]], 'V')]}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': 1000, 'text-field': '{name}', 'text-size': 16, 'icon-image': 'dot',
+                        'text-allow-overlap': true, 'icon-allow-overlap': true}}]}});
+                m.addImage('dot', {width: 8, height: 8, data: new Uint8Array(256).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const c = m.project([45, 20]), ask = async x => (await m.queryRenderedFeatures([x, c.y], {layers: ['t']})).map(f => f.properties.name).sort().join('/');
+                out[renderer] = [await ask(c.x), await ask(c.x - 20)];
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures does not find a line with an icon on the label of a line that it crosses, with both renderers (#2243)',
+            ['main', 'worker'].every(r => crossedLabel[r].join() === 'Main street,Main street'), JSON.stringify(crossedLabel));
+        // The glyph boxes of text on a line stay on the line: long text does not widen the query of a line with an icon of
+        // the same layer, a glyph belongs to the street under it and not to a street that crosses the label's middle, and
+        // on a map tilted by 60 degrees the boxes are centered on the line (#1735).
+        const lineText = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const line = (c, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'LineString', coordinates: c}}), A = line([[-40, 0], [40, 0]], 'A long label along the line');
+            const make = async (features, layout, pitch = 0) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, pitch, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-size': 16, ...layout}}]}});
+                m.addImage('dot', {width: 8, height: 8, data: new Uint8Array(256).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                return {m, done: () => { m.remove(); el.remove(); }};
+            };
+            const ask = async (m, x, y) => (await m.queryRenderedFeatures([x, y], {layers: ['t']})).map(f => f.properties.name).sort().join('/');
+            const out = {};
+            let {m, done} = await make([A, line([[30, -30], [30, 30]], 'V')], {'icon-image': ['case', ['==', ['get', 'name'], 'V'], 'dot', ''], 'text-allow-overlap': true});
+            const v = m.project([30, 0]);
+            // (The icon of V is drawn at the anchor of its label, which is not at the middle of the line: find it on the line.)
+            let at = 0;
+            for (let dy = -140; dy <= 140 && !at; dy++) if (await ask(m, v.x, v.y + dy) === 'V') at = dy;
+            out.icon = [await ask(m, v.x, v.y + at), await ask(m, v.x - 50, v.y + at)];
+            done();
+            ({m, done} = await make([A], {}));
+            const a = m.project([-40, 0]), b = m.project([40, 0]), found = [];
+            for (let x = a.x; x < b.x; x++) if (await ask(m, x, a.y)) found.push(x);
+            done();
+            // (The street B crosses at the middle of the text, where the label's point is.)
+            const lng = ((found[0] + found.at(-1)) / 2 - a.x) / (b.x - a.x) * 80 - 40;
+            ({m, done} = await make([A, line([[lng, -30], [lng, 30]], 'B')], {}));
+            out.cross = await ask(m, found[0] + 3, a.y);
+            done();
+            ({m, done} = await make([A], {'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map'}, 60));
+            // (The text is found on the circles of placement, which end a little inside its first and last glyph: the column is
+            // the middle of the first circle that the row through the center of the map meets.)
+            const c = m.project([0, 0]), across = [];
+            let left = 0;
+            while (left < 600 && !await ask(m, left, c.y)) left++;
+            for (let dy = -30; dy <= 30; dy++) if (await ask(m, left + 8, c.y + dy)) across.push(dy);
+            out.pitch = [across[0], across.at(-1)];
+            done();
+            return out;
+        });
+        check('[main] queryRenderedFeatures: text on a line does not widen the query of a line with an icon, a glyph belongs to the street under it, and at pitch 60 the glyph boxes are centered on the line (#1735)',
+            lineText.icon[0] === 'V' && lineText.icon[1] === '' && lineText.cross === 'A long label along the line' && lineText.pitch[0] < -5 && Math.abs(lineText.pitch[0] + lineText.pitch[1]) <= 2, JSON.stringify(lineText));
+        // A road that comes as three lines that meet end to end has one label, and the label belongs to one of the lines, as in
+        // MapLibre GL JS (#2460). A query of the whole view finds that line once, and a query on a glyph finds it where the glyph is,
+        // also over the part of the road that is another line. (The lines lie in one tile, and the label spans all three.)
+        const roadParts = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const line = (a, b) => ({type: 'Feature', properties: {name: 'A long label along the line'}, geometry: {type: 'LineString', coordinates: [a, b]}});
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line([-40, 0], [-13, 0]), line([-13, 0], [13, 0]), line([13, 0], [40, 0])]}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-size': 16}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                // (The row through the road is scanned from end to end, because the text is found on its circles, which leave a gap
+                // between them and end inside its first and last glyph. `found` counts the hits in each of the three lines, and each line must have one.)
+                const y = m.project([0, 0]).y, found = [0, 0, 0], a = m.project([-40, 0]).x, b = m.project([40, 0]).x;
+                let most = 0;
+                for (let x = a; x < b; x += 2) {
+                    const n = (await m.queryRenderedFeatures([x, y], {layers: ['t']})).length, lng = -40 + (x - a) / (b - a) * 80;
+                    most = Math.max(most, n);
+                    if (n) found[lng < -13 ? 0 : lng < 13 ? 1 : 2]++;
+                }
+                out[renderer] = {all: (await m.queryRenderedFeatures({layers: ['t']})).length, most, found};
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures finds the label of a road that comes as several lines once, with both renderers (#2460)',
+            ['main', 'worker'].every(r => roadParts[r].all === 1 && roadParts[r].most === 1 && roadParts[r].found.every(n => n > 0)), JSON.stringify(roadParts));
+        // On the globe a query finds text on a line where its glyphs are drawn, as MapLibre GL JS does: the line between
+        // two of its points is a curve on the screen, and the glyphs lie on that curve (#1995). The map is cut into cells
+        // of 25 pixels; each cell with dark pixels of the text must be found by a query of the cell, at zoom 2.5 and across
+        // the antimeridian. (A cell next to the text can be found too, on the padding of a glyph box. Each line lies
+        // in one tile of zoom 2, or crosses the antimeridian with 60 degrees on each side, so that its text fits.)
+        const globeText = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const [name, center, coordinates, field] of [['zoom', [45, 20], [[5, 35], [85, 35]], 'A label that follows'], ['antimeridian', [180, 20], [[120, 35], [240, 35]], 'Antimeridian']]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
+                const m = new mod.Map({container: el, renderer: 'main', center, zoom: 2.5, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'globe'},
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': 1000, 'text-field': field, 'text-size': 24}, paint: {'text-color': '#000'}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600, c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, dark = new Map();
+                for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
+                    const i = (y * bmp.width + x) * 4;
+                    if (d[i + 3] > 200 && d[i] < 80 && d[i + 1] < 80 && d[i + 2] < 80) { const key = Math.floor(x / k / 25) + ',' + Math.floor(y / k / 25); dark.set(key, (dark.get(key) ?? 0) + 1); }
+                }
+                let text = 0, found = 0, others = 0;
+                for (let x = 0; x < 600; x += 25) for (let y = 0; y < 400; y += 25) {
+                    const hit = (await m.queryRenderedFeatures([[x, y], [x + 25, y + 25]], {layers: ['t']})).length > 0;
+                    if ((dark.get(x / 25 + ',' + y / 25) ?? 0) > 3 * k * k) { text++; if (hit) found++; } else if (hit) others++;
+                }
+                out[name] = {text, found, others};
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures on the globe finds text on a line in each cell where its glyphs are drawn, at zoom 2.5 and across the antimeridian (#1995)',
+            Object.values(globeText).every(r => r.text >= 5 && r.found === r.text && r.others <= 2 * r.text), JSON.stringify(globeText));
+        // On the globe without pitch, point text with `text-pitch-alignment: map` lies on the sphere (#2012), and a query
+        // finds it where it is drawn: the row and the column through its point hit no farther than 10 pixels from its
+        // dark pixels, with both renderers. (Its box for queries had the size of flat text, 16 pixels wider on each side.)
+        const globePoint = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:600px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, -28.3], zoom: 1.5, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'globe'},
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [28.3, 0]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'HHHHH', 'text-size': 24, 'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map'}, paint: {'text-color': '#000'}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600, c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                // (The dark pixels of the text, near its point: the space around the globe is not counted.)
+                const p = m.project([28.3, 0]), d = c.getImageData(0, 0, bmp.width, bmp.height).data, drawn = [1e9, 1e9, -1e9, -1e9];
+                for (let y = Math.round((p.y - 80) * k); y < (p.y + 80) * k; y++) for (let x = Math.round((p.x - 120) * k); x < (p.x + 120) * k; x++) {
+                    const i = (y * bmp.width + x) * 4;
+                    if (d[i + 3] > 200 && d[i] < 80 && d[i + 1] < 80 && d[i + 2] < 80) drawn.splice(0, 4, Math.min(drawn[0], x / k), Math.min(drawn[1], y / k), Math.max(drawn[2], x / k), Math.max(drawn[3], y / k));
+                }
+                const hit = async (x, y) => (await m.queryRenderedFeatures([x, y], {layers: ['t']})).length > 0, xs = [], ys = [];
+                for (let x = Math.round(p.x) - 120; x <= p.x + 120; x++) if (await hit(x, p.y)) xs.push(x);
+                for (let y = Math.round(p.y) - 80; y <= p.y + 80; y++) if (await hit(p.x, y)) ys.push(y);
+                out[renderer] = {drawn: drawn.map(Math.round), x: [xs[0], xs.at(-1)], y: [ys[0], ys.at(-1)]};
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures on the globe without pitch finds point text with text-pitch-alignment map where it is drawn, with both renderers (#2012)',
+            Object.values(globePoint).every(r => r.drawn[2] - r.drawn[0] > 30 && r.drawn[2] - r.drawn[0] < 200 && r.x[0] >= r.drawn[0] - 10 && r.x[1] <= r.drawn[2] + 10 && r.y[0] >= r.drawn[1] - 10 && r.y[1] <= r.drawn[3] + 10 && r.x[1] - r.x[0] > 30),
+            JSON.stringify(globePoint));
+        // On the globe at pitch 50 the top corners of the canvas are off the sphere, at latitude 51, and the middle of the
+        // top edge shows latitude 66: a query of the whole view finds the label at 60 that is drawn there, as a query at
+        // its point does (#2446). (The tiles were asked with the rectangle around the four corners only.)
+        const globeTop = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:600px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 30], zoom: 2, pitch: 50, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'globe'},
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [[0, 45], [0, 60]].map(c => ({type: 'Feature', properties: {lat: c[1]}, geometry: {type: 'Point', coordinates: c}}))}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'HH', 'text-size': 24, 'text-pitch-alignment': 'map', 'text-allow-overlap': true}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const p = m.project([0, 60]);
+                out[renderer] = {all: (await m.queryRenderedFeatures({layers: ['t']})).map(f => f.properties.lat).sort(), atPoint: (await m.queryRenderedFeatures([p.x, p.y], {layers: ['t']})).length, corner: Math.round(m.unproject([0, 0]).lat)};
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures of the whole view on the globe at pitch 50 finds a label near the top edge that is past the latitude of the corners, with both renderers (#2446)',
+            Object.values(globeTop).every(r => r.all.join() === '45,60' && r.atPoint === 1 && r.corner < 60), JSON.stringify(globeTop));
+        // On the globe each corner of an icon on the ground goes through the sphere at its own place, as in MapLibre GL JS
+        // 6.17 (served at /ml/): a red icon of 40 pixels off the center has the width and the height of MapLibre's within
+        // 1.5 pixels (2 and 3 pixels more with one frame at the anchor, #2194). With `icon-offset` neither has the
+        // perspective ratio (MapLibre's `u_is_offset`). Without it the icon is larger on the ground by the ratio, also at
+        // pitch 0 (it was 4 to 6 pixels smaller without the ratio, #2012).
+        const globeIcon = await page.evaluate(async () => {
+            const out = {};
+            for (const lib of ['ml', 'mjr']) for (const at of [[60, 45], [-50, 50]]) for (const offset of [true, false]) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:512px;height:512px'}));
+                const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type: 'globe'},
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: at}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'red', ...offset ? {'icon-offset': [0, 0]} : {}, 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map'}}]}});
+                const red = new Uint8Array(40 * 40 * 4);
+                for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
+                m.addImage('red', {width: 40, height: 40, data: red});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, box = [Infinity, Infinity, -Infinity, -Infinity];
+                for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
+                    const i = (y * bmp.width + x) * 4;
+                    if (d[i] > 200 && d[i + 1] < 100 && d[i + 2] < 100) box.splice(0, 4, Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1));
+                }
+                out[`${lib} ${at}${offset ? ' offset' : ''}`] = [(box[2] - box[0]) / k, (box[3] - box[1]) / k];
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] on the globe an icon on the ground off the center has the width and the height of MapLibre GL JS within 1.5 pixels, with and without icon-offset (#2194, #2012)',
+            ['60,45', '-50,50', '60,45 offset', '-50,50 offset'].every(at => globeIcon['ml ' + at].every((v, i) => v > 10 && Math.abs(v - globeIcon['mjr ' + at][i]) <= 1.5)), JSON.stringify(globeIcon));
+        // On the globe at pitch 0 an icon that faces the viewer far from the center is smaller by the perspective ratio, as in
+        // MapLibre GL JS 6.17: a red icon of 40 pixels 55 degrees from the center is 37 × 36 pixels there. Without the ratio it
+        // was 40 × 40 (#2201). It is so with both renderers and for an icon that needs no place among the labels
+        // (`icon-allow-overlap`, drawn by the GPU), and on Mercator at pitch 0 the icon keeps its 40 pixels.
+        const globeFacing = await page.evaluate(async () => {
+            const out = {};
+            for (const [name, lib, proj, renderer, overlap] of [['ml globe', 'ml', 'globe', 'main', false], ['ml mercator', 'ml', 'mercator', 'main', false],
+                ['main', 'mjr', 'globe', 'main', false], ['worker', 'mjr', 'globe', 'worker', false], ['overlap', 'mjr', 'globe', 'main', true], ['mercator', 'mjr', 'mercator', 'main', false]]) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:512px;height:512px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type: proj},
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: proj === 'globe' ? [55, 0] : [40, 0]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'red', ...overlap ? {'icon-allow-overlap': true, 'icon-ignore-placement': true} : {}}}]}});
+                const red = new Uint8Array(40 * 40 * 4);
+                for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
+                m.addImage('red', {width: 40, height: 40, data: red});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, box = [Infinity, Infinity, -Infinity, -Infinity];
+                for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
+                    const i = (y * bmp.width + x) * 4;
+                    if (d[i] > 200 && d[i + 1] < 100 && d[i + 2] < 100) box.splice(0, 4, Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1));
+                }
+                out[name] = [(box[2] - box[0]) / k, (box[3] - box[1]) / k];
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] on the globe at pitch 0 an icon that faces the viewer 55 degrees from the center has the size of MapLibre GL JS within 1 pixel, and 40 pixels on Mercator (#2201)',
+            globeFacing['ml globe'].every(v => v < 39) && ['main', 'worker', 'overlap'].every(n => globeFacing[n].every((v, i) => Math.abs(v - globeFacing['ml globe'][i]) <= 1))
+            && globeFacing.mercator.every((v, i) => v === 40 && globeFacing['ml mercator'][i] === 40), JSON.stringify(globeFacing));
+        // A large icon on the ground far from the center of the globe has each corner where MapLibre GL JS 6.17 projects it:
+        // a red icon of 60 pixels at pitch 40 and one of 100 pixels at pitch 0 have the width and the height of MapLibre's
+        // within 1.5 pixels, with both renderers. (With corners from the frame at the center of the icon, they were 5 to 12
+        // pixels larger, #2297.)
+        const globeBigIcon = await page.evaluate(async () => {
+            const out = {};
+            for (const [lib, renderer] of [['ml', 'main'], ['mjr', 'main'], ['mjr', 'worker']]) for (const [at, pitch, size] of [[[-60, 20], 40, 60], [[-75, 30], 0, 100]]) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:512px;height:512px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 1, pitch, attributionControl: false, fadeDuration: 0, canvasContextAttributes: {preserveDrawingBuffer: true}, style: {version: 8, projection: {type: 'globe'},
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: at}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'red', 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map'}}]}});
+                const red = new Uint8Array(size * size * 4);
+                for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
+                m.addImage('red', {width: size, height: size, data: red});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, box = [Infinity, Infinity, -Infinity, -Infinity];
+                for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
+                    const i = (y * bmp.width + x) * 4;
+                    if (d[i] > 200 && d[i + 1] < 100 && d[i + 2] < 100) box.splice(0, 4, Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1));
+                }
+                out[`${lib} ${renderer} ${at}`] = [(box[2] - box[0]) / k, (box[3] - box[1]) / k];
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] on the globe a large icon on the ground far from the center has the width and the height of MapLibre GL JS within 1.5 pixels, with both renderers (#2297)',
+            ['-60,20', '-75,30'].every(at => globeBigIcon['ml main ' + at].every((v, i) => v > 10 && ['main', 'worker'].every(r => Math.abs(v - globeBigIcon[`mjr ${r} ${at}`][i]) <= 1.5))), JSON.stringify(globeBigIcon));
+        // With `text-pitch-alignment: map` the query box of an icon on the ground has its corners where MapLibre GL JS 6.17
+        // projects them: the edges of the box of a red icon of 100 pixels (left, up, right and down from its point, where
+        // `queryRenderedFeatures` still finds it) are within 1 pixel of MapLibre's, on the globe at pitch 0, 40 and 30 with
+        // a bearing, and on Mercator at pitch 40, with both renderers. It was the box that faces the viewer, off by up to
+        // 20 pixels (#2336). With the default `text-pitch-alignment` the box faces the viewer in both libraries.
+        const groundQuery = await page.evaluate(async () => {
+            const out = {};
+            const cases = [['globe', [-75, 30], 0, 0, 'map', 'viewport'], ['globe', [-60, 20], 40, 0, 'map', 'viewport'], ['globe', [-60, 20], 30, 30, 'map', 'map'],
+                ['globe', [-60, 20], 30, 30, 'map', 'viewport'], ['mercator', [-30, 10], 40, 20, 'map', 'map'], ['globe', [-75, 30], 0, 0, 'auto', 'viewport']];
+            for (const [lib, renderer] of [['ml', 'main'], ['mjr', 'main'], ['mjr', 'worker']]) for (const [proj, at, pitch, bearing, tp, ta] of cases) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:1024px;height:768px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: proj === 'globe' ? 1 : 3, pitch, bearing, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: proj},
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: at}}}},
+                    layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'red', 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map', 'text-pitch-alignment': tp, 'text-rotation-alignment': ta}}]}});
+                m.addImage('red', {width: 100, height: 100, data: new Uint8Array(100 * 100 * 4).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const p = m.project(at), hit = async (x, y) => (await m.queryRenderedFeatures([x, y], {layers: ['s']})).length > 0;
+                // (The last pixel from the point that finds the icon, in each direction: the box is convex.)
+                const edge = async (dx, dy) => { let lo = 0, hi = 150; while (hi - lo > 1) { const d = (lo + hi) >> 1; if (await hit(p.x + dx * d, p.y + dy * d)) lo = d; else hi = d; } return lo; };
+                out[`${lib} ${renderer} ${proj} ${at} ${pitch} ${bearing} ${tp} ${ta}`] = [await edge(-1, 0), await edge(0, -1), await edge(1, 0), await edge(0, 1)];
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] with text-pitch-alignment map the query box of an icon on the ground has the edges of MapLibre GL JS within 1 pixel, on the globe and on Mercator, with both renderers (#2336)',
+            Object.keys(groundQuery).filter(k => k.startsWith('ml ')).every(k => groundQuery[k].every(v => v > 5) && ['main', 'worker'].every(r => groundQuery[k.replace('ml main', 'mjr ' + r)].every((v, i) => Math.abs(v - groundQuery[k][i]) <= 1))), JSON.stringify(groundQuery));
+        // A point query finds an icon from the left edge of its collision box up to and without the right edge, and from
+        // the top edge up to and without the bottom edge, as MapLibre GL JS tests a point in a box. A 60 x 24 icon
+        // at the center of the view with icon-padding 2 has the box [-32, 32) x [-14, 14) at pitch 0 and 60, and with
+        // icon-padding 0 the box [-30, 30) x [-12, 12). Before, a point on the right or the bottom edge found it too (#2507).
+        const edgeQuery = await page.evaluate(async () => {
+            const out = {};
+            for (const [lib, renderer] of [['ml', 'main'], ['mjr', 'main'], ['mjr', 'worker']]) for (const [pitch, pad] of [[0, 2], [60, 2], [60, 0]]) {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:500px'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, pitch, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                    layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'w', 'icon-pitch-alignment': 'map', 'icon-padding': pad}}]}});
+                m.addImage('w', {width: 60, height: 24, data: new Uint8Array(60 * 24 * 4).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const w = 30 + pad, h = 12 + pad, hit = async (dx, dy) => (await m.queryRenderedFeatures([300 + dx, 250 + dy], {layers: ['s']})).length;
+                // (Left, top, right and bottom edge, and the point just inside the right and the bottom edge.)
+                out[`${lib} ${renderer} ${pitch} ${pad}`] = [await hit(-w, 0), await hit(0, -h), await hit(w, 0), await hit(0, h), await hit(w - 0.25, 0), await hit(0, h - 0.25)].join('');
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] a point query finds an icon on the left and the top edge of its box and not on the right and the bottom edge, as MapLibre GL JS, with both renderers (#2507)',
+            Object.values(edgeQuery).length === 9 && Object.values(edgeQuery).every(v => v === '110011'), JSON.stringify(edgeQuery));
+        // The array that the compat queryRenderedFeatures returns at once has the features of a symbol layer of a GeoJSON
+        // source from the answer of the engine, which knows placement: of 384 labels with text-padding 20 it has the 75 or
+        // so that are shown and not the others, and a map-aligned icon of 60 pixels on the globe at pitch 30 is found at
+        // the points where the awaited result finds it. Before, it tested the geometry: it had every label in the view, and
+        // it found the icon at 17 of 225 points (#2587, #2277, #2345).
+        const symbolsAtOnce = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            const names = fs => fs.map(f => f.properties.n).sort().join();
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:600px'}));
+                const point = i => ({type: 'Feature', properties: {n: String(i)}, geometry: {type: 'Point', coordinates: [(i % 24 - 12) * 0.0007, (Math.floor(i / 24) - 8) * 0.0005]}});
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 16, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: Array.from({length: 384}, (_, i) => point(i))}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'n'], 'text-size': 14, 'text-padding': 20}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const first = m.queryRenderedFeatures({layers: ['t']}), awaited = await m.queryRenderedFeatures({layers: ['t']}), again = m.queryRenderedFeatures({layers: ['t']});
+                out[renderer] = {first: first.length, awaited: awaited.length, again: again.length, same: names(again) === names(awaited), extra: first.filter(f => !awaited.some(a => a.properties.n === f.properties.n)).length};
+                m.remove(); el.remove();
+            }
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:1024px;height:768px'}));
+                const at = [-20, 10], m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 1, pitch: 30, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'globe'},
+                    sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: at}}}},
+                    layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'red', 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map'}}]}});
+                m.addImage('red', {width: 60, height: 60, data: new Uint8Array(60 * 60 * 4).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const p = m.project(at), counts = {first: 0, awaited: 0, again: 0, differ: 0};
+                for (let dx = -40; dx <= 40; dx += 8) for (let dy = -40; dy <= 40; dy += 8) {
+                    const q = [p.x + dx, p.y + dy], first = m.queryRenderedFeatures(q, {layers: ['s']}).length > 0, awaited = (await m.queryRenderedFeatures(q, {layers: ['s']})).length > 0, again = m.queryRenderedFeatures(q, {layers: ['s']}).length > 0;
+                    counts.first += first; counts.awaited += awaited; counts.again += again; counts.differ += again !== awaited || (first && !awaited);
+                }
+                out['globe ' + renderer] = counts;
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[compat] queryRenderedFeatures at once has the shown labels of a GeoJSON symbol layer and finds a map-aligned icon on the globe where the awaited result does, with both renderers (#2587)',
+            ['main', 'worker'].every(r => symbolsAtOnce[r].awaited > 20 && symbolsAtOnce[r].awaited < 200 && symbolsAtOnce[r].same && symbolsAtOnce[r].extra === 0
+                && symbolsAtOnce['globe ' + r].awaited > 20 && symbolsAtOnce['globe ' + r].differ === 0), JSON.stringify(symbolsAtOnce));
+        // A label with an icon and text on a curved line draws both, as MapLibre GL JS does: the icon at the anchor and
+        // the text bent along the line (#1732). The line is an arc of about 180 pixels radius with the label at its top
+        // (`line-center`), inside one tile so that no tile cuts it, and the ends of the text are lower on the screen than its middle.
+        const iconBent = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+            const arc = [];
+            for (let i = 0; i <= 60; i++) { const t = Math.PI - i / 60 * Math.PI; arc.push([11.25 + 8 * Math.cos(t), -14 + 8 * Math.sin(t)]); }
+            const m = new mod.Map({container: el, renderer: 'main', center: [11.25, -10], zoom: 4, attributionControl: false, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: arc}}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line-center', 'text-field': 'Bent text on an arc', 'text-size': 20, 'icon-image': 'dot'}, paint: {'text-color': '#000'}}]}});
+            const red = new Uint8Array(16 * 16 * 4);
+            for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
+            m.addImage('dot', {width: 16, height: 16, data: red});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+            const top = m.project([11.25, -6]), bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600;
+            const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data, reds = [], middle = [], ends = [];
+            for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
+                const i = (y * bmp.width + x) * 4, px = x / k - top.x, py = y / k;
+                if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) reds.push([px, py - top.y]);
+                else if (d[i] < 100 && d[i + 1] < 100 && d[i + 2] < 100) (Math.abs(px) < 15 ? middle : Math.abs(px) > 70 ? ends : []).push(py);
+            }
+            const mean = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : NaN;
+            m.remove(); el.remove();
+            // (The red pixels as their count and their center from the top of the arc; the mean y of the dark pixels in the middle and at the ends.)
+            return {red: reds.length, at: [mean(reds.map(p => p[0])), mean(reds.map(p => p[1]))].map(Math.round), middle: [middle.length, Math.round(mean(middle))], ends: [ends.length, Math.round(mean(ends))]};
+        });
+        check('[main] an icon with text on a curved line draws the icon at the anchor and the text bent along the line, as MapLibre GL JS does (#1732)',
+            iconBent.red > 100 && iconBent.at.every(v => Math.abs(v) <= 4) && iconBent.middle[0] > 20 && iconBent.ends[0] > 50 && iconBent.ends[1] - iconBent.middle[1] > 8, JSON.stringify(iconBent));
+        // A layer that comes after a symbol layer in the style draws over that layer's labels, as in MapLibre GL JS. The
+        // label is a wide black halo in the middle; a red square after it covers it, and a square before it does not.
+        const order = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const point = {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}};
+            const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}};
+            const label = {id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'MMM', 'text-size': 24}, paint: {'text-color': '#000', 'text-halo-color': '#000', 'text-halo-width': 8}};
+            const fill = {id: 'fill', type: 'fill', source: 's', paint: {'fill-color': '#f00'}};
+            const pad = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+            const middle = async layers => {
+                const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: point}, q: {type: 'geojson', data: {...point, geometry: {type: 'Point', coordinates: [-10, 0]}}}, s: {type: 'geojson', data: square}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, ...layers]}});
+                const colour = await new Promise(r => { m.once('idle', () => {
+                    const c = m.getCanvas(), at = x => { pad.drawImage(c, x, c.height / 2, 1, 1, 0, 0, 1, 1); return [...pad.getImageData(0, 0, 1, 1).data].slice(0, 3).join(); };
+                    const centre = at(c.width / 2);
+                    r(layers.length > 2 ? centre + '/' + at(m.project([-10, 0]).x * c.width / 200) : centre);
+                }); setTimeout(() => r('no idle'), 8000); });
+                m.remove();
+                return colour;
+            };
+            // A second symbol layer after the fill, with its label on the left, also over the square (#885).
+            const left = {id: 'left', type: 'symbol', source: 'q', layout: {'text-field': 'MMM', 'text-size': 24, 'text-allow-overlap': true, 'text-ignore-placement': true}, paint: {'text-color': '#000', 'text-halo-color': '#000', 'text-halo-width': 8}};
+            const out = {fillAbove: await middle([label, fill]), fillBelow: await middle([fill, label]), fillBetween: await middle([label, fill, left])};
+            el.remove();
+            return out;
+        });
+        check('[main] a fill layer after a symbol layer draws over its labels, and a fill layer before it draws under them', order.fillAbove === '255,0,0' && order.fillBelow === '0,0,0', JSON.stringify(order));
+        check('[main] a fill layer between two symbol layers draws over the labels of the first and under the labels of the second (#885)', order.fillBetween === '255,0,0/0,0,0', JSON.stringify(order));
+
+        // refreshTiles with four tile workers: queries after it see the new tile, and each query goes to the worker
+        // that loaded the tile, so the tile is requested one time before the refresh and one time after it.
+        const fresh = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            // A vector tile with one layer "a" that has `n` points in the middle of the tile.
+            const point = [0x18, 1, 0x22, 5, 9, 0x80, 0x20, 0x80, 0x20];
+            const tile = n => { const layer = [0x78, 2, 0x0a, 1, 0x61, ...Array.from({length: n}, () => [0x12, point.length, ...point]).flat(), 0x28, 0x80, 0x20]; return new Uint8Array([0x1a, layer.length, ...layer]).buffer; };
+            let points = 5, requests = 0;
+            mod.addProtocol('fresh', async () => { requests++; return {data: tile(points)}; });
+            // (A worker URL of its own gives this map its own tile workers: the other maps of the page keep theirs.)
+            const m = new mod.Map({container: el, renderer: 'main', tileWorkers: 4, workerUrl: '/dist/map-jr-gl-worker.js?fresh', center: [0, 0], zoom: 1, attributionControl: false,
+                style: {version: 8, sources: {v: {type: 'vector', tiles: ['fresh://{z}/{x}/{y}'], minzoom: 0, maxzoom: 0}}, layers: [{id: 'a', type: 'circle', source: 'v', 'source-layer': 'a'}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 2000); });
+            const counts = async () => { const out = []; for (let i = 0; i < 8; i++) out.push((await m.querySource('v', [0, 0], {radius: 5})).length, (await m.queryRenderedFeatures({layers: ['a']})).length); return out; };
+            const before = await counts(), requestsBefore = requests;
+            points = 1;
+            m.refreshTiles('v');
+            // Asked at once, while the new tile loads, and again when it is on the map.
+            const during = await counts();
+            if (!m.areTilesLoaded()) await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "with four tile workers, queries after refreshTiles see the new tile"')), 30000); });
+            const requestsLoaded = requests, after = await counts();
+            m.remove(); el.remove(); mod.removeProtocol('fresh');
+            return {before, during, after, requestsBefore, requestsForQueries: requests - requestsLoaded};
+        });
+        check('[main] with four tile workers, queries after refreshTiles see the new tile, and a tile on the map is not requested again for a query',
+            fresh.before.every(n => n === 5) && fresh.during.every(n => n === 1) && fresh.after.every(n => n === 1) && fresh.requestsBefore === 1 && fresh.requestsForQueries === 0, JSON.stringify(fresh));
+    }
+}

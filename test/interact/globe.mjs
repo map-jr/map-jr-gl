@@ -1,0 +1,500 @@
+// The checks of the globe, Equal Earth and addProjection: drawing, queries, drags and pinches. test/interact.mjs
+// runs them in each renderer, on the page of the demo (see docs/development.md).
+import {browser, origin, check} from './setup.mjs';
+import {browserName} from '../launch.mjs';
+import {readFileSync} from 'node:fs';
+
+export default async function globe({page, mode}) {
+    // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
+    // a point where `project` says, turns under a drag as in MapLibre GL JS, and turns into Mercator at zoom 12.
+    // A second map on the page with Mercator is not affected.
+    {
+        const globe = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+            const box = (left) => document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:${left}px;top:0;width:400px;height:400px;z-index:50;background:#fff`}));
+            const a = box(0), b = box(450), idle = m => new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const g = window.globeMap = new mod.Map({container: a, style: {...style, projection: {type: 'globe'}}, center: [10, 45], zoom: 1, renderer, attributionControl: false});
+            const m = window.flatMap = new mod.Map({container: b, style, center: [10, 45], zoom: 1, renderer, attributionControl: false});
+            await Promise.all([idle(g), idle(m)]);
+            const pixels = async map => { const blob = await map.toBlob(); const bmp = await createImageBitmap(blob), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d'); c.drawImage(bmp, 0, 0); const at = (x, y) => [...c.getImageData(x * bmp.width, y * bmp.height, 1, 1).data]; return {corner: at(0.02, 0.02), middle: at(0.5, 0.5)}; };
+            const p = g.project([10, 45]), q = g.project([-60, 10]), back = g.unproject([q.x, q.y]).toArray().map(v => +v.toFixed(3));
+            // getBounds has the visible edge of the globe and a pole in view (MapLibre GL JS 6.17: -180, -46.81, 180, 90),
+            // and a Marker on the far side takes opacityWhenCovered and the covered class (MapLibre: 0.2).
+            g.jumpTo({center: [10, 30], zoom: 1.5});
+            const near = new mod.Marker().setLngLat([10, 30]).addTo(g), far = new mod.Marker().setLngLat([-140, 0]).addTo(g);
+            const markers = [near, far].map(k => [k.getElement().style.opacity || '1', k.getElement().classList.contains('maplibregl-marker-covered')]);
+            near.remove(); far.remove();
+            return {globe: await pixels(g), flat: await pixels(m), centre: [p.x, p.y].map(Math.round), q: [q.x, q.y], back,
+                bounds: g.getBounds().toArray().flat().map(v => +v.toFixed(2)), markers};
+        }, mode);
+        check(`[${mode}] the globe: the corners stay empty on the globe and not on Mercator, project and unproject agree, getBounds reaches the pole, and a marker on the far side is faint`,
+            globe.globe.corner[3] === 0 && globe.globe.middle[3] === 255 && globe.flat.corner[3] === 255 && globe.centre.join() === '200,200' && Math.abs(globe.back[0] + 60) < 0.01 && Math.abs(globe.back[1] - 10) < 0.01
+            && JSON.stringify(globe.markers) === '[["1",false],["0.2",true]]' && globe.bounds[0] === -180 && globe.bounds[2] === 180 && globe.bounds[3] === 90 && globe.bounds[1] < -20, JSON.stringify(globe));
+        // A drag on the globe turns it as MapLibre GL JS 6.17 does: the place under the pointer at the start ends
+        // at (180.39, 163.47), 3.5 px from the pointer, with the centre at (31.885, 27.12) and zoom 1.332 (measured with MapLibre).
+        await page.mouse.move(250, 230); await page.mouse.down(); await page.mouse.move(180, 160, {steps: 10}); await page.mouse.up();
+        await page.waitForTimeout(400);
+        const dragged = await page.evaluate(async () => {
+            const g = window.globeMap;
+            return {centre: g.getCenter().toArray(), zoom: g.getZoom()};
+        });
+        const follow = await page.evaluate(async () => {
+            const g = window.globeMap;
+            g.jumpTo({center: [10, 45], zoom: 1});
+            const at = g.unproject([250, 230]);
+            return [at.lng, at.lat];
+        });
+        await page.mouse.move(250, 230); await page.mouse.down(); await page.mouse.move(180, 160, {steps: 10});
+        // (The worker reports the camera a frame later.)
+        await page.waitForTimeout(200);
+        const held = await page.evaluate(([lng, lat]) => { const p = window.globeMap.project([lng, lat]); const c = window.globeMap.getCenter(); return [p.x, p.y, c.lng, c.lat, window.globeMap.getZoom()]; }, follow);
+        await page.mouse.up();
+        // easeTo to the north without a zoom keeps the size of the globe on the screen in each frame, and the zoom
+        // changes instead (MapLibre GL JS 6.17 ends at zoom -0.048).
+        const kept = await page.evaluate(async () => {
+            const g = window.globeMap, size = () => { const c = g.getCenter(), a = g.project([c.lng, c.lat - 0.05]), b = g.project([c.lng, c.lat + 0.05]); return Math.hypot(a.x - b.x, a.y - b.y) / 0.1; };
+            // (After each jump, the map is idle first: with the worker renderer, the end of the jump comes later.)
+            g.jumpTo({center: [10, 0], zoom: 1.5});
+            await new Promise(r => { g.once('idle', r); setTimeout(r, 15000); });
+            const s0 = size(), seen = [];
+            const moved = () => seen.push(size());
+            g.on('move', moved);
+            await new Promise(r => { g.once('moveend', r); g.easeTo({center: [10, 70], duration: 400}); });
+            g.off('move', moved);
+            const zoom = g.getZoom(), lat = g.getCenter().lat;
+            // flyTo on the globe from New York to Tokyo at zoom 10 goes out to zoom 1.171 in MapLibre GL JS 6.17 in this view of
+            // 400 by 400 pixels (the curve does not depend on the speed or the easing). The lowest zoom of the drawn frames
+            // depends on which frames are drawn (1.3135 and 1.2297 in CI, #517), so the test reads the curve at fixed
+            // parts of the flight instead: an easing that is constant puts every frame, the last one included, at that part.
+            // The lowest point is at the middle of the way (part 0.5); the parts 0.4 to 0.6 in steps of 0.005 find it to
+            // within 0.001.
+            g.jumpTo({center: [-74, 40.7], zoom: 10});
+            await new Promise(r => { g.once('idle', r); setTimeout(r, 15000); });
+            const zooms = [];
+            for (let i = 80; i <= 120; i++) {
+                const part = i / 200;
+                g.jumpTo({center: [-74, 40.7], zoom: 10});
+                await new Promise(r => { g.once('moveend', r); setTimeout(r, 15000); g.flyTo({center: [139.7, 35.7], zoom: 10, duration: 1, easing: () => part}); });
+                zooms.push(g.getZoom());
+            }
+            return {s0, min: Math.min(...seen), max: Math.max(...seen), frames: seen.length, zoom, lat, flyMin: Math.min(...zooms)};
+        });
+        check(`[${mode}] the globe: easeTo to the north without a zoom keeps the size of the globe, the zoom changes, and flyTo has the curve of MapLibre GL JS`,
+            kept.frames > 3 && kept.min > kept.s0 * 0.99 && kept.max < kept.s0 * 1.01 && Math.abs(kept.zoom - -0.048) < 0.002 && Math.abs(kept.lat - 70) < 1e-6 && Math.abs(kept.flyMin - 1.171) < 0.05, JSON.stringify(kept));
+        // A label that turns behind the globe is not drawn in the next frame (not only after the next placement and its
+        // fade, as before, when labels showed through the globe during a fast drag).
+        await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:60;background:#fff'}));
+            const style = {version: 8, projection: {type: 'globe'}, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [10, 0]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#0000ff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': 'WWW', 'text-size': 28, 'text-allow-overlap': true}, paint: {'text-color': '#ff0000'}}]};
+            const map = window.farMap = new mod.Map({container: el, style, center: [10, 0], zoom: 1, renderer, attributionControl: false});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+        }, mode);
+        const redPixels = async () => page.evaluate(async b64 => {
+            const img = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(img.width, img.height) : Object.assign(document.createElement('canvas'), {width: img.width, height: img.height})).getContext('2d');
+            c.drawImage(img, 0, 0);
+            const d = c.getImageData(0, 0, img.width, img.height).data;
+            let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 60 && d[i + 1] < 60) n++;
+            return n;
+        }, (await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 400}})).toString('base64'));
+        const front = await redPixels();
+        // (The first frame of the new camera, then two frames of the page to show it: in WebKit the frame of the worker
+        // renderer can come later than two frames of the page after jumpTo; #965.)
+        await page.evaluate(() => new Promise(r => { window.farMap.once('render', () => requestAnimationFrame(() => requestAnimationFrame(r))); window.farMap.jumpTo({center: [170, 0]}); }));
+        const back = await redPixels();
+        await page.evaluate(() => { const el = window.farMap.getContainer(); window.farMap.remove(); el.remove(); });
+        check(`[${mode}] the globe: a label that turns behind the globe is not drawn in the next frame`, front > 50 && back === 0, JSON.stringify({front, back}));
+        // A fill-extrusion layer draws on the globe at zoom 4, with its height along the normal of the sphere, and not
+        // when it is on the far side (#1429).
+        const towers = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:60'}));
+            const box = [[[8, -2], [12, -2], [12, 2], [8, 2], [8, -2]]], said = [], log = console.warn;
+            console.warn = (...a) => said.push(a.join(' '));
+            const style = {version: 8, projection: {type: 'globe'}, sources: {p: {type: 'geojson', data: {type: 'Polygon', coordinates: box}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#0000ff'}}, {id: 'x', type: 'fill-extrusion', source: 'p', paint: {'fill-extrusion-color': '#ff0000', 'fill-extrusion-height': 300000}}]};
+            const map = new mod.Map({container: el, style, center: [10, 0], zoom: 4, pitch: 50, renderer, attributionControl: false});
+            const idle = () => new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const red = async () => {
+                const bmp = await createImageBitmap(await map.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+                let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 60 && d[i] > 2 * d[i + 2]) n++;
+                return n;
+            };
+            await idle();
+            const front = await red();
+            map.jumpTo({center: [-170, 0], zoom: 1, pitch: 0});
+            await idle();
+            const back = await red();
+            console.warn = log;
+            map.remove(); el.remove();
+            return {front, back, said: said.filter(w => w.includes('globe'))};
+        }, mode);
+        check(`[${mode}] the globe: a fill-extrusion layer draws at zoom 4 without a warning, and not on the far side (#1429)`, towers.front > 2000 && towers.back === 0 && towers.said.length === 0, JSON.stringify(towers));
+        // A fill-extrusion-opacity with a value for each feature makes that building translucent, as in MapLibre GL JS,
+        // and does not darken it (#2760): over white, a red building of opacity 0.2 is light red, and of 1 is red.
+        const ddOpacity = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:200px;z-index:60'}));
+            const box = (x, o) => ({type: 'Feature', properties: {o}, geometry: {type: 'Polygon', coordinates: [[[x, -1], [x + 2, -1], [x + 2, 1], [x, 1], [x, -1]]]}});
+            const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [box(-3, 0.2), box(1, 1)]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'x', type: 'fill-extrusion', source: 'p', paint: {'fill-extrusion-color': '#ff0000', 'fill-extrusion-height': 10, 'fill-extrusion-opacity': ['get', 'o']}}]};
+            const map = new mod.Map({container: el, style, center: [0, 0], zoom: 6, renderer, attributionControl: false});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(await map.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const at = lng => { const p = map.project([lng, 0]); return [...c.getImageData(Math.round(p.x * bmp.width / 400), Math.round(p.y * bmp.height / 200), 1, 1).data]; };
+            const out = {faint: at(-2), solid: at(2)};
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] fill-extrusion-opacity for each feature: the building of 0.2 is light and not dark, the one of 1 is solid (#2760)`,
+            ddOpacity.faint[0] > 200 && ddOpacity.faint[1] > 130 && ddOpacity.faint[1] < 240 && ddOpacity.solid[0] > 150 && ddOpacity.solid[1] < 60, JSON.stringify(ddOpacity));
+        // On the globe at a pitch, queryRenderedFeatures finds an icon moved by `icon-translate` where it is drawn: the point
+        // moved in tile units, as in MapLibre GL JS (#1822). The place of a move in screen pixels is 27 pixels further down.
+        const moved = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:60'}));
+            const style = {version: 8, projection: {type: 'globe'}, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [10, 45]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'sq', 'icon-allow-overlap': true}, paint: {'icon-translate': [0, 60]}}]};
+            const map = new mod.Map({container: el, style, center: [10, 45], zoom: 5, pitch: 60, renderer, attributionControl: false});
+            map.addImage('sq', {width: 16, height: 16, data: new Uint8Array(16 * 16 * 4).map((_, i) => i % 4 === 0 ? 0 : 255)});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(await map.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data, k = bmp.width / 400;
+            let sx = 0, sy = 0, n = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 2] > 200) { sx += (i / 4) % bmp.width; sy += Math.floor(i / 4 / bmp.width); n++; }
+            const x = sx / n / k, y = sy / n / k, found = async (px, py) => (await map.queryRenderedFeatures([[px - 2, py - 2], [px + 2, py + 2]], {layers: ['i']})).length;
+            const result = {drawn: [Math.round(x), Math.round(y)], atDrawn: await found(x, y), atScreen: await found(200, 260)};
+            map.remove(); el.remove();
+            return result;
+        }, mode);
+        check(`[${mode}] the globe: queryRenderedFeatures finds an icon moved by icon-translate where it is drawn (#1822)`, moved.drawn[1] > 220 && moved.drawn[1] < 245 && moved.atDrawn === 1 && moved.atScreen === 0, JSON.stringify(moved));
+        // A line at 88° N or S is clamped to the edge of the world at 85.05°, and on the globe the tile of the first or the
+        // last row also draws the half of its width that lies in the cap of the pole, as MapLibre GL JS 6.17 does (#2307).
+        // The line was half as wide before (396 pixels of ink, and 797 in MapLibre). On Mercator the edge of the world
+        // still clips it, and a line at 84° is not affected.
+        const poleLine = (lib, proj, lat) => page.evaluate(async ([lib, renderer, proj, lat]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:60'}));
+            const coords = Array.from({length: 73}, (_, i) => [-180 + i * 5, lat]);
+            const style = {version: 8, projection: {type: proj}, sources: {s: {type: 'geojson', data: {type: 'LineString', coordinates: coords}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}, {id: 'l', type: 'line', source: 's', paint: {'line-color': '#fff', 'line-width': 2}}]};
+            const map = new mod.Map({container: el, style, center: [0, Math.sign(lat) * 85], zoom: 2, renderer, attributionControl: false, canvasContextAttributes: {preserveDrawingBuffer: true}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const blob = lib === 'ml' ? await (await fetch(map.getCanvas().toDataURL())).blob() : await map.toBlob();
+            const bmp = await createImageBitmap(blob), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+            let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 60) n++;
+            map.remove(); el.remove();
+            return n;
+        }, [lib, mode, proj, lat]).catch(e => String(e));
+        const poleInk = {};
+        for (const [proj, lat] of [['globe', 88], ['globe', -88], ['globe', 84], ['mercator', 88]]) for (const lib of ['ours', 'ml']) poleInk[`${lib} ${proj} ${lat}`] = await poleLine(lib, proj, lat);
+        check(`[${mode}] the globe: a line north of 85.05° N or south of 85.05° S has the width of MapLibre GL JS within 2%, and Mercator clips it at the edge of the world (#2307)`,
+            ['globe 88', 'globe -88', 'globe 84', 'mercator 88'].every(k => poleInk['ml ' + k] > 200 && Math.abs(poleInk['ours ' + k] - poleInk['ml ' + k]) <= poleInk['ml ' + k] * 0.02)
+            && poleInk['ml globe 88'] > poleInk['ml mercator 88'] * 2, JSON.stringify(poleInk));
+        // On a pitched Mercator map icon-translate moves the point in tile units, as in MapLibre GL JS: [0, 60] at pitch 60
+        // moves the icon about 27 pixels down the screen, not 60 (#2021). The anchor `viewport` does the same.
+        const pitched = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            for (const anchor of ['map', 'viewport']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:60'}));
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [10, 45]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'sq', 'icon-allow-overlap': true}, paint: {'icon-translate': [0, 60], 'icon-translate-anchor': anchor}}]};
+                const map = new mod.Map({container: el, style, center: [10, 45], zoom: 12, pitch: 60, renderer, attributionControl: false});
+                map.addImage('sq', {width: 16, height: 16, data: new Uint8Array(16 * 16 * 4).map((_, i) => i % 4 === 0 ? 0 : 255)});
+                await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+                const bmp = await createImageBitmap(await map.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, k = bmp.width / 400;
+                let sx = 0, sy = 0, n = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 2] > 200) { sx += (i / 4) % bmp.width; sy += Math.floor(i / 4 / bmp.width); n++; }
+                const x = sx / n / k, y = sy / n / k, found = async (px, py) => (await map.queryRenderedFeatures([[px - 2, py - 2], [px + 2, py + 2]], {layers: ['i']})).length;
+                out[anchor] = {drawn: [Math.round(x), Math.round(y)], atDrawn: await found(x, y), atPixels: await found(200, 260)};
+                map.remove(); el.remove();
+            }
+            return out;
+        }, mode);
+        check(`[${mode}] a pitched Mercator map: icon-translate moves an icon in tile units, and queryRenderedFeatures finds it there (#2021)`, Object.values(pitched).every(m => Math.abs(m.drawn[0] - 200) < 3 && m.drawn[1] > 220 && m.drawn[1] < 245 && m.atDrawn === 1 && m.atPixels === 0), JSON.stringify(pitched));
+        // Near the bottom of a map with pitch 85 the ground is near the camera, and icon-translate [20, 20] moves an icon
+        // by about 80 pixels to the right: queryRenderedFeatures finds it there too (#2021).
+        const near = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:700px;z-index:60'}));
+            const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [10, 45]}}},
+                layers: [{id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'sq', 'icon-allow-overlap': true}, paint: {'icon-translate': [20, 20]}}]};
+            const map = new mod.Map({container: el, style, center: [10, 45], zoom: 14, pitch: 85, maxPitch: 85, renderer, attributionControl: false});
+            map.addImage('sq', {width: 16, height: 16, data: new Uint8Array(16 * 16 * 4).fill(255)});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const at = map.unproject([200, 630]);
+            map.getSource('p').setData({type: 'Point', coordinates: [at.lng, at.lat]});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            // (Where the GPU draws the icon: the point moved by tile units and projected again.)
+            const ws = 512 * 2 ** 14, mx = (at.lng + 180) / 360 + 20 / ws, my = (1 - Math.log(Math.tan(Math.PI / 4 + at.lat * Math.PI / 360)) / Math.PI) / 2 + 20 / ws;
+            const drawn = map.project([mx * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * my))) * 180 / Math.PI]);
+            const result = {drawn: [Math.round(drawn.x), Math.round(drawn.y)], found: (await map.queryRenderedFeatures([drawn.x, drawn.y], {layers: ['i']})).length};
+            map.remove(); el.remove();
+            return result;
+        }, mode);
+        check(`[${mode}] a map with pitch 85: queryRenderedFeatures finds an icon moved by icon-translate near the bottom of the view (#2021)`, near.drawn[0] > 260 && near.found === 1, JSON.stringify(near));
+        // #2638: on a pitched map, the query box of an icon along a line adds `icon-padding` on the ground, as MapLibre GL JS
+        // does, so it is flatter than the padding on the screen. MapLibre GL JS (20 x 20 icon, padding 10, zoom 4, pitch 60) hits
+        // 39 x 17 pixels for the line far from the camera and 42 x 22 pixels for the line near it.
+        const linePad = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:500px;z-index:60'}));
+            const line = (name, lat) => ({type: 'Feature', properties: {name}, geometry: {type: 'LineString', coordinates: [[-2, lat], [2, lat]]}});
+            const map = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [line('far', 4), line('near', -2)]}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': 1000, 'icon-image': 'sq', 'icon-allow-overlap': true, 'icon-padding': 10}}]}});
+            map.addImage('sq', {width: 20, height: 20, data: new Uint8Array(20 * 20 * 4).fill(255)});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const hit = async (x, y, n) => (await map.queryRenderedFeatures([x, y], {layers: ['t']})).some(f => f.properties.name === n);
+            const out = {};
+            for (const [n, lat] of [['far', 4], ['near', -2]]) {
+                const c = map.project([0, lat]);
+                let f = null;
+                for (let dy = -30; dy <= 30 && !f; dy += 2) for (let dx = -40; dx <= 40 && !f; dx += 2) if (await hit(c.x + dx, c.y + dy, n)) f = [c.x + dx, c.y + dy];
+                if (!f) { out[n] = null; continue; }
+                let x0 = f[0], x1 = f[0], y0 = f[1], y1 = f[1];
+                while (await hit(x0 - 1, f[1], n)) x0--; while (await hit(x1 + 1, f[1], n)) x1++;
+                while (await hit(f[0], y0 - 1, n)) y0--; while (await hit(f[0], y1 + 1, n)) y1++;
+                out[n] = [x1 - x0 + 1, y1 - y0 + 1];
+            }
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] compat: the query box of a line icon on a pitched map adds icon-padding on the ground, as MapLibre GL JS (#2638)`,
+            linePad.far && linePad.near && Math.abs(linePad.far[0] - 39) <= 1 && Math.abs(linePad.far[1] - 17) <= 1 && Math.abs(linePad.near[0] - 42) <= 1 && Math.abs(linePad.near[1] - 22) <= 1, JSON.stringify(linePad));
+        // A vertical label (`text-writing-mode`) is found at a point inside its column, below and above the point of the
+        // feature, and not beside the column (#1009). The text is 4 ideographs of 24 pixels: a column 24 wide and 96 tall.
+        const column = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:60'}));
+            const map = new mod.Map({container: el, renderer, center: [0, 0], zoom: 4, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {name: 'v'}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': '地図地図', 'text-size': 24, 'text-writing-mode': ['vertical'], 'text-allow-overlap': true}}]}});
+            await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+            const c = map.project([0, 0]), hit = async (dx, dy) => (await map.queryRenderedFeatures([c.x + dx, c.y + dy], {layers: ['t']})).length;
+            const out = {below: await hit(0, 40), above: await hit(0, -40), beside: await hit(40, 0)};
+            map.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] compat: queryRenderedFeatures finds a vertical label in its column and not beside it (#1009)`, column.below === 1 && column.above === 1 && column.beside === 0, JSON.stringify(column));
+        // On a pitched map circle-translate moves the center of a circle in tile units for both anchors, as MapLibre GL JS
+        // does: [0, 60] at pitch 60 draws the circle about 32 pixels below its point, not 60 (#644). The places are those
+        // that MapLibre GL JS 5 draws (measured): (200, 232.4) at bearing 0 with `map` and at bearing 30 with
+        // `viewport`, and (232, 227.5) at bearing 30 with `map`.
+        const circles = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            for (const [bearing, anchor] of [[0, 'map'], [30, 'map'], [30, 'viewport']]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:60'}));
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [10, 45]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 6, 'circle-color': '#0000ff', 'circle-translate': [0, 60], 'circle-translate-anchor': anchor}}]};
+                const map = new mod.Map({container: el, style, center: [10, 45], zoom: 5, pitch: 60, bearing, renderer, attributionControl: false});
+                await new Promise(r => { map.once('idle', r); setTimeout(r, 15000); });
+                const bmp = await createImageBitmap(await map.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, k = bmp.width / 400;
+                let sx = 0, sy = 0, n = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 2] > 200) { sx += (i / 4) % bmp.width; sy += Math.floor(i / 4 / bmp.width); n++; }
+                const x = sx / n / k, y = sy / n / k, found = async (px, py) => (await map.queryRenderedFeatures([[px - 2, py - 2], [px + 2, py + 2]], {layers: ['c']})).length;
+                out[`${bearing} ${anchor}`] = {drawn: [+x.toFixed(1), +y.toFixed(1)], atDrawn: await found(x, y)};
+                map.remove(); el.remove();
+            }
+            return out;
+        }, mode);
+        const near1 = ([x, y], [ex, ey]) => Math.abs(x - ex) < 1.5 && Math.abs(y - ey) < 1.5;
+        check(`[${mode}] a pitched map: circle-translate moves a circle in tile units for both anchors, as MapLibre GL JS, and queryRenderedFeatures finds it there (#644)`,
+            near1(circles['0 map'].drawn, [200, 232.4]) && near1(circles['30 map'].drawn, [232, 227.5]) && near1(circles['30 viewport'].drawn, [200, 232.4]) && Object.values(circles).every(m => m.atDrawn === 1), JSON.stringify(circles));
+        // A loaded Mercator map that switches to the globe waits for the cut tiles, and then draws the globe.
+        const switched = await page.evaluate(async () => {
+            const m = window.flatMap, t0 = performance.now();
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            m.setProjection({type: 'globe'});
+            await new Promise(r => setTimeout(r, 50));
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(await m.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const corner = c.getImageData(2, 2, 1, 1).data[3];
+            m.setProjection({type: 'mercator'});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            return {corner, ms: Math.round(performance.now() - t0)};
+        });
+        check(`[${mode}] the globe: a loaded Mercator map switches to the globe once its tiles are cut, and draws the globe`, switched.corner === 0, JSON.stringify(switched));
+        const zoomed = await page.evaluate(async () => {
+            const g = window.globeMap; g.jumpTo({center: [10, 45], zoom: 12.5}); await new Promise(r => { g.once('idle', r); setTimeout(r, 15000); });
+            const p = g.project([10.01, 45]), m = window.flatMap; m.jumpTo({center: [10, 45], zoom: 12.5});
+            const q = m.project([10.01, 45]);
+            for (const map of [g, m]) { const el = map.getContainer(); map.remove(); el.remove(); }
+            return Math.hypot(p.x - q.x, p.y - q.y);
+        });
+        check(`[${mode}] the globe: a drag turns the globe as in MapLibre GL JS, and at zoom 12.5 the globe is Mercator`,
+            Math.hypot(held[0] - 180.39, held[1] - 163.47) < 0.5 && Math.hypot(held[2] - 31.885, held[3] - 27.12) < 0.05 && Math.abs(held[4] - 1.332) < 0.005 && dragged.centre[0] !== 10 && zoomed < 1e-6, JSON.stringify({held, dragged, zoomed}));
+        // The pointer moves of one frame are applied together in the frame, as in MapLibre GL JS 6.17 (served at /ml/):
+        // a drag near the edge of the globe with four moves per frame ends where MapLibre ends (it ended 1.27 degrees
+        // away when each move turned the globe alone, #479).
+        const edgeDrag = lib => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 1.3, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const c = m.getCanvas(), frame = () => new Promise(r => requestAnimationFrame(() => r()));
+            // (MapLibre GL JS reads mouse events, and this library reads pointer events.)
+            const send = (type, [x, y]) => {
+                const o = {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window};
+                c.dispatchEvent(lib === 'ml' ? new MouseEvent(type.replace('pointer', 'mouse'), o) : new PointerEvent(type, o));
+            };
+            const path = Array.from({length: 25}, (_, i) => [95 + i * 6, 200 - i * 3]);
+            send('pointerdown', path[0]);
+            await frame();
+            for (let i = 1; i < path.length; i += 4) { for (const p of path.slice(i, i + 4)) send('pointermove', p); await frame(); }
+            // (A pause before the release, so that the drag ends without inertia.)
+            await new Promise(r => setTimeout(r, 300));
+            send('pointerup', path[24]);
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 2000); });
+            const out = m.getCenter().toArray();
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode]).catch(e => [String(e)]);
+        const edgeOurs = await edgeDrag('ours'), edgeMl = await edgeDrag('ml');
+        check(`[${mode}] the globe: the pointer moves of one frame turn the globe once, and a drag near its edge ends where MapLibre GL JS ends (#479)`,
+            edgeOurs.length === 2 && edgeMl.length === 2 && Math.hypot(edgeOurs[0] - edgeMl[0], edgeOurs[1] - edgeMl[1]) < 0.1, JSON.stringify({edgeOurs, edgeMl}));
+        // A flat projection keeps the world in view as Mercator does, on a map as tall as a phone. A drag down by 200 px
+        // at zoom 0 and 1, by mouse and by touch, leaves the zoom as it is (#2816: it went to -2, and the world grew). A
+        // zoom out by wheel and by pinch from zoom 2, several times and after a pan, ends with the world as small as at
+        // minZoom at the equator (#2815: the center went toward a pole, where the world at minZoom is up to 11 times as large).
+        {
+            await page.evaluate(async renderer => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:390px;height:680px;z-index:99'}));
+                const m = window.flatLow = new mod.Map({container: el, renderer, center: [10, 30], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            }, mode);
+            const cdp = browserName === 'chromium' && await page.context().newCDPSession(page);
+            const rest = async () => { await page.waitForTimeout(300); await page.waitForFunction(() => !window.flatLow.isMoving(), null, {polling: 50, timeout: 10000}); };
+            const state = () => page.evaluate(() => [+window.flatLow.getZoom().toFixed(3), +window.flatLow.getCenter().lat.toFixed(2)]);
+            const jump = zoom => page.evaluate(zoom => window.flatLow.jumpTo({center: [10, 30], zoom}), zoom);
+            const touch = async (from, to) => {
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: from(0)});
+                for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: to(i / 10)}); await page.waitForTimeout(16); }
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+            };
+            const drags = {};
+            for (const zoom of [0, 1]) for (const by of cdp ? ['mouse', 'touch'] : ['mouse']) {
+                await jump(zoom); await rest();
+                const before = await state();
+                if (by === 'mouse') { await page.mouse.move(195, 240); await page.mouse.down(); await page.mouse.move(195, 440, {steps: 10}); await page.mouse.up(); }
+                else await touch(() => [{x: 195, y: 240}], t => [{x: 195, y: 240 + 200 * t}]);
+                await rest();
+                drags[`${by} at zoom ${zoom}`] = [before, await state()];
+            }
+            const pan = async () => { await page.mouse.move(195, 340); await page.mouse.down(); await page.mouse.move(235, 400, {steps: 5}); await page.mouse.up(); await rest(); };
+            const outs = {};
+            for (const by of cdp ? ['wheel', 'pinch'] : ['wheel']) {
+                await jump(2); await rest();
+                outs[by] = [];
+                for (let k = 0; k < 3; k++) {
+                    // (The wheel turns over a point near the top, which moved the center toward the south pole.)
+                    if (by === 'wheel') { await page.mouse.move(195, 60); for (let i = 0; i < 15; i++) { await page.mouse.wheel(0, 200); await page.waitForTimeout(30); } }
+                    else for (let i = 0; i < 3; i++) { await touch(() => [{x: 45, y: 340, id: 1}, {x: 345, y: 340, id: 2}], t => [{x: 45 + 130 * t, y: 340, id: 1}, {x: 345 - 130 * t, y: 340, id: 2}]); await rest(); }
+                    await rest();
+                    outs[by].push(await state());
+                    await pan();
+                }
+            }
+            await page.evaluate(() => { const el = window.flatLow.getContainer(); window.flatLow.remove(); el.remove(); });
+            check(`[${mode}] Equal Earth: a drag down at zoom 0 and 1 does not change the zoom (#2816)`, Object.values(drags).every(([a, b]) => Math.abs(a[0] - b[0]) < 0.01), JSON.stringify(drags));
+            // (The world has the size of minZoom at the equator: a radius has 2 ** zoom / cos(lat) times the pixels of zoom 0.)
+            check(`[${mode}] Equal Earth: a zoom out by wheel and by pinch reaches minZoom and the smallest world each time, also after a pan (#2815)`,
+                Object.values(outs).every(s => s.every(([zoom, lat]) => zoom === -2 && Math.abs(Math.log2(Math.cos(lat * Math.PI / 180))) < 0.01)), JSON.stringify(outs));
+        }
+        // A projection of addProjection without a tile grid (#2825), Mollweide in meters with the radius of proj4, on a page
+        // of its own (the registry is per page). The map renders in the mode that it asks for: in a worker, the handler of a
+        // script of importScriptInWorkers makes the converter from the `definition`. It draws its outline (the ellipse
+        // x² / 8 + y² / 2 = 1 in units of the radius), a circle where `project` puts it, and `project` gives the point of
+        // `forward`, which `unproject` takes back. A projection without `definition`, or one that the handler refuses,
+        // moves a map in a worker to the main thread with E798. GLSL that does not compile writes E42825 with the log of
+        // the compiler of the map, and that map draws Mercator.
+        {
+            const own = await browser.newPage({viewport: {width: 1000, height: 700}}), said = [];
+            own.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') said.push(m.text()); });
+            await own.goto(`${origin}/?renderer=${mode}`);
+            const fixture = await import('../fixtures/mollweide.mjs'), handler = fixture.mollweideHandler();
+            const mollweide = readFileSync(new URL('../fixtures/mollweide.mjs', import.meta.url), 'utf8').replace('export const MOLLWEIDE =', 'window.MOLLWEIDE =').replace(/export const mollweideHandler[\s\S]*$/, '');
+            const flat = await own.evaluate(async ([renderer, fixture, handler]) => {
+                (0, eval)(fixture);
+                const {createMap, addProjection, importScriptInWorkers} = await import('/dist/map-jr-gl.js'), r = v => Math.round(v * 1000) / 1000, M = window.MOLLWEIDE;
+                addProjection(M);
+                const script = URL.createObjectURL(new Blob([handler], {type: 'text/javascript'}));
+                await importScriptInWorkers(script);
+                addProjection({...M, name: 'custom:no-definition', definition: undefined});
+                addProjection({...M, name: 'custom:refused', definition: '+proj=refused'});
+                addProjection({...M, name: 'custom:broken', glsl: 'return vec2(nope);'});
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99'}));
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [120, 50]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#00f', 'circle-radius': 4}}]};
+                const idle = m => new Promise(res => { const off = m.state.subscribe(s => { if (s.idle) { off?.(); res(); } }); setTimeout(res, 15000); });
+                const m = createMap(el, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 0}, projection: {type: M.name}, style});
+                await idle(m);
+                const pixels = async () => {
+                    const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600, cv = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), cg = cv.getContext('2d', {willReadFrequently: true});
+                    cg.drawImage(bmp, 0, 0);
+                    return (x, y) => cg.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data;
+                };
+                let at = await pixels();
+                const red = (x, y) => { const d = at(x, y); return d[0] > 128 && d[2] < 128 && d[3] > 128; }, blue = (x, y) => { const d = at(x, y); return d[2] > 128 && d[0] < 128; };
+                // (The radius of the map at zoom 0 is 512 / 2π pixels, and the meters of forward() are read on 6,371,008.8 m:
+                // the outline of a projection on 6,378,137 m is 0.11 % larger.)
+                const R = 512 / (2 * Math.PI), k = 6378137 / 6371008.8, a = 2 * Math.SQRT2 * R * k, b = Math.SQRT2 * R * k, toPx = ([x, y]) => [300 + x / 6371008.8 * R, 200 - y / 6371008.8 * R];
+                const out = {renderer: m.state.get().renderer, inside: [red(300, 200), red(300 + 0.97 * a, 200), red(300, 200 - 0.97 * b)], outside: [red(300 + 0.75 * a, 200 - 0.75 * b), red(300 + 1.03 * a, 200), red(300, 200 + 1.03 * b)]};
+                const [fx, fy] = toPx(M.projection.forward([30, 40])), p = m.project([30, 40]), c = m.project([120, 50]);
+                out.project = [r(p.x - fx), r(p.y - fy)];
+                out.circle = [blue(c.x, c.y), red(c.x + 8, c.y), red(c.x - 8, c.y), red(c.x, c.y + 8), red(c.x, c.y - 8)];
+                out.back = [[30, 40], [-120, -60], [170, 10]].map(ll => m.unproject(m.project(ll)).map((v, i) => r(v - ll[i])));
+                // (The compat entry has a registry of its own. setProjection after the load keeps the renderer.)
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                mod.addProjection(M);
+                await mod.importScriptInWorkers(script);
+                const box = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:600px;height:400px'}));
+                const cm = new mod.Map({container: box, renderer, center: [0, 0], zoom: 0, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(res => cm.once('load', res));
+                const events = [];
+                cm.on('projectiontransition', e => events.push(e.newProjection));
+                cm.setProjection({type: M.name});
+                for (let i = 0; i < 250 && Math.abs(cm.project([30, 40]).x - fx) > 0.01; i++) await new Promise(res => setTimeout(res, 20));
+                out.compat = {renderer: cm.renderer, events, project: r(cm.project([30, 40]).x - fx)};
+                cm.remove(); box.remove();
+                // (Each of these moves a map in a worker to the main thread, and the map draws them there.)
+                out.moves = [];
+                for (const name of ['custom:no-definition', 'custom:refused']) {
+                    const nbox = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:600px;height:400px'}));
+                    const n = createMap(nbox, {renderer, attribution: false, initialView: {center: [0, 0], zoom: 0}, projection: {type: name}, style});
+                    await idle(n);
+                    for (let i = 0; i < 200 && n.state.get().renderer !== 'main'; i++) await new Promise(res => setTimeout(res, 20));
+                    const q = n.project([30, 40]);
+                    out.moves.push([name, n.state.get().renderer, r(q.x - fx)]);
+                    n.destroy(); nbox.remove();
+                }
+                m.update({renderer, attribution: false, initialView: {center: [0, 0], zoom: 0}, projection: {type: 'custom:broken'}, style});
+                for (let i = 0; i < 300 && Math.abs(m.project([30, 40]).y - fy) < 1; i++) await new Promise(res => setTimeout(res, 20));
+                // (Mercator fills the view with the background, also in the corner outside the outline of Mollweide.)
+                for (let i = 0; i < 50 && !red(5, 5); i++) { at = await pixels(); if (!red(5, 5)) await new Promise(res => setTimeout(res, 100)); }
+                out.broken = {corner: red(5, 5), project: r(m.project([0, 60]).y - (200 - R * Math.log(Math.tan(Math.PI / 4 + Math.PI / 6))))};
+                m.destroy(); el.remove();
+                return out;
+            }, [mode, mollweide, handler]).catch(e => ({error: String(e)}));
+            await own.close();
+            const moved = (name, why) => flat.moves?.some(([n, renderer, dx]) => n === name && renderer === 'main' && Math.abs(dx) < 0.01) && (mode === 'main' || said.some(t => t.includes('E798') && t.includes(name) && t.includes(why)));
+            check(`[${mode}] addProjection without a tile grid: Mollweide renders in the ${mode} mode, draws its outline and a circle where project puts it, project gives the point of forward and unproject takes it back, also after setProjection in the compat entry (#2825)`,
+                flat.renderer === mode && flat.inside?.every(v => v) && flat.outside?.every(v => !v) && flat.project.every(v => Math.abs(v) < 0.01) && flat.circle[0] && flat.circle.slice(1).every(v => v) && flat.back.flat().every(v => Math.abs(v) < 0.001)
+                && flat.compat?.renderer === mode && JSON.stringify(flat.compat.events) === JSON.stringify([fixture.MOLLWEIDE.name]) && Math.abs(flat.compat.project) < 0.01, JSON.stringify({flat, said}));
+            check(`[${mode}] addProjection without a tile grid: a projection without definition, or one that the handler refuses, moves a map in a worker to the main thread with E798 (#2825)`,
+                moved('custom:no-definition', 'has no') && moved('custom:refused', 'unknown definition +proj=refused'), JSON.stringify({moves: flat.moves, said}));
+            check(`[${mode}] addProjection without a tile grid: GLSL that does not compile writes E42825 once with the log of the compiler of the map, and the map draws Mercator (#2825)`,
+                said.filter(t => t.includes('E42825')).length === 1 && said.some(t => t.includes('E42825') && t.includes('nope')) && !said.some(t => t.includes('E238')) && flat.broken?.corner && Math.abs(flat.broken.project) < 0.5, JSON.stringify({broken: flat.broken, said}));
+        }
+    }
+}

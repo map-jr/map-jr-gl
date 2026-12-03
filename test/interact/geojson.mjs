@@ -1,0 +1,288 @@
+// The checks of GeoJSON sources: setData, updateData, layer events, sourcedata of tiles, style edits.
+// test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
+import {out, check} from './setup.mjs';
+
+export default async function geojson({page, mode}) {
+    // GeoJSON source added at runtime, hit through a layer-scoped click, then replaced with setData.
+    await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0}));
+    const gj = await page.evaluate(async () => {
+        const m = window.map, box = (w, s, e, n, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]]}});
+        m.addSource('zones', {type: 'geojson', data: {type: 'FeatureCollection', features: [box(-74.012, 40.706, -74.004, 40.711, 'first')]}});
+        m.addLayer({id: 'zones-fill', type: 'fill', source: 'zones', paint: {'fill-color': '#e11', 'fill-opacity': 0.5}});
+        window.zoneClicks = [];
+        m.on('click', 'zones-fill', e => window.zoneClicks.push(e.features[0].properties.name));
+        // An array of layer ids, as in MapLibre GL JS (#245); a wrong second argument throws a message and breaks nothing.
+        window.arrayEvents = [];
+        const gone = () => window.arrayEvents.push('removed');
+        m.on('click', ['missing-layer', 'zones-fill'], e => window.arrayEvents.push('click:' + e.features[0].properties.name));
+        m.once('mouseenter', ['zones-fill'], () => window.arrayEvents.push('enter'));
+        m.on('click', ['zones-fill'], gone); m.off('click', ['zones-fill'], gone);
+        try { m.on('mouseenter', 42, () => {}); } catch (error) { window.arrayEvents.push(String(error.message) === '[map-jr-gl] E10278 https://map-jr.org/e/10278 type="mouseenter"' ? 'message' : error.message); }
+        await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "GeoJSON source, layer click event and"')), 30000); });
+        const inside = m.project([-74.008, 40.7085]), found = await m.querySource('zones', inside);
+        return {inside, found: found.map(f => f.properties.name)};
+    });
+    await page.screenshot({path: `${out}/geojson-${mode}.png`});
+    await page.mouse.move(760, 90); await page.mouse.move(gj.inside.x, gj.inside.y, {steps: 3});
+    await page.waitForFunction(() => window.arrayEvents.includes('enter'), null, {timeout: 5000}).catch(() => {});
+    await page.mouse.click(gj.inside.x, gj.inside.y);
+    await page.mouse.click(760, 90); // outside the zone: must not fire
+    await page.waitForFunction(() => window.zoneClicks.length > 0, null, {timeout: 5000}).catch(() => {});
+    const gj2 = await page.evaluate(async () => {
+        const m = window.map;
+        m.getSource('zones').setData({type: 'FeatureCollection', features: [{type: 'Feature', properties: {name: 'second'}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}}]});
+        await new Promise(r => setTimeout(r, 600));
+        return (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.type + ':' + f.properties.name);
+    });
+    check(`[${mode}] GeoJSON source, layer click event and setData`, gj.found[0] === 'first' && JSON.stringify(await page.evaluate(() => window.zoneClicks)) === '["first"]' && gj2[0] === 'Point:second', JSON.stringify({found: gj.found, clicks: await page.evaluate(() => window.zoneClicks), after: gj2}));
+    await page.waitForFunction(() => window.arrayEvents.some(e => e.startsWith('click:')), null, {timeout: 5000}).catch(() => {});
+    const arrayEvents = await page.evaluate(() => window.arrayEvents.join());
+    check(`[${mode}] on, once and off with an array of layer ids; a wrong argument gives a message`, arrayEvents === 'message,enter,click:first', arrayEvents);
+    // The pointer that leaves the canvas fires mouseleave for the layer that it was over, and the layer can be entered again (#1326).
+    await page.evaluate(async () => { // (the data of the source is the point of setData above: put the polygon back)
+        const box = {type: 'Feature', properties: {name: 'first'}, geometry: {type: 'Polygon', coordinates: [[[-74.012, 40.706], [-74.004, 40.706], [-74.004, 40.711], [-74.012, 40.711], [-74.012, 40.706]]]}};
+        await window.map.getSource('zones').setData({type: 'FeatureCollection', features: [box]}); await new Promise(r => setTimeout(r, 800));
+    });
+    await page.evaluate(() => { window.leaves = []; window.map.on('mouseleave', 'zones-fill', e => window.leaves.push('leave:' + e.features.length)); window.map.on('mouseenter', 'zones-fill', () => window.leaves.push('enter')); });
+    // (A mousemove that arrives while the query of the one before it runs is dropped, so the pointer settles on the point with a last move.)
+    const hoverTo = async () => { await page.mouse.move(760, 90); await page.mouse.move(gj.inside.x, gj.inside.y, {steps: 3}); await page.waitForTimeout(800); await page.mouse.move(gj.inside.x + 1, gj.inside.y); };
+    await hoverTo();
+    await page.waitForFunction(() => window.leaves.includes('enter'), null, {timeout: 5000}).catch(() => {});
+    // (Read at once: without the fix the next mousemove, which finds nothing under the pointer, would fire the mouseleave late.)
+    const atOnce = await page.evaluate(() => { window.map.getCanvas().dispatchEvent(new PointerEvent('pointerleave', {pointerId: window.mouseId ?? 1, pointerType: 'mouse', bubbles: false})); return window.leaves.join(); });
+    await hoverTo();
+    await page.waitForFunction(() => window.leaves.length >= 3, null, {timeout: 5000}).catch(() => {});
+    const leaves = await page.evaluate(() => window.leaves.join());
+    check(`[${mode}] layer mouseleave fires when the pointer leaves the canvas`, atOnce === 'enter,leave:0' && leaves === 'enter,leave:0,enter', atOnce + ' / ' + leaves);
+    // MapLibre's updateData: add, change and remove features of a GeoJSON source by their id.
+    const diff = await page.evaluate(async () => {
+        const m = window.map, source = m.getSource('zones'), point = (id, name, lng) => ({type: 'Feature', id, properties: {name}, geometry: {type: 'Point', coordinates: [lng, 40.7085]}});
+        await source.setData({type: 'FeatureCollection', features: [point(1, 'one', -74.008), point(2, 'two', -74.006)]});
+        source.updateData({add: [point(3, 'three', -74.004)], remove: [2], update: [{id: 1, addOrUpdateProperties: [{key: 'name', value: 'changed'}], newGeometry: {type: 'Point', coordinates: [-74.007, 40.7085]}}]});
+        const data = await m.getSource('zones').getData();
+        await new Promise(r => setTimeout(r, 600));
+        const drawn = (await m.querySource('zones', [-74.007, 40.7085], {radius: 5})).map(f => f.properties.name);
+        return {names: data.features.map(f => f.properties.name).join(), at: data.features[0].geometry.coordinates[0], drawn};
+    });
+    check(`[${mode}] GeoJSON source: updateData adds, changes and removes features by id`, diff.names === 'changed,three' && diff.at === -74.007 && diff.drawn[0] === 'changed', JSON.stringify(diff));
+    // After setData, each tile of the view fires one `sourcedata` with `tile`, as in MapLibre GL JS 6.17 (#2051). (The check
+    // reads the tiles of the zoom of the view; #2135 checks that the overview tile fires none.)
+    if (mode === 'main') {
+        const run = lib => page.evaluate(async ([lib, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const point = lng => ({type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lng, 0]}}]});
+            const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {p: {type: 'geojson', data: point(0)}},
+                layers: [{id: 'p', type: 'circle', source: 'p'}]}});
+            // (Bounded: a wait that never ends would stop the suite.)
+            const idle = await Promise.race([new Promise(r => m.once('idle', () => r(true))), new Promise(r => setTimeout(() => r(false), 15000))]);
+            const tiles = [];
+            m.on('sourcedata', e => { const c = e.tile?.tileID.canonical; if (e.sourceId === 'p' && c?.z === 2) tiles.push(`${c.z}/${c.x}/${c.y}`); });
+            m.getSource('p').setData(point(10));
+            for (let i = 0; i < 50 && (i < 10 || !m.isSourceLoaded('p')); i++) await new Promise(r => setTimeout(r, 100));
+            m.remove(); el.remove();
+            return (idle ? '' : 'no idle: ') + tiles.sort().join();
+        }, [lib, mode]);
+        const ours = await run('ours'), ml = await run('ml');
+        check('maplibre-compat: after setData, each tile of the source fires sourcedata with its tile, as MapLibre GL JS (#2051)', ours !== '' && ours === ml, JSON.stringify({ours, ml}));
+    }
+    // Only the tiles of the view fire `sourcedata` with `tile`, as in MapLibre GL JS: the zoom-0 overview tile that the
+    // engine requests after the first `idle` fires none (#2135). (The overview is requested after that `idle`, so the
+    // check waits 3 s more; a vector source with a view at zoom 3 has an overview at zoom 0.)
+    {
+        const run = lib => page.evaluate(async ([lib, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const tiles = new Set();
+            const m = new mod.Map({container: el, renderer: mode, center: [10, 10], zoom: 3, attributionControl: false, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [10, 10]}}]}}},
+                layers: [{id: 'p', type: 'circle', source: 'p'}]}});
+            m.on('sourcedata', e => { const c = e.tile?.tileID.canonical; if (e.sourceId === 'p' && c) tiles.add(`${c.z}/${c.x}/${c.y}`); });
+            // (Bounded: a wait that never ends would stop the suite.)
+            const idle = await Promise.race([new Promise(r => m.once('idle', () => r(true))), new Promise(r => setTimeout(() => r(false), 15000))]);
+            await new Promise(r => setTimeout(r, 3000));
+            m.remove(); el.remove();
+            return (idle ? '' : 'no idle: ') + [...tiles].sort().join();
+        }, [lib, mode]);
+        const ours = await run('ours'), ml = await run('ml');
+        check(`[${mode}] maplibre-compat: only the tiles of the view fire sourcedata with a tile, not the overview tile, as MapLibre GL JS (#2135)`, ours !== '' && ours === ml, JSON.stringify({ours, ml}));
+    }
+    // A reload of an expired vector tile that the server answers with 304 (not modified) fires no `sourcedata` with
+    // `tile`, as in MapLibre GL JS (#2136). (`?etag` of the demo server gives the tile `max-age=1` and an `ETag`, and
+    // answers the reload with 304; the browser gives that as a 200 with the same `ETag`. The check waits for two reloads.)
+    {
+        const run = lib => page.evaluate(async ([lib, mode]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:256px;height:256px'}));
+            const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 0, renderWorldCopies: false, attributionControl: false, style: {version: 8,
+                sources: {v: {type: 'vector', tiles: [location.origin + '/tiles/{z}/{x}/{y}.pbf?etag'], maxzoom: 0}}, layers: [{id: 'w', type: 'fill', source: 'v', 'source-layer': 'water'}]}});
+            const tiles = [];
+            m.on('sourcedata', e => { const c = e.tile?.tileID.canonical; if (e.sourceId === 'v' && c) tiles.push(`${c.z}/${c.x}/${c.y}`); });
+            // (Bounded: a wait that never ends would stop the suite.)
+            const idle = await Promise.race([new Promise(r => m.once('idle', () => r(true))), new Promise(r => setTimeout(() => r(false), 15000))]);
+            const first = tiles.length;
+            await new Promise(r => setTimeout(r, 3500));
+            m.remove(); el.remove();
+            return (idle && first ? '' : 'no first load: ') + tiles.slice(first).join();
+        }, [lib, mode]);
+        const ours = await run('ours'), ml = await run('ml');
+        check(`[${mode}] maplibre-compat: a reload of an expired tile that answers 304 fires no sourcedata with a tile, as MapLibre GL JS (#2136)`, ours === '' && ours === ml, JSON.stringify({ours, ml}));
+    }
+    // updateData on a source whose data is a URL: two diffs in a row both apply, and a newer setData is kept (#83).
+    const urlDiff = await page.evaluate(async () => {
+        const m = window.map, source = m.getSource('zones'), point = (id, name) => ({type: 'Feature', id, properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});
+        const url = URL.createObjectURL(new Blob([JSON.stringify({type: 'FeatureCollection', features: [point(1, 'one')]})], {type: 'application/json'}));
+        await source.setData(url);
+        await Promise.all([source.updateData({add: [point(2, 'two')]}), source.updateData({add: [point(3, 'three')]})]);
+        const both = (await source.getData()).features.map(f => f.properties.name).join();
+        await source.setData(url);
+        const c = source.updateData({add: [point(4, 'four')]});
+        source.setData({type: 'FeatureCollection', features: [point(5, 'newer')]});
+        await c;
+        const kept = (await source.getData()).features.map(f => f.properties.name).join();
+        return {both, kept};
+    });
+    check(`[${mode}] GeoJSON source with a URL: updateData keeps both diffs and a newer setData`, urlDiff.both === 'one,two,three' && urlDiff.kept === 'newer', JSON.stringify(urlDiff));
+    // setData with a URL: a newer setData aborts the older request, and getData uses the kept answer without a request (#83).
+    const urlReq = await page.evaluate(async () => {
+        const m = window.map, source = m.getSource('zones'), real = window.fetch, seen = [];
+        const blob = name => URL.createObjectURL(new Blob([JSON.stringify({type: 'FeatureCollection', features: [{type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}}]})], {type: 'application/json'}));
+        const first = blob('first'), second = blob('second');
+        window.fetch = (input, init) => { seen.push({url: String(input), signal: init?.signal}); return real(input, init); };
+        try {
+            const old = source.setData(first);
+            await source.setData(second);
+            await old;
+            const names = [(await source.getData()).features[0].properties.name, (await source.getData()).features[0].properties.name].join();
+            return {aborted: seen.find(s => s.url === first)?.signal?.aborted ?? null, requests: seen.filter(s => s.url === second).length, names};
+        } finally { window.fetch = real; }
+    });
+    check(`[${mode}] GeoJSON source with a URL: a newer setData aborts the older request, and getData makes no request`, urlReq.aborted === true && urlReq.requests === 1 && urlReq.names === 'second,second', JSON.stringify(urlReq));
+    // 50 calls of setData in a loop send only the last data to the tile workers (as many messages as one call), and
+    // every promise resolves (#28).
+    const many = await page.evaluate(async () => {
+        const m = window.map, source = m.getSource('zones'), point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});
+        let sent = 0;
+        const protos = [Worker.prototype, MessagePort.prototype], real = protos.map(p => p.postMessage);
+        protos.forEach((p, i) => { p.postMessage = function (msg, ...rest) { if (msg?.type === 'geojson' && msg.source === 'zones') sent++; return real[i].call(this, msg, ...rest); }; });
+        try {
+            await source.setData({type: 'FeatureCollection', features: [point('single')]});
+            await new Promise(r => setTimeout(r, 100));
+            const one = sent;
+            sent = 0;
+            const calls = [];
+            for (let i = 0; i < 50; i++) calls.push(source.setData({type: 'FeatureCollection', features: [point('n' + i)]}));
+            await Promise.all(calls);
+            await new Promise(r => setTimeout(r, 300));
+            const drawn = (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name);
+            return {one, fifty: sent, drawn};
+        } finally { protos.forEach((p, i) => { p.postMessage = real[i]; }); }
+    });
+    check(`[${mode}] GeoJSON source: 50 calls of setData in a loop send only the last data`, many.one > 0 && many.fifty === many.one && many.drawn.join() === 'n49', JSON.stringify(many));
+    // The page sends the data of setData to an engine in a worker as the bytes of its JSON, not as a clone of its
+    // objects, which the engine would read and encode again (#2981). Data that JSON refuses (a cycle, a BigInt) still
+    // gives one error each, and data after it is drawn.
+    const asBytes = await page.evaluate(async () => {
+        const m = window.map, source = m.getSource('zones'), wait = ms => new Promise(r => setTimeout(r, ms));
+        const point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});
+        const posts = [], errors = [], onError = e => errors.push(String(e.error?.message ?? e.error).slice(0, 60));
+        const real = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (msg, ...rest) { if (msg?.type === 'geojson') posts.push({bytes: msg.bytes instanceof Uint8Array, data: msg.data !== undefined}); return real.call(this, msg, ...rest); };
+        m.on('error', onError);
+        try {
+            await source.setData({type: 'FeatureCollection', features: [point('bytes')]});
+            await wait(300);
+            const drawn = (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name).join();
+            const sent = posts.splice(0);
+            const cycle = {type: 'FeatureCollection', features: [point('cycle')]}; cycle.features[0].properties.self = cycle;
+            source.setData(cycle);
+            await wait(500);
+            source.setData({type: 'FeatureCollection', features: [{...point('big'), properties: {name: 'big', n: 1n}}]});
+            await wait(500);
+            await source.setData({type: 'FeatureCollection', features: [point('after')]});
+            await wait(300);
+            const after = (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name).join();
+            return {sent, drawn, errors, after};
+        } finally { Worker.prototype.postMessage = real; m.off('error', onError); }
+    });
+    check(`[${mode}] GeoJSON source: setData sends the bytes of its JSON to an engine worker, and data that JSON refuses gives an error (#2981)`,
+        asBytes.drawn === 'bytes' && asBytes.after === 'after' && asBytes.errors.length === 2 && (mode !== 'worker' || asBytes.sent.length > 0 && asBytes.sent.every(p => p.bytes && !p.data)), JSON.stringify(asBytes));
+    // setData in the same task as addSource and addLayer is not lost: the data arrives before the engine knows the source (#244).
+    const early = await page.evaluate(async () => {
+        const m = window.map, point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});
+        m.addSource('early', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+        m.addLayer({id: 'early', type: 'circle', source: 'early'});
+        m.getSource('early').setData({type: 'FeatureCollection', features: [point('a')]});
+        m.getSource('early').setData({type: 'FeatureCollection', features: [point('b')]});
+        let names = [];
+        for (let i = 0; i < 30 && !names.length; i++) { await new Promise(r => setTimeout(r, 100)); names = (await m.querySourceFeatures('early')).map(f => f.properties.name); }
+        m.removeLayer('early'); m.removeSource('early');
+        return names;
+    });
+    check(`[${mode}] GeoJSON source: setData right after addSource and addLayer is kept`, early.join() === 'b', JSON.stringify(early));
+    // setData with the same object again, changed in place or not, sends the data again and the source loads (#8 review).
+    const sameObject = await page.evaluate(async () => {
+        const m = window.map, wait = ms => new Promise(r => setTimeout(r, ms)), x = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {name: 'a'}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}}]};
+        m.addSource('same', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+        m.addLayer({id: 'same', type: 'circle', source: 'same'});
+        await wait(500);
+        const names = async () => (await m.querySource('same', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name).join();
+        const settled = async () => { for (let i = 0; i < 30 && !m.isSourceLoaded('same'); i++) await wait(100); return m.isSourceLoaded('same'); };
+        m.getSource('same').setData(x);
+        const first = [await settled(), await names()];
+        x.features[0].properties.name = 'b';
+        m.getSource('same').setData(x);
+        const changed = [await settled(), await names()];
+        m.getSource('same').setData(x);
+        const again = [await settled(), await names()];
+        m.removeLayer('same'); m.removeSource('same');
+        return {first, changed, again};
+    });
+    check(`[${mode}] GeoJSON source: setData with the same object again sends its data and the source loads`, sameObject.first.join() === 'true,a' && sameObject.changed.join() === 'true,b' && sameObject.again.join() === 'true,b', JSON.stringify(sameObject));
+    // A paint value that is the same for the whole layer sends no GeoJSON data, and nothing to the tile workers. A new
+    // filter sends the rules of the layers to the tile workers, but not the data (#8).
+    const edit = await page.evaluate(async () => {
+        const m = window.map, count = {geojson: 0, data: 0, rules: 0, contours: 0};
+        const protos = [Worker.prototype, MessagePort.prototype], real = protos.map(p => p.postMessage);
+        protos.forEach((p, i) => { p.postMessage = function (msg, ...rest) {
+            if (msg?.type === 'geojson') count.geojson++;
+            if (msg?.type === 'style' && msg.style) count.data += Object.keys(msg.data ?? {}).length + Object.values(msg.style.sources).filter(s => s.data !== undefined).length;
+            if (msg?.type === 'style' && msg.layers) count.rules++;
+            if (msg?.type === 'contours') count.contours++;
+            return real[i].call(this, msg, ...rest);
+        }; });
+        const settle = () => new Promise(r => setTimeout(r, 300));
+        try {
+            await settle();
+            for (const k in count) count[k] = 0;
+            m.setPaintProperty('zones-fill', 'fill-color', '#0a0');
+            await settle();
+            const paint = {...count};
+            for (const k in count) count[k] = 0;
+            m.setFilter('zones-fill', ['has', 'name']);
+            await settle();
+            const filter = {...count};
+            m.setFilter('zones-fill', null);
+            await settle();
+            // 100 edits in one task compare the rules of the layers once, as one edit does: count the calls of JSON.stringify.
+            const stringify = JSON.stringify;
+            let calls = 0;
+            JSON.stringify = function (...a) { calls++; return stringify.apply(this, a); };
+            try {
+                m.setPaintProperty('zones-fill', 'fill-opacity', 0.4);
+                await Promise.resolve(); await Promise.resolve();
+                const one = calls;
+                calls = 0;
+                for (let i = 0; i < 100; i++) m.setPaintProperty('zones-fill', 'fill-opacity', 0.3 + i / 1000);
+                await Promise.resolve(); await Promise.resolve();
+                return {paint, filter, stringify: {one, hundred: calls}};
+            } finally { JSON.stringify = stringify; await settle(); }
+        } finally { protos.forEach((p, i) => { p.postMessage = real[i]; }); }
+    });
+    check(`[${mode}] A style edit sends no GeoJSON data, and the tile workers get only rules that changed`, Object.values(edit.paint).every(n => n === 0) && edit.filter.geojson === 0 && edit.filter.data === 0 && (mode === 'worker' || edit.filter.rules > 0), JSON.stringify(edit));
+    check(`[${mode}] 100 style edits in one task compare the style once`, edit.stringify.one > 0 && edit.stringify.hundred < edit.stringify.one * 2, JSON.stringify(edit.stringify));
+    await page.evaluate(() => { window.map.removeLayer('zones-fill'); window.map.removeSource('zones'); });
+}

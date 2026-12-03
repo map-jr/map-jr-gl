@@ -1,0 +1,328 @@
+// The checks of DOM marker and popup, PMTiles, resize, padding, feature state, setFilter, map events and handlers,
+// dblclick, taps, the time of a click. test/interact.mjs runs them in each renderer, on the page of the demo (see
+// docs/development.md).
+import {check, settle, idle} from './setup.mjs';
+
+export default async function events({page, mode}) {
+    // DOM marker and popup with MapLibre's API.
+    const dom = await page.evaluate(async () => {
+        const {Marker, Popup, Point} = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.map;
+        const marker = new Marker({color: '#c00'}).setLngLat([-74.0065, 40.7085]).setPopup(new Popup({offset: 30}).setText('Hello')).addTo(m);
+        marker.togglePopup();
+        const tip = marker.getElement().getBoundingClientRect(), at = m.project([-74.0065, 40.7085]);
+        const open = document.querySelector('.maplibregl-popup-content')?.textContent;
+        // `offset` is a `PointLike`: `{x, y}` moves the marker as `[x, y]` does (#208).
+        const moved = new Marker({color: '#c00', offset: {x: 7, y: -5}}).setLngLat([-74.0065, 40.7085]).addTo(m), r = moved.getElement().getBoundingClientRect();
+        const shift = [(r.left + r.right) / 2 - (tip.left + tip.right) / 2, r.bottom - tip.bottom], got = moved.setOffset([3, 4]).getOffset(), isPoint = got instanceof Point;
+        moved.remove();
+        marker.remove();
+        // The popup plays a short closing animation before it is removed. (A slow machine can take longer than the animation.)
+        for (let i = 0; i < 30 && document.querySelector('.maplibregl-marker, .maplibregl-popup'); i++) await new Promise(r => setTimeout(r, 100));
+        return {dx: Math.abs((tip.left + tip.right) / 2 - at.x), dy: Math.abs(tip.bottom - at.y), shift, got, isPoint, open, gone: !document.querySelector('.maplibregl-marker, .maplibregl-popup')};
+    });
+    check(`[${mode}] DOM Marker and Popup`, dom.dx < 1 && dom.dy < 1 && Math.abs(dom.shift[0] - 7) < 1 && Math.abs(dom.shift[1] + 5) < 1 && dom.got.x === 3 && dom.got.y === 4 && dom.isPoint && dom.open.startsWith('Hello') && dom.gone, JSON.stringify(dom));
+    // #672: a popup `offset` that is `{x, y}`, a `Point` or a point per anchor moves the popup as `[x, y]` does.
+    const popOffset = await page.evaluate(async () => {
+        const {Popup, Point} = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.map;
+        const at = (offset) => { const p = new Popup({anchor: 'bottom', offset, closeOnClick: false}).setLngLat([-74.0065, 40.7085]).setText('x').addTo(m), r = p.getElement().getBoundingClientRect(); p.remove(); return [r.left, r.bottom]; };
+        const base = at([0, 0]);
+        return [[7, -5], {x: 7, y: -5}, new Point(7, -5), {bottom: {x: 7, y: -5}}, {bottom: new Point(7, -5)}].map(o => { const r = at(o); return [Math.round(r[0] - base[0]), Math.round(r[1] - base[1])]; });
+    });
+    check(`[${mode}] Popup offset as {x, y}, a Point or a point per anchor (#672)`, popOffset.every(([dx, dy]) => dx === 7 && dy === -5), JSON.stringify(popOffset));
+
+    // A PMTiles archive as a vector source, read by range requests.
+    const pm = await page.evaluate(async () => {
+        const m = window.map;
+        m.addSource('admin', {type: 'vector', url: 'pmtiles://https://tiles.whatismyelevation.com/2025-state-county-zip.pmtiles'});
+        m.addLayer({id: 'counties', type: 'line', source: 'admin', 'source-layer': 'county_features', paint: {'line-color': '#70c', 'line-width': 2}});
+        // Adding the source first fetches the archive's header, so poll until the source answers queries.
+        for (let i = 0; i < 40; i++) {
+            const found = await m.querySource('admin', [-74.0065, 40.7085], {sourceLayers: ['county_features']});
+            if (found.length) return found.map(f => f.properties.NAME);
+            await new Promise(r => setTimeout(r, 250));
+        }
+        return [];
+    });
+    check(`[${mode}] PMTiles archive source`, pm.includes('New York'), JSON.stringify(pm));
+    await page.evaluate(() => { window.map.removeLayer('counties'); window.map.removeSource('admin'); });
+    await idle(page);
+
+    // Resizing: the canvas ends up exactly covering the container, with the map centre still in the middle.
+    await idle(page); // the camera must be at rest, or the centre legitimately changes underneath the comparison
+    const centreBefore = await page.evaluate(() => window.map.getCenter());
+    await page.setViewportSize({width: 820, height: 560});
+    await page.waitForTimeout(500);
+    const r = await page.evaluate(() => { const c = window.map.getCanvas(), b = c.getBoundingClientRect(), m = window.map.getContainer().getBoundingClientRect();
+        return {css: [b.width, b.height, b.left, b.top], box: [m.width, m.height], mid: window.map.project(window.map.getCenter()), centre: window.map.getCenter()}; });
+    check(`[${mode}] resize keeps the canvas matched to its container`, r.css[0] === 820 && r.css[1] === 560 && r.css[2] === 0 && r.css[3] === 0 && Math.abs(r.mid.x - 410) < 0.01 && Math.abs(r.mid.y - 280) < 0.01 && r.centre.lng === centreBefore.lng, JSON.stringify({css: r.css, mid: r.mid, before: centreBefore, after: r.centre}));
+    await page.setViewportSize({width: 1000, height: 700});
+    await page.waitForTimeout(300);
+    // resize() for the size that the canvas has draws no frame of its own. Five calls in one task fire `resize` five
+    // times, and the frame that follows them is drawn once, with `idle` after it.
+    await idle(page);
+    const sameSize = await page.evaluate(async () => {
+        const m = window.map, cv = m.getCanvas(), size = [cv.width, cv.height];
+        let renders = 0, resizes = 0;
+        const onRender = () => renders++, onResize = () => resizes++;
+        m.on('render', onRender); m.on('resize', onResize);
+        const done = Promise.race([new Promise(r => m.once('idle', () => r(true))), new Promise(r => setTimeout(() => r(false), 5000))]);
+        for (let i = 0; i < 5; i++) m.resize();
+        const idle = await done;
+        await new Promise(r => setTimeout(r, 200));
+        m.off('render', onRender); m.off('resize', onResize);
+        return {renders, resizes, idle, same: cv.width === size[0] && cv.height === size[1]};
+    });
+    check(`[${mode}] five calls of resize() for an unchanged size do not draw a frame each`, sameSize.idle && sameSize.resizes === 5 && sameSize.same && sameSize.renders >= 1 && sameSize.renders <= 3, JSON.stringify(sameSize));
+    // Padding: with a panel over the left 300px, the map centre is drawn in the middle of what remains.
+    const padded = await page.evaluate(async () => {
+        const m = window.map;
+        m.jumpTo({center: [-74.0065, 40.7085], zoom: 14, bearing: 0, pitch: 0});
+        m.setPadding({left: 300});
+        await new Promise(r => setTimeout(r, 300));
+        const size = m.getContainer().getBoundingClientRect(), at = m.project(m.getCenter()), pad = m.getPadding();
+        m.setPadding(0);
+        return {at, expected: [size.width / 2 + 150, size.height / 2], pad};
+    });
+    check(`[${mode}] setPadding moves the centre to the middle of the unpadded area`, Math.abs(padded.at.x - padded.expected[0]) < 0.5 && Math.abs(padded.at.y - padded.expected[1]) < 0.5 && padded.pad.left === 300, JSON.stringify(padded));
+
+    // Feature state: set, read back and removed through the API, with tiles rebuilt in the background and no errors.
+    // Tiles are built again only when a layer of the source reads feature state. (With the engine on the main thread,
+    // the requests to the tile workers leave the page, so the test can count them.)
+    const fs = await page.evaluate(async () => {
+        const m = window.map, f = {source: 'omt', sourceLayer: 'building', id: 1}, wait = ms => new Promise(r => setTimeout(r, ms));
+        const post = MessagePort.prototype.postMessage;
+        let rebuilds = 0;
+        MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.type === 'load' && message.req?.again) rebuilds++; return post.call(this, message, ...rest); };
+        for (let i = 0; i < 5; i++) { m.setFeatureState(f, {hover: i % 2 === 0}); await wait(60); }
+        m.removeFeatureState({source: 'omt'});
+        const idle = await Promise.race([new Promise(r => m.once('idle', () => r(true))), wait(3000).then(() => false)]);
+        await wait(400);
+        const unread = rebuilds;
+        m.setPaintProperty('building', 'fill-color', ['case', ['boolean', ['feature-state', 'hover'], false], '#f00', '#ddd']);
+        await wait(1500);
+        const edit = rebuilds;
+        // (The check waits for the first rebuild, for at most 5 s: a tile that is still being built for the edit above
+        // is built again when that build ends, which on a loaded machine came later than a fixed 600 ms, #328.)
+        const asked = performance.now();
+        m.setFeatureState(f, {hover: true});
+        while (rebuilds === edit && performance.now() - asked < 5000) await wait(20);
+        const read = rebuilds - edit, readMs = Math.round(performance.now() - asked);
+        // The page sends only the features that changed: with 10,000 states, one call sends one state.
+        for (let i = 0; i < 10000; i++) m.setFeatureState({source: 'omt', sourceLayer: 'building', id: 100000 + i}, {hover: true});
+        const sent = [];
+        MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.type === 'featureState') sent.push(JSON.stringify(message.states).length); return post.call(this, message, ...rest); };
+        m.setFeatureState(f, {hover: false});
+        await wait(200);
+        m.removeFeatureState({source: 'omt'});
+        MessagePort.prototype.postMessage = post;
+        m.setFeatureState(f, {hover: true}); m.setFeatureState(f, {picked: 1});
+        const both = m.getFeatureState(f);
+        m.removeFeatureState(f, 'hover');
+        const one = m.getFeatureState(f);
+        m.removeFeatureState({source: 'omt'});
+        await new Promise(r => setTimeout(r, 400));
+        // A text id on a vector source has no effect: one warning (#207). A string of digits gives no warning.
+        const warn = console.warn, warned = [];
+        console.warn = msg => warned.push(String(msg));
+        m.setFeatureState({source: 'omt', sourceLayer: 'building', id: '7'}, {hover: true});
+        m.setFeatureState({source: 'omt', sourceLayer: 'building', id: 'abc'}, {hover: true});
+        m.setFeatureState({source: 'omt', sourceLayer: 'building', id: 'def'}, {hover: true});
+        console.warn = warn;
+        m.removeFeatureState({source: 'omt'});
+        return {both, one, none: m.getFeatureState(f), unread, read, readMs, idle, sent, warned};
+    });
+    check(`[${mode}] setFeatureState with a text id on a vector source warns once`, fs.warned.length === 1 && fs.warned[0].startsWith('[map-jr-gl] E294 https://map-jr.org/e/294 source="omt" id="'), JSON.stringify(fs.warned));
+    check(`[${mode}] feature state is set, merged and removed, and the map is idle after a state that no layer reads`, fs.both.hover === true && fs.both.picked === 1 && !('hover' in fs.one) && fs.one.picked === 1 && Object.keys(fs.none).length === 0 && fs.idle, JSON.stringify(fs));
+    // A GeoJSON feature with the id '12' has the id 12 (#528). The string and the number name the same feature state, as
+    // in MapLibre GL JS 6.17.0, and '012' is another id there and here (#753).
+    const digitId = await page.evaluate(async () => {
+        const m = window.map, s = 'fs-digits', point = id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}});
+        m.addSource(s, {type: 'geojson', data: {type: 'FeatureCollection', features: [point('12')]}});
+        m.setFeatureState({source: s, id: '12'}, {on: true});
+        const r = {number: m.getFeatureState({source: s, id: 12}), string: m.getFeatureState({source: s, id: '12'}), padded: m.getFeatureState({source: s, id: '012'})};
+        m.removeFeatureState({source: s, id: '12'}, 'on');
+        r.removed = m.getFeatureState({source: s, id: 12});
+        m.removeSource(s);
+        return r;
+    });
+    check(`[${mode}] setFeatureState and removeFeatureState with the id '12' reach the GeoJSON feature whose id became 12 (#753)`,
+        digitId.number.on === true && digitId.string.on === true && Object.keys(digitId.padded).length === 0 && Object.keys(digitId.removed).length === 0, JSON.stringify(digitId));
+    if (mode === 'main') check('[main] setFeatureState builds tiles again only when a layer of the source reads feature state', fs.unread === 0 && fs.read > 0, JSON.stringify({unread: fs.unread, read: fs.read, readMs: fs.readMs}));
+    if (mode === 'main') check('[main] setFeatureState sends the tile workers only the state that changed', fs.sent.length > 0 && fs.sent[0] < 200, JSON.stringify(fs.sent));
+
+    // A new filter of one fill layer builds that layer of each tile again, and not each layer of each tile of the source.
+    // The picture is that of the new filter, and the filter of before gives the picture of before. A new filter of a
+    // symbol layer still builds each tile in full, because the labels of a tile are placed together.
+    const refilter = await page.evaluate(async () => {
+        const m = window.map, wait = ms => new Promise(r => setTimeout(r, ms)), settled = () => Promise.race([new Promise(r => m.once('idle', () => r(true))), wait(10000).then(() => false)]);
+        const pixels = async () => { const bmp = await createImageBitmap(await m.toBlob()), g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); g.drawImage(bmp, 0, 0); return g.getImageData(0, 0, bmp.width, bmp.height).data; };
+        const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) n++; return n; };
+        let done = settled();
+        m.jumpTo({center: [-74.0065, 40.7085], zoom: 14, bearing: 0, pitch: 0});
+        await done; await wait(400);
+        const before = await pixels(), was = m.getFilter('water') ?? null, places = m.getFilter('place-city');
+        // (With the engine on the main thread, the requests to the tile workers leave the page: `state.layers` names the layers of a build of some layers.)
+        const post = MessagePort.prototype.postMessage;
+        let loads = [];
+        MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.type === 'load' && message.req?.source === 'omt') loads.push(message.req.state ? message.req.state.layers.join() : 'all'); return post.call(this, message, ...rest); };
+        const out = {};
+        done = settled(); m.setFilter('water', ['==', ['get', 'no-such-property'], 1]); out.idle = await done;
+        out.filtered = loads; loads = [];
+        const none = await pixels();
+        done = settled(); m.setFilter('water', was); out.idle &&= await done;
+        out.back = loads; loads = [];
+        const again = await pixels();
+        // (The picture with a filter that no feature passes is that of the map with the layer hidden.)
+        done = settled(); m.setLayoutProperty('water', 'visibility', 'none'); await done;
+        const hidden = await pixels();
+        done = settled(); m.setLayoutProperty('water', 'visibility', 'visible'); await done;
+        loads = [];
+        done = settled(); m.setFilter('place-city', ['==', ['get', 'class'], 'city']); await done;
+        out.symbol = loads;
+        done = settled(); m.setFilter('place-city', places); await done;
+        MessagePort.prototype.postMessage = post;
+        return {...out, changed: differ(before, none), asHidden: differ(none, hidden), restored: differ(before, again)};
+    });
+    check(`[${mode}] setFilter on a fill layer draws the new filter, and the filter of before draws the picture of before`, refilter.idle && refilter.changed > 2000 && refilter.asHidden === 0 && refilter.restored === 0, JSON.stringify({idle: refilter.idle, changed: refilter.changed, asHidden: refilter.asHidden, restored: refilter.restored}));
+    if (mode === 'main') check('[main] setFilter on a fill layer builds that layer of each tile again, and a symbol layer builds each tile in full',
+        refilter.filtered.length > 0 && refilter.filtered.every(l => l === 'water') && refilter.back.length > 0 && refilter.back.every(l => l === 'water') && refilter.symbol.length > 0 && refilter.symbol.every(l => l === 'all'), JSON.stringify({filtered: refilter.filtered, back: refilter.back, symbol: refilter.symbol}));
+
+    // Map events and interaction handlers, as plugins for MapLibre use them: a listener can take a drag for itself
+    // with preventDefault(), and a handler can be turned off.
+    await page.evaluate(() => {
+        const m = window.map; m.jumpTo({center: [-74.0065, 40.7085], zoom: 14, bearing: 0, pitch: 0});
+        window.seen = {types: [], renders: 0, sourcedata: 0};
+        for (const t of ['mousedown', 'mouseup', 'mousemove', 'dblclick', 'contextmenu', 'wheel', 'mouseover', 'mouseout']) m.on(t, e => { if (!window.seen.types.includes(t)) window.seen.types.push(t); if (t === 'mousedown' && window.block) e.preventDefault(); if (t === 'wheel' && window.blockWheel) e.preventDefault(); });
+        m.on('render', () => window.seen.renders++);
+        m.on('sourcedata', e => { if (e.isSourceLoaded) window.seen.sourcedata++; });
+    });
+    await settle(page);
+    const centre = () => page.evaluate(() => { const c = window.map.getCenter(); return [c.lng, c.lat, window.map.getZoom()]; });
+    const drag = async () => { await page.mouse.move(500, 350); await page.mouse.down(); for (let i = 1; i <= 8; i++) await page.mouse.move(500 + i * 10, 350, {steps: 1}); await page.mouse.up(); await page.waitForTimeout(600); await settle(page); };
+    const c0 = await centre();
+    await page.evaluate(() => { window.block = true; }); await drag();
+    const cBlocked = await centre();
+    await page.evaluate(() => { window.block = false; window.map.dragPan.disable(); }); await drag();
+    const cOff = await centre();
+    // (A slow test machine can take longer than the wait in `drag` to start the movement: wait until the pose has changed.)
+    const changed = from => page.waitForFunction(f => { const c = window.map.getCenter(); return [c.lng, c.lat, window.map.getZoom()].join() !== f.join(); }, from, {timeout: 5000, polling: 50}).catch(() => {});
+    await page.evaluate(() => { window.map.dragPan.enable(); }); await drag(); await changed(cOff); await settle(page);
+    const cMoved = await centre();
+    await page.evaluate(() => { window.blockWheel = true; }); await page.mouse.wheel(0, -400); await page.waitForTimeout(500); await settle(page);
+    const zBlocked = (await centre())[2];
+    await page.evaluate(() => { window.blockWheel = false; }); await page.mouse.wheel(0, -400); await changed(await centre()); await page.waitForTimeout(700); await settle(page);
+    const zMoved = (await centre())[2];
+    await page.mouse.dblclick(500, 350); await page.mouse.click(500, 350, {button: 'right'}); await page.mouse.move(2000, 2000); await page.waitForTimeout(600); await settle(page);
+    // Box zoom: shift and drag zooms to the box.
+    const zBox0 = (await centre())[2];
+    await page.mouse.move(400, 250); await page.keyboard.down('Shift'); await page.mouse.down(); await page.mouse.move(500, 320, {steps: 3}); await page.mouse.move(600, 400, {steps: 3}); await page.mouse.up(); await page.keyboard.up('Shift');
+    await page.waitForTimeout(700); await settle(page);
+    const zBox = (await centre())[2];
+    await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14}));
+    await settle(page);
+    const ev = await page.evaluate(async () => {
+        const m = window.map, mod = await import('/dist/map-jr-gl-maplibre-compat.js'), b = m.getBounds();
+        return {...window.seen, lngLat: m.getCenter() instanceof mod.LngLat, bounds: b instanceof mod.LngLatBounds && b.getWest() < b.getEast() && b.contains(m.getCenter()), handler: m.scrollZoom.isEnabled() && m.boxZoom.isEnabled()};
+    });
+    check(`[${mode}] map events and handlers: preventDefault and dragPan.disable stop a drag, a wheel event can be prevented, render and sourcedata fire`,
+        cBlocked[0] === c0[0] && cOff[0] === c0[0] && cMoved[0] !== c0[0] && zBlocked === cMoved[2] && zMoved > zBlocked
+        && ['mousedown', 'mouseup', 'mousemove', 'dblclick', 'contextmenu', 'wheel', 'mouseout'].every(t => ev.types.includes(t)) && ev.renders > 5 && ev.sourcedata > 0 && ev.lngLat && ev.bounds && ev.handler && zBox > zBox0 + 1,
+        JSON.stringify({c0, cBlocked, cOff, cMoved, zBlocked, zMoved, zBox0, zBox, ...ev}));
+
+    // #765: as in MapLibre, `data` fires with `dataType: 'source'` and `e.tile` for each tile that loads.
+    const tileEvents = await page.evaluate(async () => {
+        const m = window.map, got = new Set(), drawn = new Set(), odd = 'a/b|c';
+        let bad = 0, oddTiles = 0;
+        m.addSource(odd, {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [-73.98, 40.75]}}});
+        m.addLayer({id: 'odd-765', type: 'circle', source: odd});
+        const onData = e => { if (e.dataType !== 'source' || !e.tile) return; if (e.sourceId === odd) oddTiles++; if (e.sourceId === 'omt') got.add(e.tile.tileID.canonical.key); if (e.tile.tileID.canonical.key !== `${e.tile.tileID.canonical.z}/${e.tile.tileID.canonical.x}/${e.tile.tileID.canonical.y}`) bad++; };
+        const onFrame = e => { if (e.kind === 'frame') { drawn.clear(); for (const k of [e.key].flat()) if (k.startsWith('omt|')) drawn.add(k.split('|')[1]); } };
+        m.on('data', onData); m.on('tile', onFrame); m._tileReport(true);
+        m.jumpTo({center: [-73.98, 40.75], zoom: 15});
+        await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "data events with dataType source carry e.tile for each tile that"')), 30000); });
+        m._tileReport(false); m.off('data', onData); m.off('tile', onFrame);
+        m.removeLayer('odd-765'); m.removeSource(odd);
+        return {oddTiles, got: got.size, drawn: [...drawn], missing: [...drawn].filter(k => !got.has(k)), bad};
+    });
+    check(`[${mode}] data events with dataType "source" carry e.tile for each tile that loads, also for a source id with "/" and "|"`, tileEvents.drawn.length > 0 && tileEvents.missing.length === 0 && tileEvents.bad === 0 && tileEvents.oddTiles > 0, JSON.stringify(tileEvents));
+
+    // #7: `dblclick` reaches the listener after a query of the engine. preventDefault() there still stops the zoom, and
+    // without it the map zooms. The array of queryRenderedFeatures is not an answer from before setData.
+    const dbl = async prevent => {
+        await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14})); await settle(page);
+        await page.evaluate(prevent => { window.dbl = 0; window.map.once('dblclick', e => { window.dbl++; if (prevent) e.preventDefault(); }); }, prevent);
+        await page.mouse.dblclick(500, 350); await page.waitForFunction(() => window.dbl > 0, null, {timeout: 5000}).catch(() => {}); await page.waitForTimeout(700); await settle(page);
+        return (await centre())[2];
+    };
+    const zPrevented = await dbl(true), zDouble = await dbl(false);
+    check(`[${mode}] dblclick: preventDefault() in a listener stops the zoom, and without it the map zooms in`, zPrevented === 14 && Math.abs(zDouble - 15) < 0.01, JSON.stringify({zPrevented, zDouble}));
+    // (A synthetic touch pointer on the canvas, as in gestures.mjs.)
+    await page.evaluate(() => {
+        const c = window.map.getCanvas();
+        window.touch = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true}));
+    });
+    // A touch double-tap: preventDefault() in a `dblclick` listener stops its zoom too, and `defaultPrevented` reads true.
+    const tap2 = async prevent => {
+        await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14})); await settle(page);
+        await page.evaluate(async prevent => {
+            window.dbl = 0; window.dblSeen = null;
+            window.map.once('dblclick', e => { window.dbl++; if (prevent) e.preventDefault(); window.dblSeen = e.defaultPrevented; });
+            for (let i = 0; i < 2; i++) { window.touch('pointerdown', 11, 500, 350); window.touch('pointerup', 11, 500, 350); await new Promise(r => setTimeout(r, 60)); }
+        }, prevent);
+        await page.waitForFunction(() => window.dbl > 0, null, {timeout: 5000}).catch(() => {}); await page.waitForTimeout(700); await settle(page);
+        return {z: (await centre())[2], seen: await page.evaluate(() => window.dblSeen)};
+    };
+    const tPrevented = await tap2(true), tDouble = await tap2(false);
+    check(`[${mode}] touch double-tap: preventDefault() in a dblclick listener stops the zoom and sets defaultPrevented`, tPrevented.z === 14 && tPrevented.seen === true && Math.abs(tDouble.z - 15) < 0.01 && tDouble.seen === false, JSON.stringify({tPrevented, tDouble}));
+    await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14})); await settle(page);
+    // #7: a touch tap with no hover before it: the listener reads the features of tiles at once, and the time from
+    // pointerdown to `click` is printed.
+    const tap = await page.evaluate(async () => {
+        const m = window.map, c = m.getCanvas(), r = {}, x = c.clientWidth / 2 - 70, y = c.clientHeight / 2 + 50;
+        m.once('click', e => { r.ms = Math.round(performance.now() - r.t0); r.found = [...m.queryRenderedFeatures(e.point)].filter(f => f.sourceLayer).length; });
+        // Tiles of the tap must be loaded before the tap (#2487): wait for them, and for a frame, without a query that would
+        // fill the answers that the tap is to get by itself.
+        for (let i = 0; i < 100 && !(m.areTilesLoaded() && !m.isMoving()); i++) await new Promise(f => setTimeout(f, 100));
+        await new Promise(f => requestAnimationFrame(() => f()));
+        await new Promise(f => setTimeout(f, 500)); r.t0 = performance.now(); window.touch('pointerdown', 11, x, y); await new Promise(f => setTimeout(f, 80)); window.touch('pointerup', 11, x, y);
+        await new Promise(f => setTimeout(f, 1000)); delete r.t0;
+        // The tap lands on a pin, so the demo opens a popup there that would cover the clicks of the tests below.
+        window.popup?.remove(); return r;
+    });
+    check(`[${mode}] a touch tap with no hover: a click listener reads the features of tiles at once`, tap.found > 0, JSON.stringify(tap));
+    const stale = await page.evaluate(async () => {
+        const m = window.map, idle = () => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "queryRenderedFeatures: the array is not the answer from before"')), 30000); }), at = [-74.0065, 40.7085];
+        m.jumpTo({center: at, zoom: 14});
+        m.addSource('stale', {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: at}}});
+        m.addLayer({id: 'stale-dot', type: 'circle', source: 'stale', paint: {'circle-radius': 8}});
+        await idle();
+        const p = m.project(at), ask = () => m.queryRenderedFeatures(p, {layers: ['stale-dot']});
+        const first = (await ask()).length, kept = ask().length;
+        let wait = idle(); m.getSource('stale').setData({type: 'FeatureCollection', features: []});
+        const before = ask().length; await wait;
+        const array = ask().length, awaited = (await ask()).length;
+        m.removeLayer('stale-dot'); m.removeSource('stale');
+        return {first, kept, before, array, awaited};
+    });
+    check(`[${mode}] queryRenderedFeatures: the array is not the answer from before setData`, stale.first === 1 && stale.kept === 1 && stale.before === 0 && stale.array === 0 && stale.awaited === 0, JSON.stringify(stale));
+    await settle(page);
+    // #7: `click` and `contextmenu` reach a map listener within 300 ms of the pointer event (the bounded wait for the
+    // features), not after a query of any length.
+    // The library's wait is a timer of 300 ms that it starts in the handler of the pointer event. The page starts a timer of
+    // 300 ms after it, when the same event reaches `window` (bubbling), so that the library's timer fires first in any
+    // load: a loaded machine delays both timers and a single wait for the features is not counted as late (#2486). A
+    // listener that runs after the page's timer has waited for longer than 300 ms.
+    await page.evaluate(() => {
+        window.late = {};
+        for (const [dom, ev] of [['pointerup', 'click'], ['contextmenu', 'contextmenu']]) {
+            window.addEventListener(dom, () => { setTimeout(() => { window.late[ev + 'Ref'] = performance.now(); }, 300); }, {once: true});
+            window.map.once(ev, () => { window.late[ev] = performance.now(); });
+        }
+    });
+    await page.mouse.click(500, 350); await page.mouse.click(500, 350, {button: 'right'});
+    await page.waitForFunction(() => ['click', 'contextmenu'].every(ev => window.late[ev + 'Ref'] > 0), null, {timeout: 10000}).catch(() => {});
+    const lateness = await page.evaluate(() => { const l = window.late; return {click: l.click, clickRef: l.clickRef, contextmenu: l.contextmenu, contextmenuRef: l.contextmenuRef}; });
+    check(`[${mode}] click and contextmenu: a map listener runs within 300 ms of the pointer event`,
+        ['click', 'contextmenu'].every(ev => lateness[ev] !== undefined && lateness[ev + 'Ref'] > 0 && lateness[ev] <= lateness[ev + 'Ref']), JSON.stringify(lateness));
+    await settle(page);
+}

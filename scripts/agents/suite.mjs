@@ -34,7 +34,11 @@ if (!args.length || args[0] === '--help') {
 }
 const [suite, ...suiteArgs] = args;
 if (!existsSync(path.join(root, suite))) { console.error(`suite.mjs: there is no file ${suite}. Give a path such as test/host.mjs.`); process.exit(2); }
-const usesServer = readFileSync(path.join(root, suite), 'utf8').includes('process.env.PORT');
+// (A suite can keep its checks in a folder of its name: test/interact.mjs runs the files of test/interact/, and one of
+// those reads PORT.)
+const suiteDir = path.join(root, suite.replace(/\.mjs$/, ''));
+const suiteFiles = [path.join(root, suite), ...(existsSync(suiteDir) ? readdirSync(suiteDir).filter(f => f.endsWith('.mjs')).map(f => path.join(suiteDir, f)) : [])];
+const usesServer = suiteFiles.some(f => readFileSync(f, 'utf8').includes('process.env.PORT'));
 
 /** The newest modification time of the files under `dirs` (files or folders), in milliseconds. */
 function newest(dirs) {

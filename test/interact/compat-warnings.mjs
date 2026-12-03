@@ -1,0 +1,302 @@
+// The checks of what the compat entry warns about or refuses (strict), and custom layers. test/interact.mjs runs
+// them in each renderer, on the page of the demo (see docs/development.md).
+import {check} from './setup.mjs';
+import {checkCustomLayers} from '../custom-layers.mjs';
+
+export default async function compatWarnings({page, mode}) {
+    // maplibre-compat does not accept in silence what it cannot do: options with no effect warn, style calls that MapLibre
+    // refuses fire `error`, and `strict: true` throws.
+    if (mode === 'main') {
+        const quiet = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const make = options => { const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})); return new mod.Map({container: el, renderer: 'main', attributionControl: false, style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [{id: 'bg', type: 'background'}]}, ...options}); };
+            const m = make({locale: {x: 'y'}, canvasContextAttributes: {antialias: true, preserveDrawingBuffer: true}, center: [50, 50], zoom: 3, maxBounds: [[-10, -10], [10, 10]]});
+            // The view is inside maxBounds directly after the constructor, before the engine reports the camera (MapLibre GL JS 6.17 gives [1.2109, 3.4573]).
+            const clamped = m.getCenter().toArray();
+            const options = warnings.splice(0), errors = [];
+            m.on('error', e => errors.push(e.error.message));
+            await new Promise(r => m.once('load', r));
+            // (A custom layer works on this map, made with renderer: 'main': it gives no warning. See test/custom-layers.mjs.)
+            m.addLayer({id: 'custom', type: 'custom', render() {}});
+            const custom = warnings.splice(0);
+            m.addLayer({id: 'bg', type: 'background'});
+            m.addLayer({id: 'lost', type: 'fill', source: 'nowhere'});
+            m.addSource('g', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+            m.addLayer({id: 'uses-g', type: 'fill', source: 'g'});
+            m.removeSource('g');
+            await wait(300);
+            const out = {options, custom, errors: errors.slice(), layers: m.getStyle().layers.map(l => l.id).join(), source: !!m.getSource('g'), bounds: m.getMaxBounds()?.toArray(), clamped, later: m.getCenter().toArray()};
+            // A source object in the layer becomes a source with the id of the layer, as in MapLibre GL JS (#469).
+            const line = {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-8, -8], [8, 8]]}}};
+            const given = {id: 'inline', type: 'line', source: line, paint: {'line-width': 10}};
+            m.addLayer(given);
+            m.addLayer({id: 'inline-2', type: 'circle', source: 'inline'});
+            m.addLayer({id: 'g', type: 'line', source: line});
+            await wait(600);
+            out.inline = {errors: errors.slice(4), layers: m.getStyle().layers.map(l => l.id).join(), source: m.getStyle().sources.inline?.type, of: m.getStyle().layers.find(l => l.id === 'inline')?.source,
+                drawn: m.queryRenderedFeatures({layers: ['inline']}).length, kept: given.source === line};
+            // The option projection has no effect, as in MapLibre GL JS 6.17 (#463): one warning, and Mercator.
+            const projected = make({projection: {type: 'globe'}});
+            await new Promise(r => projected.once('load', r));
+            out.projected = [projected.getProjection()?.type ?? 'none', warnings.splice(0).filter(w => w.includes('the option projection has no effect')).length];
+            // The debug drawing is not available (#752): showCollisionBoxes = true warns once, false does not warn.
+            projected.showTileBoundaries = false;
+            projected.showCollisionBoxes = true; projected.showCollisionBoxes = true;
+            out.debugDraw = [projected.showCollisionBoxes, warnings.splice(0).filter(w => w.startsWith('[map-jr-gl] E2145 showCollisionBoxes has no effect')).length, warnings.length];
+            // The options of the drag handlers have no effect (#673): one warning each, and the handlers are on.
+            const dragged = make({dragPan: {linearity: 0.5}, dragRotate: {around: 'center'}, rotateSpeed: 2, pitchSpeed: 1, aroundCenter: false});
+            dragged.dragPan.disable(); dragged.dragPan.enable({maxSpeed: 1}); dragged.dragPan.enable({maxSpeed: 1}); dragged.dragRotate.enable({movement: 'linear'}); dragged.dragRotate.enable();
+            out.drag = [dragged.dragPan.isEnabled(), dragged.dragRotate.isEnabled(), warnings.splice(0).filter(w => /^\[map-jr-gl\] .*(dragPan|dragRotate|rotateSpeed|pitchSpeed|aroundCenter).* has no effect/.test(w)).length, warnings.length];
+            const draggedPlain = make({dragPan: true, rotateSpeed: 0.8, pitchSpeed: -0.5, aroundCenter: true});
+            draggedPlain.dragPan.enable(); draggedPlain.dragRotate.enable(true);
+            out.drag.push(warnings.splice(0).length);
+            // A misspelled option of MapLibre GL JS warns once with the closest name, and the props of a wrapper (react-map-gl) do not warn (#2272); terrainSkirtLength (#1788) and localIdeographFontFamily (#1789) have no effect and warn once.
+            const unknown = make({children: [], initialViewState: {zoom: 1}, mapLib: 1, mapStyle: 'x', onLoad: () => {}, fadeDuraton: 5, terrainSkirtLength: 'none', localIdeographFontFamily: 'monospace'});
+            unknown.setStyle({version: 8, sources: {}, layers: []}, {localIdeographFontFamily: false});
+            unknown.setStyle({version: 8, sources: {}, layers: []}, {localIdeographFontFamily: false});
+            const own = warnings.splice(0).filter(w => w.startsWith('[map-jr-gl] '));
+            const knownPlain = make({terrainSkirtLength: 'auto', localIdeographFontFamily: 'sans-serif', centerClampedToGround: true, strict: false});
+            knownPlain.setStyle({version: 8, sources: {}, layers: []}, {localIdeographFontFamily: 'sans-serif'});
+            out.unknown = {own, plain: warnings.splice(0).length};
+            // `fonts` and `addFonts()` take an object of font faces: an array warns once with the object to write, and an object does not (#2265).
+            const fonts = make({fonts: [{family: 'Open Sans', src: '/x.woff2'}]});
+            fonts.addFonts([{family: 'Open Sans', src: '/x.woff2'}]); fonts.addFonts('/x.woff2'); fonts.addFonts({'Open Sans': '/x.woff2'});
+            const fontsGood = make({fonts: {'Open Sans': [{url: '/x.woff2', 'unicode-range': ['U+0000-00FF']}]}});
+            fontsGood.addFonts({'Open Sans': '/y.woff2'});
+            out.fonts = {own: warnings.splice(0).filter(w => w.includes('E2265')), good: warnings.length};
+            for (const x of [fonts, fontsGood]) { x.getContainer().remove(); x.remove(); }
+            for (const x of [unknown, knownPlain]) { x.getContainer().remove(); x.remove(); }
+            for (const x of [dragged, draggedPlain]) { x.getContainer().remove(); x.remove(); }
+            projected.getContainer().remove(); projected.remove();
+            // The defaults give no warning.
+            const plain = make({projection: {type: 'mercator'}, renderWorldCopies: true, canvasContextAttributes: {antialias: false}});
+            out.plain = warnings.splice(0);
+            let thrown = '';
+            let thrownCode;
+            try { make({strict: true, canvasContextAttributes: {depth: false}}); } catch (e) { thrown = e.message; thrownCode = e.code; }
+            const strict = make({strict: true});
+            await new Promise(r => strict.once('load', r));
+            let thrownCall = '';
+            let thrownCallCode;
+            try { strict.addLayer({id: 'bg', type: 'background'}); } catch (e) { thrownCall = e.message; thrownCallCode = e.code; }
+            console.warn = warn;
+            for (const x of [m, plain, strict]) { const el = x.getContainer(); x.remove(); el.remove(); }
+            return {...out, thrown, thrownCall, thrownCode, thrownCallCode};
+        });
+        check('[main] maplibre-compat: showCollisionBoxes = true gives one warning, and showTileBoundaries = false none (#752)',
+            JSON.stringify(quiet.debugDraw) === '[true,1,0]', JSON.stringify(quiet.debugDraw));
+        check('[main] maplibre-compat: the options of dragPan and dragRotate, rotateSpeed, pitchSpeed and aroundCenter give one warning each, and the defaults none (#673)',
+            JSON.stringify(quiet.drag) === '[true,true,7,0,0]', JSON.stringify(quiet.drag));
+        check('[main] maplibre-compat: fonts and addFonts() as an array warn once each with the object to write, and an object of font faces does not warn (#2265)',
+            quiet.fonts.own.length === 2 && quiet.fonts.good === 0 && /E2265 new Map\(\): the option fonts: \[\{"family":"Open Sans".*\{"Open Sans": "https:\/\/example\.com\/open-sans\.woff2"\}/.test(quiet.fonts.own[0])
+            && quiet.fonts.own[1].startsWith('[map-jr-gl] E2265 addFonts(): [{"family"'), JSON.stringify(quiet.fonts));
+        check('[main] maplibre-compat: a misspelled option of new Map() warns once with the closest name, the props of a wrapper do not warn, and terrainSkirtLength and localIdeographFontFamily (also of setStyle) warn once (#2272, #1788, #1789)',
+            quiet.unknown.own.length === 4 && quiet.unknown.plain === 0 && quiet.unknown.own.filter(w => /E2272/.test(w)).length === 1
+            && /"fadeDuraton" is not an option.* Did you mean "fadeDuration"\?/.test(quiet.unknown.own[0])
+            && quiet.unknown.own.filter(w => /terrainSkirtLength has no effect/.test(w)).length === 1 && quiet.unknown.own.filter(w => /localIdeographFontFamily has no effect/.test(w)).length === 1
+            && quiet.unknown.own.filter(w => /localIdeographFontFamily of setStyle has no effect/.test(w)).length === 1, JSON.stringify(quiet.unknown));
+        check('[main] maplibre-compat: each option with no effect gives one warning, the defaults give none, the option projection has no effect, and maxBounds works',
+            quiet.options.length === 1 && ['E387 new Map(): canvasContextAttributes.preserveDrawingBuffer has no effect. Read the canvas with map.toBlob()'].every(n => quiet.options.some(w => w.startsWith('[map-jr-gl] ' + n))) && quiet.plain.length === 0 && String(quiet.bounds) === '-10,-10,10,10' && quiet.clamped.every((v, i) => Math.abs(v - [1.2109, 3.4573][i]) < 1e-3) && quiet.later.every((v, i) => Math.abs(v - [1.2109, 3.4573][i]) < 1e-3)
+            && quiet.custom.length === 0 && quiet.projected?.join() === 'none,1', JSON.stringify({options: quiet.options, plain: quiet.plain, bounds: quiet.bounds, clamped: quiet.clamped, later: quiet.later, custom: quiet.custom, projected: quiet.projected}));
+        check('[main] maplibre-compat: a layer or source id that exists, a source that is not there, and a source in use fire error and change nothing',
+            quiet.errors.length === 4 && /addLayer: the style has a layer with the id "bg"/.test(quiet.errors[0]) && /names the source "nowhere"/.test(quiet.errors[1]) && /addSource: the style has a source with the id "g"/.test(quiet.errors[2]) && /removeSource: the layer "uses-g" uses the source "g"/.test(quiet.errors[3]) && quiet.layers === 'bg,uses-g' && quiet.source, JSON.stringify({errors: quiet.errors, layers: quiet.layers, source: quiet.source}));
+        check('[main] maplibre-compat: addLayer with a source object adds the source under the id of the layer, and fires error when that source exists',
+            quiet.inline.errors.length === 1 && /addLayer: the layer "g" has a source object, and the style has a source with the id "g" already/.test(quiet.inline.errors[0]) && quiet.inline.layers === 'bg,uses-g,inline,inline-2'
+            && quiet.inline.source === 'geojson' && quiet.inline.of === 'inline' && quiet.inline.drawn > 0 && quiet.inline.kept, JSON.stringify(quiet.inline));
+        check('[main] maplibre-compat: strict: true throws for an option with no effect and for a refused style call',
+            quiet.thrown.startsWith('[map-jr-gl] E2145 The option canvasContextAttributes (but for antialias) has no effect') && /addLayer: the style has a layer with the id "bg"/.test(quiet.thrownCall), JSON.stringify({thrown: quiet.thrown, thrownCall: quiet.thrownCall}));
+        check('[main] maplibre-compat: a refused style call under strict: true throws an error with its code in the field code (#2148)',
+            quiet.thrownCallCode === 'E70' && quiet.thrownCode === 'E2145', JSON.stringify({call: quiet.thrownCallCode, option: quiet.thrownCode}));
+        // #2133: the production build writes none of these warnings; strict: true still throws there, with a short text.
+        const prod = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), warnings = [], warn = console.warn, maps = [];
+            console.warn = (...a) => warnings.push(String(a[0]));
+            const make = options => { const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})); const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style: {version: 8, sources: {}, layers: []}, ...options}); maps.push(m); return m; };
+            let thrown = '', thrownCode;
+            const strictOptions = [];
+            try {
+                const m = make({fadeDuration: 0, projection: {type: 'globe'}, locale: 'fr', canvasContextAttributes: {preserveDrawingBuffer: true}, dragPan: {linearity: 0.5}, rotateSpeed: 2});
+                m.setRoll(10); m.showCollisionBoxes = true; m.setVerticalFieldOfView(NaN); m.setCenterElevation(100); m.setFeatureState({source: 's'}, {});
+                new mod.LogoControl({compact: true}); new mod.Popup({locationOccludedOpacity: 0.5}); mod.setWorkerUrl('https://unpkg.com/maplibre-gl/dist/maplibre-gl-csp-worker.js');
+                try { make({strict: true, fadeDuration: 0}); } catch (e) { thrown = e.message; thrownCode = e.code; }
+                // #2366: the two options that MapLibre GL JS reads throw too, in new Map() and in setStyle().
+                for (const options of [{terrainSkirtLength: 5}, {localIdeographFontFamily: 'serif'}]) {
+                    try { make({strict: true, ...options}); strictOptions.push('no throw ' + Object.keys(options)); } catch (e) { strictOptions.push(e.code + ' ' + e.message.split('key=')[1]); }
+                }
+                const sm = make({strict: true});
+                try { sm.setStyle({version: 8, sources: {}, layers: []}, {localIdeographFontFamily: 'serif'}); strictOptions.push('no throw setStyle'); } catch (e) { strictOptions.push(e.code + ' ' + e.message.split('key=')[1]); }
+                make({strict: true, terrainSkirtLength: 'auto', localIdeographFontFamily: 'sans-serif'}).setStyle({version: 8, sources: {}, layers: []}, {localIdeographFontFamily: 'sans-serif'});
+            } finally { console.warn = warn; }
+            for (const m of maps) { const el = m.getContainer(); m.remove(); el.remove(); }
+            return {warnings: warnings.filter(w => w.startsWith('[map-jr-gl]')), thrown, thrownCode, strictOptions};
+        });
+        check('[main] maplibre-compat: strict: true throws E90 in the production build for terrainSkirtLength and localIdeographFontFamily, and not for their defaults (#2366)',
+            JSON.stringify(prod.strictOptions) === JSON.stringify(['E90 "The option terrainSkirtLength"', 'E90 "The option localIdeographFontFamily"', 'E90 "The option localIdeographFontFamily of setStyle"']), JSON.stringify(prod.strictOptions));
+        check('[main] maplibre-compat: the production build writes no warning for a mistake or an option with no effect, and strict: true throws the code, its link and the option (#2133, #2148)',
+            prod.warnings.length === 0 && prod.thrown === '[map-jr-gl] E90 https://map-jr.org/e/90 key="The option fadeDuration"' && prod.thrownCode === 'E90', JSON.stringify(prod));
+    }
+    // #1431: on the globe a '3d' custom layer shares the depth of the fill-extrusion layers below it: a quad at 1000 m
+    // is hidden inside a building 3000 m tall and shows above a building 300 m tall. (The building is small: the roof
+    // of an extrusion on the globe is flat between its corners, so a wide one stands kilometres above the sphere.)
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const out = {};
+            for (const height of [3000, 300]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'}));
+                const box = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-0.02, -0.02], [0.02, -0.02], [0.02, 0.02], [-0.02, 0.02], [-0.02, -0.02]]]}};
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 9, pitch: 30, canvasContextAttributes: {preserveDrawingBuffer: true},
+                    style: {version: 8, projection: {type: 'globe'}, sources: {b: {type: 'geojson', data: box}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                        {id: 'x', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': '#f00', 'fill-extrusion-height': height}}]}});
+                let program, buffer, pixel = null, error = null;
+                const layer = {id: 'c', type: 'custom', renderingMode: '3d', onAdd(map, gl) { buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([4095, 4095, 4097, 4095, 4095, 4097, 4097, 4097]), gl.STATIC_DRAW); },
+                    render(gl, args) {
+                        if (args.shaderData.variantName !== 'globe') return;
+                        const t = args.getProjectionData({tileID: {canonical: {x: 0, y: 0, z: 0}, wrap: 0}, applyGlobeMatrix: true});
+                        if (!program) {
+                            const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) error = gl.getShaderInfoLog(s); return s; };
+                            program = gl.createProgram();
+                            gl.attachShader(program, sh(gl.VERTEX_SHADER, `#version 300 es\n${args.shaderData.define}\n${args.shaderData.vertexShaderPrelude}\nin vec2 a_pos; void main() { gl_Position = projectTileFor3D(a_pos, 1000.0); }`));
+                            gl.attachShader(program, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; out vec4 c; void main() { c = vec4(0.0, 1.0, 0.0, 1.0); }'));
+                            gl.bindAttribLocation(program, 0, 'a_pos'); gl.linkProgram(program);
+                        }
+                        gl.useProgram(program);
+                        const u = n => gl.getUniformLocation(program, n);
+                        gl.uniformMatrix4fv(u('u_projection_matrix'), false, t.mainMatrix); gl.uniformMatrix4fv(u('u_projection_fallback_matrix'), false, t.fallbackMatrix);
+                        gl.uniform4f(u('u_projection_tile_mercator_coords'), ...t.tileMercatorCoords); gl.uniform4f(u('u_projection_clipping_plane'), ...t.clippingPlane);
+                        gl.uniform1f(u('u_projection_transition'), t.projectionTransition);
+                        gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                        const px = new Uint8Array(4); gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); pixel = Array.from(px);
+                    }};
+                try {
+                    await new Promise(r => m.once('load', r));
+                    m.addLayer(layer);
+                    await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "maplibre-compat: on the globe a"')), 30000); }); m.triggerRepaint(); await wait(300);
+                    out[height] = {pixel, error};
+                } finally { m.remove(); el.remove(); }
+            }
+            return out;
+        });
+        const hidden = r[3000]?.pixel, shown = r[300]?.pixel;
+        check('[main] maplibre-compat: on the globe a \'3d\' custom layer and a fill-extrusion layer below it hide each other (#1431)',
+            !r[3000]?.error && hidden?.[0] > 100 && hidden[1] < 50 && shown?.[1] > 200 && shown[0] < 50, JSON.stringify(r));
+    }
+    // Custom layers (#45): with renderer: 'main' they draw in their place; with the worker renderer they are an error.
+    if (mode === 'main') await checkCustomLayers(page, check);
+    // #1431: on the globe a custom layer draws with the projection data of the globe, as in MapLibre GL JS 6.17, and
+    // the map writes no warning; in Mercator it gets the Mercator data again.
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => { if (String(a[0]).startsWith('[map-jr-gl]')) warnings.push(a.join(' ')); else warn(...a); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 1, canvasContextAttributes: {preserveDrawingBuffer: true},
+                style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}]}});
+            const seen = [];
+            let program, buffer, error = null, pixel = null;
+            const layer = {id: 'c', type: 'custom', onAdd(map, gl) { buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([3696, 3696, 4496, 3696, 3696, 4496, 4496, 4496]), gl.STATIC_DRAW); },
+                render(gl, args) {
+                    const t = args.getProjectionData({tileID: {canonical: {x: 0, y: 0, z: 0}, wrap: 0}, applyGlobeMatrix: true}), d = args.defaultProjectionData, M = d.mainMatrix;
+                    const w = M[11] + M[15];
+                    seen.push({variant: args.shaderData.variantName, define: args.shaderData.define, transition: d.projectionTransition, tileTransition: t.projectionTransition,
+                        plane: Array.from(d.clippingPlane).map(v => +v.toFixed(3)), coords: t.tileMercatorCoords, centre: [(M[8] + M[12]) / w, (M[9] + M[13]) / w, (M[10] + M[14]) / w].map(v => +v.toFixed(3)),
+                        nearZ: args.nearZ, farZ: args.farZ === Infinity ? null : args.farZ, fallback: t.fallbackMatrix !== t.mainMatrix});
+                    if (!program && args.shaderData.variantName === 'globe') {
+                        const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) error = gl.getShaderInfoLog(s); return s; };
+                        program = gl.createProgram();
+                        gl.attachShader(program, sh(gl.VERTEX_SHADER, `#version 300 es\n${args.shaderData.define}\n${args.shaderData.vertexShaderPrelude}\nin vec2 a_pos; void main() { gl_Position = projectTile(a_pos); }`));
+                        gl.attachShader(program, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; out vec4 c; void main() { c = vec4(1.0, 0.0, 0.0, 1.0); }'));
+                        gl.bindAttribLocation(program, 0, 'a_pos'); gl.linkProgram(program);
+                    }
+                    if (args.shaderData.variantName !== 'globe') return;
+                    gl.useProgram(program);
+                    const u = n => gl.getUniformLocation(program, n);
+                    gl.uniformMatrix4fv(u('u_projection_matrix'), false, t.mainMatrix); gl.uniformMatrix4fv(u('u_projection_fallback_matrix'), false, t.fallbackMatrix);
+                    gl.uniform4f(u('u_projection_tile_mercator_coords'), ...t.tileMercatorCoords); gl.uniform4f(u('u_projection_clipping_plane'), ...t.clippingPlane);
+                    gl.uniform1f(u('u_projection_transition'), t.projectionTransition);
+                    gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                    const px = new Uint8Array(4); gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); pixel = Array.from(px);
+                }};
+            try {
+                await new Promise(r => m.once('load', r));
+                m.addLayer(layer);
+                await wait(500); m.triggerRepaint(); await wait(300);
+                const globe = seen.at(-1), globePixel = pixel;
+                m.setProjection({type: 'mercator'});
+                await wait(500); m.triggerRepaint(); await wait(300);
+                return {globe, pixel: globePixel, error, mercator: seen.at(-1), warnings: warnings.filter(w => w.includes('ustom'))};
+            } finally { console.warn = warn; m.remove(); el.remove(); }
+        });
+        const g = r.globe;
+        check('[main] maplibre-compat: on the globe a custom layer gets the projection data of the globe, its prelude draws, and no warning (#1431)',
+            g?.variant === 'globe' && g.define === '#define GLOBE' && g.transition === 1 && g.tileTransition === 1 && g.fallback && g.nearZ > 0 && g.farZ === null
+            && Math.hypot(...g.plane.slice(0, 3)) > 0.99 && g.plane[3] < 0 && g.coords.join() === '0,0,0.0001220703125,0.0001220703125'
+            && Math.abs(g.centre[0]) < 0.01 && Math.abs(g.centre[1]) < 0.01 && g.centre[2] > -1 && g.centre[2] < 1
+            && !r.error && r.pixel?.[0] > 200 && r.pixel[1] < 50 && r.mercator?.variant === 'mercator' && r.mercator.transition === 0 && r.warnings.length === 0, JSON.stringify(r));
+    }
+    // #1787: with 3D terrain a custom layer with renderToTerrainTile draws into the ground tiles and not on the screen, as
+    // in MapLibre GL JS: clip space (-1, -1) is the south-west corner of the tile. The layer fills the south half of each
+    // tile, red, and green after its terrainTileRevision changes. Without terrain, render draws (blue).
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const dem = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), d = dem.getContext('2d');
+            d.fillStyle = 'rgb(128,0,0)'; d.fillRect(0, 0, 256, 256); // 0 m in the terrarium encoding
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 0, canvasContextAttributes: {preserveDrawingBuffer: true},
+                style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [dem.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10}},
+                    terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            const tiles = [], calls = {render: 0, tile: 0};
+            let program, error = null;
+            const quad = (gl, color, y0) => {
+                if (!program) {
+                    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) error = gl.getShaderInfoLog(s); return s; };
+                    program = gl.createProgram();
+                    gl.attachShader(program, sh(gl.VERTEX_SHADER, '#version 300 es\nuniform float u_y0; void main() { vec2 p = vec2(gl_VertexID % 2, gl_VertexID / 2); gl_Position = vec4(p.x * 2.0 - 1.0, mix(u_y0, 0.0, p.y), 0.0, 1.0); }'));
+                    gl.attachShader(program, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; uniform vec4 u_c; out vec4 c; void main() { c = u_c; }'));
+                    gl.linkProgram(program);
+                }
+                gl.useProgram(program);
+                gl.uniform4fv(gl.getUniformLocation(program, 'u_c'), color); gl.uniform1f(gl.getUniformLocation(program, 'u_y0'), y0);
+                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            };
+            const layer = {id: 'c', type: 'custom', terrainTileRevision: 0,
+                render(gl) { calls.render++; quad(gl, [0, 0, 1, 1], -1); },
+                renderToTerrainTile(gl, {tileID, width, height}) {
+                    calls.tile++; tiles.push({...tileID.canonical, wrap: tileID.wrap, width, height, fb: !!gl.getParameter(gl.FRAMEBUFFER_BINDING), depth: gl.isEnabled(gl.DEPTH_TEST), stencil: gl.isEnabled(gl.STENCIL_TEST)});
+                    quad(gl, this.terrainTileRevision ? [0, 1, 0, 1] : [1, 0, 0, 1], -1);
+                }};
+            // (The canvas is read in a `render` listener, while it holds the frame.)
+            const pixels = async () => {
+                const c = Object.assign(document.createElement('canvas'), {width: 200, height: 200}), g = c.getContext('2d');
+                await new Promise(res => { m.once('render', () => { g.drawImage(m.getCanvas(), 0, 0, 200, 200); res(); }); m.triggerRepaint(); });
+                const at = y => Array.from(g.getImageData(100, y, 1, 1).data.slice(0, 3)).join();
+                return {north: at(70), south: at(130)};
+            };
+            const idle = () => new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+            try {
+                await new Promise(r => m.once('load', r));
+                m.addLayer(layer);
+                await wait(300); m.triggerRepaint(); await idle(); await wait(200);
+                const draped = {...await pixels(), calls: {...calls}, tile: tiles[0]};
+                layer.terrainTileRevision = 1; m.triggerRepaint();
+                await wait(300); await idle();
+                const revised = {...await pixels(), calls: {...calls}};
+                m.setTerrain(null); await wait(300); m.triggerRepaint(); await idle(); await wait(200);
+                const flat = {...await pixels(), render: calls.render};
+                return {draped, revised, flat, error};
+            } finally { m.remove(); el.remove(); }
+        });
+        const {draped, revised, flat} = r;
+        check('[main] maplibre-compat: with 3D terrain a custom layer draws with renderToTerrainTile into the ground tiles, south at clip y -1, again after terrainTileRevision changes, and not with render (#1787)',
+            !r.error && draped.calls.render === 0 && draped.calls.tile > 0 && draped.tile?.z === 0 && draped.tile.x === 0 && draped.tile.y === 0 && Number.isInteger(draped.tile.wrap)
+            && draped.tile.width > 0 && draped.tile.width === draped.tile.height && draped.tile.fb && !draped.tile.depth && !draped.tile.stencil
+            && draped.south === '255,0,0' && draped.north === '255,255,255' && revised.calls.tile > draped.calls.tile && revised.south === '0,255,0' && revised.north === '255,255,255'
+            && flat.render > 0 && flat.south === '0,0,255', JSON.stringify(r));
+    }
+}

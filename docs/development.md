@@ -456,6 +456,59 @@ the loop for the main renderer and every check after it. Without the variable a 
 `pnpm test:browser` is the same as before. Another value fails the suite with a message. A suite that fails is run one more
 time, because the tiles come from the live network. A test that fails two times fails the job.
 
+### Where a check of `test/interact.mjs` goes
+
+`test/interact.mjs` runs the checks of the files of `test/interact/`, one file for each area (#1864). An area is a
+function that gets a page of the demo (`/?renderer=<mode>`, with `window.map`) and the renderer, and the runner calls
+the areas in the order of its list `areas` for each renderer, one after the other on the same page. The areas of the list `after` (`pages-*.mjs`) run
+once after that, with `RENDERER=main` or without `RENDERER`, and their checks open pages of their own. The shared
+setup is in `test/interact/setup.mjs`: the browser, the address of the demo server, `check`, `skip`, `settle`, `idle`
+and `openDemo`.
+
+An area that throws prints one `FAIL  [<mode>] the test run was completed (area <name>) <error>`, and the next area
+runs on a new page of the demo. A check that hangs stops only its own area in the same way, because the watchdog closes the pages
+after `CHECK_TIMEOUT` seconds (default 120). `node test/interact.mjs .cache/shots --area=globe,queries` runs only the
+areas that it names, also through `node scripts/agents/suite.mjs test/interact.mjs .cache/shots --area=globe`. A run
+with `--area` has no floor of results.
+
+A new check goes into the file of its feature, next to the checks of the same feature. An area does not depend on
+what another area did on its page, because `--area` and the page after a failure start it on a new page: a check that
+needs a camera, a layer or a route sets it up. A new area is a new file
+and its name in `areas` or `after`.
+
+| File | Its checks |
+|---|---|
+| `drawing.mjs` | What the map draws at the start: a hidden container, image sources, paint transitions, text along lines, the array of `queryRenderedFeatures` after a paint change |
+| `globe.mjs` | The globe, Equal Earth and `addProjection`: drawing, queries, drags and pinches |
+| `camera-events.mjs` | The events of camera calls and gestures as in MapLibre GL JS (`stop`, `easeTo`, drag, pinch, `resize`, `jumpTo`, roll), and drag pan and wheel zoom of the demo map |
+| `demo-map.mjs` | The demo map: the CSS of the controls, marker hover and click, `easeTo`, frames while the page is blocked, `querySource`, attribution, `addImage` |
+| `images.mjs` | Images of `addImage`: `render()` and `renderWithWebGL`, replacement, `setStyle`, wrong sizes, `updateImage` |
+| `gestures.mjs` | Pitch, the zoom control, a released drag, `once`, `addLayer` and `fitBounds`, `Point`, touch gestures |
+| `geojson.mjs` | GeoJSON sources: `setData`, `updateData`, layer events, `sourcedata` of tiles, style edits |
+| `events.mjs` | DOM marker and popup, PMTiles, resize, padding, feature state, `setFilter`, map events and handlers, `dblclick`, taps, the time of a click |
+| `requests.mjs` | `transformRequest`, `addProtocol`, `loadImage`, glyphs and fonts, the development warnings for members of MapLibre GL JS, aborted requests, a detached container |
+| `lost-context.mjs` | A lost WebGL context: the restart, and an `easeTo` during it |
+| `queries.mjs` | `queryRenderedFeatures` and `querySourceFeatures` of circles, lines and fills, sparse vector tiles, GeoJSON clusters |
+| `terrain.mjs` | 3D terrain on the demo map: drags, and turning it on and off |
+| `label-queries.mjs` | `idle` after a change of data, and `queryRenderedFeatures` of labels, icons and placement (main renderer) |
+| `compat-api.mjs` | The compat `Map`: options with no effect, `on` and `off`, `easeTo` and `flyTo`, `Marker`, `setStyle`, `addControl`, `toBlob`, the images of the style, the textures of color ramps |
+| `lines-patterns.mjs` | Lines, fills and patterns as MapLibre GL JS draws them, SDF images, `updateImage`, video and canvas sources, `coalesce` of images |
+| `style-and-errors.mjs` | `interactive: false`, Ctrl + drag, global state, two maps, sources and styles that fail, `loaded()`, `style.load`, the events of a source, the results of `setData` |
+| `raster.mjs` | The requests of the first style, raster sources (`setTiles`, decoding, fade, GPU upload, anisotropic filtering), the members of `map.style`, overview tiles |
+| `worker-fallback.mjs` | The worker renderer: CSS, markers during drags, a worker without WebGL2, a worker whose context is lost |
+| `compat-warnings.mjs` | What the compat entry warns about or refuses (`strict`), and custom layers |
+| `terrain-queries.mjs` | 3D terrain with circles and fills, the globe with terrain, and the queries of a pitched map |
+| `cooperative-gestures.mjs` | `cooperativeGestures` with the wheel and with one, two and three fingers |
+| `controls.mjs` | The class names of MapLibre GL JS, control buttons and corners, the development errors of a style, `validate`, `LogoControl`, `TerrainControl` |
+| `compat-projection.mjs` | `getProjection` and `setProjection`, `addProjection`, `getFontFaces`, `getLight`, `ScaleControl`, `setTransformCameraUpdate` |
+| `compat-controls.mjs` | `GeolocateControl`, the members that wrappers read, `locale`, `FullscreenControl` |
+| `compat-camera.mjs` | The camera of the compat `Map`: `maxBounds`, `fitBounds`, `calculateCameraOptions…`, constraints, `coveringTiles`, `zoomIn`, `bearingSnap`, `zoomSnap`, inertia, `eventData` |
+| `popups-markers.mjs` | Accessibility, `Popup`, the drags and clicks of a `Marker`, the attribution, the control corners, the compass, rotate drags |
+| `elevation-and-hash.mjs` | Terrain off and on, the elevation of the center, the field of view, the options `hash` and `bounds`, `color-relief`, the encoding `custom`, the labels of high zooms |
+| `pages-compat.mjs` | After the renderers, on pages of their own: `pixelRatio`, unsupported layer types, a null source, `loseContext()` twice |
+| `pages-terrain.mjs` | After the renderers, on pages of their own: 3D terrain (the camera over a plateau, `getBounds`, buildings on slopes, `idle` and the pictures of the ground) |
+| `pages-restart.mjs` | After the renderers, on pages of their own: a restart after a lost context, `refreshExpiredTiles`, the server-rendered SVG |
+
 The four browser jobs run only in the merge queue (`merge_group`) and on a push to `main`, not on a pull request
 (#2902). Run the suites that your change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`).
 A pull request runs `render` only when it needs it. The job `changes` reads the changed files:

@@ -75,8 +75,11 @@ writing); this brief has the steps.
 
 ## Rules
 
-- Put a new check of `test/interact.mjs` or `test/host.mjs` next to the checks of the same feature, not at the end of
-  a section: checks that several pull requests add at the same line conflict with each other.
+- Put a new check of `test/host.mjs` or of `test/interact.mjs` next to the checks of the same feature, not at the end
+  of a section: checks that several pull requests add at the same line conflict with each other. The checks of
+  `test/interact.mjs` are in the files of `test/interact/`, one for each area; the table in "Where a check of
+  `test/interact.mjs` goes" in `docs/development.md` says which file has which feature. A run of a few areas is
+  `node scripts/agents/suite.mjs test/interact.mjs .cache/shots --area=<name>,<name>`; run the whole suite before a push.
 - Do not write "close", "closes", "fix" or "fixes" before an issue number in the body of a pull request unless that
   pull request closes it: GitHub reads "does not close #N" as a closing keyword (#1602 was closed this way).
 - A fault that your own change causes is not a "Found" line: fix it in your pull request, with a check (#1071).
@@ -97,7 +100,7 @@ writing); this brief has the steps.
   After a merge, a rebase or a
   force-push, check that `git diff origin/main...HEAD -- src` has only your lines.
 - Two switches help to reproduce faults in Chromium: `CPU_THROTTLE=<rate>` (in `test/host.mjs` and
-  `test/interact.mjs`) slows the page as a loaded CI runner does, and `NO_WORKER_WEBGL=1` (in `test/launch.mjs`)
+  `test/interact/setup.mjs`) slows the page as a loaded CI runner does, and `NO_WORKER_WEBGL=1` (in `test/launch.mjs`)
   takes WebGL away from workers, as in WebKit on Linux and Windows.
 - `node test/conformance/render.mjs --help` prints its options. An argument that it does not know, or `--list`
   without `--filter`, stops it with that text.

@@ -1,0 +1,282 @@
+// After the renderers, on pages of their own: 3D terrain (the camera over a plateau, getBounds, buildings on
+// slopes, idle and the pictures of the ground). test/interact.mjs runs these checks once, after the areas of each
+// renderer (see docs/development.md).
+import {browser, origin, check, renderers} from './setup.mjs';
+
+export default async function pagesTerrain() {
+    // 3D terrain: the camera is kept above the ground as MapLibre GL JS 6.17 keeps it (#1480, #1486). A pitch drag and a rotate
+    // drag keep the pitch and the zoom that they edit (the centre's height rises instead), and a jumpTo whose camera would be
+    // inside a cone solves the pitch and the zoom again. (The MapLibre values were measured with the same terrain.)
+    {
+        const page = await browser.newPage({viewport: {width: 1000, height: 700}});
+        await page.goto(origin + '/?renderer=main&nomarkers');
+        await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+        const open = kind => page.evaluate(async ([kind]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            // A plateau 3000 m high that starts 3 km south of the centre, or a cone 4000 m high with a radius of 6 km.
+            const heightAt = kind === 'plateau' ? (lng, lat) => Math.max(0, Math.min(3000, (-lat * 110540 - 3000) * 1.5))
+                : (lng, lat) => Math.max(0, 4000 * (1 - Math.hypot(lng * 111320 * Math.cos(lat * Math.PI / 180), (lat + 0.0747) * 110540) / 6000));
+            try { mod.removeProtocol('dem1480'); } catch { /* not added yet */ }
+            mod.addProtocol('dem1480', async request => {
+                const [z, x, y] = request.url.slice(10).split('/').map(Number), n = 2 ** z, c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
+                for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
+                    const mx = (x + (i + 0.5) / 256) / n, my = (y + (j + 0.5) / 256) / n, lat = 360 / Math.PI * Math.atan(Math.exp((180 - my * 360) * Math.PI / 180)) - 90;
+                    const v = heightAt(mx * 360 - 180, lat) + 32768, k = (j * 256 + i) * 4;
+                    img.data[k] = Math.floor(v / 256); img.data[k + 1] = Math.floor(v) % 256; img.data[k + 2] = Math.floor((v % 1) * 256); img.data[k + 3] = 255;
+                }
+                g.putImageData(img, 0, 0);
+                return {data: await (await c.convertToBlob()).arrayBuffer()};
+            });
+            window.liftEl?.remove(); window.liftMap?.remove();
+            const el = window.liftEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:9'}));
+            const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['dem1480://{z}/{x}/{y}'], tileSize: 256, encoding: 'terrarium', maxzoom: 14}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#9c9'}}], terrain: {source: 'dem', exaggeration: 1}};
+            const m = window.liftMap = new mod.Map({container: el, renderer: 'main', style, center: [0, 0], zoom: 13, pitch: 0, maxPitch: 85, attributionControl: false});
+            await new Promise(r => m.once('load', r));
+        }, [kind]);
+        const settle = () => page.evaluate(() => new Promise(r => { const t = setTimeout(r, 4000); window.liftMap.once('idle', () => { clearTimeout(t); setTimeout(r, 700); }); window.liftMap.triggerRepaint(); }));
+        const snap = () => page.evaluate(() => [window.liftMap.getZoom(), window.liftMap.getPitch()].map(v => +v.toFixed(3)));
+        try {
+            await open('plateau');
+            await page.evaluate(() => window.liftMap.jumpTo({pitch: 60})); await settle();
+            await page.mouse.move(400, 300); await page.mouse.down({button: 'right'});
+            for (let i = 1; i <= 30; i++) { await page.mouse.move(400, 300 - i * 6); await page.waitForTimeout(50); }
+            const dragged = await snap();
+            await page.mouse.up({button: 'right'});
+            check('[main] 3D terrain: a pitch drag over a plateau keeps the zoom and reaches the maximum pitch, as in MapLibre GL JS (#1480)', dragged[0] === 13 && dragged[1] > 84.9, JSON.stringify(dragged));
+            await open('plateau');
+            await page.evaluate(() => window.liftMap.jumpTo({pitch: 72, bearing: 120})); await settle();
+            await page.mouse.move(100, 300); await page.mouse.down({button: 'right'});
+            await page.evaluate(() => addEventListener('pointermove', () => { window.lastMove1489 = performance.now(); }, true));
+            for (let i = 1; i <= 30; i++) { await page.mouse.move(100 + i * 20, 300); await page.waitForTimeout(40); }
+            // The release comes after the page has seen no move for 200 ms, longer than the 160 ms of samples that inertia
+            // reads, so the bearing is that of the drag alone. A release soon after the page handles the last move turns the
+            // map further by inertia, and on a loaded runner the moves reach the page late: it ended at -117.8 (#2079).
+            await page.waitForFunction(() => performance.now() - window.lastMove1489 > 200);
+            await page.mouse.up({button: 'right'}); await settle();
+            const turned = await snap(), turnedTo = await page.evaluate(() => +window.liftMap.getBearing().toFixed(1));
+            check('[main] 3D terrain: a rotate drag over a plateau keeps the pitch and the zoom, as in MapLibre GL JS (#1480)', turned[0] === 13 && turned[1] === 72, JSON.stringify(turned));
+            // The drag passes through the point the camera looks at, so it turns by 0.8 degrees for each pixel: MapLibre GL JS
+            // 6.17 ends at -120 (measured with the same terrain and drag). Before #1489 the map turned around the projected
+            // center position, which terrain moves away from that point, and ended at 24.
+            check('[main] 3D terrain: a rotate drag over a plateau ends at the bearing of MapLibre GL JS (-120; #1489)', Math.abs(turnedTo + 120) < 1, String(turnedTo));
+            await open('cone');
+            await page.evaluate(() => window.liftMap.jumpTo({pitch: 75})); await settle();
+            const cone = await snap();
+            check('[main] 3D terrain: jumpTo with the camera inside a cone solves the pitch and the zoom as MapLibre GL JS does (64.349, 12.9003; #1486)', Math.abs(cone[0] - 12.9003) < 0.05 && Math.abs(cone[1] - 64.349) < 1, JSON.stringify(cone));
+        } catch (e) { check('[main] 3D terrain: the checks of the camera above the ground ran (#1480)', false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
+    // 3D terrain: getBounds at a high pitch has the far ground at the top of the screen, as in MapLibre GL JS 6.17 (served at
+    // /ml/), which takes the top edge at the horizon on the plane of the map center (#898). Both maps look over a mountain.
+    {
+        const page = await browser.newPage({viewport: {width: 1000, height: 700}});
+        await page.goto(origin + '/?renderer=main&nomarkers');
+        await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+        const bounds = lib => page.evaluate(async ([lib]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            // A mountain 3000 m high with a radius of 8 km, 2 km north of the center.
+            const heightAt = (lng, lat) => Math.max(0, 3000 * (1 - Math.hypot(lng * 111320, (lat - 0.018) * 110540) / 8000));
+            try { mod.removeProtocol('dem898'); } catch { /* not added yet */ }
+            mod.addProtocol('dem898', async request => {
+                const [z, x, y] = request.url.slice(9).split('/').map(Number), n = 2 ** z, c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
+                for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
+                    const mx = (x + (i + 0.5) / 256) / n, my = (y + (j + 0.5) / 256) / n, lat = 360 / Math.PI * Math.atan(Math.exp((180 - my * 360) * Math.PI / 180)) - 90;
+                    const v = heightAt(mx * 360 - 180, lat) + 32768, k = (j * 256 + i) * 4;
+                    img.data[k] = Math.floor(v / 256); img.data[k + 1] = Math.floor(v) % 256; img.data[k + 2] = Math.floor((v % 1) * 256); img.data[k + 3] = 255;
+                }
+                g.putImageData(img, 0, 0);
+                return {data: await (await c.convertToBlob()).arrayBuffer()};
+            });
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:9'}));
+            const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['dem898://{z}/{x}/{y}'], tileSize: 256, encoding: 'terrarium', maxzoom: 14}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#9c9'}}], terrain: {source: 'dem', exaggeration: 1}};
+            const m = new mod.Map({container: el, renderer: 'main', style, center: [0, 0], zoom: 13, pitch: 0, maxPitch: 85, attributionControl: false});
+            await new Promise(r => m.once('load', r));
+            const out = [];
+            for (const pitch of [60, 85]) {
+                m.jumpTo({pitch});
+                await new Promise(r => { const t = setTimeout(r, 4000); m.once('idle', () => { clearTimeout(t); setTimeout(r, 500); }); m.triggerRepaint(); });
+                out.push(m.getBounds().toArray().flat().map(v => +v.toFixed(4)));
+            }
+            m.remove(); el.remove();
+            return out;
+        }, [lib]);
+        try {
+            const ours = await bounds('ours'), ml = await bounds('ml');
+            const off = Math.max(...ours.flat().map((v, i) => Math.abs(v - ml.flat()[i])));
+            check('[main] 3D terrain: getBounds at pitch 60 and 85 over a mountain gives the box of MapLibre GL JS 6.17 within 0.01° (#898)', off < 0.01, JSON.stringify({ours, ml}));
+        } catch (e) { check('[main] 3D terrain: the check of getBounds at a high pitch ran (#898)', false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
+    // 3D terrain: a fill-extrusion polygon that lies wholly in the buffer of a tile is drawn only by the tile that holds it, as
+    // in MapLibre GL JS (`isEntirelyOutside`). A tile of zoom 10 to the north holds the north edge of this building in its
+    // buffer. It drew a copy that stood on the ground at the edge of its elevation tile, kilometers up the slope, so the copy
+    // floated above the roof (#2287).
+    for (const mode of renderers) {
+        const page = await browser.newPage({viewport: {width: 1000, height: 700}});
+        await page.goto(origin + `/?renderer=${mode}&nomarkers`);
+        await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+        try {
+            await page.evaluate(async ([mode]) => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                // A slope that rises 3 m for each 100 m to the north.
+                try { mod.removeProtocol('dem2287'); } catch { /* not added yet */ }
+                mod.addProtocol('dem2287', async request => {
+                    const [z, x, y] = request.url.slice(10).split('/').map(Number), n = 2 ** z, c = new OffscreenCanvas(512, 512), g = c.getContext('2d'), img = g.createImageData(512, 512);
+                    for (let j = 0; j < 512; j++) for (let i = 0; i < 512; i++) {
+                        const my = (y + (j + 0.5) / 512) / n, lat = 360 / Math.PI * Math.atan(Math.exp((180 - my * 360) * Math.PI / 180)) - 90;
+                        const v = 2000 + (lat - 46.01) * 110540 * 0.03 + 32768, k = (j * 512 + i) * 4;
+                        img.data[k] = Math.floor(v / 256); img.data[k + 1] = Math.floor(v) % 256; img.data[k + 2] = Math.floor((v % 1) * 256); img.data[k + 3] = 255;
+                    }
+                    g.putImageData(img, 0, 0);
+                    return {data: await (await c.convertToBlob()).arrayBuffer()};
+                });
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'map2287', style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:9;background:#fff'}));
+                const poly = {type: 'Polygon', coordinates: [[[7.766, 46.0075], [7.774, 46.0075], [7.774, 46.0125], [7.766, 46.0125], [7.766, 46.0075]]]};
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['dem2287://{z}/{x}/{y}'], tileSize: 512, encoding: 'terrarium', maxzoom: 12}, b: {type: 'geojson', data: poly}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'x', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': '#f00', 'fill-extrusion-height': 40, 'fill-extrusion-vertical-gradient': false}}],
+                    terrain: {source: 'dem', exaggeration: 1}};
+                const m = new mod.Map({container: el, renderer: mode, style, center: [7.77, 46.01], zoom: 15, pitch: 65, attributionControl: false});
+                await new Promise(r => m.once('load', r));
+                await new Promise(r => { const t = setTimeout(r, 8000); m.once('idle', () => { clearTimeout(t); setTimeout(r, 500); }); m.triggerRepaint(); });
+            }, [mode]);
+            // Each column of the picture crosses the building once: a copy above the roof makes a second run of red pixels.
+            const png = (await page.locator('#map2287').screenshot()).toString('base64');
+            const roof = await page.evaluate(async png => {
+                const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob());
+                const g = new OffscreenCanvas(bm.width, bm.height).getContext('2d'); g.drawImage(bm, 0, 0);
+                const d = g.getImageData(0, 0, bm.width, bm.height).data;
+                const count = [];
+                for (let x = 0; x < bm.width; x++) {
+                    let n = 0, was = false;
+                    for (let y = 0; y < bm.height; y++) { const k = (y * bm.width + x) * 4, red = d[k] > 100 && d[k + 1] < 90 && d[k + 2] < 90; if (red && !was) n++; was = red; }
+                    count.push(n);
+                }
+                // (The middle three fifths of the building: at its corners a wall can stand apart from the roof.)
+                const cols = count.map((n, x) => n ? x : -1).filter(x => x >= 0), a = cols[0], w = cols.at(-1) - a, columns = cols.length;
+                const runs = Math.max(...count.slice(Math.round(a + w / 5), Math.round(a + w * 4 / 5)));
+                return {runs, columns};
+            }, png);
+            check(`[${mode}] 3D terrain: a tile that holds a building only in its buffer draws no copy of it above the roof (#2287)`, roof.columns > 100 && roof.runs === 1, JSON.stringify(roof));
+        } catch (e) { check(`[${mode}] 3D terrain: the check of a building in the buffer of a tile ran (#2287)`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
+    // 3D terrain: the ground under a building whose centroid lies past the edge of its elevation tile (here the piece of
+    // the building of #2287 in the tile of zoom 14 to the north) is read from the neighbor tile, as in MapLibre GL JS: the
+    // texture of an elevation tile has a border of 2 pixels from its neighbors. Clamped to the last row of its own tile, the
+    // ground was 2 pixels too far north on a slope, and the roof line stood 6 px above that of MapLibre GL JS (#2319).
+    // The same building on the real ground (mapterhorn) has walls that stand partly above the ground: only the outside of
+    // a wall is drawn, as in MapLibre GL JS (`CullFaceMode.backCCW`). The inside of the side walls showed below the near
+    // corners, down to 26 px below the lowest edge of MapLibre GL JS (#2341).
+    {
+        const page = await browser.newPage({viewport: {width: 1000, height: 700}});
+        const roofLine = async (lib, tiles = 'dem2319://{z}/{x}/{y}') => {
+            await page.goto(origin + '/?renderer=main&nomarkers');
+            await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+            await page.evaluate(async ([lib, tiles]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                // A slope that rises 50 m for each 100 m to the north.
+                try { mod.removeProtocol('dem2319'); } catch { /* not added yet */ }
+                mod.addProtocol('dem2319', async request => {
+                    const [z, x, y] = request.url.slice(10).split('/').map(Number), n = 2 ** z, c = new OffscreenCanvas(512, 512), g = c.getContext('2d'), img = g.createImageData(512, 512);
+                    for (let j = 0; j < 512; j++) for (let i = 0; i < 512; i++) {
+                        const my = (y + (j + 0.5) / 512) / n, lat = 360 / Math.PI * Math.atan(Math.exp((180 - my * 360) * Math.PI / 180)) - 90;
+                        const v = 2000 + (lat - 46.01) * 110540 * 0.5 + 32768, k = (j * 512 + i) * 4;
+                        img.data[k] = Math.floor(v / 256); img.data[k + 1] = Math.floor(v) % 256; img.data[k + 2] = Math.floor((v % 1) * 256); img.data[k + 3] = 255;
+                    }
+                    g.putImageData(img, 0, 0);
+                    return {data: await (await c.convertToBlob()).arrayBuffer()};
+                });
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'map2319', style: 'position:fixed;left:0;top:0;width:800px;height:600px;z-index:9;background:#fff'}));
+                const poly = {type: 'Polygon', coordinates: [[[7.766, 46.0075], [7.774, 46.0075], [7.774, 46.0125], [7.766, 46.0125], [7.766, 46.0075]]]};
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [tiles], tileSize: 512, encoding: 'terrarium', maxzoom: 12}, b: {type: 'geojson', data: poly}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'x', type: 'fill-extrusion', source: 'b', paint: {'fill-extrusion-color': '#f00', 'fill-extrusion-height': 40, 'fill-extrusion-vertical-gradient': false}}],
+                    terrain: {source: 'dem', exaggeration: 1}};
+                const opts = {container: el, style, center: [7.77, 46.01], zoom: 15, pitch: 65, attributionControl: false};
+                if (lib !== 'ml') opts.renderer = lib;
+                const m = new mod.Map(opts);
+                await new Promise(r => m.once('load', r));
+                await new Promise(r => { const t = setTimeout(r, 8000); m.once('idle', () => { clearTimeout(t); setTimeout(r, 500); }); m.triggerRepaint(); });
+            }, [lib, tiles]);
+            // The topmost and the lowest red pixel of each column.
+            const png = (await page.locator('#map2319').screenshot()).toString('base64');
+            return page.evaluate(async png => {
+                const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob());
+                const g = new OffscreenCanvas(bm.width, bm.height).getContext('2d'); g.drawImage(bm, 0, 0);
+                const d = g.getImageData(0, 0, bm.width, bm.height).data, top = [], bottom = [];
+                for (let x = 0; x < bm.width; x++) {
+                    let t = -1, b = -1;
+                    for (let y = 0; y < bm.height; y++) { const k = (y * bm.width + x) * 4; if (d[k] > 100 && d[k + 1] < 90 && d[k + 2] < 90) { if (t < 0) t = y; b = y; } }
+                    top.push(t); bottom.push(b);
+                }
+                return {top, bottom};
+            }, png);
+        };
+        try {
+            const {top: ml} = await roofLine('ml');
+            for (const mode of renderers) {
+                const {top: ours} = await roofLine(mode);
+                // (The middle three fifths of the building: at its corners the roof line is a slanted edge.)
+                const cols = ml.map((t, x) => t >= 0 ? x : -1).filter(x => x >= 0), a = cols[0], w = cols.at(-1) - a;
+                let off = 0, at = -1;
+                for (let x = Math.round(a + w / 5); x < Math.round(a + w * 4 / 5); x++) if (Math.abs(ours[x] - ml[x]) > off) off = Math.abs(ours[x] - ml[x]), at = x;
+                check(`[${mode}] 3D terrain: a building whose centroid lies past the edge of its elevation tile stands on the ground of the neighbor tile, as in MapLibre GL JS (#2319)`, cols.length > 100 && off <= 1, JSON.stringify({off, at, ours: ours[at], ml: ml[at], columns: cols.length}));
+            }
+        } catch (e) { check('[main] 3D terrain: the check of the ground past the edge of an elevation tile ran (#2319)', false, String(e.message).split('\n')[0]); }
+        try {
+            const real = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp', {bottom: ml} = await roofLine('ml', real);
+            for (const mode of renderers) {
+                const {bottom: ours} = await roofLine(mode, real);
+                // (All columns of the building, the corners too.)
+                let off = 0, at = -1;
+                ml.forEach((b, x) => { if (b >= 0 && Math.abs(ours[x] - b) > off) off = Math.abs(ours[x] - b), at = x; });
+                check(`[${mode}] 3D terrain: the inside of the walls of a building on a slope is not drawn, so its lowest edge is that of MapLibre GL JS (#2341)`, ml.filter(b => b >= 0).length > 100 && off <= 3, JSON.stringify({off, at, ours: ours[at], ml: ml[at]}));
+            }
+        } catch (e) { check('[main] 3D terrain: the check of the walls of a building on the real ground ran (#2341)', false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
+    // 3D terrain: `idle` waits for the raster tiles that only the pictures of the ground draw (#1493). Those tiles answer
+    // after 1.5 s, which is more than the half second for which an incomplete picture held `idle` back before. One tile
+    // fails, and `idle` still comes.
+    for (const mode of renderers) {
+        const page = await browser.newPage({viewport: {width: 1000, height: 700}});
+        await page.goto(origin + `/?renderer=${mode}&nomarkers`);
+        await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+        try {
+            const got = await page.evaluate(async ([mode]) => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const png = async colour => { const c = new OffscreenCanvas(256, 256), g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, 256, 256); return (await c.convertToBlob()).arrayBuffer(); };
+                const flat = await png('rgb(128,0,0)'), red = await png('#f00');
+                const state = window.state1493 = {asked: 0, answered: 0, failed: 0};
+                for (const p of ['dem1493', 'slow1493']) try { mod.removeProtocol(p); } catch { /* not added yet */ }
+                mod.addProtocol('dem1493', async () => ({data: flat.slice(0)}));
+                mod.addProtocol('slow1493', async request => {
+                    const n = ++state.asked;
+                    await new Promise(r => setTimeout(r, 1500));
+                    // (One tile of the view fails: it must not hold `idle` back for ever.)
+                    if (n === 2) { state.failed++; state.answered++; throw new Error('tile 1493 failed'); }
+                    state.answered++;
+                    return {data: red.slice(0)};
+                });
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:9'}));
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['dem1493://{z}/{x}/{y}'], tileSize: 256, encoding: 'terrarium', maxzoom: 12},
+                    r: {type: 'raster', tiles: ['slow1493://{z}/{x}/{y}'], tileSize: 256}},
+                    layers: [{id: 'r', type: 'raster', source: 'r'}], terrain: {source: 'dem', exaggeration: 1}};
+                const m = new mod.Map({container: el, renderer: mode, style, center: [10, 45], zoom: 13, pitch: 60, attributionControl: false});
+                m.on('error', () => {});
+                const start = performance.now();
+                const idle = await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); });
+                const at = {idle, ms: Math.round(performance.now() - start), asked: state.asked, answered: state.answered, failed: state.failed};
+                m.remove(); el.remove();
+                return at;
+            }, [mode]);
+            check(`[${mode}] 3D terrain: idle waits for the raster tiles of the ground pictures, and a tile that fails does not hold it back (#1493)`, got.idle && got.asked > 1 && got.failed === 1 && got.answered === got.asked, JSON.stringify(got));
+        } catch (e) { check(`[${mode}] 3D terrain: the check of idle and the tiles of the ground pictures ran (#1493)`, false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
+}

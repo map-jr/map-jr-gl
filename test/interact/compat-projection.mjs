@@ -1,0 +1,340 @@
+// The checks of getProjection and setProjection, addProjection, getFontFaces, getLight, ScaleControl,
+// setTransformCameraUpdate. test/interact.mjs runs them in each renderer, on the page of the demo (see
+// docs/development.md).
+import {browser, check} from './setup.mjs';
+
+export default async function compatProjection({page, mode}) {
+    // The projection in the API of MapLibre GL JS (#463): getProjection() gives what the style has, setProjection()
+    // changes it and fires projectiontransition when the name changes, and GlobeControl switches it. A globe writes no
+    // warning (#463).
+    if (mode === 'main') {
+        const projection = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => { warnings.push(String(a[0])); warn(...a); };
+            try {
+                const out = {};
+                const plain = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                const first = [];
+                plain.on('projectiontransition', e => first.push(e.newProjection));
+                await new Promise(r => plain.once('load', r));
+                out.none = plain.getProjection() ?? 'undefined';
+                out.first = first.slice();
+                const events = [];
+                plain.on('projectiontransition', e => events.push(e.newProjection));
+                const spec = {type: 'globe'};
+                plain.setProjection(spec);
+                out.same = plain.getProjection() === spec;
+                plain.setProjection({type: 'globe'});
+                plain.setProjection({type: 'vertical-perspective'});
+                plain.setProjection(null);
+                out.after = plain.getProjection() ?? 'undefined';
+                out.events = events.slice();
+                const c = new mod.GlobeControl();
+                plain.addControl(c);
+                const b = el.querySelector('button.maplibregl-ctrl-globe');
+                out.button = [!!b, b?.title, b?.getAttribute('aria-pressed')];
+                b?.click();
+                out.clicked = [plain.getProjection()?.type, b?.classList.contains('maplibregl-ctrl-globe-enabled'), b?.classList.contains('map-jr-ctrl-globe-enabled'), b?.classList.contains('maplibregl-ctrl-globe'), b?.title, b?.getAttribute('aria-pressed')];
+                b?.click();
+                out.back = [plain.getProjection()?.type, b?.classList.contains('maplibregl-ctrl-globe')];
+                plain.remove();
+                const styled = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => styled.once('load', r));
+                out.style = styled.getProjection();
+                styled.remove();
+                out.warnings = warnings.filter(w => w.includes('projection')).length;
+                return out;
+            } finally { console.warn = warn; el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        const want = {none: 'undefined', first: ['mercator'], same: true, after: 'undefined', events: ['globe', 'vertical-perspective', 'mercator'],
+            button: [true, 'Enable globe', 'false'], clicked: ['globe', true, true, false, 'Disable globe', 'true'], back: ['mercator', true], style: {type: 'globe'}, warnings: 0};
+        check('[main] maplibre-compat: getProjection, setProjection, projectiontransition and GlobeControl follow MapLibre GL JS, and a globe writes no warning', JSON.stringify(projection) === JSON.stringify(want), JSON.stringify(projection));
+        // The projection `identity` of MapLibre GL JS 6 (#1729): setProjection switches to it and back, fires
+        // projectiontransition with its name, writes no warning, and project, unproject and fitBounds take its grid
+        // (tile 0/0/0 spans -90..90 on both axes, so the center may be at 85.6, past the edge of Mercator).
+        const identity = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const warnings = [], warn = console.warn;
+            console.warn = (...a) => { warnings.push(String(a[0])); warn(...a); };
+            const r = v => Math.round(v * 100) / 100;
+            try {
+                const map = new mod.Map({container: el, renderer: 'main', center: [45, 45], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(res => map.once('load', res));
+                const events = [], out = {};
+                map.on('projectiontransition', e => events.push(e.newProjection));
+                out.mercator = [map.project([0, 0]).x, map.project([0, 0]).y].map(r);
+                map.setProjection({type: 'identity'});
+                out.identity = [map.project([0, 0]).x, map.project([0, 0]).y, map.unproject([256, 128]).lng, map.unproject([256, 128]).lat].map(r);
+                map.jumpTo({center: [-56.667, 85.583], zoom: 11});
+                out.north = [map.getCenter().lat].map(r);
+                const c = map.cameraForBounds([[0, 0], [90, 90]]);
+                out.fit = [c.center.lng, c.center.lat, c.zoom].map(r);
+                map.setProjection(null);
+                out.events = events;
+                out.warnings = warnings.filter(w => w.includes('projection')).length;
+                map.remove();
+                return out;
+            } finally { console.warn = warn; el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: setProjection({type: "identity"}) draws the identity grid of MapLibre GL JS 6 and fires projectiontransition (#1729)',
+            JSON.stringify(identity) === JSON.stringify({mercator: [128, 399.64], identity: [0, 512, 45, 67.5], north: [85.58], fit: [45, 45, 1], events: ['identity', 'mercator'], warnings: 0}), JSON.stringify(identity));
+        // `project` and `unproject` change when the code of a globe or of a flat projection has loaded (it loads on
+        // demand), and `move` fires then, so that the scale control reads them again (#2793).
+        const lateProjection = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const r = v => Math.round(v * 100) / 100;
+            try {
+                const map = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(res => map.once('load', res));
+                const width = () => r(Math.abs(map.unproject([100, 256]).lng - map.unproject([400, 256]).lng));
+                const out = {}, seen = [];
+                map.on('move', () => seen.push(width()));
+                map.setProjection({type: 'equal-earth'});
+                // (The change of the width is read at the first `move`, and `seen` must not be empty at the end.)
+                for (let i = 0; i < 200 && !seen.length; i++) await new Promise(res => setTimeout(res, 20));
+                out.event = seen[0];
+                out.settled = width();
+                map.remove();
+                return out;
+            } finally { el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: setProjection fires move when the code of the projection has loaded, and unproject gives the new projection then (#2793)',
+            lateProjection.event !== undefined && lateProjection.event === lateProjection.settled && lateProjection.event !== 52.73, JSON.stringify(lateProjection));
+        // The synchronous results of queryRenderedFeatures and querySourceFeatures for a GeoJSON source are cut and
+        // given back in the projection of the map: on an identity map the point is found at its own place.
+        const identityQuery = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const r = v => Math.round(v * 100) / 100;
+            try {
+                const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {name: 'p'}, geometry: {type: 'Point', coordinates: [40, 10]}}]};
+                const map = new mod.Map({container: el, renderer: 'main', center: [40, 10], zoom: 3, attributionControl: false,
+                    style: {version: 8, sources: {g: {type: 'geojson', data}}, layers: [{id: 'c', type: 'circle', source: 'g'}]}});
+                await new Promise(res => map.once('load', res));
+                const at = () => { const p = map.project([40, 10]); return [[p.x - 5, p.y - 5], [p.x + 5, p.y + 5]]; };
+                // (The page loads the synchronous query on demand: wait until the Mercator map answers at once.)
+                for (let i = 0; i < 100 && !map.queryRenderedFeatures(at(), {layers: ['c']}).length; i++) await new Promise(res => setTimeout(res, 20));
+                const out = {mercator: map.queryRenderedFeatures(at(), {layers: ['c']}).length};
+                map.setProjection({type: 'identity'});
+                out.rendered = [...map.queryRenderedFeatures(at(), {layers: ['c']})].map(f => f.geometry.coordinates.map(r));
+                out.source = [...map.querySourceFeatures('g')].map(f => f.geometry.coordinates.map(r));
+                map.remove();
+                return out;
+            } finally { el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: on an identity map the synchronous queryRenderedFeatures and querySourceFeatures find a GeoJSON point at its place (#1729)',
+            JSON.stringify(identityQuery) === JSON.stringify({mercator: 1, rendered: [[40, 10]], source: [[40, 10]]}), JSON.stringify(identityQuery));
+        // A projection of addProjection (#1729): the map draws on the main thread, a marker added before the style
+        // moves into the projection, the tile workers cut a GeoJSON source with the projection handler that a script of
+        // importScriptInWorkers sets, and the query of the engine gives the point back at its lng/lat (within the
+        // precision of a tile of zoom 1: 0.05 degrees).
+        const crs = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const r = v => Math.round(v * 100) / 100;
+            // (A polar stereographic projection of the north pole on a sphere, written out: the same text runs in the workers.)
+            const polar = `({forward: ([lng, lat]) => { const r = 12756274 * Math.tan(Math.PI / 4 - lat * Math.PI / 360), a = (lng + 45) * Math.PI / 180; return [r * Math.sin(a), -r * Math.cos(a)]; },
+                inverse: ([x, y]) => [Math.atan2(x, -y) * 180 / Math.PI - 45, 90 - Math.atan(Math.hypot(x, y) / 12756274) * 360 / Math.PI]})`;
+            try {
+                await mod.importScriptInWorkers(URL.createObjectURL(new Blob([`self.setProjectionHandler(() => ${polar});`], {type: 'text/javascript'})));
+                try { mod.addProjection({name: 'test:polar', definition: 'polar', projection: (0, eval)(polar), tileMatrixSet: {origin: [-4194304, 4194304], extentAtZoom0: 8388608}}); } catch { /* registered by an earlier run on this page */ }
+                const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {name: 'Longyearbyen'}, geometry: {type: 'Point', coordinates: [15.63, 78.22]}}]};
+                const map = new mod.Map({container: el, center: [-40, 78], zoom: 1.2, attributionControl: false,
+                    style: {version: 8, projection: {type: 'test:polar'}, sources: {g: {type: 'geojson', data}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'g'}]}});
+                const marker = new mod.Marker().setLngLat([15.63, 78.22]).addTo(map);
+                await new Promise(res => map.once('load', res));
+                const p = map.project([15.63, 78.22]), [, mx, my] = /translate\(([-\d.]+)px, ?([-\d.]+)px\)/.exec(marker.getElement().style.transform).map(Number);
+                let found = [];
+                for (let i = 0; i < 50 && !found.length; i++) { found = await map.queryRenderedFeatures([[p.x - 5, p.y - 5], [p.x + 5, p.y + 5]], {layers: ['c']}); if (!found.length) await new Promise(res => setTimeout(res, 100)); }
+                const out = {renderer: map.renderer, marker: [r(mx - p.x), r(my - p.y)], found: found.map(f => f.geometry.coordinates.map(r)), back: [map.unproject(p).lng, map.unproject(p).lat].map(r)};
+                map.remove();
+                return out;
+            } finally { el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: a projection of addProjection draws on the main thread, moves a marker, and the tile workers cut a GeoJSON source with the handler of importScriptInWorkers (#1729)',
+            crs.renderer === 'main' && Math.abs(crs.marker?.[0]) < 1 && Math.abs(crs.marker?.[1]) < 15 && crs.found?.length === 1 && Math.abs(crs.found[0][0] - 15.63) < 0.05 && Math.abs(crs.found[0][1] - 78.22) < 0.05 && JSON.stringify(crs.back) === '[15.63,78.22]', JSON.stringify(crs));
+        // setProjection right after addProjection, before the code of projections has loaded (a page of its own, where
+        // it has not loaded yet), takes the projection: `projectiontransition` gives its name, `move` fires when the
+        // code has loaded, and the center then stays inside the world square of the projection.
+        const own = await browser.newPage({viewport: {width: 1000, height: 700}});
+        const early = await own.goto(page.url()).then(() => own.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:512px;height:512px'}));
+            const polar = {forward: ([lng, lat]) => { const r = 12756274 * Math.tan(Math.PI / 4 - lat * Math.PI / 360), a = (lng + 45) * Math.PI / 180; return [r * Math.sin(a), -r * Math.cos(a)]; },
+                inverse: ([x, y]) => [Math.atan2(x, -y) * 180 / Math.PI - 45, 90 - Math.atan(Math.hypot(x, y) / 12756274) * 360 / Math.PI]};
+            const map = new mod.Map({container: el, center: [-40, 78], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            try {
+                await new Promise(res => map.once('load', res));
+                const names = [];
+                map.on('projectiontransition', e => names.push(e.newProjection));
+                mod.addProjection({name: 'test:early', projection: polar, tileMatrixSet: {origin: [-4194304, 4194304], extentAtZoom0: 8388608}});
+                map.setProjection({type: 'test:early'});
+                await new Promise((res, rej) => { map.once('move', res); setTimeout(() => rej(new Error('no move')), 10000); });
+                map.jumpTo({center: [100, -60]});
+                return {names, lat: Math.round(map.getCenter().lat)};
+            } finally { map.remove(); el.remove(); }
+        })).catch(e => ({error: String(e)})).finally(() => own.close());
+        check('[main] maplibre-compat: setProjection right after addProjection takes the projection when its code has loaded and fires move (#1729)',
+            JSON.stringify(early) === JSON.stringify({names: ['test:early'], lat: 40}), JSON.stringify(early));
+    }
+    // getFontFaces() returns null for a style without font-faces, as MapLibre GL JS does (#1244).
+    if (mode === 'main') {
+        const faces = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            try {
+                await new Promise(r => m.once('load', r));
+                const none = m.getFontFaces();
+                m.setFontFaces({Demo: 'https://example.com/demo.woff2'});
+                const set = m.getFontFaces();
+                m.setFontFaces(null);
+                return [none, set, m.getFontFaces()];
+            } finally { m.remove(); el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: getFontFaces() returns null without font-faces, as MapLibre GL JS does', JSON.stringify(faces) === JSON.stringify([null, {Demo: 'https://example.com/demo.woff2'}, null]), JSON.stringify(faces));
+    }
+    // getLight() returns only the fields of the light that the style sets, as MapLibre GL JS does (#1243).
+    if (mode === 'main') {
+        const lights = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            try {
+                await new Promise(r => m.once('load', r));
+                const none = m.getLight();
+                m.setLight({anchor: 'map', intensity: 0.3});
+                return [none, m.getLight()];
+            } finally { m.remove(); el.remove(); }
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: getLight() returns only the fields that the style sets, as MapLibre GL JS does', JSON.stringify(lights) === JSON.stringify([{}, {anchor: 'map', intensity: 0.3}]), JSON.stringify(lights));
+    }
+    // ScaleControl.setUnit() changes the unit, and 'nautical' shows nautical miles, as in MapLibre GL JS (#204).
+    if (mode === 'main') {
+        const texts = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            const c = new mod.ScaleControl({unit: 'nautical'});
+            m.addControl(c);
+            const bar = el.querySelector('.map-jr-ctrl-scale'), out = [bar.textContent];
+            for (const unit of ['imperial', 'metric', 'nautical']) { c.setUnit(unit); out.push(bar.textContent); }
+            m.remove(); el.remove();
+            return out;
+        }).catch(e => [String(e)]);
+        check('[main] maplibre-compat: ScaleControl takes the unit nautical and setUnit() changes the unit', JSON.stringify(texts) === JSON.stringify(['1000\u00a0nm', '1000\u00a0mi', '1000\u00a0km', '1000\u00a0nm']), JSON.stringify(texts));
+    }
+    // The bar of ScaleControl has the width that MapLibre GL JS 6.17 gives it, which measures with the mean radius of the
+    // earth (6,371,008.8 m) and not the equatorial one (#1039: the bar was 0.11% shorter, 204.42 px against 204.65 px).
+    if (mode === 'main') {
+        const run = lib => page.evaluate(async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            await new Promise(r => m.once('load', r));
+            m.addControl(new mod.ScaleControl({maxWidth: 300}));
+            const out = [];
+            for (const [lng, lat, zoom] of [[0, 0, 3], [11.4, 47.3, 12], [139.7, 65.6, 9]]) {
+                m.jumpTo({center: [lng, lat], zoom});
+                await new Promise(r => setTimeout(r, 50));
+                const bar = el.querySelector('.maplibregl-ctrl-scale');
+                out.push([parseFloat(bar.style.width), bar.textContent]);
+            }
+            m.remove(); el.remove();
+            return out;
+        }, lib).catch(e => [String(e)]);
+        const ours = await run('ours'), ml = await run('ml');
+        check('[main] maplibre-compat: the ScaleControl bar has the width of MapLibre GL JS (#1039)',
+            ml.length === 3 && ours.every((o, i) => o[1] === ml[i][1] && Math.abs(o[0] - ml[i][0]) < 0.01), JSON.stringify({ours, ml}));
+    }
+    // The bar of ScaleControl measures the distance between the positions at its two ends, as MapLibre GL JS does, so it
+    // agrees under the projection `identity` and on the globe, where the Mercator formula at the center is wrong (#2751).
+    if (mode === 'main') {
+        const run = lib => page.evaluate(async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            await new Promise(r => m.once('load', r));
+            m.addControl(new mod.ScaleControl({maxWidth: 200}));
+            // (The globe loads on demand the first time a map has it; a bar that is read before then is not the one to compare.)
+            m.setProjection({type: 'globe'});
+            await new Promise(r => setTimeout(r, 1000));
+            const out = [];
+            for (const [type, lng, lat, zoom] of [['identity', 0, 0, 3], ['identity', 60, 40, 2], ['globe', 0, 60, 2], ['globe', 0, 0, 4]]) {
+                m.setProjection({type});
+                await new Promise(r => setTimeout(r, 300));
+                m.jumpTo({center: [lng, lat], zoom});
+                await new Promise(r => setTimeout(r, 100));
+                const bar = el.querySelector('.maplibregl-ctrl-scale');
+                out.push([type, parseFloat(bar.style.width), bar.textContent]);
+            }
+            m.remove(); el.remove();
+            return out;
+        }, lib).catch(e => [String(e)]);
+        const ours = await run('ours'), ml = await run('ml');
+        check('[main] maplibre-compat: the ScaleControl bar has the width of MapLibre GL JS under identity and on the globe (#2751)',
+            ml.length === 4 && ours.every((o, i) => o[2] === ml[i][2] && Math.abs(o[1] - ml[i][1]) < 0.5), JSON.stringify({ours, ml}));
+    }
+    // react-map-gl 8 gives every map a function with setTransformCameraUpdate (#210). With the worker renderer the map
+    // warns only when the function changes the camera; on the main thread it draws the camera that the function returns,
+    // as MapLibre GL JS does (#1711): no move event, and so no frame, has a latitude past the limit.
+    {
+        const hook = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            const warnings = [], warn = console.warn, out = {};
+            console.warn = (...a) => warnings.push(String(a[0]));
+            try {
+                await new Promise(r => m.once('load', r));
+                const moved = () => new Promise(r => m.once('moveend', () => setTimeout(r, 50)));
+                if (renderer === 'main') {
+                    // A controlled map that limits the latitude to 30 and the zoom to 5.
+                    let maxLat = -90;
+                    m.on('move', () => { maxLat = Math.max(maxLat, m.getCenter().lat); });
+                    m.setTransformCameraUpdate(tr => ({center: {lng: tr.center.lng, lat: Math.min(tr.center.lat, 30)}, zoom: Math.min(tr.zoom, 5)}));
+                    let done = moved(); m.easeTo({center: [10, 60], zoom: 7, duration: 300}); await done;
+                    out.applied = {lat: m.getCenter().lat, zoom: m.getZoom(), maxLat};
+                    m.setTransformCameraUpdate(null);
+                    done = moved(); m.jumpTo({center: [0, 50]}); await done;
+                    out.cleared = m.getCenter().lat;
+                    // A function that always changes the camera runs only when the camera changed, as in MapLibre GL
+                    // JS, and so the map still goes idle (#1970).
+                    let turns = 0;
+                    m.setTransformCameraUpdate(tr => { turns++; return {bearing: tr.bearing + 1}; });
+                    const idle = new Promise(r => m.once('idle', () => r(true)));
+                    m.jumpTo({center: [5, 5]});
+                    out.idle = await Promise.race([idle, new Promise(r => setTimeout(() => r(false), 5000))]);
+                    out.turns = turns;
+                    // A change of the padding alone calls the function too.
+                    const before = turns;
+                    done = moved(); m.easeTo({padding: {left: 100}, duration: 100}); await done;
+                    out.padded = turns - before;
+                    m.setTransformCameraUpdate(null);
+                } else {
+                    // A controlled map whose state is one move behind: the function returns the camera before.
+                    let last = null, calls = 0;
+                    m.setTransformCameraUpdate(tr => { calls++; const r = last ?? {}; last = {center: tr.center, zoom: tr.zoom}; return r; });
+                    let done = moved(); m.jumpTo({center: [10, 5], zoom: 3}); await done;
+                    done = moved(); m.jumpTo({center: [20, 5], zoom: 4}); await done;
+                    out.lagging = {calls, warnings: warnings.length};
+                    // A function that changes the zoom.
+                    m.setTransformCameraUpdate(() => ({zoom: 1}));
+                    done = moved(); m.jumpTo({zoom: 5}); await done;
+                    done = moved(); m.jumpTo({zoom: 6}); await done;
+                }
+                out.warnings = warnings.filter(w => w.startsWith('[map-jr-gl] E210 setTransformCameraUpdate')).length;
+            } finally { console.warn = warn; m.remove(); el.remove(); }
+            return out;
+        }, mode).catch(e => ({error: String(e)}));
+        if (mode === 'main') check('[main] maplibre-compat: setTransformCameraUpdate draws the camera that its function returns when the camera changed, goes idle, and null removes the function (#1711, #1970)',
+            Math.abs(hook.applied?.lat - 30) < 1e-6 && hook.applied.zoom === 5 && hook.applied.maxLat <= 30 + 1e-9 && Math.abs(hook.cleared - 50) < 1e-6 && hook.warnings === 0 && hook.idle === true && hook.turns < 10 && hook.padded > 0, JSON.stringify(hook));
+        else check(`[${mode}] maplibre-compat: setTransformCameraUpdate warns once when its function changes the camera, and not when it returns an earlier camera`, hook.lagging?.calls > 0 && hook.lagging.warnings === 0 && hook.warnings === 1, JSON.stringify(hook));
+    }
+}

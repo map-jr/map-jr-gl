@@ -1,0 +1,632 @@
+// The checks of the events of camera calls and gestures as in MapLibre GL JS (stop, easeTo, drag, pinch, resize,
+// jumpTo, roll), and drag pan and wheel zoom of the demo map. test/interact.mjs runs them in each renderer, on the
+// page of the demo (see docs/development.md).
+import {browser, origin, check, skip, noCDP, settle} from './setup.mjs';
+import {browserName} from '../launch.mjs';
+
+export default async function cameraEvents({page, mode}) {
+    {
+        // stop() during an easeTo ends the movement inside the call, with moveend and no move, as in MapLibre GL JS (#2393).
+        const stopOrder = lib => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const log = [];
+            for (const t of ['movestart', 'move', 'moveend']) m.on(t, () => { if (log.at(-1) !== t || (t !== 'move' && t !== 'zoom')) log.push(t); });
+            m.easeTo({center: [20, 50], duration: 2000});
+            await new Promise(r => setTimeout(r, 500));
+            log.push('|stop'); m.stop(); log.push('|stopret');
+            await new Promise(r => setTimeout(r, 500));
+            m.remove(); el.remove();
+            return log.slice(log.indexOf('|stop')).join(' ');
+        }, [lib, mode]).catch(e => String(e));
+        const stopOurs = await stopOrder('ours'), stopMl = await stopOrder('ml');
+        check(`[${mode}] stop() during an easeTo fires moveend inside the call and no move after it, as in MapLibre GL JS (#2393)`,
+            stopOurs === stopMl && stopMl === '|stop moveend |stopret', JSON.stringify({stopOurs, stopMl}));
+        // An easeTo or flyTo during a running ease ends the old movement and starts the new one inside the call, as in MapLibre GL JS (#2392).
+        const easeOrder = (lib, second) => page.evaluate(async ([lib, renderer, second]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const log = [];
+            for (const t of ['movestart', 'move', 'moveend']) m.on(t, () => { if (log.at(-1) !== t || (t !== 'move' && t !== 'zoom')) log.push(t); });
+            m.easeTo({center: [20, 50], duration: 2000});
+            await new Promise(r => setTimeout(r, 500));
+            log.push('|call2'); m[second]({center: [30, 55], duration: 1000}); log.push('|ret2');
+            await new Promise(r => setTimeout(r, 1500));
+            m.remove(); el.remove();
+            return log.slice(log.indexOf('|call2')).join(' ');
+        }, [lib, mode, second]).catch(e => String(e));
+        for (const second of ['easeTo', 'flyTo']) {
+            const ours = await easeOrder('ours', second), ml = await easeOrder('ml', second);
+            check(`[${mode}] ${second} during an easeTo fires moveend and movestart inside the call, as in MapLibre GL JS (#2392)`,
+                ours === ml && ml.startsWith('|call2 moveend movestart |ret2'), JSON.stringify({ours, ml}));
+        }
+        // An easeTo or flyTo during a drag fires movestart inside the call, and the drag goes on: the ease fires moveend, and
+        // the release fires dragend and a second moveend, as in MapLibre GL JS (#2469). The zoom events fire in the call too (#2474).
+        const dragEase = (lib, second, early) => page.evaluate(async ([lib, renderer, second, early]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const log = [], c = m.getCanvas(), frame = () => new Promise(r => requestAnimationFrame(() => r()));
+            for (const t of ['movestart', 'zoomstart', 'dragstart', 'dragend', 'move', 'zoom', 'zoomend', 'moveend']) m.on(t, () => { if (log.at(-1) !== t || (t !== 'move' && t !== 'zoom')) log.push(t); });
+            const send = (type, [x, y]) => {
+                const o = {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window};
+                c.dispatchEvent(lib === 'ml' ? new MouseEvent(type.replace('pointer', 'mouse'), o) : new PointerEvent(type, o));
+            };
+            send('pointerdown', [100, 100]); await frame();
+            for (let i = 1; i < 8; i++) { send('pointermove', [100 + i * 8, 100]); await frame(); }
+            await new Promise(r => setTimeout(r, 200));
+            log.push('|call'); m[second]({center: [30, 55], zoom: 6, duration: early ? 3000 : 300}); log.push('|ret');
+            // (`early`: the pointer lifts while the ease still runs.)
+            // (It waits for the first `zoom` of the ease, not for a time: the report of the engine can come late. When the ease
+            // has ended by then, the attempt is void and the caller tries again.)
+            if (early) {
+                for (let i = 0; i < 200 && !log.slice(log.indexOf('|call')).includes('zoom'); i++) await new Promise(r => setTimeout(r, 25));
+                if (log.slice(log.indexOf('|call')).includes('moveend')) { m.remove(); el.remove(); return 'RETRY'; }
+            } else for (let i = 0; i < 100 && !log.slice(log.indexOf('|call')).includes('moveend'); i++) await new Promise(r => setTimeout(r, 50));
+            await new Promise(r => setTimeout(r, 100));
+            send('pointerup', [200, 120]);
+            if (early) for (let i = 0; i < 200 && log.slice(log.indexOf('|call')).filter(t => t === 'moveend').length < 2; i++) await new Promise(r => setTimeout(r, 25));
+            else await new Promise(r => setTimeout(r, 600));
+            m.remove(); el.remove();
+            // (The number of frames differs between runs: a run of `move zoom` counts once.)
+            return log.slice(log.indexOf('|call')).join(' ').replace(/(move zoom)( move zoom)*/g, '$1');
+        }, [lib, mode, second, early]).catch(e => String(e));
+        for (const second of ['easeTo', 'flyTo']) {
+            const ours = await dragEase('ours', second), ml = await dragEase('ml', second);
+            check(`[${mode}] ${second} during a drag fires movestart inside the call and moveend, dragend and moveend after it, as in MapLibre GL JS (#2469)`,
+                ours === ml && ml === '|call movestart zoomstart |ret move zoom zoomend moveend dragend moveend', JSON.stringify({ours, ml}));
+            // The release during the ease fires the `moveend` of the drag, and the ease goes on without a second `movestart`.
+            const attempt = async lib => { let out; for (let i = 0; i < 4 && (i === 0 || out === 'RETRY'); i++) out = await dragEase(lib, second, true); return out; };
+            const earlyOurs = await attempt('ours'), earlyMl = await attempt('ml');
+            check(`[${mode}] ${second} during a drag, released while it runs, fires dragend and moveend and then the rest of the ease with no second movestart, as in MapLibre GL JS (#2469)`,
+                earlyOurs === earlyMl && earlyMl === '|call movestart zoomstart |ret move zoom dragend moveend move zoom zoomend moveend', JSON.stringify({earlyOurs, earlyMl}));
+        }
+        // During a gesture, stop() ends the gesture, and jumpTo() or a second easeTo() ends the ease that runs, as in MapLibre
+        // GL JS (#2529). A pinch fires drag events only when its center moves, and the end of an ease during it does not end
+        // its zoom (#2530). Each case ends with the map at rest and `idle`. (The gesture is held by real input: a mouse, and
+        // two fingers of CDP touch. Only Chromium has CDP, and in Firefox and WebKit the session stopped the checks after it, #775.)
+        if (browserName !== 'chromium') skip(`[${mode}] a gesture that stop(), jumpTo() or easeTo() ends fires the events of MapLibre GL JS (#2529, #2530)`, noCDP);
+        else {
+            const cdp = await page.context().newCDPSession(page);
+            const setup = lib => page.evaluate(async ([lib, renderer]) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                const m = window.gestureMap = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('load', r));
+                const log = window.gestureLog = [];
+                for (const t of ['movestart', 'zoomstart', 'rotatestart', 'dragstart', 'drag', 'dragend', 'move', 'zoom', 'zoomend', 'rotateend', 'moveend', 'idle']) m.on(t, () => { if (log.at(-1) !== t || !['move', 'zoom', 'drag'].includes(t)) log.push(t); });
+            }, [lib, mode]);
+            const mark = s => page.evaluate(s => window.gestureLog.push(s), s);
+            const call = (s, f) => page.evaluate(([s, f]) => { window.gestureLog.push('|' + s); new Function('m', f)(window.gestureMap); window.gestureLog.push('|ret'); }, [s, f]);
+            // Waits until the log after the last mark `from` has `n` events `type`.
+            const until = (type, n = 1, from = '|ret') => page.waitForFunction(([type, n, from]) => { const l = window.gestureLog; return l.slice(l.lastIndexOf(from)).filter(t => t === type).length >= n; }, [type, n, from], {timeout: 8000, polling: 20}).catch(() => {});
+            const frames = n => page.evaluate(n => new Promise(r => { const f = () => --n ? requestAnimationFrame(f) : r(); requestAnimationFrame(f); }), n);
+            // After the release: the map at rest, then `idle` after a repaint. A run of `move zoom` or `move drag` counts
+            // once, because the number of frames differs between runs and libraries; `drag` stays in the log.
+            const done = async () => {
+                await page.waitForFunction(() => { const m = window.gestureMap, l = window.gestureLog; if (m.isMoving() || l.length !== window.gestureSeen) { window.gestureSeen = l.length; window.gestureQuiet = performance.now(); } return performance.now() - window.gestureQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
+                await page.evaluate(() => { window.gestureLog.push('|rest'); window.gestureMap.triggerRepaint(); });
+                await until('idle', 1, '|rest');
+                return page.evaluate(() => {
+                    const m = window.gestureMap, l = window.gestureLog, rest = [m.isMoving(), m.isZooming(), m.isRotating()].some(Boolean) ? ' NOT AT REST' : '';
+                    const idle = l.slice(l.indexOf('|rest')).includes('idle') ? ' idle' : ' NO IDLE';
+                    const out = l.slice(l.indexOf('|a'), l.indexOf('|rest')).filter(t => t !== 'idle').join(' ');
+                    m.getContainer().remove(); m.remove();
+                    return out.replace(/\b(move( drag)? zoom( drag)?|move drag)( \1)*\b/g, '$1') + idle + rest;
+                });
+            };
+            const press = async () => {
+                await page.mouse.move(100, 100); await page.mouse.down();
+                for (let i = 1; i < 8; i++) { await page.mouse.move(100 + i * 8, 100); await frames(1); }
+            };
+            const mouse = async (lib, second, ease = true) => {
+                await setup(lib);
+                await press();
+                await frames(10);
+                if (ease) { await call('a', 'm.easeTo({center: [30, 55], zoom: 6, duration: 3000})'); await until('zoom'); }
+                else await mark('|a');
+                await call('b', second);
+                if (second.startsWith('m.easeTo')) await until('moveend'); else await frames(10);
+                await mark('|up'); await page.mouse.up();
+                // (The `drag` events of the mouse are not what this compares: the worker renderer fires one with a later report.)
+                return (await done()).replace(/ drag\b/g, '');
+            };
+            const fingers = (d, x = 0) => [{x: 200 - d + x, y: 200, id: 1}, {x: 200 + d + x, y: 200, id: 2}];
+            const pinch = async (lib, {ease, stop, pan, release, then, fast, lift, drag} = {}) => {
+                await setup(lib);
+                await mark('|a');
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(40)});
+                for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(fast ? 20 * 1.2 ** i : 40 + i * 5, pan ? i * 4 : 0)}); await frames(1); }
+                await until('zoom', 1, '|a');
+                // (The fingers rest before the next step, so that the release has no zoom inertia and the reports of the
+                // worker renderer have caught up. A fast pinch is released while it moves, once the camera has the zoom of the
+                // last move: the worker renderer reports it a few frames later, and MapLibre GL JS has it in that frame.)
+                if (!fast) await frames(30);
+                else await page.waitForFunction(z => Math.abs(window.gestureMap.getZoom() - z) < 1e-3, 4 + Math.log2(20 * 1.2 ** 10 / 40), {timeout: 8000, polling: 'raf'}).catch(() => {});
+                if (ease) { await call('b', `m.easeTo({center: [12, 46], duration: ${release ? 2000 : 300}})`); await (release || stop ? until('move') : until('moveend')); }
+                if (stop) await call('s', 'm.stop()');
+                // (One finger lifts, and the other stays down for a while: the pinch ends at the first lift, #2651. A pinch whose
+                // center moved ends its zoom there, and its drag goes on until the last finger lifts. CDP lifts the finger that the list names.)
+                if (lift) { await mark('|up1'); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: [fingers(fast ? 20 * 1.2 ** 10 : 90, pan ? 40 : 0)[0]]}); await until(pan ? 'zoomend' : 'moveend', 1, '|up1'); await frames(10); }
+                // (The finger that stays down then drags the map by itself, as in MapLibre GL JS.)
+                if (drag) { await mark('|drag'); for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{...fingers(90)[1], x: fingers(90)[1].x + i * 6}]}); await frames(1); } await frames(10); }
+                await mark('|up'); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                if (!then) return done();
+                // (The release ends the ease with its own `moveend`, before the end events of the pinch, #2605.)
+                await until('moveend', 2, '|up'); await mark('|then'); await press(); await mark('|up'); await page.mouse.up();
+                const out = await done();
+                // (On the worker renderer the last report of the drag can come after `dragend`, with a `move`, also on a drag alone.)
+                return out.replace('dragend move moveend', 'dragend moveend');
+            };
+            const cases = [
+                ['stop() during an ease in a drag', l => mouse(l, 'm.stop()')],
+                ['stop() during a drag', l => mouse(l, 'm.stop()', false)],
+                ['jumpTo() during an ease in a drag', l => mouse(l, 'm.jumpTo({center: [0, 0]})')],
+                ['a second easeTo() during an ease in a drag', l => mouse(l, 'm.easeTo({center: [40, 50], duration: 500})')],
+                ['a pinch whose center stays', l => pinch(l), log => !/\bdrag/.test(log)],
+                // (This library tests the center once a frame, after both fingers moved: where `dragstart` and `drag` fall among
+                // `move` and `zoom` differs, so the comparison leaves them out and the test asks for them in each log.)
+                ['a pinch whose center moves', l => pinch(l, {pan: true}), log => /dragstart .*drag .*dragend/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1')],
+                // (The zoom inertia of a pinch depends on the frames of the run, so the log leaves it out: the zoom that goes on after
+                // the release, `zoomend zoomstart move zoom` and then its `zoomend`, counts as the `zoomend` of the release. Its
+                // numbers are in test/unit/zoom-inertia.test.ts, #2606. The center of the fingers stays, and this library fires no
+                // drag events. In about one run of 15 Chromium splits a touch move into one event for each finger, and MapLibre
+                // GL JS, which averages the moves of each event, pans and fires them: its log leaves them out.)
+                ['a pinch released while it zooms fast', l => pinch(l, {fast: true}).then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => !/movestart.*movestart|\bdrag/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
+                ['a pinch whose fingers lift one at a time', l => pinch(l, {lift: true}), log => /\|up1 zoomend moveend \|up idle$/.test(log)],
+                ['a pinch whose center moves, with fingers that lift one at a time', l => pinch(l, {pan: true, lift: true}), log => /\|up1 zoomend \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/ drag(start)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1').replace('dragend move moveend', 'dragend moveend')],
+                ['a pinch whose fingers lift one at a time, with a drag of the last finger', l => pinch(l, {lift: true, drag: true}), log => /\|up1 zoomend moveend \|drag movestart dragstart move drag( move drag)* \|up dragend (move )?moveend idle$/.test(log), log => log.replace(/drag( move drag)* \|up/, 'drag |up').replace('dragend move moveend', 'dragend moveend')],
+                // (When Chromium splits a touch move of this case, MapLibre GL JS pans, and its touch pan holds the gesture until
+                // the last finger lifts: its `moveend` comes after `|up`, with no zoom inertia, and leaving out its drag events
+                // does not make that log comparable. MapLibre GL JS then runs the gesture again, up to three times, while its raw
+                // log has `dragstart`. This library is never run again; #2729.)
+                ['a pinch whose first finger lifts while it zooms fast', l => (async () => { let log; for (let i = 0; i < 4 && (!i || l === 'ml' && /\bdragstart\b/.test(log)); i++) log = await pinch(l, {fast: true, lift: true}); return log; })().then(log => l === 'ml' ? log.replace(/ drag(start|end)?\b/g, '').replace(/\b(move zoom)( move zoom)*\b/g, '$1') : log), log => /\|up1 zoomend( zoomstart move zoom zoomend)? moveend \|up idle$/.test(log), log => log.replace(/zoomend zoomstart( move zoom)* zoomend/, 'zoomend')],
+                ['an easeTo() during a pinch', l => pinch(l, {ease: true})],
+                ['stop() during a pinch', l => pinch(l, {stop: true})],
+                ['stop() during an easeTo() in a pinch', l => pinch(l, {ease: true, stop: true})],
+                ['a pinch released during its easeTo(), then a drag', l => pinch(l, {ease: true, release: true, then: true})],
+            ];
+            for (const [name, run, also = () => true, same = log => log] of cases) {
+                const ours = await run('ours').catch(e => String(e)), ml = await run('ml').catch(e => String(e));
+                check(`[${mode}] ${name} fires the events of MapLibre GL JS and ends at rest with idle (#2529, #2530)`, same(ours) === same(ml) && also(ours) && also(ml) && !ml.includes('NOT AT REST') && ml.endsWith(' idle'), JSON.stringify({ours, ml}));
+            }
+            // A pinch released while it turns goes on turning around the center of the fingers, and one released while its center
+            // moves goes on moving (#2650). The gesture gives each move one frame and releases on the frame after the last move,
+            // so that the library has its samples of the last 160 ms. The inertia is what the camera changes after the release.
+            // (The size of the inertia against MapLibre GL JS is in test/unit/pinch-inertia.test.ts, and not here: it depends on
+            // the frames of each library.) The point of the map under the fingers is the point that the turn goes around.
+            const flick = async (turn, pan, pause) => {
+                await setup('ours');
+                const at = i => { const a = i * turn * Math.PI / 180, x = 160 + i * pan; return [{x: x - 60 * Math.cos(a), y: 200 - 60 * Math.sin(a), id: 1}, {x: x + 60 * Math.cos(a), y: 200 + 60 * Math.sin(a), id: 2}]; };
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: at(0)});
+                for (let i = 1; i <= 20; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: at(i)}); await frames(1); }
+                if (pause) await page.waitForTimeout(400); else await frames(1);
+                const before = await page.evaluate(([x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.unproject([x, y]); window.flickPoint = p; return [m.getBearing(), c.lng, c.lat]; }, [160 + 20 * pan, 200]);
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getBearing(), m.getCenter()]); if (m.isMoving() || s !== window.flickSeen) { window.flickSeen = s; window.flickQuiet = performance.now(); } return performance.now() - window.flickQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
+                return page.evaluate(([before, x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.project(window.flickPoint), out = {gesture: [before[0], before[1] - 10], inertia: [m.getBearing() - before[0], c.lng - before[1], c.lat - before[2]], center: [c.lng - 10, c.lat - 45], slip: Math.hypot(p.x - x, p.y - y)}; m.getContainer().remove(); m.remove(); return out; }, [before, 160 + 20 * pan, 200]);
+            };
+            {
+                const fast = await flick(4, 0, false).catch(e => ({error: String(e)})), still = await flick(4, 0, true).catch(e => ({error: String(e)}));
+                check(`[${mode}] a pinch released while it turns goes on turning in its direction, around the fingers, and one released after a pause does not (#2650)`, fast.inertia?.[0] * fast.gesture[0] > 0.1 && fast.slip < 3 && Math.abs(still.inertia?.[0]) < 0.05, JSON.stringify({fast, still}));
+            }
+            {
+                // A turn of two fingers 40 px from the center of the map keeps the place under the fingers: the center of the map
+                // moves, and the point under the middle of the fingers stays where it was (#2678). The fingers are released after a pause.
+                const turned = await flick(4, 0, true).catch(e => ({error: String(e)}));
+                check(`[${mode}] a pinch that turns moves the center of the map around the fingers and not around its own center (#2678)`, Math.hypot(...(turned.center || [0, 0])) > 0.5 && turned.slip < 3, JSON.stringify(turned));
+            }
+            {
+                const fast = await flick(0, 5, false).catch(e => ({error: String(e)})), still = await flick(0, 5, true).catch(e => ({error: String(e)}));
+                check(`[${mode}] a pinch released while its center moves goes on moving in its direction, and one released after a pause does not (#2650)`, fast.inertia?.[1] * fast.gesture[1] > 0.005 && Math.abs(fast.inertia[0]) < 1e-6 && Math.abs(still.inertia?.[1]) < 1e-3, JSON.stringify({fast, still}));
+            }
+            // A pinch around a point away from the center of an Equal Earth map keeps the place under the middle of the fingers
+            // there, through the gesture and its inertia, at zoom 2 and at zoom 6 (in the change to Mercator; #2810). CDP sends
+            // each finger of a touch move as its own pointer event, as a phone does: the move of the first finger moves the center
+            // of the fingers, and the move of the second brings it back. Each view that the map reports during the pinch, and
+            // during a zoom by a drag after a double tap, follows from the one before and leads to the one after: no frame shows
+            // another view (#2809).
+            const zoomAt = async (zoom, gesture) => {
+                await page.evaluate(async ([renderer, zoom]) => {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                    const m = window.gestureMap = new mod.Map({container: el, renderer, center: [10, 30], zoom, attributionControl: false, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                    await new Promise(r => m.once('idle', r));
+                    const at = window.zoomPlace = m.unproject([280, 140]), views = window.zoomViews = [];
+                    m.on('move', () => { const p = m.project(at); views.push([m.getZoom(), p.x, p.y]); });
+                }, [mode, zoom]);
+                const f = d => [{x: 280 - d, y: 140, id: 1}, {x: 280 + d, y: 140, id: 2}];
+                if (gesture === 'drag') {
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 280, y: 140, id: 1}]}); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                    await page.waitForTimeout(80);
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 280, y: 140, id: 1}]});
+                    for (let i = 1; i <= 15; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: 280, y: 140 + i * 8, id: 1}]}); await frames(1); }
+                } else {
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: f(30)});
+                    for (let i = 1; i <= 15; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: f(30 + i * 6)}); await frames(1); }
+                    if (gesture === 'pinch') await page.waitForTimeout(400);
+                }
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getZoom(), m.getCenter()]); if (m.isMoving() || s !== window.zoomSeen) { window.zoomSeen = s; window.zoomQuiet = performance.now(); } return performance.now() - window.zoomQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
+                return page.evaluate(() => {
+                    const m = window.gestureMap, p = m.project(window.zoomPlace), v = window.zoomViews;
+                    // The distance between two views: the zoom, and the place of the point in hundreds of pixels.
+                    const d = (a, b) => Math.abs(a[0] - b[0]) + Math.hypot(a[1] - b[1], a[2] - b[2]) / 100;
+                    let flash = 0;
+                    for (let i = 1; i < v.length - 1; i++) flash = Math.max(flash, Math.min(d(v[i], v[i - 1]), d(v[i], v[i + 1])) - d(v[i - 1], v[i + 1]));
+                    const out = {zoom: +m.getZoom().toFixed(3), slip: +Math.hypot(p.x - 280, p.y - 140).toFixed(1), frames: v.length, flash: +flash.toFixed(3)};
+                    m.getContainer().remove(); m.remove();
+                    return out;
+                });
+            };
+            for (const zoom of [2, 6]) {
+                const still = await zoomAt(zoom, 'pinch').catch(e => ({error: String(e)})), fast = await zoomAt(zoom, 'fast').catch(e => ({error: String(e)})), drag = await zoomAt(zoom, 'drag').catch(e => ({error: String(e)}));
+                check(`[${mode}] a pinch of an Equal Earth map at zoom ${zoom} keeps the place under the fingers there, through its inertia (#2810)`, still.zoom > zoom + 1 && still.slip < 3 && fast.zoom > zoom + 1 && fast.slip < 3, JSON.stringify({still, fast}));
+                // The inertia of a pinch released while it moves goes on from the zoom that the engine has, which an Equal Earth map
+                // keeps below the sum of the zooms of the moves (3.89 against 4.0), and it adds a few hundredths at most (#2812).
+                check(`[${mode}] the inertia of a pinch of an Equal Earth map at zoom ${zoom} goes on from the zoom of the map and does not jump to the sum of the moves (#2812)`, Math.abs(fast.zoom - still.zoom) < 0.05, JSON.stringify({still, fast}));
+                check(`[${mode}] a pinch and a drag zoom of an Equal Earth map at zoom ${zoom} show no frame of another view (#2809)`, [still, fast, drag].every(r => r.frames > 5 && r.flash < 0.3) && drag.zoom > zoom + 0.5, JSON.stringify({still, fast, drag}));
+            }
+            // A pinch out to the minimum zoom, around a place at the latitude 60 that leaves the world as it shrinks, moves that place
+            // toward the clamped position in small steps. A point outside the world has no place: zooming about the point of the edge
+            // that `unproject` gives turned the center by up to half a turn at each step, and the place jumped by 15 to 87 px from
+            // one frame to the next (#2813). At a pitch of 40 the same holds: `unproject` finds a place inside the world there too (#2924).
+            for (const pitch of [0, 40]) {
+                const at = await page.evaluate(async ([renderer, pitch]) => {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                    const m = window.shrinkMap = new mod.Map({container: el, renderer, center: [10, 30], zoom: 0, pitch, attributionControl: false, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                    await new Promise(r => m.once('idle', r));
+                    const p = m.project([10, 60]), place = m.unproject([p.x, p.y]), views = window.shrinkViews = [];
+                    m.on('move', () => { const q = m.project(place); views.push([q.x, q.y, m.getCenter().lng]); });
+                    return [p.x, p.y];
+                }, [mode, pitch]).catch(e => ({error: String(e)}));
+                if (Array.isArray(at)) {
+                    const f = d => [{x: at[0] - d, y: at[1], id: 1}, {x: at[0] + d, y: at[1], id: 2}];
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: f(80)});
+                    for (let i = 1; i <= 30; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: f(80 - i * 2)}); await frames(1); }
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                }
+                const shrunk = Array.isArray(at) ? await page.evaluate(() => {
+                    const m = window.shrinkMap, v = window.shrinkViews;
+                    let step = 0, turn = 0;
+                    for (let i = 1; i < v.length; i++) { step = Math.max(step, Math.hypot(v[i][0] - v[i - 1][0], v[i][1] - v[i - 1][1])); turn = Math.max(turn, Math.abs(v[i][2] - v[0][2])); }
+                    const out = {zoom: +m.getZoom().toFixed(2), frames: v.length, step: +step.toFixed(1), turn: +turn.toFixed(1)};
+                    m.getContainer().remove(); m.remove(); return out;
+                }) : at;
+                check(`[${mode}] a pinch out of an Equal Earth map at pitch ${pitch} to the minimum zoom, around a place that leaves the world, moves the place in small steps and does not turn the map (#2813, #2924)`, shrunk.zoom <= -1.5 && shrunk.frames > 10 && shrunk.step < 6 && shrunk.turn < 20, JSON.stringify(shrunk));
+            }
+        }
+        // resize() fires movestart, move, resize and moveend inside the call, also for an unchanged size, and the observer of
+        // the container fires them once more after a change of the size, as in MapLibre GL JS (#2395).
+        const resizeOrder = lib => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => setTimeout(r, 500));
+            const log = [];
+            for (const t of ['movestart', 'move', 'resize', 'moveend']) m.on(t, () => log.push(t));
+            log.push('|same'); m.resize(); log.push('|ret');
+            await new Promise(r => setTimeout(r, 500));
+            log.push('|width'); el.style.width = '300px'; m.resize(); log.push('|ret');
+            await new Promise(r => setTimeout(r, 800));
+            m.remove(); el.remove();
+            return log.join(' ');
+        }, [lib, mode]).catch(e => String(e));
+        const resizeOurs = await resizeOrder('ours'), resizeMl = await resizeOrder('ml');
+        check(`[${mode}] resize() fires movestart, move, resize and moveend inside the call, as in MapLibre GL JS (#2395)`,
+            resizeOurs === resizeMl && resizeMl.startsWith('|same movestart move resize moveend |ret |width movestart move resize moveend |ret'), JSON.stringify({resizeOurs, resizeMl}));
+        // easeTo with `around` and no duration is a jump: one move, all events inside the call, and the same view as MapLibre GL JS (#2394).
+        const aroundJump = lib => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const log = [];
+            for (const t of ['movestart', 'zoomstart', 'move', 'zoom', 'zoomend', 'moveend']) m.on(t, () => log.push(t));
+            m.easeTo({zoom: 5, duration: 0, around: m.unproject([100, 100])});
+            const sync = log.join(' '), c = m.getCenter(), z = m.getZoom();
+            await new Promise(r => setTimeout(r, 800));
+            m.remove(); el.remove();
+            return sync + ' ' + JSON.stringify([z, +c.lng.toFixed(3), +c.lat.toFixed(3)]) + ' ' + log.length;
+        }, [lib, mode]).catch(e => String(e));
+        const aroundOurs = await aroundJump('ours'), aroundMl = await aroundJump('ml');
+        check(`[${mode}] easeTo with around and duration 0 fires its events once, inside the call, as in MapLibre GL JS (#2394)`,
+            aroundOurs === aroundMl && aroundMl.startsWith('movestart zoomstart move zoom zoomend moveend [') && aroundMl.endsWith(' 6'), JSON.stringify({aroundOurs, aroundMl}));
+        // `around` of easeTo is a position (any form of LngLatLike), not a point of the screen, and flyTo ignores it:
+        // the center after the move is the one of MapLibre GL JS (#2424).
+        const aroundAt = (lib, how, pg = page) => pg.evaluate(async ([lib, renderer, how]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const done = new Promise(r => m.once('moveend', r));
+            if (how === 'ease') m.easeTo({zoom: 5, duration: 0, around: [20, 20]});
+            else if (how === 'easeAnimated') m.easeTo({zoom: 5, duration: 200, around: {lng: 20, lat: 20}});
+            else if (how === 'fly') m.flyTo({zoom: 5, duration: 200, around: [20, 20], essential: true}); // (a flight ignores `around`)
+            else m.flyTo({zoom: 5, around: [20, 20]}); // (with reduced motion, flyTo is an easeTo, which reads `around`)
+            await done;
+            const c = m.getCenter(), z = m.getZoom();
+            m.remove(); el.remove();
+            return [+z.toFixed(3), +c.lng.toFixed(2), +c.lat.toFixed(2)];
+        }, [lib, mode, how]).catch(e => String(e));
+        for (const how of ['ease', 'easeAnimated', 'fly', 'flyReduced']) {
+            // (MapLibre GL JS reads the preference when its module loads, so the reduced-motion case has a page of its own.)
+            const pg = how === 'flyReduced' ? await browser.newPage({reducedMotion: 'reduce'}) : page;
+            if (pg !== page) { await pg.goto(`${origin}/?renderer=${mode}`); await pg.waitForFunction(() => window.mapLoaded, null, {timeout: 30000}); }
+            const [o, ml] = [await aroundAt('ours', how, pg), await aroundAt('ml', how, pg)];
+            if (pg !== page) await pg.close();
+            check(`[${mode}] ${how} with around as a position (flyTo ignores it) ends at the center of MapLibre GL JS (#2424)`,
+                Array.isArray(o) && Array.isArray(ml) && o.every((v, i) => Math.abs(v - ml[i]) < 0.02), JSON.stringify({o, ml}));
+        }
+        // An easeTo or flyTo with no movement running fires movestart inside the call, also right after a jumpTo and for an
+        // ease that leaves the view as it is, and the movement does not end before the animation, as in MapLibre GL JS (#2451).
+        const firstEase = (lib, scenario) => page.evaluate(async ([lib, renderer, scenario]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            await new Promise(r => setTimeout(r, 300));
+            const log = [];
+            for (const t of ['movestart', 'move', 'moveend']) m.on(t, () => { if (log.at(-1) !== t || (t !== 'move' && t !== 'zoom')) log.push(t); });
+            if (scenario === 'afterJump') m.jumpTo({center: [12, 46]});
+            log.push('|call');
+            if (scenario === 'flyTo') m.flyTo({center: [20, 50], duration: 600});
+            else m.easeTo({center: scenario === 'noop' ? m.getCenter() : [20, 50], duration: scenario === 'noop' ? 300 : 600});
+            log.push('|ret');
+            await new Promise(r => setTimeout(r, 1200));
+            const out = log.slice(log.indexOf('|call')).join(' ');
+            m.remove(); el.remove();
+            return out;
+        }, [lib, mode, scenario]).catch(e => String(e));
+        for (const scenario of ['easeTo', 'flyTo', 'afterJump', 'noop']) {
+            const ours = await firstEase('ours', scenario), ml = await firstEase('ml', scenario);
+            check(`[${mode}] ${scenario} with no movement running fires movestart inside the call, as in MapLibre GL JS (#2451)`,
+                ours === ml && ml === '|call movestart |ret move moveend', JSON.stringify({ours, ml}));
+        }
+        // A drag pan on a flat map: a marker stays on its point in every frame (the pan reaches the camera with the move,
+        // #479), and the events come in the order of MapLibre GL JS: movestart, dragstart, then move before each drag.
+        const flatDrag = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, center: [10, 45], zoom: 4, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const log = []; for (const t of ['movestart', 'move', 'moveend', 'dragstart', 'drag', 'dragend']) m.on(t, () => { if (log.at(-1) !== t || (t !== 'move' && t !== 'zoom')) log.push(t); });
+            const marker = new mod.Marker().setLngLat([10, 45]).addTo(m).getElement();
+            const c = m.getCanvas(), frame = () => new Promise(r => requestAnimationFrame(() => r()));
+            const send = (type, [x, y]) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, pointerType: 'mouse', isPrimary: true}));
+            const x0 = marker.getBoundingClientRect().left, lag = [];
+            send('pointerdown', [200, 200]); await frame();
+            for (let i = 1; i <= 10; i++) { send('pointermove', [200 + i * 6 - 3, 200]); send('pointermove', [200 + i * 6, 200]); await frame(); lag.push(Math.round(marker.getBoundingClientRect().left - x0 - i * 6)); }
+            // (A pause before the release, so that the drag ends without inertia.)
+            await new Promise(r => setTimeout(r, 300));
+            const before = marker.getBoundingClientRect().left;
+            send('pointerup', [260, 200]);
+            await new Promise(r => { m.once('moveend', r); setTimeout(r, 2000); });
+            const jump = Math.round(marker.getBoundingClientRect().left - before);
+            m.remove(); el.remove();
+            return {lag, jump, order: log.join(' ')};
+        }, mode).catch(e => ({error: String(e)}));
+        check(`[${mode}] a drag pan: the events come as in MapLibre GL JS (movestart, dragstart, move before each drag) (#479)`,
+            // (The worker renderer can report the last move after the release, when its frame comes later.)
+            (mode === 'main' ? /^movestart dragstart (move drag )+dragend moveend$/ : /^movestart dragstart (move drag )+dragend (move )?moveend$/).test(flatDrag.order ?? ''), JSON.stringify(flatDrag));
+        if (mode === 'main') check(`[${mode}] a drag pan: a marker stays on its point in every frame and does not jump at the release (#479)`,
+            // (The first 3 px of a drag do not pan, so the marker stays that far behind the pointer from the start.)
+            flatDrag.lag?.every(v => Math.abs(v - flatDrag.lag[0]) <= 1) && Math.abs(flatDrag.jump) <= 3, JSON.stringify(flatDrag));
+        // A `drag` listener that calls jumpTo: the drag goes on from the new camera, and the map ends where MapLibre GL JS
+        // (served at /ml/) ends. With the worker renderer the ground that the drag held before the jump put the camera
+        // back at the release (#2140).
+        const jump2140 = {};
+        for (const lib of ['ml', 'compat']) {
+            await page.evaluate(async ([lib, renderer]) => {
+                const mod = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const m = window.m2140 = new mod.Map({container: el, renderer, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                m.on('drag', () => m.jumpTo({center: [10, 45]}));
+                m.once('dragend', () => { window.at2140 = +m.getCenter().lng.toFixed(3); });
+            }, [lib, mode]);
+            await page.mouse.move(100, 150); await page.mouse.down();
+            for (let i = 1; i <= 8; i++) { await page.waitForTimeout(40); await page.mouse.move(100 + i * 10, 150); }
+            // (A pause before the release, so that the drag ends without inertia.)
+            await page.waitForTimeout(300); await page.mouse.up();
+            jump2140[lib] = await page.evaluate(async () => {
+                const m = window.m2140;
+                await new Promise(r => { m.once('moveend', r); setTimeout(r, 2000); });
+                const c = m.getCenter(), el = m.getContainer(); m.remove(); el.remove();
+                return [window.at2140, +c.lng.toFixed(3), +c.lat.toFixed(3)];
+            });
+        }
+        // (The longitude at `dragend`, and the center at the end.)
+        check(`[${mode}] a drag pan: a jumpTo from a drag listener moves the map as in MapLibre GL JS (#2140)`,
+            jump2140.ml && jump2140.compat && jump2140.ml.every((v, i) => Math.abs(v - jump2140.compat[i]) < 0.01), JSON.stringify(jump2140));
+    }
+
+    // Drag pan: the point under the cursor should follow it.
+    const before = await page.evaluate(() => { window.dragEvents = []; for (const t of ['dragstart', 'drag', 'dragend']) window.map.on(t, e => window.dragEvents.push(t + (e.originalEvent ? '' : '!'))); return window.map.getCenter(); });
+    await page.mouse.move(500, 350); await page.mouse.down(); await page.mouse.move(400, 300, {steps: 8}); await page.mouse.up();
+    await page.waitForFunction(b => window.map.getCenter().lng !== b.lng, before, {timeout: 5000}).catch(() => {}); // the drag has reached the page
+    await settle(page);
+    const after = await page.evaluate(() => window.map.getCenter());
+    const dragEvents = await page.evaluate(() => window.dragEvents);
+    check(`[${mode}] a drag fires dragstart, drag and dragend once each in order, with originalEvent`, dragEvents[0] === 'dragstart' && dragEvents.at(-1) === 'dragend' && dragEvents.filter(t => t === 'drag').length === dragEvents.length - 2 && dragEvents.length > 2, dragEvents.join(' '));
+    check(`[${mode}] drag pans east and south`, after.lng > before.lng && after.lat < before.lat, `Δlng=${(after.lng - before.lng).toFixed(5)} Δlat=${(after.lat - before.lat).toFixed(5)}`);
+
+    // Wheel zoom keeps the location under the cursor fixed.
+    const anchor = await page.evaluate(() => window.map.unproject({x: 700, y: 200}));
+    // (What the browser reports for the wheel is kept: browsers differ here, and a failure then explains itself.)
+    await page.evaluate(() => { window.wheels = []; window.map.on('wheel', e => window.wheels.push([e.point.x, e.point.y, e.originalEvent.deltaY, e.originalEvent.deltaMode, e.originalEvent.ctrlKey].join('/'))); });
+    await page.mouse.move(700, 200);
+    const beforeWheel = await page.evaluate(a => { const q = window.map.project(a); return `${q.x.toFixed(0)},${q.y.toFixed(0)} moving=${window.map.isMoving()}`; }, anchor);
+    await page.mouse.wheel(0, -500);
+    await page.waitForFunction(() => window.map.getZoom() > 14.31, null, {timeout: 10000}).catch(() => {}); // the zoom has started
+    await settle(page);
+    const z = await page.evaluate(() => window.map.getZoom());
+    const p = await page.evaluate(a => window.map.project(a), anchor);
+    check(`[${mode}] wheel zooms in around cursor`, z > 14.6 && Math.hypot(p.x - 700, p.y - 200) < 1.5, `zoom=${z.toFixed(2)} drift=${Math.hypot(p.x - 700, p.y - 200).toFixed(2)}px at ${p.x.toFixed(0)},${p.y.toFixed(0)}; before the wheel the place was at ${beforeWheel}; wheel events (x/y/deltaY/mode/ctrl): ${(await page.evaluate(() => window.wheels.slice(0, 4))).join(' ')}`);
+
+    // A drag that ends with a very small movement gives a glide that is over in less than one frame. The map must
+    // still report the end of the movement.
+    await page.mouse.move(500, 350); await page.mouse.down(); await page.mouse.move(470, 340, {steps: 4}); await page.waitForTimeout(120);
+    await page.mouse.move(470.6, 340); await page.mouse.move(471.2, 340); await page.mouse.up();
+    const ended = await page.waitForFunction(() => !window.map.isMoving(), null, {timeout: 4000}).then(() => true, () => false);
+    check(`[${mode}] a drag with a very short glide ends (isMoving is false again)`, ended);
+    await settle(page);
+
+    // Read-after-write is immediate even when the engine lives in a worker.
+    const sync = await page.evaluate(() => { window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0}); return [window.map.getZoom(), window.map.getCenter().lng]; });
+    check(`[${mode}] jumpTo is readable synchronously`, sync[0] === 14.3 && sync[1] === -74.0065);
+    await page.waitForTimeout(800);
+
+    // A camera call with duration 0 is a jump (#193), and jumps fire zoom, rotate and pitch (#192), as in MapLibre GL JS.
+    const instant = await page.evaluate(async () => {
+        const m = window.map, seen = [], on = t => m.on(t, () => seen.push(t));
+        ['zoom', 'rotate', 'pitch'].forEach(on);
+        m.easeTo({center: [-74.0, 40.71], zoom: 13, duration: 0});
+        const now = m.getZoom();
+        m.jumpTo({padding: {left: 0}});
+        m.fitBounds([[-74.02, 40.70], [-74.0, 40.72]], {duration: 0});
+        const fit = m.getZoom();
+        await new Promise(r => setTimeout(r, 600));
+        const kept = m.getZoom();
+        seen.length = 0;
+        m.jumpTo({zoom: 14.3, bearing: 10, pitch: 10});
+        // Wait for the events themselves (#714): with the engine in a worker they can arrive late on a loaded runner.
+        for (const end = performance.now() + 5000; !['zoom', 'rotate', 'pitch'].every(t => seen.includes(t)) && performance.now() < end;) await new Promise(r => setTimeout(r, 20));
+        const events = [...new Set(seen)];
+        m.jumpTo({bearing: 0, pitch: 0});
+        await new Promise(r => setTimeout(r, 400));
+        return {now, fit, kept, events};
+    });
+    check(`[${mode}] easeTo and fitBounds with duration 0 apply at once and survive a following jumpTo`, instant.now === 13 && instant.fit > 13 && Math.abs(instant.kept - instant.fit) < 1e-9, JSON.stringify(instant));
+    check(`[${mode}] jumpTo fires zoom, rotate and pitch`, ['zoom', 'rotate', 'pitch'].every(t => instant.events.includes(t)), instant.events.join(' '));
+    // #2340: as in MapLibre GL JS (served at /ml/), jumpTo, setZoom and easeTo with duration 0 fire their events during
+    // the call and in its order, the engine's later report of the same jump fires no second `move`, and a jumpTo during an
+    // easeTo ends the ease with its end events first. (The messages of the engine's worker wait 300 ms while `hold` is set,
+    // so that its reports come after the calls; the main renderer reports in a later frame.)
+    const jumpEvents = lib => page.evaluate(async ([lib, mode]) => {
+        const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+        if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+        const d = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+        let hold = false;
+        Object.defineProperty(Worker.prototype, 'onmessage', {configurable: true, get: d.get, set(f) { d.set.call(this, f && (e => hold ? setTimeout(() => f(e), 300) : f(e))); }});
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#123'}}]}});
+        // (Bounded: a wait that never ends would stop the suite.)
+        const loaded = await Promise.race([new Promise(r => m.once('load', () => r(true))), new Promise(r => setTimeout(() => r(false), 15000))]);
+        Object.defineProperty(Worker.prototype, 'onmessage', d);
+        const wait = ms => new Promise(r => setTimeout(r, ms)), log = [];
+        for (const a of ['move', 'zoom', 'rotate', 'pitch']) for (const s of ['start', '', 'end']) m.on(a + s, e => log.push(a + s + ':' + e.tag));
+        hold = true;
+        m.jumpTo({center: [10, 10], zoom: 3, bearing: 20}, {tag: 'a'}); log.push('|a');
+        m.setZoom(4, {tag: 'b'}); log.push('|b');
+        m.easeTo({zoom: 5, pitch: 10, duration: 0}, {tag: 'c'}); log.push('|c');
+        await wait(1000); log.push('|late');
+        hold = false;
+        m.easeTo({zoom: 7, duration: 1500}, {tag: 'e'});
+        await wait(500);
+        m.jumpTo({zoom: 3}, {tag: 'j'}); log.push('|j', 'moving:' + m.isMoving());
+        await wait(1500); log.push('|end');
+        m.remove(); el.remove();
+        // (The frames of the ease fire `move` and `zoom` a different number of times in each library.)
+        return (loaded ? '' : 'no load ') + log.filter(s => s !== 'move:e' && s !== 'zoom:e').join(' ');
+    }, [lib, mode]);
+    const jumpOurs = await jumpEvents('ours'), jumpMl = await jumpEvents('ml');
+    check(`[${mode}] maplibre-compat: jumpTo, setZoom and easeTo with duration 0 fire their events during the call, once and in the order of MapLibre GL JS, also during an easeTo (#2340)`,
+        jumpOurs.includes('moveend:a |a') && jumpOurs === jumpMl, JSON.stringify({ours: jumpOurs, ml: jumpMl}));
+    // #1708: setRoll, the option roll of jumpTo and easeTo and the root `roll` of the style turn the camera as in MapLibre
+    // GL JS (served at /ml/): the same events, getRoll, the same project and unproject at a pitch, and the end of an ease.
+    const rollOf = lib => page.evaluate(async ([lib, mode]) => {
+        const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+        if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        const m = new mod.Map({container: el, renderer: mode, attributionControl: false, style: {version: 8, center: [5, 40], zoom: 10, roll: 20, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#123'}}]}});
+        const loaded = await Promise.race([new Promise(r => m.once('load', () => r(true))), new Promise(r => setTimeout(() => r(false), 15000))]);
+        const out = {loaded, style: m.getRoll()}, log = [], round = v => Math.round(v * 1e3) / 1e3;
+        for (const a of ['move', 'roll']) for (const s of ['start', '', 'end']) m.on(a + s, e => log.push(a + s + ':' + e.tag));
+        m.setRoll(30, {tag: 'a'});
+        out.events = log.join(' ');
+        m.jumpTo({pitch: 50, bearing: 10, roll: 190});
+        out.jumped = m.getRoll();
+        out.project = [m.project([5.02, 40.01]), m.project([4.99, 39.99])].map(p => [round(p.x), round(p.y)]);
+        out.unproject = [m.unproject([20, 150]), m.unproject([250, 120])].map(p => [round(p.lng * 1e3), round(p.lat * 1e3)]);
+        await new Promise(r => { m.once('moveend', r); m.easeTo({roll: -100, duration: 300}); });
+        out.eased = m.getRoll(); out.moving = m.isMoving();
+        m.remove(); el.remove();
+        return out;
+    }, [lib, mode]);
+    const rollOurs = await rollOf('ours'), rollMl = await rollOf('ml');
+    check(`[${mode}] maplibre-compat: setRoll, the roll of jumpTo and easeTo and of the style turn the camera as in MapLibre GL JS (#1708)`,
+        rollOurs.loaded && rollOurs.events.includes('rollend:a') && JSON.stringify(rollOurs) === JSON.stringify(rollMl), JSON.stringify({ours: rollOurs, ml: rollMl}));
+    // #2340: a jumpTo during a pinch, while the reports of the worker come late, leaves `movestart` and `moveend` in pairs
+    // (the pinch's late reports still fire their own `move`; its release did not fire a `moveend` with no `movestart`).
+    if (mode === 'worker' && browserName === 'chromium') {
+        const pinch = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const d = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+            let hold = false;
+            Object.defineProperty(Worker.prototype, 'onmessage', {configurable: true, get: d.get, set(f) { d.set.call(this, f && (e => hold ? setTimeout(() => f(e), 150) : f(e))); }});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'pinch2340', style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99999'}));
+            const m = window.pinchMap = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#123'}}]}});
+            await Promise.race([new Promise(r => m.once('load', r)), new Promise(r => setTimeout(r, 15000))]);
+            Object.defineProperty(Worker.prototype, 'onmessage', d);
+            await new Promise(r => setTimeout(r, 300));
+            window.pinchLog = [];
+            for (const t of ['movestart', 'move', 'moveend']) m.on(t, () => window.pinchLog.push(t));
+            hold = true;
+        });
+        const cdp = await page.context().newCDPSession(page);
+        const fingers = i => [0, 1].map(k => ({id: k, x: 300 + (k ? 1 : -1) * (50 + i * 8), y: 200}));
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(0)});
+        for (let i = 1; i <= 5; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(i)}); await page.waitForTimeout(20); }
+        await page.evaluate(() => window.pinchMap.jumpTo({zoom: 5}));
+        for (let i = 6; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(i)}); await page.waitForTimeout(20); }
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+        await page.waitForTimeout(1500);
+        const seen = await page.evaluate(() => { const log = window.pinchLog, m = window.pinchMap; let open = 0, bad = 0; for (const t of log) { if (t === 'movestart') open++; else if (t === 'moveend' && open-- <= 0) { bad++; open = 0; } } const r = {log: log.join(), open, bad, moving: m.isMoving(), starts: log.filter(t => t === 'movestart').length, ends: log.filter(t => t === 'moveend').length}; m.remove(); document.getElementById('pinch2340').remove(); return r; });
+        check(`[${mode}] maplibre-compat: a jumpTo during a pinch with late reports keeps movestart and moveend in pairs (#2340)`, seen.bad === 0 && seen.open === 0 && seen.starts === seen.ends && seen.starts >= 2 && !seen.moving, JSON.stringify(seen));
+    }
+
+    // #2397: one pinch fires one `movestart` and one `moveend`, also when the reports of the worker come 300 ms late
+    // (a late report after the release started a movement of its own, with its own pair).
+    if (mode === 'worker' && browserName === 'chromium') {
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const d = Object.getOwnPropertyDescriptor(Worker.prototype, 'onmessage');
+            let hold = false;
+            Object.defineProperty(Worker.prototype, 'onmessage', {configurable: true, get: d.get, set(f) { d.set.call(this, f && (e => hold ? setTimeout(() => f(e), 300) : f(e))); }});
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'pinch2397', style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:99999'}));
+            const m = window.pinchMap2397 = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#123'}}]}});
+            await Promise.race([new Promise(r => m.once('load', r)), new Promise(r => setTimeout(r, 15000))]);
+            Object.defineProperty(Worker.prototype, 'onmessage', d);
+            await new Promise(r => setTimeout(r, 300));
+            window.pinchLog2397 = [];
+            for (const t of ['movestart', 'moveend']) m.on(t, () => window.pinchLog2397.push(t));
+            hold = true;
+        });
+        const cdp = await page.context().newCDPSession(page);
+        const fingers = i => [0, 1].map(k => ({id: k, x: 300 + (k ? 1 : -1) * (50 + i * 8), y: 200}));
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: fingers(0)});
+        for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: fingers(i)}); await page.waitForTimeout(20); }
+        await page.waitForTimeout(150); // (a pause before the release: no inertia, and the reports are still on their way)
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+        const seen = await page.waitForFunction(() => { const m = window.pinchMap2397; return !m.isMoving() && window.pinchLog2397.length >= 2 && (window.stable2397 = (window.stable2397 || 0) + 1) > 40 ? {log: window.pinchLog2397.join(), zoom: m.getZoom()} : (m.isMoving() && (window.stable2397 = 0), false); }, null, {polling: 50, timeout: 15000}).then(h => h.jsonValue()).catch(() => ({log: 'timeout'}));
+        await page.evaluate(() => { window.pinchMap2397.remove(); document.getElementById('pinch2397').remove(); });
+        check(`[${mode}] maplibre-compat: a pinch with late reports fires one movestart and one moveend (#2397)`, seen.log === 'movestart,moveend' && seen.zoom > 2.5, JSON.stringify(seen));
+    }
+}

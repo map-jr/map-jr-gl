@@ -1,0 +1,1072 @@
+// The checks of the camera of the compat Map: maxBounds, fitBounds, calculateCameraOptions…, constraints,
+// coveringTiles, zoomIn, bearingSnap, zoomSnap, inertia, eventData. test/interact.mjs runs them in each renderer,
+// on the page of the demo (see docs/development.md).
+import {check} from './setup.mjs';
+
+export default async function compatCamera({page, mode}) {
+    if (mode === 'main') {
+        // #246: an animated move and fitBounds end where jumpTo would, inside maxBounds and the edge of the world.
+        const cam = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [5, 45], zoom: 4, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const end = f => new Promise(r => { m.once('moveend', () => r([m.getCenter().lng, m.getCenter().lat, m.getZoom()])); f(); });
+            m.setMaxBounds([[0, 40], [10, 50]]);
+            const eased = await end(() => m.easeTo({center: [50, 60], duration: 100}));
+            m.jumpTo({center: [5, 45]});
+            m.jumpTo({center: [50, 60]});
+            const jumped = [m.getCenter().lng, m.getCenter().lat];
+            // #280: the edges of the view stay inside the bounds, as MapLibre's Mercator transform keeps them. The bearing and
+            // the pitch do not change the result, and the padding makes the view smaller.
+            m.jumpTo({zoom: 6, bearing: 30, pitch: 40});
+            m.jumpTo({center: [50, 60]});
+            const turned = [m.getCenter().lng, m.getCenter().lat, m.getZoom()];
+            m.jumpTo({bearing: 0, pitch: 0});
+            const easedEdge = await end(() => m.easeTo({center: [-50, 20], duration: 100}));
+            m.jumpTo({padding: {left: 100, top: 0, right: 0, bottom: 50}});
+            m.jumpTo({center: [50, 60]});
+            const padded = [m.getCenter().lng, m.getCenter().lat, m.getZoom()];
+            m.jumpTo({padding: 0});
+            m.setMaxBounds(null);
+            const world = [[-180, -18.3], [180, 83.2]];
+            const fitted = await end(() => m.fitBounds(world, {duration: 100}));
+            const fittedAtOnce = await end(() => m.fitBounds(world, {duration: 0}));
+            m.remove(); el.remove();
+            return {eased, jumped, fitted, fittedAtOnce, turned, easedEdge, padded};
+        });
+        const near = (a, b) => Math.abs(a - b) < 1e-6;
+        check('[main] maplibre-compat: easeTo and fitBounds end inside maxBounds and the edge of the world, as jumpTo does (#246)',
+            near(cam.eased[0], cam.jumped[0]) && near(cam.eased[1], cam.jumped[1]) && cam.eased[0] <= 10 && cam.eased[1] <= 50
+            && near(cam.fitted[1], cam.fittedAtOnce[1]) && cam.fitted[1] < 55, JSON.stringify(cam));
+        // The results of MapLibre GL JS 6.17 for the same moves, at a precision of 1e-3.
+        const ml = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
+        check('[main] maplibre-compat: maxBounds keeps the edges of the view inside, raises the zoom when the view is larger, and counts the padding, as MapLibre does (#280)',
+            ml(cam.jumped, [5, 47.8094]) && ml(cam.eased, [5, 47.8094, 4.3987]) && ml(cam.turned, [8.3521, 49.2886, 6]) && ml(cam.easedEdge, [1.6479, 40.8364, 6]) && ml(cam.padded, [8.9014, 49.4674, 6]), JSON.stringify(cam));
+        // #309: maxBounds whose west edge is east of the east edge cross the antimeridian. The same jumps and drags, in
+        // MapLibre GL JS (served at /ml/), in the compat entry and in the main API, end at the same centre.
+        const anti = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), lib = await import('/dist/map-jr-gl.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, maxBounds = [[150, -50], [-120, 10]];
+            const jumps = [[-170, -20], [100, 0], [-100, 0], [190, -60], [-200, 30]];
+            const run = async make => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = await make(el);
+                const at = () => [m.getCenter().lng, m.getCenter().lat];
+                const out = [];
+                for (const c of jumps) { m.jumpTo({center: c, zoom: 3}); out.push(at()); }
+                // Narrower bounds (20 degrees, 455 pixels at zoom 4): a drag across the antimeridian stops at the edge in
+                // both libraries, whatever their drag does with the first and the last pixels.
+                m.setMaxBounds([[170, -50], [-170, 10]]);
+                const c = m.getCanvas(), r = c.getBoundingClientRect();
+                const ptr = (type, x) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, clientX: r.left + x, clientY: r.top + 100, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true}));
+                const mouse = (type, x) => c.dispatchEvent(new MouseEvent(type, {bubbles: true, clientX: r.left + x, clientY: r.top + 100, button: 0, buttons: type === 'mouseup' ? 0 : 1}));
+                for (const [lng, from, to] of [[177, 280, 20], [-177, 20, 280]]) {
+                    m.jumpTo({center: [lng, -20], zoom: 4});
+                    await new Promise(res => setTimeout(res, 50));
+                    ptr('pointerdown', from); mouse('mousedown', from);
+                    for (let i = 1; i <= 10; i++) { const x = from + (to - from) * i / 10; ptr('pointermove', x); mouse('mousemove', x); await new Promise(res => setTimeout(res, 40)); }
+                    ptr('pointerup', to); mouse('mouseup', to);
+                    await new Promise(res => setTimeout(res, 200));
+                    out.push(at());
+                }
+                m.remove(); el.remove();
+                return out;
+            };
+            const loaded = m => new Promise(r => m.loaded?.() ? r(m) : m.once('load', () => r(m)));
+            const opts = el => ({container: el, style, maxBounds, center: [170, -20], zoom: 3, fadeDuration: 0, dragPan: {inertia: false}});
+            const mlr = await run(el => loaded(new ml.Map(opts(el))));
+            const cr = await run(el => loaded(new compat.Map({...opts(el), renderer: 'main'})));
+            // The main API: the description carries the bounds, and the view moves by jumps (no drag here).
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const host = lib.createMap(el, {style, maxBounds, view: {center: [170, -20], zoom: 3}, renderer: 'main'});
+            await new Promise(r => host.state.subscribe(s => s.loaded, l => l && r()));
+            const hr = [];
+            for (const c of jumps) {
+                host.update({style, maxBounds, view: {center: c, zoom: 3}, renderer: 'main'});
+                // (Each expected centre differs from the one before: wait up to 2 s for the state to report it.)
+                const was = host.state.get().view.center[0];
+                for (let i = 0; i < 40 && host.state.get().view.center[0] === was; i++) await new Promise(r => setTimeout(r, 50));
+                hr.push(host.state.get().view.center);
+            }
+            host.destroy(); el.remove();
+            return {ml: mlr, compat: cr, main: hr};
+        });
+        const sameLng = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180) < 1e-3;
+        const same = (a, b) => a.length === b.length && a.every((p, i) => sameLng(p[0], b[i][0]) && Math.abs(p[1] - b[i][1]) < 1e-3);
+        check('[main] maplibre-compat and createMap: maxBounds that cross the antimeridian keep the view where MapLibre keeps it, after a jump and a drag (#309)',
+            same(anti.compat, anti.ml) && same(anti.main, anti.ml.slice(0, 5)), JSON.stringify(anti));
+        // #1710: renderWorldCopies: false. The same jumps, a drag across the antimeridian and project() in MapLibre GL JS
+        // (served at /ml/) and in the compat entry give the same centers, zooms and points; the tiles are of one world, the
+        // ground past the antimeridian is not drawn, and the main API takes the field of the description.
+        const copies = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js'), lib = await import('/dist/map-jr-gl.js');
+            const world = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]]]}};
+            const style = {version: 8, sources: {w: {type: 'geojson', data: world}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'w', type: 'fill', source: 'w', paint: {'fill-color': '#f00', 'fill-antialias': false}}]};
+            const box = () => document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const loaded = m => new Promise(r => m.loaded?.() ? r(m) : m.once('load', () => r(m)));
+            const round = v => Math.round(v * 1e4) / 1e4;
+            const run = async make => {
+                const el = box(), m = await make(el), out = [];
+                for (const [c, z] of [[[190, 0], 0], [[-175, 10], 2], [[179, -20], 3], [[30, 0], 3]]) { m.jumpTo({center: c, zoom: z}); out.push([round(m.getCenter().lng), round(m.getCenter().lat), round(m.getZoom())]); }
+                m.jumpTo({center: [-170, 0], zoom: 3});
+                out.push(['project', round(m.project([170, 0]).x)]);
+                const c = m.getCanvas(), r = c.getBoundingClientRect();
+                const ptr = (type, x) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, clientX: r.left + x, clientY: r.top + 100, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true}));
+                const mouse = (type, x) => c.dispatchEvent(new MouseEvent(type, {bubbles: true, clientX: r.left + x, clientY: r.top + 100, button: 0, buttons: type === 'mouseup' ? 0 : 1}));
+                ptr('pointerdown', 20); mouse('mousedown', 20);
+                for (let i = 1; i <= 10; i++) { const x = 20 + 260 * i / 10; ptr('pointermove', x); mouse('mousemove', x); await new Promise(res => setTimeout(res, 40)); }
+                ptr('pointerup', 280); mouse('mouseup', 280);
+                await new Promise(res => setTimeout(res, 200));
+                out.push([round(m.getCenter().lng), round(m.getCenter().lat)]);
+                m.setRenderWorldCopies(null); out.push(m.getRenderWorldCopies());
+                m.setRenderWorldCopies(undefined); out.push(m.getRenderWorldCopies());
+                // With the view past the antimeridian, setRenderWorldCopies(false) does not move it; the next camera change does (127.2656).
+                m.jumpTo({center: [190, 0], zoom: 1}); m.setRenderWorldCopies(false); out.push(['kept', round(m.getCenter().lng)]);
+                m.jumpTo({center: [185, 1]}); out.push(['moved', round(m.getCenter().lng)]);
+                m.remove(); el.remove();
+                return out;
+            };
+            const opts = el => ({container: el, style, renderWorldCopies: false, center: [0, 0], zoom: 3, fadeDuration: 0, dragPan: {inertia: false}});
+            const mlr = await run(el => loaded(new ml.Map(opts(el))));
+            const cr = await run(el => loaded(new compat.Map({...opts(el), renderer: 'main'})));
+            // The ground past the antimeridian: red with copies of the world, and not red without them.
+            const top = async (copies, make) => {
+                const el = box(), m = await make(el, copies);
+                await new Promise(r => setTimeout(r, 300));
+                const bmp = await createImageBitmap(await m.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const red = g.getImageData(bmp.width / 2, bmp.height * 0.05, 1, 1).data[0] > 200 && g.getImageData(bmp.width / 2, bmp.height * 0.05, 1, 1).data[1] < 60;
+                const tiles = m.coveringTiles ? m.coveringTiles({tileSize: 512}).map(t => t.wrap) : [];
+                m.remove?.(); m.destroy?.(); el.remove();
+                return [red, [...new Set(tiles)].sort().join()];
+            };
+            const view = {center: [170, 0], zoom: 3, pitch: 60, bearing: 90};
+            const drawn = [
+                await top(true, (el, copies) => loaded(new compat.Map({container: el, style, renderWorldCopies: copies, ...view, renderer: 'main'}))),
+                await top(false, (el, copies) => loaded(new compat.Map({container: el, style, renderWorldCopies: copies, ...view, renderer: 'main'}))),
+            ];
+            // The main API: the field of the description, and update() that turns it on.
+            const el = box(), host = lib.createMap(el, {style, renderWorldCopies: false, view: {center: [190, 0], zoom: 0}, renderer: 'main'});
+            await new Promise(r => host.state.subscribe(s => s.loaded, l => l && r()));
+            const main = [host.state.get().view.center.map(round), round(host.state.get().view.zoom)];
+            host.update({style, view: {center: [190, 0], zoom: 3}, renderer: 'main'});
+            for (let i = 0; i < 40 && host.state.get().view.zoom !== 3; i++) await new Promise(r => setTimeout(r, 50));
+            main.push(round(host.state.get().view.center[0]));
+            host.destroy(); el.remove();
+            return {ml: mlr, compat: cr, drawn, main};
+        });
+        check('[main] maplibre-compat and createMap: renderWorldCopies: false keeps the view and markers in one world as MapLibre does (setRenderWorldCopies moves the view only at the next camera change), and draws and covers no other copy (#1710)',
+            JSON.stringify(copies.compat) === JSON.stringify(copies.ml) && copies.drawn[0][0] && copies.drawn[0][1] !== '0' && JSON.stringify(copies.drawn[1]) === '[false,"0"]'
+            && JSON.stringify(copies.main.slice(0, 2)) === JSON.stringify([copies.ml[0].slice(0, 2), copies.ml[0][2]]) && Math.abs(copies.main[2] - 190) % 360 < 1e-3, JSON.stringify(copies));
+        // #334: LngLatBounds keeps its corners as given (as MapLibre does), so a bounds object can cross the antimeridian.
+        // The same calls in MapLibre GL JS (served at /ml/) and in the compat entry give the same results, and
+        // fitBounds with such bounds ends at the same centre and zoom.
+        const llb = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async lib => {
+                const b = new lib.LngLatBounds([170, -10], [-170, 10]), arr = new lib.LngLatBounds([170, -10, -170, 10]);
+                const out = [b.getWest(), b.getEast(), b.getCenter().lng, b.getCenter().lat, ...b.toArray().flat(), ...arr.toArray().flat(),
+                    ...lib.LngLatBounds.convert([[170, -10], [-170, 10]]).toArray().flat(),
+                    ...[[175, 0], [-175, 0], [0, 0], [180, 0], [-180, 0], [170, 0]].map(p => b.contains(p) ? 1 : 0),
+                    ...new lib.LngLatBounds([10, 20], [0, 0]).toArray().flat(), ...new lib.LngLatBounds([10, 20], [0, 0]).extend([5, 30]).toArray().flat()];
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 1, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                m.fitBounds(b, {duration: 0});
+                out.push(((m.getCenter().lng % 360) + 360) % 360, m.getCenter().lat, m.getZoom());
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: LngLatBounds keeps the corners as given, and contains, getCenter and fitBounds across the antimeridian agree with MapLibre (#334)',
+            llb.ml.length === llb.compat.length && llb.ml.every((v, i) => Math.abs(v - llb.compat[i]) < 1e-3), JSON.stringify(llb));
+        // #564: listens, getStyleUrl and fitScreenCoordinates give the results of MapLibre GL JS (served at /ml/).
+        const m564 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const url = URL.createObjectURL(new Blob([JSON.stringify(style)], {type: 'application/json'}));
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style, center: [10, 45], zoom: 4, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const fn = () => {}, out = [m.listens('click'), m.getStyleUrl()];
+                m.on('click', fn); out.push(m.listens('click'), m.listens('dblclick')); m.off('click', fn); out.push(m.listens('click'));
+                m.on('mousemove', 'bg', fn); out.push(m.listens('mousemove')); m.off('mousemove', 'bg', fn); out.push(m.listens('mousemove'));
+                const camera = () => [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing()];
+                m.fitScreenCoordinates([40, 30], [200, 150], 0, {duration: 0}); out.push(...camera());
+                m.fitScreenCoordinates({x: 250, y: 20}, [120, 180], 30, {duration: 0, padding: {top: 10, bottom: 25, left: 40, right: 5}}); out.push(...camera());
+                m.fitScreenCoordinates([100, 50], [110, 60], -100, {duration: 0, maxZoom: 6, padding: 20}); out.push(...camera());
+                m.setStyle(url); out.push(m.getStyleUrl() === url);
+                m.setStyle(style); out.push(m.getStyleUrl());
+                m.remove();
+                const second = new lib.Map({container: el, renderer: 'main', style: url, fadeDuration: 0});
+                out.push(second.getStyleUrl() === url);
+                second.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: listens, getStyleUrl and fitScreenCoordinates (with a bearing, padding and maxZoom) agree with MapLibre (#564)',
+            m564.ml.length === m564.compat.length && m564.ml.every((v, i) => typeof v === 'number' ? Math.abs(v - m564.compat[i]) < 1e-3 : v === m564.compat[i]), JSON.stringify(m564));
+        // #1319: cameraForBounds and fitBounds with the options bearing and offset (and padding, also of the map) give the
+        // results of MapLibre GL JS (served at /ml/): the box is fitted turned by the bearing, and fitBounds applies the offset twice.
+        const m1319 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style, center: [10, 45], zoom: 4, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const out = [], box = [[5, 40], [15, 48]], cam = c => out.push(c.center.lng, c.center.lat, c.zoom, c.bearing);
+                const camera = () => out.push(m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getBearing());
+                cam(m.cameraForBounds(box, {bearing: 30}));
+                cam(m.cameraForBounds(box, {offset: [40, -20]}));
+                cam(m.cameraForBounds(box, {bearing: -120, offset: {x: -15, y: 25}, padding: {top: 10, bottom: 25, left: 40, right: 5}}));
+                m.fitBounds(box, {bearing: 30, offset: [40, -20], duration: 0}); camera();
+                m.fitBounds(box, {bearing: 75, offset: [-30, 10], padding: 12, linear: true, duration: 0}); camera();
+                m.setPadding({top: 20, right: 0, bottom: 0, left: 50});
+                cam(m.cameraForBounds(box, {bearing: 45, offset: [10, 10], padding: 5}));
+                m.fitBounds(box, {bearing: 45, offset: [10, 10], padding: 5, duration: 0}); camera();
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: cameraForBounds and fitBounds with bearing and offset agree with MapLibre (#1319)',
+            m1319.ml.length === m1319.compat.length && m1319.ml.every((v, i) => Math.abs(v - m1319.compat[i]) < 1e-4), JSON.stringify(m1319));
+        // #1018: calculateCameraOptionsFromTo, calculateCameraOptionsFromCameraLngLatAltRotation and
+        // calculateAnchoredCameraOptions give the results of MapLibre GL JS (served at /ml/) for the same inputs.
+        const m1018 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const out = [], put = c => out.push(c.center.lng, c.center.lat, c.zoom, c.elevation ?? null, c.pitch ?? null, c.bearing ?? null, c.roll ?? null);
+                put(m.calculateCameraOptionsFromTo(new lib.LngLat(1, 0), 1000, new lib.LngLat(1, 1), 0));
+                put(m.calculateCameraOptionsFromTo([10, 45], 5000, [10.2, 45.1], 200));
+                put(m.calculateCameraOptionsFromTo({lng: -30, lat: 60}, 100, {lng: -30.01, lat: 60.02}));
+                put(m.calculateCameraOptionsFromTo([5, 5], 10, [5, 5], -300));
+                try { m.calculateCameraOptionsFromTo([5, 5], 10, [5, 5], 10); out.push('no error'); } catch { out.push('error'); }
+                put(m.calculateCameraOptionsFromCameraLngLatAltRotation(new lib.LngLat(1, 0), 1000, 90, 30, 45));
+                put(m.calculateCameraOptionsFromCameraLngLatAltRotation([10, 45], 2000, 0, 0));
+                put(m.calculateCameraOptionsFromCameraLngLatAltRotation([10, 45], 500, 20, 95));
+                put(m.calculateCameraOptionsFromCameraLngLatAltRotation([10, 70], 1e6, -150, 60));
+                put(m.calculateAnchoredCameraOptions({anchorLocation: [11, 46], anchorScreenPoint: [50, 60], zoom: 5}));
+                put(m.calculateAnchoredCameraOptions({anchorLocation: new lib.LngLat(9, 44), anchorScreenPoint: {x: 200, y: 100}}));
+                m.jumpTo({bearing: 30, pitch: 40});
+                put(m.calculateAnchoredCameraOptions({anchorLocation: m.unproject([100, 150]), anchorScreenPoint: [140, 90], zoom: 4.5}));
+                out.push(m.getZoom(), m.getCenter().lng);
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: calculateCameraOptionsFromTo, calculateCameraOptionsFromCameraLngLatAltRotation and calculateAnchoredCameraOptions agree with MapLibre to 1e-9 (#1018)',
+            m1018.ml.length === m1018.compat.length && m1018.ml.every((v, i) => typeof v === 'number' ? Math.abs(v - m1018.compat[i]) <= 1e-9 * Math.max(1, Math.abs(v)) : v === m1018.compat[i]), JSON.stringify(m1018));
+        // #1744: on a globe (zoom 2 and 5), the same three methods give the results of MapLibre GL JS, which follows the
+        // sphere for calculateCameraOptionsFromTo and calculateAnchoredCameraOptions.
+        const m1744 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async (lib, zoom) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const out = [], put = c => out.push(c.center.lng, c.center.lat, c.zoom, c.elevation ?? null, c.pitch ?? null, c.bearing ?? null);
+                put(m.calculateCameraOptionsFromTo([1, 0], 1000, [1, 1], 0));
+                put(m.calculateCameraOptionsFromTo([10, 45], 5e5, [12, 47], 200));
+                put(m.calculateCameraOptionsFromTo([-30, 60], 3e6, [-30, 50]));
+                try { m.calculateCameraOptionsFromTo([5, 5], 10, [5, 5], 10); out.push('no error'); } catch { out.push('error'); }
+                put(m.calculateCameraOptionsFromCameraLngLatAltRotation([10, 45], 5e5, 20, 40));
+                put(m.calculateAnchoredCameraOptions({anchorLocation: [11, 46], anchorScreenPoint: [50, 60]}));
+                put(m.calculateAnchoredCameraOptions({anchorLocation: [30, 30], anchorScreenPoint: [200, 100], zoom: zoom + 1}));
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: [...await run(ml, 2), ...await run(ml, 5)], compat: [...await run(compat, 2), ...await run(compat, 5)]};
+        });
+        check('[main] maplibre-compat: the three calculate…CameraOptions methods agree with MapLibre on a globe to 1e-9 (#1744)',
+            m1744.ml.length === m1744.compat.length && m1744.ml.every((v, i) => typeof v === 'number' ? Math.abs(v - m1744.compat[i]) <= 1e-9 * Math.max(1, Math.abs(v)) : v === m1744.compat[i]), JSON.stringify(m1744));
+        // #1020: setTransformConstrain and the option transformConstrain limit the camera as in MapLibre GL JS (served at /ml/).
+        const m1020 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const free = (lngLat, zoom) => ({center: lngLat, zoom: zoom ?? 0});
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+                const out = [], put = m => out.push(+m.getZoom().toFixed(6), +m.getCenter().lng.toFixed(6), +m.getCenter().lat.toFixed(6));
+                // The example page of MapLibre GL JS: under the zoom at which the world fills the view, and past the bounds.
+                let m = new lib.Map({container: el, style, transformConstrain: free, zoom: -2, center: [360, 0], fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                put(m);
+                m.jumpTo({center: [20, 89], zoom: -1}); put(m);
+                m.remove();
+                m = new lib.Map({container: el, renderer: 'main', style, center: [10, 45], zoom: 2, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                // A function that keeps the zoom at 3 or less and the centre east of 0.
+                m.setTransformConstrain((lngLat, zoom) => ({center: new lib.LngLat(Math.max(0, lngLat.lng), lngLat.lat), zoom: Math.min(zoom, 3)}));
+                m.jumpTo({center: [-20, 10], zoom: 6}); put(m);
+                await new Promise(r => { m.once('moveend', r); m.easeTo({center: [-5, 20], zoom: 5, duration: 100}); });
+                put(m);
+                m.setTransformConstrain(null);
+                m.jumpTo({center: [-20, 10], zoom: 6}); put(m);
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: setTransformConstrain and transformConstrain limit the camera as in MapLibre (#1020)',
+            m1020.ml.length === m1020.compat.length && m1020.ml.every((v, i) => Math.abs(v - m1020.compat[i]) < 1e-6), JSON.stringify(m1020));
+        // On a map that draws in a worker, the function has no effect and warns once; it fires no error (#1020).
+        const w1020 = await page.evaluate(async () => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new compat.Map({container: el, renderer: 'worker', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 2});
+            const warnings = [], errors = [], warn = console.warn;
+            console.warn = (...a) => { warnings.push(String(a[0])); warn(...a); };
+            m.on('error', e => errors.push(e.error?.message));
+            const fn = (lngLat, zoom) => ({center: lngLat, zoom: Math.min(zoom, 1)});
+            m.setTransformConstrain(fn); m.setTransformConstrain(fn);
+            console.warn = warn;
+            const zoom = m.getZoom();
+            m.remove(); el.remove();
+            return {warnings: warnings.filter(w => w.includes('setTransformConstrain')), errors, zoom};
+        });
+        check('[main] maplibre-compat: setTransformConstrain on a map that draws in a worker warns once and fires no error (#1020)',
+            w1020.warnings.length === 1 && w1020.warnings[0].includes("renderer: 'main'") && !w1020.errors.length && w1020.zoom === 2, JSON.stringify(w1020));
+        // #1050: after a lost WebGL context, the new engine keeps the constrain function and the padding that calls set.
+        const l1050 = await page.evaluate(async () => {
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new compat.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 2, fadeDuration: 0});
+            await new Promise(r => m.loaded() ? r() : m.once('load', r));
+            m.setTransformConstrain((lngLat, zoom) => ({center: lngLat, zoom: Math.min(zoom, 3)}));
+            m.setPadding({top: 0, right: 0, bottom: 0, left: 40});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 5000); });
+            const restored = new Promise(r => { m.once('webglcontextrestored', r); setTimeout(r, 15000); });
+            m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+            await restored;
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 5000); });
+            const padding = m.getPadding().left;
+            // (The engine reports the camera that it has: a zoom past 3 shows that it has lost the function.)
+            await new Promise(r => { m.once('moveend', r); m.easeTo({zoom: 6, duration: 100}); setTimeout(r, 5000); });
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 5000); });
+            const zoom = m.getZoom();
+            m.remove(); el.remove();
+            return {zoom, padding};
+        });
+        check('[main] maplibre-compat: after a lost WebGL context the camera keeps the constrain function and the padding (#1050)',
+            Math.abs(l1050.zoom - 3) < 1e-9 && l1050.padding === 40, JSON.stringify(l1050));
+        // #1022: coveringTiles gives the tiles of MapLibre GL JS (served at /ml/) for the same view and options.
+        const m1022 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [179.9, 45], zoom: 4.6, fadeDuration: 0, maxPitch: 85});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const cover = o => m.coveringTiles(o).map(t => `${t.overscaledZ}/${t.wrap}/${t.canonical.z}/${t.canonical.x}/${t.canonical.y}`).sort().join(' ');
+                const out = {};
+                for (const [name, o] of Object.entries({flat: {tileSize: 512}, small: {tileSize: 256}, round: {tileSize: 512, roundZoom: true}, max: {tileSize: 512, maxzoom: 3}, min: {tileSize: 512, minzoom: 6}})) out[name] = cover(o);
+                m.jumpTo({pitch: 60, bearing: 20});
+                out.pitched = cover({tileSize: 512, maxzoom: 14});
+                // #1045: views where the cover of MapLibre GL JS has no tile outside the view (its test of a tile against the
+                // frustum is looser than the test here), so both give the same tiles: a constant zoom at pitch 60, and a zoom
+                // that varies with the distance above it.
+                el.style.width = '800px'; el.style.height = '600px'; m.resize();
+                m.jumpTo({center: [11.5, 48.1], zoom: 9.3, pitch: 60, bearing: 0});
+                out.p60 = cover({tileSize: 512, maxzoom: 14});
+                for (const [pitch, bearing] of [[75, 0], [75, 135], [85, 20]]) { m.jumpTo({pitch, bearing}); out[`p${pitch}b${bearing}`] = cover({tileSize: 512, maxzoom: 14}); }
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        // Pitched, MapLibre GL JS can take one more tile at the edge of the view (4/0/6 here): the compat tiles are a part of its tiles.
+        const pitchedML = m1022.ml.pitched?.split(' ') ?? [];
+        check('[main] maplibre-compat: coveringTiles gives the tiles of MapLibre (flat, tileSize, roundZoom, minzoom, maxzoom; pitched within them) (#1022)',
+            ['flat', 'small', 'round', 'max', 'min'].every(k => m1022.ml[k] === m1022.compat[k]) && m1022.compat.pitched?.split(' ').every(t => pitchedML.includes(t)) && m1022.compat.pitched.length > 0, JSON.stringify(m1022));
+        check('[main] maplibre-compat: coveringTiles of a pitched view gives the tiles of MapLibre GL JS: one zoom at pitch 60, a zoom by distance above it (#1045)',
+            ['p60', 'p75b0', 'p75b135', 'p85b20'].every(k => m1022.ml[k] && m1022.ml[k] === m1022.compat[k]), JSON.stringify(['p60', 'p75b0', 'p75b135', 'p85b20'].map(k => [m1022.ml[k], m1022.compat[k]])));
+        // #1021: setSourceTileLodParams changes the tiles of a view at pitch 80 as in MapLibre GL JS (served at /ml/), with
+        // the engine on the main thread and in a worker. (A tile that a requested deeper tile covers is a placeholder and is left out.)
+        const m1021 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const png = await (await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')).arrayBuffer();
+            const leaves = a => a.filter(t => { const [z, x, y] = t.split('/').map(Number); return !a.some(u => { const [c, i, j] = u.split('/').map(Number); return c > z && i >> (c - z) === x && j >> (c - z) === y; }); }).sort().join(' ');
+            const run = async (lib, lod, renderer, readd) => {
+                const seen = new Set();
+                lib.addProtocol('lod', async p => { seen.add(p.url.slice(6).split('?')[0]); return {data: png.slice(0)}; });
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                const m = new lib.Map({container: el, renderer, style: {version: 8, sources: {}, layers: []}, center: [10, 45], zoom: 10, pitch: 80, maxPitch: 85, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                m.addSource('s', {type: 'raster', tiles: ['lod://{z}/{x}/{y}'], tileSize: 256});
+                if (lod) m.setSourceTileLodParams(...lod, 's');
+                m.addLayer({id: 'r', type: 'raster', source: 's'});
+                await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "maplibre-compat: setSourceTileLodParams gives the tiles of MapLibre at"')), 30000); });
+                if (readd === 'setStyle') {
+                    // #1059: setStyle replaces the source with one of the same id, which starts with the default values.
+                    seen.clear();
+                    m.setStyle({version: 8, sources: {s: {type: 'raster', tiles: ['lod://{z}/{x}/{y}?again'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 's'}]});
+                    await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "maplibre-compat: setSourceTileLodParams gives the tiles of MapLibre at"')), 30000); });
+                } else if (readd) {
+                    // #1059: a source added again with the same id starts with the default values.
+                    m.removeLayer('r'); m.removeSource('s'); seen.clear();
+                    m.addSource('s', {type: 'raster', tiles: ['lod://{z}/{x}/{y}?again'], tileSize: 256});
+                    m.addLayer({id: 'r', type: 'raster', source: 's'});
+                    await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "maplibre-compat: setSourceTileLodParams gives the tiles of MapLibre at"')), 30000); });
+                }
+                m.remove(); el.remove(); lib.removeProtocol('lod');
+                return leaves([...seen]);
+            };
+            const out = {};
+            for (const lod of [[2, 1], [12, 5]]) out[lod] = {ml: await run(ml, lod), main: await run(compat, lod, 'main'), worker: await run(compat, lod)};
+            out.readd = {ml: await run(ml, [2, 1], undefined, true), base: await run(ml, null), cbase: await run(compat, null, 'main'), main: await run(compat, [2, 1], 'main', true), worker: await run(compat, [2, 1], undefined, true)};
+            out.restyle = {ml: await run(ml, [2, 1], undefined, 'setStyle'), main: await run(compat, [2, 1], 'main', 'setStyle'), worker: await run(compat, [2, 1], undefined, 'setStyle')};
+            return out;
+        });
+        check('[main] maplibre-compat: setSourceTileLodParams gives the tiles of MapLibre at pitch 80 for two values, on the main thread and in a worker (#1021)',
+            m1021['2,1'].ml !== m1021['12,5'].ml && [m1021['2,1'], m1021['12,5']].every(r => r.ml && r.main === r.ml && r.worker === r.ml), JSON.stringify(m1021));
+        check('[main] maplibre-compat: a source removed and added again with the same id uses the default setSourceTileLodParams values, as in MapLibre GL JS (#1059)',
+            // The compat tiles with the default values are compared with the compat tiles of a new map, because they differ from MapLibre's at pitch 80 (a separate fault).
+            m1021.readd.ml === m1021.readd.base && m1021.readd.ml !== m1021['2,1'].ml && m1021.readd.main === m1021.readd.cbase && m1021.readd.worker === m1021.readd.cbase && m1021.readd.cbase !== m1021['2,1'].main, JSON.stringify(m1021.readd));
+        check('[main] maplibre-compat: setStyle that replaces a source with one of the same id drops its setSourceTileLodParams values, as in MapLibre GL JS (#1059)',
+            m1021.restyle.ml === m1021.readd.base && m1021.restyle.main === m1021.readd.cbase && m1021.restyle.worker === m1021.readd.cbase, JSON.stringify(m1021.restyle));
+        // #1242: zoomIn and zoomOut take 500 ms and resetNorth and resetNorthPitch 1000 ms by default, as in MapLibre GL JS (served at /ml/).
+        const m1242 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const time = async f => { const t = performance.now(); const end = new Promise(r => m.once('moveend', r)); f(); await end; return performance.now() - t; };
+                const out = [await time(() => m.zoomIn()), await time(() => m.zoomOut())];
+                m.jumpTo({bearing: 40}); out.push(await time(() => m.resetNorth()));
+                m.jumpTo({bearing: 40, pitch: 30}); out.push(await time(() => m.resetNorthPitch()));
+                m.remove(); el.remove();
+                return out.map(Math.round);
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        // The times are at least the duration (the old defaults were 300 and 500 ms) and less than twice it, for a loaded machine.
+        check('[main] maplibre-compat: zoomIn and zoomOut take 500 ms and resetNorth and resetNorthPitch 1000 ms by default, as in MapLibre GL JS (#1242)',
+            [m1242.ml, m1242.compat].every(t => [500, 500, 1000, 1000].every((d, i) => t[i] >= d - 20 && t[i] < 2 * d)), JSON.stringify(m1242));
+        // #1724: the option bearingSnap sets the threshold of snapToNorth and of the end of a rotate drag and a pan, as in MapLibre GL JS (served at /ml/).
+        const m1724 = {};
+        for (const lib of ['ml', 'compat']) for (const snapAt of [0, 20]) {
+            await page.evaluate(async ([lib, snapAt]) => {
+                const mod = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const m = window.m1724 = new mod.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, bearing: 15, bearingSnap: snapAt});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                await new Promise(r => { m.once('moveend', r); m.snapToNorth({duration: 0}); setTimeout(r, 300); });
+                window.m1724out = [+m.getBearing().toFixed(1)];
+                m.jumpTo({bearing: 0});
+            }, [lib, snapAt]);
+            // A slow rotate drag of a few degrees, released without inertia.
+            await page.mouse.move(200, 150); await page.mouse.down({button: 'right'});
+            for (let i = 1; i <= 10; i++) { await page.mouse.move(200 + i * 1.5, 150); await page.waitForTimeout(40); }
+            await page.waitForTimeout(300); await page.mouse.up({button: 'right'});
+            await page.evaluate(async () => { await new Promise(r => setTimeout(r, 1500)); window.m1724out.push(+window.m1724.getBearing().toFixed(1)); window.m1724.jumpTo({bearing: 3}); });
+            // A slow pan with the left button at bearing 3, released without inertia.
+            await page.mouse.move(200, 150); await page.mouse.down();
+            for (let i = 1; i <= 10; i++) { await page.mouse.move(200 + i * 5, 150 + i * 3); await page.waitForTimeout(40); }
+            await page.waitForTimeout(300); await page.mouse.up();
+            m1724[lib + snapAt] = await page.evaluate(async () => {
+                const m = window.m1724;
+                await new Promise(r => setTimeout(r, 1500));
+                const out = [...window.m1724out, +m.getBearing().toFixed(1)];
+                const el = m.getContainer(); m.remove(); el.remove();
+                return out;
+            });
+        }
+        // [bearing after snapToNorth from 15, after the rotate drag, after the pan from bearing 3]: 0 keeps all three; 20 turns all north.
+        check('[main] maplibre-compat: the option bearingSnap sets the threshold of snapToNorth and of the end of a rotate drag and a pan, as in MapLibre GL JS (#1724)',
+            ['ml', 'compat'].every(l => m1724[l + 0][0] === 15 && m1724[l + 0][1] !== 0 && m1724[l + 0][2] === 3 && m1724[l + 20].every(b => b === 0))
+            && Math.abs(m1724.ml0[1]) < 20 && Math.abs(m1724.compat0[1]) < 20, JSON.stringify(m1724));
+        // #1873: a rotate drag with the right button that pauses for 16 to 50 ms with the button down fires one
+        // `rotateend` and one `moveend`, at the release, as in MapLibre GL JS (served at /ml/).
+        const m1873 = {};
+        for (const [lib, renderer] of [['ml', 'main'], ['compat', 'main'], ['compat', 'worker']]) {
+            await page.evaluate(async ([lib, renderer]) => {
+                const mod = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const m = window.m1873 = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, bearing: 40});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                await new Promise(r => setTimeout(r, 300));
+                window.m1873n = {rotateend: 0, moveend: 0};
+                for (const t of ['rotateend', 'moveend']) m.on(t, () => { window.m1873n[t]++; });
+            }, [lib, renderer]);
+            await page.mouse.move(200, 150); await page.mouse.down({button: 'right'});
+            for (let i = 1; i <= 12; i++) { await page.mouse.move(200 + i * 4, 150); await page.waitForTimeout([16, 30, 50][i % 3]); }
+            await page.waitForTimeout(300); await page.mouse.up({button: 'right'});
+            m1873[lib + '-' + renderer] = await page.evaluate(async () => {
+                const m = window.m1873;
+                await new Promise(r => setTimeout(r, 1500));
+                const out = {...window.m1873n, bearing: +m.getBearing().toFixed(1)};
+                const el = m.getContainer(); m.remove(); el.remove();
+                return out;
+            });
+        }
+        check('[main] maplibre-compat: a rotate drag with short pauses fires one rotateend and one moveend, as in MapLibre GL JS (#1873)',
+            Object.values(m1873).every(r => r.rotateend === 1 && r.moveend === 1 && r.bearing !== 40), JSON.stringify(m1873));
+        // #1834: a fast pan released with inertia at bearing 3 turns north during the inertia, in one movement (one
+        // `moveend`), as in MapLibre GL JS (served at /ml/), and not in a second movement after it.
+        const m1834 = {};
+        // A throw that a loaded machine releases too late for inertia (the map does not move after `dragend`) is thrown
+        // again, up to three times.
+        for (const lib of ['ml', 'compat']) for (let i = 0; i < 3 && !(m1834[lib]?.glide > 0.05); i++) {
+            await page.evaluate(async lib => {
+                const mod = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const m = window.m1834 = new mod.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, bearing: 3});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                window.m1834ends = [];
+                m.on('dragend', () => { window.m1834drag = m.getCenter().lng; });
+                m.on('moveend', () => window.m1834ends.push(+m.getBearing().toFixed(1)));
+            }, lib);
+            await page.mouse.move(100, 150); await page.mouse.down();
+            for (let i = 1; i <= 8; i++) { if (i > 1) await page.waitForTimeout(16); await page.mouse.move(100 + i * 25, 150); }
+            await page.mouse.up();
+            m1834[lib] = await page.evaluate(async () => {
+                const m = window.m1834;
+                await new Promise(r => setTimeout(r, 2500));
+                const out = {ends: window.m1834ends, bearing: +m.getBearing().toFixed(1), glide: +(window.m1834drag - m.getCenter().lng).toFixed(2)};
+                const el = m.getContainer(); m.remove(); el.remove();
+                return out;
+            });
+        }
+        // Both throws glide past the end of the drag and end at bearing 0 with one `moveend`.
+        check('[main] maplibre-compat: the inertia of a pan that ends within bearingSnap of north turns north in one movement, as in MapLibre GL JS (#1834)',
+            ['ml', 'compat'].every(l => m1834[l].glide > 0.05 && m1834[l].ends.length === 1 && m1834[l].ends[0] === 0 && m1834[l].bearing === 0), JSON.stringify(m1834));
+        // #1834: a rotate drag from bearing -24 that turns by 16 degrees (-8 at the release, outside bearingSnap) and
+        // turns on with inertia toward -2 ends at bearing 0 in one movement (one `moveend`), as MapLibre GL JS sets the
+        // bearing of its inertia to 0 (`HandlerManager._onMoveEnd`). The events are synthetic and 10 ms apart in one
+        // task, because the moves of Playwright on a loaded machine come hundreds of ms apart and give no inertia here or
+        // in MapLibre GL JS (which also needs frames between the moves, so it is not compared here). A throw that gave no
+        // inertia (the map stays at -8) is thrown again, up to three times.
+        let m1834r;
+        for (let i = 0; i < 3 && !(m1834r && Math.abs(m1834r.bearing + 8) > 0.5); i++) m1834r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:500px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, bearing: -24});
+            await new Promise(r => m.loaded() ? r() : m.once('load', r));
+            const ends = [];
+            m.on('moveend', () => ends.push(+m.getBearing().toFixed(1)));
+            const canvas = m.getCanvas();
+            const fire = (type, x, buttons) => {
+                const o = {bubbles: true, cancelable: true, clientX: x, clientY: 250, button: 2, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true};
+                canvas.dispatchEvent(new PointerEvent('pointer' + type, o)); canvas.dispatchEvent(new MouseEvent('mouse' + type, o));
+            };
+            fire('down', 250, 2);
+            for (let k = 1; k <= 8; k++) { const t0 = performance.now(); while (performance.now() - t0 < 10); fire('move', 250 + k * 2.5, 2); }
+            fire('up', 270, 0);
+            await new Promise(r => setTimeout(r, 2500));
+            const out = {ends, bearing: +m.getBearing().toFixed(1)};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] maplibre-compat: the inertia of a rotate drag that ends within bearingSnap of north turns north in one movement, as in MapLibre GL JS (#1834)',
+            m1834r.ends.length === 1 && m1834r.ends[0] === 0 && m1834r.bearing === 0, JSON.stringify(m1834r));
+        // #1954: a rotate drag from bearing -24 to about -3 whose moves and release come in one task (no frame between
+        // them, so no `move` while the button is down) and that pauses 200 ms before the release (no inertia) turns
+        // north after its `moveend`, as MapLibre GL JS does after every gesture (`HandlerManager._onMoveEnd`). With the worker
+        // renderer the camera of the moves can come after the release (#2152), and in more than one `moveend`.
+        const m1954 = {};
+        for (const renderer of ['main', 'worker']) m1954[renderer] = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:500px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, bearing: -24});
+            await new Promise(r => m.loaded() ? r() : m.once('load', r));
+            await new Promise(r => setTimeout(r, 300));
+            const ends = [];
+            m.on('moveend', () => ends.push(+m.getBearing().toFixed(1)));
+            const canvas = m.getCanvas();
+            const fire = (type, x, buttons) => {
+                const o = {bubbles: true, cancelable: true, clientX: x, clientY: 250, button: 2, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true};
+                canvas.dispatchEvent(new PointerEvent('pointer' + type, o)); canvas.dispatchEvent(new MouseEvent('mouse' + type, o));
+            };
+            const wait = ms => { const t0 = performance.now(); while (performance.now() - t0 < ms); };
+            fire('down', 250, 2);
+            for (let k = 1; k <= 8; k++) { wait(10); fire('move', 250 + k * 3.3, 2); }
+            wait(200);
+            fire('up', 276.4, 0);
+            await new Promise(r => setTimeout(r, 2500));
+            // A rotate drag that ends where it started gives no camera report, and an ease after it to -3 does not snap
+            // north (#2152).
+            const bearing = +m.getBearing().toFixed(1), snapEnds = [...ends];
+            m.jumpTo({bearing: -24}); await new Promise(r => setTimeout(r, 300));
+            fire('down', 250, 2);
+            for (let k = 1; k <= 4; k++) { wait(10); fire('move', 250 + (k % 2) * 3, 2); }
+            wait(200); fire('up', 250, 0);
+            await new Promise(r => setTimeout(r, 1500));
+            m.easeTo({bearing: -3, duration: 100});
+            await new Promise(r => setTimeout(r, 1500));
+            const eased = +m.getBearing().toFixed(1);
+            // The same with the ease right after the lift: a call of the page ends the gesture, so its `moveend` does not
+            // snap (#2246; MapLibre GL JS snaps only at the end of a gesture).
+            m.jumpTo({bearing: -24}); await new Promise(r => setTimeout(r, 300));
+            fire('down', 250, 2);
+            for (let k = 1; k <= 4; k++) { wait(10); fire('move', 250 + (k % 2) * 3, 2); }
+            wait(200); fire('up', 250, 0);
+            m.easeTo({bearing: -3, duration: 100});
+            await new Promise(r => setTimeout(r, 1500));
+            const out = {ends: snapEnds, bearing, eased, soon: +m.getBearing().toFixed(1)};
+            m.remove(); el.remove();
+            return out;
+        }, renderer);
+        check('[main] maplibre-compat: a rotate drag whose moves come with no frame between them and that ends within bearingSnap of north turns north, as in MapLibre GL JS (#1954)',
+            Object.values(m1954).every(r => r.ends.length >= 2 && Math.abs(r.ends.at(-2)) > 0.5 && Math.abs(r.ends.at(-2)) < 7 && r.ends.at(-1) === 0 && r.bearing === 0 && r.eased === -3 && r.soon === -3), JSON.stringify(m1954));
+        // #2163: a rotate drag with a frame between its moves, released after a pause (no inertia), ends with the `moveend`
+        // events of MapLibre GL JS: one for the drag and, when it ends within bearingSnap of north, one for the snap. With the
+        // worker renderer the reports of the last turns came after the release, and each ended a move of its own.
+        const m2163 = {};
+        for (const [lib, renderer] of [['ml'], ['compat', 'main'], ['compat', 'worker']]) for (const [start, pause] of [[-24, 200], [-40, 200], [-24, 600]]) (m2163[[lib, renderer ?? 'own', start, pause].join('/')] = await page.evaluate(async ([lib, renderer, start, pause]) => {
+            let mod;
+            if (lib === 'ml') { mod = await import('/ml/maplibre-gl.mjs'); mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href); } else mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:500px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, bearing: start});
+            await new Promise(r => m.loaded() ? r() : m.once('load', r));
+            await new Promise(r => setTimeout(r, 300));
+            let ends = 0;
+            m.on('moveend', () => ends++);
+            const canvas = m.getCanvas();
+            const fire = (type, x, buttons) => {
+                const o = {bubbles: true, cancelable: true, clientX: x, clientY: 250, button: 2, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true};
+                canvas.dispatchEvent(new PointerEvent('pointer' + type, o)); canvas.dispatchEvent(new MouseEvent('mouse' + type, o));
+            };
+            let x = 250;
+            fire('down', x, 2);
+            for (let k = 1; k <= (start === -24 ? 8 : 10); k++) { await new Promise(requestAnimationFrame); fire('move', x += 3.3, 2); }
+            await new Promise(r => setTimeout(r, pause));
+            fire('up', x, 0);
+            // (Wait until the snap, if any, has ended.)
+            await new Promise(r => setTimeout(r, 2500));
+            m.remove(); el.remove();
+            return ends;
+        }, [lib, renderer, start, pause]));
+        check('[main] maplibre-compat: a rotate drag released after a pause fires as many moveend events as in MapLibre GL JS, with both renderers (#2163)',
+            Object.entries(m2163).every(([k, n]) => n === m2163['ml/own/' + k.split('/').slice(2).join('/')] && n > 0), JSON.stringify(m2163));
+        // #1245: setMinPitch throws for a value below 0 or above the largest pitch, and null restores 0, as in MapLibre GL JS (served at /ml/).
+        const m1245 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const out = [];
+                for (const p of [-5, 70]) { try { m.setMinPitch(p); out.push(m.getMinPitch()); } catch { out.push('threw'); } }
+                m.setMinPitch(20); out.push(m.getMinPitch());
+                m.setMinPitch(null); out.push(m.getMinPitch());
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: setMinPitch throws for a value out of range and null restores 0, as in MapLibre GL JS (#1245)',
+            JSON.stringify(m1245.ml) === '["threw","threw",20,0]' && JSON.stringify(m1245.compat) === JSON.stringify(m1245.ml), JSON.stringify(m1245));
+        // #1246: setMinZoom(null) and setMaxZoom(null) restore the defaults, as in MapLibre GL JS (served at /ml/).
+        const m1246 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, minZoom: 1, maxZoom: 10});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                m.setMinZoom(null); m.setMaxZoom(null);
+                const out = [m.getMinZoom(), m.getMaxZoom()];
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: setMinZoom(null) and setMaxZoom(null) restore -2 and 22, as in MapLibre GL JS (#1246)',
+            JSON.stringify(m1246.ml) === '[-2,22]' && JSON.stringify(m1246.compat) === '[-2,22]', JSON.stringify(m1246));
+        // #1019: zoomSnap (the option and setZoomSnap) and setEventedParent work as in MapLibre GL JS (served at /ml/).
+        const m1019 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4.3, zoomSnap: 0.5, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const out = [m.getZoom(), m.getZoomSnap()];
+                m.setZoom(3.2); out.push(m.getZoom());
+                m.jumpTo({zoom: 3.3}); out.push(m.getZoom());
+                m.easeTo({zoom: 5.74, duration: 0}); out.push(m.getZoom());
+                m.zoomIn({duration: 0}); out.push(m.getZoom());
+                m.setZoomSnap(0.25);
+                out.push(m.cameraForBounds([[0, 0], [10, 10]]).zoom);
+                m.fitBounds([[0, 0], [10, 10]], {duration: 0}); out.push(m.getZoom());
+                m.setZoomSnap(0); out.push(m.getZoomSnap()); m.setZoom(3.3); out.push(m.getZoom());
+                const wait = () => new Promise(r => setTimeout(r, 100));
+                // (MapLibre GL JS passes the parent every event that the map listens to, and its own listeners are many. An
+                // Evented parent drops the events that it has no listener for, and so does this one.)
+                const parent = {got: [], listens: t => t === 'custom' || t === 'zoomend', fire(e) { if (this.listens(e.type)) this.got.push([e.type, e.a ?? null, e.extra ?? null, e.target === m]); }};
+                out.push(m.listens('custom'));
+                m.setEventedParent(parent, {extra: 7}); out.push(m.listens('custom'), m.listens('other'));
+                m.fire('custom', {a: 1}); m.fire('other', {a: 2});
+                m.setZoom(4); await wait();
+                m.setEventedParent(parent, () => ({extra: 8})); m.fire('custom', {a: 3});
+                m.setEventedParent(null); m.fire('custom', {a: 4}); out.push(m.listens('custom'));
+                await wait();
+                out.push(JSON.stringify(parent.got));
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: zoomSnap snaps the zoom of camera calls and fitBounds, and setEventedParent passes events to the parent, as in MapLibre (#1019)',
+            m1019.ml.length === m1019.compat.length && m1019.ml.every((v, i) => typeof v === 'number' ? Math.abs(v - m1019.compat[i]) < 1e-9 : v === m1019.compat[i]), JSON.stringify(m1019));
+        // #1040: with zoomSnap, a turn of a mouse wheel ends at the next multiple in its direction, and a trackpad does not
+        // snap, as in MapLibre GL JS (served at /ml/).
+        const m1040 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4.3, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                m.setZoomSnap(0.5);
+                // (A deltaY that is a multiple of 4.000244140625 is a mouse wheel in both libraries, and one below 4 a trackpad.)
+                const turn = async deltaY => {
+                    const end = new Promise(r => m.once('moveend', r));
+                    m.getCanvas().dispatchEvent(new WheelEvent('wheel', {deltaY, clientX: 150, clientY: 100, bubbles: true, cancelable: true}));
+                    await Promise.race([end, new Promise(r => setTimeout(r, 2000))]);
+                    await new Promise(r => setTimeout(r, 500));
+                    return m.getZoom();
+                };
+                const out = [m.getZoom()];
+                out.push(await turn(-4.000244140625 * 10), await turn(4.000244140625 * 25), await turn(-4.000244140625 * 100));
+                m.setZoomSnap(0); out.push(await turn(-4.000244140625 * 10));
+                m.setZoomSnap(0.5); out.push(await turn(-3));
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: with zoomSnap, the mouse wheel ends at a multiple of it and a trackpad does not snap, as in MapLibre (#1040)',
+            m1040.ml.length === m1040.compat.length && m1040.ml.every((v, i) => Math.abs(v - m1040.compat[i]) < 1e-6) && m1040.compat.slice(1, 4).every(z => Math.abs(z * 2 - Math.round(z * 2)) < 1e-9), JSON.stringify(m1040));
+        // #1198: fitBounds and fitScreenCoordinates with `pitch` end at that pitch and fit the box as seen from above, and
+        // without `pitch` keep the pitch of the map, as in MapLibre GL JS (served at /ml/).
+        const m1198 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const view = () => [m.getCenter().lng, m.getCenter().lat, m.getZoom(), m.getPitch(), m.getBearing()];
+                const out = [];
+                m.fitBounds([[0, 40], [10, 50]], {pitch: 30, padding: 10, duration: 0}); out.push(view());
+                m.fitBounds([[5, 40], [20, 45]], {duration: 0}); out.push(view());
+                m.jumpTo({center: [10, 45], zoom: 4, pitch: 0});
+                m.fitScreenCoordinates([50, 40], [250, 160], 20, {pitch: 40, duration: 0}); out.push(view());
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: fitBounds and fitScreenCoordinates end at the pitch of the options, or keep the pitch, as in MapLibre GL JS (#1198)',
+            m1198.ml.length === 3 && m1198.ml.every((v, i) => v.every((x, j) => Math.abs(x - m1198.compat[i][j]) < 1e-4)), JSON.stringify(m1198));
+        // #1235: fitBounds flies as flyTo does, with a duration from `speed`, and eases as easeTo does with `linear`, as in
+        // MapLibre GL JS (served at /ml/).
+        const m1235 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 5, fadeDuration: 0});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const fit = async (bounds, o) => {
+                    let low = m.getZoom();
+                    const onMove = () => { low = Math.min(low, m.getZoom()); };
+                    m.on('move', onMove);
+                    const t0 = performance.now();
+                    const end = new Promise(r => m.once('moveend', r));
+                    m.fitBounds(bounds, o);
+                    await end;
+                    m.off('move', onMove);
+                    return {ms: performance.now() - t0, low, end: [m.getCenter().lng, m.getCenter().lat, m.getZoom()]};
+                };
+                const out = {fly: await fit([[38, -2], [42, 2]], {speed: 4}), linear: await fit([[-2, -2], [2, 2]], {linear: true})};
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        // (The flight dips more than one zoom level below its end. The linear fit moves 40 degrees at one zoom and does not dip.)
+        check('[main] maplibre-compat: fitBounds flies with a duration from speed, and eases with linear, as in MapLibre GL JS (#1235)',
+            ['fly', 'linear'].every(k => {
+                const a = m1235.ml[k], b = m1235.compat[k];
+                return a.end.every((x, i) => Math.abs(x - b.end[i]) < 1e-4) && Math.abs(a.low - b.low) < 0.05 && b.ms > a.ms * 0.6 && b.ms < a.ms * 1.6;
+            }) && m1235.ml.fly.low < m1235.ml.fly.end[2] - 1 && m1235.ml.linear.low > m1235.ml.fly.end[2] - 0.01, JSON.stringify(m1235));
+        // #565: isSourceLoaded(id) answers for one source and fires `error` for an id that the style does not have, and
+        // isActive() of a handler is true during its gesture, as in MapLibre GL JS (served at /ml/).
+        const m565 = {};
+        for (const name of ['ml', 'compat']) {
+            const sources = await page.evaluate(async name => {
+                const lib = await import(name === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+                if (name === 'ml') lib.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999'}));
+                const point = lng => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lng, 45]}});
+                const style = {version: 8, sources: {a: {type: 'geojson', data: point(10)}, b: {type: 'geojson', data: point(11)}},
+                    layers: [{id: 'bg', type: 'background'}, {id: 'a', type: 'circle', source: 'a'}, {id: 'b', type: 'circle', source: 'b'}]};
+                const m = window.m565 = new lib.Map({container: el, renderer: 'main', style, center: [10, 45], zoom: 4, fadeDuration: 0});
+                await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "maplibre-compat: isSourceLoaded answers for one source and fires error"')), 30000); });
+                const errors = [];
+                m.on('error', e => errors.push(e.error));
+                let missing;
+                try { missing = m.isSourceLoaded('nope'); } catch { missing = 'threw'; }
+                const out = [String(missing), errors.length, errors[0] instanceof Error, m.isSourceLoaded('a'), m.isSourceLoaded('b')];
+                m.getSource('a').setData(point(12));
+                out.push(m.isSourceLoaded('a'), m.isSourceLoaded('b'), m.getSource('a').loaded(), m.getSource('b').loaded());
+                await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "maplibre-compat: isSourceLoaded answers for one source and fires error"')), 30000); });
+                out.push(m.isSourceLoaded('a'), errors.length);
+                return out.join();
+            }, name);
+            const active = () => page.evaluate(() => ['dragPan', 'dragRotate', 'boxZoom', 'touchZoomRotate', 'touchPitch', 'scrollZoom'].map(h => +window.m565[h].isActive()).join(''));
+            const gesture = async (button, key) => {
+                await page.mouse.move(150, 100);
+                if (key) await page.keyboard.down(key);
+                await page.mouse.down({button});
+                const before = await active();
+                await page.mouse.move(180, 120, {steps: 5});
+                const during = await active();
+                await page.mouse.up({button});
+                if (key) await page.keyboard.up(key);
+                const after = await active();
+                await page.waitForTimeout(500);
+                return [before, during, after].join('>');
+            };
+            // #1726: scrollZoom is active from a wheel event until 200 ms after the zoom ends; keyboard is never active, as in MapLibre GL JS.
+            const handler = h => page.evaluate(h => +window.m565[h].isActive(), h);
+            const wheel = async () => {
+                await page.mouse.move(150, 100);
+                // The page measures when the handler rests, from the wheel event. A mouse wheel eases its zoom over 200 ms, and
+                // MapLibre waits 200 ms more after the ease, so about 400 ms: 200 ms after the event is too short. (Frames are
+                // slow in software here, so the time of MapLibre is reported and not compared.)
+                const watch = page.evaluate(() => new Promise(done => {
+                    const m = window.m565, t0 = performance.now();
+                    let wheel = 0, seen = false;
+                    m.getCanvas().addEventListener('wheel', () => { wheel = performance.now(); }, {capture: true, once: true});
+                    const poll = () => {
+                        const on = m.scrollZoom.isActive(), t = performance.now();
+                        seen ||= on;
+                        if (!on && seen) return done(t - wheel);
+                        if (t - t0 > 3000) return done('never');
+                        setTimeout(poll, 10);
+                    };
+                    poll();
+                }));
+                await page.mouse.wheel(0, -100);
+                const ms = await watch;
+                await page.waitForTimeout(300);
+                (m565.wheelMs ??= {})[name] = typeof ms === 'number' ? Math.round(ms) : ms;
+                return name === 'ml' || (ms >= 300 && ms < 1500) ? 'rest' : 'wrong';
+            };
+            const keys = async () => {
+                await page.evaluate(() => window.m565.getCanvas().focus());
+                await page.keyboard.down('ArrowRight');
+                const during = await handler('keyboard');
+                await page.keyboard.up('ArrowRight');
+                await page.waitForTimeout(500);
+                return `${during}>${await handler('keyboard')}`;
+            };
+            m565[name] = [sources, await gesture('left'), await gesture('right'), await gesture('left', 'Shift'), await wheel(), await keys()].join(' ');
+            // (Chromium has no touch input here: the two-finger gestures are checked for the compat entry alone.)
+            if (name === 'compat') m565.touch = await page.evaluate(async () => {
+                const m = window.m565, c = m.getCanvas(), out = [];
+                const send = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true}));
+                const read = () => out.push(['touchZoomRotate', 'touchPitch', 'dragPan'].map(h => +m[h].isActive()).join(''));
+                send('pointerdown', 11, 100, 100); send('pointerdown', 12, 200, 100);
+                for (let i = 1; i <= 3; i++) { send('pointermove', 11, 100 - i * 15, 100); send('pointermove', 12, 200 + i * 15, 100); }
+                read();
+                send('pointerup', 11, 55, 100); read(); send('pointerup', 12, 245, 100);
+                send('pointerdown', 13, 120, 60); send('pointerdown', 14, 180, 60);
+                for (let i = 1; i <= 3; i++) { send('pointermove', 13, 120, 60 + i * 10); send('pointermove', 14, 180, 60 + i * 10); }
+                read();
+                m.touchPitch.disable(); read(); m.touchPitch.enable();
+                send('pointerup', 13, 120, 90); send('pointerup', 14, 180, 90); read();
+                // #1726: a double tap makes doubleClickZoom active until the next task; a tap and a drag zooms with touchZoomRotate.
+                const dbl = () => +m.doubleClickZoom.isActive();
+                send('pointerdown', 15, 150, 100); send('pointerup', 15, 150, 100);
+                send('pointerdown', 16, 150, 100); send('pointerup', 16, 150, 100);
+                out.push(dbl());
+                await new Promise(r => setTimeout(r, 50));
+                out.push(dbl());
+                await new Promise(r => setTimeout(r, 400));
+                send('pointerdown', 17, 150, 100); send('pointerup', 17, 150, 100);
+                send('pointerdown', 18, 150, 100);
+                for (let i = 1; i <= 3; i++) send('pointermove', 18, 150, 100 + i * 10);
+                out.push(+m.touchZoomRotate.isActive());
+                send('pointerup', 18, 150, 130); out.push(+m.touchZoomRotate.isActive());
+                await new Promise(r => setTimeout(r, 400));
+                return out.join();
+            });
+            await page.evaluate(() => { const el = window.m565.getContainer(); window.m565.remove(); el.remove(); delete window.m565; });
+        }
+        check('[main] maplibre-compat: isSourceLoaded answers for one source and fires error for an unknown id, and isActive of dragPan, dragRotate and boxZoom is true during the gesture, scrollZoom while a wheel zooms, and keyboard never, as in MapLibre (#565, #1726)',
+            m565.compat.replace('wrong', 'rest') === m565.ml && m565.compat.startsWith('undefined,1,true,true,true,false,true,false,true,true,1 100000>100000>000000 000000>010000>000000 001000>001000>000000 rest 0>0'), JSON.stringify(m565));
+        check('[main] maplibre-compat: isActive of touchZoomRotate and dragPan is true during a pinch, of touchPitch during a tilt, of doubleClickZoom at a double tap and of touchZoomRotate during a tap and drag, and false after (#565, #1726)',
+            m565.touch === '101,000,010,000,000,1,0,1,0', JSON.stringify(m565));
+        // #606: a GeoJSON feature without an id that several tiles hold is given one time. [0, 0] is the corner of four
+        // tiles at zoom 2, and each of them has the three points in its buffer. MapLibre GL JS (served at /ml/) gives the
+        // points one time too. It gives the square once for each tile, and this library gives it one time.
+        const m606 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const point = {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}};
+            const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}};
+            const style = {version: 8, sources: {points: {type: 'geojson', data: {type: 'FeatureCollection', features: [point, point, point]}}, square: {type: 'geojson', data: square}},
+                layers: [{id: 'square', type: 'fill', source: 'square'}, {id: 'points', type: 'circle', source: 'points'}]};
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style, center: [0, 0], zoom: 2});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 3000); });
+                const box = [[140, 90], [160, 110]], out = {};
+                for (const layer of ['points', 'square']) {
+                    const found = [await m.queryRenderedFeatures([150, 100], {layers: [layer]}), await m.queryRenderedFeatures(box, {layers: [layer]}), await m.queryRenderedFeatures({layers: [layer]})];
+                    out[layer] = found.map(f => f.length);
+                    out.keys = out.keys !== false && found.flat().every(f => !('index' in f));
+                }
+                // (The array is read at once. The promise is awaited so that the map is not removed while the question is open.)
+                const atOnce = m.queryRenderedFeatures(box, {layers: ['points']});
+                out.atOnce = [...atOnce].length;
+                await atOnce;
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: queryRenderedFeatures gives a GeoJSON feature without an id one time when several tiles hold it, as MapLibre gives three points at the corner of four tiles (#606)',
+            m606.ml.points.join() === '3,3,3' && m606.compat.points.join() === '3,3,3' && m606.compat.atOnce === 3 && m606.ml.atOnce === 3 && m606.compat.square.join() === '1,1,1' && m606.compat.keys, JSON.stringify(m606));
+        // #659: two GeoJSON features with the same id are two results, as in MapLibre GL JS (served at /ml/). Three points
+        // share the id 12, one point has no id, and a square crosses the borders of four tiles at zoom 2.
+        const m659 = await page.evaluate(async () => {
+            const ml = await import('/ml/maplibre-gl.mjs');
+            ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const compat = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const point = (id, c) => ({type: 'Feature', ...(id === undefined ? {} : {id}), properties: {}, geometry: {type: 'Point', coordinates: c}});
+            const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}};
+            const style = {version: 8, sources: {points: {type: 'geojson', data: {type: 'FeatureCollection', features: [point(12, [-10, 5]), point(12, [10, 5]), point(12, [10, -5]), point(undefined, [-10, -5])]}}, square: {type: 'geojson', data: square}},
+                layers: [{id: 'square', type: 'fill', source: 'square'}, {id: 'points', type: 'circle', source: 'points'}]};
+            const run = async lib => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new lib.Map({container: el, renderer: 'main', style, center: [0, 0], zoom: 2});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 3000); });
+                const at = m.project([10, 5]), out = {};
+                for (const layer of ['points', 'square']) out[layer] = [(await m.queryRenderedFeatures([at.x, at.y], {layers: [layer]})).length, (await m.queryRenderedFeatures([[0, 0], [300, 200]], {layers: [layer]})).length];
+                out.source = [(await m.querySourceFeatures('points')).length, (await m.querySourceFeatures('square')).length];
+                m.remove(); el.remove();
+                return out;
+            };
+            return {ml: await run(ml), compat: await run(compat)};
+        });
+        check('[main] maplibre-compat: queryRenderedFeatures gives each GeoJSON feature that shares an id with another, as MapLibre does (#659)',
+            JSON.stringify(m659.ml.points) === JSON.stringify(m659.compat.points) && m659.compat.points.join() === '1,4' && m659.compat.square.join() === '1,1', JSON.stringify(m659));
+        // #261: the eventData argument of a camera method is on the events of that move, and not on the next move.
+        const tagged = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [5, 45], zoom: 4, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const seen = [];
+            for (const t of ['movestart', 'move', 'moveend', 'zoomstart', 'zoomend']) m.on(t, e => seen.push(t + ':' + e.automated));
+            const end = f => new Promise(r => { m.once('moveend', () => setTimeout(r, 50)); f(); });
+            const out = {};
+            for (const [name, f] of [
+                ['fitBounds', () => m.fitBounds([[0, 40], [10, 50]], {duration: 100}, {automated: true})],
+                ['flyTo', () => m.flyTo({zoom: 6, duration: 100}, {automated: true})],
+                ['jumpTo', () => m.jumpTo({zoom: 3}, {automated: true})],
+                ['setCenter', () => m.setCenter([1, 1], {automated: true})],
+                ['plain', () => m.easeTo({zoom: 5, duration: 100})],
+            ]) { seen.length = 0; await end(f); out[name] = [...seen]; }
+            // A jumpTo that does not move the camera, then a drag: the drag's events have no eventData fields.
+            m.jumpTo({center: m.getCenter()}, {automated: true});
+            await new Promise(r => setTimeout(r, 100));
+            seen.length = 0;
+            const c = m.getCanvas(), at = (type, x) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, clientX: x, clientY: 100, pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, isPrimary: true}));
+            await end(() => { at('pointerdown', 150); for (let x = 160; x <= 220; x += 10) at('pointermove', x); at('pointerup', 220); });
+            out.drag = [...seen];
+            m.remove(); el.remove();
+            return out;
+        });
+        const tags = list => [...new Set(list.map(s => s.split(':')[1]))].join();
+        check('[main] maplibre-compat: the eventData of fitBounds, flyTo, jumpTo and setCenter is on the events of that move only, and not on a later drag (#261)',
+            ['fitBounds', 'flyTo', 'jumpTo', 'setCenter'].every(k => tagged[k].includes('moveend:true') && tags(tagged[k]) === 'true')
+            && tagged.fitBounds.includes('zoomend:true') && tags(tagged.plain) === 'undefined' && tagged.drag.includes('moveend:undefined') && tags(tagged.drag) === 'undefined', JSON.stringify(tagged));
+    }
+    {
+        // #479: the inertia of a pan goes as far as in MapLibre GL JS (served at /ml/), after a fast drag and after a slow one
+        // whose moves are more than 60 ms apart. (The distance is how far the map goes after `dragend`, in pixels.) With the
+        // worker renderer, the camera of the page at `dragend` was a frame or two behind the drag, and the map seemed to
+        // glide twice as far (#2151).
+        const m479 = {};
+        for (let run = 0; run < 3; run++) for (const lib of ['ml', 'compat']) for (const [gap, step] of [[16, 30], [80, 40]]) {
+            await page.evaluate(async ([lib, renderer]) => {
+                const mod = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+                const m = window.m479 = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                await new Promise(r => setTimeout(r, 300));
+                m.once('dragend', () => { window.at479 = m.project([10, 45]).x; });
+            }, [lib, mode]);
+            await page.mouse.move(20, 150); await page.mouse.down();
+            for (let i = 1; i <= 8; i++) { if (i > 1) await page.waitForTimeout(gap); await page.mouse.move(20 + i * step, 150); }
+            await page.mouse.up();
+            const d = await page.evaluate(async () => {
+                const m = window.m479;
+                await new Promise(r => setTimeout(r, 2000));
+                const d = Math.round(m.project([10, 45]).x - window.at479);
+                const el = m.getContainer(); m.remove(); el.remove();
+                return d;
+            });
+            m479[lib + gap] = Math.max(m479[lib + gap] ?? -Infinity, d);
+        }
+        // (A loaded machine delays frames and shortens the inertia of a drag: each drag runs three times, and the longest
+        // inertia counts. After the fast drag the distances agree within a fifth or 3 px. After the slow drag the inertia
+        // is a few pixels and depends on where the frames fall, so it only has to be within a factor of 2. Before #479 the
+        // fast one went about 1.7 times as far here, and the slow one had none.)
+        const near479 = g => g === 16 ? Math.abs(m479['compat' + g] - m479['ml' + g]) <= Math.max(3, m479['ml' + g] / 5) : m479['compat' + g] >= m479['ml' + g] / 2 && m479['compat' + g] <= m479['ml' + g] * 2;
+        check(`[${mode}] maplibre-compat: the inertia of a fast and of a slow pan goes as far as in MapLibre GL JS (#479, #2151)`,
+            [16, 80].every(g => m479['ml' + g] > 3 && near479(g)), JSON.stringify(m479));
+    }
+}
