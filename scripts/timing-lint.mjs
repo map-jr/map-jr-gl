@@ -1,4 +1,4 @@
-// Warns when a check that a branch adds to test/host.mjs or test/interact.mjs compares a measured duration with a fixed
+// Warns when a check that a branch adds to test/host.mjs, test/interact.mjs or test/interact/ compares a measured duration with a fixed
 // upper bound (#1930). Such a check passes on a fast machine and fails on a loaded CI runner: the check of #1895
 // expected a tile "at once" (under 1000 ms) and measured 1060 ms and 1759 ms in CI. A check should wait for the value
 // that it measures instead (docs/agents/worker-brief.md).
@@ -10,12 +10,11 @@
 // line in the 80 lines before it takes the difference of `performance.now()` or `Date.now()`. It prints a warning
 // for each finding and always exits with 0. Without origin/main (a shallow clone) it prints that it checked nothing.
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const files = ['test/host.mjs', 'test/interact.mjs'];
 
 /** The numbers (from 1) of the lines that a unified diff with `-U0` adds. */
 export function addedLines(diff) {
@@ -57,9 +56,13 @@ export function findings(text, added) {
 
 function main() {
     const head = process.argv.find(a => a.startsWith('--head='))?.slice(7);
-    const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']});
+    const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28});
     let base = process.argv.find(a => a.startsWith('--base='))?.slice(7);
     try { base ??= git('merge-base', 'origin/main', head ?? 'HEAD').trim(); } catch { console.log('timing-lint: no origin/main here; nothing checked.'); return; }
+    // (The checks of test/interact.mjs are in the files of test/interact/, #1864.)
+    const areas = head ? git('ls-tree', '--name-only', head, 'test/interact/').split('\n').filter(Boolean)
+        : existsSync(path.join(root, 'test/interact')) ? readdirSync(path.join(root, 'test/interact')).map(f => 'test/interact/' + f) : [];
+    const files = ['test/host.mjs', 'test/interact.mjs', ...areas.filter(f => f.endsWith('.mjs'))];
     let count = 0;
     for (const file of files) {
         const diff = git('diff', '-U0', base, ...(head ? [head] : []), '--', file);
@@ -70,7 +73,7 @@ function main() {
             console.warn(`timing-lint: warning: ${file}:${f.line}: the check "${f.name}" compares a measured duration with a fixed number (${f.bound}). A loaded CI runner can take longer: wait for the value that the check measures (docs/agents/worker-brief.md).`);
         }
     }
-    console.log(`timing-lint: ${count} finding${count === 1 ? '' : 's'} in the lines that this branch adds to ${files.join(' and ')} (a warning; it does not fail).`);
+    console.log(`timing-lint: ${count} finding${count === 1 ? '' : 's'} in the lines that this branch adds to test/host.mjs, test/interact.mjs and test/interact/ (a warning; it does not fail).`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

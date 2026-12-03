@@ -1,0 +1,364 @@
+// The checks of what the map draws at the start: a hidden container, image sources, paint transitions, text along
+// lines, the array of queryRenderedFeatures after a paint change. test/interact.mjs runs them in each renderer, on
+// a new page of the demo (see docs/development.md).
+import {check} from './setup.mjs';
+
+export default async function drawing({page, mode}) {
+    // A map in a `display: none` container fires `load` and `idle`, as in MapLibre GL JS 6.17, and after `display: block`
+    // the map draws at its new size and fires `idle` again (#964).
+    const hidden = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'display:none;width:300px;height:200px'}));
+        const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#123'}}]}, renderer, attributionControl: false});
+        const within = (type, ms) => new Promise(r => { m.once(type, () => r(true)); setTimeout(() => r(false), ms); });
+        const [load, idle] = await Promise.all([within('load', 10000), within('idle', 10000)]);
+        el.style.display = 'block';
+        const shown = await within('idle', 10000), out = {load, idle, shown, width: m.getCanvas().width, want: Math.round(300 * devicePixelRatio)};
+        m.remove(); el.remove();
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] a map in a display:none container fires load and idle, and draws once shown (#964)`, hidden.load && hidden.idle && hidden.shown && hidden.width === hidden.want, JSON.stringify(hidden));
+
+    // The picture of an image source is part of the first complete picture: `idle` waits for it, as in MapLibre GL JS
+    // 6.17 (`ImageSource.loaded()`). A picture that fails to load does not hold `idle` back, and the map says once what
+    // failed (#1449). The server answers the picture 400 ms late, so that a map that does not wait is idle before it.
+    const redPng = Buffer.from((await page.evaluate(() => { const c = Object.assign(document.createElement('canvas'), {width: 8, height: 8}), g = c.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 8, 8); return c.toDataURL('image/png'); })).split(',')[1], 'base64');
+    await page.route('**/slow-1449.png', async r => { await new Promise(t => setTimeout(t, 400)); await r.fulfill({status: 200, contentType: 'image/png', body: redPng}); });
+    const picture = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8,
+            sources: {a: {type: 'image', url: location.origin + '/slow-1449.png', coordinates: [[-170, 80], [-10, 80], [-10, -80], [-170, -80]]}, b: {type: 'image', url: location.origin + '/no-such-1449.png', coordinates: [[10, 80], [170, 80], [170, -80], [10, -80]]}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'a', type: 'raster', source: 'a'}, {id: 'b', type: 'raster', source: 'b'}]}});
+        const said = []; m.on('error', e => said.push(String(e.error?.message ?? e.message)));
+        const idle = await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 15000); });
+        const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+        g.drawImage(bmp, 0, 0);
+        const px = Array.from(g.getImageData(Math.round(bmp.width * 0.25), Math.round(bmp.height / 2), 1, 1).data).slice(0, 3);
+        m.remove(); el.remove();
+        return {idle, px, said};
+    }, mode).catch(e => ({error: String(e)}));
+    await page.unroute('**/slow-1449.png');
+    check(`[${mode}] the first idle comes after the picture of an image source has loaded, and a picture that fails says so once (#1449)`,
+        picture.idle && picture.px?.[0] > 200 && picture.px[1] < 60 && picture.said?.length === 1 && picture.said[0].includes('no-such-1449.png'), JSON.stringify(picture));
+    // #2346: at the `idle` after `setData` of another source, `getCanvas().toBlob()` in the `idle` listener and
+    // `map.toBlob()` give the map with its symbols (a red icon at the center), on Mercator and on the globe, with
+    // `preserveDrawingBuffer` as a page that reads the canvas writes it.
+    const symbolsAtIdle = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+        const red = async blob => {
+            const bmp = await createImageBitmap(blob), g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            g.drawImage(bmp, 0, 0);
+            const d = g.getImageData(0, 0, bmp.width, bmp.height).data;
+            let n = 0;
+            for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) n++;
+            return Math.round(n / (bmp.width / 300) ** 2);
+        };
+        for (const projection of ['mercator', 'globe']) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 2, canvasContextAttributes: {preserveDrawingBuffer: true},
+                style: {version: 8, projection: {type: projection}, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}, o: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'o', type: 'circle', source: 'o', paint: {'circle-color': '#00f', 'circle-radius': 4}},
+                        {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'red'}}]}});
+            m.addImage('red', {width: 20, height: 20, data: new Uint8Array(20 * 20 * 4).map((_, i) => i % 4 === 0 || i % 4 === 3 ? 255 : 0)});
+            const idleBlob = () => new Promise(r => { m.once('idle', () => m.getCanvas().toBlob(r)); setTimeout(() => r(null), 15000); });
+            const first = await idleBlob();
+            const row = out[projection] = {first: first && await red(first)};
+            for (let k = 1; k <= 3; k++) {
+                const wait = idleBlob();
+                m.getSource('o').setData({type: 'Point', coordinates: [10 * k, 5 * k]});
+                const b = await wait;
+                row['canvas' + k] = b && await red(b);
+                row['map' + k] = await red(await m.toBlob());
+            }
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: at the idle after setData of another source, getCanvas().toBlob() and map.toBlob() give the map with its symbols, on Mercator and on the globe (#2346)`,
+        !symbolsAtIdle.error && Object.values(symbolsAtIdle).every(row => Object.values(row).every(n => n >= 300 && n <= 500)), JSON.stringify(symbolsAtIdle));
+
+    // #1983: an image source whose corners make a concave shape is drawn as in MapLibre GL JS 6.17, in Mercator and on
+    // the globe: the picture is stretched bilinearly, and the parts that the stretch turns over are not drawn. For these
+    // corners MapLibre draws only a small shape above the inner corner (0, 10): (0, 20) is red, while (0, -20) in the
+    // lower point and (-30, 35) in the left arm stay white. Before the fix both arms of a V were drawn. With corners 0, 1
+    // and 2 on one line, MapLibre culls the whole picture (a cross of 0 is not flipped in `hasWrongWindingOrder`), so
+    // (-10, 20) stays white.
+    const concave = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const c = Object.assign(document.createElement('canvas'), {width: 8, height: 8}), g = c.getContext('2d');
+        g.fillStyle = '#f00'; g.fillRect(0, 0, 8, 8);
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:400px'})), out = {};
+        const corners = {concave: [[-40, 50], [0, 10], [40, 50], [0, -40]], line: [[-30, 40], [-30, 0], [-30, -40], [30, 40]]};
+        for (const type of ['mercator', 'globe']) for (const shape of ['concave', 'line']) {
+            const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 5], zoom: 0.6, style: {version: 8, projection: {type},
+                sources: {i: {type: 'image', url: c.toDataURL(), coordinates: corners[shape]}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'i', type: 'raster', source: 'i'}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 400, cv = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), cg = cv.getContext('2d');
+            cg.drawImage(bmp, 0, 0);
+            const red = ll => { const p = m.project(ll); return cg.getImageData(Math.round(p.x * k), Math.round(p.y * k), 1, 1).data[1] < 100; };
+            if (shape === 'line') out[type].line = red([-10, 20]);
+            else out[type] = {inside: red([0, 20]), point: red([0, -20]), arm: red([-30, 35])};
+            m.remove();
+        }
+        el.remove();
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: an image source with a concave shape of corners, or with corners 0, 1 and 2 on one line, is drawn as in MapLibre GL JS, in Mercator and on the globe (#1983)`,
+        ['mercator', 'globe'].every(t => concave[t]?.inside && !concave[t].point && !concave[t].arm && concave[t].line === false), JSON.stringify(concave));
+    // #1953: a pitched map at rest moves a raster image by less than a pixel onto the pixels of the screen, as MapLibre GL JS
+    // (served at /ml/) does at any pitch. A checker of 4 texels with linear filtering shows a shift of half a pixel at
+    // its edges: without the snap about 14 % of the pixels differ from MapLibre at pitch 30, with it almost none.
+    const pitchSnap = await page.evaluate(async renderer => {
+        const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+        g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256); g.fillStyle = '#fff';
+        for (let i = 0; i < 256; i += 4) for (let j = 0; j < 256; j += 4) if ((i + j) / 4 % 2) g.fillRect(i, j, 4, 4);
+        const style = {version: 8, sources: {i: {type: 'image', url: c.toDataURL(), coordinates: [[-10, 10], [10, 10], [10, -10], [-10, -10]]}},
+            layers: [{id: 'i', type: 'raster', source: 'i', paint: {'raster-fade-duration': 0}}]};
+        const pixels = async lib => {
+            const mod = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:301px;height:201px'}));
+            const m = new mod.Map({container: el, renderer, attributionControl: false, pixelRatio: 1, canvasContextAttributes: {preserveDrawingBuffer: true},
+                center: [0.37, 0.21], zoom: 3.17, pitch: 30, style});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(lib === 'ml' ? m.getCanvas() : await m.toBlob()), cv = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), cg = cv.getContext('2d');
+            cg.drawImage(bmp, 0, 0);
+            m.remove(); el.remove();
+            return cg.getImageData(0, 0, cv.width, cv.height).data;
+        };
+        const a = await pixels('compat'), b = await pixels('ml');
+        if (a.length !== b.length) return {error: `sizes ${a.length} and ${b.length}`};
+        let differ = 0;
+        for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 64) differ++;
+        return {differ: +(400 * differ / a.length).toFixed(2)};
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] compat: a pitched map at rest draws a raster image on whole pixels, as MapLibre GL JS does (#1953)`,
+        pitchSnap.differ < 1, JSON.stringify(pitchSnap));
+
+    // Paint transitions (#960), as in MapLibre GL JS: setPaintProperty and setStyle with `diff` move a colour over the
+    // layer's `*-transition` (here 3 s), `idle` waits for the end, and setStyle with `diff: false` changes it at once.
+    // (`toBlob` waits for `idle`, so a screenshot of the page reads the colour in the middle.)
+    const transitions = await (async () => {
+        const red = async () => page.evaluate(async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, 0, 0); return c.getImageData(0, 0, 1, 1).data[0]; }, (await page.screenshot({clip: {x: 50, y: 40, width: 1, height: 1}})).toString('base64'));
+        const wait = ms => new Promise(r => setTimeout(r, ms)), out = {};
+        // (`idled` is set by the first `idle` after a change. The listener goes on with the change, because a slow machine can
+        // finish the transition before the next step of the check, and a listener added after that `idle` waits forever; #2138.)
+        const idle = what => page.waitForFunction(() => window.idled, null, {polling: 50, timeout: 20000}).catch(() => { throw new Error(`no idle within 20 s after ${what}`); });
+        await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const style = window.transitionStyle = c => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': c, 'background-color-transition': {duration: 3000, delay: 0}}}]});
+            const el = window.transitionEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px;z-index:99999'}));
+            const m = window.transitionMap = new mod.Map({container: el, style: style('#000'), center: [0, 0], zoom: 1, renderer, attributionControl: false});
+            if (!await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); })) throw new Error('no first idle within 20 s');
+        }, mode);
+        await wait(100);
+        out.start = await red();
+        await page.evaluate(() => { window.idled = false; window.transitionMap.setPaintProperty('bg', 'background-color', '#f00'); window.transitionMap.once('idle', () => window.idled = true); });
+        await wait(1500);
+        out.middle = await red(); out.idleInMiddle = await page.evaluate(() => window.idled);
+        await idle('setPaintProperty'); await wait(100); out.end = await red();
+        await page.evaluate(() => { window.idled = false; window.transitionMap.setStyle(window.transitionStyle('#000')); window.transitionMap.once('idle', () => window.idled = true); });
+        await wait(1500); out.diffMiddle = await red();
+        await idle('setStyle with diff');
+        await page.evaluate(() => window.transitionMap.setStyle(window.transitionStyle('#f00'), {diff: false}));
+        await wait(300); out.instant = await red();
+        await page.evaluate(() => { window.transitionMap.remove(); window.transitionEl.remove(); });
+        return out;
+    })().catch(async e => { await page.evaluate(() => { window.transitionMap?.remove(); window.transitionEl?.remove(); }).catch(() => {}); return {error: String(e)}; });
+    check(`[${mode}] paint transitions: setPaintProperty and setStyle with diff move a colour over its transition, idle waits, diff: false is at once (#960)`,
+        transitions.start === 0 && transitions.middle > 40 && transitions.middle < 215 && !transitions.idleInMiddle && transitions.end === 255 && transitions.diffMiddle > 40 && transitions.diffMiddle < 215 && transitions.instant === 255, JSON.stringify(transitions));
+
+
+    // Paint transitions of a symbol layer and of a fill-extrusion layer move over the transition and build no tiles again
+    // (#972): `text-color` and `fill-extrusion-height` are read while they move over 12 s (the middle is the first picture with a red above 80). The text is on a black background,
+    // so its largest red is its color; the extrusion (green) is counted in pixels.
+    const layerTransitions = await (async () => {
+        const wait = ms => new Promise(r => setTimeout(r, ms));
+        const stats = async () => page.evaluate(async png => {
+            const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+            let max = 0, n = 0;
+            for (let i = 0; i < d.length; i += 4) { if (d[i] > max) max = d[i]; if (d[i + 1] > 60) n++; }
+            return {max, n};
+        }, (await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 300}})).toString('base64'));
+        const out = {};
+        await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.layerEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:99999'}));
+            const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-8, -8], [8, -8], [8, 8], [-8, 8], [-8, -8]]]}};
+            const m = window.layerMap = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, pitch: 60, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                sources: {s: {type: 'geojson', data: square}, p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                    {id: 'x', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-color': '#0a0', 'fill-extrusion-height': 0, 'fill-extrusion-height-transition': {duration: 12000, delay: 0}}},
+                    {id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'WWW', 'text-size': 60, 'text-allow-overlap': true, 'text-pitch-alignment': 'viewport'}, paint: {'text-color': '#200', 'text-color-transition': {duration: 12000, delay: 0}}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+        }, mode);
+        await wait(200);
+        out.start = await stats();
+        await page.evaluate(() => { const m = window.layerMap; window.layerIdled = false; m.once('idle', () => window.layerIdled = true); m.setPaintProperty('t', 'text-color', '#f00'); m.setPaintProperty('x', 'fill-extrusion-height', 100000); });
+        for (let i = 0; i < 40; i++) { out.middle = await stats(); if (out.middle.max > 80) break; await wait(200); }
+        await page.waitForFunction(() => window.layerIdled, null, {timeout: 30000});
+        await wait(200);
+        out.end = await stats();
+        await page.evaluate(() => { window.layerMap.remove(); window.layerEl.remove(); });
+        return out;
+    })().catch(e => ({error: String(e)}));
+    check(`[${mode}] paint transitions: text-color and fill-extrusion-height move over their transition (#972)`,
+        layerTransitions.start?.max < 60 && layerTransitions.middle?.max > 80 && layerTransitions.middle.max < 235 && layerTransitions.end.max > 240
+        && layerTransitions.middle.n > layerTransitions.start.n + 100 && layerTransitions.end.n > layerTransitions.middle.n + 100, JSON.stringify(layerTransitions));
+
+    // A transition of `text-translate` and of `icon-translate` moves the text and the icon of a label in each frame, with no
+    // camera move, as MapLibre GL JS draws them (#2478): before, both stayed where the last placement had put them. The text
+    // is white and the icon green; each is found by the mean row of its pixels, and a sample between start and end must exist.
+    const movedLabels = await (async () => {
+        const wait = ms => new Promise(r => setTimeout(r, ms));
+        const rows = async () => page.evaluate(async png => {
+            const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data, s = [0, 0], n = [0, 0];
+            for (let i = 0; i < d.length; i += 4) { const k = d[i] > 128 ? 0 : d[i + 1] > 128 ? 1 : -1; if (k >= 0) { s[k] += Math.floor(i / 4 / bmp.width); n[k]++; } }
+            return s.map((v, k) => n[k] ? Math.round(v / n[k]) : null);
+        }, (await page.screenshot({clip: {x: 0, y: 0, width: 300, height: 300}})).toString('base64'));
+        await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+            const el = window.translateEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:300px;z-index:99999'}));
+            const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'], move = {duration: 2000, delay: 0};
+            const m = window.translateMap = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: style.glyphs,
+                sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                    {id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'WWW', 'text-font': font, 'text-size': 24, 'text-offset': [0, -2], 'icon-image': 'g', 'text-allow-overlap': true, 'icon-allow-overlap': true},
+                        paint: {'text-color': '#fff', 'text-translate-transition': move, 'icon-translate-transition': move}}]}});
+            m.addImage('g', {width: 16, height: 16, data: new Uint8Array(16 * 16 * 4).map((_, i) => i % 4 === 1 || i % 4 === 3 ? 255 : 0)});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+        }, mode);
+        await wait(300);
+        const out = {start: await rows(), middle: [false, false]};
+        await page.evaluate(() => { const m = window.translateMap; window.translateIdled = false; m.once('idle', () => window.translateIdled = true); m.setPaintProperty('t', 'text-translate', [0, 100]); m.setPaintProperty('t', 'icon-translate', [0, 100]); });
+        while (!await page.evaluate(() => window.translateIdled) && !out.middle.every(Boolean)) {
+            const r = await rows();
+            out.middle = out.middle.map((was, k) => was || r[k] > out.start[k] + 20 && r[k] < out.start[k] + 80);
+            await wait(50);
+        }
+        await page.waitForFunction(() => window.translateIdled, null, {timeout: 30000});
+        await wait(200);
+        out.end = await rows();
+        await page.evaluate(() => { window.translateMap.remove(); window.translateEl.remove(); });
+        return out;
+    })().catch(e => ({error: String(e)}));
+    check(`[${mode}] paint transitions: text-translate and icon-translate move a label over their transition with no camera move (#2478)`,
+        movedLabels.start?.every(v => v !== null) && movedLabels.middle.every(Boolean) && movedLabels.end.every((v, k) => Math.abs(v - movedLabels.start[k] - 100) <= 2), JSON.stringify(movedLabels));
+
+    // `text-translate` moves text that follows its line (`symbol-placement: line`) as it moves text at a point, as MapLibre
+    // GL JS moves each point of the line by it (#2519): before, the glyphs along the line stayed in place. The white
+    // text is found by the first and last row of its pixels, without and with a translate of 40 pixels down.
+    const lineTranslate = await (async () => {
+        const out = {};
+        for (const t of [0, 40]) {
+            await page.evaluate(async ([renderer, t]) => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+                const el = window.lineTextEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99999'}));
+                const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'];
+                const m = window.lineTextMap = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: style.glyphs,
+                    sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[-60, 0], [60, 0]]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                        {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'text-field': 'WWWWW', 'text-font': font, 'text-size': 20, 'text-allow-overlap': true},
+                            paint: {'text-color': '#fff', 'text-translate': [0, t]}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            }, [mode, t]);
+            await page.waitForTimeout(300);
+            out[t] = await page.evaluate(async png => {
+                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data; let y0 = null, y1 = null;
+                for (let i = 0; i < d.length; i += 4) if (d[i] > 128) { const y = Math.floor(i / 4 / bmp.width); y0 ??= y; y1 = y; }
+                window.lineTextMap.remove(); window.lineTextEl.remove();
+                return [y0, y1];
+            }, (await page.screenshot({clip: {x: 0, y: 0, width: 400, height: 300}})).toString('base64'));
+        }
+        return out;
+    })().catch(e => ({error: String(e)}));
+    check(`[${mode}] text-translate moves text along a line as it moves text at a point (#2519)`,
+        lineTranslate[0]?.[0] !== null && lineTranslate[40]?.every((v, k) => v !== null && Math.abs(v - lineTranslate[0][k] - 40) <= 1), JSON.stringify(lineTranslate));
+    // Text along a line on the ground of a map at pitch 85 has the soft glyph edges of MapLibre GL JS 6.17, which widens the
+    // edge by 1 / cos(pitch) (`u_gamma_scale`; #2668). The pixels brighter than 32 are about 2.7 times those brighter than
+    // 128 there (644 and 242), and were 1.4 times before, as at pitch 0, where nothing changes.
+    const groundEdge = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+        const font = style.layers.find(l => l.layout?.['text-font'])?.layout['text-font'], out = {};
+        for (const pitch of [0, 85]) {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, pitch ? -1.5 : 0], zoom: 2, pitch, maxPitch: 85, attributionControl: false, fadeDuration: 0, style: {version: 8, glyphs: style.glyphs,
+                sources: {l: {type: 'geojson', data: {type: 'LineString', coordinates: [[-60, 0], [60, 0]]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
+                    {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'text-field': 'WWWWW', 'text-font': font, 'text-size': 20, 'text-allow-overlap': true, 'text-pitch-alignment': 'map'}, paint: {'text-color': '#fff'}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const bmp = await createImageBitmap(await m.toBlob()), c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+            let soft = 0, ink = 0;
+            for (let i = 0; i < d.length; i += 4) { if (d[i] > 32) soft++; if (d[i] > 128) ink++; }
+            out[pitch] = {ink, soft, ratio: +(soft / ink).toFixed(2)};
+            m.remove(); el.remove();
+        }
+        return out;
+    }, mode).catch(e => ({error: String(e)}));
+    check(`[${mode}] text along a line on the ground at pitch 85 has the soft glyph edges of MapLibre GL JS (#2668)`,
+        groundEdge[0]?.ink > 300 && groundEdge[85]?.ink > 100 && groundEdge[85].ratio > 2 && groundEdge[0].ratio < 1.7, JSON.stringify(groundEdge));
+
+    // The array of queryRenderedFeatures that is read without `await` keeps its features after a change of the style that
+    // does not change tile data (setPaintProperty, setStyle with a diff), as in MapLibre GL JS (#817).
+    {
+        const kept = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:50'}));
+            const m = new mod.Map({container: el, style, center: [10, 45], zoom: 3, renderer, attributionControl: false});
+            const idle = () => new Promise(r => { m.once('idle', r); setTimeout(r, 15000); }), out = {};
+            await idle();
+            await m.queryRenderedFeatures(); // (the engine answers; the array of the next call has the answer)
+            out.first = m.queryRenderedFeatures().length;
+            const water = style.layers.find(l => l.type === 'fill');
+            m.setPaintProperty(water.id, 'fill-color', '#f00'); out.paint = m.queryRenderedFeatures().length;
+            await idle();
+            m.setStyle(JSON.parse(JSON.stringify(style)), {diff: true}); out.diff = m.queryRenderedFeatures().length;
+            // As in MapLibre GL JS, a filter takes effect when the tiles have loaded again: the array is the old one at once, and the new one after idle.
+            const ids = [water.id], q = () => m.queryRenderedFeatures(undefined, {layers: ids});
+            await idle(); await q(); out.before = q().length;
+            m.setFilter(water.id, ['==', ['get', 'no-such-property'], 1]); out.filterNow = q().length;
+            await idle(); out.filterIdle = q().length;
+            // Data of another source drops only the answers that named that source; `refreshTiles` of the source drops its answers.
+            m.setFilter(water.id, null); await idle(); await q(); out.again = q().length;
+            m.addSource('other', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+            m.getSource('other').setData({type: 'FeatureCollection', features: []}); out.otherData = q().length;
+            m.refreshTiles?.(Object.keys(style.sources).find(k => style.sources[k].type === 'vector')); out.refreshed = q().length;
+            m.remove(); el.remove();
+            return out;
+        }, mode).catch(e => ({error: String(e)}));
+        check(`[${mode}] compat: the array of queryRenderedFeatures keeps its features after setPaintProperty and setStyle with a diff, and after setData of another source (#817)`,
+            kept.first > 0 && kept.paint === kept.first && kept.diff === kept.first && kept.before > 0 && kept.filterNow === kept.before && kept.filterIdle === 0 && kept.again === kept.before && kept.otherData === kept.before && kept.refreshed === 0, JSON.stringify(kept));
+    }
+
+    // As in MapLibre GL JS, a layer that is hidden, or whose filter changes, keeps the features it was drawn with for a query
+    // until the tiles have loaded again (idle); then the query answers with the new values (#2364).
+    {
+        const stale = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), style = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:50'}));
+            const m = new mod.Map({container: el, style, center: [10, 45], zoom: 3, renderer, attributionControl: false});
+            const idle = () => new Promise(r => { m.once('idle', r); setTimeout(r, 15000); }), out = {};
+            const id = style.layers.find(l => l.type === 'fill').id, q = async () => (await m.queryRenderedFeatures(undefined, {layers: [id]})).length;
+            await idle(); out.before = await q();
+            m.setLayoutProperty(id, 'visibility', 'none'); out.hiddenNow = await q();
+            await idle(); out.hiddenIdle = await q();
+            m.setLayoutProperty(id, 'visibility', 'visible'); await idle(); out.shown = await q();
+            m.setFilter(id, ['==', ['get', 'no-such-property'], 1]); out.filterNow = await q();
+            await idle(); out.filterIdle = await q();
+            m.remove(); el.remove();
+            return out;
+        }, mode).catch(e => ({error: String(e)}));
+        check(`[${mode}] compat: queryRenderedFeatures after setLayoutProperty visibility and setFilter answers with the old values until idle (#2364)`,
+            stale.before > 0 && stale.hiddenNow === stale.before && stale.hiddenIdle === 0 && stale.shown === stale.before && stale.filterNow === stale.before && stale.filterIdle === 0, JSON.stringify(stale));
+    }
+}

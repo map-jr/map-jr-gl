@@ -1,0 +1,319 @@
+// The checks of terrain off and on, the elevation of the center, the field of view, the options hash and bounds,
+// color-relief, the encoding custom, the labels of high zooms. test/interact.mjs runs them in each renderer, on a
+// new page of the demo (see docs/development.md).
+import {check, skip, idle} from './setup.mjs';
+
+export default async function elevationAndHash({page, mode, decodes}) {
+    // 3D terrain off and on again: the elevation tiles that are loaded stay, so the relief does not go away for a
+    // moment and no tile is asked for again. Elevation tiles need OffscreenCanvas in the workers (#778).
+    if (!decodes) skip(`[${mode}] 3D terrain off and on again asks for no elevation tile again, and the ground has its height at once`, 'no OffscreenCanvas in workers');
+    else {
+        const asked = [];
+        let done = 0;
+        const count = r => { if (r.url().includes('tiles.mapterhorn.com')) asked.push(r.url()); };
+        const ended = r => { if (r.url().includes('tiles.mapterhorn.com')) done++; };
+        page.on('request', count); page.on('requestfinished', ended); page.on('requestfailed', ended);
+        await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.flashEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = window.flashMap = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, style: {version: 8,
+                sources: {dem: {type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], encoding: 'terrarium', tileSize: 512, maxzoom: 12}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'relief', type: 'hillshade', source: 'dem'}], terrain: {source: 'dem', exaggeration: 1.5}}});
+            window.flashIdle = () => new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); });
+            await window.flashIdle();
+        }, mode);
+        await page.waitForTimeout(500);
+        // (`idle` does not wait for the coarse overview tiles. A tile that is still on its way when the terrain goes off
+        // is cancelled, and it is asked for again later: the test starts when no tile is on its way.)
+        for (let i = 0; i < 100 && done < asked.length; i++) await page.waitForTimeout(100);
+        const first = asked.length;
+        const toggled = await page.evaluate(async () => {
+            const m = window.flashMap, out = {};
+            m.setTerrain(null);
+            out.off = await window.flashIdle(); out.ground = m.queryTerrainElevation?.([7.6586, 45.9763]) ?? null;
+            m.setTerrain({source: 'dem', exaggeration: 1.5});
+            out.on = await window.flashIdle();
+            await new Promise(r => setTimeout(r, 300));
+            out.elevation = Math.round(m.getCenterElevation?.() ?? NaN);
+            const el = m.getContainer(); m.remove(); el.remove();
+            return out;
+        });
+        page.off('request', count); page.off('requestfinished', ended); page.off('requestfailed', ended);
+        check(`[${mode}] 3D terrain off and on again asks for no elevation tile again, and the ground has its height at once`,
+            first > 0 && asked.length === first && toggled.off && toggled.on && toggled.elevation > 1000, JSON.stringify({first, later: asked.length - first, ...toggled}));
+    }
+    // setCenterElevation lasts after setCenterClampedToGround(false), as in MapLibre GL JS, and the engine keeps it (#897).
+    // While the center is clamped, the call warns once and the center stays on the ground.
+    const elevated = await page.evaluate(async () => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+        const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ca8'}}]}, center: [35.38, 31.55], zoom: 10, maxPitch: 180, attributionControl: false});
+        await new Promise(r => m.once('load', r));
+        const idle = () => new Promise(r => { m.once('idle', r); m.triggerRepaint(); });
+        const warn = console.warn; let warned = 0; console.warn = (...a) => { if (String(a[0]).includes('setCenterElevation')) warned++; else warn(...a); };
+        m.setCenterElevation(5000); m.setCenterElevation(6000);
+        await idle();
+        const out = {clamped: [m.getCenterClampedToGround(), m.getCenterElevation(), warned]};
+        m.setCenterClampedToGround(false); m.setCenterElevation(10000); m.setPitch(95);
+        await idle();
+        out.held = [m.getCenterClampedToGround(), m.getCenterElevation(), m.getPitch()];
+        m.setCenterClampedToGround(true);
+        await idle();
+        out.back = [m.getCenterClampedToGround(), m.getCenterElevation()];
+        console.warn = warn; m.remove(); el.remove();
+        return out;
+    });
+    check('compat: setCenterElevation lasts after setCenterClampedToGround(false), and warns once while the center is clamped',
+        JSON.stringify(elevated) === JSON.stringify({clamped: [true, 0, 1], held: [false, 10000, 95], back: [true, 0]}), JSON.stringify(elevated));
+    // Without terrain the camera does not go below sea level: a pitch above 90 at a center height of 0, or a center below
+    // 0, gives a smaller pitch and another zoom with the camera over the same point, as in MapLibre GL JS (#1851).
+    const seaLevel = {};
+    for (const lib of ['ml', 'jr']) {
+        seaLevel[lib] = await page.evaluate(async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ca8'}}]}, center: [35.38, 31.55], zoom: 10, maxPitch: 180, attributionControl: false});
+            await new Promise(r => m.once('load', r));
+            const idle = () => new Promise(r => { m.once('idle', r); m.triggerRepaint(); });
+            m.jumpTo({pitch: 95});
+            await idle();
+            const out = [[m.getPitch(), m.getZoom()]];
+            m.setCenterClampedToGround(false); m.setCenterElevation(-20000); m.jumpTo({pitch: 60, zoom: 10});
+            await idle();
+            out.push([m.getPitch(), m.getZoom()]);
+            m.remove(); el.remove();
+            return out.map(v => v.map(x => Math.round(x * 100) / 100));
+        }, lib);
+    }
+    check('compat: without terrain the camera stays at or above sea level, with the pitch and the zoom of MapLibre GL JS',
+        JSON.stringify(seaLevel.jr) === JSON.stringify(seaLevel.ml) && seaLevel.jr[0][0] === 90, JSON.stringify(seaLevel));
+    // jumpTo({elevation}) gives the center its height as MapLibre GL JS does: it lasts after setCenterClampedToGround(false)
+    // and the ground replaces it while the center is clamped. easeTo does not read `elevation` in MapLibre GL JS 6.17 (#1852).
+    const camElevation = {};
+    for (const lib of ['ml', 'jr']) {
+        camElevation[lib] = await page.evaluate(async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ca8'}}]}, center: [35.38, 31.55], zoom: 10, attributionControl: false});
+            await new Promise(r => m.once('load', r));
+            const idle = () => new Promise(r => { m.once('idle', r); m.triggerRepaint(); });
+            const warn = console.warn; console.warn = () => {};
+            m.jumpTo({elevation: 3000});
+            await idle();
+            const out = [Math.round(m.getCenterElevation())];
+            m.setCenterClampedToGround(false); m.setCenterElevation(2000);
+            m.jumpTo({zoom: 11, elevation: 3000});
+            out.push(Math.round(m.getCenterElevation()));
+            await idle();
+            out.push(Math.round(m.getCenterElevation()));
+            // (The listener comes first: with "reduce motion" MapLibre GL JS jumps and fires moveend during the call; #2326.)
+            const moved = new Promise(r => m.once('moveend', r));
+            m.easeTo({zoom: 12, elevation: 500, duration: 50});
+            await moved; await idle();
+            out.push(Math.round(m.getCenterElevation()));
+            m.easeTo({zoom: 13, elevation: 500, duration: 0});
+            await idle();
+            out.push(Math.round(m.getCenterElevation()));
+            console.warn = warn; m.remove(); el.remove();
+            return out;
+        }, lib);
+    }
+    check('compat: jumpTo with elevation sets the height of the center as in MapLibre GL JS, and easeTo does not read it',
+        JSON.stringify(camElevation.jr) === JSON.stringify(camElevation.ml) && camElevation.jr[2] === 3000, JSON.stringify(camElevation));
+    // setVerticalFieldOfView changes the camera as in MapLibre GL JS: clamped to 0.1 to 150, with the move events, and
+    // a wider view reaches further at the top of the screen (#1709).
+    const fov = await page.evaluate(async () => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+        const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ca8'}}]}, center: [0, 0], zoom: 10, pitch: 45, attributionControl: false});
+        await new Promise(r => m.once('load', r));
+        const top = () => +m.unproject([200, 0]).lat.toFixed(4), events = [];
+        for (const t of ['movestart', 'move', 'moveend']) m.on(t, e => events.push(t + (e.tag ?? '')));
+        const out = {start: Math.round(m.getVerticalFieldOfView() * 100) / 100, top: [top()]};
+        m.setVerticalFieldOfView(90, {tag: '!'});
+        await new Promise(r => { m.once('idle', r); m.triggerRepaint(); });
+        out.set = m.getVerticalFieldOfView(); out.top.push(top()); out.events = [...new Set(events)];
+        const p = m.project(m.unproject([123, 87])); out.back = [p.x, p.y].map(Math.round);
+        m.setVerticalFieldOfView(200); out.clamped = m.getVerticalFieldOfView();
+        m.remove(); el.remove();
+        return out;
+    });
+    check('compat: setVerticalFieldOfView changes the camera, clamps to 150 and fires the move events',
+        fov.start === 36.87 && fov.set === 90 && fov.top[1] > fov.top[0] + 0.01 && fov.events.join() === 'movestart!,move!,moveend!' && fov.back.join() === '123,87' && Math.abs(fov.clamped - 150) < 1e-9, JSON.stringify(fov));
+    // setVerticalFieldOfView during an easeTo keeps the animation, as in MapLibre GL JS, which changes the field of view
+    // without stopping the camera (#1858).
+    const fovEase = await page.evaluate(async () => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+        const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ca8'}}]}, center: [0, 0], zoom: 3, attributionControl: false});
+        await new Promise(r => m.once('load', r));
+        const end = new Promise(r => m.once('moveend', r));
+        m.easeTo({center: [20, 10], zoom: 5, duration: 300});
+        await new Promise(r => setTimeout(r, 60));
+        m.setVerticalFieldOfView(50);
+        await end; await new Promise(r => { m.once('idle', r); m.triggerRepaint(); });
+        const c = m.getCenter(), out = [+c.lng.toFixed(3), +c.lat.toFixed(3), +m.getZoom().toFixed(3), Math.round(m.getVerticalFieldOfView())];
+        m.remove(); el.remove();
+        return out;
+    });
+    check('compat: setVerticalFieldOfView during easeTo keeps the animation, which ends at its target',
+        fovEase.join() === '20,10,5,50', JSON.stringify(fovEase));
+    // The `hash` option: the fragment of the URL gives the camera at the start, a movement writes it, and a change of the
+    // fragment moves the map.
+    const hash = await page.evaluate(async () => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+        const before = location.hash;
+        location.hash = '#12/40.71/-74.01/30';
+        const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: []}, hash: true, zoom: 3, center: [0, 0], bounds: [[7, 45], [9, 47]]});
+        await new Promise(r => m.once('load', r));
+        const start = [m.getZoom(), m.getCenter().lat, m.getCenter().lng, m.getBearing()];
+        m.jumpTo({center: [2.5, 48.25], zoom: 5, bearing: 0});
+        await new Promise(r => setTimeout(r, 600));
+        const written = location.hash;
+        location.hash = '#6/10/20';
+        await new Promise(r => setTimeout(r, 600));
+        const moved = [m.getZoom(), m.getCenter().lat, m.getCenter().lng];
+        m.remove(); el.remove();
+        history.replaceState(history.state, '', location.href.replace(/(#.*)?$/, before));
+        return {start, written, moved};
+    });
+    // A map with `hash` that is removed before the file of the hash has loaded does not listen to the fragment (#22).
+    const lateHash = await page.evaluate(async () => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+        const add = window.addEventListener;
+        let listeners = 0;
+        window.addEventListener = function (type, ...rest) { if (type === 'hashchange') listeners++; return add.call(this, type, ...rest); };
+        new mod.Map({container: el, style: {version: 8, sources: {}, layers: []}, hash: 'late', zoom: 3, center: [0, 0]}).remove();
+        await new Promise(r => setTimeout(r, 1000));
+        window.addEventListener = add;
+        el.remove();
+        return listeners;
+    });
+    check(`[${mode}] a map with the hash option that is removed at once does not listen to the URL`, lateHash === 0, `${lateHash} listeners`);
+    // The option `bounds` of the constructor: the map starts with that area in view, whatever `center` and `zoom` say.
+    const fitted = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:50'}));
+        const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: []}, renderer: mode, center: [0, 0], zoom: 1, bounds: [[7, 45], [9, 47]], fitBoundsOptions: {padding: 20}});
+        await new Promise(r => m.once('load', r));
+        const b = m.getBounds(), out = {zoom: +m.getZoom().toFixed(2), centre: [+m.getCenter().lng.toFixed(2), +m.getCenter().lat.toFixed(2)], inside: b.getWest() < 7 && b.getEast() > 9 && b.getSouth() < 45 && b.getNorth() > 47};
+        m.remove(); el.remove();
+        return out;
+    }, mode);
+    check(`[${mode}] the bounds option of the constructor sets the first view`, fitted.inside && fitted.zoom > 6 && fitted.zoom < 8.5 && Math.abs(fitted.centre[0] - 8) < 0.05, JSON.stringify(fitted));
+    check(`[${mode}] the hash option reads and writes the camera in the URL`, hash.start.join() === '12,40.71,-74.01,30' && hash.written === '#5/48.25/2.5' && hash.moved.join() === '6,10,20', JSON.stringify(hash));
+
+    // Image tiles (raster, elevation) are not geometry: a change of zoom or of the style must not send them to be built
+    // again as vector tiles (that gave "Unsupported protobuf wire type" errors).
+    const imageErrors = await page.evaluate(async () => {
+        const m = window.map, seen = [];
+        m.on('error', e => seen.push(String(e.error?.message ?? e.error)));
+        m.jumpTo({center: [7.70, 45.99], zoom: 11.2, pitch: 0, bearing: 0});
+        m.addLayer({id: 'test-relief', type: 'hillshade', source: 'dem'});
+        await new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "image tiles are not built again as"')), 30000); });
+        m.jumpTo({zoom: 11.7});
+        await new Promise(r => setTimeout(r, 1200));
+        m.setPaintProperty('test-relief', 'hillshade-exaggeration', 0.3);
+        await new Promise(r => setTimeout(r, 1200));
+        m.removeLayer('test-relief');
+        return seen;
+    });
+    if (decodes) check(`[${mode}] image tiles are not built again as geometry`, imageErrors.length === 0, imageErrors.slice(0, 2).join(' | '));
+
+    // #568: a `color-relief` layer colours the ground by its elevation. The view is around the Matterhorn, where all the
+    // ground is above 1000 m: the ramp is red up to 1000 m and blue from 1001 m.
+    if (decodes) {
+        const relief = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [7.6586, 45.9763], zoom: 12.4, style: {version: 8,
+                sources: {dem: {type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], encoding: 'terrarium', tileSize: 512, maxzoom: 12}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 'relief', type: 'color-relief', source: 'dem', paint: {'color-relief-color': ['interpolate', ['linear'], ['elevation'], 0, '#f00', 1000, '#f00', 1001, '#00f', 9000, '#00f']}}]}});
+            const idle = () => new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); });
+            const centre = async () => { const bmp = await createImageBitmap(await m.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d'); c.drawImage(bmp, 0, 0); return [...c.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data].slice(0, 3); };
+            const out = {idle: await idle()};
+            out.full = await centre();
+            m.setPaintProperty('relief', 'color-relief-opacity', 0.5);
+            await idle();
+            out.half = await centre();
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] a color-relief layer colours the ground by its elevation, with color-relief-opacity`, relief.idle && relief.full.join() === '0,0,255' && Math.abs(relief.half[0] - 128) < 3 && Math.abs(relief.half[1] - 128) < 3 && relief.half[2] === 255, JSON.stringify(relief));
+    }
+
+    // #590: `encoding: 'custom'` of a `raster-dem` source. With the factors 0 and `baseShift: -500`, every elevation is
+    // 500 m, whatever the tiles hold (read as `mapbox`, these tiles give elevations far above 1000 m). A
+    // `color-relief-color` with one stop draws the colour of the stop. With two stops at one elevation it draws one of
+    // the two colours (the expression of the style decides which one), and not a colour that the division by the
+    // distance of zero between the stops makes.
+    if (decodes) {
+        const custom = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const ramp = (...stops) => ['interpolate', ['linear'], ['elevation'], ...stops];
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [7.6586, 45.9763], zoom: 12.4, style: {version: 8,
+                sources: {dem: {type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], encoding: 'custom', redFactor: 0, greenFactor: 0, blueFactor: 0, baseShift: -500, tileSize: 512, maxzoom: 12}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 'relief', type: 'color-relief', source: 'dem', paint: {'color-relief-color': ramp(0, '#f00', 1000, '#f00', 1001, '#00f', 9000, '#00f')}}]}});
+            const idle = () => new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); });
+            const centre = async () => { const bmp = await createImageBitmap(await m.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d'); c.drawImage(bmp, 0, 0); return [...c.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data].slice(0, 3).join(); };
+            const out = {idle: await idle()};
+            out.custom = await centre();
+            out.elevation = await m.queryElevation([7.6586, 45.9763], {source: 'dem'});
+            const colour = async stops => { m.setPaintProperty('relief', 'color-relief-color', stops); await idle(); return centre(); };
+            out.one = await colour(ramp(300, '#0f0'));
+            out.below = await colour(ramp(400, '#f00', 400, '#0f0'));
+            out.at = await colour(ramp(500, '#f00', 500, '#0f0'));
+            out.above = await colour(ramp(600, '#f00', 600, '#0f0'));
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] a raster-dem source with encoding 'custom' gives its elevations from the factors and the shift`, custom.idle && custom.custom === '255,0,0' && custom.elevation === 500, JSON.stringify(custom));
+        // A factor that is not a finite number: the engine warns one time for the source (also when the style is set
+        // again) and reads the source as `mapbox`, so it gives the elevation of a source without `encoding`.
+        // (The production build prints the code, its link and the name of the source, #2148.)
+        const told = [], listen = m => { if (m.type() === 'warning' && m.text().startsWith('[map-jr-gl] E590 ')) told.push(m.text()); };
+        page.on('console', listen);
+        const wrong = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const dem = more => ({type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], tileSize: 512, maxzoom: 12, ...more});
+            const style = () => ({version: 8, sources: {wrong: dem({encoding: 'custom', redFactor: '2', baseShift: 5}), plain: dem({})},
+                layers: [{id: 'hills', type: 'hillshade', source: 'wrong'}]});
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [7.6586, 45.9763], zoom: 12.4, style: style()});
+            const idle = () => new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); });
+            const out = {idle: await idle()};
+            m.setStyle(style());
+            await idle();
+            out.wrong = await m.queryElevation([7.6586, 45.9763], {source: 'wrong'});
+            out.plain = await m.queryElevation([7.6586, 45.9763], {source: 'plain'});
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        await page.waitForTimeout(100);
+        page.off('console', listen);
+        check(`[${mode}] a factor of encoding 'custom' that is not a finite number gives one warning and the mapbox encoding`, wrong.idle && told.length === 1 && told[0] === '[map-jr-gl] E590 https://map-jr.org/e/590 source="wrong"' && Number.isFinite(wrong.wrong) && wrong.wrong === wrong.plain, JSON.stringify({wrong, told}));
+        check(`[${mode}] a color-relief layer with one stop, or two stops at one elevation, draws the colour of a stop`, custom.one === '0,255,0' && [custom.below, custom.at, custom.above].every(c => c === '255,0,0' || c === '0,255,0'), JSON.stringify(custom));
+    }
+
+    // A tile of the deepest level of its source has only the labels of the layers that show near the zoom of the map.
+    // When the map goes to a much higher zoom, the tile is built again and the labels of the other layers come.
+    // (The labels are found in the image: with the layer hidden, the image is another.)
+    await page.evaluate(async () => {
+        const m = window.map;
+        m.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, pitch: 0, bearing: 0});
+        m.addLayer({id: 'test-deep', type: 'symbol', source: 'omt', 'source-layer': 'poi', minzoom: 17, layout: {'text-field': ['get', 'name'], 'text-size': 14, 'text-allow-overlap': true}, paint: {'text-color': '#f00'}});
+        await Promise.race([new Promise(r => m.once('idle', r)), new Promise(r => setTimeout(r, 8000))]);
+        m.jumpTo({zoom: 17.3});
+    });
+    // (The image without the layer first; then, with the layer, the image must become another. A slow machine gets time.)
+    const part = {x: 200, y: 150, width: 600, height: 400};
+    await page.evaluate(() => window.map.setLayoutProperty('test-deep', 'visibility', 'none'));
+    await idle(page).catch(() => {}); await page.waitForTimeout(1500);
+    const without = await page.screenshot({clip: part});
+    await page.evaluate(() => window.map.setLayoutProperty('test-deep', 'visibility', 'visible'));
+    let came = false;
+    for (let i = 0; i < 24 && !came; i++) { await page.waitForTimeout(500); came = !(await page.screenshot({clip: part})).equals(without); }
+    await page.evaluate(() => window.map.removeLayer('test-deep'));
+    check(`[${mode}] labels of a layer for high zooms come after a zoom far past the deepest tiles`, came);
+}

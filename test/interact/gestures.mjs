@@ -1,0 +1,158 @@
+// The checks of pitch, the zoom control, a released drag, once, addLayer and fitBounds, Point, touch gestures.
+// test/interact.mjs runs them in each renderer, on a new page of the demo (see docs/development.md).
+import {out, check, settle, idle} from './setup.mjs';
+
+export default async function gestures({page, mode}) {
+    // A colour that is the same for the whole layer is applied at draw time: no tiles are fetched or rebuilt.
+    let refetched = 0;
+    const count = r => { if (r.url().includes('/tiles/')) refetched++; };
+    page.on('request', count);
+    await page.evaluate(() => { window.map.setPaintProperty('water', 'fill-color', '#e88'); });
+    await page.waitForTimeout(400);
+    page.off('request', count);
+    check(`[${mode}] setPaintProperty with a plain colour fetches no tiles`, refetched === 0, `${refetched} requests`);
+    await idle(page);
+    await page.waitForTimeout(300);
+    await page.screenshot({path: `${out}/restyle-${mode}.png`});
+    // Tilt: the camera pitches, and screen positions still convert both ways.
+    await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 15, bearing: 20, pitch: 50}));
+    await idle(page);
+    const tilt = await page.evaluate(() => { const m = window.map, ll = m.unproject({x: 300, y: 200}), back = m.project(ll); return {pitch: m.getPitch(), err: Math.hypot(back.x - 300, back.y - 200)}; });
+    check(`[${mode}] pitch applies and projection round-trips`, tilt.pitch === 50 && tilt.err < 0.01, JSON.stringify(tilt));
+    await page.screenshot({path: `${out}/pitch-${mode}.png`});
+    await page.evaluate(() => window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14.3, bearing: 0, pitch: 0}));
+    await idle(page);
+
+    // Controls: the zoom-in button works, and a control written against MapLibre's contract can be added.
+    const zBefore = await page.evaluate(() => window.map.getZoom());
+    await page.click('button[aria-label="Zoom in"]');
+    await page.waitForTimeout(300); await settle(page);
+    const ctl = await page.evaluate(() => {
+        const control = {onAdd(map) { this.el = Object.assign(document.createElement('div'), {className: 'maplibregl-ctrl', id: 'third-party', textContent: 'z' + map.getZoom().toFixed(0)}); return this.el; }, onRemove() { this.el.remove(); }};
+        window.map.addControl(control, 'top-left');
+        // Found by MapLibre's class names (kept for compatibility), and given this library's own so its styles apply.
+        const added = !!document.querySelector('.maplibregl-ctrl-top-left #third-party') && !!document.querySelector('.map-jr-ctrl-top-left #third-party.map-jr-ctrl');
+        window.map.removeControl(control);
+        return {added, removed: !document.getElementById('third-party'), zoom: window.map.getZoom()};
+    });
+    check(`[${mode}] zoom control and third-party control contract`, Math.abs(ctl.zoom - zBefore - 1) < 0.01 && ctl.added && ctl.removed, JSON.stringify(ctl));
+
+    // A drag whose button is released where the page cannot see it must not leave the map stuck to the cursor.
+    // (The made event must have the id of the real mouse pointer, which differs between browsers: 1 in Chromium, 0 in Firefox.)
+    await page.evaluate(() => window.map.getCanvas().addEventListener('pointerdown', e => { window.mouseId = e.pointerId; }, {once: true, capture: true}));
+    await page.mouse.move(500, 400); await page.mouse.down(); await page.mouse.move(520, 420, {steps: 3});
+    await page.evaluate(() => window.map.getCanvas().dispatchEvent(new PointerEvent('pointermove', {pointerId: window.mouseId ?? 1, pointerType: 'mouse', buttons: 0, clientX: 530, clientY: 430, bubbles: true})));
+    await settle(page);
+    // The release may start a short glide; wait until the centre has really stopped changing before comparing.
+    const c1 = await page.evaluate(async () => { let c = window.map.getCenter(); for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 200)); const n = window.map.getCenter(); if (n.lng === c.lng && n.lat === c.lat) break; c = n; } return c; });
+    await page.evaluate(() => window.map.getCanvas().dispatchEvent(new PointerEvent('pointermove', {pointerId: window.mouseId ?? 1, pointerType: 'mouse', buttons: 0, clientX: 700, clientY: 600, bubbles: true})));
+    await page.waitForTimeout(300);
+    const c2 = await page.evaluate(() => window.map.getCenter());
+    await page.mouse.up();
+    check(`[${mode}] a drag released out of sight does not stick`, c1.lng === c2.lng && c1.lat === c2.lat);
+
+    // `once` with no listener returns a promise for the event, as in MapLibre GL JS (#33).
+    const oncePromise = await page.evaluate(async () => {
+        const m = window.map, p = m.once('moveend'), isPromise = p instanceof Promise;
+        m.jumpTo({center: m.getCenter(), zoom: m.getZoom() + 0.01});
+        const e = await Promise.race([p, new Promise(r => setTimeout(() => r(null), 3000))]);
+        return {isPromise, type: e?.type, chained: m.once('idle', () => {}) === m};
+    });
+    check(`[${mode}] once with no listener returns a promise for the event`, oncePromise.isPromise && oncePromise.type === 'moveend' && oncePromise.chained, JSON.stringify(oncePromise));
+
+    // Runtime style changes and camera helpers from MapLibre's API.
+    const api = await page.evaluate(async () => {
+        const m = window.map;
+        m.addLayer({id: 'test-water-line', type: 'line', source: 'omt', 'source-layer': 'water', paint: {'line-color': '#f0f', 'line-width': 3}}, 'building');
+        const order = m.getLayersOrder(), added = order.indexOf('test-water-line') === order.indexOf('building') - 1;
+        m.removeLayer('test-water-line');
+        const cam = m.cameraForBounds([-74.02, 40.70, -73.99, 40.72], {padding: 40});
+        // (The listener comes first: as in MapLibre GL JS, a fit with duration 0 fires moveend during the call; #2340.)
+        const fitted = new Promise(r => m.once('moveend', r));
+        m.fitBounds([-74.02, 40.70, -73.99, 40.72], {padding: 40, duration: 0});
+        await fitted;
+        const b = m.getBounds();
+        return {added, removed: !m.getLayer('test-water-line'), fits: b.west <= -74.02 && b.east >= -73.99 && b.south <= 40.70 && b.north >= 40.72, zoom: cam.zoom, images: m.listImages().filter(n => n.startsWith('shield|')).length};
+    });
+    check(`[${mode}] addLayer/removeLayer and fitBounds`, api.added && api.removed && api.fits && api.zoom > 13 && api.zoom < 16, JSON.stringify(api));
+    check(`[${mode}] missing-image resolver supplied generated shields`, api.images > 0, `${api.images} shield images`);
+
+    // #203: as in MapLibre, `project()` and `point`/`points` of mouse and touch events are a `Point` with methods.
+    const points = await page.evaluate(async () => {
+        const m = window.map, c = m.getCanvas(), r = c.getBoundingClientRect(), got = {};
+        const off = [m.on('mousemove', e => { got.mouse ??= typeof e.point.dist === 'function' && typeof e.defaultPrevented === 'boolean'; }), m.on('touchstart', e => { got.touch ??= typeof e.point.sub === 'function' && e.points.every(p => typeof p.add === 'function'); })];
+        c.dispatchEvent(new PointerEvent('pointermove', {pointerId: window.mouseId ?? 1, pointerType: 'mouse', buttons: 0, clientX: r.left + 300, clientY: r.top + 300, bubbles: true}));
+        c.dispatchEvent(new PointerEvent('pointerdown', {pointerId: 31, pointerType: 'touch', isPrimary: true, clientX: r.left + 300, clientY: r.top + 300, button: 0, buttons: 1, bubbles: true}));
+        c.dispatchEvent(new PointerEvent('pointerup', {pointerId: 31, pointerType: 'touch', isPrimary: true, clientX: r.left + 300, clientY: r.top + 300, button: 0, buttons: 0, bubbles: true}));
+        await new Promise(res => setTimeout(res, 400));
+        const p = m.project(m.getCenter());
+        got.project = typeof p.dist === 'function' && p.dist(p.add({x: 3, y: 4})) === 5;
+        return got;
+    });
+    check(`[${mode}] project() and the point of mouse and touch events are a Point with methods`, points.mouse && points.touch && points.project, JSON.stringify(points));
+    // Touch gestures, driven with synthetic touch pointers.
+    await page.evaluate(() => {
+        window.map.jumpTo({center: [-74.0065, 40.7085], zoom: 14, bearing: 0, pitch: 0});
+        const c = window.map.getCanvas();
+        window.touch = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true}));
+        // Moves two fingers from one pair of positions to another over several steps, then lifts them.
+        window.twoFingers = async (from, to, steps = 8, rest = 0) => {
+            window.touch('pointerdown', 11, ...from[0]); window.touch('pointerdown', 12, ...from[1]);
+            for (let i = 1; i <= steps; i++) {
+                const t = i / steps, at = k => [from[k][0] + (to[k][0] - from[k][0]) * t, from[k][1] + (to[k][1] - from[k][1]) * t];
+                window.touch('pointermove', 11, ...at(0)); window.touch('pointermove', 12, ...at(1));
+                await new Promise(r => setTimeout(r, 16));
+            }
+            // A pause before the lift leaves the zoom inertia of a pinch no sample within 160 ms, as a user who stops before lifting gets none
+            // (as in MapLibre GL JS; a fast release zooms on by an amount that depends on how many frames the machine draws).
+            if (rest) await new Promise(r => setTimeout(r, rest));
+            window.touch('pointerup', 11, ...to[0]); window.touch('pointerup', 12, ...to[1]);
+            // Wait for the real state: the gesture is applied a little later in a worker, and a turn that ends near north snaps to it (#1324).
+            await new Promise(r => setTimeout(r));
+            for (let i = 0; i < 100 && !(window.map.areTilesLoaded() && !window.map.isMoving()); i++) await new Promise(r => setTimeout(r, 50));
+        };
+        window.cam = () => ({zoom: window.map.getZoom(), bearing: window.map.getBearing(), pitch: window.map.getPitch()});
+    });
+    await idle(page);
+    const t = await page.evaluate(async () => {
+        const out = {};
+        await window.twoFingers([[400, 350], [600, 350]], [[300, 350], [700, 350]], 8, 250); // spread to twice the distance, and stop before the lift
+        out.pinch = window.cam();
+        await window.twoFingers([[400, 350], [600, 350]], [[400, 345], [600, 355]], 8, 250); // a slight twist, as any pinch has
+        out.smallTwist = window.cam();
+        await window.twoFingers([[400, 350], [600, 350]], [[430, 280], [570, 420]]); // a deliberate turn
+        out.turn = window.cam();
+        window.map.jumpTo({bearing: 0});
+        await window.twoFingers([[450, 400], [550, 400]], [[450, 320], [550, 320]]); // both fingers up together
+        out.tilt = window.cam();
+        window.map.jumpTo({pitch: 0, zoom: 14});
+        // Waits until the engine has run every command (the map reports its tiles loaded only for the newest command)
+        // and, with `expect`, until the zoom is near that value (a double tap starts its ease after the listeners of
+        // dblclick). A fixed time is not sufficient when software rendering is slow (#2375).
+        const still = async (expect) => {
+            for (let i = 0; i < 300; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (window.map.areTilesLoaded() && !window.map.isMoving() && (expect === undefined || Math.abs(window.cam().zoom - expect) < 0.02)) break;
+            }
+        };
+        // The two taps of a double tap are sent in one task: a timer between them can last longer than the 300 ms of a
+        // double tap on a loaded runner.
+        const tap = (x, y) => { window.touch('pointerdown', 11, x, y); window.touch('pointerup', 11, x, y); };
+        tap(500, 350); tap(500, 350);
+        await still(15);
+        out.doubleTap = window.cam();
+        window.touch('pointerdown', 11, 450, 350); window.touch('pointerdown', 12, 550, 350); window.touch('pointerup', 11, 450, 350); window.touch('pointerup', 12, 550, 350);
+        await still(14);
+        out.twoFingerTap = window.cam();
+        tap(500, 350);
+        window.touch('pointerdown', 11, 500, 350);
+        for (let y = 350; y <= 450; y += 10) { window.touch('pointermove', 11, 500, y); await new Promise(r => setTimeout(r, 16)); }
+        window.touch('pointerup', 11, 500, 450);
+        await still();
+        out.tapDrag = window.cam();
+        return out;
+    });
+    check(`[${mode}] touch: pinch zooms without rotating on a slight twist`, Math.abs(t.pinch.zoom - 15) < 0.05 && Math.abs(t.pinch.bearing) < 1e-6 && Math.abs(t.smallTwist.bearing) < 1e-6, JSON.stringify([t.pinch, t.smallTwist]));
+    check(`[${mode}] touch: a deliberate twist rotates, two fingers moving up tilts`, Math.abs(t.turn.bearing) > 10 && t.tilt.pitch > 20 && Math.abs(t.tilt.bearing) < 0.01, JSON.stringify([t.turn, t.tilt]));
+    check(`[${mode}] touch: double-tap zooms in, two-finger tap zooms out, tap-and-drag zooms`, Math.abs(t.doubleTap.zoom - 15) < 0.02 && Math.abs(t.twoFingerTap.zoom - 14) < 0.02 && t.tapDrag.zoom > 14.5, JSON.stringify([t.doubleTap.zoom, t.twoFingerTap.zoom, t.tapDrag.zoom]));
+}

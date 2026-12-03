@@ -1,0 +1,75 @@
+// The checks of a lost WebGL context: the restart, and an easeTo during it. test/interact.mjs runs them in each
+// renderer, on a new page of the demo (see docs/development.md).
+import {check, skip} from './setup.mjs';
+import {noWorkerRender} from '../launch.mjs';
+
+export default async function lostContext({page, mode, workerCan}) {
+    // A lost WebGL context (phones take it away to save memory): the map starts again with the same view and data.
+    // The context can only be reached from the page when the engine is on the main thread.
+    if (mode === 'main') {
+        const lost = await page.evaluate(async () => {
+            const m = window.map, before = m.getCanvas(), c = m.getCenter(), z = m.getZoom(), events = [];
+            m.on('webglcontextlost', () => events.push('lost')); m.on('webglcontextrestored', () => events.push('restored'));
+            before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+            for (let i = 0; i < 100 && !events.includes('restored'); i++) await new Promise(r => setTimeout(r, 100));
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const found = await m.queryRenderedFeatures();
+            return {events, newCanvas: m.getCanvas() !== before && m.getCanvas().isConnected, same: Math.abs(m.getCenter().lng - c.lng) < 1e-9 && m.getZoom() === z, features: found.length, loaded: m.areTilesLoaded()};
+        });
+        check(`[${mode}] a lost WebGL context: the map starts again on a new canvas with the same view`, lost.events.join() === 'lost,restored' && lost.newCanvas && lost.same && lost.features > 100, JSON.stringify(lost));
+    }
+
+    // A lost WebGL context during an `easeTo`: the new engine runs the animation for the time that is left, so the camera
+    // reaches the target and `moveend` fires once (#807). On the worker, the workers of the first start lose their context
+    // 600 ms after they get the `ease` (only the engine worker has one). A browser that cannot render in a worker has
+    // no engine worker to lose its context: the map draws on the main thread from the start.
+    const easeName = `[${mode}] a lost WebGL context during an easeTo: the camera reaches the target and moveend fires once`;
+    if (!workerCan) skip(easeName, noWorkerRender);
+    else {
+    const easeLost = await page.evaluate(async mode => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+        let armed = true;
+        const loser = URL.createObjectURL(new Blob([`let lose; const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) lose = () => gl.getExtension('WEBGL_lose_context').loseContext(); return gl; }; self.addEventListener('message', e => { let text = ''; try { text = JSON.stringify(e.data); } catch {} if (text.includes('"type":"ease"')) setTimeout(() => lose && lose(), 600); }); importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+        const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, center: [0, 0], zoom: 2, attributionControl: false, renderer: mode,
+            ...(mode === 'worker' && {createWorker: () => new Worker(armed ? loser : location.origin + '/dist/map-jr-gl-worker.js')})});
+        await new Promise(r => m.once('load', r));
+        m.once('webglcontextlost', () => armed = false);
+        const events = [];
+        for (const type of ['webglcontextlost', 'webglcontextrestored', 'moveend']) m.on(type, () => events.push(type));
+        m.easeTo({center: [20, 10], zoom: 4, duration: 3000});
+        if (mode === 'main') setTimeout(() => m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(), 600);
+        await new Promise(r => setTimeout(r, 6000));
+        const c = m.getCenter(), out = {events, lng: c.lng, lat: c.lat, zoom: m.getZoom(), renderer: m.renderer};
+        m.remove(); el.remove();
+        return out;
+    }, mode);
+    check(easeName,
+        easeLost.events.includes('webglcontextrestored') && easeLost.events.filter(e => e === 'moveend').length === 1 && Math.abs(easeLost.lng - 20) < 1e-6 && Math.abs(easeLost.lat - 10) < 1e-6 && Math.abs(easeLost.zoom - 4) < 1e-6, JSON.stringify(easeLost));
+    }
+
+    // A lost WebGL context during an `easeTo`, and a restart that takes longer than the time that is left (a loaded
+    // machine): the camera still ends at the target, and not where the old engine stopped (#1757). The page is busy for
+    // 1500 ms, which is longer than the 1000 ms of the ease: at the loss, or before the loss is seen (`loseContext()`
+    // can block that long on software WebGL, so the time of the ease runs out while the old engine still has it).
+    if (mode === 'main') for (const before of [false, true]) {
+        const slow = await page.evaluate(async before => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, center: [0, 0], zoom: 2, attributionControl: false, renderer: 'main'});
+            await new Promise(r => m.once('load', r));
+            const events = [], busy = () => { const end = performance.now() + 1500; while (performance.now() < end); };
+            for (const type of ['webglcontextlost', 'webglcontextrestored', 'moveend']) m.on(type, () => events.push(type));
+            if (!before) m.once('webglcontextlost', busy);
+            m.easeTo({center: [20, 10], zoom: 4, duration: 1000});
+            setTimeout(() => { if (before) busy(); m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext(); }, 200);
+            for (let i = 0; i < 100 && !events.includes('moveend'); i++) await new Promise(r => setTimeout(r, 100));
+            await new Promise(r => setTimeout(r, 500));
+            const c = m.getCenter(), out = {events, lng: c.lng, lat: c.lat, zoom: m.getZoom()};
+            m.remove(); el.remove();
+            return out;
+        }, before);
+        check(`[${mode}] a lost WebGL context during an easeTo and a restart slower than the ease${before ? ', with the page blocked before the loss is seen' : ''}: the camera ends at the target (#1757)`,
+            slow.events.includes('webglcontextrestored') && slow.events.filter(e => e === 'moveend').length === 1 && Math.abs(slow.lng - 20) < 1e-6 && Math.abs(slow.lat - 10) < 1e-6 && Math.abs(slow.zoom - 4) < 1e-6, JSON.stringify(slow));
+    }
+}

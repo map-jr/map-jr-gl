@@ -1,0 +1,146 @@
+// The checks of the demo map: the CSS of the controls, marker hover and click, easeTo, frames while the page is
+// blocked, querySource, attribution, addImage. test/interact.mjs runs them in each renderer, on a new page of the
+// demo (see docs/development.md).
+import {out, check, settle, shared} from './setup.mjs';
+import {browserName} from '../launch.mjs';
+
+export default async function demoMap({page, mode, workerCan}) {
+    // As in MapLibre's CSS, the controls take the font of the map's container, and an interactive map shows `grab` (#211).
+    const css = await page.evaluate(() => {
+        const c = window.map.getContainer(), ctrl = c.querySelector('.map-jr-ctrl'), before = c.style.fontFamily;
+        c.style.fontFamily = 'monospace';
+        const r = {ctrl: ctrl && getComputedStyle(ctrl).fontFamily, cursor: getComputedStyle(window.map.getCanvas()).cursor};
+        c.style.fontFamily = before;
+        return r;
+    });
+    check(`[${mode}] controls inherit the container's font; the canvas shows grab`, css.ctrl === 'monospace' && css.cursor === 'grab', JSON.stringify(css));
+    // #1356: each rule of the library's CSS that names an element (button, a, svg, path) has the specificity of one class, so element rules of the page (`button`, `a`,
+    // `svg`) leave the controls alone, and a page rule with two classes still wins. Both entries, light and dark.
+    if (mode === 'main' && browserName === 'chromium') {
+        for (const entry of ['host', 'compat']) {
+            const r = await page.evaluate(async entry => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:100px;top:100px;width:600px;height:400px;z-index:1000'}));
+                const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, credit = '<a href="https://example.com/">credit</a>';
+                let m;
+                if (entry === 'host') {
+                    const {createMap} = await import('/dist/map-jr-gl.js'), {navigation} = await import('/dist/controls.js');
+                    m = createMap(el, {renderer: 'main', style, initialView: {center: [0, 0], zoom: 3}, controls: [navigation()], attribution: {compact: true, customAttribution: credit}});
+                    m.overlay(Object.assign(document.createElement('div'), {textContent: 'Popup'}), {lngLat: [0, 0], popup: true, onClose() {}});
+                } else {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style, center: [0, 0], zoom: 3});
+                    new mod.Popup().setLngLat([0, 0]).setText('Popup').addTo(m);
+                    m.addControl(new mod.NavigationControl(), 'top-right');
+                    m.addControl(new mod.AttributionControl({compact: true, customAttribution: credit}), 'bottom-right');
+                }
+                await new Promise(res => setTimeout(res, 500));
+                const look = () => {
+                    const b = el.querySelector('.map-jr-ctrl-group button'), a = el.querySelector('.map-jr-ctrl-attrib a'), g = el.querySelector('.map-jr-ctrl-group'), icon = el.querySelector('.map-jr-ctrl-group .map-jr-ctrl-icon, .map-jr-ctrl-group svg');
+                    const pick = (e, props) => props.map(k => getComputedStyle(e)[k]).join('|');
+                    return [pick(b, ['marginTop', 'marginLeft', 'paddingLeft', 'borderTopWidth', 'borderTopLeftRadius', 'backgroundColor', 'width', 'height', 'display']), pick(a, ['color', 'textDecorationLine']), pick(g, ['backgroundColor', 'borderTopLeftRadius']), pick(icon, ['width', 'height', 'display', 'marginLeft']), pick(el.querySelector('.map-jr-ctrl-attrib-button'), ['marginLeft', 'paddingLeft', 'borderTopWidth', 'borderTopLeftRadius', 'width', 'height', 'display']), pick(el.querySelector('.map-jr-popup-close-button'), ['marginLeft', 'paddingLeft', 'borderTopWidth', 'width', 'height', 'display'])].join(' || ');
+                };
+                const out = {};
+                const sheet = document.head.appendChild(document.createElement('style'));
+                for (const scheme of ['light', 'dark']) {
+                    el.classList.toggle('map-jr-dark', scheme === 'dark');
+                    sheet.textContent = '';
+                    out[scheme] = {plain: look()};
+                    sheet.textContent = 'button{margin:0 0 8px 12px;padding:4px 10px;border:1px solid red;border-radius:0;background:red;width:99px;height:99px;display:block} a{color:red;text-decoration:underline;margin-left:5px;padding-left:5px;display:block} svg,div{width:50px;height:50px;display:block;margin-left:4px}';
+                    out[scheme].elements = look();
+                    sheet.textContent = '.page-x .map-jr-ctrl-group button{margin-left:7px;background:rgb(1,2,3)} .page-x .map-jr-ctrl-attrib a{color:rgb(4,5,6)}';
+                    el.classList.add('page-x');
+                    const b = el.querySelector('.map-jr-ctrl-group button'), a = el.querySelector('.map-jr-ctrl-attrib a');
+                    out[scheme].two = [getComputedStyle(b).marginLeft, getComputedStyle(b).backgroundColor, getComputedStyle(a).color].join('|');
+                    el.classList.remove('page-x');
+                    // A page rule with one class on a container (the group, the attribution) wins: those rules have no specificity.
+                    sheet.textContent = '.map-jr-ctrl-group,.maplibregl-ctrl-group{background:rgb(1,1,1)} .map-jr-ctrl-attrib,.maplibregl-ctrl-attrib{background:rgb(1,1,1)}';
+                    out[scheme].one = [getComputedStyle(el.querySelector('.map-jr-ctrl-group')).backgroundColor, getComputedStyle(el.querySelector('.map-jr-ctrl-attrib')).backgroundColor].join('|');
+                }
+                sheet.remove();
+                if (entry === 'host') m.destroy(); else m.remove();
+                el.remove();
+                return out;
+            }, entry);
+            const same = s => r[s].plain === r[s].elements, two = s => r[s].two === '7px|rgb(1, 2, 3)|rgb(4, 5, 6)' && r[s].one === 'rgb(1, 1, 1)|rgb(1, 1, 1)';
+            check(`[main] ${entry === 'host' ? 'createMap' : 'maplibre-compat'}: page rules for button, a, svg and div leave the controls, the compact attribution button and the popup close button unchanged, a page rule with two classes wins, and a page rule with one class on the group and the attribution wins, in light and dark (#1356)`,
+                same('light') && same('dark') && two('light') && two('dark') && /^\d/.test(r.light.plain), JSON.stringify(r));
+        }
+    }
+    // Marker hit testing and events.
+    const pt = await page.evaluate(() => window.map.project([-74.0060, 40.7127]));
+    await page.mouse.move(pt.x, pt.y - 20);
+    await page.waitForTimeout(300);
+    check(`[${mode}] marker hover sets pointer cursor`, await page.evaluate(() => window.map.getCanvas().style.cursor) === 'pointer');
+    await page.screenshot({path: `${out}/hover-${mode}.png`, clip: {x: pt.x - 80, y: pt.y - 90, width: 160, height: 120}});
+    await page.mouse.click(pt.x, pt.y - 20);
+    // (The pin is a feature of a symbol layer, and the answer to the click is a promise.)
+    const clicked = await page.waitForFunction(() => window.lastMarkerClick, null, {timeout: 5000}).then(h => h.jsonValue(), () => null);
+    check(`[${mode}] marker click reports the marker`, clicked === '3', String(clicked));
+
+    // Rotation and animated camera.
+    await page.evaluate(() => window.map.easeTo({bearing: 40, zoom: 15, duration: 300}));
+    await page.waitForTimeout(900);
+    const cam = await page.evaluate(() => [window.map.getBearing(), window.map.getZoom()]);
+    check(`[${mode}] easeTo reaches target`, Math.abs(cam[0] - 40) < 0.01 && Math.abs(cam[1] - 15) < 0.01, JSON.stringify(cam));
+
+    // Frames produced while the page's own thread is blocked for a second, mid-animation.
+    const frames = await page.evaluate(async () => {
+        let moves = 0;
+        window.map.on('move', () => moves++);
+        window.map.easeTo({center: [-73.99, 40.72], duration: 1500});
+        await new Promise(r => setTimeout(r, 100));
+        const start = moves, t0 = performance.now();
+        while (performance.now() - t0 < 1000) { /* simulate a busy page */ }
+        await new Promise(r => setTimeout(r, 0));
+        return moves - start;
+    });
+    console.log(`INFO  [${mode}] camera frames rendered during a 1s main-thread block: ${frames}`);
+    if (mode === 'main') shared.mainFrames = frames;
+    // (In Firefox the measurements show that a blocked page also stops the frames of a worker: 1 frame, as on the main thread.)
+    else if (!workerCan || browserName === 'firefox') console.log(`INFO  [worker] not tested in this browser: keeps animating while the main thread is blocked (${frames} frames vs ${shared.mainFrames})`);
+    else check('[worker] keeps animating while the main thread is blocked', frames > shared.mainFrames, `${frames} frames vs ${shared.mainFrames} on the main thread`);
+
+    // Queries read tile data directly: no layer needs to draw the feature, and the place need not be on screen.
+    await settle(page);
+    const q = await page.evaluate(async () => {
+        const sources = Object.keys(window.map.getStyle().sources).filter(id => window.map.getStyle().sources[id].type === 'vector');
+        const all = async (at, o) => (await Promise.all(sources.map(id => window.map.querySource(id, at, o)))).flat();
+        const here = await all([-74.0060, 40.7127], {sourceLayers: ['landcover', 'poi'], radius: 12});
+        const far = await all([2.2945, 48.8584], {zoom: 14, sourceLayers: ['poi', 'building'], radius: 30, geometry: true});
+        const filtered = await all([2.2945, 48.8584], {zoom: 14, radius: 30, filter: ['==', ['get', 'class'], 'no-such-class']});
+        // `queryFeatures` gives what the style layers draw (#12), as `queryRenderedFeatures` does. MapLibre has no radius,
+        // so the comparison sets `radius: 0` (the default of `queryFeatures` is 3, #1150).
+        // (The point is inside buildings. The center of the frames check above is inside a polygon of class path, which only a
+        // line layer draws, and a line layer finds a polygon at its rings only, #2094.)
+        window.map.jumpTo({center: [-74.0065, 40.7085]});
+        await new Promise((r, j) => { window.map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "querySource finds an undrawn-layer feature under a"')), 30000); });
+        const c = window.map.getCenter(), at = window.map.project(c), key = f => f.layer.id + ' ' + f.id;
+        const drawn = await window.map.queryFeatures(c, {radius: 0}), same = await window.map.queryRenderedFeatures([at.x, at.y]);
+        const wide = await window.map.queryFeatures({x: at.x, y: at.y}, {radius: 40}), box = await window.map.queryRenderedFeatures([[at.x - 40, at.y - 40], [at.x + 40, at.y + 40]]);
+        const one = {drawn: drawn.length, layer: typeof drawn[0]?.layer?.id, same: drawn.map(key).join() === same.map(key).join(), wide: wide.length, box: wide.map(key).join() === box.map(key).join(), all: (await window.map.queryFeatures()).length};
+        const centre = window.map.getCenter();
+        const summit = await window.map.queryElevation([7.6586, 45.9763]), sea = await window.map.queryElevation([-74.02, 40.69]);
+        return {one, here: here.map(f => f.sourceLayer), far: far.length, geom: far[0]?.geometry?.type, filtered: filtered.length, summit, sea, moved: centre.lng !== window.map.getCenter().lng};
+    });
+    check(`[${mode}] querySource finds an undrawn-layer feature under a point`, q.here.includes('landcover') && q.here.includes('poi'), JSON.stringify(q.here));
+    check(`[${mode}] queryFeatures gives what the style layers draw, and radius widens the place`,
+        q.one.drawn > 0 && q.one.layer === 'string' && q.one.same && q.one.wide > q.one.drawn && q.one.box && q.one.all > q.one.wide, JSON.stringify(q.one));
+    check(`[${mode}] querySource works off screen, with geometry and filters`, q.far > 0 && !!q.geom && q.filtered === 0 && !q.moved, `${q.far} features, first ${q.geom}`);
+    check(`[${mode}] queryElevation reads the elevation source`, q.summit > 4300 && q.summit < 4500 && Math.abs(q.sea) < 15, `Matterhorn ${q.summit?.toFixed(0)} m, New York harbour ${q.sea?.toFixed(1)} m`);
+    const attribution = await page.evaluate(() => document.querySelector('.maplibregl-ctrl-attrib')?.textContent);
+    check(`[${mode}] attribution shows © and keeps links`, attribution.includes('©') && !attribution.includes('&copy') && await page.evaluate(() => document.querySelectorAll('.maplibregl-ctrl-attrib a').length) > 0, attribution);
+    // A page-wide rule for links does not colour the attribution links (#757), as in MapLibre GL JS.
+    const linkColour = await page.evaluate(() => {
+        const style = document.head.appendChild(document.createElement('style'));
+        style.textContent = 'a {color: rgb(255, 255, 255)}';
+        const ctrl = document.querySelector('.maplibregl-ctrl-attrib'), a = ctrl?.querySelector('a');
+        const r = {control: ctrl && getComputedStyle(ctrl).color, link: a && getComputedStyle(a).color};
+        style.remove();
+        return r;
+    });
+    check(`[${mode}] attribution links keep the colour of the control under a page rule for a`, !!linkColour.link && linkColour.link === linkColour.control, JSON.stringify(linkColour));
+    const img = await page.evaluate(() => window.map.addImage('star', '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="gold"/></svg>').then(() => true, e => String(e)));
+    check(`[${mode}] addImage accepts an SVG`, img === true, String(img));
+    const arr = await page.evaluate(() => window.map.addImage('arr', {width: 1, height: 1, data: [255, 0, 0, 255]}).then(() => true, e => String(e)));
+    check(`[${mode}] addImage accepts a plain array of pixels (#442)`, arr === true, String(arr));
+}

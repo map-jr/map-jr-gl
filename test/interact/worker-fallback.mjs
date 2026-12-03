@@ -1,0 +1,286 @@
+// The checks of the worker renderer: CSS, markers during drags, a worker without WebGL2, a worker whose context is
+// lost. test/interact.mjs runs them in each renderer, on a new page of the demo (see docs/development.md).
+import {check, skip} from './setup.mjs';
+import {noWorkerRender} from '../launch.mjs';
+
+export default async function workerFallback({page, mode, workerCan}) {
+    // CSS on `.maplibregl-map` sizes the container before the map measures it, as in MapLibre GL JS (#248).
+    if (mode === 'worker') {
+        const sized = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const css = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: '.sized-248.maplibregl-map{height:300px}'}));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {className: 'sized-248', style: 'position:absolute;left:-2000px;top:0;width:300px'}));
+            const m = new mod.Map({container: el, style: '/style.json', center: [0, 0], zoom: 1, attributionControl: false});
+            // The bounds right after the constructor come from the size that the map measured (0 high without the class).
+            const b = m.getBounds(), first = Math.round((b.getNorth() - b.getSouth()) * 1000) / 1000;
+            // As in Directus: fitBounds on `load` uses the size that the map measured.
+            const zoom = await new Promise(r => { m.once('load', () => { m.fitBounds([[-0.01, -0.01], [0.01, 0.01]], {maxZoom: 8, duration: 0}); r(m.getZoom()); }); setTimeout(() => r(-1), 12000); });
+            m.remove(); el.remove(); css.remove();
+            return {first, zoom};
+        });
+        check('[worker] compat: CSS on .maplibregl-map gives the container its height before the first measurement', sized.first > 0 && Math.abs(sized.zoom - 8) < 0.01, JSON.stringify(sized));
+    }
+    // An HTML marker follows a drag in the frame after each pointer move, as the worker draws it, and does not wait for
+    // the camera that the engine reports, which came one frame after the picture (#38). The worker here sends its
+    // camera 150 ms late, so that the marker can only be in place in time when the page places it. (The page learns the
+    // ground that the engine grabbed from the first report of the drag: the test waits for it after the first move.)
+    if (mode === 'worker' && !workerCan) for (const name of ['an HTML marker follows a drag in the second frame after each pointer move, without waiting for the camera of the engine (#38)', 'a drag that starts during an easeTo does not jump back (#38)']) skip(`[worker] compat: ${name}`, noWorkerRender);
+    else if (mode === 'worker') {
+        const followed = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const code = `const post = self.postMessage.bind(self); self.postMessage = (m, t) => m && m.type === 'camera' ? setTimeout(() => post(m, t), 150) : post(m, t); importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+            const m = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 3, attributionControl: false, dragPan: {inertia: false}, createWorker: () => new Worker(url),
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => { m.once('load', r); setTimeout(r, 12000); });
+            const dot = Object.assign(document.createElement('div'), {style: 'width:4px;height:4px'});
+            new mod.Marker({element: dot}).setLngLat([0, 0]).addTo(m);
+            const x = () => +/translate\((-?\d+)px/.exec(dot.style.transform)[1];
+            const frame = () => new Promise(r => requestAnimationFrame(r));
+            const c = m.getCanvas(), r = c.getBoundingClientRect();
+            const ptr = (type, px) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, clientX: r.left + px, clientY: r.top + 150, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true}));
+            const start = x(), moved = [];
+            ptr('pointerdown', 260); ptr('pointermove', 250);
+            await new Promise(res => setTimeout(res, 250));
+            for (let i = 1; i <= 8; i++) { ptr('pointermove', 250 - i * 10); await frame(); await frame(); moved.push(start - x() - 10); }
+            // A pause before the release, so that the drag ends without inertia, as in MapLibre GL JS (#479).
+            await new Promise(res => setTimeout(res, 250));
+            ptr('pointerup', 170);
+            // (The last camera of the engine comes 150 ms late.)
+            await new Promise(res => setTimeout(res, 400));
+            const out = {renderer: m.renderer, moved, end: start - x(), project: Math.round(m.project([0, 0]).x) - x()};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[worker] compat: an HTML marker follows a drag in the second frame after each pointer move, without waiting for the camera of the engine (#38)',
+            followed.renderer === 'worker' && followed.moved.every((d, i) => d === (i + 1) * 10) && followed.end === 90 && followed.project === 0, JSON.stringify(followed));
+        // A drag that starts during an `easeTo` holds the ground where the engine stopped, not where the page last saw the
+        // camera: the map does not jump back. The worker sends its camera 50 ms late, and the test logs each camera
+        // in the worker, before the delay.
+        const steps = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px'}));
+            const code = `const post = self.postMessage.bind(self); self.postMessage = (m, t) => { if (m && m.type === 'camera') { post({type: 'test-camera', lng: m.lng, t: performance.timeOrigin + performance.now()}); setTimeout(() => post(m, t), 50); } else post(m, t); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+            const log = [];
+            const m = new mod.Map({container: el, renderer: 'worker', center: [-150, 0], zoom: 3, attributionControl: false, dragPan: {inertia: false},
+                createWorker: () => { const w = new Worker(url); w.addEventListener('message', e => { if (e.data?.type === 'test-camera') log.push(e.data); }); return w; },
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 12000); });
+            const c = m.getCanvas(), r = c.getBoundingClientRect();
+            const ptr = (type, px) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, clientX: r.left + px, clientY: r.top + 200, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true}));
+            const frame = () => new Promise(r => requestAnimationFrame(r));
+            m.easeTo({center: [150, 0], duration: 3000, easing: t => t});
+            await new Promise(r => setTimeout(r, 1000));
+            const t0 = performance.timeOrigin + performance.now();
+            ptr('pointerdown', 250); ptr('pointermove', 240);
+            for (let i = 2; i <= 5; i++) { await frame(); ptr('pointermove', 250 - i * 10); }
+            await frame(); await frame();
+            ptr('pointerup', 200);
+            await new Promise(r => setTimeout(r, 400));
+            m.remove(); el.remove();
+            // Pixels that the centre moved east between two reports, from the last report before the drag.
+            const i0 = log.findIndex(s => s.t >= t0), perDegree = 512 * 8 / 360;
+            return {renderer: m.renderer, steps: log.slice(Math.max(0, i0 - 1), i0 + 6).map((s, i, a) => i ? Math.round((s.lng - a[i - 1].lng) * perDegree) : null).slice(1)};
+        });
+        // (Each move goes 10 px west, and the centre goes east. A jump back is a step west: the page's camera is 50 ms and
+        // more than 57 px behind the engine's. The first step is 10 px or more: it is one move when the worker draws a
+        // frame between the first move and the second, which happens in CI (#616), two moves when the second move
+        // arrives before that frame, or a frame of the `easeTo`, about 19 px.)
+        check('[worker] compat: a drag that starts during an easeTo does not jump back (#38)',
+            steps.renderer === 'worker' && steps.steps.length >= 4 && steps.steps[0] >= 10 && steps.steps.every(d => d >= 0), JSON.stringify(steps));
+    }
+    // A worker that cannot make a WebGL2 context: the map goes to the main thread, `load` and `idle` fire, and what the
+    // page sent before the fall back (the rules for requests, a change of the style) is not lost.
+    if (mode === 'worker') {
+        const fell = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+            const seen = [], asked = [], warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' ')); // (with the default renderer 'auto' the map does not warn; #792)
+            const m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, createWorker: () => new Worker(url),
+                transformRequest: (u, kind) => { asked.push(kind === 'Tile' && /\/14\//.test(u) ? 'view' : kind); return {url: u}; }});
+            for (const type of ['load', 'idle', 'error']) m.on(type, () => seen.push(type));
+            // A change of the style at once: it goes to the worker that fails.
+            m.once('style.load', () => m.addLayer({id: 'fall-back-test', type: 'background', paint: {'background-color': '#f0f', 'background-opacity': 0.01}}));
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 12000); });
+            console.warn = warn;
+            const out = {renderer: m.renderer, seen: [...new Set(seen)], warnings: warnings.filter(w => /^\[map-jr-gl\] E798 /.test(w)).length, tiles: asked.filter(k => k === 'view').length, layer: (await Promise.race([m.queryRenderedFeatures({layers: ['building']}), new Promise(r => setTimeout(() => r([]), 4000))])).length};
+            m.remove(); el.remove();
+            return out;
+        });
+        // (Only the tiles of the view count: the coarse overview tiles come later and could hide a tile of the view that
+        // the new engine fetched before it had the rules for requests; #355.)
+        check('[worker] a worker without WebGL2 and renderer \'auto\': the map uses the main thread without a warning, load and idle fire, and transformRequest sees the tile requests of the view',
+            fell.renderer === 'main' && fell.warnings === 0 && fell.seen.includes('load') && fell.seen.includes('idle') && !fell.seen.includes('error') && fell.tiles > 0 && fell.layer > 0, JSON.stringify(fell));
+    }
+    // The data that setData gives to the worker that fails reaches the engine on the main thread (#852).
+    if (mode === 'worker') {
+        const data = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, attributionControl: false, center: [0, 0], zoom: 2, createWorker: () => new Worker(url),
+                style: {version: 8, sources: {pts: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [{id: 'p', type: 'circle', source: 'pts'}]}});
+            m.once('style.load', () => m.getSource('pts').setData({type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [1, 1]}}]}));
+            let count = 0;
+            for (let i = 0; i < 16 && !count; i++) { await new Promise(r => setTimeout(r, 500)); count = m.renderer === 'main' ? (await m.querySourceFeatures('pts')).length : 0; }
+            const out = {renderer: m.renderer, count};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[worker] the data of setData that went to a worker without WebGL2 reaches the engine on the main thread (#852)',
+            data.renderer === 'main' && data.count === 1, JSON.stringify(data));
+    }
+    // A map whose worker cannot make a WebGL2 context behaves as a map that started on the main thread (#777): a source
+    // that fails gives one error, an easeTo of 60 s that started before the fall back still runs, and cooperativeGestures
+    // turned on after the fall back sets touch-action on the canvas that the map shows and blocks a plain wheel.
+    if (mode === 'worker') {
+        const same = {};
+        for (const kind of ['main', 'fallback']) same[kind] = await page.evaluate(async kind => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
+            const wait = ms => new Promise(r => setTimeout(r, ms)), errors = [], idles = [];
+            const m = new mod.Map({container: el, attributionControl: false, center: [0, 0], zoom: 2, pitch: 20, ...(kind === 'main' ? {renderer: 'main'} : {createWorker: () => new Worker(url)}),
+                style: {version: 8, sources: {gone: {type: 'vector', url: '/no-such-tilejson.json'}, bad: {type: 'geojson', data: '/no-such-file.geojson'}}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#ccc'}}]}});
+            m.on('error', e => errors.push(String(e.error?.message).replace(location.origin, '')));
+            m.on('idle', () => idles.push(m.isMoving()));
+            m.easeTo({zoom: 5, duration: 60000, easing: t => t});
+            await wait(3000);
+            const easing = {moving: m.isMoving(), idles: idles.length, zoomed: m.getZoom() > 2.02, pitch: m.getPitch()};
+            m.stop();
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 5000); });
+            m.cooperativeGestures.enable();
+            const mac = navigator.userAgent.includes('Mac'), cg = m.cooperativeGestures;
+            const bypass = [cg.isBypassed(new WheelEvent('wheel', {[mac ? 'metaKey' : 'ctrlKey']: true})), cg.isBypassed(new WheelEvent('wheel', {[mac ? 'ctrlKey' : 'metaKey']: true}))];
+            await wait(500);
+            const z = m.getZoom(), r = m.getCanvas().getBoundingClientRect();
+            m.getCanvas().dispatchEvent(new WheelEvent('wheel', {deltaY: -300, clientX: r.left + 300, clientY: r.top + 200, bubbles: true, cancelable: true}));
+            await wait(800);
+            const out = {renderer: m.renderer, errors: errors.sort(), ...easing, touch: m.getCanvas().style.touchAction, wheel: Math.abs(m.getZoom() - z) > 0.01, bypass, canvases: el.querySelectorAll('canvas').length};
+            m.remove(); el.remove();
+            return out;
+        }, kind);
+        const {renderer, ...main} = same.main, {renderer: fellTo, ...fell} = same.fallback;
+        check('[worker] a map that fell back to the main thread behaves as one that started there: one error for each failed source, an easeTo of 60 s keeps running, and cooperativeGestures blocks the wheel on the canvas it shows (#777) and isBypassed() is true with Ctrl (⌘ on a Mac) only (#1725)',
+            renderer === 'main' && fellTo === 'main' && JSON.stringify(main) === JSON.stringify(fell) && main.errors.length === 2 && main.moving && main.idles === 0 && main.touch === 'pan-x pan-y' && !main.wheel && main.bypass.join() === 'true,false',
+            JSON.stringify(same));
+        // Two maps that fall back and share one style object, with a GeoJSON source that fails: each fires its own one error.
+        const pair = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+            const style = {version: 8, sources: {bad: {type: 'geojson', data: '/no-such-shared.geojson'}}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#ccc'}}]};
+            const maps = [0, 1].map(() => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+                const m = new mod.Map({container: el, style, attributionControl: false, createWorker: () => new Worker(url)}), errors = [];
+                m.on('error', e => errors.push(String(e.error?.message)));
+                return {m, el, errors};
+            });
+            await Promise.all(maps.map(({m}) => new Promise(r => { m.once('idle', r); setTimeout(r, 10000); })));
+            await new Promise(r => setTimeout(r, 2000));
+            const out = maps.map(({m, errors}) => ({renderer: m.renderer, errors: errors.length}));
+            for (const {m, el} of maps) { m.remove(); el.remove(); }
+            return out;
+        });
+        check('[worker] two maps that fall back and share a style object with a GeoJSON source that fails: each map fires one error (#777)',
+            pair.every(p => p.renderer === 'main' && p.errors === 1), JSON.stringify(pair));
+    }
+    // The same with the engine chunk delayed by 6 seconds, on a page of its own (the chunk is not in its module cache).
+    // The watch of the worker must not count while the chunk loads: one warning, no `webglcontextlost`, one canvas.
+    // (A browser that cannot render in a worker goes to the main thread before the worker of the test can fail.)
+    if (mode === 'worker' && !workerCan) skip('[worker] a worker without WebGL2, renderer \'worker\' and an engine chunk that takes 6 seconds: one engine on the main thread, one warning, and no webglcontextlost', noWorkerRender);
+    else if (mode === 'worker') {
+        const slowContext = await page.context().browser().newContext({viewport: page.viewportSize()}), slow = await slowContext.newPage();
+        await slow.route(/engine-entry-.*\.js/, async r => { await new Promise(f => setTimeout(f, 6000)); await r.continue(); });
+        await slow.goto(page.url());
+        const late = await slow.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+            const seen = [], warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, renderer: 'worker', createWorker: () => new Worker(url)});
+            for (const type of ['load', 'idle', 'error', 'webglcontextlost']) m.on(type, () => seen.push(type));
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 20000); });
+            await new Promise(r => setTimeout(r, 2000));
+            console.warn = warn;
+            const out = {renderer: m.renderer, seen: [...new Set(seen)], warnings: warnings.filter(w => /^\[map-jr-gl\] E798 /.test(w)).length, canvases: el.querySelectorAll('canvas').length};
+            m.remove(); el.remove();
+            return out;
+        });
+        await slowContext.close();
+        check('[worker] a worker without WebGL2, renderer \'worker\' and an engine chunk that takes 6 seconds: one engine on the main thread, one warning, and no webglcontextlost',
+            late.renderer === 'main' && late.seen.includes('idle') && !late.seen.includes('webglcontextlost') && !late.seen.includes('error') && late.warnings === 1 && late.canvases === 1, JSON.stringify(late));
+    }
+    // A worker whose WebGL context is lost (#78). In each case the map must go to the main thread and warn once.
+    // - `now`: each worker loses the context directly after the start, before its first frame or just after it.
+    // - `quiet`: the first worker loses the context after some frames, so the map starts a second worker. That one gets
+    //   no event and cannot draw (each drawing call fails, and the worker keeps that error to itself), so it reports
+    //   no frame. After 5 seconds the map goes to the main thread.
+    // - `hang`: as `quiet`, but the second worker draws its first frame and then stops: it takes no messages and draws
+    //   nothing. This is what Safari 27.2 did on a machine without a GPU (the debug record of the Safari job of
+    //   2026-11-12: one loss, one restore, a first frame, and then no answer from the worker).
+    // - `hidden`: as `hang`, while the page is hidden for 8 seconds. That time does not count, because an engine draws
+    //   nothing for a hidden page.
+    // - `first`: the first worker draws its first frame and then stops, with no lost context at all (#119).
+    if (mode === 'worker' && !workerCan) {
+        for (const name of ['a worker that loses its WebGL context at once: the map goes to the main thread after one or two losses, warns once, and load and idle fire',
+            'one loss, one restore, then a worker that cannot draw: the map goes to the main thread after 5 seconds, warns once, and load and idle fire',
+            'one loss, one restore, then a worker that stops after its first frame: the map goes to the main thread after 5 seconds, warns once, and load and idle fire',
+            'the same while the page is hidden for 8 seconds: the map stays with the worker for that time, and goes to the main thread 5 seconds later',
+            'a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire']) skip(`[worker] ${name}`, noWorkerRender);
+    } else if (mode === 'worker') {
+        for (const kind of ['now', 'quiet', 'hang', 'hidden', 'first']) {
+            const fell = await page.evaluate(async kind => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+                const wrap = then => URL.createObjectURL(new Blob([`const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { const gl = get.call(this, kind, ...rest); if (gl && /webgl/.test(kind)) { const lose = () => gl.getExtension('WEBGL_lose_context').loseContext(); ${then} } return gl; }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+                const now = wrap('setTimeout(lose, 0);');
+                const later = wrap('let n = 0; const f = () => ++n < 30 ? requestAnimationFrame(f) : lose(); f();');
+                const silent = wrap(`self.onerror = () => true; for (const call of ['clear', 'drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) gl[call] = () => { throw new Error('no drawing'); };`);
+                // (The worker stops 50 ms after the message of its first frame: a loop without end, until the map ends the worker.)
+                const hang = URL.createObjectURL(new Blob([`const post = self.postMessage; self.postMessage = function (m, ...rest) { post.call(this, m, ...rest); if (m && m.type === 'frame') setTimeout(() => { for (;;); }, 50); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+                const seen = [], warnings = [], warn = console.warn, start = performance.now();
+                console.warn = (...a) => warnings.push(a.join(' '));
+                let lost = 0, secondLoss = 0;
+                const m = new mod.Map({container: el, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14, attributionControl: false, renderer: 'worker',
+                    createWorker: () => new Worker(kind === 'first' ? hang : kind === 'now' ? now : !lost ? later : kind === 'quiet' ? silent : hang)});
+                for (const type of ['load', 'idle', 'error']) m.on(type, () => seen.push(type));
+                m.on('webglcontextlost', () => { if (++lost === 2) secondLoss = performance.now(); });
+                let firstLoss = 0, hide = false, whileHidden;
+                if (kind === 'hidden') Object.defineProperty(document, 'hidden', {get: () => hide, configurable: true});
+                m.once('webglcontextlost', () => {
+                    firstLoss = performance.now();
+                    hide = true;
+                    setTimeout(() => { whileHidden = m.renderer; hide = false; }, 8000);
+                });
+                // Wait until the map is on the main thread with its tiles, with a generous limit (#2087): a loaded runner
+                // takes longer than 30 s for the hidden case, and `step` names what had not happened at the limit.
+                let toMain = 0, step = null;
+                for (const until = performance.now() + 60000; !(m.renderer === 'main' && m.areTilesLoaded()); ) {
+                    if (performance.now() > until) { step = !firstLoss && kind !== 'first' ? 'first loss' : kind !== 'now' && kind !== 'first' && !secondLoss ? 'second loss' : m.renderer !== 'main' ? 'main thread' : 'tiles loaded'; break; }
+                    await new Promise(r => setTimeout(r, 100)); if (!toMain && m.renderer === 'main') toMain = performance.now() - start;
+                }
+                console.warn = warn;
+                delete document.hidden; // (the property of the test: the one of the browser is on the prototype)
+                const out = {step, renderer: m.renderer, lost, whileHidden, seen: [...new Set(seen)], warnings: warnings.filter(w => /^\[map-jr-gl\] E798 \S+ why="the WebGL context was lost"/.test(w)).length,
+                    waited: secondLoss && firstLoss ? Math.round(secondLoss - firstLoss) : null, toMain: Math.round(toMain), loaded: m.areTilesLoaded(), layer: (await Promise.race([m.queryRenderedFeatures({layers: ['building']}), new Promise(r => setTimeout(() => r([]), 4000))])).length};
+                m.remove(); el.remove();
+                return out;
+            }, kind);
+            const ok = fell.renderer === 'main' && fell.seen.includes('load') && fell.seen.includes('idle') && !fell.seen.includes('error') && fell.warnings === 1 && fell.loaded && fell.layer > 0;
+            if (kind === 'now') check('[worker] a worker that loses its WebGL context at once: the map goes to the main thread after one or two losses, warns once, and load and idle fire', ok && fell.lost <= 2, JSON.stringify(fell));
+            else if (kind === 'quiet' || kind === 'hang') check(`[worker] one loss, one restore, then a worker that ${kind === 'quiet' ? 'cannot draw' : 'stops after its first frame'}: the map goes to the main thread after 5 seconds, warns once, and load and idle fire`, ok && fell.lost === 2 && fell.waited >= 5000 && fell.waited < 9000, JSON.stringify(fell));
+            else if (kind === 'first') check('[worker] a worker that stops after its first frame at its first start, with no lost context: the map goes to the main thread after 5 seconds, warns once, and load and idle fire', ok && fell.lost === 1 && fell.toMain >= 5000 && fell.toMain < 10000, JSON.stringify(fell));
+            else check('[worker] the same while the page is hidden for 8 seconds: the map stays with the worker for that time, and goes to the main thread 5 seconds later', ok && fell.lost === 2 && fell.whileHidden === 'worker' && fell.waited >= 13000, JSON.stringify(fell));
+        }
+    }
+}

@@ -1,0 +1,592 @@
+// The checks of accessibility, Popup, the drags and clicks of a Marker, the attribution, the control corners, the
+// compass, rotate drags. test/interact.mjs runs them in each renderer, on a new page of the demo (see
+// docs/development.md).
+import {check, skip, noCDP} from './setup.mjs';
+import {browserName} from '../launch.mjs';
+
+export default async function popupsMarkers({page, mode}) {
+    // Accessibility: the canvas says that it is a map and shows the keyboard focus, a marker with a popup works with the
+    // keyboard, the fullscreen button says what it does, and a camera animation respects "reduce motion".
+    if (mode === 'main') {
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.a11yEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+            const m = window.a11yMap = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            m.addControl(new mod.FullscreenControl());
+            window.a11yMarker = new mod.Marker().setLngLat([0, 0]).setPopup(new mod.Popup().setText('Popup of the marker')).addTo(m);
+            window.a11yPlain = new mod.Marker().setLngLat([5, 5]).addTo(m);
+            await new Promise(r => m.once('load', r));
+            document.activeElement?.blur();
+        });
+        const before = await page.evaluate(() => ({outline: window.a11yEl.style.outline, role: window.a11yMap.getCanvas().getAttribute('role'), label: window.a11yMap.getCanvas().getAttribute('aria-label')}));
+        await page.evaluate(() => window.a11yMap.getCanvas().focus({focusVisible: true}));
+        await page.keyboard.press('Shift'); // (a key press: the browser now shows the focus as for a keyboard user)
+        const focused = await page.evaluate(() => { const c = window.a11yMap.getCanvas(); c.blur(); c.focus({focusVisible: true}); return window.a11yEl.style.outline; });
+        const blurred = await page.evaluate(() => { window.a11yMap.getCanvas().blur(); return window.a11yEl.style.outline; });
+        const marker = await page.evaluate(async () => {
+            const el = window.a11yMarker.getElement(), plain = window.a11yPlain.getElement(), button = window.a11yEl.querySelector('.map-jr-ctrl-group button');
+            el.focus();
+            el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            const open = window.a11yMarker.getPopup().isOpen();
+            el.dispatchEvent(new KeyboardEvent('keydown', {key: ' ', bubbles: true}));
+            await new Promise(r => setTimeout(r, 400)); // (the popup closes with a short animation)
+            // The focus: Enter moves it to the close button of the popup, and it is on the marker again after the close button.
+            // A click on the marker moves it into the popup too (focusAfterOpen, as in MapLibre GL JS). A link in the content comes before the close button.
+            const popup = window.a11yMarker.getPopup(), close = popup.getElement().querySelector('button');
+            el.focus();
+            el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            const focusIn = document.activeElement === close;
+            close.click();
+            await new Promise(r => setTimeout(r, 400));
+            const focusBack = document.activeElement === el && !popup.isOpen();
+            window.a11yMap.getCanvas().focus();
+            el.click();
+            const focusClick = document.activeElement === close && popup.isOpen();
+            el.click();
+            await new Promise(r => setTimeout(r, 400));
+            popup.setHTML('<a href="https://example.com/">A link</a>');
+            el.focus();
+            el.dispatchEvent(new KeyboardEvent('keydown', {key: ' ', bubbles: true}));
+            const focusLink = document.activeElement?.tagName === 'A';
+            el.dispatchEvent(new KeyboardEvent('keydown', {key: ' ', bubbles: true}));
+            await new Promise(r => setTimeout(r, 400));
+            // Candidates that cannot take the focus are passed over, up to the close button.
+            popup.setHTML('<button disabled>Off</button><input type="hidden"><a href="https://example.com/" style="display:none">Hidden</a><link href="data:text/css,">');
+            el.focus();
+            el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            const focusSkips = document.activeElement === close;
+            await new Promise(r => setTimeout(r, 400));
+            // (This is a second opening: the box is opaque when the opening animation has ended.)
+            const opacity = getComputedStyle(close.parentElement).opacity;
+            close.click();
+            await new Promise(r => setTimeout(r, 400));
+            // A popup wider than the map does not scroll the container when it takes the focus.
+            popup.setMaxWidth('520px').setHTML('<div style="width:500px">Wide</div>');
+            el.focus();
+            el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            await new Promise(r => setTimeout(r, 100));
+            const scroll = [document.activeElement === close, window.a11yEl.scrollLeft, window.a11yEl.scrollTop].join();
+            close.click();
+            await new Promise(r => setTimeout(r, 400));
+            window.a11yFocus = {focusIn, focusBack, focusClick, focusLink, focusSkips, opacity, scroll, closed: !popup.isOpen()};
+            return {label: el.getAttribute('aria-label'), role: el.getAttribute('role'), tab: el.tabIndex, plainRole: plain.getAttribute('role'), plainTab: plain.getAttribute('tabindex'), open, closed: !window.a11yMarker.getPopup().isOpen(),
+                fullscreen: button.getAttribute('aria-label'), title: button.title, pressed: button.getAttribute('aria-pressed')};
+        });
+        // Faults of #92: a popup that opens again during its closing animation stays open, a second remove() fires `close`
+        // once, the focus goes to the map when the marker of a focused popup is removed, and Enter on a child of a
+        // marker element does not toggle the popup.
+        const faults = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));
+            let closes = 0;
+            const p = new mod.Popup().setLngLat([0, 0]).setText('Again'); p.on('close', () => closes++); p.addTo(m);
+            await wait(300);
+            p.remove(); p.remove(); p.addTo(m);
+            await wait(500);
+            const reopened = p.isOpen() && p.getElement().isConnected, closesReopen = closes;
+            p.remove(); p.remove();
+            await wait(500);
+            const closesTwice = closes - closesReopen, gone = !p.getElement().isConnected;
+            const mk = new mod.Marker().setLngLat([0, 0]).setPopup(new mod.Popup().setText('Focus')).addTo(m);
+            mk.getElement().focus();
+            mk.getElement().dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            const inPopup = mk.getPopup().getElement().contains(document.activeElement);
+            mk.remove();
+            await wait(500);
+            const focusMap = document.activeElement === m.getCanvas();
+            const custom = Object.assign(document.createElement('div'), {innerHTML: '<button type="button">Child</button>'});
+            const ck = new mod.Marker({element: custom}).setLngLat([0, 0]).setPopup(new mod.Popup().setText('Child')).addTo(m);
+            custom.firstChild.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            const childToggles = ck.getPopup().isOpen();
+            ck.remove();
+            await wait(300);
+            return {reopened, closesReopen, closesTwice, gone, inPopup, focusMap, childToggles};
+        });
+        check('[main] Popup: addTo() during the closing animation keeps it open, remove() twice fires close once, the focus goes to the map when its marker is removed, and Enter on a child of the marker does not toggle it',
+            faults.reopened && faults.closesReopen === 1 && faults.closesTwice === 1 && faults.gone && faults.inPopup && faults.focusMap && !faults.childToggles, JSON.stringify(faults));
+        // #709: Escape closes a popup that has a close button and holds the focus, and the focus returns to the marker.
+        const escape = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));
+            const key = el => { const e = new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}); el.dispatchEvent(e); return e.defaultPrevented; };
+            let closes = 0;
+            const mk = new mod.Marker().setLngLat([0, 0]).setPopup(new mod.Popup().setText('Escape')).addTo(m); mk.getPopup().on('close', () => closes++);
+            mk.getElement().focus();
+            mk.getElement().dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            const p = mk.getPopup(), inPopup = p.getElement().contains(document.activeElement);
+            // (A key that the content used does not close the popup.)
+            const used = e => e.preventDefault();
+            p.getElement().addEventListener('keydown', used, true);
+            key(document.activeElement);
+            const keptUsed = p.isOpen();
+            p.getElement().removeEventListener('keydown', used, true);
+            const prevented = key(document.activeElement), closed = !p.isOpen();
+            await wait(500);
+            const focusMarker = document.activeElement === mk.getElement(), gone = !p.getElement().isConnected;
+            mk.remove();
+            // (Without a close button, the popup stays open.)
+            const input = document.createElement('input');
+            const plain = new mod.Popup({closeButton: false}).setLngLat([0, 0]).setDOMContent(input).addTo(m);
+            input.focus();
+            const plainPrevented = key(input), plainOpen = plain.isOpen() && document.activeElement === input;
+            plain.remove();
+            await wait(500);
+            return {inPopup, keptUsed, prevented, closed, closes, focusMarker, gone, plainPrevented, plainOpen};
+        });
+        check('[main] Popup: Escape closes a popup that has a close button and holds the focus, the focus returns to the marker, and a popup without a close button stays open',
+            escape.inPopup && escape.keptUsed && escape.prevented && escape.closed && escape.closes === 1 && escape.focusMarker && escape.gone && !escape.plainPrevented && escape.plainOpen, JSON.stringify(escape));
+        // A closing animation that never ends (here: paused, as on a page that draws no frames) does not keep the popup on the page.
+        const stuck = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));
+            const p = new mod.Popup().setLngLat([0, 0]).setText('Stuck').addTo(m);
+            await wait(300);
+            const animate = Element.prototype.animate;
+            Element.prototype.animate = function (...a) { const an = animate.apply(this, a); an.pause(); return an; };
+            try { p.remove(); } finally { Element.prototype.animate = animate; }
+            await wait(1000);
+            return {connected: p.getElement().isConnected, open: p.isOpen()};
+        });
+        check('[main] Popup: remove() removes the element when the closing animation never ends', !stuck.connected && !stuck.open, JSON.stringify(stuck));
+        // #435: the other cases in which the closing animation does not play. The element leaves the page on a hidden page
+        // (at once), in a container with `display: none`, and when the map is removed (at once, open or fading out).
+        const left = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = t => new Promise(r => setTimeout(r, t));
+            const el = Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'});
+            document.body.appendChild(el);
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const popup = text => new mod.Popup().setLngLat([0, 0]).setText(text).addTo(m), on = p => p.getElement().isConnected;
+            const hidden = popup('Hidden page'), none = popup('No display');
+            await wait(300);
+            Object.defineProperty(document, 'hidden', {get: () => true, configurable: true});
+            try { hidden.remove(); } finally { delete document.hidden; }
+            const hiddenPage = on(hidden);
+            el.style.display = 'none';
+            none.remove();
+            await wait(1000);
+            const displayNone = on(none);
+            el.style.display = '';
+            let closes = 0;
+            const open = popup('Open'), fading = popup('Fading'); open.on('close', () => closes++); fading.on('close', () => closes++);
+            const marker = new mod.Marker().setLngLat([0, 0]).setPopup(new mod.Popup().setText('Of the marker')).addTo(m).togglePopup();
+            await wait(300);
+            fading.remove();
+            const during = on(fading);
+            m.remove();
+            const out = {hiddenPage, displayNone, during, open: on(open) || open.isOpen(), fading: on(fading), marker: on(marker) || on(marker.getPopup()), closes,
+                rest: el.querySelectorAll('.maplibregl-popup,.maplibregl-marker').length};
+            el.remove();
+            return out;
+        });
+        check('[main] Popup: remove() removes the element at once on a hidden page and within a second in a container with display: none; Map.remove() removes its popups and markers at once, and each popup fires close once',
+            !left.hiddenPage && !left.displayNone && left.during && !left.open && !left.fading && !left.marker && left.closes === 2 && left.rest === 0, JSON.stringify(left));
+        // A popup that fades out after remove() does not catch a click: the click goes to the map below it.
+        const fading = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));
+            const p = new mod.Popup().setLngLat(m.getCenter()).setText('Fading').addTo(m);
+            await wait(300);
+            const r = p.getElement().querySelector('.maplibregl-popup-content').getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+            const before = p.getElement().contains(document.elementFromPoint(x, y));
+            p.remove();
+            const during = p.getElement().contains(document.elementFromPoint(x, y)), connected = p.getElement().isConnected;
+            await wait(500);
+            return {before, during, connected};
+        });
+        check('[main] Popup: while it fades out after remove(), a click goes to the map below it', fading.before && !fading.during, JSON.stringify(fading));
+        // #42: the options focusAfterOpen, closeOnMove, trackPointer and subpixelPositioning work as in MapLibre GL JS.
+        const options = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), m = window.a11yMap, wait = t => new Promise(r => setTimeout(r, t));
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(String(a[0])); };
+            const out = {};
+            try {
+                m.getCanvas().focus();
+                let p = new mod.Popup({closeOnClick: false}).setLngLat([0, 0]).setHTML('<a href="https://example.com/">Link</a>').addTo(m);
+                out.focus = document.activeElement?.tagName === 'A';
+                p.remove(); await wait(400);
+                m.getCanvas().focus();
+                p = new mod.Popup({focusAfterOpen: false}).setLngLat([0, 0]).setText('No focus').addTo(m);
+                out.noFocus = document.activeElement === m.getCanvas();
+                p.remove(); await wait(400);
+                // (A jumpTo just before addTo does not close it: the engine reports that move after addTo.)
+                m.jumpTo({center: [0.5, 0.5]});
+                p = new mod.Popup({closeOnMove: true}).setLngLat([0, 0]).setText('Move').addTo(m);
+                await wait(100);
+                const still = p.isOpen();
+                m.jumpTo({center: [1, 1]});
+                await wait(100);
+                out.closeOnMove = still && !p.isOpen();
+                m.jumpTo({center: [0, 0]}); await wait(400);
+                const c = m.getContainer().getBoundingClientRect();
+                p = new mod.Popup({trackPointer: true, closeOnClick: false, animate: false}).setText('Pointer').addTo(m);
+                out.hiddenFirst = p.getElement().style.visibility === 'hidden';
+                m.getCanvas().dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse', clientX: c.left + 100, clientY: c.top + 120}));
+                await wait(50);
+                const at = p.getLngLat() ? m.project(p.getLngLat()) : {x: NaN, y: NaN};
+                out.follows = p.getElement().style.visibility !== 'hidden' && Math.abs(at.x - 100) < 1 && Math.abs(at.y - 120) < 1;
+                out.noClicks = p.getElement().querySelector('.maplibregl-popup-content').style.pointerEvents === 'none';
+                p.setLngLat([0, 0]);
+                m.getCanvas().dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse', clientX: c.left + 30, clientY: c.top + 30}));
+                await wait(50);
+                const fixed = m.project(p.getLngLat()), mid = m.project([0, 0]);
+                out.setLngLatStops = Math.abs(fixed.x - mid.x) < 1e-6 && Math.abs(fixed.y - mid.y) < 1e-6;
+                p.trackPointer();
+                m.getCanvas().dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse', clientX: c.left + 60, clientY: c.top + 70}));
+                await wait(50);
+                const again = p.getLngLat() ? m.project(p.getLngLat()) : {x: NaN, y: NaN};
+                out.trackAgain = Math.abs(again.x - 60) < 1 && Math.abs(again.y - 70) < 1;
+                // #1737: as in MapLibre GL JS, a touch move does not move it (MapLibre's "drag" event has no point).
+                const touch = (type, x, y) => m.getCanvas().dispatchEvent(new PointerEvent(type, {bubbles: true, pointerType: 'touch', pointerId: 7, isPrimary: true, clientX: c.left + x, clientY: c.top + y}));
+                touch('pointerdown', 150, 150); touch('pointermove', 170, 160); touch('pointermove', 190, 170); touch('pointerup', 190, 170);
+                await wait(50);
+                const afterTouch = p.getLngLat() ? m.project(p.getLngLat()) : {x: NaN, y: NaN};
+                out.touchStays = Math.abs(afterTouch.x - 60) < 1 && Math.abs(afterTouch.y - 70) < 1;
+                p.remove();
+                const frac = m.unproject([100.4, 80.3]);
+                const t = q => (q.getElement().style.transform.match(/translate\(([^p]+)px/) || [])[1];
+                const round = new mod.Popup({anchor: 'top-left', animate: false}).setLngLat(frac).setText('a').addTo(m);
+                const sub = new mod.Popup({anchor: 'top-left', animate: false, subpixelPositioning: true}).setLngLat(frac).setText('b').addTo(m);
+                out.round = t(round); out.sub = t(sub);
+                out.subpixel = round.getElement().style.transform.startsWith('translate(100px') && Math.abs(parseFloat(t(sub)) - 100.4) < 0.01;
+                round.remove(); sub.remove();
+                // #1782: Marker has setSubpixelPositioning and the option subpixelPositioning, as in MapLibre GL JS.
+                const pin = new mod.Marker().setLngLat(frac).addTo(m), pinned = new mod.Marker({subpixelPositioning: true}).setLngLat(frac).addTo(m);
+                out.markerRound = t(pin); out.markerOption = t(pinned);
+                out.markerSet = t(pin.setSubpixelPositioning(true)); out.markerBack = t(pin.setSubpixelPositioning(false));
+                out.markerSubpixel = out.markerRound === '100' && Math.abs(out.markerOption - 100.4) < 0.01 && Math.abs(out.markerSet - 100.4) < 0.01 && out.markerBack === '100';
+                pin.remove(); pinned.remove();
+                // #2160: as in MapLibre GL JS, a marker without subpixelPositioning is on fractions of a pixel during a move and on a whole pixel after moveend.
+                const glide = new mod.Marker().setLngLat(frac).addTo(m), seen = [], onMove = () => seen.push(t(glide));
+                m.on('move', onMove);
+                await new Promise(r => { m.once('moveend', r); m.panBy([10.3, 0], {duration: 300}); });
+                m.off('move', onMove);
+                out.glideDuring = seen.filter(v => v?.includes('.')).length; out.glideMoves = seen.length; out.glideEnd = t(glide);
+                out.glides = out.glideDuring > 0 && /^-?\d+$/.test(out.glideEnd);
+                // #2226: setLngLat during a move writes a whole position, as in MapLibre GL JS.
+                const set = new mod.Marker().setLngLat(frac).addTo(m);
+                await new Promise(r => { m.once('moveend', r); m.panBy([10.3, 0], {duration: 300}); setTimeout(() => { set.setLngLat(m.unproject([100.4, 100.4])); out.setDuring = t(set); }, 100); });
+                out.glides = out.glides && /^-?\d+$/.test(out.setDuring);
+                set.remove();
+                glide.remove(); m.jumpTo({center: m.unproject([m.getContainer().clientWidth / 2 - 10.3, m.getContainer().clientHeight / 2])});
+                // #1783: Popup.setPadding and the option padding move the anchor away from the padded edges, as in MapLibre GL JS.
+                const box = m.getContainer(), W = box.clientWidth, H = box.clientHeight, mid2 = m.unproject([W / 2, H / 2]);
+                const pad = new mod.Popup({animate: false}).setLngLat(mid2).setText('pad').addTo(m), anchors = [pad.getAnchor()];
+                pad.setPadding({top: H, left: W}); anchors.push(pad.getAnchor());
+                pad.setPadding({right: W}); anchors.push(pad.getAnchor());
+                pad.setPadding(); anchors.push(pad.getAnchor());
+                pad.remove();
+                const opt = new mod.Popup({animate: false, padding: {top: H}}).setLngLat(mid2).setText('pad').addTo(m);
+                anchors.push(opt.getAnchor()); opt.remove();
+                out.padding = anchors.join();
+                // #2198: near a side at mid height the anchor is `left` or `right` alone, and `padding.bottom` adds `bottom`.
+                const sides = [];
+                for (const x of [4, W - 4]) {
+                    const q = new mod.Popup({animate: false}).setLngLat(m.unproject([x, H / 2])).setText('side').addTo(m);
+                    sides.push(q.getAnchor()); q.setPadding({bottom: H}); sides.push(q.getAnchor()); q.remove();
+                }
+                out.sides = sides.join();
+            } finally { console.warn = warn; }
+            out.warns = warns.filter(w => w.includes('Popup'));
+            return out;
+        });
+        check('[main] maplibre-compat: Popup moves the focus into itself (unless focusAfterOpen is false), closes on a move with closeOnMove, follows the pointer with trackPointer until setLngLat but not a touch (#1737), and places itself on fractions of a pixel with subpixelPositioning (#42)',
+            options.focus && options.noFocus && options.closeOnMove && options.hiddenFirst && options.follows && options.noClicks && options.setLngLatStops && options.trackAgain && options.touchStays && options.subpixel && !options.warns.length, JSON.stringify(options));
+        check('[main] maplibre-compat: Marker places itself on fractions of a pixel with the option subpixelPositioning and setSubpixelPositioning(true), and on whole pixels by default (#1782)', options.markerSubpixel, JSON.stringify(options));
+        check('[main] maplibre-compat: Marker is on fractions of a pixel while the map moves and on a whole pixel after moveend, as in MapLibre GL JS (#2160)', options.glides, JSON.stringify(options));
+        check('[main] maplibre-compat: Popup.setPadding and the option padding change the anchor near the padded edges, as in MapLibre GL JS (#1783)', options.padding === 'bottom,top-left,right,bottom,top', JSON.stringify(options.padding));
+        check('[main] maplibre-compat: Popup takes the anchor left or right alone near a side at mid height, and bottom-left or bottom-right with padding.bottom, as in MapLibre GL JS (#2198)', options.sides === 'left,bottom-left,right,bottom-right', JSON.stringify(options.sides));
+        // A camera animation of one second: with "reduce motion" the map is there at once; `essential: true` keeps the animation.
+        const keys = await page.evaluate(async () => {
+            const m = window.a11yMap, c = m.getCanvas(), out = {};
+            const press = async (key, shiftKey) => { c.dispatchEvent(new KeyboardEvent('keydown', {key, shiftKey, bubbles: true})); await new Promise(r => setTimeout(r, 450)); };
+            m.jumpTo({center: [0, 0], bearing: 0, pitch: 0});
+            await press('ArrowRight', true); out.bearing = Math.round(m.getBearing()); out.center = m.getCenter().lng;
+            await press('ArrowUp', true); out.pitch = Math.round(m.getPitch());
+            await press('ArrowLeft', true); out.back = Math.round(m.getBearing());
+            m.jumpTo({bearing: 0, pitch: 0}); await press('ArrowRight', false); out.panned = m.getCenter().lng > 1 && m.getBearing() === 0;
+            m.jumpTo({center: [0, 0]});
+            return out;
+        });
+        check('[main] Shift with an arrow key rotates and pitches the map; an arrow key alone pans it', keys.bearing === 15 && Math.abs(keys.center) < 1e-6 && keys.pitch === 10 && keys.back === 0 && keys.panned, JSON.stringify(keys));
+        const zoomSoon = async options => page.evaluate(async options => { const m = window.a11yMap; m.jumpTo({zoom: 2}); await new Promise(r => setTimeout(r, 200)); m.easeTo({zoom: 4, duration: 1000, ...options}); await new Promise(r => setTimeout(r, 250)); return m.getZoom(); }, options);
+        const moving = await zoomSoon({});
+        await page.emulateMedia({reducedMotion: 'reduce'});
+        const reduced = await zoomSoon({}), essential = await zoomSoon({essential: true});
+        // (Back to the default of Playwright: `null` would bring back the setting of the system, which asks for less
+        // motion on some CI runners, for every check after this one; #2326.)
+        await page.emulateMedia({reducedMotion: 'no-preference'});
+        await page.evaluate(() => { window.a11yMap.remove(); window.a11yEl.remove(); });
+        check('[main] the canvas has the role and the name of a map, and the frame of the map shows the keyboard focus', before.role === 'region' && before.label === 'Map' && !before.outline && /2px solid/.test(focused) && !blurred, JSON.stringify({before, focused, blurred}));
+        check('[main] a marker with a popup is a button that Enter and the space bar work; the fullscreen button says what it does',
+            marker.label === 'Map marker' && marker.role === 'button' && marker.tab === 0 && marker.plainRole === null && marker.plainTab === null && marker.open && marker.closed && marker.fullscreen === 'Enter fullscreen' && marker.title === 'Enter fullscreen' && marker.pressed === 'false', JSON.stringify(marker));
+        const focus = await page.evaluate(() => window.a11yFocus);
+        check('[main] the focus goes into a popup that the keyboard opens, and back to the marker when the popup closes', focus.focusIn && focus.focusBack && focus.focusClick && focus.focusLink && focus.focusSkips && focus.opacity === '1' && focus.scroll === 'true,0,0' && focus.closed, JSON.stringify(focus));
+        check('[main] a camera animation jumps with "reduce motion", but for essential: true', moving < 3.9 && reduced === 4 && essential < 3.9, JSON.stringify({moving, reduced, essential}));
+    }
+    // A click on a draggable marker fires no drag events, and a drag fires dragstart only after the pointer moves, with
+    // no click after it, as in MapLibre GL JS (#258). A click fires `click` on the marker before the map's (#676).
+    if (mode === 'main') {
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.dragEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:1000'}));
+            const m = window.dragMap = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            const mk = new mod.Marker({draggable: true}).setLngLat(m.unproject({x: 200, y: 150})).addTo(m);
+            window.markerEvents = [];
+            for (const t of ['dragstart', 'drag', 'dragend']) mk.on(t, () => window.markerEvents.push(t));
+            mk.on('click', e => window.markerEvents.push('marker click' + (e.originalEvent && e.target === mk ? '' : '!')));
+            mk.getElement().addEventListener('click', () => window.markerEvents.push('click'));
+            // #198: the marker has a popup, and another popup with closeOnClick is open.
+            (window.popup198 = new mod.Popup({offset: 40}).setText('Marker')), mk.setPopup(window.popup198); // (the offset keeps the popup off the marker)
+            m.on('click', () => window.markerEvents.push('map click'));
+            await new Promise(r => m.once('load', r));
+            window.otherPopup = new mod.Popup().setLngLat(m.unproject({x: 50, y: 50})).setText('Other').addTo(m);
+            await new Promise(r => setTimeout(r, 100));
+        });
+        const box = await page.evaluate(() => { const r = window.dragEl.querySelector('.map-jr-marker').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; });
+        await page.mouse.click(box.x, box.y);
+        await page.waitForTimeout(500); // (a map `click` of the compat entry can wait up to 300 ms for the features, and the popup opens after it)
+        const click = await page.evaluate(() => window.markerEvents.splice(0).join(' '));
+        const afterClick = await page.evaluate(() => ({other: window.otherPopup.isOpen()}));
+        afterClick.own = await page.evaluate(() => window.popup198.isOpen());
+        await page.mouse.click(box.x, box.y); // closes the popup of the marker again
+        await page.waitForTimeout(400);
+        await page.evaluate(() => window.markerEvents.splice(0));
+        await page.mouse.move(box.x, box.y); await page.mouse.down();
+        await page.mouse.move(box.x + 1, box.y);
+        const early = await page.evaluate(() => window.markerEvents.join(' '));
+        await page.mouse.move(box.x + 30, box.y + 20, {steps: 5}); await page.mouse.up();
+        await page.waitForTimeout(100);
+        await page.waitForTimeout(300);
+        const popupAfterDrag = await page.evaluate(() => window.popup198.isOpen());
+        const drag = await page.evaluate(() => { const ev = window.markerEvents.join(' '); window.dragMap.remove(); window.dragEl.remove(); return ev; });
+        check('[main] a click on a draggable marker fires click on the marker and the map and no drag events, and a drag starts after a move and fires no click', ['marker click map click click', 'click marker click map click'].includes(click) && early === '' && /^dragstart( drag)+ dragend$/.test(drag), JSON.stringify({click, early, drag}));
+        check('[main] a click on a marker toggles its popup and is a click of the map that closes a closeOnClick popup; a drag does not open the popup (#198)', afterClick.own && !afterClick.other && !popupAfterDrag, JSON.stringify({afterClick, popupAfterDrag}));
+    }
+    // A marker in a container scaled by CSS follows the pointer, and the 3 px threshold is in CSS pixels of the map
+    // (#234): at scale(0.5), 2 screen pixels are 4 map pixels, and a move of (30, 20) on the screen is (60, 40) on the map.
+    if (mode === 'main') {
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.dragEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:1000;transform:scale(0.5);transform-origin:0 0'}));
+            const m = window.dragMap = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            const mk = window.dragMarker = new mod.Marker({draggable: true}).setLngLat(m.unproject({x: 200, y: 150})).addTo(m);
+            window.markerEvents = [];
+            mk.on('dragstart', () => window.markerEvents.push('dragstart'));
+            await new Promise(r => m.once('load', r));
+        });
+        const box = await page.evaluate(() => { const r = window.dragMarker.getElement().getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; });
+        await page.mouse.move(box.x, box.y); await page.mouse.down();
+        await page.mouse.move(box.x + 2, box.y);
+        const early = await page.evaluate(() => window.markerEvents.join(' '));
+        await page.mouse.move(box.x + 30, box.y + 20, {steps: 5}); await page.mouse.up();
+        await page.waitForTimeout(100);
+        // (The marker moves on the map and the map does not pan, so the centre of the map stays at [0, 0].)
+        const at = await page.evaluate(() => { const m = window.dragMap, p = m.project(window.dragMarker.getLngLat()), c = m.getCenter(); m.remove(); window.dragEl.remove(); return [p.x, p.y, Math.abs(c.lng) + Math.abs(c.lat)]; });
+        check('[main] a marker dragged in a container scaled by CSS follows the pointer, with the threshold in map pixels', early === 'dragstart' && Math.abs(at[0] - 260) < 1.5 && Math.abs(at[1] - 190) < 1.5 && at[2] < 1e-6, JSON.stringify({early, at}));
+    }
+    // The credits of a small map: they do not go under the controls of the other corner, markers are below them, and a
+    // press on the map closes them.
+    if (mode === 'main') {
+        const box = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = window.creditsEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:390px;height:300px;z-index:1000'}));
+            const m = window.creditsMap = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            m.addControl(new mod.AttributionControl({customAttribution: '© Mapterhorn | OpenFreeMap © OpenMapTiles Data from OpenStreetMap contributors and more'}), 'top-left');
+            m.addControl(new mod.NavigationControl({showCompass: false}), 'top-right');
+            const marker = new mod.Marker().setLngLat(m.unproject({x: 150, y: 40})).addTo(m);
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 2000); });
+            await new Promise(r => setTimeout(r, 100));
+            const credits = el.querySelector('.map-jr-ctrl-attrib'), a = credits.getBoundingClientRect(), n = el.querySelector('.map-jr-ctrl-group').getBoundingClientRect();
+            return {open: credits.classList.contains('map-jr-compact-show'), creditsRight: Math.round(a.right), controlsLeft: Math.round(n.left), markerZ: +getComputedStyle(marker.getElement()).zIndex, cornerZ: +getComputedStyle(credits.parentElement).zIndex};
+        });
+        const isOpen = () => page.evaluate(() => window.creditsEl.querySelector('.map-jr-ctrl-attrib').classList.contains('map-jr-compact-show'));
+        await page.mouse.click(200, 220); // a press on the map, with no drag: MapLibre keeps the credits open
+        await page.waitForTimeout(200);
+        const afterClick = await isOpen();
+        await page.mouse.move(200, 220); await page.mouse.down(); await page.mouse.move(240, 240, {steps: 5}); await page.mouse.up();
+        await page.waitForTimeout(200);
+        const closed = !await isOpen();
+        await page.evaluate(() => { window.creditsMap.remove(); window.creditsEl.remove(); });
+        check('[main] the credits of a small map end before the controls of the other corner, are above markers, stay open after a click and close with a drag (#263)',
+            box.open && box.creditsRight < box.controlsLeft && box.markerZ < box.cornerZ && afterClick && closed, JSON.stringify({...box, afterClick, closed}));
+        // As in MapLibre: the "i" button is placed absolutely inside the compact credits, so page CSS on `button` does
+        // not move it out of the box, closed or open, in either bottom corner (#263).
+        const placed = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const css = document.head.appendChild(Object.assign(document.createElement('style'), {textContent: 'button{position:static;margin:40px;float:left;display:inline-block}'}));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:390px;height:300px;z-index:1000'}));
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: []}});
+            const out = [];
+            for (const corner of ['bottom-right', 'bottom-left']) {
+                const c = new mod.AttributionControl({compact: true, customAttribution: '© Example contributors'});
+                m.addControl(c, corner);
+                const box = el.querySelector('.map-jr-ctrl-attrib'), b = box.querySelector('.map-jr-ctrl-attrib-button');
+                for (const open of [false, true]) {
+                    box.classList.toggle('map-jr-compact-show', open);
+                    const r = box.getBoundingClientRect(), q = b.getBoundingClientRect();
+                    out.push({corner, open, inside: q.width > 0 && q.left >= r.left - 1 && q.right <= r.right + 1 && q.top >= r.top - 1 && q.bottom <= r.bottom + 1, atRight: Math.abs(q.right - r.right) < 1.5});
+                }
+                m.removeControl(c);
+            }
+            m.remove(); el.remove(); css.remove();
+            return out;
+        });
+        check('[main] page CSS on button does not move the "i" button of the compact credits out of their box (#263)', placed.every(p => p.inside && p.atRight), JSON.stringify(placed));
+        // As in MapLibre: a source used only by hidden layers or outside the zoom range of its layers gives no credit,
+        // and a blank attribution gives no box (#263).
+        const credits = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:800px;height:300px'}));
+            const fc = a => ({type: 'geojson', attribution: a, data: {type: 'FeatureCollection', features: []}});
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, style: {version: 8,
+                sources: {shown: fc('Shown'), hidden: fc('Hidden'), far: fc('Far'), unused: fc('Unused'), blank: fc(' ')},
+                layers: [{id: 's', type: 'circle', source: 'shown'}, {id: 'h', type: 'circle', source: 'hidden', layout: {visibility: 'none'}}, {id: 'f', type: 'circle', source: 'far', minzoom: 10}, {id: 'b', type: 'circle', source: 'blank'}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 3000); });
+            const text = el.querySelector('.map-jr-ctrl-attrib-inner').textContent;
+            m.setLayoutProperty('s', 'visibility', 'none');
+            await new Promise(r => setTimeout(r, 300)); m.triggerRepaint(); await new Promise(r => { m.once('idle', r); setTimeout(r, 2000); });
+            const box = el.querySelector('.map-jr-ctrl-attrib'), shown = box.style.display !== 'none' && box.getBoundingClientRect().width > 0;
+            m.remove(); el.remove();
+            return {text, shown};
+        });
+        check('[main] the credits list only sources of visible layers at the current zoom, and a blank attribution shows no box (#263)', credits.text === 'Shown' && !credits.shown, JSON.stringify(credits));
+    }
+    // The four corners of the controls exist as soon as the map is made, as in MapLibre GL JS (#200), and the attribution
+    // is the lowest control of the bottom-right corner, also below a control that the app added at once (#202).
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            const corners = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].every(p => el.querySelector(`.maplibregl-ctrl-${p}.map-jr-ctrl-${p}`));
+            m.addControl(new mod.NavigationControl(), 'bottom-right');
+            await new Promise(r => m.once('load', r));
+            const first = el.querySelector('.map-jr-ctrl-bottom-right').firstElementChild?.className ?? '';
+            m.remove(); el.remove();
+            return {corners, first};
+        });
+        check('[main] the four control corners exist at once, and the attribution is the lowest control of its corner', r.corners && r.first.includes('ctrl-attrib'), JSON.stringify(r));
+    }
+    // #46: as in MapLibre GL JS, the element of getCanvasContainer() carries the state names of dragPan and touchZoomRotate.
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', touchZoomRotate: false, style: {version: 8, sources: {}, layers: []}});
+            const c = m.getCanvasContainer(), has = n => c.classList.contains('maplibregl-' + n);
+            const out = [has('touch-drag-pan'), has('touch-zoom-rotate')];
+            m.dragPan.disable(); m.touchZoomRotate.enable();
+            out.push(has('touch-drag-pan'), has('touch-zoom-rotate'));
+            m.remove(); out.push(has('touch-zoom-rotate')); el.remove();
+            return out.join();
+        });
+        check('[main] maplibre-compat: the canvas container has maplibregl-touch-drag-pan and maplibregl-touch-zoom-rotate while those handlers are enabled (#46)', r === 'true,false,false,true,false', r);
+    }
+    // #16, #42: dragging the compass rotates the map, and a click resets the bearing, as in MapLibre GL JS. In the compat
+    // entry, the compass shows and changes the pitch only with visualizePitch: true (MapLibre's default is false). The
+    // drag is made with the mouse and, with visualizePitch, with touch events.
+    if (mode === 'main') {
+        const compass = async (visualizePitch, touch) => {
+            await page.evaluate(async visualizePitch => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = window.compassEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px;z-index:9'}));
+                const m = window.compassMap = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, pitch: 20, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                m.addControl(new mod.NavigationControl(visualizePitch === undefined ? {} : {visualizePitch}), 'top-right');
+                await new Promise(r => m.once('load', r));
+            }, visualizePitch);
+            const box = await page.evaluate(() => { const r = window.compassEl.querySelector('.maplibregl-ctrl-compass').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; });
+            const center = await page.evaluate(() => window.compassMap.getCenter().lng);
+            if (touch) {
+                const cdp = await page.context().newCDPSession(page);
+                const t = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' ? [] : [{x, y}]});
+                await t('touchStart', box.x, box.y);
+                for (let i = 1; i <= 6; i++) await t('touchMove', box.x + i * 8, box.y - i * 4);
+                await t('touchEnd'); await cdp.detach();
+            } else {
+                await page.mouse.move(box.x, box.y); await page.mouse.down();
+                for (let i = 1; i <= 6; i++) await page.mouse.move(box.x + i * 8, box.y - i * 4);
+                await page.mouse.up();
+            }
+            const dragged = await page.evaluate(() => { const m = window.compassMap; return {bearing: m.getBearing(), pitch: m.getPitch(), lng: m.getCenter().lng, needle: m.getContainer().querySelector('.maplibregl-ctrl-compass svg').style.transform}; });
+            dragged.panned = Math.abs(dragged.lng - center) > 1e-6;
+            await page.waitForTimeout(100);
+            await page.mouse.click(box.x, box.y); await page.waitForTimeout(1200);
+            const clicked = await page.evaluate(() => { const m = window.compassMap, r = {bearing: m.getBearing(), pitch: m.getPitch()}; m.remove(); window.compassEl.remove(); return r; });
+            return {dragged, clicked};
+        };
+        let r = await compass(undefined, false);
+        check('[main] compat: without visualizePitch, dragging the compass only rotates, the needle shows no pitch, and a click resets only the bearing', Math.abs(r.dragged.bearing) > 1 && Math.abs(r.dragged.pitch - 20) < 0.01 && !r.dragged.panned && r.dragged.needle.startsWith('rotateX(0deg)') && Math.abs(r.clicked.bearing) < 0.01 && Math.abs(r.clicked.pitch - 20) < 0.01, JSON.stringify(r));
+        r = await compass(true, false);
+        check('[main] compat: with visualizePitch, dragging the compass rotates and pitches the map, and a click resets both', Math.abs(r.dragged.bearing) > 1 && r.dragged.pitch > 21 && !r.dragged.panned && Math.abs(r.clicked.bearing) < 0.01 && r.clicked.pitch < 0.01, JSON.stringify(r));
+        if (browserName === 'chromium') {
+            r = await compass(true, true);
+            check('[main] compat: a touch drag on the compass rotates and pitches the map without panning it', Math.abs(r.dragged.bearing) > 1 && r.dragged.pitch > 21 && !r.dragged.panned, JSON.stringify(r));
+        } else skip('[main] compat: a touch drag on the compass rotates and pitches the map without panning it', noCDP);
+    }
+    // #557: a rotate drag (the right mouse button, or Ctrl with the left one) turns the map of the compat entry as it
+    // turns MapLibre GL JS (served at /ml/): the same way and by the same angle, at five heights of the map. Two fingers
+    // that turn (Chromium only) do the same. test/host.mjs has the same drags for the main API.
+    try {
+        const make = kind => page.evaluate(async ([kind, renderer]) => {
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            const el = window.turnEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:9'}));
+            if (kind === 'ml') {
+                const ml = await import('/ml/maplibre-gl.mjs');
+                ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                window.turnMap = new ml.Map({container: el, style, center: [0, 0], zoom: 2, attributionControl: false});
+            } else {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                window.turnMap = new mod.Map({container: el, renderer, style, center: [0, 0], zoom: 2, attributionControl: false});
+            }
+            await new Promise(r => window.turnMap.once('load', r));
+        }, [kind, mode]);
+        const bearing = async () => { await page.waitForTimeout(250); return page.evaluate(() => { const m = window.turnMap, b = m.getBearing(); m.jumpTo({bearing: 0, pitch: 0}); return b; }); };
+        const drags = async kind => {
+            await make(kind);
+            // (Each drag holds still for 250 ms before it ends, so that the inertia of MapLibre GL JS adds no turn.)
+            const out = [];
+            for (const y of [40, 150, 200, 250, 360]) {
+                await page.waitForTimeout(100);
+                await page.mouse.move(250, y); await page.mouse.down({button: 'right'});
+                for (let i = 1; i <= 10; i++) await page.mouse.move(250 + i * 10, y);
+                await page.waitForTimeout(250); await page.mouse.up({button: 'right'});
+                out.push(await bearing());
+            }
+            await page.keyboard.down('Control'); await page.mouse.move(250, 250); await page.mouse.down();
+            for (let i = 1; i <= 10; i++) await page.mouse.move(250 + i * 10, 250);
+            await page.waitForTimeout(250); await page.mouse.up(); await page.keyboard.up('Control');
+            out.push(await bearing());
+            if (browserName === 'chromium') {
+                // Two fingers 200 pixels apart turn by 40 degrees around the centre of the map, clockwise on the screen.
+                const cdp = await page.context().newCDPSession(page);
+                const at = deg => [0, 1].map(k => ({id: k, x: 300 + (k ? -100 : 100) * Math.cos(deg * Math.PI / 180), y: 200 + (k ? -100 : 100) * Math.sin(deg * Math.PI / 180)}));
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: at(0)});
+                for (let d = 2; d <= 40; d += 2) await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: at(d)});
+                await page.waitForTimeout(250); await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}); await cdp.detach();
+                out.push(await bearing());
+            }
+            await page.evaluate(() => { window.turnMap.remove(); window.turnEl.remove(); window.turnMap = undefined; });
+            return out.map(b => Math.round(b * 10) / 10);
+        };
+        const ml = await drags('ml'), compat = await drags('compat');
+        check(`[${mode}] compat: a rotate drag with the right button, with Ctrl and the left button${browserName === 'chromium' ? ', and with two fingers' : ''} turns the map the same way and by the same angle as MapLibre GL JS (#557)`,
+            ml.length === compat.length && ml.every((b, i) => Math.abs(b) > 10 && Math.abs(b - compat[i]) < 1.5), JSON.stringify({ml, compat}));
+        if (browserName !== 'chromium') skip(`[${mode}] compat: a rotate drag with two fingers turns the map as MapLibre GL JS does (#557)`, noCDP);
+        // #679: a rotate drag released while it moves turns on with inertia. (The amount depends on the timing of the
+        // moves; test/unit/turn-inertia.test.ts compares it with MapLibre GL JS on fixed samples.)
+        await make('compat');
+        // The clock of the page is fake while the drag runs: each move is 25 ms after the one before and the release is
+        // 5 ms after the last move, however long the browser takes to deliver the events (a drag with real waits got
+        // no inertia in some runs, because the moves came more than 60 ms apart; #2576).
+        await page.evaluate(() => {
+            const real = performance.now.bind(performance); let t = real();
+            performance.now = () => t;
+            addEventListener('pointermove', () => { t += 25; }, true);
+            addEventListener('pointerup', () => { t += 5; setTimeout(() => { performance.now = real; }); }, true);
+        });
+        await page.mouse.move(250, 250); await page.mouse.down({button: 'right'});
+        for (let i = 1; i <= 10; i++) await page.mouse.move(250 + i * 10, 250);
+        const atRelease = await page.evaluate(() => window.turnMap.getBearing());
+        await page.mouse.up({button: 'right'});
+        await page.waitForTimeout(1500);
+        const spun = await page.evaluate(() => { const b = window.turnMap.getBearing(); window.turnMap.remove(); window.turnEl.remove(); window.turnMap = undefined; return b; });
+        check(`[${mode}] compat: a rotate drag released while it moves turns on with inertia (#679)`, spun - atRelease > 3, JSON.stringify({atRelease, end: spun}));
+    } catch (e) { check(`[${mode}] the rotate drags of #557: the test run was completed`, false, String(e.message).split('\n')[0]); }
+}

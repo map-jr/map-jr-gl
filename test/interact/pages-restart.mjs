@@ -1,0 +1,82 @@
+// After the renderers, on pages of their own: a restart after a lost context, refreshExpiredTiles, the
+// server-rendered SVG. test/interact.mjs runs these checks once, after the areas of each renderer (see
+// docs/development.md).
+import {browser, origin, out, check, renderers} from './setup.mjs';
+
+export default async function pagesRestart() {
+    // A lost WebGL context when the style came from a URL in another folder. The relative URLs of the style still belong
+    // to that folder after the restart, and a source that is loaded says so before the tiles of the other sources are there.
+    {
+        const page = await browser.newPage({viewport: {width: 1000, height: 700}});
+        const style = (await (await fetch(origin + '/style.json')).text()).replaceAll(origin + '/tiles/', 'rel/');
+        const paths = [];
+        let wait = 0;
+        // (Patterns for the path only: the address of the page names the style as well.)
+        await page.route(u => u.pathname === '/elsewhere/style.json', r => r.fulfill({contentType: 'application/json', body: style}));
+        await page.route(u => /^\/(elsewhere\/)?rel\//.test(u.pathname), async r => {
+            const u = new URL(r.request().url());
+            paths.push(u.pathname);
+            if (!u.pathname.startsWith('/elsewhere/')) return r.fulfill({status: 404, body: ''}).catch(() => {});
+            // (The page can close while a slow tile waits here; the request is then gone, and that is not a fault.)
+            try {
+                const response = await r.fetch({url: origin + u.pathname.replace('/elsewhere/rel/', '/tiles/')});
+                await new Promise(res => setTimeout(res, wait)); // after the restart the tiles are slow, so that the map is not idle at once
+                await r.fulfill({response});
+            } catch {}
+        });
+        await page.goto(origin + '/?renderer=main&nomarkers&style=/elsewhere/style.json');
+        await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+        const before = paths.length;
+        wait = 500;
+        const lost = await page.evaluate(async () => {
+            const m = window.map;
+            m.addSource('here', {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: m.getCenter().toArray()}}});
+            m.addLayer({id: 'here', type: 'circle', source: 'here'});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            let restored = false, atRestored, early = false, idle = false;
+            m.on('webglcontextrestored', () => { restored = true; atRestored = m.isSourceLoaded('omt'); m.once('idle', () => idle = true); });
+            m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+            for (let i = 0; i < 600 && !idle; i++) { await new Promise(r => setTimeout(r, 25)); early ||= restored && !m.areTilesLoaded() && !m.isSourceLoaded('omt') && m.isSourceLoaded('here'); }
+            return {restored, idle, atRestored, early, loaded: m.isSourceLoaded('omt')};
+        });
+        const after = paths.slice(before), wrong = after.filter(p => !p.startsWith('/elsewhere/'));
+        check('[main] a lost WebGL context: the tiles of a style from another folder are still requested from that folder', lost.restored && lost.idle && after.length > 0 && !wrong.length, `${after.length} requests, wrong: ${wrong.slice(0, 2).join(' ') || 'none'}`);
+        check('[main] a lost WebGL context: no source is loaded at the restart, and a GeoJSON source is loaded before the tiles of the others', lost.atRestored === false && lost.early && lost.loaded, JSON.stringify(lost));
+        await page.close();
+    }
+
+    // `refreshExpiredTiles: false` of the compat entry keeps a tile when it expires, as in MapLibre GL JS 6.17, and warns
+    // nothing (#687). The other map on the same page has the default and requests its tile with `max-age=1` again.
+    if (renderers.includes('main')) {
+        const page = await browser.newPage({viewport: {width: 900, height: 400}});
+        const seen = {off: 0, on: 0}, warnings = [], png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+        page.on('console', m => { if (m.type() === 'warning' && /refreshExpiredTiles/.test(m.text())) warnings.push(m.text()); });
+        await page.route(/\/exp687(off|on)\//, route => { seen[/off/.test(route.request().url()) ? 'off' : 'on']++; return route.fulfill({status: 200, contentType: 'image/png', body: png, headers: {'access-control-allow-origin': '*', 'cache-control': 'max-age=1'}}).catch(() => {}); });
+        await page.goto(`${origin}/bench`);
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const make = (left, name, refresh) => new mod.Map({renderer: 'main', attributionControl: false, refreshExpiredTiles: refresh, center: [0, 0], zoom: 0,
+                container: document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:${left}px;top:0;width:256px;height:256px;z-index:99`})),
+                style: {version: 8, sources: {r: {type: 'raster', tiles: [`${location.origin}/exp687${name}/{z}/{x}/{y}.png`], tileSize: 256, maxzoom: 0}}, layers: [{id: 'r', type: 'raster', source: 'r'}]}});
+            window.exp687 = [make(0, 'off', false), make(300, 'on', undefined)];
+        });
+        await page.waitForTimeout(5000);
+        await page.evaluate(() => window.exp687.forEach(m => m.remove()));
+        check('[main] refreshExpiredTiles: false keeps an expired tile without a warning, and the other map on the page requests its tile again (#687)',
+            seen.off === 1 && seen.on >= 3 && !warnings.length, JSON.stringify({seen, warnings}));
+        await page.close();
+    }
+
+    // Hydration: server markup is visible before the client runs, then replaced once the canvas shows the same view.
+    const page = await browser.newPage({viewport: {width: 1000, height: 700}});
+    await page.route('**/dist/map-jr-gl-maplibre-compat.js', async r => { await new Promise(res => setTimeout(res, 800)); r.continue(); });
+    await page.goto(`${origin}/ssr`, {waitUntil: 'domcontentloaded'});
+    check('[ssr] server SVG is in the initial HTML', await page.evaluate(() => !!document.querySelector('#map > svg[data-map-jr-ssr]')));
+    await page.screenshot({path: `${out}/ssr-before.png`});
+    await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+    await page.waitForTimeout(300);
+    check('[ssr] SVG removed after the client takes over', await page.evaluate(() => !document.querySelector('[data-map-jr-ssr]') && !!document.querySelector('#map > canvas')));
+    await page.screenshot({path: `${out}/ssr-after.png`});
+    const preloads = await page.evaluate(() => document.querySelectorAll('link[rel=preload]').length);
+    check('[ssr] tile preload links emitted', preloads > 0, `${preloads} links`);
+}

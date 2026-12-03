@@ -1,0 +1,417 @@
+// The checks of the compat Map: options with no effect, on and off, easeTo and flyTo, Marker, setStyle, addControl,
+// toBlob, the images of the style, the textures of color ramps. test/interact.mjs runs them in each renderer, on a
+// new page of the demo (see docs/development.md).
+import {check, skip} from './setup.mjs';
+import {noWorkerRender} from '../launch.mjs';
+import {solidPNG} from '../png.mjs';
+
+export default async function compatApi({page, mode, canWorker, workerCan}) {
+    // once('idle') inside a `load` listener that adds a source (#247): the idle comes after the source is loaded, and
+    // a query then finds its feature, as in MapLibre GL JS.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-60, -40], [60, -40], [60, 40], [-60, 40], [-60, -40]]]}}]};
+            const out = await new Promise(res => {
+                m.on('load', () => {
+                    m.addSource('areas', {type: 'geojson', data});
+                    m.addLayer({id: 'areas', type: 'fill', source: 'areas'});
+                    m.once('idle', async () => res({tiles: m.areTilesLoaded(), loaded: m.isSourceLoaded('areas'), found: (await m.queryRenderedFeatures([100, 75], {layers: ['areas']})).length}));
+                });
+                setTimeout(() => res({timeout: true}), 15000);
+            });
+            m.remove(); el.remove();
+            return out;
+        });
+        check('once(\'idle\') in a load listener that adds a source fires after the source is loaded, and a query finds its feature',
+            r.tiles === true && r.loaded === true && r.found === 1, JSON.stringify(r));
+    }
+    // setWorkerUrl with the worker file of MapLibre GL JS (#219): the URL is ignored with one warning, and the map
+    // keeps the worker of this library.
+    if (!canWorker) skip('setWorkerUrl with the worker file of MapLibre GL JS is ignored with one warning, and the map keeps its own worker', noWorkerRender);
+    else {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(String(a[0])); };
+            mod.setWorkerUrl('/node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs');
+            mod.setWorkerUrl('https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl-csp-worker.js');
+            console.warn = warn;
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:100px;height:100px'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            await new Promise(res => m.once('idle', res));
+            const out = {renderer: m.renderer, url: mod.getWorkerUrl(), warns: warns.filter(w => w.includes('setWorkerUrl'))};
+            m.remove(); el.remove(); mod.configure({workerUrl: undefined});
+            return out;
+        });
+        check('setWorkerUrl with the worker file of MapLibre GL JS is ignored with one warning, and the map keeps its own worker',
+            r.renderer === 'worker' && r.url === '' && r.warns.length === 1 && r.warns[0].startsWith('[map-jr-gl] E241 setWorkerUrl():'), JSON.stringify(r));
+    }
+    // Options that are accepted and have no effect (#262): each warns once, also when it is given twice. The map warns
+    // once per map, and a control once per page, so this runs in one mode. (GeolocateControl is checked further down.)
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(String(a[0])); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:100px;height:100px'}));
+            let m;
+            try {
+                m = new mod.Map({container: el, center: [0, 0], zoom: 1, attributionControl: false, logoPosition: 'top-left', validateStyle: false, fadeDuration: 0, pitchWithRotate: false, crossSourceCollisions: false, style: {version: 8, sources: {}, layers: []}});
+                for (let i = 0; i < 2; i++) {
+                    new mod.NavigationControl({visualizePitch: true});
+                    new mod.Popup({locationOccludedOpacity: 0.5});
+                    new mod.Marker({opacityWhenCovered: '0.2'});
+                }
+                // (The default values write no warning.)
+                new mod.Map({container: el, attributionControl: false, fadeDuration: 300, pitchWithRotate: true, crossSourceCollisions: true, style: {version: 8, sources: {}, layers: []}}).remove();
+            } finally { console.warn = warn; }
+            m.remove(); el.remove();
+            const names = ['logoPosition', 'validateStyle', 'visualizePitch', 'fadeDuration', 'pitchWithRotate', 'crossSourceCollisions', 'locationOccludedOpacity', 'opacityWhenCovered'];
+            return Object.fromEntries(names.map(n => [n, warns.filter(w => w.startsWith('[map-jr-gl]') && w.toLowerCase().includes('the option ' + n.toLowerCase())).length]));
+        });
+        // visualizePitch of NavigationControl (#42) and opacityWhenCovered of Marker (the globe, #463) have an effect in
+        // this entry, so they write no warning.
+        // crossSourceCollisions: false has an effect (#1728): the render tests `*-no-cross-source-collision` show it.
+        check('maplibre-compat: options with no effect (logoPosition, fadeDuration, pitchWithRotate and locationOccludedOpacity of Popup) each warn once, and validateStyle (#1748), visualizePitch, crossSourceCollisions (#1728) and opacityWhenCovered do not warn',
+            Object.entries(r).every(([k, n]) => n === (k === 'validateStyle' || k === 'visualizePitch' || k === 'opacityWhenCovered' || k === 'crossSourceCollisions' ? 0 : 1)), JSON.stringify(r));
+    }
+    // #675: `on` of maplibre-compat returns a Subscription whose `unsubscribe()` removes the listener, as in MapLibre GL JS
+    // 6.17; `once` with a listener returns the map, also with a layer id.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const heard = [], s = m.on('ping', () => heard.push('on')), layer = m.on('click', 'water', () => {});
+            const out = {notMap: s !== m, keys: Object.keys(s), layerKeys: Object.keys(layer), once: m.once('ping', () => heard.push('once')) === m, onceLayer: m.once('click', 'water', () => {}) === m};
+            m.fire('ping', {}); s.unsubscribe(); layer.unsubscribe(); m.fire('ping', {});
+            out.heard = heard;
+            m.remove(); el.remove();
+            return out;
+        });
+        check('maplibre-compat: on returns a Subscription (with and without a layer id) whose unsubscribe() removes the listener, and once with a listener returns the map (#675)',
+            r.notMap && String(r.keys) === 'unsubscribe' && String(r.layerKeys) === 'unsubscribe' && r.once && r.onceLayer && String(r.heard) === 'on,once', JSON.stringify(r));
+    }
+    // #1902: `off` and `unsubscribe` of a layer listener remove the first match only, and compare the layer ids without their order (as MapLibre GL JS 6.17).
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: []}}), f = () => {};
+            const s = m.on('click', ['a', 'b'], f); m.on('click', ['a', 'b'], f);
+            s.unsubscribe(); const afterOne = m.listens('click');
+            m.off('click', ['b', 'a'], f); const afterReordered = m.listens('click');
+            m.on('click', ['a', 'b'], f); m.off('click', ['a'], f); const subsetKept = m.listens('click');
+            m.off('click', ['b', 'a'], f);
+            m.remove(); el.remove();
+            return {afterOne, afterReordered, subsetKept, end: true};
+        });
+        check('maplibre-compat: unsubscribe() of a layer listener added twice removes one, and off() matches layer ids in any order, not a subset (#1902)',
+            r.afterOne === true && r.afterReordered === false && r.subsetKept === true, JSON.stringify(r));
+    }
+    // #43: easeTo and flyTo of maplibre-compat use `offset` (also with bearing and pitch) and a custom `easing`, without a warning.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(String(a[0])); };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            await new Promise(res => m.once('load', res));
+            const out = {};
+            try {
+                m.easeTo({center: [10, 20], offset: [0, -100], bearing: 90, pitch: 30, duration: 0});
+                out.jump = m.project([10, 20]);
+                m.easeTo({center: [10, 20], bearing: 0, pitch: 0, duration: 0});
+                // A step: nothing moves in the first half of the time, then the map is at the end.
+                m.flyTo({center: [-30, 5], offset: {x: 50, y: 0}, easing: t => t < 0.5 ? 0 : 1, duration: 1600});
+                await new Promise(res => setTimeout(res, 400));
+                out.early = m.getCenter().lng;
+                await new Promise(res => m.once('moveend', res));
+                out.end = m.project([-30, 5]);
+            } finally { console.warn = warn; }
+            out.warns = warns.filter(w => w.startsWith('[map-jr-gl]') && /offset|easing/.test(w)).length;
+            m.remove(); el.remove();
+            return out;
+        });
+        const near = (p, x, y) => Math.abs(p.x - x) < 1 && Math.abs(p.y - y) < 1;
+        check(`maplibre-compat (${mode}): easeTo and flyTo put the center at the offset and use a custom easing (#43)`,
+            near(r.jump, 200, 50) && Math.abs(r.early - 10) < 1e-6 && near(r.end, 250, 150) && r.warns === 0, JSON.stringify(r));
+    }
+    // An easeTo() with a custom easing in a callback of requestAnimationFrame: the frame of the engine in the same tick has a
+    // time before the start of the ease, and its zoom was NaN (the zoom inertia of a pinch starts this way, #2606).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            // (At `idle` the engine has no frame waiting, so that the frame of triggerRepaint() comes after the callback.)
+            await new Promise(res => m.once('load', res)); await new Promise(res => { m.once('idle', res); setTimeout(res, 5000); });
+            const zooms = [], end = new Promise(res => { m.on('move', () => zooms.push(m.getZoom())); m.once('moveend', res); });
+            // (The callback goes first, and the frame that triggerRepaint() asks for runs after it in the same tick.)
+            requestAnimationFrame(() => m.easeTo({zoom: 4, duration: 300, easing: t => t}));
+            m.triggerRepaint();
+            await Promise.race([end, new Promise(res => setTimeout(res, 5000))]);
+            const out = {notFinite: zooms.filter(z => !Number.isFinite(z)).length, moves: zooms.length, end: m.getZoom()};
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`maplibre-compat (${mode}): an easeTo() with a custom easing that starts in a frame callback has a finite zoom in each frame (#2606)`,
+            r.notFinite === 0 && r.moves > 0 && r.end === 4, JSON.stringify(r));
+    }
+    // #43: flyTo zooms out and back in on the way (van Wijk and Nuij, as MapLibre GL JS), and without `duration` it takes
+    // the time that follows from the distance and `speed`. `maxDuration` makes a long flight a jump.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:300px'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 5, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            await new Promise(res => m.once('load', res));
+            const out = {low: 99, warns: 0};
+            const warn = console.warn;
+            console.warn = (...a) => { if (String(a[0]).startsWith('[map-jr-gl]')) out.warns++; };
+            try {
+                const onMove = () => { out.low = Math.min(out.low, m.getZoom()); };
+                m.on('move', onMove);
+                const t0 = performance.now();
+                m.flyTo({center: [40, 0], zoom: 5, curve: 1.42, speed: 4});
+                await new Promise(res => m.once('moveend', res));
+                out.ms = performance.now() - t0;
+                m.off('move', onMove);
+                out.end = [+m.getCenter().lng.toFixed(4), m.getZoom()];
+                const t1 = performance.now();
+                m.flyTo({center: [-40, 0], maxDuration: 10});
+                await new Promise(res => m.once('moveend', res));
+                out.jumpMs = performance.now() - t1;
+                out.jump = +m.getCenter().lng.toFixed(4);
+            } finally { console.warn = warn; }
+            m.remove(); el.remove();
+            return out;
+        });
+        // (1820 pixels at zoom 5 in a view of 400 pixels: S is 3.14, so the flight takes 785 ms at speed 4, and its lowest
+        // zoom is 2.77, as the formula of MapLibre GL JS gives.)
+        check(`maplibre-compat (${mode}): flyTo zooms out on the way, takes its duration from speed, and maxDuration jumps (#43)`,
+            r.low < 3.2 && r.end[0] === 40 && r.end[1] === 5 && r.ms > 700 && r.ms < 3000 && r.jump === -40 && r.jumpMs < 500 && r.warns === 0, JSON.stringify(r));
+    }
+    // A marker with `pitchAlignment: 'map'` lies on the ground of a map with pitch: its transform is that of MapLibre GL JS
+    // 6.17, and `auto` takes the value of `rotationAlignment` (#1714).
+    if (mode === 'main') {
+        const run = lib => page.evaluate(async lib => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 2, pitch: 50, bearing: 30, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            await new Promise(r => m.once('load', r));
+            const dot = () => Object.assign(document.createElement('div'), {style: 'width:20px;height:20px'});
+            const marks = [
+                new mod.Marker({element: dot(), pitchAlignment: 'map'}),
+                new mod.Marker({element: dot(), rotationAlignment: 'map', rotation: 10}),
+                new mod.Marker({element: dot()}),
+                new mod.Marker({element: dot()}).setPitchAlignment('map'),
+            ].map(k => k.setLngLat([5, 5]).addTo(m));
+            const matrix = k => (getComputedStyle(k.getElement()).transform.replace(/^\w+\(/, '').match(/-?[\d.e-]+/g) ?? []).map(Number);
+            const out = {align: marks.map(k => k.getPitchAlignment()), matrices: marks.map(matrix)};
+            m.remove(); el.remove();
+            return out;
+        }, lib);
+        const ours = await run('ours'), ml = await run('ml');
+        const same = ours.matrices.every((a, i) => a.length === ml.matrices[i].length && a.every((v, j) => Math.abs(v - ml.matrices[i][j]) < (Math.abs(v) > 10 ? 1.01 : 1e-3)));
+        check('maplibre-compat: Marker pitchAlignment map lays the marker on the ground with the transform of MapLibre GL JS, and auto follows rotationAlignment (#1714)',
+            same && JSON.stringify(ours.align) === JSON.stringify(ml.align) && ours.matrices[0].length === 16, JSON.stringify({ours, ml}));
+    }
+    // #208: Marker takes offset as {x, y}; getImage gives RGBA pixels.
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:100px;height:100px'}));
+            const out = {};
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            try {
+                out.offset = new mod.Marker({offset: {x: 3, y: -4}}).getOffset();
+                const px = new Uint8Array([255, 0, 0, 255, 0, 255, 0, 128]);
+                await m.addImage('raw', {width: 2, height: 1, data: px});
+                const raw = m.getImage('raw').data;
+                out.raw = [raw.width, raw.height, raw.data instanceof Uint8Array, [...(raw.data ?? [])].join()];
+                const c = Object.assign(document.createElement('canvas'), {width: 2, height: 2}), g = c.getContext('2d');
+                g.fillStyle = '#0000ff'; g.fillRect(0, 0, 2, 2);
+                await m.addImage('canvas', c);
+                const cv = m.getImage('canvas').data;
+                out.canvas = [cv.width, cv.height, cv.data instanceof Uint8Array, [...(cv.data?.slice?.(0, 4) ?? [])].join()];
+            } finally {
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('maplibre-compat: Marker offset {x, y}, getImage returns RGBA pixels',
+            r.offset?.x === 3 && r.offset?.y === -4 && r.raw?.join('|') === '2|1|true|255,0,0,255,0,255,0,128'
+            && r.canvas?.join('|') === '2|2|true|0,0,255,255', JSON.stringify(r));
+    }
+    // Two styles that are asked for one after the other: the last one wins, also when the first answers later, and
+    // also when the first is the style of the constructor. The style, the layers and the pixels agree.
+    {
+        const styleOf = (name, color) => JSON.stringify({version: 8, name, sources: {}, layers: [{id: name.toLowerCase(), type: 'background', paint: {'background-color': color}}]});
+        await page.route('**/test-order-a.json', async r => { await new Promise(res => setTimeout(res, 700)); r.fulfill({contentType: 'application/json', body: styleOf('A', '#f00')}); });
+        await page.route('**/test-order-b.json', r => r.fulfill({contentType: 'application/json', body: styleOf('B', '#00f')}));
+        const clip = {x: 0, y: 0, width: 200, height: 150};
+        const make = style => page.evaluate(async ([style, mode]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            window.orderEl?.remove(); window.orderMap?.remove();
+            const el = window.orderEl = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:150px;z-index:1000'}));
+            const m = window.orderMap = new mod.Map({container: el, style, renderer: mode, attributionControl: false});
+            window.orderErrors = [];
+            m.on('error', e => window.orderErrors.push(String(e.error?.message ?? e.error)));
+        }, [style, mode]);
+        const state = async () => {
+            await page.waitForTimeout(1800);
+            const s = await page.evaluate(() => { const m = window.orderMap; m.setPaintProperty('b', 'background-color', '#00f'); return {name: m.getStyle()?.name, layers: m.getStyle()?.layers.map(l => l.id).join(), errors: window.orderErrors}; });
+            await page.waitForTimeout(300);
+            return {...s, shot: await page.screenshot({clip})};
+        };
+        await make('/test-order-b.json');
+        await page.waitForTimeout(1200);
+        const wanted = await page.screenshot({clip});
+        await page.evaluate(() => { window.orderMap.setStyle('/test-order-a.json'); window.orderMap.setStyle('/test-order-b.json'); });
+        const later = await state();
+        await make('/test-order-a.json');
+        await page.evaluate(() => { window.orderMap.setStyle('/test-order-b.json'); });
+        const first = await state();
+        await page.evaluate(() => { window.orderEl.remove(); window.orderMap.remove(); });
+        await page.unroute('**/test-order-a.json'); await page.unroute('**/test-order-b.json');
+        const ok = s => s.name === 'B' && s.layers === 'b' && !s.errors.length && s.shot.equals(wanted);
+        check(`[${mode}] setStyle two times, the first answer last: the last style is the style, in getStyle, the layers and the pixels`, ok(later), JSON.stringify({...later, shot: later.shot.equals(wanted)}));
+        check(`[${mode}] setStyle before the style of the constructor has come: the new style takes its place`, ok(first), JSON.stringify({...first, shot: first.shot.equals(wanted)}));
+    }
+    // #259: addControl with a value that is not a control fires `error` and returns the map, as in MapLibre GL JS.
+    // A position that does not exist throws.
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+            const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: []}, renderer: mode, attributionControl: false});
+            const errors = [];
+            m.on('error', e => errors.push(String(e.error?.message)));
+            const out = {};
+            try { out.same = m.addControl(undefined) === m && m.addControl({}, 'top-left') === m; } catch (e) { out.threw = String(e); }
+            try { m.addControl(new mod.NavigationControl(), 'middle'); } catch (e) { out.bad = String(e.message); }
+            m.remove(); el.remove();
+            return {...out, errors};
+        }, mode);
+        check(`[${mode}] compat addControl(undefined) and addControl({}): error event, returns the map; a bad position throws`,
+            r.same === true && r.errors.length === 2 && r.errors.every(e => e === '[map-jr-gl] E259 https://map-jr.org/e/259') && r.bad === '[map-jr-gl] E269 https://map-jr.org/e/269 pos="middle"', JSON.stringify(r));
+    }
+    // #44: in the compat entry, toBlob gives the drawn map, and getCanvas().toDataURL() in a `render` listener is not blank.
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#0f0'}}]}});
+            const centre = async src => { const bmp = await createImageBitmap(src), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); return Array.from(g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data); };
+            const b = await Promise.race([m.toBlob(), new Promise(res => setTimeout(() => res(null), 10000))]);
+            const blob = b ? await centre(b) : null;
+            const url = await new Promise(res => { m.once('render', () => res(m.getCanvas().toDataURL())); m.triggerRepaint(); setTimeout(() => res(null), 5000); });
+            const fromUrl = url ? await centre(await (await fetch(url)).blob()) : null;
+            m.remove(); el.remove();
+            return {blob, fromUrl};
+        }, mode);
+        check(`[${mode}] compat: toBlob and toDataURL in a render listener give the drawn map (#44)`, r.blob?.[1] > 200 && r.blob[0] < 50 && r.fromUrl?.[1] > 200 && r.fromUrl[0] < 50, JSON.stringify(r));
+    }
+    // #759: the compat entry draws the images in metadata["map-jr:images"] of the style: a template with `params`, and
+    // an image when a layer asks for it. setStyle to a style without the key removes them.
+    // (In worker mode it also runs with a worker that has no WebGL2: the images of the style stay images of the style
+    // after the fall back to the main thread; #853.)
+    // (The style has a sprite with a yellow image "box" too: the image of the style takes its place, #1199.)
+    await page.route(/\/test-sprite-1199\//, r => r.request().url().includes('.json') ? r.fulfill({contentType: 'application/json', body: JSON.stringify({box: {x: 0, y: 0, width: 40, height: 40, pixelRatio: 1}})})
+        : r.fulfill({contentType: 'image/png', body: solidPNG(40, [0xff, 0xff, 0x00])}));
+    for (const fall of mode === 'worker' ? [false, true] : [false]) {
+        const r = await page.evaluate(async ([mode, fall]) => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), wait = ms => new Promise(res => setTimeout(res, ms));
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const bg = {id: 'bg', type: 'background', paint: {'background-color': '#fff'}};
+            const icon = (id, image) => ({id, type: 'symbol', source: 'spot', layout: {'icon-image': image, 'icon-allow-overlap': true, 'icon-ignore-placement': true}});
+            const style = {version: 8, metadata: {'map-jr:images': {pin: '<svg viewBox="0 0 40 40"><rect width="40" height="40" fill="{{c}}"/></svg>', box: '<svg viewBox="0 0 40 40"><rect width="40" height="40" fill="#00f"/></svg>', unused: '<svg viewBox="0 0 4 4"><rect width="4" height="4"/></svg>'}}, sprite: location.origin + '/test-sprite-1199/s',
+                sources: {spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [bg, icon('pin', ['image', 'pin', {params: {c: '#f00'}}]), {...icon('box', 'box'), layout: {...icon('box', 'box').layout, 'icon-offset': [0, 40]}}, {...icon('other', 'other'), layout: {...icon('other', 'other').layout, 'icon-offset': [0, -40]}}]};
+            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const failing = fall && {createWorker: () => new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})))};
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style, ...failing}), resolved = [];
+            const square = c => `<svg viewBox="0 0 40 40"><rect width="40" height="40" fill="${c}"/></svg>`;
+            // (A resolver of the page gets a name that the style does not have, and not one that it has.)
+            m.setMissingStyleImageResolver(name => { resolved.push(name); if (name === 'other') return m.addImage('other', square('#0f0')); });
+            const at = async (dy) => { const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); const k = bmp.width / 200; return Array.from(g.getImageData(bmp.width >> 1, (bmp.height >> 1) + dy * k, 1, 1).data).slice(0, 3).join(); };
+            // (Each step waits for what it expects, up to 20 s, and the check gives the last value: a busy CPU can draw
+            // late, and a fixed time made the check fail in some runs; #795.)
+            const took = {}, until = async (name, read, ok) => { const t0 = performance.now(); let v = await read(); while (!ok(v) && performance.now() - t0 < 20000) { await wait(100); v = await read(); } took[name] = Math.round(performance.now() - t0); return v; };
+            let [pin, box] = await until('pin', async () => [await at(0), await at(40)], ([p, b]) => p === '255,0,0' && b === '0,0,255');
+            const had = ['pin', 'box', 'unused'].map(n => m.hasImage(n));
+            const other = await until('other', () => at(-40), v => v === '0,255,0');
+            // (An image that the page adds under the name of an image of the style wins, and a new style keeps it.)
+            await m.addImage('box', square('#f0f'));
+            box = await until('addImage', () => at(40), v => v === '255,0,255');
+            m.setStyle({version: 8, sources: {}, layers: [bg]});
+            await until('setStyle', async () => m.hasImage('pin'), v => !v); // (the image of addImage, box, stays)
+            const after = ['pin', 'box', 'other'].map(n => m.hasImage(n));
+            m.remove(); el.remove();
+            return {renderer: m.renderer, pin, box, other, had, after, resolved, took};
+        }, [mode, fall]);
+        check(`[${mode}${fall ? ', fell back' : ''}] compat: the images in metadata["map-jr:images"] of the style are drawn (a template with params, an image on demand), an image of the style wins over the sprite image of the same name (#1199), an image of addImage wins, a resolver of the page gets only other names, and setStyle without the key removes them (#759)`,
+            (!fall || r.renderer === 'main') && r.pin === '255,0,0' && r.box === '255,0,255' && r.other === '0,255,0' && r.had.join() === 'true,true,false' && r.after.join() === 'false,true,true' && r.resolved.join() === 'other', JSON.stringify(r));
+    }
+    // #2381: hasImage and listImages count the icons of the sprites, with the prefix of the id for a sheet that is not `default`.
+    {
+        await page.route(/\/sprite2381\//, r => r.request().url().includes('.json') ? r.fulfill({contentType: 'application/json', body: JSON.stringify({box: {x: 0, y: 0, width: 4, height: 4, pixelRatio: 1}})}) : r.fulfill({contentType: 'image/png', body: solidPNG(4, [255, 0, 0])}));
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const o = location.origin + '/sprite2381/';
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, style: {version: 8, sprite: [{id: 'default', url: o + 'd'}, {id: 'a', url: o + 'a'}], sources: {}, layers: []}});
+            const read = () => [m.hasImage('box'), m.hasImage('a:box'), m.hasImage('zz'), m.listImages().join('+')].join();
+            const t0 = performance.now(); let v = read();
+            while (!v.startsWith('true') && performance.now() - t0 < 20000) { await new Promise(res => setTimeout(res, 100)); v = read(); }
+            m.setStyle({version: 8, sources: {}, layers: []});
+            const t1 = performance.now(); while (m.hasImage('box') && performance.now() - t1 < 20000) await new Promise(res => setTimeout(res, 100));
+            const out = [v, read()]; m.remove(); el.remove(); return out;
+        }, mode);
+        check(`[${mode}] compat: hasImage and listImages count the icons of the sprites, and a style without a sprite removes them (#2381)`, r[0] === 'true,true,false,box+a:box' && r[1] === 'false,false,false,', JSON.stringify(r));
+    }
+    // #591: the textures of colour ramps (heatmap, line-gradient, color-relief) are deleted when their layer goes. The
+    // probe counts live textures whose image is one pixel high (only ramps are), in the page or in the drawing worker.
+    if (!workerCan) skip(`[${mode}] the textures of colour ramps are deleted when their layers are removed or the style changes (#591)`, noWorkerRender);
+    else {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const probe = `(() => { const P = WebGL2RenderingContext.prototype, live = new Set(), bound = new WeakMap(), ch = new BroadcastChannel('ramps-591-${mode}');
+                const bind = P.bindTexture, img = P.texImage2D, del = P.deleteTexture;
+                P.bindTexture = function (t, x) { bound.set(this, x); return bind.call(this, t, x); };
+                P.texImage2D = function (...a) { const x = bound.get(this); if (x && a.length >= 9) { if (a[4] === 1) live.add(x); else live.delete(x); } return img.apply(this, a); };
+                P.deleteTexture = function (x) { live.delete(x); return del.call(this, x); };
+                ch.onmessage = e => { if (e.data === 'ask') ch.postMessage(live.size); }; })();`;
+            if (mode === 'main') (0, eval)(probe);
+            const url = URL.createObjectURL(new Blob([`${probe} importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`], {type: 'text/javascript'}));
+            const ch = new BroadcastChannel(`ramps-591-${mode}`);
+            // (The tile workers load the same file and answer too, with 0: the largest answer is the one of the drawing context.)
+            const ask = () => new Promise(res => { let n = null; ch.onmessage = e => { n = Math.max(n ?? 0, e.data); }; ch.postMessage('ask'); setTimeout(() => res(n), 300); });
+            // (The worker draws a new style some frames after `idle` can fire, so the count is read until it is as expected.)
+            const count = async want => { let n; for (let i = 0; i < 25 && (n = await ask()) !== want; i++) { m.triggerRepaint(); await new Promise(f => setTimeout(f, 200)); } return n; };
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const pts = {type: 'FeatureCollection', features: [[0, 0], [5, 5]].map(c => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}))};
+            const line = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-20, 0], [20, 0]]}};
+            const style = () => ({version: 8, sources: {p: {type: 'geojson', data: pts}, l: {type: 'geojson', data: line, lineMetrics: true}}, layers: [
+                {id: 'heat', type: 'heatmap', source: 'p'},
+                {id: 'grad', type: 'line', source: 'l', paint: {'line-width': 8, 'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#f00', 1, '#00f']}}]});
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 2, style: style(), ...(mode === 'worker' ? {createWorker: () => new Worker(url)} : {})});
+            const idle = () => new Promise(res => { m.once('idle', res); m.triggerRepaint(); setTimeout(res, 10000); });
+            await idle();
+            const out = {renderer: m.renderer, start: await count(2)};
+            m.removeLayer('heat'); m.removeLayer('grad'); await idle(); out.removed = await count(0);
+            for (let i = 0; i < 3; i++) { m.setStyle(style()); await idle(); }
+            out.restyled = await count(2);
+            m.setStyle({version: 8, sources: {}, layers: []}); await idle(); out.empty = await count(0);
+            m.remove(); el.remove(); ch.close();
+            return out;
+        }, mode);
+        check(`[${mode}] the textures of colour ramps are deleted when their layers are removed or the style changes (#591)`,
+            r.renderer === mode && r.start === 2 && r.removed === 0 && r.restyled === 2 && r.empty === 0, JSON.stringify(r));
+    }
+}

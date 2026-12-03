@@ -1,0 +1,192 @@
+// The checks of 3D terrain with circles and fills, the globe with terrain, and the queries of a pitched map.
+// test/interact.mjs runs them in each renderer, on a new page of the demo (see docs/development.md).
+import {check} from './setup.mjs';
+
+export default async function terrainQueries({page, mode}) {
+    // #1430: with 3D terrain a circle stands on the ground, and the ground in front of its centre hides it, as in MapLibre
+    // GL JS. The ground is 1000 m with a ridge of 1500 m along lng 0.01: a circle behind the ridge is hidden (0 px), and
+    // one in front of it is whole (about 1176 px for a radius of 20).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), proto = 'ridge' + renderer;
+            // The pixels of the canvas, read in the frame that draws them (the canvas keeps no picture after its frame).
+            const shot = (map, w, h) => new Promise(r => { map.once('render', () => { const k = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d'); k.drawImage(map.getCanvas(), 0, 0, w, h); r(k.getImageData(0, 0, w, h).data); }); map.triggerRepaint(); });
+            mod.addProtocol(proto, async p => {
+                const [z, x] = p.url.split('://')[1].split('/').map(Number), c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
+                for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
+                    const lng = (x + (i + 0.5) / 256) / 2 ** z * 360 - 180, v = 1000 + 1500 * Math.exp(-(((lng - 0.01) / 0.003) ** 2)) + 32768, k = (j * 256 + i) * 4;
+                    img.data[k] = Math.floor(v / 256); img.data[k + 1] = Math.floor(v % 256); img.data[k + 2] = Math.round(v % 1 * 256); img.data[k + 3] = 255;
+                }
+                g.putImageData(img, 0, 0);
+                return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+            });
+            const red = async (point, view, want) => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:700px;z-index:60'}));
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [proto + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 12}, p: {type: 'geojson', data: {type: 'Point', coordinates: point}}},
+                    terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#f00', 'circle-radius': 20}}]};
+                const map = new mod.Map({container: el, style, center: [0, 0], bearing: 90, ...view, renderer, attributionControl: false});
+                try {
+                    await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "3D terrain: a circle behind a ridge is hidden, and a circle in front"')), 30000); });
+                    // Read when the ridge has its height (and for the circle in front, when the circle is drawn), for up to 10 s.
+                    let n = 0;
+                    for (let t = 0; t < 50; t++) {
+                        await new Promise(r => setTimeout(r, 200));
+                        const d = await shot(map, 900, 700); n = 0;
+                        for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 80 && d[i + 2] < 80) n++;
+                        if ((map.queryTerrainElevation([0.01, 0]) ?? 0) > 2000 && (want === 'none' || n > 1100)) break;
+                    }
+                    return n;
+                } finally { map.remove(); el.remove(); }
+            };
+            return {behind: await red([0.02, 0], {zoom: 14, pitch: 80}, 'none'), front: await red([0, 0], {zoom: 13, pitch: 60}, 'whole')};
+        }, mode);
+        check(`[${mode}] 3D terrain: a circle behind a ridge is hidden, and a circle in front of it is whole (#1430)`, r.behind === 0 && r.front > 1100, JSON.stringify(r));
+    }
+    // #1430: on the globe with 3D terrain, project() gives the place where a circle is drawn, and queryRenderedFeatures
+    // finds it there. The ground is 3000 m everywhere (before, project() took the place at sea level, 15 px off).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            // The pixels of the canvas, read in the frame that draws them (the canvas keeps no picture after its frame).
+            const shot = (map, w, h) => new Promise(r => { map.once('render', () => { const k = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d'); k.drawImage(map.getCanvas(), 0, 0, w, h); r(k.getImageData(0, 0, w, h).data); }); map.triggerRepaint(); });
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(140,184,0)'; g.fillRect(0, 0, 256, 256); // 3000 m in the terrarium encoding
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:500px;z-index:60'}));
+            const style = {version: 8, projection: {type: 'globe'}, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 10},
+                p: {type: 'geojson', data: {type: 'Point', coordinates: [0.005, 0.003]}}}, terrain: {source: 'dem'},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#f00', 'circle-radius': 15}}]};
+            const map = new mod.Map({container: el, style, center: [0, 0], zoom: 11.6, pitch: 60, bearing: 90, renderer, attributionControl: false});
+            try {
+                await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "the globe with 3D terrain: project() gives the place where a circle is"')), 30000); });
+                // (The check waits for the circle itself, for up to 10 s: on a slow machine the frame with it can come later.)
+                let n = 0, sx = 0, sy = 0;
+                for (let t = 0; t < 50 && n < 100; t++) {
+                    await new Promise(r => setTimeout(r, 200));
+                    const d = await shot(map, 600, 500); n = 0; sx = 0; sy = 0;
+                    for (let y = 0; y < 500; y++) for (let x = 0; x < 600; x++) { const i = (y * 600 + x) * 4; if (d[i] > 200 && d[i + 1] < 80) { n++; sx += x; sy += y; } }
+                }
+                const p = map.project([0.005, 0.003]);
+                return {n, x: Math.round(sx / n), y: Math.round(sy / n), px: Math.round(p.x), py: Math.round(p.y), found: (await map.queryRenderedFeatures(p, {layers: ['c']})).length};
+            } finally { map.remove(); el.remove(); }
+        }, mode);
+        check(`[${mode}] the globe with 3D terrain: project() gives the place where a circle is drawn, and queryRenderedFeatures finds it there (#1430)`,
+            r.n > 100 && Math.hypot(r.x - r.px, r.y - r.py) < 6 && r.found === 1, JSON.stringify(r));
+    }
+    // #1984: on the globe with 3D terrain the area at the pole is drawn, as it is without terrain. The ground is flat
+    // (0 m), so the globe covers the same pixels with and without terrain (before, about 2,500 px at the pole were clear).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const shot = (map, w, h) => new Promise(r => { map.once('render', () => { const k = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d'); k.drawImage(map.getCanvas(), 0, 0, w, h); r(k.getImageData(0, 0, w, h).data); }); map.triggerRepaint(); });
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(128,0,0)'; g.fillRect(0, 0, 256, 256); // 0 m in the terrarium encoding
+            const red = async terrain => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:60'}));
+                const style = {version: 8, projection: {type: 'globe'}, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 4}},
+                    ...(terrain ? {terrain: {source: 'dem'}} : {}), layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}]};
+                const map = new mod.Map({container: el, style, center: [0, 80], zoom: 1.5, pitch: 30, renderer, attributionControl: false});
+                try {
+                    await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "the globe with 3D terrain: the area at the pole is drawn"')), 30000); });
+                    const d = await shot(map, 500, 400);
+                    let n = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 80 && d[i + 3] > 200) n++;
+                    return n;
+                } finally { map.remove(); el.remove(); }
+            };
+            return {flat: await red(false), terrain: await red(true)};
+        }, mode);
+        check(`[${mode}] the globe with 3D terrain: the area at the pole is drawn (#1984)`, r.flat > 50000 && Math.abs(r.terrain - r.flat) < r.flat * 0.01, JSON.stringify(r));
+    }
+    // #2013: with 3D terrain on flat ground (0 m), fill-translate draws as without terrain: a square across the corner of
+    // four tiles is moved 100 px down the screen (anchor viewport, bearing 45, pitch 30, a zoom between levels), whole.
+    // Before, the picture of each ground tile moved it by pixels of the picture and along the axes of the map (75 px off).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const shot = (map, w, h) => new Promise(r => { map.once('render', () => { const k = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d'); k.drawImage(map.getCanvas(), 0, 0, w, h); r(k.getImageData(0, 0, w, h).data); }); map.triggerRepaint(); });
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(128,0,0)'; g.fillRect(0, 0, 256, 256); // 0 m in the terrarium encoding
+            const blue = async terrain => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:60'}));
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 4},
+                    sq: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-6, -6], [6, -6], [6, 6], [-6, 6], [-6, -6]]]}}},
+                    ...(terrain ? {terrain: {source: 'dem'}} : {}), layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'sq', type: 'fill', source: 'sq', paint: {'fill-color': '#00f', 'fill-antialias': false, 'fill-translate': [0, 100], 'fill-translate-anchor': 'viewport'}}]};
+                const map = new mod.Map({container: el, style, center: [0, 8], zoom: 2.4, bearing: 45, pitch: 30, renderer, attributionControl: false, fadeDuration: 0});
+                try {
+                    await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "3D terrain: fill-translate across a tile edge draws as without"')), 30000); });
+                    const d = await shot(map, 500, 400);
+                    let n = 0, sx = 0, sy = 0;
+                    for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 200 && d[i] < 60 && d[i + 1] < 60) { n++; sx += (i / 4) % 500; sy += Math.floor(i / 4 / 500); }
+                    return {n, x: Math.round(sx / n), y: Math.round(sy / n)};
+                } finally { map.remove(); el.remove(); }
+            };
+            return {flat: await blue(false), terrain: await blue(true)};
+        }, mode);
+        check(`[${mode}] 3D terrain: fill-translate across a tile edge draws as without terrain, whole and in the same place (#2013)`,
+            r.flat.n > 1000 && Math.abs(r.terrain.n - r.flat.n) < r.flat.n * 0.03 && Math.hypot(r.terrain.x - r.flat.x, r.terrain.y - r.flat.y) < 2, JSON.stringify(r));
+    }
+    // #670: on a tilted map queryRenderedFeatures finds a circle where it is drawn: smaller far from the camera
+    // (circle-pitch-scale: map), and an ellipse on the ground with circle-pitch-alignment: map. Both the array and the promise.
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const shot = (map, w, h) => new Promise(r => { map.once('render', () => { const k = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d'); k.drawImage(map.getCanvas(), 0, 0, w, h); r(k.getImageData(0, 0, w, h).data); }); map.triggerRepaint(); });
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:500px;z-index:60'}));
+            const out = {};
+            try {
+                for (const align of ['viewport', 'map']) {
+                    const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0.02]}}},
+                        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-color': '#f00', 'circle-radius': 20, 'circle-pitch-alignment': align}}]};
+                    const map = new mod.Map({container: el, style, center: [0, 0], zoom: 13, pitch: 70, renderer, attributionControl: false, fadeDuration: 0});
+                    try {
+                        await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "a tilted map: queryRenderedFeatures finds a circle at its drawn edge"')), 30000); });
+                        const p = map.project([0, 0.02]), cx = Math.round(p.x), cy = Math.round(p.y);
+                        // The drawn half width and half height of the circle, waited for (up to 10 s).
+                        let rx = 0, ry = 0;
+                        for (let t = 0; t < 50 && !rx; t++) {
+                            await new Promise(r => setTimeout(r, 200));
+                            const d = await shot(map, 600, 500), red = (x, y) => x >= 0 && y >= 0 && x < 600 && y < 500 && d[(y * 600 + x) * 4] > 200 && d[(y * 600 + x) * 4 + 1] < 120;
+                            rx = 0; ry = 0;
+                            while (red(cx + rx + 1, cy)) rx++;
+                            while (red(cx, cy - ry - 1)) ry++;
+                        }
+                        const at = (x, y) => { const now = map.queryRenderedFeatures([x, y], {layers: ['c']}); return now.then(f => [now.length, f.length]); };
+                        out[align] = {rx, ry, inX: await at(cx + rx - 2, cy), outX: await at(cx + rx + 3, cy), inY: await at(cx, cy - ry + 2), outY: await at(cx, cy - ry - 3)};
+                    } finally { map.remove(); }
+                }
+            } finally { el.remove(); }
+            return out;
+        }, mode);
+        const ok = o => o && o.rx > 3 && o.rx < 17 && [o.inX, o.inY].every(v => v.join() === '1,1') && [o.outX, o.outY].every(v => v.join() === '0,0');
+        check(`[${mode}] a tilted map: queryRenderedFeatures finds a circle at its drawn edge and not outside it, for both circle-pitch-alignment values (#670)`,
+            ok(r.viewport) && ok(r.map) && r.map.ry < r.map.rx - 2, JSON.stringify(r));
+    }
+    // #670: on a steep map a circle query with a box that reaches into the sky does not throw, does not return a circle
+    // behind the camera or beyond the horizon, and still returns the circle under the point.
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:500px;z-index:60'}));
+            const out = {};
+            try {
+                for (const align of ['viewport', 'map']) for (const pitch of [80, 85]) {
+                    const pt = (id, lat) => ({type: 'Feature', id, properties: {}, geometry: {type: 'Point', coordinates: [0, lat]}});
+                    const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [pt(1, 0), pt(2, -0.5), pt(3, 30)]}}},
+                        layers: [{id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 20, 'circle-pitch-alignment': align}}]};
+                    const map = new mod.Map({container: el, style, center: [0, 0], zoom: 13, pitch, maxPitch: 85, renderer, attributionControl: false, fadeDuration: 0});
+                    try {
+                        await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "a steep map: a circle query with a box in the sky returns no circle"')), 30000); });
+                        const ids = async q => { const now = q(); const f = await now; return [now.map(f => f.id).sort().join(), f.map(f => f.id).sort().join()]; };
+                        const p = map.project([0, 0]);
+                        out[align + pitch] = {sky: await ids(() => map.queryRenderedFeatures([[0, 0], [600, 40]], {layers: ['c']})),
+                            near: await ids(() => map.queryRenderedFeatures([p.x, p.y], {layers: ['c']}))};
+                    } catch (e) { out[align + pitch] = String(e); } finally { map.remove(); }
+                }
+            } finally { el.remove(); }
+            return out;
+        }, mode);
+        check(`[${mode}] a steep map: a circle query with a box in the sky returns no circle behind the camera or beyond the horizon, and finds the circle under the point (#670)`,
+            Object.keys(r).length === 4 && Object.values(r).every(o => o.sky?.join() === ',' && o.near?.join() === '1,1'), JSON.stringify(r));
+    }
+}
