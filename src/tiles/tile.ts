@@ -1,4 +1,7 @@
 import earcut from 'earcut';
+/** A letter of a cursive script (Arabic, Syriac, Mongolian, ...) turns `text-letter-spacing` off for the whole label, also for the Latin letters in it, as in MapLibre GL JS (#1791). Only the scripts of the basic plane are listed. */
+const CURSIVE = /[\u0600-\u0604\u0606-\u060B\u060D-\u061A\u061C-\u061E\u0620-\u063F\u0641-\u064A\u0656-\u066F\u0671-\u06DC\u06DE-\u070D\u070F-\u074A\u074D-\u077F\u07C0-\u07FA\u07FD-\u07FF\u0840-\u085B\u085E\u0860-\u086A\u0870-\u0891\u0897-\u08E1\u08E3-\u08FF\u1800\u1801\u1804\u1806-\u1819\u1820-\u1878\u1880-\u18AA\uA840-\uA877\uFB50-\uFD3D\uFD40-\uFDCF\uFDF0-\uFDFF\uFE70-\uFE74\uFE76-\uFEFC]/;
+
 export {earcut};
 import {EXTENT} from '../geo/geo.ts';
 import {places, type ValueIndex} from './value-index.ts';
@@ -318,7 +321,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     text, at, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
                     color: [color[0], color[1], color[2], color[3] * op] as RGBA,
                     halo: [haloColor[0], haloColor[1], haloColor[2], haloColor[3] * op] as RGBA, haloWidth: p.haloWidth.eval(zs, f), haloBlur: p.haloBlur.eval(zs, f), rotate: p.rotate.eval(zs, f) * Math.PI / 180, justify: justification(p.justify.eval(zs, f), p.anchor.eval(zs, f)), font: fontKey(p.font.eval(zs, f)),
-                    maxWidth: p.maxWidth.eval(zs, f), spacing: p.spacing.eval(zs, f), offset: p.offset.eval(zs, f), anchor: p.anchor.eval(zs, f),
+                    maxWidth: p.maxWidth.eval(zs, f), spacing: CURSIVE.test(text) ? 0 : p.spacing.eval(zs, f), offset: p.offset.eval(zs, f), anchor: p.anchor.eval(zs, f),
                     padding: p.padding.eval(zs, f), overlap: overlaps(p.overlapMode.eval(zs, f), p.overlap.eval(zs, f)), lineHeight: p.lineHeight.eval(zs, f),
                     upright: turns(p.textAlign.eval(zs, f)), flat: flat(p.textPitch.eval(zs, f), p.textAlign.eval(zs, f)), keepUpright: p.keepUpright.eval(zs, f) !== false, textOptional: !!p.textOptional.eval(zs, f), ignore: !!p.ignore.eval(zs, f),
                     varAnchor: p.varAnchor.eval(zs, f), radial: p.radial.eval(zs, f), writing: along ? undefined : vertical(p.writing.eval(zs, f)), varOffset: p.varOffset.eval(zs, f), maxAngle: p.maxAngle.eval(zs, f), justifyAuto: p.justify.eval(zs, f) === 'auto',
