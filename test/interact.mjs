@@ -7937,6 +7937,72 @@ for (const mode of renderers) {
         const after = await page.evaluate(() => { const c = window.coopTouch, v = c.view(); c.remove(); window.coopTouch = undefined; return {...v, shown: c.shown, prevented: c.prevented}; });
         check(coopTouch, parallel.lat < -1 && Math.abs(parallel.pitch - 30) < 0.5 && after.lat < parallel.lat - 1 && Math.abs(after.pitch - 30) < 0.5 && after.shown === 0 && after.prevented === 0, JSON.stringify({parallel, after}));
     }
+    // #1762: with cooperativeGestures, three fingers that move up or down together tilt the map, as in MapLibre GL JS, also
+    // when the third lands after the first two have moved, while two fingers still pan. A quick tap of three fingers does
+    // not zoom out.
+    for (const entry of ['host', 'compat']) {
+        const name = `[main] ${entry === 'host' ? 'createMap' : 'maplibre-compat'}: cooperativeGestures: three fingers that move up or down together tilt the map, also when the third lands late, and a tap of three fingers does not zoom out (#1762)`;
+        if (mode === 'main' && browserName !== 'chromium') skip(name, noCDP);
+        if (mode !== 'main' || browserName !== 'chromium') continue;
+        const at = await page.evaluate(async entry => {
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:100px;top:100px;width:600px;height:400px;z-index:1000'}));
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]};
+            if (entry === 'host') {
+                const {createMap} = await import('/dist/map-jr-gl.js');
+                const m = createMap(el, {renderer: 'main', style, initialView: {center: [0, 0], zoom: 3, pitch: 10}, cooperativeGestures: true});
+                await new Promise(r => { const stop = m.state.subscribe(s => { if (s.loaded) { queueMicrotask(() => stop()); r(); } }); });
+                window.threeTouch = {view: () => { const v = m.state.get().view; return {lat: v.center[1], zoom: v.zoom, pitch: v.pitch}; }, remove: () => { m.destroy(); el.remove(); }};
+            } else {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, style, center: [0, 0], zoom: 3, pitch: 10, cooperativeGestures: true});
+                await new Promise(r => m.once('load', r));
+                window.threeTouch = {view: () => ({lat: m.getCenter().lat, zoom: m.getZoom(), pitch: m.getPitch()}), remove: () => { m.remove(); el.remove(); }};
+            }
+            // (The gestures wait for the code of cooperativeGestures, which loads on demand with the hint.)
+            while (!el.querySelector('.map-jr-cooperative-gesture-screen')) await new Promise(r => setTimeout(r, 20));
+            const r = el.getBoundingClientRect();
+            return {x: r.x, y: r.y};
+        }, entry);
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type, touchPoints = []) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints});
+        const view = () => page.evaluate(() => window.threeTouch.view());
+        // Three fingers side by side; `i` steps of 6 pixels up (down when negative), and the first `n` fingers.
+        const fingers = (i, n = 3) => [{id: 0, x: at.x + 220, y: at.y + 200 - i * 6}, {id: 1, x: at.x + 300, y: at.y + 190 - i * 6}, {id: 2, x: at.x + 380, y: at.y + 200 - i * 6}].slice(0, n);
+        const out = {};
+        // Two fingers up together: the map pans and does not tilt.
+        await touch('touchStart', fingers(0, 2));
+        for (let i = 1; i <= 10; i++) { await touch('touchMove', fingers(i, 2)); await page.waitForTimeout(16); }
+        await touch('touchEnd');
+        await page.waitForTimeout(500);
+        out.two = await view();
+        // Three fingers at once, up together: the pitch rises by half of the 60 pixels.
+        await touch('touchStart', fingers(0));
+        for (let i = 1; i <= 10; i++) { await touch('touchMove', fingers(i)); await page.waitForTimeout(16); }
+        await touch('touchEnd');
+        await page.waitForTimeout(500);
+        out.three = await view();
+        // Two fingers that move 6 pixels down before the third lands, then all three down 60 pixels more.
+        await touch('touchStart', fingers(0, 2));
+        await page.waitForTimeout(30);
+        await touch('touchMove', fingers(-1, 2));
+        await page.waitForTimeout(30);
+        await touch('touchStart', fingers(-1));
+        for (let i = 2; i <= 11; i++) { await touch('touchMove', fingers(-i)); await page.waitForTimeout(16); }
+        await touch('touchEnd');
+        await page.waitForTimeout(500);
+        out.late = await view();
+        // A quick tap of three fingers, which land and lift one after the other.
+        for (const n of [1, 2, 3]) await touch('touchStart', fingers(0, n));
+        await page.waitForTimeout(50);
+        for (const n of [2, 1]) await touch('touchMove', fingers(0, n));
+        await touch('touchEnd');
+        await page.waitForTimeout(600);
+        out.tap = await view();
+        await cdp.detach();
+        await page.evaluate(() => { window.threeTouch.remove(); window.threeTouch = undefined; });
+        check(name, out.two.lat < -1 && Math.abs(out.two.pitch - 10) < 0.5 && Math.abs(out.three.pitch - 40) < 3 && Math.abs(out.late.pitch - 10) < 3
+            && Math.abs(out.tap.zoom - 3) < 0.01 && Math.abs(out.tap.pitch - out.late.pitch) < 0.5, JSON.stringify(out));
+    }
     // Class names of MapLibre GL JS: stylesheets and end-to-end tests written for that library select by them.
     if (mode === 'main') {
         const names = await page.evaluate(async () => {

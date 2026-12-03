@@ -754,7 +754,8 @@ that is not `true` or `false`, logs a warning once. The element `<map-jr>` has t
 
 Set `cooperativeGestures` for a map in a page that scrolls. With `true`, the wheel zooms the map only while Ctrl (⌘
 on a Mac) is pressed, one finger scrolls the page, and two fingers move the map. Two fingers pan, zoom and rotate the
-map, and they do not change the pitch. When the map blocks a gesture, it shows a hint.
+map, and they do not change the pitch. Three fingers that move up or down together change the pitch, as in MapLibre GL
+JS. When the map blocks a gesture, it shows a hint.
 
 For a touch, the hint shows
 150 ms after the first finger touches the map, and not when a second finger has come by then, because a hand puts its
