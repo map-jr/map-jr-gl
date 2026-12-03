@@ -279,8 +279,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 // `text-rotation-alignment` and `icon-rotation-alignment`: `auto` is `map` along a line and `viewport` at a point.
                 // (The flag is named for the usual case at a point: the symbol stays upright when the map turns.)
                 const turns = (alignment: unknown) => along ? alignment === 'viewport' : alignment !== 'map';
-                // `text-pitch-alignment` and `icon-pitch-alignment`: `auto` follows the rotation alignment.
-                const flat = (pitch: unknown, alignment: unknown) => pitch === 'map' || (pitch !== 'viewport' && !turns(alignment));
+                // `text-pitch-alignment` and `icon-pitch-alignment`: `auto` is `map` when the rotation alignment is `map`, and
+                // else `viewport`, as in MapLibre GL JS (`viewport-glyph` along a line too; #2914).
+                const flat = (pitch: unknown, alignment: unknown) => pitch === 'map' || (pitch !== 'viewport' && alignment !== 'viewport-glyph' && !turns(alignment));
                 const base = {
                     text, at, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
                     color: [color[0], color[1], color[2], color[3] * op] as RGBA,

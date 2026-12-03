@@ -626,9 +626,8 @@ export function placeLabels(
         const tt = [L.p.translate.eval(tr.zoom), L.p.translateAnchor.eval(tr.zoom)], itt = [L.p.iconTranslate.eval(tr.zoom), L.p.iconTranslateAnchor.eval(tr.zoom)];
         const moved = [...tt[0] as number[], ...itt[0] as number[]].some(v => v); // (see `outOfReach`)
         // (`text-rotation-alignment: viewport-glyph` keeps each glyph upright on the screen while the glyphs follow a line, as
-        // in MapLibre GL JS. Its text lies on the ground only with `text-pitch-alignment: map`: `auto` takes the value
-        // `viewport-glyph`, which is not `map` (#2716).)
-        const glyphsUp = L.p.textAlign.eval(tr.zoom) === 'viewport-glyph', glyphsFlat = glyphsUp && L.p.textPitch.eval(tr.zoom) === 'map';
+        // in MapLibre GL JS (#2716).)
+        const glyphsUp = L.p.textAlign.eval(tr.zoom) === 'viewport-glyph';
         before?.(L, grid);
         // The same text is a duplicate only in its own layer (the same feature from two tiles, or a road name that
         // repeats). Two layers can show the same text at one point, as in MapLibre.
@@ -679,7 +678,7 @@ export function placeLabels(
                 // (`behind`: such text with its anchor behind the horizon, which is placed only along its line.)
                 let behind = false;
                 if (tr.globeness) {
-                    const n = 2 ** it.id.z, alongGround = l.angle !== null && !l.upright && !!l.path && !l.icon && (glyphsUp ? glyphsFlat : l.flat);
+                    const n = 2 ** it.id.z, alongGround = l.angle !== null && !l.upright && !!l.path && !l.icon && l.flat;
                     if ((behind = tr.globe!.hidden(tr, (it.id.x + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) && !alongGround) continue;
                 }
                 if (tr.heightAt) { const n = 2 ** it.id.z; if (tr.occluded((it.id.x + it.id.w * n + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) continue; }
@@ -744,7 +743,7 @@ export function placeLabels(
                         // (In a layer with `icon-offset` each glyph drops the perspective ratio, as in MapLibre GL JS
                         // (`u_is_offset`), and keeps its place on the line, which has the ratio (#2188). On the ground the
                         // glyph has the size of the text then, and else the size of the text without the ratio.)
-                        const ground = !!(tr.pitch || tr.globeness) && (glyphsUp ? glyphsFlat : l.flat), up = glyphsUp, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
+                        const ground = !!(tr.pitch || tr.globeness) && l.flat, up = glyphsUp, fit = ground ? persp * (L.fixedSize ? 1 : gk) : L.fixedSize ? 1 / persp : 1;
                         const curved = followLine(tr, it, l, shaped!.lines[0], s, ax, ay, w, h, ground ? s / persp / persp : 0, fit, up);
                         if (!curved) continue;
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
