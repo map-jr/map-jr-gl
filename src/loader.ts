@@ -296,44 +296,57 @@ function endPool(p: Pool) {
     if (pool === p) pool = null;
     for (const w of p.ws ?? []) w.terminate();
 }
-export async function acquireTileWorkers(o: LoadOptions): Promise<{connect(): MessagePort[]; wake(): void; parts(): void; release(): void}> {
+/**
+ * The tile workers of a map, from the pool of the page. The map connects at once, before the workers are ready, so that
+ * its engine starts and draws its first frame while they load (#1108): the messages on a port wait until its worker has
+ * the other end. When the workers cannot start (`ready` rejects), this thread builds the tiles of the ports.
+ */
+export type TilePool = {ready: Promise<unknown>; connect(): MessagePort[]; wake(): void; parts(): void; release(): void};
+export function acquireTileWorkers(o: LoadOptions): TilePool {
     const key = poolKey(o), count = o.tileWorkers ?? defaults.tileWorkers ?? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
     // A pool that no map uses waits to end (`end`): a map with another worker URL or count ends it at once.
     if (pool?.end && (pool.key !== key || pool.count !== count)) endPool(pool);
     if (!pool || pool.key !== key) {
-        // (The scripts of `importScriptInWorkers` run in each new worker before its first tile.)
-        const mine: Pool = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o))).then(ws => (mine.ws = ws, poolStarts.f?.(ws, partUrls(o)), ws))};
-        mine.workers.catch(() => { if (pool === mine) pool = null; });
+        const mine: Pool = pool = {key, count, users: 0, workers: Promise.all(Array.from({length: count}, () => startWorker(o)))};
+        // (The scripts of `importScriptInWorkers` run in each new worker before its first tile. This is the first reaction
+        // to the pool, so that `ws` is set before the messages of the maps that connected while the workers started.)
+        mine.workers.then(ws => { mine.ws = ws; poolStarts.f?.(ws, partUrls(o)); }, () => { if (pool === mine) pool = null; });
     }
     const mine = pool;
-    // The map counts itself and clears the timer before the await, so that the release of another map in that time does
-    // not set a timer that ends the workers of this one. A pool that does not start gives the count back.
+    // The map counts itself and clears the timer at once, so that the release of another map while the workers start
+    // does not set a timer that ends them. (A pool that does not start is shared no more, and its count does not matter.)
     clearTimeout(mine.end);
     mine.end = undefined;
     mine.users++;
-    let workers: Worker[];
-    try { workers = await mine.workers; } catch (e) { mine.users--; throw e; }
-    let ports: MessagePort[] = [], ids: number[] = [];
+    let ports: MessagePort[] = [], ids: number[] = [], local: MessagePort[] = [], released = false;
     const parts = partUrls(o);
+    /** Runs `f` with the workers: at once when they are ready, and else when they are, in the order of the calls. */
+    const each = (f: (ws: Worker[]) => void, failed = () => {}) => mine.ws ? f(mine.ws) : void mine.workers.then(f, failed);
     // The tile-worker end of a port that went to an engine worker can only be closed by the tile worker (#838).
-    const drop = () => { for (const id of ids) for (const w of workers) w.postMessage({role: 'drop', id}); };
+    const drop = () => {
+        const old = ids;
+        for (const p of local.splice(0)) p.close();
+        each(ws => { for (const id of old) for (const w of ws) w.postMessage({role: 'drop', id}); });
+    };
     return {
+        ready: mine.workers,
         connect() {
             drop();
             // Each map talks to each worker over its own channel, so their styles and requests stay separate.
-            ids = workers.map(() => ++channels);
+            const chs = Array.from({length: mine.count}, () => new MessageChannel()), now = ids = chs.map(() => ++channels), current = () => !released && ids === now;
             // (The parts that the page fetches for this style go to each worker when they arrive; the worker waits for them.)
-            const coming = partsComing(o, workers);
-            ports = workers.map((w, i) => { const ch = new MessageChannel(); w.postMessage({role: 'tiles', port: ch.port1, id: ids[i], parts, coming, ref: pageReferrer()}, [ch.port1]); return ch.port2; });
-            return ports;
+            each(ws => { const coming = partsComing(o, ws); ws.forEach((w, i) => w.postMessage({role: 'tiles', port: chs[i].port1, id: now[i], parts, coming, ref: pageReferrer()}, [chs[i].port1])); },
+                () => { if (current()) void import('./engine-entry.ts').then(m => { if (current()) for (const c of chs) { local.push(c.port1); m.serveTiles(c.port1); } }); });
+            return ports = chs.map(c => c.port2);
         },
         // WebKit can hold a message on the port of a worker that has been idle for a few seconds for about a second
         // (#824). A message to the worker itself wakes it, and the message on the port then arrives at once. The map
         // wakes the workers when it asks a query, so that a `click` listener has the features in time.
-        wake() { for (const w of workers) w.postMessage(0); },
+        wake() { for (const w of mine.ws ?? []) w.postMessage(0); },
         /** Tells the workers about the parts that the page fetches after they started (`setProjection` to the globe), so that each does not fetch them itself. */
-        parts() { const coming = partsComing(o, workers); for (const w of workers) w.postMessage({coming}); },
+        parts() { each(ws => { const coming = partsComing(o, ws); for (const w of ws) w.postMessage({coming}); }); },
         release() {
+            released = true;
             for (const p of ports) { try { p.postMessage({type: 'close'}); p.close(); } catch { /* already transferred to the engine worker */ } }
             drop();
             // The pool lives `keepWorkers` ms after its last map, for the next map of the page. A pool that a map with another

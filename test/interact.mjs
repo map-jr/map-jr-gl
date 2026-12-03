@@ -4784,6 +4784,48 @@ for (const mode of renderers) {
         check('[main] with four tile workers, queries after refreshTiles see the new tile, and a tile on the map is not requested again for a query',
             fresh.before.every(n => n === 5) && fresh.during.every(n => n === 1) && fresh.after.every(n => n === 1) && fresh.requestsBefore === 1 && fresh.requestsForQueries === 0, JSON.stringify(fresh));
     }
+    // #1108: the engine starts as soon as the style is resolved, and the tile workers join when they are ready. The tile
+    // workers of this map say `hello` only when the page lets them (the engine worker, made after them, starts at once):
+    // the first frame comes before that and has the background, and the tiles come after it. Tile workers that cannot
+    // start give a map that builds its tiles on this thread, with one warning.
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), file = JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js');
+            const blob = code => URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+            const held = blob(`const post = self.postMessage.bind(self); let go = false, hello; self.postMessage = (m, t) => m && m.type === 'hello' && !go ? void (hello = m) : post(m, t);
+                new BroadcastChannel('go-1108').onmessage = () => { go = true; if (hello) post(hello); }; importScripts(${file});`);
+            const broken = blob(`setTimeout(() => { throw new Error('no start 1108'); }, 300);`), free = blob(`importScripts(${file});`);
+            const style = {version: 8, sources: {a: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-90, -60], [90, -60], [90, 60], [-90, 60], [-90, -60]]]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f00'}}, {id: 'a', type: 'fill', source: 'a', paint: {'fill-color': '#0f0'}}]};
+            const make = createWorker => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+                const m = new mod.Map({container: el, renderer, tileWorkers: 2, center: [0, 0], zoom: 1, attributionControl: false, fadeDuration: 0, style, createWorker});
+                // (The canvas is read in the frame of the event: the drawing buffer of the main renderer is cleared after it.)
+                const pixel = () => { const g = Object.assign(document.createElement('canvas'), {width: 200, height: 150}).getContext('2d'); g.drawImage(m.getCanvas(), 0, 0, 200, 150); return Array.from(g.getImageData(100, 75, 1, 1).data).slice(0, 3).join(); };
+                const idle = () => new Promise(res => { if (m.loaded()) return res(true); m.once('idle', () => res(true)); setTimeout(() => res(false), 20000); });
+                return {m, el, pixel, idle};
+            };
+            // (Each map makes its own pool: its `createWorker` is new. The first two workers that it makes are its tile workers.)
+            let n = 0;
+            const a = make(() => new Worker(n++ < 2 ? held : free));
+            const first = await new Promise(res => { a.m.once('render', () => res({pixel: renderer === 'main' ? a.pixel() : 'worker', tiles: a.m.areTilesLoaded()})); setTimeout(() => res(null), 5000); });
+            new BroadcastChannel('go-1108').postMessage(1);
+            const idle = await a.idle(), after = await new Promise(res => { a.m.once('render', () => res(a.pixel())); a.m.triggerRepaint(); });
+            a.m.remove(); a.el.remove();
+            const warns = [], warn = console.warn;
+            console.warn = (...w) => { warns.push(String(w[0])); warn(...w); };
+            const b = make(() => new Worker(broken));
+            const fell = await b.idle(), shown = await new Promise(res => { b.m.once('render', () => res(b.pixel())); b.m.triggerRepaint(); });
+            const found = (await b.m.queryRenderedFeatures([100, 75], {layers: ['a']})).length;
+            console.warn = warn;
+            b.m.remove(); b.el.remove();
+            return {first, idle, after, renderer: a.m.renderer, fell, shown, found, fellRenderer: b.m.renderer, warns: warns.filter(w => w.includes('E22148')).length};
+        }, mode);
+        check(`[${mode}] the first frame comes before the tile workers are ready, with the background, and the tiles come when they are (#1108)`,
+            r.first && (mode === 'worker' || r.first.pixel === '255,0,0') && r.first.tiles === false && r.idle && (mode === 'worker' || r.after === '0,255,0'), JSON.stringify(r));
+        check(`[${mode}] tile workers that cannot start give a map that builds its tiles on the main thread, with one warning (#1108)`,
+            r.fell && r.fellRenderer === 'main' && r.shown === '0,255,0' && r.found === 1 && r.warns === 1, JSON.stringify(r));
+    }
     // once('idle') inside a `load` listener that adds a source (#247): the idle comes after the source is loaded, and
     // a query then finds its feature, as in MapLibre GL JS.
     {

@@ -135,6 +135,10 @@ from the URL of the file and has 30 s, which include the download, because the p
 arrives. On a network of 500 kbit/s with 400 ms of latency, three workers need about 12 s to load an uncompressed
 file. The map then falls back to the main thread when the 30 s pass.
 
+The map does not wait for the tile workers before its first frame: it draws the background while they start, and
+the tiles come when the workers are ready. When the tile workers cannot start, the map builds the tiles on the main
+thread from then on.
+
 With `renderer: 'auto'`, a browser that cannot draw WebGL2 in a worker gets no warning.
 [Browser support](browser-support.md#what-each-renderer-needs) lists what each renderer needs.
 

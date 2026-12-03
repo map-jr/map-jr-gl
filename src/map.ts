@@ -10,9 +10,8 @@ import {layerRules} from './rules.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from './engine.ts';
 import type {QueriedFeature, QuerySet} from './query.ts';
 import type {ProjectionSpecification, ResourceType} from './compat-types.ts';
-import type {TileBackend} from './tiles.ts';
 import type {AttributionOptions, GeoJSONGeometry, Renderer, SpriteInput} from './host.ts';
-import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, type LoadOptions} from './loader.ts';
+import {acquireTileWorkers, defaults as loadDefaults, pageReferrer, partUrls, partsComing, poolStarts, prefetchParts, startWorker, type LoadOptions, type TilePool} from './loader.ts';
 import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from './markers.ts';
 import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Control, type ControlPosition} from './controls.ts';
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
@@ -247,7 +246,7 @@ export class Map {
     private inputCleanup: (() => void)[] = [];
     /** The last `easeTo` (or `flyTo`) and when it was sent, for a fall back from the worker before it drew (#777). */
     private eased?: {c: Command; at: number};
-    private tilePool?: {connect(): MessagePort[]; wake(): void; parts(): void; release(): void};
+    private tilePool?: TilePool;
     private removed = false;
     private beforeStyle: (() => void)[] = [];
     protected imageNames = new Set<string>();
@@ -424,7 +423,10 @@ export class Map {
         // once the style and the workers are ready (#325). A map that cannot start the worker renderer loads the chunk as
         // soon as it knows that. (`startMainEngine` imports the same module again: the browser fetches it once.)
         const preload = () => void import('./engine-entry.ts').catch(() => {});
-        const pool = acquireTileWorkers(o).catch((err: Error) => {
+        // (The map does not wait for them: the engine starts as soon as the style is resolved, and the workers join when
+        // they are ready, #1108. Without them, this thread builds the tiles: see `acquireTileWorkers`.)
+        const pool = acquireTileWorkers(o);
+        pool.ready.catch((err: Error) => {
             preload();
             console.warn(`[map-jr-gl] E22148 Workers are unavailable (${err.message}); running on the main thread. ` +
                 'If the worker file is not next to the library, pass `workerUrl` or `createWorker`, or use the standalone build.');
@@ -435,7 +437,7 @@ export class Map {
         const engine = want !== 'main' && 'transferControlToOffscreen' in this.canvas ? startWorker(o).catch(() => null) : null;
         if (engine) engine.then(w => w || preload()); else preload();
         // (When the style fails, or the map is removed, the workers of this start are given back.)
-        const giveBack = () => { pool.then(p => p?.release()); engine?.then(w => w?.terminate()); };
+        const giveBack = () => { pool.release(); engine?.then(w => w?.terminate()); };
         let raw: any, turn: number;
         this.starting = true;
         do {
@@ -492,16 +494,13 @@ export class Map {
             requests: this.rulesSent ? this.requestRules() : undefined, early, noExpiry: this.noExpiry(), bySource: this.bySource,
         };
 
-        const tiles = await pool;
         let engineWorker = await engine;
         if (this.removed) { giveBack(); return; }
-        this.tilePool = tiles || undefined;
-        const ports = this.tilePool?.connect() ?? [];
-        // (An engine in a worker needs the tile workers: without them the engine runs on this thread. A projection of
-        // `addProjection` runs the converter, a function of this page, so its map draws on this thread too, unless it
-        // reprojects Mercator tiles and has a `definition`, from which the engine worker makes the converter.)
+        const ports = (this.tilePool = pool).connect();
+        // (A projection of `addProjection` runs the converter, a function of this page, so its map draws on this thread,
+        // unless it reprojects Mercator tiles and has a `definition`, from which the engine worker makes the converter.)
         const own = this.mainOnly();
-        if (!ports.length || own) { engineWorker?.terminate(); engineWorker = null; if (typeof own == 'string' && ports.length) this.fellBack(own); }
+        if (own) { engineWorker?.terminate(); engineWorker = null; if (typeof own == 'string') this.fellBack(own); }
         if (engineWorker) {
             const off = this.canvas.transferControlToOffscreen(), w = engineWorker;
             // (The scripts of `importScriptInWorkers` run in the engine worker too, before the style: they set the projection handler.)
@@ -522,7 +521,7 @@ export class Map {
                 this.watchTurn++; // (the watch of the worker must not count while the engine chunk loads; #146)
                 w.terminate();
                 // (The ports went to the worker and end with it. New ones keep the tiles in the tile workers; #812.)
-                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, rasterFade: this.rasterFade()}, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll}, this.tilePool?.connect() ?? []).then(() => {
+                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, rasterFade: this.rasterFade()}, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll}, this.tilePool!.connect()).then(() => {
                     if (this.removed) return;
                     this.ready = true;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
@@ -769,11 +768,10 @@ export class Map {
 
     /** Runs the engine on this thread. Its code is a separate chunk, fetched only when this path is taken. */
     private async startMainEngine(canvas: HTMLCanvasElement, options: import('./engine.ts').EngineOptions, ports: MessagePort[]) {
-        const {Engine, LocalBackend, PortBackend} = await import('./engine-entry.ts');
+        const {Engine, PortBackend} = await import('./engine-entry.ts');
         if (this.removed) return;
-        const backends: TileBackend[] = ports.length ? ports.map(p => new PortBackend(p)) : [new LocalBackend()];
         let engine: InstanceType<typeof Engine>;
-        try { engine = new Engine(canvas, options, backends, e => this.onEngineEvent(e)); } catch (cause) { throw this.cannotShow(cause as Error); }
+        try { engine = new Engine(canvas, options, ports.map(p => new PortBackend(p)), e => this.onEngineEvent(e)); } catch (cause) { throw this.cannotShow(cause as Error); }
         this.send = c => engine.command(c);
         this.renderer = 'main';
     }
