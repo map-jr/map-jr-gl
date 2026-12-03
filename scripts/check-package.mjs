@@ -17,6 +17,7 @@ import {cpSync, mkdirSync, readFileSync, rmSync, statSync} from 'node:fs';
 import {SourceMap} from 'node:module';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {srcBase} from './src-files.mjs';
 
 const root = path.resolve(import.meta.dirname, '..'), out = path.join(root, '.cache/package'), failures = [];
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -109,8 +110,8 @@ for (const file of [...packed].filter(f => /^dist\/[^/]+\.js$/.test(f))) {
             const entry = map.findEntry(i, m.index);
             if (!entry.originalSource) { failures.push(`${mapFile} has no entry for the string "${m[2]}" of ${file}`); continue; }
             const source = path.resolve(root, path.dirname(mapFile), entry.originalSource.replace(/^file:\/\//, ''));
-            // (Only the files of the library: the build changes nothing in the files of a dependency.)
-            if (path.dirname(source) !== path.join(root, 'src')) continue;
+            // (Only the files of the library, in src/ or a subfolder of it: the build changes nothing in the files of a dependency.)
+            if (!srcBase(source)) continue;
             if (!sources.has(source)) sources.set(source, readFileSync(source, 'utf8').split('\n'));
             // (The minifier copies the value of a constant to where another file uses it. Such a string is not in the file.)
             if (!sources.get(source).some(l => l.includes(m[2]))) continue;

@@ -125,5 +125,28 @@ for (const file of [...docs, ...readdirSync(path.join(root, 'examples'), {recurs
     });
 }
 
+// 9. Each path src/….ts that a document, a script or a file of src/ names is a file that exists, so that a file that
+// moves to another folder or gets another name leaves no stale path (#104). A path written from a script (`../src/x.ts`)
+// counts from the root. A path of another project, which can have a folder src/ too, is in OTHER_PROJECTS with the
+// name of the file that names it. (This file is not read: its own examples are not paths.)
+const OTHER_PROJECTS = new Set([
+    'similarity-scan.md src/types.ts', // of maplibre-contour
+    'maplibre-differences.md src/ui/default_locale.ts', // of MapLibre GL JS
+    'map.ts src/ui/handler/mouse.ts', // of MapLibre GL JS
+]);
+const filesOf = dir => readdirSync(path.join(root, dir), {recursive: true}).map(f => dir + '/' + f.split(path.sep).join('/'));
+const naming = [...docs, 'CLAUDE.md', 'CONTRIBUTING.md', 'build.mjs', ...filesOf('scripts').filter(f => /\.(mjs|js|ts)$/.test(f) && f !== 'scripts/check-consistency.mjs'), ...filesOf('src').filter(f => f.endsWith('.ts'))];
+let srcPaths = 0;
+for (const file of naming.filter(f => existsSync(path.join(root, f)))) {
+    read(file).split('\n').forEach((line, i) => {
+        for (const [written] of line.matchAll(/(?<![\w./@-])(?:\.\.\/)*src\/(?:[\w-]+\/)*[\w.-]+\.ts\b/g)) {
+            const at = written.replace(/^(\.\.\/)+/, '');
+            srcPaths++;
+            if (!existsSync(path.join(root, at)) && !OTHER_PROJECTS.has(`${path.basename(file)} ${at}`))
+                fail(`${file}:${i + 1}`, `names ${written}, and ${at} does not exist. Write the path that the file has now, or add the path to OTHER_PROJECTS in scripts/check-consistency.mjs when it is a file of another project.`);
+        }
+    });
+}
+
 if (failures.length) { console.error('FAIL  the parts of the project do not agree:\n' + failures.map(f => '  - ' + f).join('\n')); process.exit(1); }
-console.log(`ok    consistency: ${spec.length} fields of the description, ${fields(host, 'MapInstance').length} members of the map, ${docs.length} documents`);
+console.log(`ok    consistency: ${spec.length} fields of the description, ${fields(host, 'MapInstance').length} members of the map, ${docs.length} documents, ${srcPaths} paths of src/`);

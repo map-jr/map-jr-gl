@@ -14,10 +14,11 @@
 // Add a name here only when no browser object has a property with that name.
 //
 //   node scripts/private-names.mjs      prints the names that the build shortens
-import {readdirSync, readFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import MagicString from 'magic-string';
+import {srcBase, srcFiles, srcPath} from './src-files.mjs';
 import {pathToFileURL} from 'node:url';
 
 // (On Windows, a module can be imported by a file URL only, not by a path with a drive letter.)
@@ -69,7 +70,7 @@ function uses(code, file) {
 /** The names that are safe to shorten, each with its short name. The most used names get the shortest ones. */
 export function privateNames(dir = src, internal = INTERNAL) {
     const count = new Map(), declared = new Set(), other = new Set(), strict = new Set(), members = new Set(), exports = new Map(), webgl = new Set();
-    for (const f of readdirSync(dir).filter(f => f.endsWith('.ts'))) {
+    for (const f of srcFiles(dir)) {
         const u = uses(readFileSync(path.join(dir, f), 'utf8'), f);
         for (const e of u.exported) if (!exports.has(e)) exports.set(e, f);
         for (const s of u.sites) { count.set(s.name, (count.get(s.name) ?? 0) + 1); if (s.declared) declared.add(s.name); }
@@ -166,8 +167,13 @@ export function shortenShaderLocals(code, files = [code]) {
         : '`' + text.split(hole).map((part, i) => i % 2 ? part : part.replace(words, name => short.get(name))).join('') + '`') : code;
 }
 
-/** The files that have shaders. */
+/** The files that have shaders, by file name, in src/ or a subfolder of it. */
 const SHADER_FILES = ['gl.ts', 'terrain.ts', 'globe.ts', 'layers-more.ts', 'reproject.ts'];
+const shaderPaths = () => SHADER_FILES.map(f => {
+    const at = srcPath(f, src);
+    if (!at) throw new Error(`[map-jr-gl] private-names: src/ has no file ${f}. Change SHADER_FILES in scripts/private-names.mjs.`);
+    return path.join(src, at);
+});
 
 /**
  * The Vite plugins: the first renames the members in each file of src/ before the file is compiled, and the second
@@ -175,14 +181,14 @@ const SHADER_FILES = ['gl.ts', 'terrain.ts', 'globe.ts', 'layers-more.ts', 'repr
  * the right lines of src/.
  */
 export function shortenPrivateNames(dir = src, internal = INTERNAL) {
-    const short = privateNames(dir, internal), map = (edited, id) => ({code: edited.toString(), map: edited.generateMap({source: id, hires: true})});
+    const short = privateNames(dir, internal), shaders = shaderPaths(), map = (edited, id) => ({code: edited.toString(), map: edited.generateMap({source: id, hires: true})});
     return [{
         name: 'shorten-private-names',
         enforce: 'pre',
         transform(code, id) {
             const file = id.split('?')[0];
-            // (Vite gives a path with forward slashes on each system.)
-            if (!file.endsWith('.ts') || path.resolve(path.dirname(file)) !== path.resolve(dir)) return null;
+            // (Vite gives a path with forward slashes on each system. A file of a subfolder of `dir` is renamed too.)
+            if (!file.endsWith('.ts') || !srcBase(file, dir)) return null;
             const u = uses(code, file), edited = new MagicString(code);
             for (const s of [...u.sites, ...u.loose.filter(l => internal.includes(l.name))]) if (short.has(s.name)) edited.overwrite(s.start, s.end, short.get(s.name));
             return map(edited, id);
@@ -191,9 +197,9 @@ export function shortenPrivateNames(dir = src, internal = INTERNAL) {
         name: 'shorten-shader-names',
         enforce: 'pre',
         transform(code, id) {
-            if (!SHADER_FILES.some(f => path.resolve(id.split('?')[0]) === path.join(src, f))) return null;
+            if (!shaders.includes(path.resolve(id.split('?')[0]))) return null;
             // The renaming keeps each line on its line, so the source map is made line by line.
-            const files = SHADER_FILES.map(f => readFileSync(path.join(src, f), 'utf8'));
+            const files = shaders.map(f => readFileSync(f, 'utf8'));
             const edited = new MagicString(code), after = shortenShaderLocals(shortenShaderNames(code, files), files.map(f => shortenShaderNames(f, files))).split('\n');
             let at = 0;
             code.split('\n').forEach((line, i) => { if (line !== after[i] && line.length) edited.overwrite(at, at + line.length, after[i]); at += line.length + 1; });

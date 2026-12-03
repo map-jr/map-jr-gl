@@ -1,9 +1,11 @@
 // The plugin gl-constants of build.mjs: each read of a WebGL constant from the context becomes its number (#1767).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, readdirSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 // @ts-expect-error a script without type declarations
 import {inlineGlConstants, GL_CONSTANTS} from '../../scripts/gl-constants.mjs';
+// @ts-expect-error a script without type declarations
+import {srcFiles} from '../../scripts/src-files.mjs';
 
 const apply = (code: string) => {
     let out = code;
@@ -32,5 +34,5 @@ test('the built worker file reads no WebGL constant from the context', () => {
 });
 
 test('every constant that src/ reads is in the table', () => {
-    for (const f of readdirSync('src').filter(f => f.endsWith('.ts'))) inlineGlConstants(readFileSync('src/' + f, 'utf8'));
+    for (const f of srcFiles()) inlineGlConstants(readFileSync('src/' + f, 'utf8'));
 });
