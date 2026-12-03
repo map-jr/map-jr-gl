@@ -257,6 +257,7 @@ more information, and run your own tests before you use the library for importan
 The license is MIT. See [LICENSE](LICENSE).
 
 The library follows [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (BSD-3-Clause) but contains none of
-its files. A [similarity scan](docs/development/similarity-scan.md) of the source against MapLibre GL JS 6.17.0 and the other
-projects found no copied block. [Acknowledgements](ACKNOWLEDGEMENTS.md) lists the projects that this library uses or follows.
+its files. A [similarity scan](docs/development/similarity-scan.md) of the source against MapLibre GL JS 6.20.0 and the other
+projects (2026-12-03) found three blocks that look copied without a notice (two in the globe code and one in the
+GeoJSON simplification), which are open for review; the page has the result. [Acknowledgements](ACKNOWLEDGEMENTS.md) lists the projects that this library uses or follows.
 [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) contains their license texts.

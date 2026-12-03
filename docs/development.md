@@ -684,8 +684,13 @@ the tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or ma
 
    `pnpm test:package` packs the tarball and checks it (see [Commands](#commands)). The last command prints the text
    of the release, and it fails when `CHANGELOG.md` has no section for the version.
-7. **Merge** the pull request with squash when `CI` is green. Who may merge it is in [CLAUDE.md](../CLAUDE.md).
-8. **Read the result** of the workflow `Release` for the merge commit. When it fails before `npm publish`, nothing
+7. **Run the similarity scan** on the commit to release, as [the page of the scan](development/similarity-scan.md)
+   describes (about ten minutes, and it uploads nothing). Update the versions in its table, and add the date, the
+   commit, the longest similar runs and what each is to the page in the release pull request. For a block that looks
+   copied without its notice, add the notice to `ACKNOWLEDGEMENTS.md` and `THIRD-PARTY-LICENSES.md`, or rewrite the
+   block, in a pull request that merges before the release. When the owner has not decided yet, the release waits.
+8. **Merge** the pull request with squash when `CI` is green. Who may merge it is in [CLAUDE.md](../CLAUDE.md).
+9. **Read the result** of the workflow `Release` for the merge commit. When it fails before `npm publish`, nothing
    was published: fix the cause in a pull request, and the merge of that pull request runs the workflow again (or
    start it by hand from the Actions tab with "Run workflow").
 
