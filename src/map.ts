@@ -1014,8 +1014,13 @@ export class Map {
             });
         }
         else if (e.type === 'error' && e.flat) { flats.delete(e.flat); this.projectionWarned.add('name'); void this.globeReady(); this.restyle(false); this.fire('error', {error: new Error(e.message)}); }
-        else if (e.type === 'error') this.fire('error', {error: Object.assign(new Error(e.message), e.status == null ? {} : {status: e.status, url: e.url}), ...e.source && {sourceId: e.source}});
+        else if (e.type === 'error') {
+            const error = Object.assign(new Error(e.message), e.status == null ? {} : {status: e.status, url: e.url});
+            if (e.glyphs) this.glyphsFailed(error); else this.fire('error', {error, ...e.source && {sourceId: e.source}});
+        }
     }
+    /** A glyph file did not load (once for each file): the main entry fires `error`, and the compat entry warns (#2951). */
+    protected glyphsFailed(error: Error) { this.fire('error', {error}); }
 
     // ---- events ----
     /**

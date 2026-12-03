@@ -96,7 +96,9 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
 - A glyph file (`glyphs` of the style) whose request fails fires `error` once, also for a 404, and the labels draw
   its characters with the fonts of the device. The map is idle without the file. A network error or an HTTP status
   5xx requests the file again after 0.5 s, 1 s and 2 s, and then every 15 s, up to 12 times. These requests run in
-  the background and fire no `error`. When one of them loads the file, the labels are drawn with its glyphs.
+  the background and fire no `error`. When one of them loads the file, the labels are drawn with its glyphs. The
+  compat entry (`@map-jr/map-jr-gl/maplibre-compat`) fires no `error` for a glyph file: it writes one warning to the
+  console for each file that fails, and it requests the file again in the same way.
 - `data` fires with each `styledata` and `sourcedata`, and `dataloading` with each `styledataloading` and
   `sourcedataloading`. `styledata` has `dataType: 'style'`.
 - When new data of a GeoJSON source starts to load, `sourcedataloading` and `dataloading` have `sourceId`,

@@ -133,7 +133,7 @@ export type EngineEvent =
     | {type: 'result'; id: number; value?: unknown; error?: string}
     /** `later`: a name after the first of a `coalesce` of images, which the page gives when it is an image of the style (#2827). */
     | {type: 'imagemissing'; name: string; later?: boolean}
-    | {type: 'error'; message: string; source?: string; /** The projection of `addProjection` whose GLSL does not compile: the page forgets it too. */ flat?: string; /** For a failed request: its HTTP status (0 when it got no response) and URL. */ status?: number; url?: string}
+    | {type: 'error'; message: string; source?: string; /** The projection of `addProjection` whose GLSL does not compile: the page forgets it too. */ flat?: string; /** For a failed request: its HTTP status (0 when it got no response) and URL. */ status?: number; url?: string; /** A glyph file that failed: the compat entry warns instead of firing `error` (#2951). */ glyphs?: boolean}
     /** After `tileReport`: a step of a tile (`req`, `ans`, `up`, `miss`, `fail`, `drop`, `rebuild`), or, with `kind` `frame`, the tile slots of the view in a frame. `t`: the engine's clock, in ms. */
     | {type: 'tile'; key: string | string[]; kind: string; t: number; error?: string}
     /** After `tileLoads`: the tile `key` (`source|z/x/y`) has loaded. */
@@ -420,8 +420,8 @@ export class Engine {
         this.atlas.flush = () => this.renderer.glyphs(this.atlas);
         this.atlas.fetchGlyphs = withTimeout(this.fetchAs('Glyphs'));
         this.atlas.onGlyphs = () => this.glyphsArrived();
-        // (A glyph file that failed is reported once, and the atlas requests it again. MapLibre GL JS 6.20 only warns in the console and keeps the failure.)
-        this.atlas.onGlyphsError = err => this.emit({type: 'error', message: String(err.message), ...failed(err)});
+        // (A glyph file that failed is reported once, and the atlas requests it again (#2951).)
+        this.atlas.onGlyphsError = err => this.emit({type: 'error', message: String(err.message), glyphs: true, ...failed(err)});
         this.tr.width = o.width;
         this.tr.height = o.height;
         this.dpr = o.dpr;

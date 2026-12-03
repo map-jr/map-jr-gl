@@ -301,10 +301,12 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - **MapLibre GL JS:** The labels draw the characters of the file with the fonts of the device, and the console has a
   warning for each character. The map fires no `error`, and it does not request the file again until the style
   changes (MapLibre GL JS 6.20).
-- **This library:** The labels draw the characters with the fonts of the device too, and the first failure fires
-  `error` once for the file. A network error or an HTTP status 5xx requests the file again in the background after
-  0.5 s, 1 s and 2 s, and then every 15 s, up to 12 times. When one of these requests loads the file, the labels are
-  drawn with its glyphs. A status 4xx is final.
+- **This library:** The labels draw the characters with the fonts of the device too. The compat entry fires no `error`,
+  as in MapLibre GL JS, and writes one warning for each file that fails, with its URL and the reason (for example
+  `HTTP 503`). The main entry (`@map-jr/map-jr-gl`) fires `error` once for each file instead.
+- In both entries, a network error or an HTTP status 5xx requests the file again in the background after 0.5 s, 1 s
+  and 2 s, and then every 15 s, up to 12 times. When one of these requests loads the file, the labels are drawn with
+  its glyphs. MapLibre GL JS does not request the file again. A status 4xx is final.
 
 ### A tile that expires
 
