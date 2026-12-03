@@ -1,0 +1,52 @@
+// A line of right-to-left text that the browser shapes is drawn with the direction of its paragraph, and a separator of
+// paragraphs ends a line in text with a right-to-left letter, as in the bidirectional algorithm of MapLibre GL JS
+// (#1794, #1795).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+
+(globalThis as any).OffscreenCanvas ??= class { getContext() { return {}; } };
+const {GlyphAtlas, EstimateShaper} = await import('../../src/labels/text.ts');
+
+/** A glyph atlas whose canvas records each text that it draws, with the direction that the canvas has then. */
+function atlas() {
+    const a = new GlyphAtlas('sans-serif') as any, drawn: [string, string][] = [];
+    const fake = (height: number) => {
+        const ctx: any = {canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', direction: 'inherit', textAlign: 'start', clearRect() {},
+            measureText: (t: string) => ({width: 10 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 10 * t.length, actualBoundingBoxAscent: 20, actualBoundingBoxDescent: 4}),
+            fillText: (t: string) => drawn.push([t.replace('‏', ''), ctx.direction])};
+        return ctx;
+    };
+    a.ctx = fake(128); a.newContext = fake;
+    return {a, drawn};
+}
+const font = '600|Open Sans|Open Sans';
+
+test('a line of a right-to-left paragraph that starts with a Latin word is drawn from right to left (#1795)', () => {
+    const {a, drawn} = atlas();
+    const s = a.shape('المكتب الرئيسي Main Office شارع النيل', font, 9, 0);
+    assert.deepEqual(s.lines.map((l: any) => l.text), ['المكتب الرئيسي Main', 'Office شارع النيل']);
+    const dir = (t: string) => drawn.filter(([d]) => d === t).map(([, k]) => k);
+    assert.deepEqual(dir('المكتب الرئيسي Main'), ['rtl']);
+    assert.deepEqual(dir('Office شارع النيل'), ['rtl'], 'the direction comes from the paragraph, not from the line');
+    // (A line with right-to-left letters and spaces only is drawn as before: its order is the same in both directions.)
+    a.shape('شارع النيل', font, 9, 0);
+    assert.deepEqual(dir('شارع النيل'), ['ltr']);
+});
+
+test('a line of a left-to-right paragraph with an Arabic word is drawn from left to right (#1795)', () => {
+    const {a, drawn} = atlas();
+    a.shape('Main شارع', font, 20, 0);
+    assert.deepEqual(drawn.filter(([t]) => t === 'Main شارع').map(([, k]) => k), ['ltr']);
+});
+
+test('a separator of paragraphs ends a line of text with a right-to-left letter, and the next paragraph has its own direction (#1794)', () => {
+    const s = new EstimateShaper();
+    const lines = (text: string) => s.shape(text, font, 20, 0).lines.map(l => l.text);
+    assert.deepEqual(lines('مكتبة Maktabat\x1C al-Iskandariyah'), ['مكتبة Maktabat', 'al-Iskandariyah']);
+    assert.deepEqual(lines('مكتبة one\x1Dtwo\x1Ethree\x85four\u2029five'), ['مكتبة one', 'two', 'three', 'four', 'five']);
+    // (MapLibre GL JS splits the paragraphs only in text that has a right-to-left letter: other text does not break there.)
+    assert.deepEqual(lines('Maktabat\x1Cal-Iskandariyah'), ['Maktabatal-Iskandariyah']);
+    const {a, drawn} = atlas();
+    a.shape('Some\x1Cمكتبة Main', font, 20, 0);
+    assert.deepEqual(drawn.filter(([t]) => t === 'مكتبة Main').map(([, k]) => k), ['rtl']);
+});
