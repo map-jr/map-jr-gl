@@ -172,8 +172,8 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ### A symbol layer at its minzoom while the camera zooms in
 
-- **MapLibre GL JS:** A tile of a level below the `minzoom` of a layer (rounded down) does not have that layer. While the camera zooms in past the `minzoom`, the labels of the layer show when the tiles of that level have arrived, which was 0.23 to 0.31 levels past it in a zoom of the style Liberty.
-- **This library (both entries):** While the camera zooms in, the labels of a symbol layer whose `minzoom` the camera passes show when the zoom is 0.25 levels past the `minzoom`, or when the camera stops. At rest, and in a movement that stays at or above the `minzoom`, the layer shows from its `minzoom`. Icons without text that always show (`icon-allow-overlap` with no `text-field`, at a point) show from the `minzoom` while the camera zooms in, too.
+- **MapLibre GL JS:** A tile of a level below the `minzoom` of a layer (rounded down) does not have that layer. While the camera zooms in, the labels of the layer show from its `minzoom` once the tiles of that level have arrived. In a zoom of the style Liberty, they arrived when the zoom was 0.23 to 0.31 levels past the level.
+- **This library (both entries):** While the camera zooms in, the labels of a symbol layer whose `minzoom` the camera passes show at the `minzoom` rounded down plus 0.25, or at the `minzoom` when it is higher, or when the camera stops. A layer with a `minzoom` of 15 or 15.1 shows at 15.25, and one with a `minzoom` of 15.5 shows at 15.5, as in MapLibre GL JS. At rest, and in a movement that does not go below the `minzoom` rounded down, the layer shows from its `minzoom`. Icons without text that always show (`icon-allow-overlap` with no `text-field`, at a point) show from the `minzoom` while the camera zooms in, too.
 
 ### The icon of a label with text while the map moves
 
