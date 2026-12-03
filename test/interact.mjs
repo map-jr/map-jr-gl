@@ -2243,6 +2243,34 @@ for (const mode of renderers) {
         } finally { protos.forEach((p, i) => { p.postMessage = real[i]; }); }
     });
     check(`[${mode}] GeoJSON source: 50 calls of setData in a loop send only the last data`, many.one > 0 && many.fifty === many.one && many.drawn.join() === 'n49', JSON.stringify(many));
+    // The page sends the data of setData to an engine in a worker as the bytes of its JSON, not as a clone of its
+    // objects, which the engine would read and encode again (#2981). Data that JSON refuses (a cycle, a BigInt) still
+    // gives one error each, and data after it is drawn.
+    const asBytes = await page.evaluate(async () => {
+        const m = window.map, source = m.getSource('zones'), wait = ms => new Promise(r => setTimeout(r, ms));
+        const point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});
+        const posts = [], errors = [], onError = e => errors.push(String(e.error?.message ?? e.error).slice(0, 60));
+        const real = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (msg, ...rest) { if (msg?.type === 'geojson') posts.push({bytes: msg.bytes instanceof Uint8Array, data: msg.data !== undefined}); return real.call(this, msg, ...rest); };
+        m.on('error', onError);
+        try {
+            await source.setData({type: 'FeatureCollection', features: [point('bytes')]});
+            await wait(300);
+            const drawn = (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name).join();
+            const sent = posts.splice(0);
+            const cycle = {type: 'FeatureCollection', features: [point('cycle')]}; cycle.features[0].properties.self = cycle;
+            source.setData(cycle);
+            await wait(500);
+            source.setData({type: 'FeatureCollection', features: [{...point('big'), properties: {name: 'big', n: 1n}}]});
+            await wait(500);
+            await source.setData({type: 'FeatureCollection', features: [point('after')]});
+            await wait(300);
+            const after = (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name).join();
+            return {sent, drawn, errors, after};
+        } finally { Worker.prototype.postMessage = real; m.off('error', onError); }
+    });
+    check(`[${mode}] GeoJSON source: setData sends the bytes of its JSON to an engine worker, and data that JSON refuses gives an error (#2981)`,
+        asBytes.drawn === 'bytes' && asBytes.after === 'after' && asBytes.errors.length === 2 && (mode !== 'worker' || asBytes.sent.length > 0 && asBytes.sent.every(p => p.bytes && !p.data)), JSON.stringify(asBytes));
     // setData in the same task as addSource and addLayer is not lost: the data arrives before the engine knows the source (#244).
     const early = await page.evaluate(async () => {
         const m = window.map, point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});

@@ -66,7 +66,7 @@ export type Command =
     | {type: 'removeImage'; name: string}
     /** A new frame of a video or canvas source (the page makes it). The engine closes the bitmap. */
     | {type: 'frame'; source: string; image: ImageBitmap}
-    | {type: 'geojson'; source: string; data: unknown}
+    | {type: 'geojson'; source: string; data?: unknown; /** The JSON of the data, from a page whose engine is in a worker. */ bytes?: Uint8Array}
     /** Replaces the feature state of one source ("sourceLayer|id" -> state); its tiles are rebuilt in place. */
     /** The states of the features that changed (`null`: no state), or all states of the source with `replace`. */
     | {type: 'featureState'; source: string; states: FeatureStates; replace?: boolean}
@@ -1175,7 +1175,7 @@ export class Engine {
                 break;
             case 'geojson': {
                 const done = () => this.emit({type: 'geojsonDone', source: c.source});
-                const packed = packGeoJSON(c.data);
+                const bytes = c.bytes, packed = bytes ? () => bytes : packGeoJSON(c.data);
                 Promise.all(this.backends.map(b => b.setGeoJSON(c.source, c.data, this.style.sources[c.source]?.options, this.style.sources[c.source]?.maxzoom, packed))).then(done, done);
                 this.newData(c.source);
                 break;

@@ -370,7 +370,7 @@ export class LocalBackend implements TileBackend {
     loadImage(req: ImageRequest) { return this.builder.loadImage(req); }
     setRequests(rules: RequestRules, ask: Ask) { this.builder.setFetch(fetchWith(() => rules, ask)); }
     setStyle(layers: LayerJSON[], state?: Record<string, unknown>) { this.builder.setStyle(layers, state); }
-    setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number) { return this.builder.setGeoJSON(source, data, options, maxzoom); }
+    setGeoJSON(source: string, data: unknown, options?: GeoJSONOptions, maxzoom?: number, packed?: () => Uint8Array | null) { const bytes = data === undefined ? packed?.() : null; return this.builder.setGeoJSON(source, bytes ? JSON.parse(new TextDecoder().decode(bytes)) : data, options, maxzoom); }
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.builder.setFeatureState(source, states, replace); }
     setTemplates(templates: Record<string, string[]>) { this.builder.setTemplates(templates); }
     setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.builder.setContours(sources, ids, mlt, seeds); }
