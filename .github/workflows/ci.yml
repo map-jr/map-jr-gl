@@ -207,6 +207,24 @@ jobs:
       - name: Install the browser and its system packages
         shell: bash
         run: for i in 1 2 3 4 5; do pnpm exec playwright install --with-deps chromium && exit 0; echo "::warning::the install failed (attempt $i of 5)"; [ $i -lt 5 ] && sleep $((i * 60)); done; exit 1
+      # The browser draws Khmer text with a system font, in this library and in MapLibre GL JS, whose CI installs
+      # fonts-noto-core for its render tests. Without a Khmer font, the text is drawn unshaped (#1816).
+      # Only Noto Sans Khmer (SIL Open Font License 1.1) is taken from that package, so that no other test changes. It
+      # stays on the runner. The download comes from the Ubuntu mirror, with the same retry as the step above.
+      - name: Install a Khmer font
+        shell: bash
+        run: |
+          for i in 1 2 3 4 5; do
+            (cd "$RUNNER_TEMP" && apt-get download fonts-noto-core) && break
+            echo "::warning::the download failed (attempt $i of 5)"
+            if [ "$i" -eq 5 ]; then exit 1; fi
+            sleep $((i * 60))
+          done
+          dpkg-deb -x "$RUNNER_TEMP"/fonts-noto-core_*.deb "$RUNNER_TEMP/noto"
+          mkdir -p ~/.local/share/fonts
+          cp "$RUNNER_TEMP"/noto/usr/share/fonts/truetype/noto/NotoSansKhmer-*.ttf ~/.local/share/fonts/
+          fc-cache -f
+          fc-list :lang=km family | grep -q 'Noto Sans Khmer'
       - uses: actions/cache@v6
         with:
           path: .cache/maplibre-gl-js

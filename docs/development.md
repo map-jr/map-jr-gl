@@ -166,7 +166,9 @@ Each run also prints a line that starts with `CHANGED:` for a test whose status 
 tests at once load the machine and a test near a limit can move under that load only. The second result counts, and
 the run prints a line that starts with `AGAIN:` when it differs from the first. When more than 50 tests changed, none runs again, so that a change of many tests is not hidden. A test that is close to a limit can
 also have another status on another machine, because the fonts and the software renderer are not the same on each
-system (#1036). Commit the lines from the render job of CI, or from a run where each test of a `CHANGED:`
+system (#1036). The render job installs Noto Sans Khmer from the Ubuntu package `fonts-noto-core`, as the CI of MapLibre
+GL JS does, because the browser draws Khmer text with a system font. A machine without a Khmer font draws
+`regressions/mapbox-gl-native#11729` unshaped (#1816). Commit the lines from the render job of CI, or from a run where each test of a `CHANGED:`
 line that the change cannot reach was run alone at `main` and gave the same status.
 
 The six `real-world/*` tests draw the tiles of the package `@mapbox/mvt-fixtures`, which MapLibre's harness serves on
