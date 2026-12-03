@@ -89,7 +89,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ## MapLibre GL JS
 
 Map Jr. GL contains no files of MapLibre GL JS. Some methods and formulas follow MapLibre GL JS, and the built
-files contain one copied CSS rule of MapLibre GL JS 6.17.0, the rule for pseudo fullscreen (see `ACKNOWLEDGEMENTS.md`). The shader of the atmosphere on the globe (`HALO` in `src/globe.ts`) is a close translation of `atmosphere.fragment.glsl` of MapLibre GL JS 6.17, changed: the ray and the camera are in the space of the unit sphere, and the code is shortened. The prelude that custom layers get on the globe (`GLOBE` in `src/custom-layers.ts`) is a close translation of `_projection_globe.vertex.glsl` of MapLibre GL JS 6.17, changed: it is shortened and leaves out the antimeridian varying and the animation of the poles. The table of vertical punctuation and the code point ranges of upright and neutral characters of vertical text (`src/text.ts`) are copied from MapLibre GL JS 6.17. Its license text is here for these reasons.
+files contain one copied CSS rule of MapLibre GL JS 6.17.0, the rule for pseudo fullscreen (see `ACKNOWLEDGEMENTS.md`). The shader of the atmosphere on the globe (`HALO` in `src/globe.ts`) is a close translation of `atmosphere.fragment.glsl` of MapLibre GL JS 6.17, changed: the ray and the camera are in the space of the unit sphere, and the code is shortened. The prelude that custom layers get on the globe (`GLOBE` in `src/custom-layers.ts`) is a close translation of `_projection_globe.vertex.glsl` of MapLibre GL JS 6.17, changed: it is shortened and leaves out the antimeridian varying and the animation of the poles. The table of vertical punctuation and the code point ranges of upright and neutral characters of vertical text (`src/text.ts`) are copied from MapLibre GL JS 6.17. Two pieces of the globe camera in `src/globe.ts` (the handover of the pointer ray near the edge of the globe, and the solution for the scale that fits bounds against a side of the padding) are close translations of `vertical_perspective_camera_solver.ts` and `vertical_perspective_camera_motions.ts` of MapLibre GL JS 6.20. Its license text is here for these reasons.
 
 ```
 Copyright (c) 2023, MapLibre contributors
@@ -208,6 +208,28 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## geojson-vt
+
+The squared distance of a point to a segment (`segDist` in `src/geojson.ts`) is a close translation of `getSqSegDist` in `src/simplify.js` of [geojson-vt](https://github.com/mapbox/geojson-vt) 5.0.4.
+
+```
+ISC License
+
+Copyright (c) 2026, Mapbox
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
 ```
 
 ## cheap-ruler
