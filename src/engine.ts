@@ -968,6 +968,10 @@ export class Engine {
     command(c: Command) {
         const tr = this.tr;
         // Whatever was asked, report when the map has settled again, so callers can wait on any change.
+        // (A resize to the size that the canvas has changes nothing: `resize()` of the page and the observer of its
+        // container both send the size after one change. It gets no new canvas and no frame at once.)
+        const cv = this.canvas, sameSize = c.type === 'resize' && c.width === tr.width && c.height === tr.height && c.dpr === this.dpr && !!c.width && !!c.height
+            && cv.width === Math.max(1, Math.round(c.width * c.dpr)) && cv.height === Math.max(1, Math.round(c.height * c.dpr)) && !this.lost;
         if (c.type !== 'query' && c.type !== 'elevation' && c.type !== 'queryRendered' && c.type !== 'ping' && c.type !== 'tileReport' && c.type !== 'tileLoads') this.wasIdle = false;
         // (The page numbers its commands. `idle` and `source` carry the last number, so that the page can tell a report
         // about a state from before its last command.)
@@ -975,6 +979,13 @@ export class Engine {
         if (seq) this.seq = seq;
         switch (c.type) {
             case 'resize':
+                if (sameSize) {
+                    // (The page still gets its answer, a frame, and `idle` after that frame, as after any resize.)
+                    this.wasIdle = false;
+                    this.repaint();
+                    this.emit({type: 'resized', width: c.width, height: c.height, dpr: c.dpr, buffer: [this.renderer.gl.drawingBufferWidth, this.renderer.gl.drawingBufferHeight]});
+                    return;
+                }
                 tr.width = c.width; tr.height = c.height; this.dpr = c.dpr;
                 this.renderer.resize(c.width, c.height, c.dpr);
                 this.placeDirty = true;
@@ -1306,11 +1317,17 @@ export class Engine {
         if (this.pinged && !this.removed && !this.renderer.gl.isContextLost()) { this.emit({type: 'pong', n: this.pinged}); this.pinged = 0; }
     }
     private extraFrame() { if (!this.scheduled) { this.repaint(); this.skipPreFrame = true; } }
+    /** The count of the calls of `repaint`, and its value when the last frame started: a frame that a resize draws at once also serves the calls before it. */
+    private wants = 0;
+    private served = 0;
     repaint() {
         this.skipPreFrame = false;
+        this.wants++;
         if (this.scheduled) return;
         this.scheduled = true;
-        raf(t => { this.scheduled = false; this.frame(t); });
+        // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
+        // that was asked for before it would draw the same picture a second time.)
+        raf(t => { this.scheduled = false; if (this.wants !== this.served) this.frame(t); });
     }
 
     /** Advances camera animations; returns true while any is still running. */
@@ -1755,6 +1772,7 @@ export class Engine {
     private frame(now: number) {
         const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), skipPre = this.skipPreFrame;
         this.skipPreFrame = false;
+        this.served = this.wants;
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960.)
         if (this.transitionEnd && began >= this.transitionEnd) { this.transitionEnd = 0; for (const l of this.layers) for (const k in l.p) l.p[k] = (l.p[k] as any).to ?? l.p[k]; }
         compileFor(this.states); // (the light of the style is compiled when it is drawn)
