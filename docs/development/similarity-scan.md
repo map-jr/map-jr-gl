@@ -77,27 +77,18 @@ kdbush 4.0.2, maplibre-contour 0.1.0 and geojson-vt 5.0.4.
 |---|---|---|---|
 | 157, 60, 57 | `src/text.ts:82-83`, `:114` | MapLibre `util/unicode_properties.g.ts` | Copied and acknowledged: the code point ranges of upright and neutral characters. The notice is in `THIRD-PARTY-LICENSES.md`. |
 | 121 | `src/index.ts:3` | MapLibre `index.ts:283-323` | Unrelated: a list of exported names. |
-| 95 | `src/geojson.ts:207-213` | geojson-vt `src/simplify.js:59-77` | Found: see below. |
+| 95 | `src/geojson.ts:207-213` | geojson-vt `src/simplify.js:59-77` | Copied, acknowledged by #2971: the distance from a point to a segment. |
 | 80 | `src/gl.ts:847-852` | MapLibre `webgl/draw/draw_heatmap.ts:214-219` | Unrelated: the same WebGL calls to set up a texture. |
 | 71, 64, 64 | `src/mistakes.ts:126`, `src/element.ts:25`, `src/map-events.ts:9` | MapLibre `util/dom.ts:10-14` | Unrelated: the same DOM calls. |
 | 69 | `src/vue.ts:527-529` | MapLibre `style/style.ts:1569-1580` | Unrelated: a list of property names. |
 | 67 | `src/engine.ts:241-244` | MapLibre `ui/camera.ts:1588-1591` | Method, acknowledged: the formula of `flyTo` by van Wijk and Nuij, with names changed. |
 | 58, 56, 53, 51, 50, 48 | `src/compat-types.ts`, `src/geo.ts:79-85`, `src/vue.ts:466`, `src/host.ts:20`, `src/engine.ts`, `src/map.ts`, `src/tile.ts` | MapLibre `style/style_image.ts`, `geo/world_types.ts`, `ui/map.ts`, `data/bucket/symbol_bucket.ts` | Unrelated: declarations of types, options and fields with the same names as the API. |
 | 57 | `src/lnglat.ts:14-16` | MapLibre `geo/lng_lat.ts:136-139` | Unrelated: the spherical law of cosines with the mean radius of the Earth. |
-| 52, 52 | `src/globe.ts:193-194`, `src/globe.ts:277-278` | MapLibre `camera/vertical_perspective_camera_solver.ts:255-256`, `camera/vertical_perspective_camera_motions.ts:90-95` | Found: see below. |
+| 52, 52 | `src/globe.ts:193-194`, `src/globe.ts:277-278` | MapLibre `camera/vertical_perspective_camera_solver.ts:255-256`, `camera/vertical_perspective_camera_motions.ts:90-95` | Copied, acknowledged by #2971: the formulas of the globe. |
 
-Found by this run, not fixed here (each has an issue or goes to the owner):
-
-- `src/geojson.ts:207-213` (`segDist`) has the same statements in the same order as `getSqSegDist` in
-  `src/simplify.js:59-77` of geojson-vt 5.0.4 (ISC), with other names and without the blank lines. The formula is the
-  usual distance from a point to a segment, but `ACKNOWLEDGEMENTS.md` says that the code of this library is new and
-  names geojson-vt only as a method.
-- `src/globe.ts:193-194` has the same expressions as `targetAtHandover` and `slopeAtHandover` in
-  `vertical_perspective_camera_solver.ts:255-256` of MapLibre GL JS 6.20.0 (BSD-3-Clause), with other names.
-  `src/globe.ts:277-278` has the same test and the same expression of `t` as `vertical_perspective_camera_motions.ts:90-95`.
-  `ACKNOWLEDGEMENTS.md` names `vertical_perspective_camera_helper` and other files of the globe, but not these two files.
-
-No other block is a copy. `README.md` states what this run found.
+Fixed by #2971 (#2970): the run found three blocks that lacked a notice (`src/geojson.ts:207-213`, `src/globe.ts:193-194`
+and `src/globe.ts:277-278`). `ACKNOWLEDGEMENTS.md` now names geojson-vt for `segDist`, with its ISC notice in
+`THIRD-PARTY-LICENSES.md`, and MapLibre GL JS 6.20 for the two blocks of the globe. No other block is a copy.
 
 ## Result of 2026-11-14
 
