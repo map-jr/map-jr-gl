@@ -535,7 +535,7 @@ export class Engine {
      * Places the labels of `job` again, to the end, from an empty glyph atlas, after the atlas was emptied part-way
      * through the placement. When the text of the view does not fit in the atlas even then (#3046), the labels are
      * placed a third time from an empty atlas, and only the text that fits is shaped: the text of the labels that come
-     * first in the order of placement. The other text is not shown, and the map warns once. (Before, the result of the
+     * first in the order of placement. The labels after them are not shown, and the map warns once. (Before, the result of the
      * second placement was used, and its first labels pointed at glyphs that the atlas no longer had.)
      */
     private placeAgain(job: PlaceJob): Placed[] {
@@ -569,8 +569,8 @@ export class Engine {
             // E3046: The text of every label that the map places at one time must fit in one glyph atlas of 2048 × 2048
             // pixels. A glyph has the same size in the atlas at each "text-size". Text with many different characters, or
             // a font with tall glyphs, can need more. The map then shows the labels that come first in the order of
-            // placement, and leaves out the text of the others.
-            console.warn('[map-jr-gl] E3046 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so the text of some labels is not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.');
+            // placement, and leaves out the labels after them, also their icons.
+            console.warn('[map-jr-gl] E3046 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so some labels are not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.');
         }
         return placed;
     }
