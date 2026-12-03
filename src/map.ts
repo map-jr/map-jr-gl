@@ -821,12 +821,13 @@ export class Map {
     private deliver(c: Command, transfer?: Transferable[]) {
         try { this.send(c, transfer); } catch (e) {
             try { if ((e as Error).name !== 'DataCloneError') throw e; this.send(plain(c), transfer); }
-            catch (error) {
-                // (Data that did not go gets no `geojsonDone`: the source must not wait for it.)
-                if (c.type === 'geojson') this.geoBusy.delete(c.source);
-                this.fire('error', {error: new Error(`[map-jr-gl] E242 The map could not copy data to its workers (${(e as Error).message}). Pass plain objects (toRaw() in Vue).`, {cause: error})});
-            }
+            catch (error) { this.notCopied(c, e, error); }
         }
+    }
+    private notCopied(c: Command, e: unknown, cause: unknown) {
+        // (Data that did not go gets no `geojsonDone`: the source must not wait for it.)
+        if (c.type === 'geojson') this.geoBusy.delete(c.source);
+        this.fire('error', {error: new Error(`[map-jr-gl] E242 The map could not copy data to its workers (${(e as Error).message}). Pass plain objects (toRaw() in Vue).`, {cause})});
     }
 
     protected seen?: {zoom: number; bearing: number; pitch: number; roll: number};
@@ -1949,7 +1950,13 @@ export class Map {
             this.geoPending.delete(source);
             if (!this.rawStyle?.sources[source]) continue;
             this.geoBusy.add(source);
-            this.post({type: 'geojson', source, data: d});
+            // (An engine in a worker gets the data as the bytes of its JSON and passes them on to the tile workers. A
+            // structured clone of the objects would be read in the engine and encoded there again; #2981. The bytes are
+            // transferred: a new engine, after a fall back or a restart, gets the objects from `resolved` below. Data that
+            // JSON refuses, as a cycle or a BigInt, is reported here: the tile workers could not get it either.)
+            let bytes: Uint8Array | undefined;
+            if (this.renderer === 'worker' && d && typeof d === 'object') try { bytes = new TextEncoder().encode(JSON.stringify(d)); } catch (e) { this.notCopied({type: 'geojson', source, data: d}, e, e); continue; }
+            if (bytes) this.post({type: 'geojson', source, bytes}, [bytes.buffer]); else this.post({type: 'geojson', source, data: d});
             const old = sent.get(source), src = this.resolved?.sources[source];
             if (old) old.data = d;
             // (A new engine, after a fall back or a restart, starts with `resolved`: it must have this data; #852.)
