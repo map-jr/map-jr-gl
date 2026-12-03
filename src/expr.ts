@@ -516,7 +516,15 @@ export function compileExpr(e: any, flags: Flags): Fn {
         case 'upcase': { const a = arg(1); return c => String(a(c) ?? '').toUpperCase(); }
         case 'downcase': { const a = arg(1); return c => String(a(c) ?? '').toLowerCase(); }
         case 'length': { const a = arg(1); return c => { const v = a(c); return typeof v === 'string' ? [...v].length : v?.length ?? 0; }; }
-        case 'in': { const a = arg(1), b = arg(2); return c => { const h = b(c); return h ? h.indexOf(a(c)) >= 0 : false; }; }
+        case 'in': {
+            // MapLibre GL JS raises an evaluation error for a needle that is not a primitive or a haystack that is not text or an array: the result is false here.
+            const a = arg(1), b = arg(2);
+            return c => {
+                const h = b(c), n = a(c);
+                if ((typeof h !== 'string' && !Array.isArray(h)) || (n !== null && typeof n === 'object')) return false;
+                return h.length > 0 && h.indexOf(n) >= 0; // an empty text has nothing in it, also for an empty needle (the fixture in/empty-string)
+            };
+        }
         case 'index-of': {
             const a = arg(1), b = arg(2), from = e.length > 3 ? arg(3) : null;
             return c => {
