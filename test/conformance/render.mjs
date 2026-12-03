@@ -91,11 +91,12 @@ const browser = await chromium.launch({...chromiumOptions(chromium), args: ['--u
 const results = [];
 async function worker(queue) {
     // One page for each pixel ratio: the page has the pixel ratio of the test, so that the screenshot has the pixels
-    // of the expected image.
+    // of the expected image. The viewport is 2048 pixels high, the height of the tallest test: a screenshot ends at the
+    // viewport, and a shorter one was stretched to the expected image (regressions/mapbox-gl-js#5911a; #3075).
     const pages = new Map();
     const pageFor = async ratio => {
         if (pages.has(ratio)) return pages.get(ratio);
-        const context = await browser.newContext({viewport: {width: 1024, height: 1024}, deviceScaleFactor: ratio});
+        const context = await browser.newContext({viewport: {width: 1024, height: 2048}, deviceScaleFactor: ratio});
         const page = await context.newPage();
         pages.set(ratio, page);
         await open(page);
