@@ -91,8 +91,6 @@ The map compares each field with the field of the last description:
   render causes no work in the map.
 - Each value of `data` is compared by identity only. To change the data of a source, pass a new object. A change of
   the old object in place has no effect.
-- A `style` URL that is the same as before sends no request while the map has that style or is loading it. When the
-  request for the style failed (the map fires `error`), `update` with the same URL sends the request again.
 
 A changed paint value of a layer that stays in the style transitions from the old value to the new one, as in MapLibre
 GL JS. This holds for `update`, `patch`, and in the compat entry for `setPaintProperty` and `setStyle` with `diff`.

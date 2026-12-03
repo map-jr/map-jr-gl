@@ -162,9 +162,9 @@ A tile that fails is reported once to `onError` of `@map-jr/map-jr-gl` and to th
 `idle` after the third retry has failed, about 3.5 s after the first request, and the later retries run in the
 background. A tile that arrives on a later retry is drawn without any call.
 
-To load a style again after its request failed, call `update` with the same description and the same style URL in
-`@map-jr/map-jr-gl`, or `setStyle` with the URL in `@map-jr/map-jr-gl/maplibre-compat`. Both send the request again.
-A style that has loaded sends no request when `update` passes the same URL.
+To load a style again after its request failed, call `setStyle` with the URL in `@map-jr/map-jr-gl/maplibre-compat`.
+In `@map-jr/map-jr-gl`, `update` with the same URL loads nothing, so pass a different URL, for example one with a
+query string, or destroy the map and create it again.
 
 ### A service worker
 
