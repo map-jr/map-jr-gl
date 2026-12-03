@@ -1418,7 +1418,7 @@
 "terrain/pitched-world": "match",
 "terrain/rtt-mipmap-minification/pitch-70": "match",
 "terrain/skirts-auto": "differ",
-"terrain/skirts-none": "differ",
+"terrain/skirts-none": "match",
 "terrain/symbol": "match",
 "terrain/symbol-add-terrain": "near",
 "terrain/symbol-height-anchor-absolute": "match",
