@@ -2,7 +2,7 @@
 // Run with: pnpm test:unit
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseFontName} from '../../src/resolve.ts';
+import {parseFontName} from '../../src/style/resolve.ts';
 
 test('parseFontName: the CSS weights from 100 to 900', () => {
     const cases: [string, number][] = [

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {boxAround} from '../../src/placement.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {boxAround} from '../../src/labels/placement.ts';
 
 const pad = (v: unknown) => compileLayer({id: 's', type: 'symbol', source: 'x', layout: v === undefined ? {} : {'icon-padding': v}} as any)!.p.iconPadding;
 

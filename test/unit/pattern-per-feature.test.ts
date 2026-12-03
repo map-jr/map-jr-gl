@@ -2,9 +2,9 @@
 // as in MapLibre GL JS (#1432). The tile has one batch for each image, and a feature with no image is not drawn.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {MAX_RUNS, buildTile, patternKey, toGL} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {MAX_RUNS, buildTile, patternKey, toGL} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 const z = 10, tx = 300, ty = 380, n = 2 ** z;
 const lng = (tx + 0.5) / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + 0.5) / n))) * 180 / Math.PI;

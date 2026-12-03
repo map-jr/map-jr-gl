@@ -13,7 +13,7 @@
  * `destroy` when the element goes. It does not need the Svelte package, so it works with each version of Svelte.
  * `mapState(map)` gives the state of the map as a Svelte store (`const live = mapState(map)`, then `$live.view.zoom`).
  */
-import {makeMap, type MapInstance, type MapDescription, type MapState} from './host.ts';
+import {makeMap, type MapInstance, type MapDescription, type MapState} from './page/host.ts';
 
 /** The options of the action `mapJr`. */
 export interface MapAction {

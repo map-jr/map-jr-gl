@@ -4,9 +4,9 @@
 // render test `line-dasharray/overscaled`).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate, LINE_VERTEX} from '../../src/tile.ts';
-import type {TileLayers} from '../../src/tile.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate, LINE_VERTEX} from '../../src/tiles/tile.ts';
+import type {TileLayers} from '../../src/tiles/tile.ts';
 
 /** A layer with one line through the points (in units of a tile 4096 wide). */
 const tile = (points: number[][]): TileLayers => ({road: {features: [{type: 2, properties: {}, geometry(_extent: number, coords: number[], ringEnds: number[]) {

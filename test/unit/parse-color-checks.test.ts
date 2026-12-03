@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseColor} from '../../src/expr.ts';
+import {parseColor} from '../../src/style/expr.ts';
 
 // rgb() and hsl() as `parseCssColor` of MapLibre GL JS 6.17 reads them (#2893).
 const near = (a: number[] | null, b: number[]) => {

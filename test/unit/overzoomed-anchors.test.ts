@@ -2,11 +2,11 @@
 // tiles of a deeper zoom (4 below the `maxZoom` of the map), and each of them places its anchors from its own edges.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {lineLabels} from '../../src/placement.ts';
-import {EstimateShaper} from '../../src/text.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {lineLabels} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 test('a line of a z14 tile shown at z22 has its anchors in the rhythm of the z18 squares, as in MapLibre GL JS', () => {
     const spacing = 350 * 4096 / 512 / 256;

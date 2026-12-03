@@ -3,7 +3,7 @@
 // Run with: pnpm test:unit
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {derefLayers, resolveStyle} from '../../src/resolve.ts';
+import {derefLayers, resolveStyle} from '../../src/style/resolve.ts';
 
 const sources = {s: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}};
 

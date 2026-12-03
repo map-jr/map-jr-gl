@@ -19,7 +19,7 @@ test('a document that names a file of src/ that does not exist fails the check, 
         copyFileSync(path.join(root, 'scripts/check-consistency.mjs'), path.join(dir, 'scripts/check-consistency.mjs'));
         const contributing = readFileSync(path.join(root, 'CONTRIBUTING.md'), 'utf8');
         const check = () => spawnSync(process.execPath, [path.join(dir, 'scripts/check-consistency.mjs')], {encoding: 'utf8'});
-        writeFileSync(path.join(dir, 'CONTRIBUTING.md'), contributing + '\nThe map is in src/map.ts and in `../src/host.ts`.\n');
+        writeFileSync(path.join(dir, 'CONTRIBUTING.md'), contributing + '\nThe map is in src/page/map.ts and in `../src/page/host.ts`.\n');
         const good = check();
         assert.equal(good.status, 0, good.stdout + good.stderr);
         writeFileSync(path.join(dir, 'CONTRIBUTING.md'), contributing + '\nThe engine is in src/engine/no-such-file.ts.\n');

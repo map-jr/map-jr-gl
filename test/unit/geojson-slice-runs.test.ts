@@ -1,8 +1,8 @@
 // A tile reads only the runs of vertices near it, and gives the same geometry as a slice that reads every vertex (#1888).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareSource, sliceGeoJSON} from '../../src/geojson.ts';
-import {mercX, mercY} from '../../src/geo.ts';
+import {prepareSource, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {mercX, mercY} from '../../src/geo/geo.ts';
 
 const N = 20000;
 const ring = (wiggle: number) => Array.from({length: N}, (_, i) => {

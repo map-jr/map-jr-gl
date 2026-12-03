@@ -2,9 +2,9 @@
 // (render test regressions/mapbox-gl-js#9518). Only an unset `background-pattern` draws `background-color` (#643).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {renderSVG} from '../../src/svg.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {renderSVG} from '../../src/server/svg.ts';
 
 const draw = (paint: Record<string, unknown>) => {
     const tr = new Transform(); tr.width = 8; tr.height = 8; tr.set([0, 0], 3, 0, 0);

@@ -89,7 +89,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ## MapLibre GL JS
 
 Map Jr. GL contains no files of MapLibre GL JS. Some methods and formulas follow MapLibre GL JS, and the built
-files contain one copied CSS rule of MapLibre GL JS 6.17.0, the rule for pseudo fullscreen (see `ACKNOWLEDGEMENTS.md`). The shader of the atmosphere on the globe (`HALO` in `src/globe.ts`) is a close translation of `atmosphere.fragment.glsl` of MapLibre GL JS 6.17, changed: the ray and the camera are in the space of the unit sphere, and the code is shortened. The prelude that custom layers get on the globe (`GLOBE` in `src/custom-layers.ts`) is a close translation of `_projection_globe.vertex.glsl` of MapLibre GL JS 6.17, changed: it is shortened and leaves out the antimeridian varying and the animation of the poles. The table of vertical punctuation and the code point ranges of upright and neutral characters of vertical text (`src/text.ts`) are copied from MapLibre GL JS 6.17. Two pieces of the globe camera in `src/globe.ts` (the handover of the pointer ray near the edge of the globe, and the solution for the scale that fits bounds against a side of the padding) are close translations of `vertical_perspective_camera_solver.ts` and `vertical_perspective_camera_motions.ts` of MapLibre GL JS 6.20. Its license text is here for these reasons.
+files contain one copied CSS rule of MapLibre GL JS 6.17.0, the rule for pseudo fullscreen (see `ACKNOWLEDGEMENTS.md`). The shader of the atmosphere on the globe (`HALO` in `src/geo/globe.ts`) is a close translation of `atmosphere.fragment.glsl` of MapLibre GL JS 6.17, changed: the ray and the camera are in the space of the unit sphere, and the code is shortened. The prelude that custom layers get on the globe (`GLOBE` in `src/compat/custom-layers.ts`) is a close translation of `_projection_globe.vertex.glsl` of MapLibre GL JS 6.17, changed: it is shortened and leaves out the antimeridian varying and the animation of the poles. The table of vertical punctuation and the code point ranges of upright and neutral characters of vertical text (`src/labels/text.ts`) are copied from MapLibre GL JS 6.17. Two pieces of the globe camera in `src/geo/globe.ts` (the handover of the pointer ray near the edge of the globe, and the solution for the scale that fits bounds against a side of the padding) are close translations of `vertical_perspective_camera_solver.ts` and `vertical_perspective_camera_motions.ts` of MapLibre GL JS 6.20. Its license text is here for these reasons.
 
 ```
 Copyright (c) 2023, MapLibre contributors
@@ -212,7 +212,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## geojson-vt
 
-The squared distance of a point to a segment (`segDist` in `src/geojson.ts`) is a close translation of `getSqSegDist` in `src/simplify.js` of [geojson-vt](https://github.com/mapbox/geojson-vt) 5.0.4.
+The squared distance of a point to a segment (`segDist` in `src/tiles/geojson.ts`) is a close translation of `getSqSegDist` in `src/simplify.js` of [geojson-vt](https://github.com/mapbox/geojson-vt) 5.0.4.
 
 ```
 ISC License
@@ -234,7 +234,7 @@ THIS SOFTWARE.
 
 ## cheap-ruler
 
-The distances of `distance` (`Ruler` in `src/within.ts`) are a close translation, shortened, of `distance` and `pointOnLine` of [cheap-ruler](https://github.com/mapbox/cheap-ruler) 4.1.1, by way of the copy in the MapLibre style specification.
+The distances of `distance` (`Ruler` in `src/style/within.ts`) are a close translation, shortened, of `distance` and `pointOnLine` of [cheap-ruler](https://github.com/mapbox/cheap-ruler) 4.1.1, by way of the copy in the MapLibre style specification.
 
 ```
 ISC License
@@ -256,7 +256,7 @@ THIS SOFTWARE.
 
 ## MapLibre style specification (@maplibre/maplibre-gl-style-spec)
 
-The type check of expressions of the development build (`src/expr-check.ts`) is a close translation of the type check of expressions of `@maplibre/maplibre-gl-style-spec` 26.6.0 (`checkSubtype` of `types.ts`, `parsing_context.ts` and the `parse` steps of the definitions of the expressions), changed: the names are shortened, the classes are functions, and it leaves out the evaluation. The part of the worker for `within` and `distance` (`src/within.ts`) is a close translation of the geometry tests of `geometry_util.ts`, `within.ts` and `distance.ts` of the same project, changed: the search by boxes of `distance` is simpler (pieces of 32 segments), and the functions are shorter. The matrices between sRGB and OKLab in `src/expr.ts` are the products of the matrices of `color_spaces.ts` of the same project, rounded. The regular expressions of `parseColor` in `src/expr.ts` for `rgb()` and `hsl()` are copied from `parseCssColor` of `parse_css_color.ts` of the same project. Its license text is here for these reasons.
+The type check of expressions of the development build (`src/style/expr-check.ts`) is a close translation of the type check of expressions of `@maplibre/maplibre-gl-style-spec` 26.6.0 (`checkSubtype` of `types.ts`, `parsing_context.ts` and the `parse` steps of the definitions of the expressions), changed: the names are shortened, the classes are functions, and it leaves out the evaluation. The part of the worker for `within` and `distance` (`src/style/within.ts`) is a close translation of the geometry tests of `geometry_util.ts`, `within.ts` and `distance.ts` of the same project, changed: the search by boxes of `distance` is simpler (pieces of 32 segments), and the functions are shorter. The matrices between sRGB and OKLab in `src/style/expr.ts` are the products of the matrices of `color_spaces.ts` of the same project, rounded. The regular expressions of `parseColor` in `src/style/expr.ts` for `rgb()` and `hsl()` are copied from `parseCssColor` of `parse_css_color.ts` of the same project. Its license text is here for these reasons.
 
 ```
 Copyright (c) 2020, MapLibre contributors

@@ -1,7 +1,7 @@
 // `anchor` of the style's `light` takes a zoom expression (#1699).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {lightOnMap} from '../../src/gl.ts';
+import {lightOnMap} from '../../src/engine/gl.ts';
 
 test('light: anchor is viewport by default and follows a constant', () => {
     assert.equal(lightOnMap({}, 5), false);

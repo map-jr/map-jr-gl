@@ -1,9 +1,9 @@
 // The root property `sky` reaches the renderer, with the defaults of the specification and zoom functions (#887).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-const {resolveStyle} = await import('../../src/resolve.ts');
-const {Map} = await import('../../src/map.ts');
-const {skyValues} = await import('../../src/gl.ts');
+const {resolveStyle} = await import('../../src/style/resolve.ts');
+const {Map} = await import('../../src/page/map.ts');
+const {skyValues} = await import('../../src/engine/gl.ts');
 
 test('resolveStyle keeps the sky of the style', async () => {
     const sky = {'sky-color': '#ff0000'};

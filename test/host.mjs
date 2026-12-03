@@ -1,4 +1,4 @@
-// Tests of the main API (`createMap`, see src/host.ts) in a real browser: node test/host.mjs (demo server running)
+// Tests of the main API (`createMap`, see src/page/host.ts) in a real browser: node test/host.mjs (demo server running)
 import {launch, browserName, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
@@ -4329,7 +4329,7 @@ for (const renderer of ['worker', 'main']) {
         const seen = browserName === 'chromium';
         // Every map loads the part `query` (#2342) after its second frame, in each thread: the tile workers, and the engine worker with the worker renderer. The other parts are counted without it.
         const others = list => list.filter(p => p !== 'query'), queries = list => list.filter(p => p === 'query').length;
-        // The threads: the tile workers (src/loader.ts: max(1, min(4, cores - 2)), shared by the two maps), and with the worker renderer one engine worker for each map.
+        // The threads: the tile workers (src/page/loader.ts: max(1, min(4, cores - 2)), shared by the two maps), and with the worker renderer one engine worker for each map.
         const tileWorkers = Math.max(1, Math.min(4, (await page.evaluate(() => navigator.hardwareConcurrency || 4)) - 2));
         // (The tile workers live 3 s after the maps of a run were removed, and the maps of the next run take them with the part
         // that they have loaded, #2998: with the main renderer only the first run must request it.)

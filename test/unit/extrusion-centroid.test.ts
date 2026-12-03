@@ -2,10 +2,10 @@
 // roof stays flat (#2154; the render tests `terrain/fill-extrusion*`). Every vertex carries its polygon's centroid.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, toGL, ROOF} from '../../src/tile.ts';
-import {prepareGeoJSON, prepareSource, sliceGeoJSON} from '../../src/geojson.ts';
-import {EXTENT} from '../../src/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, toGL, ROOF} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, prepareSource, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {EXTENT} from '../../src/geo/geo.ts';
 
 test('fill-extrusion: every vertex carries the centroid of its own polygon', () => {
     const z = 10, tx = 300, ty = 380, n = 2 ** z;

@@ -62,7 +62,7 @@ const methodsWithParents = (root, file, cls) => {
 
 /** Reads the compat entry of the library at `root` (the folder that has `src/`). */
 /**
- * The public setters of src/compat-map.ts that are accepted and have no effect: a method `set...` whose body is only a call of
+ * The public setters of src/compat/compat-map.ts that are accepted and have no effect: a method `set...` whose body is only a call of
  * `this.unsupported(`. A setter that works and sits in the same section is not one of them (#1876).
  */
 export function inertSetters(compat) {

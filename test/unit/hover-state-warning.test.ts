@@ -1,7 +1,7 @@
 // The warning of `hoverState` for a feature with no id gives the advice that works for the type of the source (#1159).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {check, type Checked} from '../../src/mistakes.ts';
+import {check, type Checked} from '../../src/page/mistakes.ts';
 
 const said = (type: string) => {
     const warnings: string[] = [], warn = console.warn;

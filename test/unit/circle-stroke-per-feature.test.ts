@@ -3,11 +3,11 @@
 // `circle-blur/property-function`). The values go into buffers of their own, which constant values do not have.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import {NAMED} from '../../src/color-names.ts';
-import {useColorNames} from '../../src/expr.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {NAMED} from '../../src/style/color-names.ts';
+import {useColorNames} from '../../src/style/expr.ts';
 useColorNames(NAMED); // (Node has no canvas to ask for the value of a color name)
 
 test('circle stroke and blur: a data expression gives each feature its own values in the vertices', () => {

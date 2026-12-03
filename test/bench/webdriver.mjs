@@ -95,7 +95,7 @@ try {
 
     // 1b. For a renderer that did not load: a map of its own with listeners from the start, so that the result has the
     //     events and the errors, and whether the canvas shows a picture. This map comes from the development build, which
-    //     writes into `__mapJrDebug` what it does about a lost WebGL context (see `note` in src/map.ts).
+    //     writes into `__mapJrDebug` what it does about a lost WebGL context (see `note` in src/page/map.ts).
     for (const check of result.checks.filter(c => !c.loaded || process.env.WD_CLOSER)) {
         check.closer = await wd('POST', `/session/${id}/execute/async`, {args: [check.mode], script: `const mode = arguments[0], done = arguments[arguments.length - 1];
             const debug = window.__mapJrDebug = [], pageErrors = [];

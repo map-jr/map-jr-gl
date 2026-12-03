@@ -2,7 +2,7 @@
 // which gave touch screens 32px buttons instead of 44px.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {CONTROL_CSS} from '../../src/controls.ts';
+import {CONTROL_CSS} from '../../src/controls/controls.ts';
 
 test('the braces of CONTROL_CSS balance and never close more than they open', () => {
     // (Comments and strings can hold braces that do not count.)

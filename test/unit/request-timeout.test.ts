@@ -2,19 +2,19 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {register} from 'node:module';
-import {withTimeout} from '../../src/requests.ts';
-import {LocalBackend, TileBuilder} from '../../src/tiles.ts';
+import {withTimeout} from '../../src/tiles/requests.ts';
+import {LocalBackend, TileBuilder} from '../../src/tiles/tiles.ts';
 
-// The engine and the map start in Node: src/gl.ts is replaced by a renderer that does nothing, and the glyph atlas
+// The engine and the map start in Node: src/engine/gl.ts is replaced by a renderer that does nothing, and the glyph atlas
 // draws on a canvas that does nothing. Each request then goes to a `fetch` that never answers.
 const fakeGL = new URL('./fixtures/fake-gl.mjs', import.meta.url).href;
 register('data:text/javascript,' + encodeURIComponent(
-    `export async function resolve(s, c, next) { return s === './gl.ts' ? {url: ${JSON.stringify(fakeGL)}, shortCircuit: true} : next(s, c); }`));
+    `export async function resolve(s, c, next) { return s.endsWith('/gl.ts') ? {url: ${JSON.stringify(fakeGL)}, shortCircuit: true} : next(s, c); }`));
 const nothing: any = new Proxy(function () {}, {get: (_, k) => k === Symbol.toPrimitive ? () => 0 : k === 'then' ? undefined : nothing, apply: () => nothing, construct: () => nothing});
 (globalThis as any).OffscreenCanvas ??= class { constructor(public width: number, public height: number) {} getContext() { return nothing; } };
-const {Engine} = await import('../../src/engine.ts');
-const {Map: JrMap} = await import('../../src/map.ts');
-const {resolveStyle} = await import('../../src/resolve.ts');
+const {Engine} = await import('../../src/engine/engine.ts');
+const {Map: JrMap} = await import('../../src/page/map.ts');
+const {resolveStyle} = await import('../../src/style/resolve.ts');
 /** A `fetch` that never answers, except for the URLs of `answers`, with the URLs that it was asked for. */
 const neverFetch = (asked: string[], answers: Record<string, () => Response> = {}) => ((input: unknown) => {
     asked.push(String(input));

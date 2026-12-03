@@ -6,16 +6,16 @@ import {readFileSync} from 'node:fs';
 
 test('the worker file has no globe code, and the part of the globe has it', () => {
     const sources = (file: string) => JSON.parse(readFileSync(`dist/${file}.map`, 'utf8')).sources.map((s: string) => s.replace(/^.*\/src\//, 'src/'));
-    assert.ok(!sources('map-jr-gl-worker.js').includes('src/globe.ts'));
-    assert.ok(sources('map-jr-gl-worker-globe.js').includes('src/globe.ts'));
+    assert.ok(!sources('map-jr-gl-worker.js').includes('src/geo/globe.ts'));
+    assert.ok(sources('map-jr-gl-worker-globe.js').includes('src/geo/globe.ts'));
     assert.match(readFileSync('dist/map-jr-gl-worker-globe.js', 'utf8'), /^var MapJrPart=/m);
 });
 
 test('the cut of tiles for the globe is the part subdivide, and the worker file and server.js do not have it (#2075)', () => {
     const sources = (file: string) => JSON.parse(readFileSync(`dist/${file}.map`, 'utf8')).sources.map((s: string) => s.replace(/^.*\/src\//, 'src/'));
-    assert.ok(!sources('map-jr-gl-worker.js').includes('src/subdivide.ts'));
-    assert.ok(!sources('server.js').includes('src/subdivide.ts'));
-    assert.ok(sources('map-jr-gl-worker-subdivide.js').includes('src/subdivide.ts'));
+    assert.ok(!sources('map-jr-gl-worker.js').includes('src/tiles/subdivide.ts'));
+    assert.ok(!sources('server.js').includes('src/tiles/subdivide.ts'));
+    assert.ok(sources('map-jr-gl-worker-subdivide.js').includes('src/tiles/subdivide.ts'));
     // (earcut is read from the worker file, and not copied into the part.)
     assert.ok(!sources('map-jr-gl-worker-subdivide.js').some((s: string) => s.includes('earcut')));
 });
@@ -32,6 +32,6 @@ test('the GLSL of the globe and of its atmosphere is in the part of the globe, a
 
 test('the server renderer has no globe code and reads each member of Math once', () => {
     const code = readFileSync('dist/server.js', 'utf8'), reads = code.match(/\bMath\.\w+/g) ?? [];
-    assert.ok(!JSON.parse(readFileSync('dist/server.js.map', 'utf8')).sources.some((s: string) => s.endsWith('/src/globe.ts')));
+    assert.ok(!JSON.parse(readFileSync('dist/server.js.map', 'utf8')).sources.some((s: string) => s.endsWith('/src/geo/globe.ts')));
     assert.equal(reads.length, new Set(reads).size, reads.join(' '));
 });

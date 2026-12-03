@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 (globalThis as any).__DEV__ = true;
-const {extended} = await import('../../src/markers.ts');
+const {extended} = await import('../../src/style/markers.ts');
 const {renderToSVG} = await import('../../src/server.ts');
 
 const style = {version: 8, sources: {a: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}, layers: [{id: 'bg', type: 'background'}, {id: 'top', type: 'background'}], terrain: {source: 'a'}};

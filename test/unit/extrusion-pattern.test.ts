@@ -2,9 +2,9 @@
 // runs along the ring, so each wall vertex carries its distance along the ring.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 test('fill-extrusion-pattern: the walls carry the distance along the ring', () => {
     const z = 10, tx = 300, ty = 380, n = 2 ** z;

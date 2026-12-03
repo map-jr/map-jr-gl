@@ -24,9 +24,9 @@ function fields(source, name) {
 const kebab = s => s.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
 
 // 1. Each field of the description is in the reference of the description.
-const host = read('src/host.ts'), spec = [...new Set([...fields(host, 'MapSetup'), ...fields(host, 'MapDescription')])];
+const host = read('src/page/host.ts'), spec = [...new Set([...fields(host, 'MapSetup'), ...fields(host, 'MapDescription')])];
 const descriptionDoc = read('docs/reference/description.md'), mapDoc = read('docs/reference/map.md'), exportsDoc = read('docs/reference/exports.md'), eventsDoc = read('docs/reference/events.md');
-for (const f of spec) if (!descriptionDoc.includes('`' + f + '`')) fail('docs/reference/description.md', `the field \`${f}\` of the description (src/host.ts) is not mentioned`);
+for (const f of spec) if (!descriptionDoc.includes('`' + f + '`')) fail('docs/reference/description.md', `the field \`${f}\` of the description (src/page/host.ts) is not mentioned`);
 
 // 2. Each field of the description is a prop (or an event) of the Vue component, and is in its document.
 //    A field that Vue gives in another way is named here with the reason.
@@ -43,22 +43,22 @@ for (const f of spec) {
 }
 
 // 2b. Each field of the description is a property or an attribute of the element <map-jr> (src/element.ts, and the
-//     table of attributes in src/element-attributes.ts), and is in docs/reference/element.md. A field that the element gives in
+//     table of attributes in src/page/element-attributes.ts), and is in docs/reference/element.md. A field that the element gives in
 //     another way is named here with the word that the document must have.
 const elementOther = {nonce: 'nonce', onViewChange: 'map-viewchange', onColorSchemeChange: 'map-colorschemechange', onClick: 'map-click', onError: 'map-error'};
 {
     const element = read('src/element.ts'), elementDoc = read('docs/reference/element.md');
-    const properties = element.match(/const PROPERTIES = \[([^\]]*)\]/)?.[1] ?? '', attributes = read('src/element-attributes.ts').match(/export const ATTRIBUTES = \{([^}]*)\}/)?.[1] ?? '';
+    const properties = element.match(/const PROPERTIES = \[([^\]]*)\]/)?.[1] ?? '', attributes = read('src/page/element-attributes.ts').match(/export const ATTRIBUTES = \{([^}]*)\}/)?.[1] ?? '';
     for (const f of spec) {
         const prop = f === 'style' ? 'mapStyle' : f, attr = f === 'style' ? 'map-style' : kebab(f);
         if (elementOther[f]) { if (!elementDoc.includes('`' + elementOther[f] + '`')) fail('docs/reference/element.md', `\`${elementOther[f]}\` (the field \`${f}\` of the description) is not mentioned`); continue; }
-        if (!properties.includes(`'${prop}'`) && !new RegExp(`(^|[\\s,{])${f}:`).test(attributes)) fail('src/element.ts', `the element <map-jr> has no property (PROPERTIES) and no attribute (ATTRIBUTES in src/element-attributes.ts) for the field \`${f}\` of the description`);
+        if (!properties.includes(`'${prop}'`) && !new RegExp(`(^|[\\s,{])${f}:`).test(attributes)) fail('src/element.ts', `the element <map-jr> has no property (PROPERTIES) and no attribute (ATTRIBUTES in src/page/element-attributes.ts) for the field \`${f}\` of the description`);
         if (!elementDoc.includes('`' + prop + '`') && !elementDoc.includes('`' + attr + '`')) fail('docs/reference/element.md', `the property \`${prop}\` (the field \`${f}\` of the description) is not mentioned`);
     }
 }
 
 // 3. Each member of the map object of the main API is in the reference of the map.
-for (const m of fields(host, 'MapInstance')) if (!mapDoc.includes(m)) fail('docs/reference/map.md', `the member \`${m}\` of the map (MapInstance in src/host.ts) is not mentioned`);
+for (const m of fields(host, 'MapInstance')) if (!mapDoc.includes(m)) fail('docs/reference/map.md', `the member \`${m}\` of the map (MapInstance in src/page/host.ts) is not mentioned`);
 
 // 3b. Each value that the main entry exports (not the types) is in the reference of the exports.
 for (const [, list] of read('src/index.ts').matchAll(/^export \{([^}]*)\}/gm)) {
@@ -80,13 +80,13 @@ for (const entry of Object.keys(pkg.exports ?? {})) {
     if (!allDocs.includes(name)) fail('docs', `no document mentions the entry \`${name}\` (package.json "exports")`);
 }
 
-// 5b. Each event of the map (MapEvents in src/host.ts) is in the reference of the events, and the documents
+// 5b. Each event of the map (MapEvents in src/page/host.ts) is in the reference of the events, and the documents
 //     of the adapters say how an event is passed on.
 {
     const start = host.indexOf('export interface MapEvents'), block = host.slice(start, host.indexOf('\n}', start));
     const names = new Set([...block.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/'([a-z.]+)'|^\s+([a-z.]+):/gm)].map(m => m[1] ?? m[2]));
     for (const drop of ['boxzoomstart', 'boxzoomcancel', 'boxzoomend', 'click', 'wheel', 'stats', 'styleimagemissing', 'terrain', 'geolocate', 'error']) names.add(drop);
-    for (const name of names) if (!eventsDoc.includes('`' + name + '`')) fail('docs/reference/events.md', `the event \`${name}\` of the map (MapEvents in src/host.ts) is not in the table of events`);
+    for (const name of names) if (!eventsDoc.includes('`' + name + '`')) fail('docs/reference/events.md', `the event \`${name}\` of the map (MapEvents in src/page/host.ts) is not in the table of events`);
     for (const [file, word] of [['docs/reference/vue.md', '@moveend'], ['docs/reference/react.md', 'onMoveend'], ['docs/reference/svelte.md', 'listen('], ['docs/reference/element.md', 'map-moveend']]) if (!read(file).includes(word)) fail(file, `the document does not say how an event of the map reaches the application (expected "${word}")`);
 }
 
@@ -97,22 +97,22 @@ for (const doc of [...docs, 'CLAUDE.md', 'CONTRIBUTING.md'].filter(f => existsSy
     }
 }
 
-// 7. Each number of a text and each kind of a check in src/mistakes.ts is taken once. Two branches that take the
+// 7. Each number of a text and each kind of a check in src/page/mistakes.ts is taken once. Two branches that take the
 //    same number merge with no conflict when they add different lines, and the later text would replace the other.
-//    A new text or kind takes the number of its issue (see the comment in src/mistakes.ts), so branches do not meet.
+//    A new text or kind takes the number of its issue (see the comment in src/page/mistakes.ts), so branches do not meet.
 {
-    const m = read('src/mistakes.ts'), once = (what, numbers) => {
+    const m = read('src/page/mistakes.ts'), once = (what, numbers) => {
         const seen = new Set();
-        for (const n of numbers) { if (seen.has(n)) fail('src/mistakes.ts', `the ${what} ${n} is taken twice. Give the newer one the number of its issue.`); seen.add(n); }
+        for (const n of numbers) { if (seen.has(n)) fail('src/page/mistakes.ts', `the ${what} ${n} is taken twice. Give the newer one the number of its issue.`); seen.add(n); }
     };
     once('text', [...m.matchAll(/\/\* (\d+) \*\/ (?:\(|\w+ =>)|^texts\[(\d+)\] =/gm)].map(x => x[1] ?? x[2]));
-    // The list of the fields of the description, which warns for any other field (#524), agrees with src/host.ts.
+    // The list of the fields of the description, which warns for any other field (#524), agrees with src/page/host.ts.
     const list = new Set(JSON.parse('[' + (m.match(/const descriptionFields = new Set\(\[([^\]]*)\]/)?.[1] ?? '').replaceAll("'", '"') + ']'));
-    for (const f of spec) if (!list.has(f)) fail('src/mistakes.ts', `the field \`${f}\` of the description is not in descriptionFields, so it would warn as unknown`);
-    for (const f of list) if (!spec.includes(f)) fail('src/mistakes.ts', `descriptionFields has \`${f}\`, which is not a field of the description in src/host.ts`);
-    // The list of the options of overlay(), which warns for any other option (#1647), agrees with src/host.ts.
+    for (const f of spec) if (!list.has(f)) fail('src/page/mistakes.ts', `the field \`${f}\` of the description is not in descriptionFields, so it would warn as unknown`);
+    for (const f of list) if (!spec.includes(f)) fail('src/page/mistakes.ts', `descriptionFields has \`${f}\`, which is not a field of the description in src/page/host.ts`);
+    // The list of the options of overlay(), which warns for any other option (#1647), agrees with src/page/host.ts.
     const overlay = JSON.parse('[' + (m.match(/const overlayOptions = \[([^\]]*)\]/)?.[1] ?? '').replaceAll("'", '"') + ']'), given = fields(host, 'OverlayOptions');
-    if (overlay.join() !== given.join()) fail('src/mistakes.ts', `overlayOptions is [${overlay.join(', ')}], but OverlayOptions in src/host.ts has ${given.join(', ')}`);
+    if (overlay.join() !== given.join()) fail('src/page/mistakes.ts', `overlayOptions is [${overlay.join(', ')}], but OverlayOptions in src/page/host.ts has ${given.join(', ')}`);
     once('check kind', [...m.matchAll(/kind === (\d+)\)/g)].map(x => x[1]));
 }
 

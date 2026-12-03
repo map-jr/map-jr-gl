@@ -4,9 +4,9 @@
 // in 24 bits.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 const gradient = ['step', ['line-progress'], 'rgba(0, 0, 255, 0.5)', 0.03, '#f00', 0.4, '#0f0'];
 

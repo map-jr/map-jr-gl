@@ -1,4 +1,4 @@
-// Writes src/style-spec-values.ts: the types of the values of the paint and layout properties of the style
+// Writes src/style/style-spec-values.ts: the types of the values of the paint and layout properties of the style
 // specification that MapLibre GL JS of the devDependencies uses, for the check of the development build (#1748).
 // Run it after an update of maplibre-gl: `node scripts/style-spec-values.mjs`. test/unit/validate-style.test.ts
 // fails when the file differs from what this script writes.
@@ -57,4 +57,4 @@ export const layoutExpressions = ${JSON.stringify(expressions('layout'))};
 export const sourceValues = ${JSON.stringify(sources)};
 `;
 }
-if (process.argv[1] === fileURLToPath(import.meta.url)) writeFileSync(new URL('../src/style-spec-values.ts', import.meta.url), source());
+if (process.argv[1] === fileURLToPath(import.meta.url)) writeFileSync(new URL('../src/style/style-spec-values.ts', import.meta.url), source());

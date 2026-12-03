@@ -1,7 +1,7 @@
 // `raster-resampling`, `resampling`, `raster-layer-blend` and `raster-fade-duration` (#1013). Run with: pnpm test:unit
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer, withFilter} from '../../src/style.ts';
+import {compileLayer, withFilter} from '../../src/style/style.ts';
 
 const layer = (type: string, paint: object) => compileLayer({id: 'r', type, source: 's', paint} as any)!.p;
 const resampling = (p: ReturnType<typeof layer>) => p.resampling?.eval(0) ?? p.rasterResampling?.eval(0);

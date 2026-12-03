@@ -3,7 +3,7 @@
 // the ease lasts as long as the longest axis would, the pan included.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pinchInertia} from '../../src/geo.ts';
+import {pinchInertia} from '../../src/geo/geo.ts';
 
 type Entry = {t: number; z: number; b: number; x: number; y: number};
 // MapLibre GL JS: calculateEasing with linearity 0.3 for each axis; the duration of the ease is the longest (extendDuration).

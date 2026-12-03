@@ -10,7 +10,7 @@ development build keeps the full text. All numbers are bytes gzip (Node `zlib`, 
 The owner decided on 2026-11-26 to build the plan of this page, with these choices:
 
 - The configuration warnings of the shared map chunk print a code in production (about 60 bytes).
-- The "has no effect" warnings and the checks of `src/mistakes.ts` stay in the development build only.
+- The "has no effect" warnings and the checks of `src/page/mistakes.ts` stay in the development build only.
 - `server.js` keeps the full texts.
 - The order is #2145 first, then the shared warnings of #2133, and then the steps of the plan below, one pull request
   each.
@@ -76,7 +76,7 @@ The class of each warning here follows the words of its text; the pull request o
 - **The worker** has no development build. With codes, its messages show only codes in development too, unless the
   development build gets a worker of its own (one more built file and one more step of the build). The worker saves
   773 bytes. The proposal gives the worker codes and lets the page add the text: the page of the development build
-  relays the warnings of the worker already (`pageWarn` in `src/map.ts`), and it can look up the code there.
+  relays the warnings of the worker already (`pageWarn` in `src/page/map.ts`), and it can look up the code there.
 - **The standalone bundles** are not loaded by a usual page, and their size has no limit near. They can keep full
   texts.
 - **Search engines and issue reports.** A user who pastes the text of a message into a search finds the reference
@@ -89,7 +89,7 @@ The class of each warning here follows the words of its text; the pull request o
 - `scripts/messages.mjs --check` fails when two messages have the same code, when a message has no code, or when a
   code of `docs/reference/messages.md` is missing from `src/`. A code that is removed stays in the page as "removed in
   <version>", so that a link in an old log still works, and the script fails when a removed code is used again.
-- A new code takes the number of its issue, as the texts of `src/mistakes.ts` do, so that two branches do not take
+- A new code takes the number of its issue, as the texts of `src/page/mistakes.ts` do, so that two branches do not take
   the same number.
 - `scripts/messages.mjs --check` fails when `docs/reference/messages.md` differs from what `--write` makes.
 
@@ -101,12 +101,12 @@ larger part.
 
 | Kind | Messages | Where | Would a production user gain from a code? | Cost of codes in production |
 |---|---|---|---|---|
-| Checks of common mistakes of the main API | 58 | `src/mistakes.ts` (a chunk of the development build) | Little. These are mistakes that a developer makes while writing the code, and the development build shows them. | The checks would load in production: the chunk is 15,249 bytes with codes instead of text (16,951 with text). |
-| "Has no effect" warnings of the compat entry (#2145) | 16 | `src/compat-map.ts`, `src/maplibre-compat.ts` | Little. The option has no effect in production either, and nothing goes wrong at run time. | 34 bytes for the codes in `map-jr-gl-maplibre-compat.js`, plus the conditions that #2145 removes (not measured). |
-| No-effect and configuration warnings of the map chunk (#2133 (2)) | 10 | `src/map.ts`, `src/loader.ts`, `src/resolve.ts`, `src/controls-more.ts` | Some. A configuration that differs between development and production (`pixelRatio`, `maxPitch`, `workerUrl`, a style with an unsupported projection or layer type) shows only in production. | 23 bytes for the codes in the map chunk and 4 in `controls-more`, plus the conditions (not measured). |
+| Checks of common mistakes of the main API | 58 | `src/page/mistakes.ts` (a chunk of the development build) | Little. These are mistakes that a developer makes while writing the code, and the development build shows them. | The checks would load in production: the chunk is 15,249 bytes with codes instead of text (16,951 with text). |
+| "Has no effect" warnings of the compat entry (#2145) | 16 | `src/compat/compat-map.ts`, `src/maplibre-compat.ts` | Little. The option has no effect in production either, and nothing goes wrong at run time. | 34 bytes for the codes in `map-jr-gl-maplibre-compat.js`, plus the conditions that #2145 removes (not measured). |
+| No-effect and configuration warnings of the map chunk (#2133 (2)) | 10 | `src/page/map.ts`, `src/page/loader.ts`, `src/style/resolve.ts`, `src/controls/controls-more.ts` | Some. A configuration that differs between development and production (`pixelRatio`, `maxPitch`, `workerUrl`, a style with an unsupported projection or layer type) shows only in production. | 23 bytes for the codes in the map chunk and 4 in `controls-more`, plus the conditions (not measured). |
 
 The cost of the codes is the difference between the file with codes for these messages and the file without the
-messages, in memory as above. Recommendation: keep the checks of `src/mistakes.ts` and the no-effect warnings of the
+messages, in memory as above. Recommendation: keep the checks of `src/page/mistakes.ts` and the no-effect warnings of the
 compat entry in the development build only. Give codes in production to the configuration warnings of the map
 chunk whose cause can be in production only (a style or a URL that the server gives), at about 30 bytes. The owner
 accepted this recommendation (see "Decision").

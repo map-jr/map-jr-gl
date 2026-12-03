@@ -1,9 +1,9 @@
-// The engine after a change of feature state (`featureState`, `rebuildState` in src/engine.ts): the tiles of the
+// The engine after a change of feature state (`featureState`, `rebuildState` in src/engine/engine.ts): the tiles of the
 // source build only the layers that read the state, the tile worker gets the keys that changed since the tile had
 // them, and a tile whose layers cannot be built alone is built in full.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Engine} from '../../src/engine.ts';
+import {Engine} from '../../src/engine/engine.ts';
 
 const hover = ['boolean', ['feature-state', 'hover'], false];
 const fill = {id: 'lit', type: 'fill', source: 's', 'source-layer': 'building', paint: {'fill-color': ['case', hover, '#f00', '#888']}};

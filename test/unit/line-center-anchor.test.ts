@@ -3,11 +3,11 @@
 // `text-max-angle` under it. An icon alone keeps the middle of the line.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {lineLabels} from '../../src/placement.ts';
-import {EstimateShaper} from '../../src/text.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {lineLabels} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 const z = 10, tx = 500, ty = 400, n = 2 ** z;
 const lngOf = (x: number) => (tx + x) / n * 360 - 180, latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (ty + y) / n))) * 180 / Math.PI;

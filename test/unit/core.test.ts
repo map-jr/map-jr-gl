@@ -2,17 +2,17 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {Transform, bezier, mercX, mercY} from '../../src/geo.ts';
-import {compileExpr, compileFilter, compileProp, parseColor, pickImage} from '../../src/expr.ts';
-import {applySSROverrides, compileLayer} from '../../src/style.ts';
-import {LINE_VERTEX, buildTile, tessellate, type Batch} from '../../src/tile.ts';
-import {queryTile} from '../../src/query.ts';
-import {sampleElevation} from '../../src/elevation.ts';
-import {CollisionGrid, renderItems} from '../../src/placement.ts';
-import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../../src/markers.ts';
+import {Transform, bezier, mercX, mercY} from '../../src/geo/geo.ts';
+import {compileExpr, compileFilter, compileProp, parseColor, pickImage} from '../../src/style/expr.ts';
+import {applySSROverrides, compileLayer} from '../../src/style/style.ts';
+import {LINE_VERTEX, buildTile, tessellate, type Batch} from '../../src/tiles/tile.ts';
+import {queryTile} from '../../src/tiles/query.ts';
+import {sampleElevation} from '../../src/tiles/elevation.ts';
+import {CollisionGrid, renderItems} from '../../src/labels/placement.ts';
+import {fillTemplate, sizedSVG, svgSize, templateSlots, VARIANT} from '../../src/style/markers.ts';
 import {renderToSVG} from '../../src/server.ts';
-import {cleanCredits} from '../../src/svg.ts';
-import {decodePNG, decodeWebPLossless} from '../../src/webp.ts';
+import {cleanCredits} from '../../src/server/svg.ts';
+import {decodePNG, decodeWebPLossless} from '../../src/server/webp.ts';
 import {deflateSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 
@@ -330,7 +330,7 @@ test('tiles: an icon name from data that is the name of a member of every object
 });
 
 test('tiles: a {token} stands for a property only in a constant and in a zoom function of text-field and icon-image (#593)', async () => {
-    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/geojson.ts');
+    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
     const n = 2 ** TILE.z, lng = (TILE.x + 0.5) / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (TILE.y + 0.5) / n))) * 180 / Math.PI;
     const data: any = {type: 'Feature', properties: {name: '{A}', kind: 'x', A: 'wrong'}, geometry: {type: 'Point', coordinates: [lng, lat]}};
     const label = (layout: object) => {
@@ -352,9 +352,9 @@ test('tiles: a {token} stands for a property only in a constant and in a zoom fu
 });
 
 test('renderer: each WebGL extension that the code asks for is a name of an extension', () => {
-    // (A replacement of text in src/gl.ts once changed a name to one that no browser has, and the heatmap lost its fallback.
-    // The heatmap is drawn by src/layers-more.ts.)
-    const asked = ['gl.ts', 'layers-more.ts'].flatMap(f => [...readFileSync(new URL('../../src/' + f, import.meta.url), 'utf8').matchAll(/getExtension\('([^']+)'\)/g)].map(m => m[1]));
+    // (A replacement of text in src/engine/gl.ts once changed a name to one that no browser has, and the heatmap lost its fallback.
+    // The heatmap is drawn by src/engine/layers-more.ts.)
+    const asked = ['engine/gl.ts', 'engine/layers-more.ts'].flatMap(f => [...readFileSync(new URL('../../src/' + f, import.meta.url), 'utf8').matchAll(/getExtension\('([^']+)'\)/g)].map(m => m[1]));
     const known = ['EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'OES_texture_float_linear', 'EXT_texture_filter_anisotropic', 'WEBGL_lose_context', 'EXT_float_blend', 'OES_texture_half_float_linear', 'KHR_parallel_shader_compile'];
     assert.ok(asked.includes('EXT_color_buffer_half_float'));
     assert.deepEqual(asked.filter(name => !known.includes(name)), []);
@@ -440,7 +440,7 @@ test('tiles: icons that need no place among the labels are a batch of the tile, 
 });
 
 test('images: a template in a pattern property names its variant, with the values of `params` in the order of the slots', async () => {
-    const {variantName} = await import('../../src/markers.ts');
+    const {variantName} = await import('../../src/style/markers.ts');
     const name = compileProp(['image', 'hatch', {params: {width: 2, color: 'red'}}], 'string', '').eval(0);
     assert.equal(variantName(name, {hatch: ['color', 'width', 'gap']}), ['hatch', 'red', '2', ''].join(VARIANT));
     assert.equal(variantName(name, {}), 'hatch', 'a name that is no template loses its params');
@@ -582,7 +582,7 @@ test('server: renders a tile to SVG offline, with generated icons and overrides'
 });
 
 test('style: an empty sprite is no sprite (#760)', async () => {
-    const {resolveStyle} = await import('../../src/style.ts');
+    const {resolveStyle} = await import('../../src/style/style.ts');
     const style = await resolveStyle({version: 8, sources: {}, layers: [], sprite: ''}, undefined, 'https://example.test/maputnik/?layer=1');
     assert.equal(style.sprite, undefined);
     const named = await resolveStyle({version: 8, sources: {}, layers: [], sprite: 'sprites/a'}, undefined, 'https://example.test/styles/style.json');
@@ -590,7 +590,7 @@ test('style: an empty sprite is no sprite (#760)', async () => {
 });
 
 test('style: font-faces become web fonts keyed by family, weight and style', async () => {
-    const {resolveStyle, parseFontName} = await import('../../src/style.ts');
+    const {resolveStyle, parseFontName} = await import('../../src/style/style.ts');
     assert.deepEqual(parseFontName('Open Sans Semibold Italic'), {family: 'Open Sans', weight: 600, style: 'italic'});
     assert.deepEqual(parseFontName('Noto Sans Regular'), {family: 'Noto Sans', weight: 400, style: 'normal'});
     const style = await resolveStyle({version: 8, sources: {}, layers: [], 'font-faces': {
@@ -604,7 +604,7 @@ test('style: font-faces become web fonts keyed by family, weight and style', asy
 });
 
 test('fetchTile: the ETag is kept up to 256 characters, and a longer one counts as none (#2136)', async () => {
-    const {fetchTile} = await import('../../src/tile-fetch.ts');
+    const {fetchTile} = await import('../../src/tiles/tile-fetch.ts');
     const get = async (etag: string) => { const st: {etag?: string} = {}; await fetchTile('https://tiles.test/0/0/0.pbf', (async () => new Response(new Uint8Array([1]), {headers: {etag}})) as any, undefined, st); return st.etag; };
     assert.equal(await get('"a"'), '"a"');
     assert.equal((await get('"' + 'a'.repeat(254) + '"'))?.length, 256);
@@ -612,7 +612,7 @@ test('fetchTile: the ETag is kept up to 256 characters, and a longer one counts 
 });
 
 test('pmtiles: tiles are read from an archive by range request, through directories', async () => {
-    const {PMTiles, tileId} = await import('../../src/pmtiles.ts'), {fetchTile} = await import('../../src/tile-fetch.ts');
+    const {PMTiles, tileId} = await import('../../src/tiles/pmtiles.ts'), {fetchTile} = await import('../../src/tiles/tile-fetch.ts');
     assert.deepEqual([tileId(0, 0, 0), tileId(1, 0, 0), tileId(1, 0, 1), tileId(1, 1, 1), tileId(1, 1, 0), tileId(2, 0, 0)], [0, 1, 2, 3, 4, 5]);
     // Build a minimal archive: header, an uncompressed root directory with two tiles, then the tile data.
     const varint = (n: number) => { const o = []; do { let b = n % 128; n = Math.floor(n / 128); if (n) b |= 0x80; o.push(b); } while (n); return o; };
@@ -642,14 +642,14 @@ test('pmtiles: tiles are read from an archive by range request, through director
     // The bounds of the header (#1745): int32 degrees × 10^7 at bytes 102-117.
     [-12.5, -45.25, 30, 60.1234567].forEach((d, i) => v.setInt32(102 + 4 * i, Math.round(d * 1e7), true));
     assert.deepEqual((await new PMTiles('https://tiles.test/b.pmtiles', fetch).info()).bounds, [-12.5, -45.25, 30, 60.1234567]);
-    const {resolveStyle} = await import('../../src/resolve.ts');
+    const {resolveStyle} = await import('../../src/style/resolve.ts');
     const style = (src: object) => resolveStyle({version: 8, sources: {s: {type: 'vector', url: 'pmtiles://https://tiles.test/c.pmtiles', ...src}}, layers: []}, fetch);
     assert.deepEqual((await style({})).sources.s.bounds, [-12.5, -45.25, 30, 60.1234567], 'the header bounds reach the source');
     assert.deepEqual((await style({bounds: [0, 0, 10, 10]})).sources.s.bounds, [0, 0, 10, 10], 'bounds in the style win');
 });
 
 test('pmtiles: a server that ignores Range is read once, and a file above 64 MB fails with a message', async () => {
-    const {PMTiles} = await import('../../src/pmtiles.ts');
+    const {PMTiles} = await import('../../src/tiles/pmtiles.ts');
     const file = new Uint8Array(134 + 20000), v = new DataView(file.buffer);
     file.set(new TextEncoder().encode('PMTiles')); file[7] = 3;
     // Root directory at 127 with one entry (tile 0, run 1, length 20000, offset 0); the tile data lies beyond the first 16 KB.
@@ -676,7 +676,7 @@ test('pmtiles: a server that ignores Range is read once, and a file above 64 MB 
 });
 
 test('geojson: sources are cut into tiles, clipped, and render and query like vector tiles', async () => {
-    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/geojson.ts');
+    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
     const n = 2 ** 14, lng = (x: number) => x / n * 360 - 180, lat = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
     // A square covering the middle half of tile 14/4823/6160, a line crossing the whole tile and beyond, and a point.
     const square = [[TILE.x + 0.25, TILE.y + 0.25], [TILE.x + 0.75, TILE.y + 0.25], [TILE.x + 0.75, TILE.y + 0.75], [TILE.x + 0.25, TILE.y + 0.75], [TILE.x + 0.25, TILE.y + 0.25]].map(([x, y]) => [lng(x), lat(y)]);
@@ -719,7 +719,7 @@ test('geojson: sources are cut into tiles, clipped, and render and query like ve
 });
 
 test('contours: isolines join into rings and open lines, with levels and seamless tile edges', async () => {
-    const {isolines, contourTile, thresholdsAt} = await import('../../src/contour.ts');
+    const {isolines, contourTile, thresholdsAt} = await import('../../src/tiles/contour.ts');
     // A cone: height falls off with distance from the centre, so each level is one closed ring.
     const n = 41, cone = new Float32Array(n * n);
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) cone[y * n + x] = 100 - Math.hypot(x - 20, y - 20) * 5;
@@ -854,8 +854,8 @@ test('terrain: projections follow the ground height, and tile selection reaches 
 });
 
 test('state: feature-state and global-state are read when tiles are built, for each map apart', async () => {
-    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/geojson.ts');
-    const {compileFor} = await import('../../src/expr.ts');
+    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
+    const {compileFor} = await import('../../src/style/expr.ts');
     const n = 2 ** 14, lng = (x: number) => x / n * 360 - 180, lat = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
     const box = (x: number) => [[x, 0.2], [x + 0.2, 0.2], [x + 0.2, 0.4], [x, 0.4], [x, 0.2]].map(([dx, dy]) => [lng(TILE.x + dx), lat(TILE.y + dy)]);
     const data = {type: 'FeatureCollection', features: [1, 2].map(id => ({type: 'Feature', id, properties: {}, geometry: {type: 'Polygon', coordinates: [box(id * 0.3)]}}))};
@@ -899,8 +899,8 @@ test('padding: the centre moves to the middle of the unpadded area, consistently
 });
 
 test('text: images in a format expression travel through the text and are measured as single units', async () => {
-    const {IMAGE_OPEN, IMAGE_CLOSE} = await import('../../src/expr.ts');
-    const {EstimateShaper, EM} = await import('../../src/text.ts');
+    const {IMAGE_OPEN, IMAGE_CLOSE} = await import('../../src/style/expr.ts');
+    const {EstimateShaper, EM} = await import('../../src/labels/text.ts');
     const field = compileProp(['format', ['image', ['get', 'a']], {}, 'AB', {}, ['image', ['coalesce', ['get', 'missing'], '']], {}], 'string', '');
     const text = field.eval(10, {type: 1, properties: {a: 'shield one'}});
     assert.equal(text, `${IMAGE_OPEN}shield one${IMAGE_CLOSE}AB`, 'an image with no name leaves nothing behind');
@@ -914,7 +914,7 @@ test('text: images in a format expression travel through the text and are measur
 });
 
 test('GeoJSON lines for a gradient know which part of the whole line each piece is', async () => {
-    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/geojson.ts');
+    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
     // A line from the middle of tile 2/1/1 to the middle of tile 2/2/1.
     const prepared = prepareGeoJSON({type: 'LineString', coordinates: [[-45, 10], [45, 10]]});
     const west = sliceGeoJSON(prepared, 2, 1, 1, true)._geojson.features, east = sliceGeoJSON(prepared, 2, 2, 1, true)._geojson.features;
@@ -929,7 +929,7 @@ test('GeoJSON lines for a gradient know which part of the whole line each piece 
 });
 
 test('a GeoJSON feature keeps an id that is a string, and a string of digits becomes the number (#528)', async () => {
-    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/geojson.ts');
+    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
     const point = (id: unknown) => ({type: 'Feature', id, properties: {key: 'k'}, geometry: {type: 'Point', coordinates: [10, 10]}});
     const prepared = prepareGeoJSON({type: 'FeatureCollection', features: [point('louvre'), point(7), point('12'), point({a: 1}), point(true)]});
     assert.deepEqual(prepared.map(f => f.id), ['louvre', 7, 12, undefined, undefined]);
@@ -946,7 +946,7 @@ test('a GeoJSON feature keeps an id that is a string, and a string of digits bec
 });
 
 test('GeoJSON clusters: points join at low zoom and divide at the expansion zoom', async () => {
-    const {prepareSource, sliceGeoJSON} = await import('../../src/geojson.ts');
+    const {prepareSource, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
     const point = (lng: number, lat: number, n: number) => ({type: 'Feature', properties: {n}, geometry: {type: 'Point', coordinates: [lng, lat]}});
     // Two points that are near to each other, and one that is far away.
     const data = {type: 'FeatureCollection', features: [point(10, 10, 1), point(10.01, 10, 2), point(-120, 40, 4)]};
@@ -969,7 +969,7 @@ test('GeoJSON clusters: points join at low zoom and divide at the expansion zoom
 });
 
 test('promoteId on a vector source reaches the resolved style and writes no warning (#1437)', async () => {
-    const {resolveStyle} = await import('../../src/style.ts');
+    const {resolveStyle} = await import('../../src/style/style.ts');
     const warn = console.warn, seen: string[] = [];
     console.warn = (m: string) => { seen.push(m); };
     let resolved;
@@ -981,7 +981,7 @@ test('promoteId on a vector source reaches the resolved style and writes no warn
 });
 
 test('rich text: a section of format with a font scale is wider or narrower, and makes its line taller', async () => {
-    const {EstimateShaper, EM} = await import('../../src/text.ts');
+    const {EstimateShaper, EM} = await import('../../src/labels/text.ts');
     const text = (scale: number) => compileExpr(['format', 'AB', {'font-scale': scale}, '\n', {}, 'AB', {}], {dd: false, zoom: false})({zoom: 0, f: null}) as string;
     const shaper = new EstimateShaper(), plain = shaper.shape('AB\nAB', 'x', 100, 0, 1.2, 16), big = shaper.shape(text(2), 'x', 100, 0, 1.2, 16);
     assert.ok(Math.abs(big.lines[0].width - 2 * plain.lines[0].width) < 1e-6);
@@ -991,13 +991,13 @@ test('rich text: a section of format with a font scale is wider or narrower, and
 });
 
 test('style: each layer type that the page accepts has its properties in the compiler', async () => {
-    const {LAYER_TYPES} = await import('../../src/resolve.ts');
+    const {LAYER_TYPES} = await import('../../src/style/resolve.ts');
     for (const type of LAYER_TYPES) assert.ok(compileLayer({id: 'x', type} as any), type);
     assert.equal(compileLayer({id: 'x', type: 'no-such-type'} as any), null);
 });
 
 test('terrain: the height lookup uses a deeper grid after it is told that the grids changed', async () => {
-    const {groundHeight, heightsChanged} = await import('../../src/geo.ts');
+    const {groundHeight, heightsChanged} = await import('../../src/geo/geo.ts');
     const grids = new Map<string, Float32Array>([['0/0/0', new Float32Array(256 * 256).fill(100)]]);
     assert.equal(groundHeight(grids, 0.3, 0.3, 4), 100);
     assert.equal(groundHeight(grids, 0.3, 0.3, 4), 100, 'the second lookup takes the remembered grid');
@@ -1037,7 +1037,7 @@ test('terrain: tiles get less detail with distance, by the rule of MapLibre, and
 });
 
 test('sources: a tile URL for a WMS server gets the edges of the tile in Web Mercator metres', async () => {
-    const {tileURL} = await import('../../src/resolve.ts');
+    const {tileURL} = await import('../../src/style/resolve.ts');
     const src = {type: 'raster', tiles: ['https://example.org/wms?bbox={bbox-epsg-3857}&z={z}'], minzoom: 0, maxzoom: 22, tileSize: 256} as any;
     assert.equal(tileURL(src, 0, 0, 0), 'https://example.org/wms?bbox=-20037508.342789244,-20037508.342789244,20037508.342789244,20037508.342789244&z=0');
     const [west, south, east, north] = /bbox=([^&]*)/.exec(tileURL(src, 1, 1, 0))![1].split(',').map(Number);
@@ -1048,7 +1048,7 @@ test('sources: a tile URL for a WMS server gets the edges of the tile in Web Mer
 });
 
 test('sources: a tile URL replaces {prefix} and {ratio} as MapLibre GL JS does', async () => {
-    const {tileURL} = await import('../../src/resolve.ts');
+    const {tileURL} = await import('../../src/style/resolve.ts');
     const src = {type: 'vector', tiles: ['https://{prefix}.example.org/{z}/{x}/{y}{ratio}.pbf?p={prefix}'], minzoom: 0, maxzoom: 22, tileSize: 512} as any;
     assert.equal(tileURL(src, 5, 27, 10), 'https://ba.example.org/5/27/10.pbf?p=ba');
     assert.equal(tileURL(src, 5, 27, 10, 2), 'https://ba.example.org/5/27/10@2x.pbf?p=ba');
@@ -1056,7 +1056,7 @@ test('sources: a tile URL replaces {prefix} and {ratio} as MapLibre GL JS does',
 });
 
 test('vector tiles: zeros after the end of the tile are not read', async () => {
-    const {decodeVectorTile} = await import('../../src/mvt.ts');
+    const {decodeVectorTile} = await import('../../src/tiles/mvt.ts');
     // (A protocol can give a tile in a larger buffer.)
     const padded = new Uint8Array(bytes.length + 4096);
     padded.set(bytes);
@@ -1082,7 +1082,7 @@ test('server: the credits of the first view keep text and http(s) links only', (
 });
 
 test('geojson: a line that crosses 180° of longitude is sliced into the tiles on both sides', async () => {
-    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/geojson.ts');
+    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
     const src = prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[121, 31], [200, 40], [241, 34]]}});
     // At zoom 1, tile (0, 0) covers -180..0 and holds the part of the line from 180 to 241, shifted by one world.
     assert.ok(Object.values(sliceGeoJSON(src, 1, 0, 0))[0]?.features.length, 'the part past 180° is in the western tile');
@@ -1098,8 +1098,8 @@ test('text-font defaults to the style specification default (#256)', () => {
 });
 
 test('labels: text along a line that is too short for it is rejected before the points of the line are projected (#49)', async () => {
-    const {placeLabels} = await import('../../src/placement.ts');
-    const {EstimateShaper} = await import('../../src/text.ts');
+    const {placeLabels} = await import('../../src/labels/placement.ts');
+    const {EstimateShaper} = await import('../../src/labels/text.ts');
     const layer = compileLayer({id: 'names', type: 'symbol', source: 's', 'source-layer': 'transportation_name', layout: {'text-field': '{name}', 'symbol-placement': 'line'}})!;
     const real = buildTile(bytes, TILE.z, [layer], false).labels.names.find(l => l.line && l.text.length > 8)!;
     const id = {...TILE, w: 0, key: `${TILE.z}/${TILE.x}/${TILE.y}`}, n = 2 ** TILE.z;
@@ -1121,9 +1121,9 @@ test('labels: text along a line that is too short for it is rejected before the 
 });
 
 test('labels: the test for the same text nearby reads only nearby labels when one text repeats thousands of times (#332)', async () => {
-    const {placeLabels} = await import('../../src/placement.ts');
-    const {EstimateShaper} = await import('../../src/text.ts');
-    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/geojson.ts');
+    const {placeLabels} = await import('../../src/labels/placement.ts');
+    const {EstimateShaper} = await import('../../src/labels/text.ts');
+    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
     const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'Parking', 'text-allow-overlap': true}})!;
     const n = 2 ** TILE.z, lng = (TILE.x + 0.5) / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (TILE.y + 0.5) / n))) * 180 / Math.PI;
     const point = {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lng, lat]}};
@@ -1155,7 +1155,7 @@ test('labels: the test for the same text nearby reads only nearby labels when on
 });
 
 test('sizes: a size of zoom and feature is found at the zoom that an overzoomed tile is built for (#249)', async () => {
-    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/geojson.ts');
+    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
     const n = 2 ** 14, lng = (TILE.x + 0.5) / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (TILE.y + 0.5) / n))) * 180 / Math.PI;
     const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {k: 2}, geometry: {type: 'Point', coordinates: [lng, lat]}}]};
     const stops = (low: number) => ['interpolate', ['linear'], ['zoom'], 14, ['*', low, ['get', 'k']], 20, ['*', 20, ['get', 'k']]];
@@ -1171,7 +1171,7 @@ test('sizes: a size of zoom and feature is found at the zoom that an overzoomed 
 });
 
 test('style: an over-zoomed tile evaluates layout properties at the over-zoomed zoom, as in MapLibre, and checks maxzoom at its own zoom (#994)', async () => {
-    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/geojson.ts');
+    const {prepareGeoJSON, sliceGeoJSON} = await import('../../src/tiles/geojson.ts');
     const n = 2 ** 14, lng = (TILE.x + 0.5) / n * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (TILE.y + 0.5) / n))) * 180 / Math.PI;
     const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lng, lat]}}]};
     const symbol = compileLayer({id: 's', type: 'symbol', source: 'g', layout: {'text-field': 'A', 'text-transform': ['step', ['zoom'], 'none', 15, 'lowercase']}})!;
@@ -1194,7 +1194,7 @@ test('sizes: the GPU buffers of a circle keep the radius at the next zoom, which
 });
 
 test('geojson: generateId gives each feature its index in the data as its id, replacing any id', async () => {
-    const {prepareSource} = await import('../../src/geojson.ts');
+    const {prepareSource} = await import('../../src/tiles/geojson.ts');
     const data = {type: 'FeatureCollection', features: [
         {type: 'Feature', id: 7, properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}},
         {type: 'Feature', properties: {}, geometry: null},
@@ -1205,7 +1205,7 @@ test('geojson: generateId gives each feature its index in the data as its id, re
 });
 
 test('a URL of a custom protocol that has another URL inside stays as it is written (#571)', async () => {
-    const {resolveStyle} = await import('../../src/style.ts');
+    const {resolveStyle} = await import('../../src/style/style.ts');
     const inner = 'cog://https://example.com/a.tif', asked: string[] = [];
     const fetchFn = (async (url: string) => {
         asked.push(String(url));

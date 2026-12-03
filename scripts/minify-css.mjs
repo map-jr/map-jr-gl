@@ -1,7 +1,7 @@
 // The edits of the plugin `minify-css` of build.mjs, in a module of their own so that test/unit can check them.
 
 /**
- * The style sheets of the controls (`CONTROL_CSS` and `LAST_CSS` of src/controls.ts, `GLASS_CSS` of src/glass-css.ts) have
+ * The style sheets of the controls (`CONTROL_CSS` and `LAST_CSS` of src/controls/controls.ts, `GLASS_CSS` of src/controls/glass-css.ts) have
  * one rule on each line, for the reader. The page scripts do not need the line breaks: a line break and the spaces after it
  * go where they follow `{`, `}`, `;` or `,` or start a template, and become one space anywhere else, where a line break can
  * separate two parts of a selector (#2342). server.js keeps the lines.

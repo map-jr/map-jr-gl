@@ -1,7 +1,7 @@
 // The engine encodes a GeoJSON update once for all tile workers, and each worker gets a copy of the bytes (#878).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {PortBackend, serveTiles} from '../../src/tiles.ts';
+import {PortBackend, serveTiles} from '../../src/tiles/tiles.ts';
 
 const data = {type: 'FeatureCollection', features: [{type: 'Feature', id: 1, properties: {a: 1}, geometry: {type: 'Point', coordinates: [10, 20]}}]};
 

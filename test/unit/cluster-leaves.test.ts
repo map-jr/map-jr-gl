@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareSource} from '../../src/geojson.ts';
+import {prepareSource} from '../../src/tiles/geojson.ts';
 
 // Supercluster stops only when the result length equals `limit`, so -1, 0 and Infinity return every leaf.
 test('getClusterLeaves follows the limit and offset rules of supercluster (#251)', () => {

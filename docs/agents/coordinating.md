@@ -23,7 +23,7 @@ a batch shows a fault in them.
 - **The limit of pull requests in CI is a total** (see "Merging"). The coordination issue gives each coordinator its
   share of the eight, and a coordinator that needs more asks there.
 - **Coordinators split work by files or by issue,** and write the split into the coordination issue before they start
-  on it. Issues that change the same file belong to one coordinator: `src/gl.ts` is such a file. The one that takes
+  on it. Issues that change the same file belong to one coordinator: `src/engine/gl.ts` is such a file. The one that takes
   over an issue edits the coordination issue first, and the one that gives it up confirms in a dated comment. Work
   moves only when it has no running worker and no open pull request, and a move does not change the share of CI of a
   coordinator. The count of coordinators and the triage role stay with the owner.
@@ -112,7 +112,7 @@ request, a ready cluster or a better issue. The share of CI is the number of pul
   and read in `node_modules/maplibre-gl/dist/maplibre-gl-dev.mjs` what MapLibre GL JS does, before you build. Correct
   the title and the body of the issue when the report names another cause.
 - **Choose issues that do not share lines.** Give two issues on the same function to one worker after the other.
-  When most issues change one file (`src/host.ts` on 2026-11-16, where six of nine pull requests needed a merge of
+  When most issues change one file (`src/page/host.ts` on 2026-11-16, where six of nine pull requests needed a merge of
   `main`), merge the pull request that has waited longest first.
 - **Hold back a change that touches most files** (a rename across the documents) until no other pull request is open.
 - **Ask the owner early** for what blocks a chain of issues: a breaking change, a budget that the open pull requests
@@ -127,8 +127,8 @@ First read docs/agents/worker-brief.md and follow it.
 
 Issue: map-jr/map-jr-gl#20 (After `refreshTiles`, queries can return the old tile).
 Branch: fix/20-query-after-refresh
-Scope: the whole issue. Triage found it open, starting at `src/engine.ts:793,814` and `src/tiles.ts:22,108,131`.
-Keep out of: `src/compat-map.ts` (another worker, #7).
+Scope: the whole issue. Triage found it open, starting at `src/engine/engine.ts:793,814` and `src/tiles/tiles.ts:22,108,131`.
+Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 ```
 
 - **A bundle** (up to four small fixes of tests or of the agent tools, no change of `src/`; #1603) is one worker and
@@ -331,7 +331,7 @@ Keep out of: `src/compat-map.ts` (another worker, #7).
 - **When a merged pull request did only a part of its issue,** edit the title and the body of the issue to what is
   left (the line "Left of the issue" of the report), or close it and file what is left, before the next worker starts.
 - **Do not send a worker to fight for bytes.** If a budget is reached, ask the owner at once.
-- **Each number of `src/mistakes.ts` has one issue.** A new text or check kind takes the number of its issue, and
+- **Each number of `src/page/mistakes.ts` has one issue.** A new text or check kind takes the number of its issue, and
   `pnpm test:consistency` fails on a number that is taken twice.
 - **A pull request on top of an open one** works when the upper one needs the lower one, or needs the owner while the
   lower one does not. After the squash merge of the lower one, set the base of the upper one to `main`

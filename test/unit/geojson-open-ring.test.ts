@@ -2,7 +2,7 @@
 // dropped as if it closed the ring, and a square became a triangle.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareGeoJSON} from '../../src/geojson.ts';
+import {prepareGeoJSON} from '../../src/tiles/geojson.ts';
 
 const points = (ring: number[][]) => prepareGeoJSON({type: 'Polygon', coordinates: [ring]})[0].rings[0].length / 2;
 

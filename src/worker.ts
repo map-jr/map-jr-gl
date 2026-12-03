@@ -1,28 +1,28 @@
-import {Engine} from './engine.ts';
-import {flats} from './geo.ts';
-import type {ResolvedStyle} from './resolve.ts';
+import {Engine} from './engine/engine.ts';
+import {flats} from './geo/geo.ts';
+import type {ResolvedStyle} from './style/resolve.ts';
 
 declare const __VERSION__: string; // the version of package.json, set by the build
-import {PortBackend, serveTiles} from './tiles.ts';
-import {browserColors, relayWarnings, useColorNames, warnOnce} from './expr.ts';
-import {part, setPartLoader, type PartName} from './parts.ts';
-import {trustedScriptURL} from './trusted.ts';
+import {PortBackend, serveTiles} from './tiles/tiles.ts';
+import {browserColors, relayWarnings, useColorNames, warnOnce} from './style/expr.ts';
+import {part, setPartLoader, type PartName} from './engine/parts.ts';
+import {trustedScriptURL} from './page/trusted.ts';
 
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
-export {EXTENT, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo.ts';
-export {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, lightOnMap, opaque, skyValues} from './gl.ts';
-export {boxAround, flatSize, groundSteps, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './placement.ts';
-export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './expr.ts';
-export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style.ts';
-export {decodeElevation} from './elevation.ts';
-export {decodePixels} from './exact-pixels.ts';
-export {heads} from './tile-fetch.ts';
-export {earcut, eachPolygon, overlaps} from './tile.ts';
-export {decodeVectorTile} from './mvt.ts';
-export {GEOJSON_LAYER} from './geojson.ts';
-export {VARIANT} from './markers.ts';
-export {BASELINE, EM} from './text.ts';
+export {EXTENT, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
+export {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, lightOnMap, opaque, skyValues} from './engine/gl.ts';
+export {boxAround, flatSize, groundSteps, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './labels/placement.ts';
+export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './style/expr.ts';
+export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style/style.ts';
+export {decodeElevation} from './tiles/elevation.ts';
+export {decodePixels} from './tiles/exact-pixels.ts';
+export {heads} from './tiles/tile-fetch.ts';
+export {earcut, eachPolygon, overlaps} from './tiles/tile.ts';
+export {decodeVectorTile} from './tiles/mvt.ts';
+export {GEOJSON_LAYER} from './tiles/geojson.ts';
+export {VARIANT} from './style/markers.ts';
+export {BASELINE, EM} from './labels/text.ts';
 
 /** One worker script, two roles: a tile parser, or the host of the whole rendering engine. */
 const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: unknown};

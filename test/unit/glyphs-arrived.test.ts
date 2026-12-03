@@ -2,7 +2,7 @@
 // switch from the globe to the flat map, which needed a new glyph file).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Engine} from '../../src/engine.ts';
+import {Engine} from '../../src/engine/engine.ts';
 
 test('glyphs arrived: the labels keep their state, and the labels are placed again at the next frame', () => {
     let invalidated = 0;

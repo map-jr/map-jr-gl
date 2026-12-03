@@ -5,17 +5,17 @@
  * description of the map does not have it. Importing these functions does not load the map: the
  * code of the controls loads when the map adds the first one.
  */
-import type * as More from './controls-more.ts';
-import type {Map} from './map.ts';
-import type {Control, ControlPosition} from './controls.ts';
-import type {ControlSpec, MapDescription, MapInstance, Position} from './host.ts';
-import type {StyleSpecification, TerrainSpecification} from './compat-types.ts';
+import type * as More from './controls/controls-more.ts';
+import type {Map} from './page/map.ts';
+import type {Control, ControlPosition} from './controls/controls.ts';
+import type {ControlSpec, MapDescription, MapInstance, Position} from './page/host.ts';
+import type {StyleSpecification, TerrainSpecification} from './compat/compat-types.ts';
 
 // The control classes import the map, so this file loads them with `import()` when the map adds a control. A page
 // that imports a control function before it makes the map then does not download the map with it (#160).
 // `create()` stays synchronous: it returns a stand-in, which puts the element of the real control in its place once
 // the file has loaded.
-const spec = <O extends object, M = typeof More>(name: string, make: (m: M, options: O, instance?: () => MapInstance) => Control, load: () => Promise<M> = () => import('./controls-more.ts') as Promise<M>, corner: ControlPosition = 'top-right') => (options: O & {position?: ControlPosition} = {} as O) => {
+const spec = <O extends object, M = typeof More>(name: string, make: (m: M, options: O, instance?: () => MapInstance) => Control, load: () => Promise<M> = () => import('./controls/controls-more.ts') as Promise<M>, corner: ControlPosition = 'top-right') => (options: O & {position?: ControlPosition} = {} as O) => {
     const {position, ...rest} = options;
     const create = (instance?: () => MapInstance): Control & {update(o: Record<string, unknown>): void} => {
         // Each control reads its own copy of the options. A later spec with the same key replaces its functions, so that
@@ -116,7 +116,7 @@ export const globe = spec('globe', (m, _o: {}) => new m.GlobeControl());
  * the description with the new value. The control is placed at `'top-right'` unless `position` sets it.
  * @returns A control for `controls` of the description.
  */
-export const colorScheme = spec('colorScheme', (m, _o: {}, instance) => new m.ColorSchemeControl(instance), () => import('./color-scheme-control.ts'));
+export const colorScheme = spec('colorScheme', (m, _o: {}, instance) => new m.ColorSchemeControl(instance), () => import('./controls/color-scheme-control.ts'));
 /**
  * Creates a button that opens a list of styles, each with its label and a picture of the style. A choice sets `style`
  * of the description, keeps the camera and calls `onStyleChange` with the entry. A small second map draws the pictures
@@ -124,7 +124,7 @@ export const colorScheme = spec('colorScheme', (m, _o: {}, instance) => new m.Co
  * @param options The options of `StylesOptions`, and `position`.
  * @returns A control for `controls` of the description.
  */
-export const styles = spec('styles', (m, o: StylesOptions, instance) => new m.StylesControl(o, instance), () => import('./styles-control.ts'));
+export const styles = spec('styles', (m, o: StylesOptions, instance) => new m.StylesControl(o, instance), () => import('./controls/styles-control.ts'));
 /**
  * Creates a control from your own element, or from `onAdd` and `onRemove` as a MapLibre GL JS control has them.
  * @param options `key` identifies the control: a new description with the same `key` keeps the control on the map,

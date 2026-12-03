@@ -4,8 +4,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {Pbf, decodeVectorTile} from '../../src/mvt.ts';
-import {readGlyphs} from '../../src/text.ts';
+import {Pbf, decodeVectorTile} from '../../src/tiles/mvt.ts';
+import {readGlyphs} from '../../src/labels/text.ts';
 
 const TILE = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 

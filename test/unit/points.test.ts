@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 (globalThis as any).__DEV__ = true;
-const {points} = await import('../../src/points.ts');
+const {points} = await import('../../src/page/points.ts');
 
 const records = [{id: 'a', lng: 1, lat: 2}, {id: 'b', lng: NaN, lat: 2}, {id: 'c', lng: 3, lat: 4}, {id: 'd', lng: '5', lat: 6}];
 

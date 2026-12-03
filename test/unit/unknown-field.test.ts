@@ -2,7 +2,7 @@
 // the removed "extend" (#524).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {check, type Checked} from '../../src/mistakes.ts';
+import {check, type Checked} from '../../src/page/mistakes.ts';
 
 test('an unknown field of the description warns once with its name, and "extend" names the root fields', () => {
     const warnings: string[] = [], warn = console.warn;

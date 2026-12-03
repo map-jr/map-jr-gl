@@ -1,8 +1,8 @@
 // A circle with `circle-translate` is found where it is drawn on a tilted map too (#1910), as in MapLibre GL JS 6.17.0.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {queryGeoJSON} from '../../src/sync-query.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {queryGeoJSON} from '../../src/compat/sync-query.ts';
 
 test('a query of a tilted map finds a translated circle where it is drawn, and not at its feature', () => {
     const tr = new Transform();

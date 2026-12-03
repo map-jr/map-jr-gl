@@ -36,7 +36,7 @@ test('a text with no code, a text with a code after the name of a method, and a 
     assert.equal(said(`source.startsWith('[map-jr-gl] E20017 ')`), false);
 });
 
-test('the messages of src/host.ts whose code is added at run time keep the code and the link', () => {
+test('the messages of src/page/host.ts whose code is added at run time keep the code and the link', () => {
     const code = "const reject = (code, a, short) => Promise.reject(1).then(() => '', () => '[map-jr-gl] E' + code + ' ' + short);\n"
         + 'function complete(spec, method, fix) { if (!spec?.style) throw new Error(`[map-jr-gl] E57 ${method}(): the description has no "style". ${fix}`); }\n'
         + "complete({}, 'createMap', 'Pass a style.'); reject(9, 'x', 'queryFeatures(): the place is not a place.');";
@@ -62,11 +62,11 @@ test('a path of Windows finds the names of valueNames, as a path with slashes do
     }
 });
 
-test('the value function comes from src/requests.ts in the worker file and in a module that imports that file, and is a copy elsewhere (#2342)', () => {
+test('the value function comes from src/tiles/requests.ts in the worker file and in a module that imports that file, and is a copy elsewhere (#2342)', () => {
     const message = 'console.warn(`[map-jr-gl] E1163 the request for the ${source} failed.`);\n';
     const imports = (code: string) => /import \{messageValue as __mjrValue, messageHead as __mjrHead\} from "[^"]*\/src\/(?:[\w-]+\/)*requests\.ts";/.test(code), copy = (code: string) => code.includes('function __mjrValue(v)');
     const own = "import {httpError} from './requests.ts';\n" + message;
-    // (The plugin errorCodes adds an import of src/requests.ts for a new Error that can be in the development build only.)
+    // (The plugin errorCodes adds an import of src/tiles/requests.ts for a new Error that can be in the development build only.)
     const added = 'import {withCode} from "/x/src/requests.ts";\n' + message;
     assert.ok(imports(built(own)) && !copy(built(own)));
     assert.ok(copy(built(added)) && !imports(built(added)));
@@ -75,8 +75,8 @@ test('the value function comes from src/requests.ts in the worker file and in a 
     assert.match(productionMessages(message, '/x/src/requests.ts', true).code, /\nconst __mjrValue = messageValue;\n/);
 });
 
-test('where the module shares the functions of src/requests.ts, messageHead writes the code and the link, and the message is the same (#2342)', async () => {
-    const {messageValue, messageHead} = await import('../../src/requests.ts');
+test('where the module shares the functions of src/tiles/requests.ts, messageHead writes the code and the link, and the message is the same (#2342)', async () => {
+    const {messageValue, messageHead} = await import('../../src/tiles/requests.ts');
     const run = (code: string) => new Function('source', '__mjrValue', '__mjrHead', 'return ' + code.replace(/\nimport [^\n]*\n$/, ''))('roads', messageValue, messageHead);
     for (const message of ['`[map-jr-gl] E1163 the request for the ${source} failed.`', "'[map-jr-gl] E97 The map has no container.'", "'E259 addControl(): the argument is not a control.'"]) {
         const shared = productionMessages(message, '/x/src/a.ts', true).code, alone = built(message);

@@ -1,7 +1,7 @@
 // #2104: a strongly foreshortened image source is blended toward the bilinear stretch, as in MapLibre GL JS (calculateImageWarp).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-const {cornerWeights} = await import('../../src/gl.ts');
+const {cornerWeights} = await import('../../src/engine/gl.ts');
 
 test('a parallelogram and a mild trapezoid are not blended', () => {
     assert.equal(cornerWeights([0, 0, 10, 0, 10, 10, 0, 10])![4], 0);

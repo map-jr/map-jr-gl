@@ -4,7 +4,7 @@
 // Run with: pnpm test:unit
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {iconReach} from '../../src/engine-query.ts';
+import {iconReach} from '../../src/engine/engine-query.ts';
 
 const prop = (value: unknown) => ({dd: false, eval: () => value});
 const layer = (padding: number) => ({id: 'poi', source: 's', p: {iconAnchor: prop('center'), iconOffset: prop([0, 0]), iconRotate: prop(0), iconAlign: prop('auto'), iconSize: prop(1), iconPadding: prop([padding, padding, padding, padding]),

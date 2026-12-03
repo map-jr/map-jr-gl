@@ -1,0 +1,445 @@
+import {EXTENT, clamp, mercX, mercY, projectionOf, type Proj, type Transform} from '../geo/geo.ts';
+import {decodeVectorTile} from './mvt.ts';
+import {GEOJSON_LAYER} from './geojson.ts';
+import {compileFilter, compileProp, type MapStates} from '../style/expr.ts';
+import type {TileLayers} from './tile.ts';
+import type {GeoJSONGeometry} from '../page/host.ts';
+
+/** A feature found by a query. It comes straight from the tile data, whether or not any style layer draws it. */
+export interface QueriedFeature {
+    /** The id of the source. */
+    source: string;
+    /** The layer of the vector tile. */
+    sourceLayer: string;
+    /** The id of the feature in its source, if it has one. */
+    id?: number | string;
+    /** The type of the geometry. */
+    type: 'Point' | 'LineString' | 'Polygon';
+    /** Not set by `querySource`. */
+    layer?: string;
+    /** The properties of the feature. */
+    properties: Record<string, unknown>;
+    /** The geometry as GeoJSON, in longitude and latitude. `querySource` sets it only with `geometry: true`. */
+    geometry?: Exclude<GeoJSONGeometry, {type: 'GeometryCollection'}>;
+}
+export interface TileQuery {
+    source: string; z: number; x: number; y: number;
+    /** The URL is that of this ancestor (zoom, x and y), whose features are cut to the tile (see `standIn` in engine.ts). */
+    cut?: [number, number, number];
+    /**
+     * The name of the projection of the map, in which the geometry of a feature is given back (Mercator without it).
+     * `world` gives world positions, which the engine turns into lng/lat (a projection of `addProjection`, see `fromWorld`).
+     */
+    proj?: string;
+    /** The zoom that the filters of `sets` see, when it is not `z`: the over-zoomed zoom of a tile past the source's `maxzoom`, as in MapLibre GL JS. */
+    zoom?: number;
+    /** Query position and tolerance in tile units (0..EXTENT). */
+    px: number; py: number; radius: number;
+    sourceLayers?: string[];
+    filter?: unknown;
+    geometry?: boolean;
+    /** A rectangle in tile units to search, in place of the position. */
+    box?: [number, number, number, number];
+    /** Several questions in one pass: for each, a style layer's name, source layer, filters and tolerance in tile units. */
+    sets?: QuerySet[];
+}
+/** A feature of a GeoJSON source as a tile gives it for a rectangle: `index` is its place in the data of the source. The engine removes it. */
+export type FoundFeature = QueriedFeature & {index?: number; at?: string};
+/**
+ * A key for a feature that several tiles hold, so that a query gives the feature one time: for a GeoJSON feature its
+ * place in the data, and for another feature its id. Two GeoJSON features with the same id are two results, as in
+ * MapLibre GL JS. It is empty for a feature that has neither. It removes `index`.
+ */
+export function featureKey(f: FoundFeature): string {
+    const i = f.index;
+    delete f.index;
+    delete f.at;
+    return f.id === undefined && i === undefined ? '' : `${i ?? ''}|${f.layer}|${f.source}|${f.sourceLayer}|${i === undefined ? f.id : ''}`;
+}
+export interface QuerySet {
+    /**
+     * A symbol layer: each feature gets `at`, the tile and the place of the feature in it, which the labels of the tile carry too
+     * (`LabelSrc.at`). The places listed here are found without the test of their geometry: the label of a feature can lie far
+     * from its line when it belongs to a road that comes in parts.
+     */
+    at?: number[];
+    layer: string; sourceLayer?: string; filter?: unknown; also?: unknown; radius: number;
+    /** A line layer: the rings of a polygon are drawn as lines, so a feature of a polygon is found near its rings only. */
+    ring?: boolean;
+    /** A circle layer: the first value is true when `circle-pitch-alignment` is `map`, the second when `circle-pitch-scale` is `map`. */
+    pitch?: [boolean, boolean];
+    /**
+     * A circle or line layer whose size depends on the feature, which each feature is tested with at the zoom of the
+     * map, as in MapLibre GL JS: for a circle `a` is `circle-radius` and `b` is `circle-stroke-width`; for a line (`line`)
+     * `a` is `line-width` and `b` is `line-gap-width`, all in pixels. `scale` is the tile units of one pixel; without
+     * it the set's `radius` is used. For a line `o` is `line-offset` in pixels: the line is tested where it is drawn,
+     * moved to the right of its direction, as MapLibre GL JS does (`offsetLine`).
+     */
+    size?: {line?: boolean; a: unknown; b: unknown; o?: unknown; zoom: number; scale?: number};
+    /**
+     * A circle or line layer whose size depends on the feature: the largest `circle-radius` and `circle-stroke-width`, or
+     * `line-width`, `line-gap-width` and `line-offset` (without its sign), in pixels of its features in the data that the
+     * map has, as MapLibre GL JS takes from each bucket (`getMaximumPaintValue`).
+     */
+    most?: number[];
+    /**
+     * A circle, fill, line or fill-extrusion layer with `*-translate`: how far it is drawn from its features, in pixels
+     * of the screen at a pitch of 0 (`tileShift` turns it along the axes of the map, where the shaders and MapLibre GL JS
+     * move the feature).
+     */
+    translate?: [number, number];
+}
+
+/**
+ * How far a set is drawn from its features along the axes of the map, in pixels at the zoom of the map: `translate`
+ * turned back by the bearing. MapLibre GL JS moves the query by this distance in tile units (`translatePosition`), so
+ * on a pitched map the screen distance depends on the place.
+ */
+export const tileShift = (tr: Transform, s: QuerySet): [number, number] | undefined => {
+    if (!s.translate) return undefined;
+    const a = tr.bearing * Math.PI / 180, c = Math.cos(a), n = Math.sin(a), [x, y] = s.translate;
+    return [x * c - y * n, x * n + y * c];
+};
+
+/** The rectangle of a tile (in tile units) that a set is tested with: moved back by its shift in pixels, as MapLibre GL JS does. */
+export const shiftBox = (box: number[], move: number[] | undefined, scale: number): [number, number, number, number] => {
+    const [x, y] = move ? [move[0] * scale, move[1] * scale] : [0, 0];
+    return [box[0] - x, box[1] - y, box[2] - x, box[3] - y];
+};
+
+/**
+ * How many pixels of the screen the tiles under a rectangle grow by for a set that is drawn moved: its shift, which on a
+ * tilted map is longer near the bottom of the screen (as `pitchedCircles` grows a circle).
+ */
+export function moveReach(tr: Transform, box: number[], s: QuerySet): number {
+    const d = s.translate ? Math.hypot(...s.translate) : 0;
+    return d && tr.pitch ? d * Math.max(1, tr.perspectiveAt(...tr.screenToGround(tr.width / 2, Math.max(box[3], tr.height)))) : d;
+}
+
+/**
+ * The largest absolute value of a size that depends only on the zoom: a number, a function with `stops` on the zoom,
+ * or `interpolate` or `step` on `["zoom"]` with numbers as outputs. Any other size gives `Infinity`.
+ */
+function bound(v: any): number {
+    const most = (o: unknown[]) => o.every(x => typeof x === 'number') ? Math.max(...o.map(x => Math.abs(x as number))) : Infinity;
+    if (typeof v === 'number') return Math.abs(v);
+    if (v && Array.isArray(v.stops) && v.property === undefined) return most(v.stops.map((s: unknown[]) => s[1]));
+    if (!Array.isArray(v) || !Array.isArray(v[v[0] === 'step' ? 1 : 2]) || v[v[0] === 'step' ? 1 : 2][0] !== 'zoom') return Infinity;
+    return /^interpolate/.test(v[0]) ? most(v.filter((_, k) => k > 3 && k % 2 === 0)) : v[0] === 'step' ? most(v.filter((_, k) => k > 1 && k % 2 === 0)) : Infinity;
+}
+
+/**
+ * How far from its features a set draws in pixels of the screen, which the choice of tiles of a query grows by: its
+ * `radius`, or for a size that depends only on the zoom its largest value. A size of a circle that depends on the
+ * feature, or a width, gap or offset of a line that does, takes the largest value in `most`. Any other size keeps its `radius`.
+ */
+export function setReach(s: QuerySet): number {
+    if (!s.size) return s.radius;
+    const z = s.size, d = (v: unknown, x: number, i: number) => { const n = bound(v ?? x); return n < Infinity ? n : s.most?.[i] ?? n; }, w = d(z.a, z.line ? 1 : 5, 0), b = d(z.b, 0, 1);
+    const r = (z.line ? (b > 0 ? b + 2 * w : w) / 2 : w + b) + (z.o === undefined ? 0 : d(z.o, 0, 2));
+    return r < Infinity ? r : s.radius;
+}
+
+function outside(c: number[]) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < c.length; i += 2) x0 = Math.min(x0, c[i]), x1 = Math.max(x1, c[i]), y0 = Math.min(y0, c[i + 1]), y1 = Math.max(y1, c[i + 1]);
+    return x1 < 0 || y1 < 0 || x0 > EXTENT || y0 > EXTENT;
+}
+
+const TYPES = ['Point', 'Point', 'LineString', 'Polygon'] as const;
+
+function segmentDistSq(px: number, py: number, ax: number, ay: number, bx: number, by: number) {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+    return (px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2;
+}
+
+/** True if the segment a-b touches the rectangle. */
+function segmentInBox(ax: number, ay: number, bx: number, by: number, x0: number, y0: number, x1: number, y1: number) {
+    if ((ax >= x0 && ax <= x1 && ay >= y0 && ay <= y1) || (bx >= x0 && bx <= x1 && by >= y0 && by <= y1)) return true;
+    if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(ay, by) < y0 || Math.min(ay, by) > y1) return false;
+    // Both ends are outside: the segment touches the rectangle only if the corners are not all on one side of it.
+    const side = (x: number, y: number) => (bx - ax) * (y - ay) - (by - ay) * (x - ax), s = [side(x0, y0), side(x1, y0), side(x1, y1), side(x0, y1)];
+    return !(s.every(v => v > 0) || s.every(v => v < 0));
+}
+
+/** The features of a query with `proj: 'world'`, with their geometry in lng/lat of the projection `P`. */
+export function fromWorld(P: Proj, found: QueriedFeature[]) {
+    const back = (c: any): any => typeof c[0] == 'number' ? [P.lng(c[0], c[1]), P.lat(c[0], c[1])] : c.map(back);
+    for (const f of found) if (f.geometry) f.geometry = {...f.geometry, coordinates: back(f.geometry.coordinates)};
+    return found;
+}
+
+/** True if a feature's geometry is at the position (within the radius), or touches the box when one is given. */
+function touches(type: number, c: number[], ends: number[], px: number, py: number, radius: number, box?: number[]): boolean {
+    const r2 = radius * radius, x0 = box ? box[0] - radius : 0, y0 = box ? box[1] - radius : 0, x1 = box ? box[2] + radius : 0, y1 = box ? box[3] + radius : 0;
+    // For a box, "inside" asks if one corner of the box is in the polygon: that finds a polygon that contains the whole box.
+    const qx = box ? box[0] : px, qy = box ? box[1] : py;
+    const lo = box ? y0 : py - radius, hi = box ? y1 : py + radius;
+    let inside = false, start = 0;
+    for (const end of ends) {
+        if (type === 1) {
+            const x = c[start * 2], y = c[start * 2 + 1];
+            if (box ? x >= x0 && x <= x1 && y >= y0 && y <= y1 : (x - px) ** 2 + (y - py) ** 2 <= r2) return true;
+        } else {
+            for (let i = start, j = type === 3 ? end - 1 : start; i < end; j = i++) {
+                const ay = c[j * 2 + 1], by = c[i * 2 + 1];
+                // (A segment that is wholly above or below the question is not near it and does not cross its ray: the
+                // water of a tile has thousands of them.)
+                if (ay < lo && by < lo || ay > hi && by > hi) continue;
+                const ax = c[j * 2], bx = c[i * 2];
+                if (i !== j && (box ? segmentInBox(ax, ay, bx, by, x0, y0, x1, y1) : segmentDistSq(px, py, ax, ay, bx, by) <= r2)) return true;
+                // Even-odd crossing test over all rings handles holes and multi-polygons alike.
+                if (type === 3 && (ay > qy) !== (by > qy) && qx < (bx - ax) * (qy - ay) / (by - ay) + ax) inside = !inside;
+            }
+        }
+        start = end;
+    }
+    return inside;
+}
+
+/**
+ * How far from its geometry a feature is found, in pixels: for a circle the radius `a` and the stroke `b`; for a line
+ * half of the width `a`, or of the gap `b` and two widths when there is a gap, as MapLibre GL JS draws it (with no
+ * minimum, as in MapLibre GL JS).
+ */
+export const sizeOf = (line: boolean | undefined, a: number, b: number) => line ? (b > 0 ? b + 2 * a : a) / 2 : a + b;
+
+/** The lines of `c` (rings that end at `ends`) moved by `d` to the right of their direction, as `offsetLine` of MapLibre GL JS does. */
+function offsetLine(c: number[], ends: number[], d: number) {
+    const out = c.slice(), unit = (x: number, y: number) => { const l = Math.hypot(x, y); return l ? [x / l, y / l] : [0, 0]; };
+    let start = 0;
+    for (const end of ends) {
+        for (let i = start; i < end; i++) {
+            const x = c[i * 2], y = c[i * 2 + 1];
+            // (The normal of a segment of zero length is zero, so a repeated point takes the normal of the other segment.)
+            const ab = i > start ? unit(x - c[i * 2 - 2], y - c[i * 2 - 1]) : [0, 0], bc = i < end - 1 ? unit(c[i * 2 + 2] - x, c[i * 2 + 3] - y) : [0, 0];
+            const n1 = [-ab[1], ab[0]], n2 = [-bc[1], bc[0]], [bx, by] = unit(n1[0] + n2[0], n1[1] + n2[1]), cos = bx * n2[0] + by * n2[1];
+            out[i * 2] = x + bx * d / (cos || 1);
+            out[i * 2 + 1] = y + by * d / (cos || 1);
+        }
+        start = end;
+    }
+    return out;
+}
+
+/**
+ * The boxes of the features of one source layer of a decoded tile: x0, y0, x1, y1 of each feature, in tile units. A
+ * feature with no point has a box that nothing touches.
+ */
+export type TileBoxes = Record<string, {box: Float32Array; /** The geometry of the features that a question has read, by their place. */ read: ({c: number[]; ends: number[]} | undefined)[]; /** How many numbers `read` holds. */ kept: number}>;
+/**
+ * A decoded tile keeps at most this many numbers of geometry for the next questions, in all its source layers: up to
+ * about 3 megabytes for a tile, and a tile worker keeps six tiles.
+ */
+const KEPT_NUMBERS = 4e5;
+function boxesOf(features: TileLayers[string]['features']): Float32Array {
+    const out = new Float32Array(features.length * 4), c: number[] = [], ends: number[] = [];
+    for (let i = 0, o = 0; i < features.length; i++, o += 4) {
+        c.length = ends.length = 0;
+        features[i].geometry(EXTENT, c, ends);
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let k = 0; k < c.length; k += 2) { const x = c[k], y = c[k + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        out[o] = x0; out[o + 1] = y0; out[o + 2] = x1; out[o + 3] = y1;
+    }
+    return out;
+}
+
+/**
+ * Finds every feature in a vector tile at (or within `radius` of) a position, or in a box. With `boxes` (kept by the
+ * caller with the decoded tile, and filled here at the first question for a source layer), a later question reads
+ * only the features near it: the result is the same.
+ */
+/** `states` is the feature state of the source (by "sourceLayer|id"), which a size that uses `feature-state` reads. */
+export function queryTile(data: Uint8Array | TileLayers, q: TileQuery, states?: MapStates['f'][string], boxes?: TileBoxes): FoundFeature[] {
+    const out: FoundFeature[] = [], layers: TileLayers = data instanceof Uint8Array ? decodeVectorTile(data) : data;
+    // (The place of the question in the tile: its rectangle, or its point. A set adds its own distance.)
+    const qx0 = q.box ? q.box[0] : q.px, qy0 = q.box ? q.box[1] : q.py, qx1 = q.box ? q.box[2] : q.px, qy1 = q.box ? q.box[3] : q.py;
+    // (How many numbers of geometry the tile keeps already: see KEPT_NUMBERS.)
+    let kept = 0;
+    for (const name in boxes) kept += boxes[name].kept;
+    /** Whether the box at `o` of `b` is farther than `r` from the question. (A distance that is not a number is never far.) */
+    const far = (b: Float32Array, o: number, r: number) => b[o] > qx1 + r || b[o + 2] < qx0 - r || b[o + 1] > qy1 + r || b[o + 3] < qy0 - r;
+    const n = 2 ** q.z, P = projectionOf(q.proj), toLngLat = (x: number, y: number) => { x = (q.x + x / EXTENT) / n; y = (q.y + y / EXTENT) / n; return q.proj == 'world' ? [x, y] : [P.lng(x, y), P.lat(x, y)]; };
+    // Without sets there is one question for all the data. With sets (the style layers of a rendered-features query)
+    // each feature is read one time and tested for each set.
+    const sets = (q.sets ?? [{layer: undefined as string | undefined, sourceLayer: undefined as string | undefined, filter: q.filter, also: undefined as unknown, radius: q.radius, ring: undefined as boolean | undefined, at: undefined as number[] | undefined}])
+        .map(s => {
+            const size = 'size' in s && s.size?.scale ? {...s.size, r: compileProp(s.size.a, 'number', s.size.line ? 1 : 5), w: compileProp(s.size.b, 'number', 0), o: compileProp(s.size.o, 'number', 0)} : null;
+            // How far from the question a feature of the set can be found, in tile units: the distance of the set, or its
+            // size when that is the same for each feature (a width that depends on the zoom alone, as most line layers
+            // have). A size or an offset that depends on the feature, and an offset, give no such distance.
+            const reach = !size ? s.radius : size.r.dd || size.w.dd || size.o.dd || size.o.eval(size.zoom) ? Infinity : Math.min(Math.max(sizeOf(size.line, size.r.eval(size.zoom), size.w.eval(size.zoom)), 0), 1e4) * size.scale!;
+            return {...s, test: compileFilter(s.filter), test2: compileFilter(s.also), size, reach};
+        });
+    for (const name in layers) {
+        if (q.sourceLayers && !q.sourceLayers.includes(name)) continue;
+        const mine = q.sets ? sets.filter(s => s.sourceLayer ? s.sourceLayer === name : name === GEOJSON_LAYER || !s.layer) : sets;
+        if (!mine.length) continue;
+        const features = layers[name].features, known = boxes && (boxes[name] ??= {box: boxesOf(features), read: [], kept: 0}), b = known?.box;
+        // (The largest distance of the sets: no number when a set takes its distance from the feature.)
+        let reach = 0;
+        for (const set of mine) reach = Math.max(reach, set.reach);
+        // (The features that a set names by their place in the tile, for the labels that they made, are found wherever
+        // their geometry is: their boxes are not tested.)
+        const wanted = new Set<number>();
+        for (const set of mine) for (const at of set.at ?? []) wanted.add(at);
+        for (let i = 0, o = 0; i < features.length; i++, o += 4) {
+            const f = features[i];
+            // With the boxes of the tile, a feature whose box is farther from the question than every set reaches is
+            // left out before its filters run and its geometry is read: most features of a tile, for a point.
+            if (b && !wanted.has(i)) {
+                if (far(b, o, reach)) continue;
+                // (The rule of the feature with no id, below, from its box.)
+                if (f.id === undefined && f.index === undefined && (b[o + 2] < 0 || b[o + 3] < 0 || b[o] > EXTENT || b[o + 1] > EXTENT)) continue;
+            }
+            f.state = f.id === undefined ? undefined : states?.[`${name === GEOJSON_LAYER ? '' : name}|${f.id}`];
+            let c: number[] | null = null, ends: number[] = [], geometry: QueriedFeature['geometry'];
+            for (const set of mine) {
+                const named = set.at?.includes(i);
+                if (b && !named && far(b, o, set.reach)) continue;
+                if ((set.test && !set.test({zoom: q.zoom ?? q.z, f})) || (set.test2 && !set.test2({zoom: q.zoom ?? q.z, f}))) continue;
+                const size = set.size, radius = size ? Math.min(Math.max(sizeOf(size.line, size.r.eval(size.zoom, f), size.w.eval(size.zoom, f)), 0), 1e4) * size.scale! : set.radius;
+                const offset = size && (f.type === 2 || set.ring) ? Math.min(Math.max(size.o.eval(size.zoom, f), -1e4), 1e4) * size.scale! : 0;
+                // (A set whose distance comes from the feature: the same test with that distance. An offset moves a line by
+                // more than its size at a sharp corner, so such a feature is always read.)
+                if (b && !named && size && !offset && far(b, o, radius)) continue;
+                if (!c) {
+                    // (A large feature, such as the water of a tile, is near every question: its geometry is read one time.)
+                    const was = known?.read[i];
+                    if (was) c = was.c, ends = was.ends;
+                    else {
+                        f.geometry(EXTENT, c = [], ends);
+                        if (known && kept + c.length <= KEPT_NUMBERS) { known.read[i] = {c, ends}; known.kept += c.length; kept += c.length; }
+                    }
+                    // A feature that has no id is in the buffer of a neighbor tile too. As in MapLibre GL JS, the
+                    // tile gives it only when its bounding box touches the tile, so that a query gives it one time.
+                    if (f.id === undefined && f.index === undefined && outside(c)) break;
+                }
+                // A line layer draws the rings of a polygon as lines (closed), so it finds them near the ring only.
+                let tc: number[] = c, te = ends;
+                const ring = set.ring && f.type === 3;
+                if (ring) {
+                    tc = []; te = [];
+                    for (let i = 0, s = 0; i < ends.length; s = ends[i++]) tc.push(...c.slice(s * 2, ends[i] * 2), c[s * 2], c[s * 2 + 1]), te.push(tc.length / 2);
+                }
+                if (!touches(ring ? 2 : f.type, offset ? offsetLine(tc, te, offset) : tc, te, q.px, q.py, radius, q.box) && !named) continue;
+                // (A tile that is kept for the next question keeps the properties of its features: the answer gets a copy.)
+                const feature: FoundFeature = {source: q.source, sourceLayer: name === GEOJSON_LAYER ? '' : name, id: f.id, type: TYPES[f.type], properties: boxes ? {...f.properties} : f.properties};
+                if (set.layer !== undefined) feature.layer = set.layer;
+                if (q.box && f.index !== undefined) feature.index = f.index;
+                if (set.at) feature.at = `${q.z}/${q.x}/${q.y}/${i}`;
+                if (q.geometry) {
+                    if (!geometry) {
+                        const rings: number[][][] = [];
+                        let start = 0;
+                        for (const end of ends) {
+                            const ring: number[][] = [];
+                            for (let i = start; i < end; i++) ring.push(toLngLat(c[i * 2], c[i * 2 + 1]));
+                            if (f.type === 3) ring.push(ring[0]);
+                            rings.push(ring);
+                            start = end;
+                        }
+                        geometry = f.type === 1 ? (rings.length === 1 ? {type: 'Point', coordinates: rings[0][0]} : {type: 'MultiPoint', coordinates: rings.map(r => r[0])})
+                            : f.type === 2 ? (rings.length === 1 ? {type: 'LineString', coordinates: rings[0]} : {type: 'MultiLineString', coordinates: rings})
+                            : {type: 'Polygon', coordinates: rings}; // rings of several polygons are returned together; winding tells them apart
+                    }
+                    feature.geometry = geometry;
+                }
+                out.push(feature);
+            }
+        }
+    }
+    return out;
+}
+
+/**
+ * True if a circle of a circle layer at the mercator position (mx, my) touches the rectangle of the screen, as MapLibre
+ * GL JS tests it (`circleIntersection`), and as the circle shader draws it. `r` is the radius with the stroke in pixels.
+ * With `circle-pitch-alignment: map` the circle lies on the ground, and the rectangle is taken onto the ground. With
+ * `circle-pitch-scale: map` a circle far from the camera is smaller.
+ */
+export function circleTouches(tr: Transform, mx: number, my: number, box: number[], r: number, [onMap, scaled]: [boolean, boolean]) {
+    if (tr.copies) mx += Math.round(tr.mx - mx);
+    const k = tr.perspectiveAt(mx, my), [x, y] = tr.mercToScreen(mx, my);
+    if (x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3]) return true;
+    if (!onMap) {
+        const R = scaled ? r * k : r, dx = Math.max(box[0] - x, 0, x - box[2]), dy = Math.max(box[1] - y, 0, y - box[3]);
+        return dx * dx + dy * dy <= R * R;
+    }
+    const R = (scaled ? r : r / k) / tr.worldSize, q = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map(([a, b]) => tr.screenToGround(a, b));
+    return q.some((a, i) => segmentDistSq(mx, my, a[0], a[1], q[(i + 1) % 4][0], q[(i + 1) % 4][1]) <= R * R);
+}
+
+/**
+ * For a query on a tilted map: the rectangle grown by the farthest reach of the circles of the sets, and the sets
+ * whose features `circleTouches` tests afterwards. Without pitch a circle is the same everywhere, and the tiles test
+ * it with its radius.
+ */
+export function pitchedCircles(tr: Transform, box: number[], sets: QuerySet[]) {
+    const circles = tr.pitch ? sets.filter(s => s.pitch) : [];
+    if (!circles.length) return null;
+    // A circle is largest at the bottom of the screen, which is nearest to the camera.
+    const k = Math.max(1, tr.perspectiveAt(...tr.screenToGround(tr.width / 2, Math.max(box[3], tr.height))));
+    // (A reach that is larger than the canvas is cut to it and one tile: the tiles that a map holds lie in about that distance around the view, and `circleTouches` decides each feature.)
+    // (A translated circle is drawn away from its feature, by its translation on the map: the reach grows by it.)
+    const r = (Math.min(Math.max(...circles.map(s => setReach(s))), Math.max(tr.width, tr.height) + 512) + Math.max(...circles.map(s => s.translate ? Math.hypot(...s.translate) : 0))) * k;
+    return {box: [box[0] - r, box[1] - r, box[2] + r, box[3] + r], circles: new Set(circles), k};
+}
+
+/**
+ * The Mercator point (0 to 1) that a circle of the set `s` is drawn at on a tilted map: `circle-translate` moves its
+ * center (mx, my) along the map before the projection, as the shader and MapLibre GL JS do.
+ */
+export function movedCenter(tr: Transform, s: QuerySet, mx: number, my: number): [number, number] {
+    const m = tileShift(tr, s);
+    return m ? [mx + m[0] / tr.worldSize, my + m[1] / tr.worldSize] : [mx, my];
+}
+
+const sizes = new WeakMap<QuerySet, {r: ReturnType<typeof compileProp>; w: ReturnType<typeof compileProp>}>();
+/**
+ * The radius with the stroke in pixels that a circle layer draws a found feature with: the set's `radius`, or for a
+ * size that depends on the feature, its size at the zoom of the map with its state in `states` (as `queryTile` evaluates it).
+ */
+export function circleRadius(s: QuerySet, f: QueriedFeature, states?: MapStates['f'][string]): number {
+    if (!s.size) return s.radius;
+    let size = sizes.get(s);
+    if (!size) sizes.set(s, size = {r: compileProp(s.size.a, 'number', 5), w: compileProp(s.size.b, 'number', 0)});
+    const g = {type: TYPES.lastIndexOf(f.type as typeof TYPES[number]), id: f.id, properties: f.properties, state: f.id === undefined ? undefined : states?.[`${f.sourceLayer ?? ''}|${f.id}`]};
+    return Math.min(Math.max(size.r.eval(s.size.zoom, g) + size.w.eval(s.size.zoom, g), 0), 1e4);
+}
+
+/** The positions of a geometry (in longitude and latitude) where a circle layer draws a circle. */
+export function circleCenters(g: GeoJSONGeometry): number[][] {
+    if (g.type === 'GeometryCollection') return g.geometries.flatMap(circleCenters);
+    const c = g.coordinates as unknown[];
+    return g.type === 'Point' ? [c as number[]] : c.flat(g.type === 'MultiPolygon' ? 2 : /^(Polygon|MultiLineString)$/.test(g.type) ? 1 : 0) as number[][];
+}
+
+/**
+ * The tiles of one source under a rectangle of the screen, each with the rectangle in its own units and the number of
+ * tile units for one screen pixel. When the map is turned or tilted, the rectangle is the one around the four corners.
+ */
+export function tilesUnderBox(tr: Transform, box: number[], minzoom: number, maxzoom: number, /** The tiles are chosen under the rectangle grown by this many pixels. */ pad = 0) {
+    const span = ([x0, y0, x1, y1]: number[]) => {
+        // (On the globe a corner can be off the sphere, at the horizon, and the middle of a side can show a place past
+        // the corners: the rectangle is the one around points along its sides, and a pole in it, as `bounds` gives it: #2446.)
+        if (tr.globeness) { const [w, s, e, n] = tr.globe!.bounds(tr, [x0, y0, x1, y1]); return [mercX(w), mercX(e), clamp(mercY(n), 0, 1), clamp(mercY(s), 0, 1)]; }
+        const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => { const [lng, lat] = tr.unproject(x, y); return [tr.proj.x(lng, lat), clamp(tr.proj.y(lng, lat), 0, 1)]; });
+        return [Math.min(...c.map(p => p[0])), Math.max(...c.map(p => p[0])), Math.min(...c.map(p => p[1])), Math.max(...c.map(p => p[1]))];
+    };
+    // (A reach without a bound, as a query of all features has, chooses no more tiles. A pad is at most the canvas and
+    // one tile, as in `pitchedCircles`, and at most one tile when the larger pad would choose too many tiles.)
+    const tile = 512 * 2 ** (tr.zoom % 1), [west, east, north, south] = span(box), z = clamp(Math.floor(tr.zoom), minzoom, maxzoom), n = 2 ** z;
+    const range = (p: number) => { const g = span([box[0] - p, box[1] - p, box[2] + p, box[3] + p]); return [Math.floor(g[0] * n), Math.floor(g[1] * n), clamp(Math.floor(g[2] * n), 0, n - 1), clamp(Math.floor(g[3] * n), 0, n - 1)]; };
+    const count = (r: number[]) => (r[1] - r[0] + 1) * (r[3] - r[2] + 1);
+    pad = pad < Infinity ? Math.min(pad, Math.max(tr.width, tr.height) + tile) : 0;
+    let r = range(pad);
+    if (pad > tile && count(r) > 256) r = range(tile);
+    const [tx0, tx1, ty0, ty1] = r, scale = EXTENT / (512 * 2 ** (tr.zoom - z)), out: {z: number; x: number; y: number; box: [number, number, number, number]; scale: number}[] = [];
+    if (count(r) > 256) throw new Error('The query covers too many tiles');
+    for (let tx = tx0; tx <= tx1; tx++) for (let ty = ty0; ty <= ty1; ty++) {
+        out.push({z, x: ((tx % n) + n) % n, y: ty, scale, box: [(west * n - tx) * EXTENT, (north * n - ty) * EXTENT, (east * n - tx) * EXTENT, (south * n - ty) * EXTENT]});
+    }
+    return out;
+}

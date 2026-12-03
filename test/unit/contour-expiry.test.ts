@@ -2,7 +2,7 @@
 // Run with: pnpm test:unit
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {TileBuilder} from '../../src/tiles.ts';
+import {TileBuilder} from '../../src/tiles/tiles.ts';
 
 // A slope in the mapbox encoding (height = -10000 + v / 10), so that the tile has contour lines.
 const P = 64, pixels = new Uint8Array(P * P * 4);

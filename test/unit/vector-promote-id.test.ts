@@ -1,8 +1,8 @@
 // `promoteId` on a vector source gives each feature the id from one of its properties, for feature state and queries (#1437).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {decodeVectorTile} from '../../src/mvt.ts';
-import {TileBuilder} from '../../src/tiles.ts';
+import {decodeVectorTile} from '../../src/tiles/mvt.ts';
+import {TileBuilder} from '../../src/tiles/tiles.ts';
 
 const varint = (n: number) => { const b: number[] = []; while (n > 127) { b.push((n & 127) | 128); n >>>= 7; } b.push(n); return b; };
 const field = (n: number, bytes: number[]) => [...varint(n << 3 | 2), ...varint(bytes.length), ...bytes];

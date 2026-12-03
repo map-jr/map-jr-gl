@@ -3,7 +3,7 @@
 // reversed winding was read as a hole of the part before it.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareGeoJSON} from '../../src/geojson.ts';
+import {prepareGeoJSON} from '../../src/tiles/geojson.ts';
 
 // The direction of each ring as geojson-vt in MapLibre GL JS winds it (#2171): 1 for an outer ring (negative signed
 // area in mercator units), -1 for a hole.

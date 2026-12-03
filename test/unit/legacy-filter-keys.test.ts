@@ -1,7 +1,7 @@
 // The legacy filters treat `$id` and `$type` as the feature id and the geometry type, as MapLibre does (#1812).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileFilter} from '../../src/expr.ts';
+import {compileFilter} from '../../src/style/expr.ts';
 
 const withId = {type: 1, id: 7, properties: {a: 1}} as any;
 const noId = {type: 1, properties: {a: 1}} as any;

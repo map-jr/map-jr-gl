@@ -1,11 +1,11 @@
 // The plugin spec-names of build.mjs: the built files leave the layer type out of the names of `SPEC` and put it back when
-// the module loads, so `SPEC` has the same names as in src/style.ts (#2342).
+// the module loads, so `SPEC` has the same names as in src/style/style.ts (#2342).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 // @ts-expect-error a script without type declarations
 import {specNames} from '../../scripts/spec-names.mjs';
-import {SPEC} from '../../src/style.ts';
+import {SPEC} from '../../src/style/style.ts';
 
 const apply = (code: string) => {
     let out = code;
@@ -13,8 +13,8 @@ const apply = (code: string) => {
     return out;
 };
 
-test('the built SPEC leaves out the layer types (`text` in a symbol layer) and has the names of src/style.ts after it runs (#2342)', () => {
-    const source = readFileSync(new URL('../../src/style.ts', import.meta.url), 'utf8');
+test('the built SPEC leaves out the layer types (`text` in a symbol layer) and has the names of src/style/style.ts after it runs (#2342)', () => {
+    const source = readFileSync(new URL('../../src/style/style.ts', import.meta.url), 'utf8');
     const start = source.indexOf('\nexport const SPEC'), end = source.indexOf('\n};\n', start) + 3;
     const out = apply(source.slice(start, end) + '\n');
     for (const name of ["'fill-opacity'", "'fill-extrusion-height'", "'line-dasharray'", "'color-relief-opacity'", "'text-field'"]) assert.ok(!out.includes(name), name);
