@@ -77,7 +77,8 @@ export function launch() {
     // Firefox without a window draws a few frames each second on the page's thread, which makes each test time out.
     // HEADED=1 opens a window (on Linux that needs a display, for example xvfb-run).
     const started = type.launch(browserName === 'firefox' ? {firefoxUserPrefs, headless: !process.env.HEADED} : {args, ...(browserName === 'chromium' && chromiumOptions(type))});
-    return process.env.NO_WORKER_WEBGL ? started.then(withoutWorkerWebGL) : started;
+    const patch = process.env.NO_OFFSCREENCANVAS ? noOffscreenCanvas : process.env.NO_WORKER_WEBGL ? noWorkerWebGL : '';
+    return patch ? started.then(browser => withWorkerPatch(browser, patch, !!process.env.NO_OFFSCREENCANVAS)) : started;
 }
 
 // Answers what the expression `test` gives in a classic worker of the page, or false when the worker does not load. The
@@ -94,19 +95,24 @@ export const workerRenders = page => inWorker(page, 'typeof OffscreenCanvas !== 
 export const noWorkerRender = 'this browser cannot render in a worker';
 
 // NO_WORKER_WEBGL=1 makes each classic worker of each page unable to get a WebGL context, as in WebKit on Linux and
-// Windows, so that the SKIP of the checks of the worker renderer can be seen in Chromium (#772).
-function withoutWorkerWebGL(browser) {
-    const script = () => {
-        const W = self.Worker, patch = 'const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); };';
-        self.Worker = class extends W {
-            constructor(url, options) {
-                if (options?.type === 'module') super(url, options);
-                else super(URL.createObjectURL(new Blob([`${patch} importScripts(${JSON.stringify(new URL(url, location.href).href)});`], {type: 'text/javascript'})), options);
-            }
+// Windows, so that the SKIP of the checks of the worker renderer can be seen in Chromium (#772). NO_OFFSCREENCANVAS=1
+// removes OffscreenCanvas from each page and each classic worker, as in WebKit on Windows, so that the SKIP of the
+// checks that need it can be seen in Chromium (#2875).
+const noWorkerWebGL = 'const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); };';
+const noOffscreenCanvas = 'delete self.OffscreenCanvas;';
+function withWorkerPatch(browser, patch, inPage) {
+    const script = ([patch, inPage]) => {
+        if (inPage) delete self.OffscreenCanvas;
+        // (A function with the prototype of Worker, not a subclass: checks read the properties of Worker.prototype.)
+        const W = self.Worker;
+        self.Worker = function Worker(url, options) {
+            return options?.type === 'module' ? new W(url, options)
+                : new W(URL.createObjectURL(new Blob([`${patch} importScripts(${JSON.stringify(new URL(url, location.href).href)});`], {type: 'text/javascript'})), options);
         };
+        self.Worker.prototype = W.prototype;
     };
     const newContext = browser.newContext.bind(browser);
-    browser.newContext = async options => { const context = await newContext(options); await context.addInitScript(script); return context; };
+    browser.newContext = async options => { const context = await newContext(options); await context.addInitScript(script, [patch, inPage]); return context; };
     browser.newPage = async options => { const context = await browser.newContext(options), page = await context.newPage(); page.once('close', () => context.close().catch(() => {})); return page; };
     return browser;
 }

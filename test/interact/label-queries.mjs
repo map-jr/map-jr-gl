@@ -480,7 +480,7 @@ export default async function labelQueries({page, mode}) {
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
                         {id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'symbol-spacing': 1000, 'text-field': field, 'text-size': 24}, paint: {'text-color': '#000'}}]}});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
-                const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600, c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600, c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
                 c.drawImage(bmp, 0, 0);
                 const d = c.getImageData(0, 0, bmp.width, bmp.height).data, dark = new Map();
                 for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
@@ -512,7 +512,7 @@ export default async function labelQueries({page, mode}) {
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
                         {id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'HHHHH', 'text-size': 24, 'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map'}, paint: {'text-color': '#000'}}]}});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
-                const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600, c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                const bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600, c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
                 c.drawImage(bmp, 0, 0);
                 // (The dark pixels of the text, near its point: the space around the globe is not counted.)
                 const p = m.project([28.3, 0]), d = c.getImageData(0, 0, bmp.width, bmp.height).data, drawn = [1e9, 1e9, -1e9, -1e9];
@@ -569,7 +569,7 @@ export default async function labelQueries({page, mode}) {
                 for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
                 m.addImage('red', {width: 40, height: 40, data: red});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
-                const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
                 c.drawImage(bmp, 0, 0);
                 const d = c.getImageData(0, 0, bmp.width, bmp.height).data, box = [Infinity, Infinity, -Infinity, -Infinity];
                 for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
@@ -601,7 +601,7 @@ export default async function labelQueries({page, mode}) {
                 for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
                 m.addImage('red', {width: 40, height: 40, data: red});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
-                const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
                 c.drawImage(bmp, 0, 0);
                 const d = c.getImageData(0, 0, bmp.width, bmp.height).data, box = [Infinity, Infinity, -Infinity, -Infinity];
                 for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
@@ -633,7 +633,7 @@ export default async function labelQueries({page, mode}) {
                 for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i);
                 m.addImage('red', {width: size, height: size, data: red});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
-                const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+                const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
                 c.drawImage(bmp, 0, 0);
                 const d = c.getImageData(0, 0, bmp.width, bmp.height).data, box = [Infinity, Infinity, -Infinity, -Infinity];
                 for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
@@ -799,7 +799,7 @@ export default async function labelQueries({page, mode}) {
             m.addImage('dot', {width: 16, height: 16, data: red});
             await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
             const top = m.project([11.25, -6]), bmp = await createImageBitmap(await m.toBlob()), k = bmp.width / 600;
-            const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            const c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
             c.drawImage(bmp, 0, 0);
             const d = c.getImageData(0, 0, bmp.width, bmp.height).data, reds = [], middle = [], ends = [];
             for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
