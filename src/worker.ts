@@ -5,7 +5,7 @@ import type {ResolvedStyle} from './resolve.ts';
 declare const __VERSION__: string; // the version of package.json, set by the build
 import {PortBackend, serveTiles} from './tiles.ts';
 import {browserColors, relayWarnings, useColorNames, warnOnce} from './expr.ts';
-import {part, retryPart, setPartLoader, type PartName} from './parts.ts';
+import {part, setPartLoader, type PartName} from './parts.ts';
 import {trustedScriptURL} from './trusted.ts';
 
 // What the parts that load on demand (parts.ts) take from this file. A part file is built with these modules left
@@ -76,11 +76,10 @@ let names: Promise<unknown> | undefined, nameTries = 0, namesLoaded = false, nam
  * Loads the table, and again for a tile that is asked for at least `NAME_WAIT` ms after a failure, at most `NAME_TRIES` times over
  * the life of the worker, so that a part that failed once (a dropped request) does not leave every name unresolved until the
  * page reloads (#2449). (The tiles of one burst of needs share one try.)
- * (`retryPart` drops the failure that `part` keeps.)
  */
 const NAME_TRIES = 3, NAME_WAIT = 2000, NAME_HANG = 5000;
 const loadNames = () => names ??= (nameTries++, part('colors')).then(p => { useColorNames(p.NAMED); namesLoaded = true; }, (err: Error) => {
-    nameFailed = Date.now(); names = undefined; retryPart('colors'); // (the next need tries again, until the limit)
+    nameFailed = Date.now(); names = undefined; // (the next need tries again, until the limit)
     warnOnce(err.message.slice(12));
 });
 /** `loadNames`, but a request that never answers does not hold the tiles for more than `NAME_HANG` ms: they are served without the table. */

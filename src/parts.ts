@@ -43,7 +43,7 @@ let load = (name: PartName): Promise<unknown> => loaders[name]();
 export function setPartLoader(f: (name: PartName) => Promise<unknown>) { load = f; }
 
 /**
- * Each part loads once on a thread. A part that failed stays failed, so that each tile does not request it again.
+ * Each part loads once on a thread. A part that failed is dropped, so that the next use requests it again (#2950); the events of a map report one failure once (`oncePerPart`).
  * Calls that wait for one part are answered in the order of the calls, so code that waits for a part after an earlier
  * call has started work with it (`setGeoJSON`, then a tile of that source) runs after that work.
  */
@@ -52,15 +52,13 @@ export function part<K extends PartName>(name: K): Promise<Parts[K]> {
     let p = loading.get(name);
     if (!p) {
         const partName = name;
-        p = load(name).catch((err: Error) => { throw isPartFailure(err.message) ? err : new Error(`[map-jr-gl] E11846 The page could not load the part of the library for ${partName} (${err.message}). Serve the chunks of the library from the same folder and version as its entry.`); });
+        p = load(name).catch((err: Error) => { if (loading.get(name) === p) loading.delete(name); throw isPartFailure(err.message) ? err : new Error(`[map-jr-gl] E11846 The page could not load the part of the library for ${partName} (${err.message}). Serve the chunks of the library from the same folder and version as its entry.`); });
         loading.set(name, p); p.catch(() => {});
     }
     return p as Promise<Parts[K]>;
 }
 
 /** Whether an error message is the failure of a part (see `fromUrl` in worker.ts): its code, which the production files keep (#2148). */
-/** Drops a part that failed, so that the next call of `part` loads it again (the table of color names, #2449). */
-export const retryPart = (name: PartName) => { loading.delete(name); };
 export const isPartFailure = (message: string) => /^\[map-jr-gl\] E[123]1846 /.test(message);
 
 /** Wraps the events of one map so that the failure of each part is reported once, and not by each tile and query (#79). */
