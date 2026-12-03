@@ -2049,6 +2049,24 @@ styles(): "<key>" is not an option of an entry, so it has no effect. To give an 
 sources.<source id>.geometrySeed: <written> is not true, false or the name of a property, so the polygons of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".
 ```
 
+## E3046
+
+`Warning` `Both entries`
+
+The text of every label that the map places at one time must fit in one glyph atlas of 2048 × 2048 pixels. A glyph has the same size in the atlas at each "text-size". Text with many different characters, or a font with tall glyphs, can need more. The map then shows the labels that come first in the order of placement, and leaves out the labels after them, also their icons.
+
+`Production build`
+
+```text
+[map-jr-gl] E3046 https://map-jr.org/e/3046
+```
+
+`Development build`
+
+```text
+The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so some labels are not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.
+```
+
 ## E10017
 
 `Warning` `Both entries`
