@@ -1953,6 +1953,8 @@ export class Engine {
 
         const items = new Map<string, RenderItem<GLTile>[]>(), all: RenderItem<GLTile>[] = [];
         let complete = true; const loading = new Set<string>();
+        // (3D terrain: the center has an elevation tile and takes its height in the next frame; see `centreGiven` below.)
+        let centreWaits = false;
         const wanted = new Set<string>();
         // 3D terrain: the camera follows the ground under the map center, easing so that newly loaded heights do not jolt it.
         // The relief is drawn at every pitch, as in MapLibre GL JS (#2718).
@@ -2018,7 +2020,11 @@ export class Engine {
                         // while that is loading: a height from the coarse tile of the surroundings would fix the camera at
                         // another height for good, and the picture would depend on which tile arrived first, #820.
                         const d = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, 30), src = this.style.sources[terrain.source];
+                        // (`demLoading` is that of the frame before: the frame in which the last elevation tile of the view has
+                        // arrived is not idle, and the next frame places the center. Otherwise `idle` came with the center at
+                        // sea level, and the far ground and its tiles came after it, #3056.)
                         if (d && (d.z >= Math.min(src.maxzoom, Math.floor(tr.zoom) - 1) || !this.demLoading)) { tr.elevation = this.heightAt(tr.mx, tr.my); this.centreGiven = false; this.placedAt = now; }
+                        else centreWaits = !!d;
                     } else if (this.movedAt > this.placedAt && tr.recenterOnGround()) this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
                 }
                 // Never inside the mountain (as MapLibre GL JS's _terrainHeightAboveCamera and _raiseCameraByPitchAndZoom,
@@ -2354,7 +2360,7 @@ export class Engine {
             this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
-        const busy = animating || fading || began < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && this.demLoading;
+        const busy = animating || fading || began < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && this.demLoading || centreWaits;
         const idle = complete && !busy && !settling && !this.spritePending && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));
