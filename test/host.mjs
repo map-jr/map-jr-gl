@@ -5396,6 +5396,24 @@ for (const other of [true, false]) {
         });
         const files = [...new Set(requested.filter(f => f.startsWith('map-jr-gl')))];
         check('standalone: the main API and a control from one file', !!one.renderer && one.control && files.join() === 'map-jr-gl-standalone.js', JSON.stringify({...one, files}));
+        // The parts of the worker (a GeoJSON source here) come from the strings in the file, for a tile worker and for the engine on the page (#2711).
+        const parts = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl-standalone.js'), out = {};
+            const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [-30, -30]}}]};
+            const style = {version: 8, sources: {g: {type: 'geojson', data}}, layers: [{id: 'bg', type: 'background'}, {id: 'c', type: 'circle', source: 'g', paint: {'circle-radius': 6}}]};
+            for (const renderer of ['worker', 'main']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+                const errors = [], host = lib.createMap(el, {style, center: [0, 0], zoom: 0, renderer, attribution: false, onError: e => errors.push(e.message)});
+                await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
+                const p = host.project([-30, -30]);
+                let found = 0;
+                for (let i = 0; i < 100 && !found; i++) { found = (await host.queryFeatures({x: p.x, y: p.y}, {layers: ['c']})).length; if (!found) await new Promise(r => setTimeout(r, 100)); }
+                out[renderer] = {renderer: host.state.get().renderer, found, errors};
+                host.destroy(); el.remove();
+            }
+            return out;
+        }).catch(e => ({error: String(e)}));
+        check('standalone: a GeoJSON source is drawn from the parts in the file, in the worker and on the page', parts.worker?.found === 1 && parts.main?.found === 1 && !parts.worker.errors.length && !parts.main.errors.length && parts.main.renderer === 'main', JSON.stringify(parts));
     } catch (e) { check('standalone: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }

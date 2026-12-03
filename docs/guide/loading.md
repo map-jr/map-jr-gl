@@ -277,6 +277,10 @@ const map = new Map({
 });
 ```
 
+The file starts its worker and each part of the worker from `blob:` URLs, so a page with a Content Security Policy needs
+`blob:` in `worker-src` and in `script-src` (see [Content Security Policy](#content-security-policy)). A map that renders on
+the page instead of in a worker (`renderer: 'main'`) runs a part as a script from a `blob:` URL, and so needs `blob:` in `script-src`.
+
 ## Load the library from a CDN
 
 Import the entry from the CDN with the version in the URL. The map finds the worker file next to it on the CDN.

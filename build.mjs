@@ -267,15 +267,11 @@ const run = (options, define = {__WORKER_SRC__: '""'}, plugins = []) => build({
 });
 
 // The worker: tile parsing, and the whole rendering engine when a map renders off the main thread. A classic script,
-// so it can be started from a blob or another origin.
-// The copy of the worker inside a standalone file contains its parts. It starts from a blob, which has no file beside
 // it: the line that names the source map goes. (It is built into a folder of its own, and only its text is used.)
 // (The globals MapJrWorker and MapJrPart are plain objects: nothing reads their Symbol.toStringTag, so the files do not set it.)
 // (Each file also sets its global on `globalThis`: Parcel wraps a file that it copies in a function, where `var MapJrWorker` is not global, #1868.)
 const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker', fileName: () => 'map-jr-gl-worker.js'}, plain = {generatedCode: {symbols: false}};
 const global = name => ({...plain, footer: `globalThis.${name}=${name};`});
-await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
-const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
 const workerExports = new Set();
 await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
 // A part reads each name that it imports from the worker file (`MapJrWorker`). A name that the worker file does not export
@@ -324,25 +320,72 @@ for (const f in production) if (readFileSync('dist/' + f, 'utf8') !== production
 // Standalone: one self-contained file with the worker embedded, for places where shipping several files is awkward.
 // (One for each of the two APIs. The checks for common mistakes are inside the file of the main API, as the worker is:
 // a page with this file has no bundler that could choose a build, and the checks cost it no request.)
-// (src/loader.ts reads __WORKER_SRC__ in several places. A define would put a copy of the source at each read, so its
-// declaration becomes a constant with the source, which each read names; #2711.)
+// The file carries the source of the worker file without its parts, and of each part, as strings. Each is in the file
+// once, and a blob URL of it serves the workers (`partUrls` of src/loader.ts) and the page (the main-thread engine
+// runs a part as a script, with the modules of the page as `MapJrWorker`). A page that imported the parts as
+// modules would hold them twice, and the worker's source a third time (#2711).
+const standaloneSource = f => readFileSync(`dist/${f}`, 'utf8').replace(/\n\/\/# sourceMappingURL=.*\s*$/, '');
+const standaloneWorker = standaloneSource('map-jr-gl-worker.js');
+const standaloneParts = Object.fromEntries(workerParts.map(({name}) => [name, standaloneSource(`map-jr-gl-worker-${name}.js`)]));
+const relTo = (from, to) => path.posix.relative(path.posix.dirname(from), to).replace(/^(?!\.)/, './');
+const workerFile = 'src/' + srcPath('worker.ts');
 const workerConst = {
     name: 'worker-source',
     enforce: 'pre',
     transform(code, id) {
-        const line = 'declare const __WORKER_SRC__: string;';
-        if (srcBase(id) !== 'loader.ts') return null;
-        const at = code.indexOf(line);
-        if (at < 0) throw new Error(`build.mjs: src/loader.ts has no line "${line}".`);
-        return withMap(new MagicString(code).overwrite(at, at + line.length, `const __WORKER_SRC__: string = ${JSON.stringify(workerSrc)};`), id);
+        const base = srcBase(id);
+        if (base === 'loader.ts') {
+            // (src/loader.ts reads __WORKER_SRC__ in several places. A define would put a copy of the source at each read, so its
+            // declaration becomes a constant with the source, which each read names.)
+            const line = 'declare const __WORKER_SRC__: string;', ret = 'if (!url && !(o.createWorker ?? defaults.createWorker) && __WORKER_SRC__) return;';
+            const at = code.indexOf(line), r = code.indexOf(ret);
+            if (at < 0) throw new Error(`build.mjs: src/loader.ts has no line "${line}".`);
+            if (r < 0) throw new Error(`build.mjs: src/loader.ts has no line "${ret}" in partUrls.`);
+            const edited = new MagicString(code);
+            edited.overwrite(at, at + line.length, `const __WORKER_SRC__: string = ${JSON.stringify(standaloneWorker)};`);
+            edited.overwrite(r, r + ret.length, 'if (!url && !(o.createWorker ?? defaults.createWorker) && __WORKER_SRC__) return standaloneParts();');
+            // (The blob URLs are made once, on the first use, and stay for the life of the page: every map and worker shares them.)
+            edited.append(`\nlet partBlobs: Record<string, string> | undefined;\nexport function standaloneParts(): Record<string, string> {\n    return partBlobs ??= Object.fromEntries(Object.entries(${JSON.stringify(standaloneParts)} as Record<string, string>).map(([name, src]) => [name, URL.createObjectURL(new Blob([src], {type: 'text/javascript'}))]));\n}\n`);
+            return withMap(edited, id);
+        }
+        if (base !== 'parts.ts') return null;
+        const edited = new MagicString(code);
+        // (The part is named by its key in src/parts.ts, which is not always the name of its file: query is src/engine-query.ts.)
+        for (const m of code.matchAll(partImport)) edited.overwrite(m.index, m.index + m[0].length, `pagePart('${/(\w+): \(\) => $/.exec(code.slice(0, m.index))[1]}')`);
+        // The modules that the worker file exports to its parts (the export lines of src/worker.ts) are what a part runs on in the page.
+        const lines = [...readFileSync(workerFile, 'utf8').matchAll(/^export \{([^}]+)\} from '([^']+)';$/gm)];
+        const imports = lines.map(m => `import {${m[1]}} from '${relTo(partsFile, path.posix.join(path.posix.dirname(workerFile), m[2]))}';`);
+        const names = lines.flatMap(m => m[1].split(',').map(n => n.trim())).filter(Boolean);
+        edited.append(`\n${imports.join('\n')}
+import {standaloneParts} from '${relTo(partsFile, 'src/' + srcPath('loader.ts'))}';
+import {trustedScriptURL} from '${relTo(partsFile, 'src/' + srcPath('trusted.ts'))}';
+// A part is a classic script that reads \`MapJrWorker\` and sets \`MapJrPart\`. The scripts run one after the other, because both are globals.
+let pageParts: Promise<unknown> = Promise.resolve();
+function pagePart(name: string): Promise<unknown> {
+    const run = () => new Promise((done, fail) => {
+        const g = globalThis as unknown as {MapJrWorker?: object; MapJrPart?: unknown}, script = document.createElement('script');
+        g.MapJrWorker = {${names.join(', ')}};
+        script.src = trustedScriptURL(standaloneParts()[name]);
+        const end = () => { script.remove(); const p = g.MapJrPart; g.MapJrPart = g.MapJrWorker = undefined; return p; };
+        script.onload = () => { const p = end(); p ? done(p) : fail(Error('[map-jr-gl] The part ' + name + ' did not run.')); };
+        script.onerror = () => { end(); fail(Error('[map-jr-gl] The part ' + name + ' did not load.')); };
+        document.head.append(script);
+    });
+    return pageParts = pageParts.then(run, run);
+}
+`);
+        return withMap(edited, id);
     },
 };
 await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [noColorsOnPage, workerConst]);
 await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [noColorsOnPage, workerConst]);
-// The worker's source is in each standalone file once: a second copy would add about 400 KB to the file (#2711).
+// The source of the worker file and of each part is in each standalone file once: a second copy would add about 400 KB to the file (#2711).
 for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']) {
-    const copies = readFileSync(`dist/${f}.js`, 'utf8').split(JSON.stringify(workerSrc).slice(1, 201)).length - 1;
-    if (copies !== 1) throw new Error(`build.mjs: dist/${f}.js has ${copies} copies of the worker's source, and it should have one. Check the plugin worker-source of build.mjs.`);
+    const built = readFileSync(`dist/${f}.js`, 'utf8');
+    for (const [what, src] of [['the worker file', standaloneWorker], ...Object.entries(standaloneParts).map(([n, s]) => [`the part ${n}`, s])]) {
+        const text = JSON.stringify(src), mid = text.length >> 1, copies = built.split(text.slice(mid, mid + 200)).length - 1;
+        if (copies !== 1) throw new Error(`build.mjs: dist/${f}.js has ${copies} copies of the source of ${what}, and it should have one. Check the plugin worker-source of build.mjs.`);
+    }
 }
 // The server renderer (Node, Cloudflare Workers and other runtimes without a DOM). It draws without WebGL, so of the
 // part `dem` it takes the contour lines and not 3D terrain, which would bring the renderer of WebGL with it (#1849).
