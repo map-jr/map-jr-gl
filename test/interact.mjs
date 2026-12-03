@@ -2449,6 +2449,43 @@ for (const mode of renderers) {
     if (mode === 'main') check('[main] setFeatureState builds tiles again only when a layer of the source reads feature state', fs.unread === 0 && fs.read > 0, JSON.stringify({unread: fs.unread, read: fs.read, readMs: fs.readMs}));
     if (mode === 'main') check('[main] setFeatureState sends the tile workers only the state that changed', fs.sent.length > 0 && fs.sent[0] < 200, JSON.stringify(fs.sent));
 
+    // A new filter of one fill layer builds that layer of each tile again, and not each layer of each tile of the source.
+    // The picture is that of the new filter, and the filter of before gives the picture of before. A new filter of a
+    // symbol layer still builds each tile in full, because the labels of a tile are placed together.
+    const refilter = await page.evaluate(async () => {
+        const m = window.map, wait = ms => new Promise(r => setTimeout(r, ms)), settled = () => Promise.race([new Promise(r => m.once('idle', () => r(true))), wait(10000).then(() => false)]);
+        const pixels = async () => { const bmp = await createImageBitmap(await m.toBlob()), g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); g.drawImage(bmp, 0, 0); return g.getImageData(0, 0, bmp.width, bmp.height).data; };
+        const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) n++; return n; };
+        let done = settled();
+        m.jumpTo({center: [-74.0065, 40.7085], zoom: 14, bearing: 0, pitch: 0});
+        await done; await wait(400);
+        const before = await pixels(), was = m.getFilter('water') ?? null, places = m.getFilter('place-city');
+        // (With the engine on the main thread, the requests to the tile workers leave the page: `state.layers` names the layers of a build of some layers.)
+        const post = MessagePort.prototype.postMessage;
+        let loads = [];
+        MessagePort.prototype.postMessage = function (message, ...rest) { if (message?.type === 'load' && message.req?.source === 'omt') loads.push(message.req.state ? message.req.state.layers.join() : 'all'); return post.call(this, message, ...rest); };
+        const out = {};
+        done = settled(); m.setFilter('water', ['==', ['get', 'no-such-property'], 1]); out.idle = await done;
+        out.filtered = loads; loads = [];
+        const none = await pixels();
+        done = settled(); m.setFilter('water', was); out.idle &&= await done;
+        out.back = loads; loads = [];
+        const again = await pixels();
+        // (The picture with a filter that no feature passes is that of the map with the layer hidden.)
+        done = settled(); m.setLayoutProperty('water', 'visibility', 'none'); await done;
+        const hidden = await pixels();
+        done = settled(); m.setLayoutProperty('water', 'visibility', 'visible'); await done;
+        loads = [];
+        done = settled(); m.setFilter('place-city', ['==', ['get', 'class'], 'city']); await done;
+        out.symbol = loads;
+        done = settled(); m.setFilter('place-city', places); await done;
+        MessagePort.prototype.postMessage = post;
+        return {...out, changed: differ(before, none), asHidden: differ(none, hidden), restored: differ(before, again)};
+    });
+    check(`[${mode}] setFilter on a fill layer draws the new filter, and the filter of before draws the picture of before`, refilter.idle && refilter.changed > 2000 && refilter.asHidden === 0 && refilter.restored === 0, JSON.stringify({idle: refilter.idle, changed: refilter.changed, asHidden: refilter.asHidden, restored: refilter.restored}));
+    if (mode === 'main') check('[main] setFilter on a fill layer builds that layer of each tile again, and a symbol layer builds each tile in full',
+        refilter.filtered.length > 0 && refilter.filtered.every(l => l === 'water') && refilter.back.length > 0 && refilter.back.every(l => l === 'water') && refilter.symbol.length > 0 && refilter.symbol.every(l => l === 'all'), JSON.stringify({filtered: refilter.filtered, back: refilter.back, symbol: refilter.symbol}));
+
     // Map events and interaction handlers, as plugins for MapLibre use them: a listener can take a drag for itself
     // with preventDefault(), and a handler can be turned off.
     await page.evaluate(() => {
