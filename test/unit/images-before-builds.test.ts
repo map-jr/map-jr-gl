@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 const g = globalThis as any;
 g.__VERSION__ = 'test';
 g.__DEV__ = true;
-const {TileBuilder} = await import('../../src/tiles.ts');
+const {TileBuilder} = await import('../../src/tiles/tiles.ts');
 
 const pbf = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const req = (id: number) => ({id, source: 's', url: 'https://x.test/14/4823/6160.pbf', z: 14, overscaled: false as const});

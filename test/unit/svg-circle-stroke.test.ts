@@ -1,9 +1,9 @@
 // A circle in the SVG output takes circle-stroke-opacity, and circle-opacity does not reach its stroke (#1967).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform, EXTENT} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {renderSVG} from '../../src/svg.ts';
+import {Transform, EXTENT} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {renderSVG} from '../../src/server/svg.ts';
 
 const draw = (paint: Record<string, unknown>) => {
     const tr = new Transform(); tr.width = 64; tr.height = 64; tr.set([0, 0], 12, 0, 0);

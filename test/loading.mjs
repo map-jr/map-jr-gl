@@ -160,7 +160,7 @@ for (const [what, query] of [['same origin', ''], ['another origin', `&from=http
     await page.goto(base);
     const ok = await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000}).then(() => true, () => false);
     const renderer = ok ? await page.evaluate(() => window.map.renderer) : 'did not load';
-    // The start-up workers are the tile workers (src/loader.ts: max(1, min(4, cores - 2))) and the engine worker.
+    // The start-up workers are the tile workers (src/page/loader.ts: max(1, min(4, cores - 2))) and the engine worker.
     const cores = await page.evaluate(() => navigator.hardwareConcurrency || 4);
     const workers = Math.max(1, Math.min(4, cores - 2)) + 1;
     check('start-up under worker-src \'self\': one error at most per start-up worker, and one request more than the workers', ok && renderer === 'worker' && asked <= workers + 1 && blocked <= workers, `renderer=${renderer} cores=${cores} requests=${asked} errors=${blocked}`);

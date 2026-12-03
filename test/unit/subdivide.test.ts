@@ -1,14 +1,14 @@
-// The cut of tile geometry for the globe (#463, src/subdivide.ts): a tile of a map without the globe is built as
+// The cut of tile geometry for the globe (#463, src/tiles/subdivide.ts): a tile of a map without the globe is built as
 // before, and a tile with `globe` has short edges, no cracks, the same area, and triangles to the pole at the edge of
 // the world.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {compileLayer} from '../../src/style.ts';
-import {LINE_VERTEX, buildTile, globeBuild, globeGrid, tessellate as tessellateCut, toGL as toGLCut, type Batch, type GLBatch, type GlobeBuild} from '../../src/tile.ts';
-import {NORTH_POLE, SOUTH_POLE, cutFill, cutLine, cutRings, globeFill} from '../../src/subdivide.ts';
-import {sphere} from '../../src/globe.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {LINE_VERTEX, buildTile, globeBuild, globeGrid, tessellate as tessellateCut, toGL as toGLCut, type Batch, type GLBatch, type GlobeBuild} from '../../src/tiles/tile.ts';
+import {NORTH_POLE, SOUTH_POLE, cutFill, cutLine, cutRings, globeFill} from '../../src/tiles/subdivide.ts';
+import {sphere} from '../../src/geo/globe.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const layers = [

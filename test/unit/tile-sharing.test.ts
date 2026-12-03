@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {TileBuilder} from '../../src/tiles.ts';
+import {TileBuilder} from '../../src/tiles/tiles.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const q = {source: 's', z: 14, x: 4823, y: 6160, px: 2048, py: 2048, radius: 4096};

@@ -9,7 +9,7 @@
 //   node scripts/messages.mjs --json    writes dist/messages.json only (build.mjs runs this)
 //
 // Each message has a code, `E` and a number, right after the prefix: `[map-jr-gl] E1846 workerUrl: ...`. The source writes
-// the code at the start of the text, and the texts of src/mistakes.ts take their number as their code. A new message takes
+// the code at the start of the text, and the texts of src/page/mistakes.ts take their number as their code. A new message takes
 // the number of its issue; a second one for the same issue takes that number plus 10000 (see docs/development/error-codes.md).
 // A code can have a paragraph of explanation (#2484): a comment `// E<code>: <text>` on the lines before the place in src/ that
 // raises it, which continues in the `//` lines that follow. --write puts it in the section of the code. See docs/development.md.
@@ -17,7 +17,7 @@
 // is not used again.
 //
 // A message is a text that starts with `[map-jr-gl]` or that goes through a helper that adds the prefix (`warnOnce`,
-// `refused`, `reject`, and `warn` in the check of the projection), and the numbered texts of src/mistakes.ts. The script
+// `refused`, `reject`, and `warn` in the check of the projection), and the numbered texts of src/page/mistakes.ts. The script
 // reads src/ with a parser. A piece of a message that the source builds at run time is written `<words>`, with the words
 // of `placeholderNames` or the name of the variable. A placeholder that is only `name`, `value` or `v` fails the check.
 // A place that adds the prefix to a text that the script cannot read fails the check: add it to `prefixHelpers`.
@@ -96,7 +96,7 @@ const genericNames = new Set(['name', 'value', 'v']);
 const srcPath = new Map(srcFiles().filter(f => !f.endsWith('.d.ts')).map(f => [path.posix.basename(f), path.join(root, 'src', f)]));
 const files = [...srcPath.keys()].sort();
 const readSrc = file => readFileSync(srcPath.get(file), 'utf8');
-/** An import from src/mistakes.ts, from a file in the same folder or in another folder of src/. */
+/** An import from src/page/mistakes.ts, from a file in the same folder or in another folder of src/. */
 const mistakesImport = /import\s*\{([^}]*)\}\s*from\s*'(?:\.\.?\/)+(?:[\w-]+\/)*mistakes\.ts'/g;
 const problems = [];
 const messages = [];
@@ -270,7 +270,7 @@ for (const file of files) {
             for (const v of render(node.arguments[0]).map(clean)) add(node.arguments[0], PREFIX + ' ' + v, {kind: 'Error'});
         if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name in helperCalls) {
             const arg = node.arguments[helperCalls[node.callee.name]];
-            // (`reject(code, value, text)` of host.ts gives the short text of a numbered text of src/mistakes.ts, with its code.)
+            // (`reject(code, value, text)` of host.ts gives the short text of a numbered text of src/page/mistakes.ts, with its code.)
             const numbered = node.callee.name === 'reject' && node.arguments[0]?.type === 'Literal' ? {code: node.arguments[0].value, alias: true} : {};
             if (arg && stringy(arg) && !(file === 'mistakes.ts')) for (const v of render(arg).map(clean)) add(arg, PREFIX + ' ' + (numbered.code === undefined ? '' : `E${numbered.code} `) + v, numbered);
         }
@@ -322,12 +322,12 @@ for (const site of sites.filter(x => x.code === undefined)) {
     if (!template || template.code === undefined) { problems.push(`host.ts: "${site.texts[0].slice(0, 70)}" has no code.`); continue; }
     site.code = template.code; site.alias = true; site.texts = site.texts.map(t => t.replace(PREFIX + ' ', `${PREFIX} E${template.code} `));
 }
-// A text of src/mistakes.ts that the source throws or rejects is an error.
+// A text of src/page/mistakes.ts that the source throws or rejects is an error.
 const mistakesSource = readSrc('mistakes.ts');
 for (const site of sites) if (site.file === 'mistakes.ts' && (new RegExp(`new Error\\(mistake\\(${site.code}\\b`).test(mistakesSource) || sites.some(x => x.alias && x.code === site.code && x.file === 'host.ts'))) site.kind = 'Error';
 
 // Each code belongs to one place. (A short text that reject() of host.ts gives in production shares the code of its text in
-// src/mistakes.ts, and the calls of complete() share the code of their template.)
+// src/page/mistakes.ts, and the calls of complete() share the code of their template.)
 const byCode = new Map();
 for (const site of sites) {
     if (site.code === undefined) continue;
@@ -349,8 +349,8 @@ for (const part of generated.split(/^(?=## E\d+$)/m)) { const m = part.match(/^#
 const isRemoved = section => /\nRemoved after /.test(section);
 for (const [code, section] of before) if (isRemoved(section) && byCode.has(code))
     problems.push(`the code E${code} was removed (see docs/reference/messages.md), and a message of src/ uses it again. Give the message the number of its issue.`);
-// The entry of a text of src/mistakes.ts is the entry that calls the function that raises it: a code that every raising
-// function of src/mistakes.ts shares with the imports of compat-*.ts or maplibre-compat.ts (and with no other file) belongs to
+// The entry of a text of src/page/mistakes.ts is the entry that calls the function that raises it: a code that every raising
+// function of src/page/mistakes.ts shares with the imports of compat-*.ts or maplibre-compat.ts (and with no other file) belongs to
 // the compat entry. (A raise is a call `mistake(N`, `warnOnce(N`, `warn(N` or a literal with `E<N> `, outside comments.)
 const compatNames = new Set();
 for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
@@ -358,7 +358,7 @@ for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
 const otherNames = new Set();
 for (const f of files.filter(f => f !== 'mistakes.ts' && !/^(compat-|maplibre-compat)/.test(f)))
     for (const m of readSrc(f).matchAll(mistakesImport)) for (const n of m[1].split(',')) otherNames.add(n.trim().split(/\s+as\s+/)[0]);
-/** The codes that only the compat entry raises, from the top-level declaration in src/mistakes.ts that contains each raise. */
+/** The codes that only the compat entry raises, from the top-level declaration in src/page/mistakes.ts that contains each raise. */
 const compatCodes = (() => {
     const raisedBy = new Map();
     let name = '';
@@ -370,7 +370,7 @@ const compatCodes = (() => {
     }
     return new Set([...raisedBy].filter(([, names]) => [...names].every(n => compatNames.has(n) && !otherNames.has(n))).map(([c]) => c));
 })();
-/** The codes of src/mistakes.ts that the compat files raise directly as well (`mistake(N`, `warnOnce(N` or `warn(N` outside comments, #2421). */
+/** The codes of src/page/mistakes.ts that the compat files raise directly as well (`mistake(N`, `warnOnce(N` or `warn(N` outside comments, #2421). */
 const compatRaised = new Set();
 for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
     for (const line of readSrc(f).split('\n'))

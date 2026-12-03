@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileProp, sizeT} from '../../src/expr.ts';
+import {compileProp, sizeT} from '../../src/style/expr.ts';
 
 const f = (props: Record<string, unknown>) => ({properties: props}) as any;
 // The size that a label of a tile at zoom `z` has at `zoom`: its sizes at `z` and `z` + 1, blended as placement does.

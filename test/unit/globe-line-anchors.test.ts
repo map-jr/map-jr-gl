@@ -2,8 +2,8 @@
 // places the anchors in the tiles of the level of the map, every `symbol-spacing` pixels of such a tile.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {lineLabels} from '../../src/placement.ts';
-import {EstimateShaper} from '../../src/text.ts';
+import {lineLabels} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
 
 test('a line of a z1 tile on the globe at zoom 3 has its anchors in the rhythm of z3 tiles, as in MapLibre GL JS', () => {
     // A straight line across a z1 tile, from its west edge, with `symbol-spacing` 60 (480 units of a tile of its own level).

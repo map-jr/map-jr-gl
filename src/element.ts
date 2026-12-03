@@ -12,10 +12,10 @@
  * event of the Vue component, for example `map-click`. Each one bubbles, and the element dispatches it whenever the
  * map fires it, so a listener on the document receives it too, whenever it was added.
  */
-import {makeMap, watchHover, type MapDescription, type MapInstance} from './host.ts';
-import {logError} from './map.ts';
-import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute, type AttributeKind} from './element-attributes.ts';
-import {FORWARDED} from './map-events.ts';
+import {makeMap, watchHover, type MapDescription, type MapInstance} from './page/host.ts';
+import {logError} from './page/map.ts';
+import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute, type AttributeKind} from './page/element-attributes.ts';
+import {FORWARDED} from './page/map-events.ts';
 declare const __DEV__: boolean;
 
 /**
@@ -167,12 +167,12 @@ export class MapJrElement extends Base {
             onError: (e: Error & {sourceId?: string}, {sourceId}) => { if (sourceId) e.sourceId = sourceId; if (this.emit('error', e)) logError(e); }} as MapDescription;
     }
 
-    /** (Development build) a warning of src/mistakes.ts, once for each element and text. */
+    /** (Development build) a warning of src/page/mistakes.ts, once for each element and text. */
     private warn(code: number, a = '', b = '') {
         // (Under `__DEV__`, so that the production build has no import of the checks.)
         if (!__DEV__ || this.warned.has(code + a)) return;
         this.warned.add(code + a);
-        import('./mistakes.ts').then(m => console.warn(m.mistake(code, a, b)), () => {});
+        import('./page/mistakes.ts').then(m => console.warn(m.mistake(code, a, b)), () => {});
     }
 }
 export interface MapJrElement extends Properties {}

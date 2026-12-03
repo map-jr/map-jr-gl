@@ -3,10 +3,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {compileFilter, compileProp} from '../../src/expr.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileFilter, compileProp} from '../../src/style/expr.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 const require = createRequire(import.meta.url);
 const spec = createRequire(require.resolve('maplibre-gl/package.json'))('@maplibre/maplibre-gl-style-spec');

@@ -115,7 +115,7 @@ for (const file of [...packed].filter(f => /^dist\/[^/]+\.js$/.test(f))) {
             if (!sources.has(source)) sources.set(source, readFileSync(source, 'utf8').split('\n'));
             // (The minifier copies the value of a constant to where another file uses it. Such a string is not in the file.)
             if (!sources.get(source).some(l => l.includes(m[2]))) continue;
-            // (A standalone file has the worker file in one string, which the map puts where src/loader.ts uses
+            // (A standalone file has the worker file in one string, which the map puts where src/page/loader.ts uses
             // __WORKER_SRC__. The strings in it are checked with the map of the worker file.)
             if (sources.get(source)[entry.originalLine]?.includes('__WORKER_SRC__')) continue;
             messages++;

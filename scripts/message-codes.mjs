@@ -11,7 +11,7 @@
 // plain word of the expression (`this.url` is `url`, `list.join(", ")` is `list`, MAX_RUNS is `maxRuns`), or the name of
 // the list `valueNames` where the expression gives no clear word; the build stops when it finds neither. And a `? :` that chooses between two texts goes. When the text is the left end of a `+` chain, the
 // other pieces of text of the chain go too, and its values stay in the same way. A message whose code is added at run time is changed where it is built: `reject()` and
-// `complete()` of src/host.ts (see `special`). The message of src/host.ts that puts the name of a method before the code
+// `complete()` of src/page/host.ts (see `special`). The message of src/page/host.ts that puts the name of a method before the code
 // (`[map-jr-gl] getClusterLeaves(): E217 ...`) builds on a text with a code, so it needs nothing here.
 //
 // The development build, the standalone files and server.js do not use this step: they keep the full texts.
@@ -27,11 +27,11 @@ const CODED = /^(\[map-jr-gl\] )?E(\d+) /;
 
 /**
  * The function that a production message calls on each value: a string prints in quotes, and a number or another value as
- * it is. A module that imports src/requests.ts already, and each module of the worker file, imports it from there
+ * it is. A module that imports src/tiles/requests.ts already, and each module of the worker file, imports it from there
  * (`messageValue`), so that a built file does not repeat it for each module; any other module gets a copy of its own.
  */
 const QUOTE = '__mjrValue';
-/** The function that writes the code and the link of a production message (`messageHead` of src/requests.ts). */
+/** The function that writes the code and the link of a production message (`messageHead` of src/tiles/requests.ts). */
 const HEAD = '__mjrHead';
 const quoteFunction = `\nfunction ${QUOTE}(v) { return typeof v == 'string' ? JSON.stringify(v) : v; }\n`;
 const REQUESTS = new URL('../src/' + srcPath('requests.ts'), import.meta.url).pathname;
@@ -179,14 +179,14 @@ function shortenMessages(code, file, found = [], shared = false) {
         for (let p = parents.get(top); p?.type === 'BinaryExpression' && p.operator === '+' && p.left === top; p = parents.get(p)) top = p;
         // (A text that ends with a space, such as a prefix that the source puts before another message, keeps one.)
         // (A value that the text names twice prints once.)
-        // (Where the module shares the functions of src/requests.ts, the code and the link come from `messageHead`, which
+        // (Where the module shares the functions of src/tiles/requests.ts, the code and the link come from `messageHead`, which
         // writes the number of the code once.)
         const head = shared ? `${prefix}\${${HEAD}(${number})}` : `${prefix}E${number} ${LINK}${number}`, list = values(top).filter((v, i, all) => all.findIndex(w => src(w) === src(v)) === i), space = /\s$/.test(lastText(top)) ? ' ' : '';
         const names = list.map(v => valueName(v, src, file, number));
         if (!special.some(x => x[3]?.[0] === +number)) found.push([+number, names]);
         edits.push([top.start, top.end, list.length || shared ? '`' + head + list.map((v, i) => ` ${names[i]}=\${${QUOTE}(${src(v)})}`).join('') + space + '`' : JSON.stringify(head + space)]);
     });
-    // The texts that `complete(spec, method, fix)` and `reject(code, value, short)` of src/host.ts get go: the code is added by those functions.
+    // The texts that `complete(spec, method, fix)` and `reject(code, value, short)` of src/page/host.ts get go: the code is added by those functions.
     if (srcName(file) === 'host.ts') walk(ast, n => {
         if (n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'complete' && n.arguments.length === 3 && isText(n.arguments[2])) dropText(n.arguments[2]);
         if (n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'reject' && n.arguments.length === 3 && isText(n.arguments[2])) dropText(n.arguments[2]);
@@ -196,8 +196,8 @@ function shortenMessages(code, file, found = [], shared = false) {
 
 /**
  * The production form of one file of src/, with its source map, or null when the file has no message.
- * `shared`: each module that needs the value function imports it from src/requests.ts (the worker file, which is one
- * file); otherwise only a module that imports src/requests.ts already does.
+ * `shared`: each module that needs the value function imports it from src/tiles/requests.ts (the worker file, which is one
+ * file); otherwise only a module that imports src/tiles/requests.ts already does.
  */
 export function productionMessages(code, id, shared = false) {
     id = id.replaceAll('\\', '/'); // (A path of Windows, as scripts/messages.mjs gives it.)
@@ -231,12 +231,12 @@ export function productionNames(code, id) {
 
 /** The plugin of build.mjs. */
 export const messageCodes = {name: 'message-codes', enforce: 'pre', transform: (code, id) => productionMessages(code, id)};
-/** The plugin of build.mjs for the worker file, where every module shares the value function of src/requests.ts. */
+/** The plugin of build.mjs for the worker file, where every module shares the value function of src/tiles/requests.ts. */
 export const workerMessageCodes = {name: 'message-codes', enforce: 'pre', transform: (code, id) => productionMessages(code, id, true)};
 
 /**
  * The plugin of build.mjs for both builds (#2148): `new Error(text)` and `new TypeError(text)` whose text has a code become
- * `withCode(new Error(text))`, which sets the field `code` (src/requests.ts). It runs before `messageCodes`.
+ * `withCode(new Error(text))`, which sets the field `code` (src/tiles/requests.ts). It runs before `messageCodes`.
  */
 export const errorCodes = {
     name: 'error-codes', enforce: 'pre',
@@ -254,7 +254,7 @@ export const errorCodes = {
             any = true;
         });
         if (!any) return null;
-        // (vue.js sets the code itself: an import of src/requests.ts would make it load the map chunk.)
+        // (vue.js sets the code itself: an import of src/tiles/requests.ts would make it load the map chunk.)
         if (!/^(requests|vue)\.ts$/.test(srcName(id)) && !code.includes('withCode')) edited.prepend(`import {withCode} from ${JSON.stringify(REQUESTS)};\n`);
         return {code: edited.toString(), map: edited.generateMap({source: id, hires: true})};
     },

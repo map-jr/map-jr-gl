@@ -3,12 +3,12 @@
 // buffer of the edges (`Batch.edge`), with the `fill-opacity` of each feature, on a flat map and on a globe.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate, type GLBatch} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import {cutFill, cutLine, cutRings, globeFill} from '../../src/subdivide.ts';
-import {NAMED} from '../../src/color-names.ts';
-import {useColorNames} from '../../src/expr.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate, type GLBatch} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {cutFill, cutLine, cutRings, globeFill} from '../../src/tiles/subdivide.ts';
+import {NAMED} from '../../src/style/color-names.ts';
+import {useColorNames} from '../../src/style/expr.ts';
 useColorNames(NAMED); // (Node has no canvas to ask for the value of a color name)
 
 test('fill-outline-color: a data expression gives the edges of each feature its own color', () => {

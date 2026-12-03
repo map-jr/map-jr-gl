@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {fontsMistake, mistake} from '../../src/mistakes.ts';
-import {fontFaces} from '../../src/resolve.ts';
+import {fontsMistake, mistake} from '../../src/page/mistakes.ts';
+import {fontFaces} from '../../src/style/resolve.ts';
 
 test('fontFaces gives no font for a value that is not an object of font faces (#2422)', () => {
     for (const wrong of [['a.woff2'], 'ab.woff2', 5, true, null, undefined]) assert.deepEqual(fontFaces(wrong as never), []);

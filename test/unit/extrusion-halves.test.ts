@@ -3,9 +3,9 @@
 // test `combinations/fill-opaque--fill-extrusion-translucent` moved from 15.45 to 15.51 pixels and left the row 15 out.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, toGL, ROOF} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, toGL, ROOF} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 test('fill-extrusion: a GeoJSON polygon keeps halves of a tile unit', () => {
     const z = 11, tx = 379, ty = 804, n = 2 ** z;

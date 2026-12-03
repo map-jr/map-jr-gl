@@ -1,7 +1,7 @@
 // The prefix `[map-jr-gl]` appears once in a logged error, also when the message already has it (#92).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {logError} from '../../src/map.ts';
+import {logError} from '../../src/page/map.ts';
 
 test('logError adds the prefix only when the message does not have it', () => {
     const calls: unknown[][] = [];

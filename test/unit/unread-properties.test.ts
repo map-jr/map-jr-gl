@@ -3,7 +3,7 @@
 // does not read either.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {check, type Checked} from '../../src/mistakes.ts';
+import {check, type Checked} from '../../src/page/mistakes.ts';
 
 const run = (style: object, description?: object) => {
     const warnings: string[] = [], warn = console.warn;

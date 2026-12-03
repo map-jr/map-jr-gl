@@ -2,9 +2,9 @@
 // counted, as MapLibre GL JS does, so that its dashes start at the same place (#1806; the render test `line-dasharray/slant`).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate, LINE_VERTEX} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate, LINE_VERTEX} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 test('line distance: a polygon ring starts with the length of its closing segment, and a line string starts at 0', () => {
     const z = 10, tx = 300, ty = 380, n = 2 ** z;

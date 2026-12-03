@@ -1,14 +1,14 @@
-// The cells of a batch (`cellsOf` in src/tile.ts): the renderer draws only the cells that are in the view, so a tile has
+// The cells of a batch (`cellsOf` in src/tiles/tile.ts): the renderer draws only the cells that are in the view, so a tile has
 // the same triangles as before in each batch, each cell has the box of its triangles, and a batch whose order shows in
 // the picture keeps its order.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {compileLayer} from '../../src/style.ts';
-import {CELL, CELL_HEAD, LINE_NORMAL, LINE_VERTEX, buildTile, cellsOf, tessellate, toGL, type GLBatch} from '../../src/tile.ts';
-import {EXTENT} from '../../src/geo.ts';
-import {cutFill, cutLine, cutRings, globeFill} from '../../src/subdivide.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {CELL, CELL_HEAD, LINE_NORMAL, LINE_VERTEX, buildTile, cellsOf, tessellate, toGL, type GLBatch} from '../../src/tiles/tile.ts';
+import {EXTENT} from '../../src/geo/geo.ts';
+import {cutFill, cutLine, cutRings, globeFill} from '../../src/tiles/subdivide.ts';
 
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/14-4823-6160.pbf', import.meta.url)));
 const compile = (layers: unknown[]) => layers.map(l => compileLayer(l as any)!);

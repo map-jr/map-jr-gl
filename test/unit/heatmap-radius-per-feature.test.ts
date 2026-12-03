@@ -3,9 +3,9 @@
 // does not have, on the flat map and on the grid of 4 × 4 corners of the globe below zoom 6.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile, tessellate} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile, tessellate} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 
 test('heatmap-radius: a data expression gives each feature its own radius in the vertices', () => {
     const z = 3, tx = 4, ty = 3, n = 2 ** z;

@@ -2,10 +2,10 @@
 // spans -90..90 on both axes, its units count as meters, and the world does not repeat. Each map has its own projection.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {IDENTITY, MERCATOR, Transform, projectionOf} from '../../src/geo.ts';
-import {prepareSource, sliceGeoJSON} from '../../src/geojson.ts';
-import {resolveStyle} from '../../src/resolve.ts';
-import {queryGeoJSON} from '../../src/sync-query.ts';
+import {IDENTITY, MERCATOR, Transform, projectionOf} from '../../src/geo/geo.ts';
+import {prepareSource, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {resolveStyle} from '../../src/style/resolve.ts';
+import {queryGeoJSON} from '../../src/compat/sync-query.ts';
 
 const view = (proj = MERCATOR) => Object.assign(new Transform(), {width: 512, height: 512, proj});
 const near = (a: number[], b: number[]) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-6, `${a} is not ${b}`));

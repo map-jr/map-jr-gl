@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 
 const g = globalThis as any;
 g.__VERSION__ = 'test';
-const {fetchTile} = await import('../../src/tile-fetch.ts');
-const {TileBuilder} = await import('../../src/tiles.ts');
+const {fetchTile} = await import('../../src/tiles/tile-fetch.ts');
+const {TileBuilder} = await import('../../src/tiles/tiles.ts');
 g.createImageBitmap = () => Promise.reject(new Error('bad image'));
 const answer = (() => Promise.resolve(new Response(new Uint8Array([1, 2, 3]), {status: 200}))) as typeof fetch;
 

@@ -2,7 +2,7 @@
 // build says so once for each layer that has it (#1692).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {check, type Checked} from '../../src/mistakes.ts';
+import {check, type Checked} from '../../src/page/mistakes.ts';
 
 test('symbol-avoid-edges: the main API warns once for each layer that has it', () => {
     const warnings: string[] = [], warn = console.warn;

@@ -2,7 +2,7 @@
 // class of this library does not have (#206).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {watchMembers} from '../../src/mistakes.ts';
+import {watchMembers} from '../../src/page/mistakes.ts';
 
 class Base { on() { return this; } }
 class Map extends Base { getZoom() { return 3; } }

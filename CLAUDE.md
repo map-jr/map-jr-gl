@@ -117,8 +117,8 @@ A change is done when all of these that apply are true. The pull request templat
 1. **Tests.** A fault fix has a test that fails without the fix. A feature has a test in the suite that fits
    (`test/unit` when no browser is needed; `test/host.mjs` for the main API; `test/interact.mjs` for the map and
    the compat entry; `test/vue.mjs`, `test/react.mjs` for adapters).
-2. **Both entries.** A feature goes to the main API first (`src/host.ts`). Decide on purpose whether the compat
-   entry gets it too. Things that exist only to be MapLibre-compatible go in `src/compat-map.ts`, not in the core.
+2. **Both entries.** A feature goes to the main API first (`src/page/host.ts`). Decide on purpose whether the compat
+   entry gets it too. Things that exist only to be MapLibre-compatible go in `src/compat/compat-map.ts`, not in the core.
 3. **Every adapter.** A new field of the description (`MapDescription`) is a prop of the Vue component and reaches React
    and Svelte. `pnpm test:consistency` fails if the Vue prop or the documentation is missing.
 4. **Documentation.** `docs/reference/` for each function, field, event and type (`description.md`, `map.md`,
@@ -131,7 +131,7 @@ A change is done when all of these that apply are true. The pull request templat
 6. **Mistakes get a message.** A mistake by the user gets a message that says what is wrong and what to write
    instead. An option or method that is accepted but has no effect warns once. The library does not ignore input
    in silence.
-   The checks for common mistakes of the main API (`src/mistakes.ts`) are in the development build only (the
+   The checks for common mistakes of the main API (`src/page/mistakes.ts`) are in the development build only (the
    `development` export condition, `dist/*.dev.js`): a production build and a page that loads `dist/map-jr-gl.js`
    by URL do not have them. A new check of that kind goes into that file, not into the page script.
 7. **State is per map.** No map-specific state at module level, in the page, the engine or the tile workers: two
@@ -190,12 +190,12 @@ before you write or change a page of the docs or a TSDoc comment on a public typ
 
 ## The two entries
 
-- `@map-jr/map-jr-gl` (`src/index.ts`, `src/host.ts`): the main API. A map from one description (`createMap`, `update`), a
+- `@map-jr/map-jr-gl` (`src/index.ts`, `src/page/host.ts`): the main API. A map from one description (`createMap`, `update`), a
   state store, queries as promises. New features go here first. The adapters for frameworks are entries of the same
   package (`@map-jr/map-jr-gl/vue` is `src/vue.ts`, `@map-jr/map-jr-gl/react` is `src/react.ts`, the module for Nuxt is
   `src/nuxt.ts`; the owner uses Vue with Nuxt, so Vue comes first).
-- `@map-jr/map-jr-gl/maplibre-compat` (`src/maplibre-compat.ts`, `src/compat-map.ts`): a replacement for MapLibre GL JS.
-  Things that exist only for that goal go here and not into the core (`src/map.ts`): other names for methods,
+- `@map-jr/map-jr-gl/maplibre-compat` (`src/maplibre-compat.ts`, `src/compat/compat-map.ts`): a replacement for MapLibre GL JS.
+  Things that exist only for that goal go here and not into the core (`src/page/map.ts`): other names for methods,
   methods with no effect, members that wrappers read, results that are an array and a promise. The conformance
   tools (render tests, example pages, plugins) test this entry.
 - The package is version 0.x and the library is before its public release. A change of the API does not need to
@@ -222,8 +222,8 @@ in every change, and do not spend an hour to save 50 bytes.
 - **Do not make a usual map wait for a request.** Code that a usual map needs at the start stays in the files that
   load up front, because each file loaded on demand is one more request before the map is ready. A change that makes
   the map idle sooner can add bytes, and its pull request gives the time to idle before and after.
-- **Load on demand what only some maps need** (`import()`, as `src/hash.ts` and `src/pmtiles-info.ts` are). Code that
-  only a developer needs goes into the development build (`src/mistakes.ts`). The build shortens the names of private
+- **Load on demand what only some maps need** (`import()`, as `src/page/hash.ts` and `src/tiles/pmtiles-info.ts` are). Code that
+  only a developer needs goes into the development build (`src/page/mistakes.ts`). The build shortens the names of private
   class members and of the names in the shaders: declare members `private`, and name uniforms `u_...`.
 - **The target is a third of MapLibre GL JS.** For each entry, the page script that loads up front and the worker
   file together aim to stay under a third of what MapLibre GL JS downloads (its page script, its worker and its CSS).

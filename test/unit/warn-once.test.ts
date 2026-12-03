@@ -1,7 +1,7 @@
 // warnOnce keeps a bounded number of messages, because they hold style text (#588).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {warnOnce} from '../../src/expr.ts';
+import {warnOnce} from '../../src/style/expr.ts';
 
 test('warnOnce warns at most 101 times for many different messages', () => {
     const calls: unknown[][] = [];

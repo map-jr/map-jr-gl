@@ -2,9 +2,9 @@
 // `fill` or `fill-extrusion` layer reads, so that the polygons of one feature can differ.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildTile, ringSeed, type TileFeature, type TileLayers} from '../../src/tile.ts';
-import {compileLayer, geometrySeeds, resolveStyle} from '../../src/style.ts';
-import {TileBuilder, type TileRequest} from '../../src/tiles.ts';
+import {buildTile, ringSeed, type TileFeature, type TileLayers} from '../../src/tiles/tile.ts';
+import {compileLayer, geometrySeeds, resolveStyle} from '../../src/style/style.ts';
+import {TileBuilder, type TileRequest} from '../../src/tiles/tiles.ts';
 import {readFileSync} from 'node:fs';
 
 type Ring = [number, number][];

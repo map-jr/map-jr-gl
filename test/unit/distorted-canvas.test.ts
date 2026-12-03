@@ -1,4 +1,4 @@
-// Elevation tiles in the tile workers (`decodePixels` in src/contour.ts) are read exactly when the 2D canvas adds
+// Elevation tiles in the tile workers (`decodePixels` in src/tiles/contour.ts) are read exactly when the 2D canvas adds
 // noise to `getImageData`, as Safari does in private browsing (#427). The browser APIs are fakes: the 2D context adds
 // noise, and the WebGL context returns the pixels of the image unchanged.
 import {test} from 'node:test';
@@ -39,8 +39,8 @@ g.OffscreenCanvas = class { w: number; h: number; constructor(w: number, h: numb
 g.createImageBitmap = async () => ({width: W, height: H, px: tile, close() {}});
 
 test('a distorted 2D canvas is detected, and elevation tiles are read through WebGL with exact heights (#427)', async () => {
-    const {canvasDistorted} = await import('../../src/exact-pixels.ts');
-    const {decodeDEM} = await import('../../src/contour.ts');
+    const {canvasDistorted} = await import('../../src/tiles/exact-pixels.ts');
+    const {decodeDEM} = await import('../../src/tiles/contour.ts');
     assert.equal(canvasDistorted(), true, 'the check finds the noise');
     const before = used.noisyReads;
     const dem = await decodeDEM(new Uint8Array([1]), 'terrarium');

@@ -2,7 +2,7 @@
 // (node_modules/maplibre-gl/src/ui/handler_inertia.ts) on the same recorded samples.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {addTurnSample, inertiaSpan, turnInertia} from '../../src/geo.ts';
+import {addTurnSample, inertiaSpan, turnInertia} from '../../src/geo/geo.ts';
 
 // MapLibre GL JS: the entries of the last 60 ms (at least the last two), the deltas after the first entry, the time
 // from the first entry to the release, then calculateEasing with linearity 0.3 and deceleration 1000.

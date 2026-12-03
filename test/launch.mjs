@@ -81,7 +81,7 @@ export function launch() {
 }
 
 // Answers what the expression `test` gives in a classic worker of the page, or false when the worker does not load. The
-// blob has the type text/javascript, as the blob workers of the library have (src/loader.ts): WebKit on macOS does not
+// blob has the type text/javascript, as the blob workers of the library have (src/page/loader.ts): WebKit on macOS does not
 // load a worker from a blob without a type on a page of the demo server ("Load failed", #936).
 export const inWorker = (page, test) => page.evaluate(test => new Promise(resolve => {
     const w = new Worker(URL.createObjectURL(new Blob([`postMessage(${test})`], {type: 'text/javascript'})));

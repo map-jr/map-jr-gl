@@ -1,4 +1,4 @@
-// The field `code` of a thrown error (#2148; scripts/message-codes.mjs `errorCodes`, src/requests.ts): the build wraps each
+// The field `code` of a thrown error (#2148; scripts/message-codes.mjs `errorCodes`, src/tiles/requests.ts): the build wraps each
 // `new Error(text)` whose text has a code, and `name` stays `Error`.
 import {test} from 'node:test';
 import {stripTypeScriptTypes} from 'node:module';
@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 // @ts-expect-error (a module of the build, without types)
 import {errorCodes, productionMessages} from '../../scripts/message-codes.mjs';
 
-// (The function of src/requests.ts, which the build imports into each file.)
-const helper = /export (function withCode[^]*?\n\}\n)/.exec(readFileSync(new URL('../../src/requests.ts', import.meta.url), 'utf8'))![1];
+// (The function of src/tiles/requests.ts, which the build imports into each file.)
+const helper = /export (function withCode[^]*?\n\}\n)/.exec(readFileSync(new URL('../../src/tiles/requests.ts', import.meta.url), 'utf8'))![1];
 const wrap = (code: string): string => errorCodes.transform(code, '/x/src/a.ts')?.code ?? code;
 const run = (code: string, production = false) => {
     let source = wrap(code);

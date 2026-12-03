@@ -3,7 +3,7 @@
 // MapLibre GL JS.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
+import {Transform} from '../../src/geo/geo.ts';
 
 const camera = () => {
     const tr = new Transform();

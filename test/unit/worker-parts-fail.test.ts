@@ -1,9 +1,9 @@
-// A part of the worker that does not load (#79, src/parts.ts). (A file of its own: a part that failed stays failed in
+// A part of the worker that does not load (#79, src/engine/parts.ts). (A file of its own: a part that failed stays failed in
 // its process, and worker-parts.test.ts loads the parts.)
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {oncePerPart, setPartLoader} from '../../src/parts.ts';
-import {serveTiles} from '../../src/tiles.ts';
+import {oncePerPart, setPartLoader} from '../../src/engine/parts.ts';
+import {serveTiles} from '../../src/tiles/tiles.ts';
 
 const failure = '[map-jr-gl] E31846 The worker could not load http://x/map-jr-gl-worker-geojson.js, the part of the worker for geojson. Serve it.';
 

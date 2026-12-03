@@ -2,12 +2,12 @@
 // line, as in MapLibre GL JS, also where that direction reads upside down.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transform} from '../../src/geo.ts';
-import {compileLayer} from '../../src/style.ts';
-import {buildTile} from '../../src/tile.ts';
-import {prepareGeoJSON, sliceGeoJSON} from '../../src/geojson.ts';
-import {CollisionGrid, placeLabels, renderItems} from '../../src/placement.ts';
-import {EstimateShaper} from '../../src/text.ts';
+import {Transform} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
 
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z;
 const lngOf = (x: number) => x / n * 360 - 180, latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
@@ -58,7 +58,7 @@ test('text along a line is not drawn when its required icon is not placed (#1080
 });
 
 test('anchors along a line start at an offset and repeat every symbol-spacing, as in MapLibre GL JS (#1016)', async () => {
-    const {lineLabels} = await import('../../src/placement.ts');
+    const {lineLabels} = await import('../../src/labels/placement.ts');
     /** The x of each anchor, in tile units from the start of a line that runs east inside the tile from `x0` to `x1` (in tiles). */
     const anchorsX = (spacing: number, x0: number, x1: number) => {
         const layer = compileLayer({id: 'r', type: 'symbol', source: 'g', layout: {'text-field': 'Main Street', 'text-size': 16, 'symbol-placement': 'line', 'symbol-spacing': spacing}})!;
@@ -99,7 +99,7 @@ function lineLabel(line: number[], layout: Record<string, unknown> = {}) {
 }
 
 test('a line of many turns with a small symbol-spacing makes a bounded number of anchors in bounded time (#1016)', async () => {
-    const {lineLabels, MAX_LINE_ANCHORS} = await import('../../src/placement.ts');
+    const {lineLabels, MAX_LINE_ANCHORS} = await import('../../src/labels/placement.ts');
     const zigzag: number[] = [];
     for (let i = 0; i < 4000; i++) zigzag.push(100 + (i % 2) * 3800, 100 + i * 3800 / 4000);
     const t0 = performance.now();
@@ -110,13 +110,13 @@ test('a line of many turns with a small symbol-spacing makes a bounded number of
 });
 
 test('an anchor along a line is not on the right or bottom edge of the tile, as in MapLibre GL JS (#1016)', async () => {
-    const {lineLabels} = await import('../../src/placement.ts');
+    const {lineLabels} = await import('../../src/labels/placement.ts');
     assert.deepEqual(lineLabels([lineLabel([4096, 100, 4096, 4000])], new EstimateShaper()), []);
     assert.ok(lineLabels([lineLabel([4095, 100, 4095, 4000])], new EstimateShaper()).length > 0);
 });
 
 test('a line label whose glyphs arrive later gets its anchors then, and the anchors are kept until the shaper changes (#1016)', async () => {
-    const {lineLabels} = await import('../../src/placement.ts');
+    const {lineLabels} = await import('../../src/labels/placement.ts');
     const real = new EstimateShaper();
     let ready = false, calls = 0;
     const shaper = {generation: 0, shape(...a: Parameters<EstimateShaper['shape']>) { calls++; return ready ? real.shape(...a) : {...real.shape(...a), wait: true}; }};

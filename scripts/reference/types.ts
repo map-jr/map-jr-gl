@@ -2,18 +2,18 @@
 // these types, and `<!-- ref:Name.member:start -->` one method of it. Add a type here to give a page a new table.
 // (Each is an alias of its own: the script reads the aliases of this file, and a re-export is not one.)
 import type * as index from '../../src/index.ts';
-import type * as host from '../../src/host.ts';
-import type * as map from '../../src/map.ts';
-import type * as store from '../../src/store.ts';
-import type * as loader from '../../src/loader.ts';
-import type * as pointsModule from '../../src/points.ts';
-import type * as query from '../../src/query.ts';
+import type * as host from '../../src/page/host.ts';
+import type * as map from '../../src/page/map.ts';
+import type * as store from '../../src/page/store.ts';
+import type * as loader from '../../src/page/loader.ts';
+import type * as pointsModule from '../../src/page/points.ts';
+import type * as query from '../../src/tiles/query.ts';
 import type * as controls from '../../src/control-specs.ts';
 import type * as react from '../../src/react.ts';
 import type * as svelte from '../../src/svelte.ts';
 import type * as element from '../../src/element.ts';
 import type * as server from '../../src/server.ts';
-import type * as style from '../../src/style.ts';
+import type * as style from '../../src/style/style.ts';
 import type * as compat from '../../src/maplibre-compat.ts';
 import type {MapJr as VueMapJr, MapOverlay as VueMapOverlay, MapImageProps as VueMapImagePropsOf, MapJrSSROptions as VueMapJrSSROptionsOf} from '../../src/vue.ts';
 

@@ -2,7 +2,7 @@
 // read it. The development build says so once for each map (#1712).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {check, type Checked} from '../../src/mistakes.ts';
+import {check, type Checked} from '../../src/page/mistakes.ts';
 
 test('centerAltitude: the main API warns once for each map whose style has it', () => {
     const warnings: string[] = [], warn = console.warn;

@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {readFileSync} from 'node:fs';
-import {validateStyle, zoomCurveErrors} from '../../src/mistakes.ts';
-import {NAMED} from '../../src/color-names.ts';
-import {useColorNames} from '../../src/expr.ts';
+import {validateStyle, zoomCurveErrors} from '../../src/page/mistakes.ts';
+import {NAMED} from '../../src/style/color-names.ts';
+import {useColorNames} from '../../src/style/expr.ts';
 useColorNames(NAMED); // (Node has no canvas to ask for the value of a color name)
 
 // (The style specification that MapLibre GL JS of the devDependencies uses.)
@@ -127,9 +127,9 @@ test('the texts of the values of sources are those of MapLibre GL JS', () => {
     }
 });
 
-test('src/style-spec-values.ts is what scripts/style-spec-values.mjs writes', async () => {
+test('src/style/style-spec-values.ts is what scripts/style-spec-values.mjs writes', async () => {
     const {source} = await import('../../scripts/style-spec-values.mjs');
-    assert.equal(readFileSync(new URL('../../src/style-spec-values.ts', import.meta.url), 'utf8'), source(), 'Run node scripts/style-spec-values.mjs.');
+    assert.equal(readFileSync(new URL('../../src/style/style-spec-values.ts', import.meta.url), 'utf8'), source(), 'Run node scripts/style-spec-values.mjs.');
 });
 
 test('the texts are those of MapLibre GL JS for each missing required field, each value of the wrong type and each expression of the wrong type', () => {
