@@ -240,6 +240,9 @@ export default async function compatControls({page, mode}) {
             // The close button of Popup and the name of Marker take the locale when they are added to the map.
             const marker = new mod.Marker().setLngLat([0, 0]).addTo(m), popup = new mod.Popup().setLngLat([0, 0]).setText('x').addTo(m);
             out.marker = marker.getElement().getAttribute('aria-label'); out.close = popup.getElement().querySelector('.maplibregl-popup-close-button')?.getAttribute('aria-label');
+            // The popup has the look of MapLibre GL JS: corners, padding, shadow, and a close button of the size of its text (#2941).
+            const pc = getComputedStyle(popup.getElement().querySelector('.maplibregl-popup-content')), pb = getComputedStyle(popup.getElement().querySelector('.maplibregl-popup-close-button'));
+            out.popupLook = [pc.borderTopLeftRadius, pc.padding, pc.boxShadow, pc.fontSize, pb.top, pb.right, pb.backgroundColor].join('|');
             popup.remove(); marker.remove();
             m.getCanvas().dispatchEvent(new WheelEvent('wheel', {deltaY: -100, clientX: 150, clientY: 100, bubbles: true, cancelable: true}));
             out.hint = q('.maplibregl-cooperative-gesture-screen')?.textContent;
@@ -273,6 +276,8 @@ export default async function compatControls({page, mode}) {
             && r.pseudo && r.position === 'fixed' && r.exit === 'Quitter le plein écran' && r.pressed === 'true' && !r.after && r.enterAgain === 'Plein écran' && r.events === 'start,end'
             && r.canvasLabel === 'Carte' && r.coreCanvasLabel === 'Map'
             && r.warnings.length === 0 && r.coreCompass === 'Reset bearing to north', JSON.stringify(r));
+        check('[main] maplibre-compat: the popup has the look of MapLibre GL JS, not of the main API (#2941)',
+            r.popupLook === '3px|15px 10px|rgba(0, 0, 0, 0.1) 0px 1px 2px 0px|12px|0px|0px|rgba(0, 0, 0, 0)', r.popupLook);
         // As in MapLibre GL JS, the button has the class `maplibregl-ctrl-shrink` while the map fills the screen (#1716).
         check('[main] maplibre-compat: the FullscreenControl button has the class ctrl-shrink exactly while the map fills the screen (#1716)',
             r.shrinkBefore === 'false/false/true' && r.shrinkFull === 'true/true/false' && r.shrinkAfter === 'false/false/true', JSON.stringify(r));
