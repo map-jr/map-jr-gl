@@ -567,7 +567,9 @@ An area that throws prints one `FAIL  [<mode>] the test run was completed (area 
 runs on a new page of the demo. A check that hangs stops only its own area in the same way, because the watchdog closes the pages
 after `CHECK_TIMEOUT` seconds (default 120). `node test/interact.mjs .cache/shots --area=globe,queries` runs only the
 areas that it names, also through `node scripts/agents/suite.mjs test/interact.mjs .cache/shots --area=globe`. A run
-with `--area` has no floor of results.
+with `--area` has no floor of results. A run that fails ends with the line `AREAS-FAILED: <areas>` (the areas that printed a
+FAIL, or `all` when a failure belongs to no area, such as the floor). The second run of the CI job (#3053) runs only
+those areas; with `all`, or with no such line (a crash), it runs the whole suite again.
 
 A new check goes into the file of its feature, next to the checks of the same feature. An area does not depend on
 what another area did on its page, because `--area` and the page after a failure start it on a new page: a check that
