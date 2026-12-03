@@ -296,6 +296,16 @@ The controls, the popup, the scale and the attribution of the compat entry keep 
 - A status 4xx other than 404, a rejection by a custom protocol, an error of `transformRequest` and a raster tile
   whose image cannot be decoded are final, as in MapLibre GL JS.
 
+### A glyph file whose request fails
+
+- **MapLibre GL JS:** The labels draw the characters of the file with the fonts of the device, and the console has a
+  warning for each character. The map fires no `error`, and it does not request the file again until the style
+  changes (MapLibre GL JS 6.20).
+- **This library:** The labels draw the characters with the fonts of the device too, and the first failure fires
+  `error` once for the file. A network error or an HTTP status 5xx requests the file again in the background after
+  0.5 s, 1 s and 2 s, and then every 15 s, up to 12 times. When one of these requests loads the file, the labels are
+  drawn with its glyphs. A status 4xx is final.
+
 ### A tile that expires
 
 - **MapLibre GL JS:** A vector, raster or elevation tile whose response has `max-age` in `Cache-Control`, or else an

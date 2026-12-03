@@ -420,6 +420,8 @@ export class Engine {
         this.atlas.flush = () => this.renderer.glyphs(this.atlas);
         this.atlas.fetchGlyphs = withTimeout(this.fetchAs('Glyphs'));
         this.atlas.onGlyphs = () => this.glyphsArrived();
+        // (A glyph file that failed is reported once, and the atlas requests it again. MapLibre GL JS 6.20 only warns in the console and keeps the failure.)
+        this.atlas.onGlyphsError = err => this.emit({type: 'error', message: String(err.message), ...failed(err)});
         this.tr.width = o.width;
         this.tr.height = o.height;
         this.dpr = o.dpr;
@@ -1174,6 +1176,7 @@ export class Engine {
             case 'repaint': break;
             case 'destroy':
                 this.lost = this.removed = true; clearTimeout(this.wakeTimer);
+                this.atlas.setGlyphs(); // (and a glyph file that failed is not requested again)
                 // The uploads that wait end with nothing, and their decoded images are closed (no tile is wanted any more).
                 this.tiles.clear();
                 for (const u of this.uploads.splice(0)) { u.drop?.(); u.done({labels: {}, batches: {}}); }
