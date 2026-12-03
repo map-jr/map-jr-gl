@@ -14,7 +14,7 @@ test('docs-places: the user docs, the notes for contributors and the three files
 
 test('docs-places: a working document at the root of docs/ or in a new folder is named', () => {
     assert.match(misplaced('sky-and-fog.md'), /root of docs/);
-    assert.match(misplaced('render-triage-globe.md'), /root of docs/);
+    assert.match(misplaced('render-notes-globe.md'), /root of docs/);
     assert.match(misplaced('plans/next-batch.md'), /does not name/);
     assert.match(misplaced('development/notes/batch.md'), /does not name/);
 });
