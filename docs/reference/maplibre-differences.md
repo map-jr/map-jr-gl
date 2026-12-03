@@ -157,8 +157,8 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ### A heatmap below an opaque layer
 
-- **MapLibre GL JS:** A heatmap is drawn over an opaque fill or background layer that is above it in the style.
-- **This library:** The layers draw in the order of the style, so the opaque layer covers the heatmap. This is a decision and will stay. With 3D terrain, the heatmap is drawn on the screen over the terrain, as in MapLibre GL JS, so no layer on the ground covers it.
+- **MapLibre GL JS:** A heatmap is drawn over an opaque fill or background layer that is above it in the style (one color with alpha 1, opacity 1 and no pattern), up to the first `fill-extrusion` layer or layer with a blend mode. Other layers between the heatmap and that opaque layer are drawn over the heatmap where the opaque layer does not cover them.
+- **This library:** The heatmap is drawn over those opaque layers too, but the layers between them are drawn below the heatmap. A heatmap does not move past a symbol layer that is shown. With 3D terrain, the heatmap is drawn on the screen over the terrain, as in MapLibre GL JS, so no layer on the ground covers it.
 
 ### The fade of raster tiles
 
