@@ -156,17 +156,17 @@ function partsFor(style: ResolvedStyle): PartName[] {
     return [...out];
 }
 
-/**
- * Describes what a source's tiles depend on: first the source itself, then everything about its layers that is baked
- * into tile buffers (filters, layout, and paint values that vary per feature). Paint values that are the same for a
- * whole layer are applied at draw time, so changing them needs no new tiles.
- */
 /** The rules of the layers of one source, as `sourceSignature` makes its text from them. */
 interface RuleSet { /** What the text has after the rules of the layers: the globe, and the global state that a layer reads. */ tail: string; /** The type of each layer and the text of its rules, by its id. */ byId: Map<string, [string, string]> }
 /** More of `TileState`: the layers whose rules changed since the tile was built, when they can be built again alone (see `changedLayers`); `stateStale` is set with it. */
 interface TileState { part?: string[] }
 /** The types of the layers whose buffers in a tile can be built again alone (see `rebuildState`). */
 const ALONE = /^(fill|line|circle|heatmap|fill-extrusion)$/;
+/**
+ * Describes what a source's tiles depend on: first the source itself, then everything about its layers that is baked
+ * into tile buffers (filters, layout, and paint values that vary per feature). Paint values that are the same for a
+ * whole layer are applied at draw time, so changing them needs no new tiles.
+ */
 function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules of each layer by its id (the type, and the text of its rules), and what follows them in the text. */ parts?: (set: RuleSet) => void): [string, string] {
     const src = style.sources[name] as any;
     // (3D terrain is not part of this: an elevation tile keeps its heights, so that terrain goes on and off with the
