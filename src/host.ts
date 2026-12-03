@@ -1266,7 +1266,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             else if (!(id in (before.data ?? {})) && s.type !== 'geojson') typeError(id, s.type!);
         }
         // (After a new style the data waits for the `styledata` event: the engine must have the new style first.)
-        const restyled = !!before && (differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
+        const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
         if (restyled) { state.set({idle: false}); sent.clear(); restyle(next); }
         else {
             // (A changed `sprite` goes to `setSprite`, which loads the sprite files only, as the diff of MapLibre GL JS does; #1194.)
