@@ -4,8 +4,8 @@ import {styleImages} from './style-images.ts';
 type Add = (name: string, source: any, options: object) => Promise<unknown>;
 /**
  * Adds the templates of the style at once, and gives a function that adds another image of the style when a layer asks
- * for it. That function returns `false` for a name that the style does not have. `names` gets the names of the images
- * that came from the style; an image that the page added (not in `names`) wins. `map.hasImage` must not count the icons of the sprites: an image of the style wins over a sprite icon (#1199). `live` is false once a newer style came. `base` is the URL of the style.
+ * for it. That function returns `false` for a name that the style does not have, and `true` for a name that it has,
+ * also when the map has that image already. `names` gets the names of the images that came from the style; an image that the page added (not in `names`) wins. `map.hasImage` must not count the icons of the sprites: an image of the style wins over a sprite icon (#1199). `live` is false once a newer style came. `base` is the URL of the style.
  */
 export function compatImages(map: {hasImage(name: string): boolean; fire: Function}, style: any, names: Set<string>, live: () => boolean, add: Add, base?: string) {
     const fault = (message: string) => { if (live()) map.fire('error', {error: new Error(message)}); }, now = new Set<string>();
@@ -17,5 +17,11 @@ export function compatImages(map: {hasImage(name: string): boolean; fire: Functi
         return add(name, spec ? spec.image : v, spec ?? {}).catch(() => fault(`[map-jr-gl] E121 the style: the image "${name}" did not load. Give an SVG document or the URL of an image that the page can read.`));
     };
     for (const name of now) put(name);
-    return (name: string) => Object.hasOwn(from, name) && !map.hasImage(name) && (put(name) ?? true);
+    // (A name of the style counts as given also when the map has its image: a tile built before this file loaded asks
+    // for it, and the resolver of the page must not get it; #3025.)
+    return (name: string) => {
+        if (!Object.hasOwn(from, name)) return false;
+        if (!map.hasImage(name)) put(name);
+        return true;
+    };
 }
