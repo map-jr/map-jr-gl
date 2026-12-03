@@ -594,6 +594,13 @@ function outOfReach(l: LabelSrc, ox: number, oy: number, size: number, pad: numb
 }
 
 const PAUSE_EVERY = 4;
+/** How far past the level of its `minzoom` a moving camera zooms before a symbol layer shows (see `low` of `placing`; #3057). */
+const MINZOOM_WAIT = 0.25;
+/** Whether the symbol layer `L` waits at `zoom` while the camera moves, with `low` of `placing`. */
+export const waits = (L: CompiledLayer, zoom: number, low?: number) => {
+    const level = Math.floor(L.minzoom);
+    return low !== undefined && low < level && zoom < level + MINZOOM_WAIT;
+};
 
 /** Places the labels in one piece: see `placing`, which takes the same arguments. */
 export function placeLabels(...args: Parameters<typeof placing>): Placed[] {
@@ -620,6 +627,14 @@ export function* placing(
     bySource?: boolean,
     /** Whether the placement stops here for now: see above. */
     pause?: () => boolean,
+    /**
+     * While the camera moves, the lowest zoom of the camera since it was last at rest. A symbol layer whose `minzoom`, rounded
+     * down to its level, is above it waits until the zoom passes that level by MINZOOM_WAIT or the camera stops (#3057). MapLibre
+     * GL JS shows such a layer only with the tiles of that level, which come a moment after the zoom reaches it, and not with
+     * the labels of the tiles of the level before, which are still crowded at that zoom. (A layer with `minzoom` 15.5 is in
+     * the tiles of level 15, so it shows at 15.5, as in MapLibre GL JS.)
+     */
+    low?: number,
 ): Generator<void, Placed[]> {
     const out: Placed[] = [], seen = new SameText(), far = tr.depthRange()[1];
     // (`pause` is asked every PAUSE_EVERY labels, and not after each: a call of the clock costs less than a label, but not
@@ -650,6 +665,8 @@ export function* placing(
         // in MapLibre GL JS (#2716).)
         const glyphsUp = L.p.textAlign.eval(tr.zoom) === 'viewport-glyph';
         before?.(L, grid);
+        // (The icons of the layer that the tiles have in buffers are drawn and keep their space while its labels wait.)
+        if (waits(L, tr.zoom, low)) continue;
         // The same text is a duplicate only in its own layer (the same feature from two tiles, or a road name that
         // repeats). Two layers can show the same text at one point, as in MapLibre.
         seen.clear();

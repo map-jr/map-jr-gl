@@ -170,6 +170,11 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 - **MapLibre GL JS:** Changes gradually, tile by tile.
 - **This library:** The library decides about four times each second. Labels fade between decisions.
 
+### A symbol layer at its minzoom while the camera zooms in
+
+- **MapLibre GL JS:** A tile of a level below the `minzoom` of a layer (rounded down) does not have that layer. While the camera zooms in, the labels of the layer show from its `minzoom` once the tiles of that level have arrived. In a zoom of the style Liberty, they arrived when the zoom was 0.23 to 0.31 levels past the level.
+- **This library (both entries):** While the camera zooms in, a symbol layer whose `minzoom` the camera passes shows when the zoom is 0.25 levels past the level of the `minzoom` (rounded down), or when the camera stops. A `minzoom` of 15 or 15.1 shows at 15.25, and a `minzoom` of 15.5 shows at 15.5. At rest, and in a movement that stays at or above that level, the layer shows from its `minzoom`. Icons without text that always show (`icon-allow-overlap` with no `text-field`, at a point) show from the `minzoom` too.
+
 ### The icon of a label with text while the map moves
 
 - **MapLibre GL JS:** An upright icon that is not a distance field (`sdf`) is drawn on whole device pixels, and its text on fractions of a pixel. While the map pans slowly, the text moves by up to one device pixel against its icon, for example the number on a road shield.

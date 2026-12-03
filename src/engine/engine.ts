@@ -6,7 +6,7 @@ import {layerRules} from './rules.ts';
 import {compileLayer, transition, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
 import {AtlasSpace} from './atlas-space.ts';
 import {GLRenderer, SPRITE_ATLAS, type DemRef, type GLTile, type TerrainTile} from './gl.ts';
-import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, moveLabel, padBy, perspective, placeLabels, placing, quadBox, tooFar, renderItems, type Placed, type RenderItem} from '../labels/placement.ts';
+import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, type Placed, type RenderItem} from '../labels/placement.ts';
 import {BASELINE, EM, GlyphAtlas, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
 import {decodeElevation, sampleElevation, type DemEncoding} from '../tiles/elevation.ts';
@@ -210,7 +210,7 @@ const PLACE_SLICE = 2;
  * are what its result brings, `until` is the end of the slice of this frame, and `cost` is the time of its slices so far.
  * `again` places in one piece with the same arguments.
  */
-type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number};
+type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number; waited: boolean};
 /**
  * Says whether the labels are placed again in this frame. `now` and `last` are the times of this frame and of the last
  * placement, and `cost` is how long the last placement took, all in milliseconds. While the camera moves, the time
@@ -419,6 +419,8 @@ export class Engine {
     private shownBeforeReset = new Map<string, number>();
     private placeAngle = 0;
     private placeZoom = 0;
+    /** The lowest zoom of the camera since it was last at rest (see `low` of `placing`). */
+    private lowZoom = 0;
     private fade = FADE;
     /** The tiles (`TileID.key`) that arrived in the last half second, with the time: at rest, their new labels show without a fade. */
     private freshTiles = new Map<string, number>();
@@ -2228,6 +2230,7 @@ export class Engine {
         // start, and its result shows when it ends, as `PauseablePlacement` of MapLibre GL JS does (#2982). At rest, after
         // the camera has stopped and before the first `idle`, a placement runs to its end in one frame.
         const sliced = this.wentIdle && !rest && !stopped;
+        this.lowZoom = sliced ? Math.min(this.lowZoom, tr.zoom) : tr.zoom;
         let job = this.placeJob;
         // (A placement in slices for a view that the camera has left when it stops, or for layers or glyphs that changed,
         // is dropped, and the labels are placed again.)
@@ -2238,13 +2241,16 @@ export class Engine {
             this.placeZoom = tr.zoom;
             // (A placement in slices keeps a copy of the camera of its start.)
             const at = sliced ? Object.assign(new Transform(), tr, {padding: [...tr.padding]}) : tr, layers = this.layers;
+            // (While the camera moves, a symbol layer that the zoom has just reached waits: see `low` of `placing`.)
+            const low = sliced ? this.lowZoom : undefined;
             // (A label with several anchors tries the one that it shows first, as in MapLibre GL JS.)
             const shown = (key: string) => { const st = this.labels.get(key); return st?.target ? st.placed.anchor : undefined; };
             const reserve = (L: CompiledLayer, g: CollisionGrid) => this.reserve(g, items, L, at);
             const made: PlaceJob = {
-                run: placing(at, all, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined),
-                again: shaper => placeLabels(at, all, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource), camera, layers, glyphGen: this.atlas.resets,
-                angle: -tr.turn * Math.PI / 180, fade: zooming ? ZOOMING_FADE : FADE, until: 0, cost: 0};
+                run: placing(at, all, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined, low),
+                again: shaper => placeLabels(at, all, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource, undefined, low), camera, layers, glyphGen: this.atlas.resets,
+                angle: -tr.turn * Math.PI / 180, fade: zooming ? ZOOMING_FADE : FADE, until: 0, cost: 0,
+                waited: layers.some(L => L.type === 'symbol' && tr.zoom >= L.minzoom && waits(L, tr.zoom, low))};
             job = this.placeJob = made;
         }
         if (job) {
@@ -2258,6 +2264,8 @@ export class Engine {
             job.cost += performance.now() - start;
             if (placed) {
                 this.placeJob = null;
+                // (A layer that waited is placed when the camera has stopped, also when this placement ends after the stop.)
+                if (job.waited) this.placeDirty = true;
                 this.placeCost = job.cost;
                 this.placeAngle = job.angle;
                 this.fade = job.fade;
