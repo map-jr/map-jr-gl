@@ -62,6 +62,28 @@ test('a glyph that empties the full atlas is drawn on the emptied canvas, at a p
     assert.notDeepEqual(atlas.drawn[1].slice(0, 2), atlas.drawn[0].slice(0, 2), 'the next glyph has another place on the canvas');
 });
 
+// Complex text is one glyph for each line (#3044): when the glyph of a later line empties the full atlas, the glyph of
+// an earlier line points to a place of the emptied atlas. The text is shaped again, and the stale result is not cached.
+test('text shaped while the atlas is emptied gets glyphs of the emptied atlas, and so does its cached copy', () => {
+    const font = '400|x', text = 'မြန်မာ နိုင်ငံ ရန်ကုန်';
+    const fake = (height: number) => ({canvas: {width: 2048, height}, font: '', textBaseline: '', fillStyle: '', clearRect() {}, fillText() {},
+        measureText: (t: string) => ({width: 20 * t.length, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 100, actualBoundingBoxAscent: 100, actualBoundingBoxDescent: 20})});
+    let across = 0;
+    for (let fill = 250; fill < 275; fill++) {
+        const atlas = new GlyphAtlas('sans-serif') as any;
+        atlas.ctx = fake(128); atlas.newContext = fake; atlas.flush = () => atlas.drawnSent();
+        for (let i = 0; i < fill; i++) atlas.glyph(String.fromCodePoint(0x4e00 + i), font);
+        const resets = atlas.resets;
+        for (const s of [atlas.shape(text, font, 6, 0), atlas.shape(text, font, 6, 0)]) {
+            assert.ok(s.lines.length > 1, `${s.lines.length} lines`);
+            // A glyph of the current atlas is the one that the atlas keeps for its text.
+            for (const l of s.lines) assert.equal(l.glyphs[0], atlas.glyphs.get(`${font}|${l.text}`), `"${l.text}" after ${fill} glyphs is in the atlas`);
+        }
+        if (atlas.resets > resets) across++;
+    }
+    assert.ok(across > 0, 'the atlas is emptied while the text is shaped');
+});
+
 // The first use of a font family can take half a second, so the fonts of the style are looked up before the first
 // label placement needs them, one font in each task (#326).
 test('warm() looks up each font of the style once, in later tasks, and not when the style has glyph files', async () => {
