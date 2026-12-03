@@ -85,6 +85,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         browser: [chromium, firefox, webkit]
+        # The four suites ran one after the other in one job and took 44 to 50 minutes, so five of nine jobs hit the
+        # limit of 45 minutes (#2991). Two parts run at the same time, each with its own limit.
+        part: [interact, rest]
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER) || (matrix.os == 'macos-latest' && vars.MACOS_RUNNER) || (matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER) || matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -115,13 +118,14 @@ jobs:
           if [ "${{ matrix.browser }}" = firefox ]; then export HEADED=1; fi
           run=""; if [ "${{ runner.os }}" = Linux ]; then run="xvfb-run -a"; fi
           # The behaviour tests, in this browser. Failures are recorded; they do not stop the run.
-          name="$(node -e "console.log(require('os').platform())")-${{ matrix.browser }}"
-          (($run node test/interact.mjs results/shots; $run node test/host.mjs; $run node test/vue.mjs; $run node test/react.mjs) 2>&1 | grep -E "^(PASS|FAIL)" | cut -c1-600 > "results/$name-tests.txt") || true
+          name="$(node -e "console.log(require('os').platform())")-${{ matrix.browser }}-${{ matrix.part }}"
+          if [ "${{ matrix.part }}" = interact ]; then suites="$run node test/interact.mjs results/shots"; else suites="$run node test/host.mjs; $run node test/vue.mjs; $run node test/react.mjs"; fi
+          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL)" | cut -c1-600 > "results/$name-tests.txt") || true
           rm -rf results/shots
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: tests-${{ matrix.os }}-${{ matrix.browser }}
+          name: tests-${{ matrix.os }}-${{ matrix.browser }}-${{ matrix.part }}
           path: results
   # Safari itself, which Playwright cannot drive (its "webkit" is another build of the engine). safaridriver is part of
   # macOS; test/bench/webdriver.mjs speaks to it. The machine has a virtual GPU, so the frame rates say little; what
