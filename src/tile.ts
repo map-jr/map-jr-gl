@@ -203,9 +203,9 @@ const WHITE: RGBA = [1, 1, 1, 1];
 
 /** A decoded tile: named layers of features. Vector tiles and sliced GeoJSON both take this shape. */
 export type TileLayers = Record<string, {features: TileFeature[]}>;
-export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number }
+export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in `buildTile`). */ whole?: TileFeature; seed?: number }
 
-export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number): TileIR {
+export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}): TileIR {
     const vt: TileLayers = data instanceof Uint8Array ? decodeVectorTile(data) : data;
     const geomCache = new Map<TileFeature, {coords: number[]; ringEnds: number[]}>();
     const geometry = (f: TileFeature) => {
@@ -213,6 +213,32 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         if (!g) { g = {coords: [], ringEnds: []}; f.geometry(EXTENT, g.coords, g.ringEnds); geomCache.set(f, g); }
         return g;
     };
+    // `geometrySeed` of the source (#2967): each polygon of a feature as a feature of its own, with the seed of the polygon.
+    // A `fill` or `fill-extrusion` layer whose paint reads the property `seed.name` is built from these, so that each of
+    // its paint values is found for each polygon. The polygons of a feature share one copy of its properties, and
+    // `seedOf` writes the seed of a polygon into the copy before a paint value of that polygon is found: a tile with
+    // many polygons and many properties then costs one copy for each feature. The filter and the sort key read the
+    // feature (`whole`), which has no seed. Two layers share the polygons of a feature.
+    const seeded = new Map<TileFeature, TileFeature[]>(), seedKey = seed && JSON.stringify(seed.name);
+    const seedParts = (f: TileFeature): TileFeature[] => {
+        let parts = seeded.get(f);
+        if (parts || f.type !== 3) return parts ?? [f];
+        seeded.set(f, parts = []);
+        const g = geometry(f), c = g.coords, properties = {...f.properties};
+        let part: {coords: number[]; ringEnds: number[]} | undefined;
+        // (An outer ring turns as the first ring of the feature does, and the rings after it that turn the other way are its holes: see `eachPolygon`.)
+        for (let r = 0, start = 0, outer = 0; r < g.ringEnds.length; start = g.ringEnds[r++]) {
+            const end = g.ringEnds[r], sign = Math.sign(ringArea(c as any, start, end));
+            if (sign && sign === (outer ||= sign)) {
+                geomCache.set(parts[parts.push({type: 3, id: f.id, index: f.index, properties, whole: f, seed: ringSeed(c, start, end, seed!.at), geometry: () => 0}) - 1], part = {coords: [], ringEnds: []});
+            }
+            if (!part) continue;
+            for (let i = start * 2; i < end * 2; i++) part.coords.push(c[i]);
+            part.ringEnds.push(part.coords.length / 2);
+        }
+        return parts;
+    };
+    const seedOf = (f: TileFeature) => { if (f.whole) f.properties[seed!.name] = f.seed; };
     // A size is found at this zoom and at the next, and the map mixes the two. A tile that is built for the zoom of the
     // map (see `buildZoom` in the engine) has the correct size already. A tile of the deepest level that is shown at a
     // higher zoom finds its sizes at that zoom (`zs`), because the zoom part of a size that also reads the feature
@@ -390,6 +416,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             for (let i = 0; i < features.length; i++) keyed.push({f: features[i], key: +sortKey.eval(zs, features[i]) || 0, i});
             features = keyed.sort((a, b) => a.key - b.key || a.i - b.i).map(k => k.f);
         }
+        if (seedKey && kind === 'fill' && Object.values(L.paint).some(v => v.includes(seedKey))) features = features.flatMap(seedParts);
         // fill-pattern, line-pattern and fill-extrusion-pattern with a value for each feature: the features of each image
         // are a batch of their own, drawn with that image (a feature with no image is not drawn, as in MapLibre GL JS).
         // A line-dasharray with a value for each feature (and no such pattern, which replaces the dashes) makes a batch for
@@ -402,6 +429,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         if (byPattern || byDash) {
             for (const f of features) {
                 ctx.f = f;
+                seedOf(f);
                 const name = byDash ? JSON.stringify(p.dash.eval(zs, f) ?? []) : String(p.pattern.eval(zs, f) ?? ''), last = groups[groups.length - 1];
                 if (!name) continue;
                 byName.get(name)?.push(f) ?? byName.set(name, [f]);
@@ -443,9 +471,11 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             for (const f of fs) {
                 // Circle and heatmap layers take any geometry: every vertex of a line or polygon is a point.
                 if (kind === 'circle' ? false : want ? f.type !== want : f.type === 1) continue;
-                ctx.f = f;
+                ctx.f = f.whole ?? f;
                     f.state = f.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${f.id}`];
                 if (L.filter && !L.filter(ctx)) continue;
+                ctx.f = f;
+                seedOf(f);
                 const g = geometry(f);
                 let start = 0;
                 for (const end of g.ringEnds) {
@@ -582,6 +612,44 @@ export function anchors(c: number[], start: number, end: number, type: number, a
         out.push(anchor);
     }
     return out;
+}
+
+/**
+ * The seed of a polygon, for `geometrySeed` of a vector source (#2967): a whole number from 0 to 2^32 - 1 that is the
+ * same for the polygon in each tile that shows it, and at each zoom that shows the same tile. `c` has the points of
+ * the outer ring from `start` to `end`, in tile units, and `at` is the tile (zoom, x and y).
+ *
+ * The seed is made from the place in the world of the smallest point of the ring (by x, then y). A polygon that lies
+ * within the tile is whole in the tile, and its largest point goes into the seed too, so that two polygons that share
+ * a corner differ. A polygon that reaches past an edge of the tile can be clipped at the buffer of the tile, and the
+ * next tile has another piece of it. Both tiles have the points that are closer to that edge than 1/64 of the tile
+ * when the buffer of the tiles is at least that wide (64 of 4096 units, as in OpenMapTiles), so only those points
+ * count. Without such a point (a long wall crosses the edge), all points count, and the pieces can differ. They can
+ * also differ with a narrower buffer, and for a polygon that reaches past two opposite edges of a tile. The place is
+ * taken modulo the width of the world, so the tiles on both sides of the antimeridian agree.
+ */
+export function ringSeed(c: ArrayLike<number>, start: number, end: number, at: number[]): number {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = start; i < end; i++) { const x = c[i * 2], y = c[i * 2 + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const ex = x0 < 0 ? 0 : x1 > EXTENT ? EXTENT : NaN, ey = y0 < 0 ? 0 : y1 > EXTENT ? EXTENT : NaN, inside = ex !== ex && ey !== ey;
+    let lo = -1, hi = -1;
+    for (const near of [true, false]) {
+        for (let i = start; i < end; i++) {
+            const x = c[i * 2], y = c[i * 2 + 1];
+            if (near && (Math.abs(x - ex) >= EXTENT / 64 || Math.abs(y - ey) >= EXTENT / 64)) continue;
+            if (lo < 0 || x < c[lo * 2] || x === c[lo * 2] && y < c[lo * 2 + 1]) lo = i;
+            if (hi < 0 || x > c[hi * 2] || x === c[hi * 2] && y > c[hi * 2 + 1]) hi = i;
+        }
+        if (lo >= 0) break;
+    }
+    // (The place in units of a tile of zoom 20: a point of a tile of a lower zoom is a whole number there.)
+    const k = 2 ** (20 - at[0]);
+    let h = 1;
+    for (const v of [(at[1] * EXTENT + c[lo * 2]) * k, (at[2] * EXTENT + c[lo * 2 + 1]) * k, inside ? (at[1] * EXTENT + c[hi * 2]) * k : 0, inside ? (at[2] * EXTENT + c[hi * 2 + 1]) * k : 0]) {
+        h = Math.imul(h ^ Math.round(v), 0x9E3779B1);
+        h ^= h >>> 15;
+    }
+    return h >>> 0;
 }
 
 function ringArea(c: Int16Array, start: number, end: number) {

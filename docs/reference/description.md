@@ -143,6 +143,77 @@ A source has one of the types of the MapLibre style specification, `video` and `
 
 To change the features of a GeoJSON source, set them in [`data`](#data). A changed source in `sources` [loads the style again](#style).
 
+### `geometrySeed`
+
+`geometrySeed` is an option of a `vector` source that gives each polygon a number of its own, the seed. A layer reads
+the seed to draw the polygons of one feature in different colors. Use it where the tiles merge many buildings or
+fields into one feature, which has one id and one set of properties.
+
+| Value | Result |
+|---|---|
+| `true` | Each polygon has the seed as the property `$seed`. |
+| A name, such as `'tone'` | Each polygon has the seed as the property of that name. Use a name when the features have a property `$seed` of their own. |
+| `false` or not set | The polygons have no seed. This is the default. |
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  sources: {
+    // The source of the style, with one more option.
+    openmaptiles: {
+      type: 'vector',
+      url: 'https://tiles.openfreemap.org/planet',
+      geometrySeed: true,
+    },
+  },
+  layers: [
+    {
+      id: 'building-tones',
+      type: 'fill',
+      source: 'openmaptiles',
+      'source-layer': 'building',
+      minzoom: 13,
+      paint: {
+        'fill-color': [
+          'match',
+          ['%', ['coalesce', ['get', '$seed'], ['id'], 0], 4],
+          0,
+          '#e9dcc9',
+          1,
+          '#d9c7ab',
+          2,
+          '#f1e8da',
+          '#cdb895',
+        ],
+      },
+    },
+  ],
+  initialView: {center: [-74.032, 40.745], zoom: 15},
+});
+```
+
+- **The value.** The seed is a whole number from 0 to 4294967295. The remainder of a division (`%`) selects one of a
+  few values, and two different divisors give two choices that do not depend on each other, for example one for the
+  color and one for the height.
+- **Where a layer can read it.** The data-driven paint properties of a `fill` or `fill-extrusion` layer read the seed:
+  `fill-color`, `fill-opacity`, `fill-outline-color`, `fill-pattern`, `fill-extrusion-color`,
+  `fill-extrusion-height`, `fill-extrusion-base` and `fill-extrusion-pattern`. In a filter, in a layout property
+  and in a layer of another type, the property has no value. The features of a query do not have it.
+- **What stays the same.** A polygon keeps its seed while the map moves, in each tile that shows a part of it, and
+  at each zoom above the `maxzoom` of the source. Below that zoom, each zoom level has tiles of its own, and a
+  polygon can have another seed at each level.
+- **Two polygons can have the same seed.** The seed is not an id. Feature state and queries work on the whole
+  feature, as without the option.
+- **A large polygon on the edge of a tile.** Each tile has its own piece of such a polygon. The pieces get different
+  seeds when the polygon has no corner within 1/64 of the width of the tile from that edge, or when it is wider than
+  a tile. A small polygon, such as a house, is not affected. The tiles need a buffer of at least 1/64 of their width
+  (64 of 4096 units), which the tiles of OpenMapTiles have.
+- **In MapLibre GL JS.** MapLibre GL JS accepts the option on a `vector` source and does not read it. With
+  `['coalesce', ['get', '$seed'], ['id'], 0]`, as in the example, the same style draws there by the id of the
+  feature.
+
 ## `layers`
 
 `layers` adds layers to the style. It does not replace the layers of the style.

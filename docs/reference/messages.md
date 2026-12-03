@@ -2041,6 +2041,14 @@ styles(): "<key>" is not an option of styles(), so it has no effect. To give an 
 styles(): "<key>" is not an option of an entry, so it has no effect. To give an entry a light and a dark form, write "colorSchemes: true" on the entry, for example {label: "Elevation", style, colorSchemes: true}.
 ```
 
+## E2967
+
+`Warning` `Main API` `Development build only`
+
+```text
+sources.<source id>.geometrySeed: <written> is not true, false or the name of a property, so the polygons of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".
+```
+
 ## E10017
 
 `Warning` `Both entries`
@@ -2601,6 +2609,14 @@ Unsupported filter "<op>"
 The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribution, so the map shows none. Let the createHTML of the policy accept the HTML of the attribution of the sources.
 ```
 
+## E12967
+
+`Warning` `Main API` `Development build only`
+
+```text
+<where>: ["get", "<property>"] has no value here. "<property>" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.
+```
+
 ## E20017
 
 `Error` `Both entries`
@@ -2839,6 +2855,14 @@ Workers are unavailable (<message>); running on the main thread. If the worker f
 
 ```text
 addProjection(): the projection <projection> has a "tileMatrixSet", so its tiles come in this projection and "glsl" has no effect. Leave out "tileMatrixSet" to reproject Mercator tiles with "glsl".
+```
+
+## E22967
+
+`Warning` `Main API` `Development build only`
+
+```text
+sources.<source id>.geometrySeed: the source has the type "<source type>", and only a source of the type "vector" gives its polygons a seed, so the option has no effect. Remove it.
 ```
 
 ## E30017
