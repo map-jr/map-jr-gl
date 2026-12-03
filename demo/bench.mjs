@@ -41,17 +41,20 @@ try { new PerformanceObserver(list => { for (const e of list.getEntries()) block
 // answer of a tile of this library (#371), each classic worker that the page starts runs a few lines first that send its
 // own resource timings to the page, in the page's clock. The module workers of MapLibre GL JS are left alone. The page
 // also counts the workers that it starts and ends, for the lifecycle scenario.
+// The page makes one blob URL of those lines when it opens, and each classic worker starts from it with the real URL in
+// its fragment, which the worker reads from self.location (Chromium, Firefox and WebKit give it). A blob URL made for each
+// worker cost 13 to 16 ms of the page thread on a Galaxy S21 inside the measured start of this library only (#2999), and
+// one kept for each worker added up over the runs (#959).
 const workerNet = [], workers = {started: 0, ended: 0};
 new BroadcastChannel('bench-net').onmessage = e => { for (const r of e.data) if (workerNet.length < 20000) workerNet.push(r); };
 const NET = `try{const c=new BroadcastChannel('bench-net'),o=performance.timeOrigin-${performance.timeOrigin};new PerformanceObserver(l=>c.postMessage(l.getEntries().map(e=>({name:e.name,startTime:e.startTime+o,responseEnd:e.responseEnd+o,transferSize:e.transferSize,decodedBodySize:e.decodedBodySize})))).observe({type:'resource',buffered:true})}catch{}`;
+const NET_URL = URL.createObjectURL(new Blob([`${NET};importScripts(decodeURIComponent(self.location.hash.slice(1)));`], {type: 'text/javascript'}));
 const PageWorker = window.Worker;
 window.Worker = function (url, opts) {
     workers.started++;
-    const blob = opts?.type === 'module' ? null : URL.createObjectURL(new Blob([`${NET};importScripts(${JSON.stringify(new URL(url, location.href).href)});`], {type: 'text/javascript'}));
-    const w = new PageWorker(blob ?? url, opts);
+    const w = new PageWorker(opts?.type === 'module' ? url : `${NET_URL}#${encodeURIComponent(new URL(url, location.href).href)}`, opts);
     const end = w.terminate.bind(w);
-    // (The blob URL is given back with the worker, so that the runs do not keep one for each worker that they started, #959.)
-    w.terminate = () => { workers.ended++; end(); if (blob) URL.revokeObjectURL(blob); };
+    w.terminate = () => { workers.ended++; end(); };
     return w;
 };
 
