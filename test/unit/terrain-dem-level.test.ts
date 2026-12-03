@@ -5,17 +5,16 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Engine} from '../../src/engine.ts';
-import {HEIGHT_GRID} from '../../src/geo.ts';
 import {fillMesh} from '../../src/terrain.ts';
 
-const grid = (h: number) => new Float32Array(HEIGHT_GRID * HEIGHT_GRID).fill(h);
+const grid = (h: number) => new Float32Array(256 * 256).fill(h);
 
-function engine(width?: number) {
+function engine() {
     const e = Object.assign(Object.create(Engine.prototype), {
         style: {sources: {dem: {type: 'raster-dem', tileSize: 256, minzoom: 0, maxzoom: 14}}, terrain: {source: 'dem'}},
         // The elevation tile of level 9 is smooth, and the one of level 10 under it is not.
         heights: new Map([['9/94/201', grid(1000)], ['10/189/402', grid(5000)]]),
-        rawElevation: 123, demWidths: new Map(width ? [['dem', width]] : []),
+        rawElevation: 123,
     });
     return e;
 }
@@ -27,11 +26,13 @@ test('the mesh of a ground tile reads the elevation tile one level above it', ()
     assert.deepEqual([...new Set(data)], [1000]);
 });
 
-test('a source whose images are wider than its tileSize gives the mesh the level of the ground tile', () => {
-    const data = new Float32Array(129 * 129);
-    fillMesh.call(engine(512), data, {z: 10, x: 189, y: 402, w: 0, key: '10/189/402'});
-    assert.equal(data[64 * 129 + 64], 5000);
-    assert.equal(data[128 * 129 + 128], 5000);
+test('a source whose images are wider than its tileSize also gives the mesh the level above the ground tile (#2947)', () => {
+    // (MapLibre GL JS keeps its deltaZoom of 1 for such a source. The level of the ground tile was taken here while the
+    // grid of heights had at most 256 cells across.)
+    const e = engine(), data = new Float32Array(129 * 129);
+    e.heights.set('9/94/201', new Float32Array(512 * 512).fill(1000));
+    fillMesh.call(e, data, {z: 10, x: 189, y: 402, w: 0, key: '10/189/402'});
+    assert.equal(data[64 * 129 + 64], 1000);
 });
 
 test('circles, symbols and extrusions on the terrain read the elevation tile of the level that the mesh reads', async () => {

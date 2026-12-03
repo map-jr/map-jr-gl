@@ -27,8 +27,13 @@ export interface TileID { z: number; x: number; y: number; w: number; key: strin
 /** The order of MapLibre GL JS for the tiles of a source in which symbols are placed and drawn: the deepest level first, then world copy, x and y (#2511). */
 export const tileOrder = (a: {id: TileID; tile: {z?: number}}, b: typeof a) => (b.tile.z ?? b.id.z) - (a.tile.z ?? a.id.z) || a.id.w - b.id.w || a.id.x - b.id.x || a.id.y - b.id.y;
 
-/** With 3D terrain, heights are kept on the CPU as one grid of this many samples a side per elevation tile. */
-export const HEIGHT_GRID = 256;
+/**
+ * With 3D terrain, heights are kept on the CPU as one square grid per elevation tile, with one sample for each pixel of
+ * its image up to this many a side. A wider image gets cells that take the mean of the pixels that they cover.
+ */
+export const MAX_HEIGHT_GRID = 1024;
+/** The number of samples a side of the height grid of an elevation image (see MAX_HEIGHT_GRID). */
+export const heightGridSize = (w: number, h: number) => Math.min(MAX_HEIGHT_GRID, Math.max(w, h, 1));
 /**
  * Ground height in meters at a mercator position, from height grids keyed "z/x/y": the deepest one at or above
  * zoom `from` that covers the point, or `unknown` if there is none.
@@ -45,17 +50,18 @@ export function groundHeight(grids: Map<string, Float32Array>, mx: number, my: n
         g = null;
         for (let z = from; z >= to && !g; z--) {
             const n = 2 ** z, h = grids.get(`${z}/${Math.floor(mx * n)}/${Math.floor(my * n)}`);
-            if (h) g = {h, n};
+            if (h) g = {h, n, G: Math.sqrt(h.length)};
         }
         if (found.size > 20000) found.clear();
         found.set(key, g);
     }
     if (!g) return unknown;
-    const {h, n} = g, G = HEIGHT_GRID, fx = clamp((mx * n % 1) * G - 0.5, 0, G - 1), fy = clamp((my * n % 1) * G - 0.5, 0, G - 1);
+    // (Bilinear between the centers of the samples, as MapLibre GL JS reads its DEM: `sampleBilinear`.)
+    const {h, n, G} = g, fx = clamp((mx * n % 1) * G - 0.5, 0, G - 1), fy = clamp((my * n % 1) * G - 0.5, 0, G - 1);
     const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(G - 1, x0 + 1), y1 = Math.min(G - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
     return (h[y0 * G + x0] * (1 - tx) + h[y0 * G + x1] * tx) * (1 - ty) + (h[y1 * G + x0] * (1 - tx) + h[y1 * G + x1] * tx) * ty;
 }
-const foundGrids = new WeakMap<object, Map<number, {h: Float32Array; n: number} | null>>();
+const foundGrids = new WeakMap<object, Map<number, {h: Float32Array; n: number; G: number} | null>>();
 /** Call this after a grid is added to or removed from `grids`: what groundHeight remembers about them is then out of date. */
 export function heightsChanged(grids: Map<string, Float32Array>) { foundGrids.get(grids)?.clear(); }
 

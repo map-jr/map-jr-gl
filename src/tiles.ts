@@ -3,7 +3,7 @@ import {compileFor, geo, mergeFeatureState, warnOnce, type MapStates} from './ex
 import {buildTile, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
-import {HEIGHT_GRID} from './geo.ts';
+import {heightGridSize} from './geo.ts';
 import {fetchWith, requestError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from './requests.ts';
 import {fetchTile, heads, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
 import {GEOJSON_LAYER, GEOJSON_PREFIX, type GeoJSONOptions, type PreparedSource} from './geojson.ts';
@@ -29,7 +29,7 @@ async function finish(ir: TileIR, req: TileRequest) {
     return out;
 }
 
-/** An elevation tile to fetch, and what comes back: its pixels for the GPU, and its heights on a coarse grid with their range. */
+/** An elevation tile to fetch, and what comes back: its pixels for the GPU, and its heights, one for each pixel, with their range. */
 declare const __DEV__: boolean;
 export interface ElevationRequest { id: number; url: string; encoding: DemEncoding }
 export interface ElevationTile { width: number; height: number; pixels: Uint8Array; grid: Float32Array; lo: number; hi: number; /** When the tile is out of date (see `TileFetchState`). */ expires?: number }
@@ -112,23 +112,27 @@ export class TileBuilder {
             const px = await decodePixels(bytes, this.decodeImage).catch((e: Error) => {
                 if (e.message?.startsWith('Elevation tiles need')) throw e;
                 throw Object.assign(requestError('tile', req.url, __DEV__ ? 'the response is not an image that the browser can decode. Check that the tile URLs of the source give PNG or WebP images.' : 'undecodable image', e), {final: true});
-            }), {width: w, height: h} = px, grid = new Float32Array(HEIGHT_GRID * HEIGHT_GRID);
+            }), {width: w, height: h} = px, all = new Float32Array(w * h), G = heightGridSize(w, h);
             let lo = Infinity, hi = -Infinity;
-            // Each cell of the grid is the mean of the pixels that it covers (two by two for a tile of 512 pixels), so that
-            // heights read from it agree with the full image, as MapLibre GL JS reads them. A cell that took one pixel in
-            // four lay up to hundreds of meters off in the mountains (#1459).
-            for (let j = 0; j < HEIGHT_GRID; j++) {
-                const y0 = Math.min(h - 1, Math.floor(j * h / HEIGHT_GRID)), y1 = Math.max(y0 + 1, Math.floor((j + 1) * h / HEIGHT_GRID));
-                for (let i = 0; i < HEIGHT_GRID; i++) {
-                    const x0 = Math.min(w - 1, Math.floor(i * w / HEIGHT_GRID)), x1 = Math.max(x0 + 1, Math.floor((i + 1) * w / HEIGHT_GRID));
-                    let sum = 0;
-                    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-                        const v = decodeElevation(px.data, (y * w + x) * 4, req.encoding);
-                        sum += v;
-                        if (v < lo) lo = v;
-                        if (v > hi) hi = v;
+            for (let k = 0; k < w * h; k++) {
+                const v = all[k] = decodeElevation(px.data, k * 4, req.encoding);
+                if (v < lo) lo = v;
+                if (v > hi) hi = v;
+            }
+            // The grid has one cell for each pixel, so that heights read from it are those of the full image, as MapLibre
+            // GL JS reads them (#2947: a grid of 2 x 2 means lost a ridge of one pixel). Only an image wider than
+            // MAX_HEIGHT_GRID, or one that is not square, gets cells that take the mean of the pixels that they cover.
+            let grid = all;
+            if (G !== w || G !== h) {
+                grid = new Float32Array(G * G);
+                for (let j = 0; j < G; j++) {
+                    const y0 = Math.min(h - 1, Math.floor(j * h / G)), y1 = Math.max(y0 + 1, Math.floor((j + 1) * h / G));
+                    for (let i = 0; i < G; i++) {
+                        const x0 = Math.min(w - 1, Math.floor(i * w / G)), x1 = Math.max(x0 + 1, Math.floor((i + 1) * w / G));
+                        let sum = 0;
+                        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) sum += all[y * w + x];
+                        grid[j * G + i] = sum / ((y1 - y0) * (x1 - x0));
                     }
-                    grid[j * HEIGHT_GRID + i] = sum / ((y1 - y0) * (x1 - x0));
                 }
             }
             return {width: w, height: h, pixels: new Uint8Array(px.data.buffer, px.data.byteOffset, px.data.byteLength), grid, lo, hi, expires: st.expires};

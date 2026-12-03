@@ -1392,7 +1392,7 @@
 "symbol-z-order/viewport-y": "match",
 "terrain-shading/default": "near",
 "terrain/default": "match",
-"terrain/dem-cell-centre-hillshade-peak": "near",
+"terrain/dem-cell-centre-hillshade-peak": "match",
 "terrain/field-of-view": "match",
 "terrain/field-of-view-number": "match",
 "terrain/fill-extrusion": "match",
