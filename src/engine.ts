@@ -529,9 +529,12 @@ export class Engine {
     private heightAt = (mx: number, my: number): number => this.rawHeightAt(mx, my) * this.exaggeration;
     /** Height grids of the loaded elevation tiles, keyed "z/x/y"; mirrored to the page so it can project onto the ground too. */
     private heights = new Map<string, Float32Array>();
-    private rawHeightAt(mx: number, my: number): number {
+    /** The width in pixels of the images of each elevation source, from its last tile that loaded (see demLevel in terrain.ts). */
+    private demWidths = new Map<string, number>();
+    /** (`from`: the deepest level to read, which the mesh of a ground tile limits, see demLevel in terrain.ts; `unknown`: the result where no tile has heights.) */
+    private rawHeightAt(mx: number, my: number, from?: number, unknown = this.rawElevation): number {
         const src = this.style.terrain && this.style.sources[this.style.terrain.source];
-        return src ? groundHeight(this.heights, mx, my, src.maxzoom, src.minzoom, this.rawElevation) : 0; // where nothing is known yet, level with the center; // always the most detailed data, so heights do not shift with zoom
+        return src ? groundHeight(this.heights, mx, my, from ?? src.maxzoom, src.minzoom, unknown) : 0; // where nothing is known yet, level with the center; // always the most detailed data, so heights do not shift with zoom
     }
 
     /**
@@ -623,12 +626,16 @@ export class Engine {
     }
 
     /** The heights under a tile, for the GPU. */
-    private demRef = (id: TileID): DemRef | null => {
-        const n = 2 ** id.z, found = this.demTile((id.x + 0.5) / n, (id.y + 0.5) / n, id.z);
+    private demRef = (id: TileID) => this.demUnder(id);
+    /** (From the level that the mesh of the ground reads, see demLevel in terrain.ts, so that circles, symbols and extrusions stand on the drawn surface.) */
+    private demUnder(id: TileID): DemRef | null {
+        const source = this.style.terrain?.source, src = source && this.style.sources[source];
+        const z = src && this.terrainCode ? this.terrainCode.demLevel(id, src, this.demWidths.get(source)) : id.z;
+        const n = 2 ** id.z, found = this.demTile((id.x + 0.5) / n, (id.y + 0.5) / n, z);
         if (!found) return null;
         const k = 2 ** (id.z - found.z), gl = found.t.gl!;
         return {tex: gl.raw!, rect: [(id.x % k) / k, (id.y % k) / k, 1 / k, gl.rawSize!], unpack: gl.unpack!};
-    };
+    }
 
     /** Counts each change to the set of tiles and their state, so that work that depends on the tiles can be kept until it changes. */
     private tilesVersion = 0;
@@ -1520,12 +1527,12 @@ export class Engine {
      * the labels of the layers that show near the zoom of the map only (as in MapLibre GL JS), and is built again when
      * the map comes to another whole zoom. (A city has thousands of labels that show only from zoom 17.)
      */
-    private build(req: number, source: string, id: TileID, t: TileState, /** A build of some layers for the zoom that the tile has (see `rebuildState`). */ same?: boolean): TileRequest {
+    private build(req: number, source: string, id: TileID, t: TileState, /** A build of some layers for the zoom that the tile has (see `rebuildState`). */ same?: boolean, /** The expired tile asks for its own URL, not for the ancestor that it was cut from (see `rebuild`). */ own?: boolean): TileRequest {
         const src = this.style.sources[source], band = same ? t.band! : t.band = this.buildZoom(source, id);
         if (!same) t.rules = this.sourceSigs.get(source)?.[1];
         // (A map that can show the globe cuts the fills and lines of a tile along a grid: see subdivide.ts.)
-        const f = t.from ?? [id.z, id.x, id.y];
-        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut: t.from, at: [id.z, id.x, id.y], z: this.zoomBuilt.has(source) ? band : id.z, overscaled: band >= src.maxzoom && band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
+        const cut = own ? undefined : t.from, f = cut ?? [id.z, id.x, id.y];
+        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, at: [id.z, id.x, id.y], z: this.zoomBuilt.has(source) ? band : id.z, overscaled: band >= src.maxzoom && band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
     }
     private zoomBuilt = new Set<string | undefined>();
     /**
@@ -1533,9 +1540,11 @@ export class Engine {
      * has, cut to the area of the tile, at the zoom of the tile, as MapLibre GL JS cuts it (`_loadFromNearestAncestor`).
      * Its filters, lines, labels and queries are then those of its own zoom. The ancestor is drawn in its place meanwhile.
      */
-    private standIn(source: string, id: TileID, key: string, t: TileState, from: [number, number, number], backend?: number) {
+    private standIn(source: string, id: TileID, key: string, t: TileState, from: [number, number, number], backend?: number, expires?: number) {
         if (t.band === undefined || t.rebuilding || t.from?.join() === from.join()) return t.rebuilding;
         t.from = from;
+        // (The tile expires with its ancestor, as in MapLibre GL JS, and then asks for its own URL again: see `rebuild`.)
+        this.expire(t, expires);
         // (The tile worker that loaded the ancestor has its bytes.)
         t.backend = backend;
         this.rebuild(source, id, key, t);
@@ -1632,7 +1641,16 @@ export class Engine {
             ? backend.loadElevation({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet), encoding: src.encoding ?? 'mapbox'}).then(dem => (st.expires = dem?.expires, dem ? this.elevationTile(dem, source, id, key, t, src.encoding ?? 'mapbox') : this.demGone(source, key, t)))
             : t.band === undefined
             ? backend.loadImage({id: req, url: tileURL(src, id.z, id.x, id.y, this.dpr, this.tr?.proj.c?.tileMatrixSet)}).then(r => (st.expires = r.expires, this.tiles.get(key) === t && (t.missing = r.missing), this.imageTile(r.image, id, () => this.tiles.get(key) === t)))
-            : backend.load({...this.build(req, source, id, t), again: !fresh}).then(tile => (st.expires = tile.expires, st.etag = tile.etag, this.tiles.get(key) === t && (t.missing = src.sparse && tile.empty), this.tiles.get(key) === t ? this.sized(tile, this.renderer.createTile(tile)) : null))
+            : backend.load({...this.build(req, source, id, t, false, fresh && !!t.from), again: !fresh}).then(tile => {
+                st.expires = tile.expires; st.etag = tile.etag;
+                if (this.tiles.get(key) !== t) return null;
+                // A tile that was cut from its ancestor asks for its own URL when it expires. When the server still does not have
+                // it, the cut stays and the old buffers stay on screen; when it has it now, the tile is its own (as in MapLibre GL JS,
+                // where the reload of the tile loads from the server first, #2936).
+                if (fresh && t.from) { if (src.sparse && tile.empty) return st.expires = this.tiles.get(source + '|' + t.from.join('/'))?.expires, null; t.from = undefined; }
+                t.missing = src.sparse && tile.empty;
+                return this.sized(tile, this.renderer.createTile(tile));
+            })
         ).then(gl => {
             t.rebuilding = false;
             // A reload of an expired tile that the server answers with 304 (the same `ETag`) fires no event (#2136).
@@ -1713,6 +1731,7 @@ export class Engine {
             const terrain = this.style.terrain?.source === source;
             if (terrain && t.dem) this.ground(key, t, false);
             t.dem = {grid: dem.grid, lo: dem.lo, hi: dem.hi};
+            this.demWidths.set(source, dem.width);
             // (Its heights now place the camera. A frame that dropped it as a tile that is no longer wanted took
             // them away again, and the camera went back and forth between two places for good, #1468.)
             t.built = true;
@@ -1937,7 +1956,7 @@ export class Engine {
                     if (!m) { this.request(source, {z, x, y, w: id.w, key: k}, pk); complete = false; } else { m.used = frameNo; if (m.state === 'loading') complete = false; }
                 }
                 // (`idle` waits for the tile that is cut from the ancestor.)
-                if (m !== t && m?.state === 'ok' && !m.missing && this.standIn(source, id, key, t!, m.from ?? [z, x, y], m.backend)) complete = false;
+                if (m !== t && m?.state === 'ok' && !m.missing && this.standIn(source, id, key, t!, m.from ?? [z, x, y], m.backend, m.expires)) complete = false;
             }
             // Keep a coarse overview of the same area loaded as well. It costs a tile or two and means fast pans
             // and zoom-outs land on blurry map rather than on nothing.
@@ -2093,8 +2112,10 @@ export class Engine {
             const p = st.placed;
             // On the globe a label whose anchor has turned behind the horizon is not drawn in this frame, as MapLibre GL
             // JS does in its shaders. It keeps its state, so that it is there at once when it turns back. (Placement
-            // comes every 250 ms only, and the fade takes 200 ms more: until then the label showed through the globe.)
-            if (globeness && tr.globe!.hidden(tr, (p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z)) continue;
+            // comes every 250 ms only, and the fade takes 200 ms more: until then the label showed through the globe.) A label
+            // that the placement marked `behind` (text on the ground along a line whose anchor was behind the horizon) is
+            // drawn: `followLine` left out its glyphs behind the horizon (#2686).
+            if (globeness && !p.behind && tr.globe!.hidden(tr, (p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z)) continue;
             const q = tr.projectTile(p.tile, p.src.x, p.src.y, undefined, at);
             // (An anchor that is too far away or beyond the horizon is not drawn in this frame, as at a placement (#924).
             // It keeps its state, as on the globe.)

@@ -74,6 +74,8 @@ export interface Placed {
      * scale is 0 for a glyph behind the horizon of the globe, which is not drawn.
      */
     ground?: number[];
+    /** Text on the ground along a line whose anchor was behind the horizon of the globe at placement (#2686). */
+    behind?: boolean;
     /**
      * Text at a point that lies on the ground of a tilted map (`text-pitch-alignment`): where one pixel along the text
      * and one pixel down the text go on the screen (two x, y pairs). It takes the place of `angle`.
@@ -672,7 +674,14 @@ export function placeLabels(
                 const ox = Math.max(-margin - ax, ax - tr.width - margin), oy = Math.max(-margin - ay, ay - tr.height - margin), outside = ox > 0 || oy > 0;
                 if (outside && (l.angle !== null || ox > band || oy > band)) continue;
                 // On the globe, a label behind the horizon is not placed, also when it may overlap (as in MapLibre GL JS).
-                if (tr.globeness) { const n = 2 ** it.id.z; if (tr.globe!.hidden(tr, (it.id.x + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) continue; }
+                // Text without an icon that follows its line on the ground has no test of its anchor, as in MapLibre GL JS
+                // (`placeCollisionCircles`): `followLine` keeps the longest run of its glyphs in front of the horizon (#2686).
+                // (`behind`: such text with its anchor behind the horizon, which is placed only along its line.)
+                let behind = false;
+                if (tr.globeness) {
+                    const n = 2 ** it.id.z, alongGround = l.angle !== null && !l.upright && !!l.path && !l.icon && (glyphsUp ? glyphsFlat : l.flat);
+                    if ((behind = tr.globe!.hidden(tr, (it.id.x + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) && !alongGround) continue;
+                }
                 if (tr.heightAt) { const n = 2 ** it.id.z; if (tr.occluded((it.id.x + it.id.w * n + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) continue; }
                 // (A size that is the same for the layer is found at the zoom of the map. A size for each feature is known at
                 // two levels only, and is mixed between them.)
@@ -746,10 +755,11 @@ export function placeLabels(
                         bentBoxes = l.ignore ? [] : curved.boxes;
                         const n = 2 ** it.id.z, q = 2 ** 22;
                         const key = `${L.id}|${l.text}||${Math.round((it.id.x + l.x / EXTENT) / n * q)},${Math.round((it.id.y + l.y / EXTENT) / n * q)},${it.id.w}`;
-                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, key, layer: L.id, tile: it.id, ax, ay, depth, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
+                        bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
                         if (!meta) { for (const b of bentBoxes) grid.insert(...b); out.push(bent); continue; }
-                    } else if (line && !l.upright) {
+                    } else if (behind) continue;
+                    else if (line && !l.upright) {
                         if (l.len * it.scale < w * 1.15) continue; // the road is shorter than its name at this zoom
                         textAngle = Math.atan2(Math.sin(lineAngle), Math.cos(lineAngle));
                         if (l.keepUpright) { if (textAngle > Math.PI / 2) textAngle -= Math.PI; else if (textAngle <= -Math.PI / 2) textAngle += Math.PI; }
@@ -1173,13 +1183,16 @@ function followLine(
         const angle = Math.atan2(dy, dx);
         // A sharp bend inside the text makes it unreadable. As in MapLibre GL JS (`checkMaxAngle`), the turns within
         // 3/5 em along the line add up, and the text is not placed where they exceed `text-max-angle` (45 degrees by default).
+        // Text on the ground of the globe measures the turns in the tile, as MapLibre GL JS does: near the horizon the ground is seen
+        // edge-on, and the directions of its steps on the screen turn far more than the line does (#2686).
+        const along = k && tr.globeness ? Math.atan2(vs[seg] - vs[seg - 1], us[seg] - us[seg - 1]) : angle;
         if (!Number.isNaN(last)) {
-            let d = angle - last; d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+            let d = along - last; d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
             turns.push(mid, d); bend += d;
             while (mid - turns[0] > 0.6 * EM * size) { bend -= turns[1]; turns.splice(0, 2); }
             if (bend > (l.maxAngle ?? 45) * Math.PI / 180) return null;
         }
-        last = angle;
+        last = along;
         if (!k) { bx = -dy; by = dx; }
         // (A glyph that stays upright (`up`) has its center on the line, moved across the line by `text-offset`, and its
         // baseline and its half advance on the axes of the screen.)
