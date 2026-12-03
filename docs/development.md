@@ -412,6 +412,11 @@ The workflow writes the results to the branch `bench-results`. Read `README.md` 
 git fetch origin bench-results && git show origin/bench-results:README.md
 ```
 
+The workflow publishes the results first and then fails a job when a behavior test fails that is not in
+`test/browsers-known-failures.txt` (`scripts/browsers-check.mjs`), when a run printed no result, or when a benchmark did
+not finish. Each line of that file names the browser, the start of the name of a check and an open issue. Remove a
+line when its check passes, and file the issue before you add one.
+
 The Linux and Windows machines have no GPU, so their frame rates are low. Compare the libraries on the same machine.
 The macOS machines have a GPU.
 
