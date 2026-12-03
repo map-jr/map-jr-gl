@@ -2363,8 +2363,7 @@ export class Engine {
         const behind = hold || this.renderer.render({tr, layers: this.layers, items, labels, atlas: this.atlas, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
-            // (`noSkirt` is read by drawTerrain; the type of the scene is in gl.ts.)
-            terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, ...{noSkirt: this.noSkirt}} : undefined});
+            terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
 
         if (cameraChanged || animating !== this.moving) {
             this.lastCamera = camera;

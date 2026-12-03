@@ -406,7 +406,7 @@ export function drawTerrain(this: any, s: Scene) {
     const order = (t: TerrainTile) => (cx - t.id.x) ** 2 + (cy - t.id.y) ** 2;
     // The skirts hang a fifth of a tile at the zoom of the view, as with "auto" in MapLibre GL JS, and not at all with
     // terrainSkirtLength "none" of the compat entry.
-    gl.uniform1f(u.u_skirt, (s.terrain as {noSkirt?: boolean}).noSkirt ? 0 : 40075016.686 / 2 ** Math.max(s.tr.zoom, 0) / 5);
+    gl.uniform1f(u.u_skirt, s.terrain!.noSkirt ? 0 : 40075016.686 / 2 ** Math.max(s.tr.zoom, 0) / 5);
     for (const t of [...s.terrain!.tiles].sort((a, b) => order(a) - order(b))) {
         let d = this.drapes.get(t.key), part = [0, 0, 1];
         // No picture of its own yet: show its share of the nearest ancestor's rather than a hole.
