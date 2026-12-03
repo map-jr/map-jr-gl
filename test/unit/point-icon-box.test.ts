@@ -68,7 +68,8 @@ test('the box of an icon fitted to text on the ground turns with the map (#2505)
 });
 
 test('the padding of an icon fitted to text on the ground is taken on the ground (#2505)', () => {
-    // At pitch 60 the padding of 4 pixels on the ground adds about 4 pixels and not 8 to the height on the screen.
+    // At pitch 60 the padding of 4 pixels on the ground adds about 4 pixels and not 8 to the height on the screen. (The
+    // width grows by about 8 pixels: the perspective widens the near edge more than it narrows the far edge, #1736.)
     const [a, b] = [0, 4].map(p => size(iconBox({...fitted, 'icon-text-fit-padding': [p, p, p, p]}, 0, 60)));
-    assert.ok(Math.abs(b[0] - a[0] - 8) < 0.01 && b[1] - a[1] > 3 && b[1] - a[1] < 5, `${a} without padding, ${b} with`);
+    assert.ok(Math.abs(b[0] - a[0] - 8) < 0.5 && b[1] - a[1] > 3 && b[1] - a[1] < 5, `${a} without padding, ${b} with`);
 });

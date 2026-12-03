@@ -175,8 +175,9 @@ function groundFrame(tr: Transform, it: RenderItem<unknown>, x: number, y: numbe
     const e = 16, d = e / it.scale * globeStep(tr, it, y), [ux, uy, wx, wy] = groundSteps(stretchIn(tr, it, x, y), Math.cos(angle), Math.sin(angle)), m = heightAt(tr, it, x, y);
     const P = (u: number, v: number) => tr.projectTile(it.id, x + (u * ux + v * wx) * d, y + (u * uy + v * wy) * d, m), [fx, fy] = P(1, 0), [qx, qy] = P(0, 1);
     const f = [(fx - ax) / e, (fy - ay) / e, (qx - ax) / e, (qy - ay) / e];
-    if (!tr.globeness) return f;
-    // On the globe each corner of a symbol goes through the sphere at its own place, as in MapLibre GL JS (#2194): the
+    if (!tr.globeness && !tr.pitch) return f;
+    // On the globe each corner of a symbol goes through the sphere at its own place, as in MapLibre GL JS (#2194), and on
+    // a pitched map through the perspective, as MapLibre GL JS projects each vertex of a symbol on the map (#1736): the
     // frame has a second order, three pairs for x², xy and y² (in pixels of the symbol), from steps on both sides.
     // (The first order is then the mean of both sides.)
     const [bx, by] = P(-1, 0), [vx, vy] = P(0, -1), [dx, dy] = P(1, 1), e2 = e * e;

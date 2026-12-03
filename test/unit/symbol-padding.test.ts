@@ -51,10 +51,11 @@ test('text-padding of point text on the ground lies on the ground at pitch 60 (#
     const a = place({...layout, 'text-padding': 0}, 0.4, 60), b = place({...layout, 'text-padding': 10}, 0.4, 60);
     const [fa, fb, fc, fd] = a.p.frame, g = flatSize(a.tr, a.p.depth);
     // MapLibre GL JS adds 10 px times `flatSize` on the ground on each side and projects the padded box: the growth on the
-    // screen is that padding through the frame of the text, about half as much in height as in width at pitch 60.
+    // screen is that padding through the frame of the text, about half as much in height as in width at pitch 60. (The
+    // frame at the anchor gives it within 5%: the perspective of each corner changes it a little, #1736.)
     const dw = width(b.boxes[0]) - width(a.boxes[0]), dh = height(b.boxes[0]) - height(a.boxes[0]);
-    assert.ok(Math.abs(dw - 20 * g * (Math.abs(fa) + Math.abs(fc))) < 1e-6, `text-padding 10 adds ${dw} px in width, not ${20 * g * (Math.abs(fa) + Math.abs(fc))}`);
-    assert.ok(Math.abs(dh - 20 * g * (Math.abs(fb) + Math.abs(fd))) < 1e-6, `text-padding 10 adds ${dh} px in height, not ${20 * g * (Math.abs(fb) + Math.abs(fd))}`);
+    assert.ok(Math.abs(dw - 20 * g * (Math.abs(fa) + Math.abs(fc))) < 0.05 * dw, `text-padding 10 adds ${dw} px in width, not ${20 * g * (Math.abs(fa) + Math.abs(fc))}`);
+    assert.ok(Math.abs(dh - 20 * g * (Math.abs(fb) + Math.abs(fd))) < 0.05 * dh, `text-padding 10 adds ${dh} px in height, not ${20 * g * (Math.abs(fb) + Math.abs(fd))}`);
     assert.ok(dw > 1.5 * dh, `the padding is ${dw} px wide and ${dh} px high on the screen`);
 });
 
