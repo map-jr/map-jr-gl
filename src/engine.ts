@@ -297,6 +297,13 @@ function packGeoJSON(data: unknown): () => Uint8Array | null {
     return () => bytes !== undefined ? bytes : (bytes = data && typeof data === 'object' ? new TextEncoder().encode(JSON.stringify(data)) : null);
 }
 
+/** Says whether a tile has something that the placement of labels reads: labels, icons that labels avoid, or elevation data. */
+function changesLabels(gl: GLTile) {
+    for (const k in gl.labels) if (gl.labels[k].length) return true;
+    for (const k in gl.icons) if (gl.icons[k].src.avoid) return true;
+    return !!gl.raw;
+}
+
 /**
  * The message of a tile that failed names its source, after the prefix (#2099). A part of the worker that did not load
  * is not a fault of the source, and its message stays the same for each source, so that the map reports it once (#79).
@@ -1707,6 +1714,7 @@ export class Engine {
         // A reload of new data or of an expired tile reports the tile once it is there; a rebuild for another zoom or style does not.
         const report = fresh || t.reload;
         t.reload = false;
+        const missing = t.missing;
         const src = this.style.sources[source];
         // A reload that answers 404 makes the tile one that the server does not have, as a first load does: a tile of a lower
         // zoom stands in (MapLibre GL JS marks it `errored`, #2124).
@@ -1734,9 +1742,14 @@ export class Engine {
             t.gl = gl;
             this.backfill(source, id, key, gl);
             t.rev = ++this.tilesVersion;
+            // The labels are placed again only when this tile changes what the placement reads: its labels, the icons
+            // that labels avoid, the heights of 3D terrain, or which tile is drawn here (a tile that the server has no
+            // more, or has again). A GeoJSON source of circles that gets `setData` in each frame placed all labels of
+            // the map in each frame before (#2980).
+            const place = !old || !t.missing !== !missing || changesLabels(gl) || changesLabels(old);
             if (old) this.renderer.destroyTile(old);
             if (report && !same && this.tellLoads && !t.quiet) this.emit({type: 'tileLoaded', key});
-            this.invalidate();
+            if (place) this.invalidate(); else this.repaint();
         }, err => {
             t.rebuilding = false;
             t.stateSeen = undefined; // (the tile that stays was built before: which states it has is not known)
