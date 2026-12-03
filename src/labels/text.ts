@@ -217,6 +217,8 @@ function cut(text: string, at: number): string {
 
 abstract class BaseShaper implements Shaper {
     private cache = new Map<string, Shaped>();
+    /** The text in work is shaped a second time, because the atlas was emptied during the first (see `shape`). */
+    private again = false;
     generation = 0;
     protected abstract line(text: string, font: string, spacing: number): ShapedLine;
 
@@ -238,6 +240,7 @@ abstract class BaseShaper implements Shaper {
         let s = this.cache.get(key);
         if (!s) {
             if (this.cache.size > 5000) this.cache.clear();
+            const input = text, resets = this.generation;
             const spacing = spacingEm * EM;
             this.inline = []; this.missingImage = this.waiting = false; this.styles = [];
             // An image is drawn at its own size whatever the text size, so its width in text units depends on that size.
@@ -269,6 +272,14 @@ abstract class BaseShaper implements Shaper {
             // Text waiting for an image or for a glyph file is shaped again once that has arrived.
             if (this.waiting) s.wait = true;
             if (this.inline.length) s.images = this.inline;
+            // When the atlas was emptied while the text was shaped, the glyphs before that point to stale places: the
+            // text is shaped again, once, and the stale result is not cached. (A text that empties the atlas on its own
+            // also in the second pass draws garbled, but it does not stay in the cache.)
+            if (this.generation !== resets) {
+                if (this.again) return s;
+                this.again = true;
+                try { return this.shape(input, font, maxWidthEm, spacingEm, lineHeightEm, sizePx); } finally { this.again = false; }
+            }
             if (!this.missingImage && !this.waiting) this.cache.set(key, s);
         }
         return s;
