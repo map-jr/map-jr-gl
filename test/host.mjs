@@ -4863,7 +4863,9 @@ for (const renderer of renderers) {
             el.remove();
         });
         for (let i = 0; i < 100 && page.workers().length; i++) await page.waitForTimeout(100);
-        await page.waitForTimeout(1500); // (a worker that starts late would show now)
+        // (A worker that starts late would show now. The loop above can end before the tile workers of these maps show,
+        // and they live 3 s after the last map was removed, #2998: the wait is longer than that; #1108.)
+        await page.waitForTimeout(5000);
         check('maps destroyed at once leave no worker', page.workers().length === 0, `${page.workers().length} workers`);
 
         // A second map in an element that has a map: a warning says so. After the first map is destroyed, there is none.

@@ -89,6 +89,25 @@ test('a map connects before its tile workers are ready, and its messages reach t
     ports[1].postMessage({type: 'geojson', id: -1, source: 's', data: {type: 'FeatureCollection', features: []}});
     assert.deepEqual(await answer, {id: -1, result: null});
     broken.release();
+
+    // A map that is removed before its workers are ready, and after the 3 s of the pool: the workers end when they are.
+    const ended: boolean[] = [];
+    let go!: () => void;
+    const slow = new Promise<void>(r => go = r);
+    const gone = acquireTileWorkers({tileWorkers: 2, createWorker: () => {
+        const t = new EventTarget() as any, i = ended.push(false) - 1;
+        t.postMessage = () => {}; t.terminate = () => { ended[i] = true; };
+        slow.then(() => t.dispatchEvent(Object.assign(new Event('message'), {data: {type: 'hello', version: 'test'}})));
+        return t as Worker;
+    }});
+    gone.connect();
+    gone.release();
+    await new Promise(r => setTimeout(r, 3100));
+    assert.deepEqual(ended, [false, false]);
+    go();
+    await gone.ready;
+    await new Promise(r => setTimeout(r, 0));
+    assert.deepEqual(ended, [true, true]);
 });
 
 test('the workers live 3 s after the last release, a map in that time takes them, and another count ends them at once (#2998)', async () => {

@@ -294,7 +294,9 @@ const keepWorkers = 3000;
 function endPool(p: Pool) {
     clearTimeout(p.end);
     if (pool === p) pool = null;
-    for (const w of p.ws ?? []) w.terminate();
+    // (Workers that still start end when they are ready: the last map can be removed before that, #1108.)
+    const end = (ws: Worker[]) => { for (const w of ws) w.terminate(); };
+    if (p.ws) end(p.ws); else p.workers.then(end, () => {});
 }
 /**
  * The tile workers of a map, from the pool of the page. The map connects at once, before the workers are ready, so that
