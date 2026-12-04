@@ -24,7 +24,7 @@ test('a part of vertical text that fails leaves the text horizontal and warns on
     const {EstimateShaper} = await import('../../src/labels/text.ts?fails');
     const shaper = new EstimateShaper();
     let placed = 0;
-    shaper.onColumns = () => placed++;
+    shaper.onGlyphs = () => placed++;
     assert.equal(shaper.vertical('東京', font, 10, 0)?.wait, true, 'the label waits while the part loads');
     assert.equal(shaper.loading, 1, 'the map is not idle while the part loads');
     await new Promise(r => setTimeout(r, 10));
@@ -41,8 +41,8 @@ test('a label with upright text waits for the part of vertical text, and is in c
     const {EstimateShaper} = await import('../../src/labels/text.ts?loads');
     const shaper = new EstimateShaper(), other = new EstimateShaper();
     let placed = 0;
-    shaper.onColumns = () => placed++;
-    other.onColumns = () => placed++;
+    shaper.onGlyphs = () => placed++;
+    other.onGlyphs = () => placed++;
     assert.equal(shaper.vertical('東京', font, 10, 0)?.wait, true);
     assert.equal(other.vertical('東京', font, 10, 0)?.wait, true, 'a second shaper (a second map) waits too');
     await new Promise(r => setTimeout(r, 10));

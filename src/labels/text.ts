@@ -305,15 +305,15 @@ abstract class BaseShaper implements Shaper {
         if (!columnsCode) return columnsFailed ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
         return columnsCode.vertical.call(this, text, font, maxWidthEm, spacingEm, lineHeightEm, sizePx);
     }
-    /** Loads the part of vertical text for this shaper once, and calls `onColumns` when it is there or has failed. */
+    /** Loads the part of vertical text for this shaper once, and calls `onGlyphs` when it is there or has failed. */
     private loadColumns() {
         if (this.columnsWait) return;
         this.loading++;
-        this.columnsWait = loadColumns().finally(() => { this.loading--; this.generation++; this.onColumns?.(); });
+        this.columnsWait = loadColumns().finally(() => { this.loading--; this.generation++; this.onGlyphs?.(); });
     }
     private columnsWait?: Promise<unknown>;
-    /** Called when the code of vertical text has loaded or failed (the engine places the labels again). */
-    onColumns?: () => void;
+    /** Called when a glyph file or the code of vertical text has arrived (or failed): text that waited for it can be shaped now. */
+    onGlyphs?: () => void;
     /** Glyph files and parts on their way: the map is not idle while a label waits for one. */
     loading = 0;
     /** Puts a style character before each character of the styled sections, so that a part of the text keeps its styles. */
@@ -532,8 +532,6 @@ export class GlyphAtlas extends BaseShaper {
     /** Gives the atlas another URL for the glyph files: the files of the URL before are forgotten. */
     setGlyphs(url?: string) { this.glyphsURL = url; this.ranges = new Map(); this.clear(); }
     fetchGlyphs?: (url: string) => Promise<Response>;
-    /** Called when a glyph file has arrived: text that waited for it can be shaped now. */
-    onGlyphs?: () => void;
     /** Called when the request of a glyph file fails: once for each file, at its first failure. */
     onGlyphsError?: (err: Error) => void;
     /** By font stack and range: the glyphs of a file by character, 0 while it is on its way, null when there is none. */
