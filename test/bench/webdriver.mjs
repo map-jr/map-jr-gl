@@ -52,6 +52,12 @@ const session = await wd('POST', '/session', {capabilities: {alwaysMatch: caps}}
 });
 const id = session.sessionId, got = session.capabilities ?? {};
 const name = process.env.WD_NAME ?? `${os.platform()}-${got.browserName ?? caps.browserName}`.toLowerCase().replace(/\s+/g, '-');
+// Every way out deletes the session, so that the next run does not find Safari "already paired" with this one (#2220):
+// the end of the script, an error that nothing catches, and a signal (a step that times out sends SIGTERM).
+let closed = false;
+const close = async () => { if (!closed) { closed = true; await Promise.race([wd('DELETE', `/session/${id}`).catch(() => {}), sleep(10000)]); } };
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, async () => { console.error(`[bench] ${sig}: the session is deleted`); await close(); process.exit(1); });
+for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, async e => { console.error(`[bench] ${ev}: ${e?.stack || e}`); await close(); process.exit(1); });
 const run = (script, args = []) => wd('POST', `/session/${id}/execute/sync`, {script, args});
 /** Waits until a script of the page gives a value that is not empty. */
 async function until(script, ms, step = 1000) {
@@ -157,7 +163,7 @@ try {
     result.runs = lists.length; result.minutes = +((Date.now() - t0) / 60000).toFixed(1);
     console.log(`bench: ${lists.length} runs of the page in ${result.minutes} min`);
 } catch (e) { result.errors.push(e.message); }
-await wd('DELETE', `/session/${id}`).catch(() => {});
+await close();
 
 writeFileSync(path.join(out, `${name}.json`), JSON.stringify(result, null, 1));
 const table = result.table ?? [], rows = table.filter(r => r.length > 1), failedRows = table.filter(r => r.length === 1 && r[0]), p = result.probe ?? {}, yes = v => v === true ? 'yes' : v === false ? 'no' : String(v ?? 'unknown');
