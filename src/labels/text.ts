@@ -87,9 +87,9 @@ export const UPRIGHT = /[\u02EA\u02EB\u1100-\u11FF\u1401-\u167F\u18B0-\u18FF\u2E
 /** Whether text can be written vertically: it has a character that stands upright in a column (`allowsVerticalWritingMode`). */
 export const verticalText = (text: string) => UPRIGHT.test(text);
 /** The code of vertical text (vertical.ts, the part `vertical`), once it has loaded on this thread. */
-let columnsCode: typeof import('./vertical.ts') | undefined, columnsLoad: Promise<unknown> | undefined, columnsFailed = false;
-/** Loads the part of vertical text (once on this thread). A failure warns once, and vertical text is then horizontal. */
-export const loadColumns = () => columnsLoad ??= part('vertical').then(m => { columnsCode = m; }, (err: Error) => { columnsFailed = true; warnOnce(err.message.slice(12)); });
+let columnsCode: typeof import('./vertical.ts') | undefined;
+/** Loads the part of vertical text. `part` keeps it once it has loaded, and asks again after a failure (#2950). */
+export const loadColumns = () => part('vertical').then(m => { columnsCode = m; });
 export const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RLM = '\u200F', PS = '\u2029', MIXED = /[^\s\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RUNS = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+)*|\s+)/;
 // Where a line can break, as in MapLibre: after a space, a hyphen or a dash, "/", "&", "+", ")", a soft hyphen, a middle
 // dot, a zero-width space, an image in the text or an ideograph (the set of MapLibre, without Hangul); before "("; and between two
@@ -302,15 +302,23 @@ abstract class BaseShaper implements Shaper {
         if (!verticalText(text)) return null;
         // (The code of the columns is a part that loads on demand, the first time that a label needs it. Until it is
         // there the label waits, as for a glyph file; when it fails, the text is horizontal.)
-        if (!columnsCode) return columnsFailed ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
+        if (!columnsCode) return this.noColumns ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
         return columnsCode.vertical.call(this, text, font, maxWidthEm, spacingEm, lineHeightEm, sizePx);
     }
-    /** Loads the part of vertical text for this shaper once, and calls `onGlyphs` when it is there or has failed. */
+    /**
+     * Loads the part of vertical text for this shaper once, and calls `onGlyphs` when it is there or has failed. After a
+     * failure this shaper (its map) writes vertical text horizontally and reports the failure once (`onPartError`); another
+     * map asks for the part again.
+     */
     private loadColumns() {
         if (this.columnsWait) return;
         this.loading++;
-        this.columnsWait = loadColumns().finally(() => { this.loading--; this.generation++; this.onGlyphs?.(); });
+        this.columnsWait = loadColumns().catch((err: Error) => { this.noColumns = true; this.onPartError?.(err); }).finally(() => { this.loading--; this.generation++; this.onGlyphs?.(); });
     }
+    /** The part of vertical text did not load for this shaper: vertical text is horizontal. */
+    noColumns = false;
+    /** Called once when the part of vertical text fails to load. */
+    onPartError?: (err: Error) => void;
     private columnsWait?: Promise<unknown>;
     /** Called when a glyph file or the code of vertical text has arrived (or failed): text that waited for it can be shaped now. */
     onGlyphs?: () => void;

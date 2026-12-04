@@ -4575,6 +4575,16 @@ for (const renderer of ['worker', 'main']) {
                     flat.idle && !flat.errors.length && flatAsked.length === 0, JSON.stringify({flat, flatAsked}));
                 check(`[${renderer}] a vertical label loads the part vertical, and the map is idle with the label in a column (#3122)`,
                     upright.idle && !upright.errors.length && uprightAsked.length > 0 && upright.below === 1 && upright.beside === 0, JSON.stringify({upright, uprightAsked}));
+                // A part that does not load: the map reports one error that names the file, is idle, and writes the label
+                // horizontally. The next map asks for the part again (#3122, as the other parts, #2950).
+                await columns.context().route(file, route => route.fulfill({status: 404, body: ''}));
+                // (A new page: it has not loaded the part.)
+                await columns.goto(origin + '/bench');
+                const missing = await run(true), missingAsked = asked.splice(0);
+                const again = await run(true), againAsked = asked.splice(0);
+                check(`[${renderer}] the part vertical does not load: one error that names the file, the map is idle and the label horizontal, and the next map asks again (#3122)`,
+                    missing.idle && missing.errors.length === 1 && /vertical/.test(missing.errors[0]) && missing.below === 0 && missing.beside === 1 && missingAsked.length > 0
+                    && again.idle && again.errors.length === 1 && againAsked.length > 0, JSON.stringify({missing, missingAsked, again, againAsked}));
             } finally { await columns.close(); }
             // The queries of features are the part `query` (#2342). A map loads it after its first `idle`, and a query
             // finds the features. When the part does not load, a query rejects with an error that names the file, and

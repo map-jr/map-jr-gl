@@ -16,15 +16,14 @@ test('a text without upright characters never asks for the part of vertical text
     assert.deepEqual(asked, []);
 });
 
-test('a part of vertical text that fails leaves the text horizontal and warns once', async () => {
-    const warnings: string[] = [];
-    const {relayWarnings} = await import('../../src/style/expr.ts');
-    relayWarnings(msg => warnings.push(msg));
-    setPartLoader(async () => { throw new Error('[map-jr-gl] E11846 no part'); });
+test('a part of vertical text that fails leaves the text of that map horizontal with one error, and another map asks again', async () => {
+    let tries = 0;
+    setPartLoader(async () => { tries++; throw new Error('no part'); });
     const {EstimateShaper} = await import('../../src/labels/text.ts?fails');
-    const shaper = new EstimateShaper();
+    const shaper = new EstimateShaper(), errors: string[] = [];
     let placed = 0;
     shaper.onGlyphs = () => placed++;
+    shaper.onPartError = err => errors.push(err.message);
     assert.equal(shaper.vertical('東京', font, 10, 0)?.wait, true, 'the label waits while the part loads');
     assert.equal(shaper.loading, 1, 'the map is not idle while the part loads');
     await new Promise(r => setTimeout(r, 10));
@@ -32,7 +31,12 @@ test('a part of vertical text that fails leaves the text horizontal and warns on
     assert.equal(shaper.loading, 0);
     assert.equal(shaper.vertical('東京', font, 10, 0), null, 'the text is horizontal');
     assert.equal(shaper.vertical('大阪', font, 10, 0), null);
-    assert.equal(warnings.filter(w => w.includes('no part')).length, 1);
+    assert.equal(errors.length, 1, 'one error');
+    assert.match(errors[0], /^\[map-jr-gl\] .*vertical/);
+    const later = new EstimateShaper();
+    assert.equal(later.vertical('東京', font, 10, 0)?.wait, true, 'another map asks for the part again');
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(tries, 2);
 });
 
 test('a label with upright text waits for the part of vertical text, and is in columns once it is there', async () => {
