@@ -251,7 +251,8 @@ The SVG draws each icon with its `icon-opacity`. It draws an SDF icon of the spr
 
 The layer id is in `data-layer` and not in
 `id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0`, `f0` and `sprite` as ids, and two SVGs on
-one page share one set of ids.
+one page share one set of ids. To show two maps on one page, use `renderFirstView`, whose ids differ between maps, or
+show each SVG of `renderToSVG` in an `<img>` or as a file of its own.
 
 ## What the server renderer does not draw
 
@@ -306,8 +307,13 @@ The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and b
 - With `bounds`, the SVG is scaled to cover the element. It shows the area that the map shows when the map fits the
   bounds to an element of the shape of the render.
 
-Each id of the SVG starts with a name that is made from its content, such as `m1x2y3z-`, so that two maps on one page
-do not use each other's definitions.
+Each id of the SVG starts with `m` and two characters that are made from its content, such as `m2v` in `m2vc0`, so
+that two maps on one page do not use each other's definitions.
+
+The name has 1,296 values, so two different first views on one page have the same name with a chance of about 1 in
+1,296. Then a reference of the second map reaches the definition with the same id in the first map (a clip path, a
+shared path, an icon or a filter), so parts of the second map are cut off, missing or drawn with the shapes of the
+first one until the live map replaces the first view.
 
 The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 

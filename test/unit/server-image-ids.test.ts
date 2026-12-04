@@ -48,6 +48,8 @@ test('two first views of other maps have no id in common, and one map gives the 
     const one = (await renderFirstView({...view, style: style('red', 'red')})).html, two = (await renderFirstView({...view, style: style('blue', 'blue')})).html;
     const ids = (html: string) => [...html.matchAll(/\sid=["']([^"']*)["']/g)].map(m => m[1]);
     assert.ok(ids(one).length > 2);
+    // (The name of a map is `m` and two characters, as the owner decided in #3188.)
+    for (const id of [...ids(one), ...ids(two)]) assert.match(id, /^m[0-9a-z]{2}(?:c|i|p|f|r|d|sprite)\d*/);
     assert.deepEqual(ids(one).filter(id => ids(two).includes(id)), []);
     assert.equal((await renderFirstView({...view, style: style('red', 'red')})).html, one);
     // Every reference of the page is to an id of the same map.

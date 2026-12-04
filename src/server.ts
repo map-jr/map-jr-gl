@@ -489,11 +489,11 @@ export interface FirstViewResult {
     tiles: string[];
 }
 
-/** A short name of a text (FNV-1a, in base 36). */
+/** A number made from a text (FNV-1a). */
 const hash = (text: string) => {
     let h = 0x811c9dc5;
     for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-    return (h >>> 0).toString(36);
+    return h >>> 0;
 };
 
 /**
@@ -540,13 +540,14 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         made.attribution = [...new Set([...made.attribution, ...dark.attribution])];
         if (merged.dark) {
             // The rule is named by its content, as the rules of the sheet are: two maps on one page with other colors do not share it.
-            const at = `[data-map-jr-scheme="${hash(merged.dark)}"]`;
+            const at = `[data-map-jr-scheme="${hash(merged.dark).toString(36)}"]`;
             scope = ` ${at.slice(1, -1)}`;
             rule = selector ? `:is(${selector.trim()}) ${at}{${merged.dark}}` : `@media (prefers-color-scheme:dark){${at}{${merged.dark}}}`;
         }
     }
-    // The ids of the SVG start with a name of its content, so that two maps on one page do not refer to each other's definitions (#3188).
-    made.svg = scopeIds(made.svg, 'm' + hash(made.svg) + '-');
+    // The ids of the SVG start with `m` and two characters made from its content (1,296 values), so that two maps on one page do not
+    // refer to each other's definitions (#3188). A longer name adds a few kilobytes to a large SVG (the decision in #3188).
+    made.svg = scopeIds(made.svg, 'm' + (1296 + hash(made.svg) % 1296).toString(36).slice(1));
     made.svg = `<div data-map-jr-ssr=""${scope} ${st('w', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
     // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
     const result = (markup: string, more = ''): FirstViewResult => {
