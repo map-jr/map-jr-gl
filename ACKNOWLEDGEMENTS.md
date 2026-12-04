@@ -219,6 +219,11 @@ These are not part of the built library.
   `scripts/natural-earth-pmtiles.mjs` with [geojson-vt](https://github.com/maplibre/geojson-vt) (MIT) and
   [vt-pbf](https://github.com/maplibre/vt-pbf) (MIT), as the LICENSE files of both packages say. The file is not part
   of the package.
+- [Make with MapLibre](https://makewithmaplibre.com/) (makewithmaplibre.com), by Birk Skyum, under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): the catalog `https://makewithmaplibre.com/catalog.json`
+  gives the lists of packages, plugins and styles of `test/conformance/ecosystem.mjs`, `plugins.mjs` and `styles.mjs`
+  (`test/conformance/catalog.mjs`). The tools download it at run time into `.cache/catalog`. The repository has no copy
+  of it, and it is not in the built files. `docs/ecosystem.md` gives the credit that the license asks for.
 
 ## How this project is made
 

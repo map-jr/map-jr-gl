@@ -1,4 +1,4 @@
-// Reads popular MapLibre plugins and wrappers from npm and reports which parts of the MapLibre API they use that
+// Reads the MapLibre plugins and wrappers of the catalog of Make with MapLibre (and a few more) from npm and reports which parts of the MapLibre API they use that
 // the entry `@map-jr/map-jr-gl/maplibre-compat` does not have. The packages are only read as text; none of their code runs.
 //   node test/conformance/ecosystem.mjs [--write]      (--write puts the report in docs/ecosystem.md)
 import {execFileSync} from 'node:child_process';
@@ -7,15 +7,41 @@ import {existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSyn
 import path from 'node:path';
 import {INSTANCE_CLASSES, compatSurface, methodsOf} from './compat-surface.mjs';
 import {table} from './report.mjs';
+import {CREDIT, glJsLibraries, loadCatalog} from './catalog.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..'), cache = path.join(root, '.cache/ecosystem');
-const PACKAGES = {
-    'Drawing and editing': ['@mapbox/mapbox-gl-draw', 'terra-draw-maplibre-gl-adapter', '@watergis/maplibre-gl-terradraw', 'maplibre-gl-measures'],
-    'Search and directions': ['@maplibre/maplibre-gl-geocoder', '@maplibre/maplibre-gl-directions'],
-    'Controls and tools': ['@maplibre/maplibre-gl-compare', '@maplibre/maplibre-gl-inspect', '@watergis/maplibre-gl-export', 'maplibre-gl-opacity', '@mapbox/mapbox-gl-sync-move', 'maplibre-gl-basemaps', 'maplibre-gl-style-flipper'],
-    'Data and layers': ['pmtiles', 'maplibre-contour', '@deck.gl/mapbox', '@maplibre/maplibre-gl-leaflet', 'maplibre-gl-vector-text-protocol', '@americana/maplibre-shield-generator'],
-    'Frameworks': ['react-map-gl', '@vis.gl/react-maplibre', 'vue-maplibre-gl', '@indoorequal/vue-maplibre-gl', 'svelte-maplibre-gl', 'svelte-maplibre', '@maplibre/ngx-maplibre-gl', '@maptiler/sdk'],
+// The packages: the libraries for MapLibre GL JS on npm of the catalog of Make with MapLibre (catalog.mjs), grouped by
+// their kind and group there, and the packages of EXTRA, which the catalog does not have.
+const EXTRA = {
+    'Drawing and editing': [
+        ['@mapbox/mapbox-gl-draw', 'the drawing tool that most MapLibre pages use (with a few lines of CSS)'],
+        ['terra-draw-maplibre-gl-adapter', 'the adapter of Terra Draw for MapLibre GL JS; the catalog lists only terra-draw'],
+    ],
+    'Controls and tools': [
+        ['@mapbox/mapbox-gl-sync-move', 'keeps two maps at one camera; the compare plugins use it'],
+        ['maplibre-gl-style-flipper', 'a control that switches styles with setStyle'],
+        ['@mapbox/mapbox-gl-language', 'changes the language of the labels; many MapLibre pages use it'],
+    ],
+    'Data and layers': [
+        ['@deck.gl/mapbox', 'the module of deck.gl that calls the map; the catalog lists deck.gl as a whole'],
+        ['maplibre-gl-vector-text-protocol', 'a protocol for CSV, KML and GPX files'],
+        ['@americana/maplibre-shield-generator', 'draws the route shields of OSM Americana with addImage'],
+    ],
+    'Frameworks': [
+        ['@vis.gl/react-maplibre', 'the MapLibre part of react-map-gl 8, which the catalog lists only as react-map-gl'],
+        ['@maplibre/ngx-maplibre-gl', 'the package of ngx-maplibre-gl; the catalog names the old ngx-maplibre-gl, which npm marks deprecated'],
+        ['@maptiler/sdk', 'an SDK that extends the Map of MapLibre GL JS'],
+    ],
 };
+const GROUPS = {'plugin/drawing': 'Drawing and editing', 'plugin/controls': 'Controls and tools', 'plugin/export': 'Controls and tools', 'plugin/layers': 'Data and layers',
+    'plugin/effects': 'Effects and labels', 'plugin/bridges': 'Bridges to other libraries', geocoding: 'Search and directions', routing: 'Search and directions', tiling: 'Data and layers',
+    styling: 'Styling', 'sdk/framework': 'Frameworks', 'sdk/binding': 'Frameworks', 'sdk/starter': 'Frameworks', 'sdk/visualization': 'Charts and visualization', 'sdk/core': 'MapLibre GL JS', ai: 'AI tools'};
+const catalog = await loadCatalog(), PACKAGES = {};
+for (const l of glJsLibraries(catalog)) {
+    if (l.name === 'maplibre-gl') continue; // the library itself
+    (PACKAGES[GROUPS[`${l.kind}/${l.group}`] ?? GROUPS[l.kind] ?? l.kind] ??= []).push(l.name);
+}
+for (const [group, list] of Object.entries(EXTRA)) for (const [name] of list) if (!Object.values(PACKAGES).flat().includes(name)) (PACKAGES[group] ??= []).push(name);
 
 // What MapLibre has: the methods of Map (as in api.mjs), and the names that the package exports.
 const dts = readFileSync(createRequire(import.meta.url).resolve('maplibre-gl/dist/maplibre-gl.d.ts'), 'utf8');
@@ -103,10 +129,14 @@ const code = list => list.length ? list.map(n => '`' + n + '`').join(', ') : 'no
 const ready = rows.filter(r => !r.missing && !r.noMethod.length && !r.noExport.length && !r.noEvent.length && !r.noInstance.length).length, read = rows.filter(r => !r.missing).length;
 const top = kind => Object.entries(demand[kind]).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
 const lines = ['# Plugins and frameworks', '',
-    'This report is written by `node test/conformance/ecosystem.mjs --write`. The script reads popular MapLibre plugins and',
-    'framework wrappers from npm. It finds the methods of `Map`, the exports of `maplibre-gl`, the map events and the methods',
+    'This report is written by `node test/conformance/ecosystem.mjs --write`. The script reads the MapLibre plugins and',
+    `framework wrappers of the catalog of Make with MapLibre from npm (${Object.values(PACKAGES).flat().length} packages).`,
+    'It finds the methods of `Map`, the exports of `maplibre-gl`, the map events and the methods',
     'of controls, `Marker` and `Popup` that each package uses, and compares them with the entry',
     '`@map-jr/map-jr-gl/maplibre-compat` of this library.', '',
+    CREDIT, '',
+    'The packages that the catalog does not have, and why they are read:', '',
+    ...Object.values(EXTRA).flat().map(([name, why]) => `- \`${name}\`: ${why}.`), '',
     'A method of a control, `Marker` or `Popup` is found when the package keeps the new instance in a name and calls the',
     'method on that name in the same file (for example `const gc = new maplibregl.GeolocateControl(); gc.on(...)`).', '',
     'The script reads the code as text. It does not run the packages. So a package with "none" in each column can still',
