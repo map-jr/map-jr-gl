@@ -36,6 +36,10 @@ for (const renderer of renderers) {
     if (process.env.CPU_THROTTLE) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.CPU_THROTTLE)});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
+    // The text of each warning that says a map uses the main thread (E798 for a map that asked for the worker, E22148 for
+    // workers that do not load), so that a check names the reason (#3144).
+    const fellBack = [];
+    page.on('console', m => { if (/E798|E22148/.test(m.text())) fellBack.push(m.text()); });
     try {
         await page.goto(`${origin}/bench`); // (a page of the demo server, for its origin; the benchmark does not start)
         // 1. A map from a description, and its state.
@@ -65,7 +69,8 @@ for (const renderer of renderers) {
             const s = t.host.state.get();
             return {before: before.loaded, loaded: s.loaded, renderer: s.renderer, zoom: s.view.zoom, seen: t.seen, canvas: !!el.querySelector('canvas')};
         }, renderer);
-        check(`[${renderer}] createMap: the map loads, and the state says so`, !start.before && start.loaded && (start.renderer === renderer || (renderer === 'worker' && start.renderer === 'main' /* a browser that cannot draw in a worker */)) && start.zoom === 14.3 && start.seen.includes('loaded:true') && start.seen.indexOf('load:idle=false') >= 0 && start.seen.indexOf('load:idle=false') < start.seen.indexOf('idle') && start.canvas, JSON.stringify(start));
+        const startsInWorker = start.renderer === renderer || (renderer === 'worker' && start.renderer === 'main' && !await workerRenders(page)); // (a browser that cannot draw in a worker uses the main thread)
+        check(`[${renderer}] createMap: the map loads, and the state says so`, !start.before && start.loaded && startsInWorker && start.zoom === 14.3 && start.seen.includes('loaded:true') && start.seen.indexOf('load:idle=false') >= 0 && start.seen.indexOf('load:idle=false') < start.seen.indexOf('idle') && start.canvas, JSON.stringify({...start, fellBack: fellBack.slice()}));
 
         // 1-. A map that moves from the worker to the main thread after `load` says so in `renderer` (#1840). The page
         // drops the questions of the watchdog (`ping`) after the first, so the engine in the worker misses them and the
