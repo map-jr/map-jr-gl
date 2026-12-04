@@ -113,7 +113,9 @@ export interface RenderOptionsBase {
     layerFilter?: (layerId: string) => boolean;
     /**
      * Whether raster tiles, the images of `image` sources and the icon sheet are embedded as data URIs instead of linked.
-     * A rasterized SVG needs it. The raster tiles of a PMTiles archive are always embedded, because a browser cannot load a `pmtiles://` URL.
+     * A rasterized SVG needs it. `renderToSVG` always embeds the raster tiles of a PMTiles archive, because a browser cannot load a
+     * `pmtiles://` URL. `renderFirstView` and `renderElement` leave a raster layer of an archive out with the warning E2434 unless
+     * `inlineImages` is set, and the map draws it when it takes over.
      * `renderToImage` always embeds them and does not take this option.
      * @default false
      */
@@ -286,7 +288,7 @@ const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x5
 let warnedPitch = false;
 
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
-async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared): Promise<RenderResult & {parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
+async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
     if (!o.bounds && (o.center == null || o.zoom == null)) throw new Error(`[map-jr-gl] ${o.center == null && o.zoom == null ? 'E1640 server render: the options have no "center" and no "zoom"' : o.center == null ? 'E11640 server render: the options have "zoom" but no "center"' : 'E21640 server render: the options have "center" but no "zoom"'}, and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".`);
@@ -377,6 +379,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             pictures.set(name, src.type !== 'image' ? src.type + ' sources' : ms.includes(null) ? 'image sources that are not a parallelogram on the screen, as in a view with pitch' : {href: o.inlineImages && ms.length ? await dataURI(src.url!) : src.url!, m: ms as number[][]});
             return;
         }
+        // A first view leaves out a raster layer of a PMTiles archive with the warning E2434, and requests nothing of the archive for it,
+        // unless `inlineImages` embeds its tiles: the embedded tiles make the HTML hundreds of times larger, and the map draws the layer.
+        if (firstView && !o.inlineImages && src.type === 'raster' && src.tiles[0]?.startsWith(PM_PREFIX)) return void pictures.set(name, 'the raster tiles of a PMTiles archive in a first view, unless "inlineImages" is set to embed them');
         // (`tileZoomOffset` of vector sources: a positive value lowers the zoom through `maxzoom`, a negative one raises it through a smaller tile size.)
         const v = src.type === 'vector', maxzoom = v ? Math.max(src.minzoom, Math.min(src.maxzoom, Math.floor(tr.zoom) - dz)) : src.maxzoom;
         const ideal = tr.tileCover(src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : src.tileSize, src.type === 'raster'), loaded = new Map<string, TileIR | TileImage>();
@@ -553,11 +558,11 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     const told = new Set<string>(), warn = (message: string) => { if (!told.has(message)) { told.add(message); console.warn(message); } };
     const shared: Shared | undefined = auto ? new Map() : undefined;
     const rootAttrs = `data-map-jr-ssr="" preserveAspectRatio="xMidYMid slice" ${st(o.bounds ? 'p' : 'p' + wh, `position:absolute;${o.bounds ? 'inset:0;width:100%;height:100%' : `left:50%;top:50%;width:max(100%,${o.width}px);height:max(100%,${o.height}px);transform:translate(-50%,-50%)`};max-width:none;max-height:none`)}`;
-    const made = await renderView(o, rootAttrs, warn, shared);
+    const made = await renderView(o, rootAttrs, warn, shared, true);
     let scope = '', rule = '';
     // (A global state `color-scheme` of the options sets both schemes of one style, so the second render would be the first.)
     if (auto && (o.globalState?.['color-scheme'] == null || isStylePair(o.style))) {
-        const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn, shared), merged = mergeSchemes(made.parts, dark.parts);
+        const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn, shared, true), merged = mergeSchemes(made.parts, dark.parts);
         made.svg = merged.svg;
         made.tiles = [...new Set([...made.tiles, ...dark.tiles])];
         made.attribution = [...new Set([...made.attribution, ...dark.attribution])];

@@ -32,10 +32,13 @@ The SVG links to raster tiles and to the sprite. Set [`inlineImages: true`](../r
 embed them as data instead, for an SVG that is opened as a file or shown with an `<img>` element.
 [`renderToImage`](#create-an-image) always embeds them and has no `inlineImages`.
 
-The raster tiles of a PMTiles archive are always embedded, because a browser cannot load a `pmtiles://` URL. The HTML
-of the first view then has each tile of the view as base64 text, which gzip does not make smaller. At 1280 by 800
-pixels, a first view of 30 PNG tiles of an archive was 380 times as large after gzip as the same view with links to the
-tiles.
+A browser cannot load a `pmtiles://` URL, so the SVG cannot link to the raster tiles of a PMTiles archive.
+`renderToSVG` and `renderToImage` always embed them. `renderFirstView` and `renderElement` leave a raster layer of an
+archive out with the warning `E2434`, and the map draws the layer when it takes over.
+
+With `inlineImages: true`, `renderFirstView` and `renderElement` embed the tiles of the archive too, as base64 text that
+gzip does not make smaller. At 1280 by 800 pixels, the HTML of a first view with 30 embedded PNG tiles was 313,323
+bytes after gzip, against 818 bytes for the same view with links to the tiles.
 
 ## Show the first view before the script runs
 
