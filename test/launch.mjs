@@ -106,8 +106,16 @@ function withWorkerPatch(browser, patch, inPage) {
         // (A function with the prototype of Worker, not a subclass: checks read the properties of Worker.prototype.)
         const W = self.Worker;
         self.Worker = function Worker(url, options) {
-            return options?.type === 'module' ? new W(url, options)
-                : new W(URL.createObjectURL(new Blob([`${patch} importScripts(${JSON.stringify(new URL(url, location.href).href)});`], {type: 'text/javascript'})), options);
+            if (options?.type === 'module') return new W(url, options);
+            const abs = new URL(String(url), location.href).href;
+            // A blob URL can be revoked right after `new Worker`, before the wrapper's stub runs `importScripts`, so the code
+            // of a blob is read now and runs in the stub (#3090). Other URLs stay URLs, so that the worker keeps its origin.
+            let body = `importScripts(${JSON.stringify(abs)});`;
+            if (abs.startsWith('blob:')) { const x = new XMLHttpRequest(); x.open('GET', abs, false); x.send(); body = x.responseText; }
+            // The stub has its own URL, so `self.location` answers the URL that the page gave (a worker reads its fragment, as demo/bench.mjs does).
+            const here = `Object.defineProperty(self, 'location', {value: new URL(${JSON.stringify(abs)}), configurable: true});`;
+            const make = u => { try { return (self.trustedTypes?.createPolicy('map-jr-gl-test-worker-' + Math.random().toString(36).slice(2), {createScriptURL: s => s}) ?? {createScriptURL: s => s}).createScriptURL(u); } catch { return u; } };
+            return new W(make(URL.createObjectURL(new Blob([`${patch}\n${here}\n${body}`], {type: 'text/javascript'}))), options);
         };
         self.Worker.prototype = W.prototype;
     };
