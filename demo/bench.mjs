@@ -63,7 +63,7 @@ const gl = document.createElement('canvas').getContext('webgl2'), info = gl?.get
 let commit = q.get('commit') ?? '';
 // (Safari 27.2 has the extension and gives null for it, #967: then the plain renderer string, or a note that there is none.)
 const gpu = (info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) || gl?.getParameter(gl.RENDERER) || 'not given by the browser';
-const env = () => `GPU: ${gpu} · screen pixel ratio ${devicePixelRatio} · map-jr-gl ${compat.getVersion()}, commit ${commit || 'unknown'} · MapLibre GL JS ${maplibre.getVersion()} · ${navigator.userAgent.replace(/^.*?\) /, '')}`;
+const env = () => `GPU: ${gpu} · secure context: ${isSecureContext ? 'yes' : 'no (Safari on iOS 27 runs JavaScript without the JIT on such a page, so the numbers are too low: open the page over https)'} · screen pixel ratio ${devicePixelRatio} · map-jr-gl ${compat.getVersion()}, commit ${commit || 'unknown'} · MapLibre GL JS ${maplibre.getVersion()} · ${navigator.userAgent.replace(/^.*?\) /, '')}`;
 $('env').textContent = env();
 // (The copy of scripts/site.mjs has commit.txt next to the page, at bench/; the demo server has none, and answers 404.)
 if (!commit) fetch('commit.txt').then(r => r.ok ? r.text() : '').then(t => { if (/^[0-9a-f]{7,40}$/.test(t.trim())) { commit = t.trim().slice(0, 12); $('env').textContent = env(); } }).catch(() => {});

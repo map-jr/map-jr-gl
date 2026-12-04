@@ -761,6 +761,11 @@ with the library of that pull request, and its comment on the pull request gives
 - The pages of the demo (`/?sky&pitch=85`, `/bench`) are not on the docs site. For those, the owner runs the demo on
   the Mac and opens it through a quick tunnel (`cloudflared tunnel --url http://localhost:8000`). A cloud session cannot
   open a tunnel: its network does not reach the tunnel servers (tried on 2026-11-24).
+- A phone measures over https. Safari on iOS 27 runs JavaScript without the JIT on an http page whose address is not
+  `localhost` (WebKit bug 324968), and the sky scenario then gave 44 / 40 / 57 fps instead of 60 / 60 / 60 on an
+  iPhone 12 mini (#3069). Use the tunnel (it is https) or `https://map-jr.org/bench/`. The results of the page say
+  "secure context: no" for an http page, and `test/bench/webdriver.mjs` stops with a `[bench]` message for a phone
+  on an http address.
 
 The workflow `Browsers` can run Safari itself on a macOS runner, but only when it is started by hand (the inputs
 `safari`, `safari_only` and `simulator`). Start it when a change touches the choice of
