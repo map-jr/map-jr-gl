@@ -580,8 +580,10 @@ export class Map extends CoreMap {
         this.unsupported('The option logoPosition', !o.logoPosition);
         // (Development build) `validateStyle: false` skips the check of the style, as in MapLibre GL JS (#1748, #2121). `setStyle` can override it for one style.
         if (__DEV__) this.noValidate = this.noValidateMap = o.validateStyle === false;
-        // (MapLibre GL JS reads these two, and `strict: true` throws for them in both builds: they change the skirts of terrain tiles and the font of ideographs. Their defaults are "auto" and "sans-serif".)
-        this.unsupported('The option terrainSkirtLength', o.terrainSkirtLength === undefined || o.terrainSkirtLength === 'auto');
+        // (MapLibre GL JS 6.20 only checks terrainSkirtLength for "none": a number draws the skirts of "auto" there too, and here it warns.)
+        this.noSkirt = o.terrainSkirtLength === 'none';
+        this.unsupported('A number as the option terrainSkirtLength', typeof o.terrainSkirtLength !== 'number');
+        // (MapLibre GL JS reads this one, and `strict: true` throws for it in both builds: it changes the font of ideographs. Its default is "sans-serif".)
         this.unsupported('The option localIdeographFontFamily', o.localIdeographFontFamily === undefined || o.localIdeographFontFamily === 'sans-serif');
         // (Labels here always fade for a fixed time, and a drag with the right button always turns and tilts the map.)
         this.unsupported('The option fadeDuration', o.fadeDuration === undefined || o.fadeDuration === 300);

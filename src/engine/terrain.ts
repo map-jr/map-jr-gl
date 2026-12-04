@@ -399,7 +399,15 @@ export function drawTerrain(this: any, s: Scene) {
     gl.uniform2f(u.u_fogRange, ...s.tr.fogRange());
     gl.uniform3f(u.u_fog, Math.min(fog?.ground ?? 0, 0.999), Math.min(fog?.horizonFog ?? 0, 0.999), fog?.opacity ?? 0);
     if (fog) { gl.uniform4fv(u.u_fogColor, opaque(fog.fog)); gl.uniform4fv(u.u_horizonColor, opaque(fog.horizon)); }
-    for (const t of s.terrain!.tiles) {
+    // The order of MapLibre GL JS (its coveringTiles): by the distance from the center, with the tile coordinates of
+    // each tile's own level against the center at the level of the view, so that the tiles of other levels come after.
+    // The order shows where the ground is transparent: a skirt drawn before the nearer tile shows through it (#3073).
+    const Z = Math.floor(s.tr.zoom), cx = 2 ** Z * s.tr.mx - 0.5, cy = 2 ** Z * s.tr.my - 0.5;
+    const order = (t: TerrainTile) => (cx - t.id.x) ** 2 + (cy - t.id.y) ** 2;
+    // The skirts hang a fifth of a tile at the zoom of the view, as with "auto" in MapLibre GL JS, and not at all with
+    // terrainSkirtLength "none" of the compat entry.
+    gl.uniform1f(u.u_skirt, s.terrain!.noSkirt ? 0 : 40075016.686 / 2 ** Math.max(s.tr.zoom, 0) / 5);
+    for (const t of [...s.terrain!.tiles].sort((a, b) => order(a) - order(b))) {
         let d = this.drapes.get(t.key), part = [0, 0, 1];
         // No picture of its own yet: show its share of the nearest ancestor's rather than a hole.
         if (!d) {
@@ -424,7 +432,6 @@ export function drawTerrain(this: any, s: Scene) {
         gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
         gl.bindTexture(gl.TEXTURE_2D, d.tex);
         this.placeTile(u, t.id, t.matrix);
-        gl.uniform1f(u.u_skirt, 40075016.686 / 2 ** t.id.z / 16 * Math.max(1, s.terrain!.exaggeration));
         gl.drawElements(gl.TRIANGLES, grid.count, gl.UNSIGNED_SHORT, 0);
         if (this.globe && t.id.y === 0) gl.drawElements(gl.TRIANGLES, grid.pole, gl.UNSIGNED_SHORT, grid.count * 2);
         if (this.globe && t.id.y === 2 ** t.id.z - 1) gl.drawElements(gl.TRIANGLES, grid.pole, gl.UNSIGNED_SHORT, (grid.count + grid.pole) * 2);
