@@ -49,7 +49,6 @@ webkit|compat: at the idle after setData of another source, getCanvas().toBlo | 
 webkit|each of the 148 CSS color names gives the value of the table in a work | #2875
 webkit|examples, harness page: the svelte form of each example runs in the st | #2875
 webkit|examples, hover, back and fit examples (svelte): the test run was comp | #2875
-webkit|maplibre-compat: a reload of an expired tile that answers 304 fires no | #3019
 webkit|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #3010
 webkit|no check finished within 120 s after "[worker] the control terrain() s | #2258
 webkit|no page errors | #3021
