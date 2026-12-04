@@ -64,3 +64,12 @@ test('a line breaks after an ideograph but not before one, as in MapLibre (#1794
     assert.ok(!out.includes('Aaaaaaaa'), JSON.stringify(out));
     assert.equal(out.join(''), 'Aaaaaaaa中文字');
 });
+
+test('a label breaks between ideographs outside the BMP, as in MapLibre (#3084)', () => {
+    // U+20000 and up are surrogate pairs; MapLibre GL JS tests the code point and allows a break after each.
+    const text = String.fromCodePoint(0x20000, 0x20001, 0x20002, 0x20003, 0x20004, 0x20005, 0x20006, 0x20007);
+    const out = lines(text, 3);
+    assert.ok(out.length > 1);
+    assert.equal(out.join(''), text);
+    for (const l of out) assert.ok(!/[\uD800-\uDBFF]$/.test(l) && !/^[\uDC00-\uDFFF]/.test(l));
+});
