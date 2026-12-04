@@ -2,6 +2,7 @@
 // the two images. A large difference shows something that the library draws wrongly or not at all.
 //   node test/conformance/styles.mjs [out-dir] [--write]      (needs the demo server: pnpm demo; and python3 with Pillow for the comparison)
 // --write puts the results in docs/ecosystem.md.
+// --intro rewrites only the introduction of that table from the numbers already in the document (no browser, no network).
 // The two libraries draw text in different ways (glyph files and web fonts), so labels always differ a little.
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -9,6 +10,28 @@ import path from 'node:path';
 import {launch} from '../launch.mjs';
 import {CREDIT, freeBasemaps, loadCatalog} from './catalog.mjs';
 
+// The introduction of the table. Its figures come from the results (cells: {style, view, diff}).
+function introLines(cells) {
+    const small = cells.filter(c => c.diff < 1).length, top = cells.reduce((a, c) => c.diff > a.diff ? c : a);
+    return ['These styles were drawn with MapLibre GL JS and with this library by `node test/conformance/styles.mjs --write`, at',
+        'the same places. Each number is the percentage of pixels that differ clearly between the two images. The two',
+        'libraries draw text in different ways and can select different labels, so a small difference is usual for a view',
+        `with many labels. In this run, ${small} of ${cells.length} views differ by less than 1 percent, and the largest difference is`,
+        `${top.diff} percent (${top.style}, ${top.view}). A much larger number shows something that the library draws wrongly or not at all.`];
+}
+const docFile = path.resolve(import.meta.dirname, '../../docs/ecosystem.md');
+if (process.argv.includes('--intro')) {
+    const doc = readFileSync(docFile, 'utf8'), lines = doc.split('\n'), head = lines.findIndex(l => l.startsWith('| Style |'));
+    const names = lines[head].split('|').slice(2, -1).map(c => c.trim()), cells = [];
+    for (const l of lines.slice(head + 2)) {
+        if (!l.startsWith('|')) break;
+        const c = l.split('|').slice(1, -1).map(x => x.trim());
+        names.forEach((view, i) => cells.push({style: c[0].match(/^\[([^\]]+)\]/)[1], view, diff: Number(c[i + 1])}));
+    }
+    const intro = introLines(cells).join('\n');
+    writeFileSync(docFile, doc.replace(/(## Public styles that were drawn\n\n)[\s\S]*?(\n\nThe lists of packages)/, (m, a, b) => a + intro + b));
+    process.exit(0);
+}
 const out = process.argv.slice(2).find(a => !a.startsWith('--')) ?? '.cache/styles', base = process.env.BENCH_BASE ?? 'http://localhost:8080';
 // The free basemaps of the catalog of Make with MapLibre (catalog.mjs), by their slug there, and the styles of EXTRA,
 // which the catalog does not have. An entry of the catalog that has only tiles is drawn by a small style (catalog.mjs).
@@ -77,14 +100,11 @@ for (const r of rows) console.log(`${String(r.diff).padStart(5)}%  ${r.style} ${
 if (process.argv.includes('--write') && !only && !oneView) {
     // One row for each style, one column for each view.
     const lines = ['<!-- styles:start -->', '## Public styles that were drawn', '',
-        'These styles were drawn with MapLibre GL JS and with this library by `node test/conformance/styles.mjs --write`, at',
-        'the same places. Each number is the percentage of pixels that differ clearly between the two images. The two',
-        'libraries draw text in different ways and can select different labels, so 2 to 7 percent is usual for a view with',
-        'many labels. A larger number shows something that the library draws wrongly or not at all.', '',
+        ...introLines(rows), '',
         CREDIT + ' An entry of the catalog that has only tiles (raster or terrain) is drawn by a style of one `raster` or `hillshade` layer.', '',
         `| Style | ${VIEWS.map(v => v.name).join(' | ')} |`, `|---|${VIEWS.map(() => '---').join('|')}|`,
         ...Object.keys(STYLES).map(name => `| [${name}](${LINKS[name]}) | ${VIEWS.map(v => rows.find(r => r.style === name && r.view === v.name)?.diff ?? '').join(' | ')} |`),
         '', `The views: ${VIEWS.map(v => `${v.name} (zoom ${v.zoom}${v.pitch ? ', tilted' : ''})`).join(', ')}.`, '<!-- styles:end -->'];
-    const file = path.resolve(import.meta.dirname, '../../docs/ecosystem.md'), doc = readFileSync(file, 'utf8'), block = lines.join('\n');
+    const file = docFile, doc = readFileSync(file, 'utf8'), block = lines.join('\n');
     writeFileSync(file, doc.includes('<!-- styles:start -->') ? doc.replace(/<!-- styles:start -->[\s\S]*<!-- styles:end -->/, block) : doc.replace('## What is missing most often', block + '\n\n## What is missing most often'));
 }

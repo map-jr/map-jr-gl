@@ -148,8 +148,9 @@ What each scenario found:
 
 These styles were drawn with MapLibre GL JS and with this library by `node test/conformance/styles.mjs --write`, at
 the same places. Each number is the percentage of pixels that differ clearly between the two images. The two
-libraries draw text in different ways and can select different labels, so 2 to 7 percent is usual for a view with
-many labels. A larger number shows something that the library draws wrongly or not at all.
+libraries draw text in different ways and can select different labels, so a small difference is usual for a view
+with many labels. In this run, 136 of 150 views differ by less than 1 percent, and the largest difference is
+2.3 percent (osm-americana, streets). A much larger number shows something that the library draws wrongly or not at all.
 
 The lists of packages and styles come from the catalog of [Make with MapLibre (makewithmaplibre.com), by Birk Skyum](https://makewithmaplibre.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with a few entries of this project that the catalog does not have. An entry of the catalog that has only tiles (raster or terrain) is drawn by a style of one `raster` or `hillshade` layer.
 
