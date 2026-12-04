@@ -1,0 +1,13 @@
+{
+ "capabilities": {"bstack:options": {"idleTimeout": 300, "video": false, "projectName": "map-jr-gl", "buildName": "bench"}},
+ "devices": [
+  {"name": "iphone13-ios16", "capabilities": {"browserName": "safari", "platformName": "ios", "bstack:options": {"deviceName": "iPhone 13", "osVersion": "16"}}},
+  {"name": "iphone14-ios18", "capabilities": {"browserName": "safari", "platformName": "ios", "bstack:options": {"deviceName": "iPhone 14", "osVersion": "18"}}},
+  {"name": "iphone17-ios26", "capabilities": {"browserName": "safari", "platformName": "ios", "bstack:options": {"deviceName": "iPhone 17", "osVersion": "26"}}},
+  {"name": "ipad10-ios27", "capabilities": {"browserName": "safari", "platformName": "ios", "bstack:options": {"deviceName": "iPad 10th", "osVersion": "27"}}},
+  {"name": "galaxy-m32-a11", "capabilities": {"browserName": "chrome", "platformName": "android", "bstack:options": {"deviceName": "Samsung Galaxy M32", "osVersion": "11.0"}}},
+  {"name": "moto-g71-a11", "capabilities": {"browserName": "chrome", "platformName": "android", "bstack:options": {"deviceName": "Motorola Moto G71 5G", "osVersion": "11.0"}}},
+  {"name": "pixel9-a17", "capabilities": {"browserName": "chrome", "platformName": "android", "bstack:options": {"deviceName": "Google Pixel 9", "osVersion": "17.0"}}},
+  {"name": "galaxy-s24u-a14", "capabilities": {"browserName": "chrome", "platformName": "android", "bstack:options": {"deviceName": "Samsung Galaxy S24 Ultra", "osVersion": "14.0"}}}
+ ]
+}
