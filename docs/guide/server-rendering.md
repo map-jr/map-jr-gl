@@ -30,7 +30,8 @@ or an image that shows the map must show it too.
 
 The SVG links to raster tiles and to the sprite. Set [`inlineImages: true`](../reference/server.md#renderoptions) to
 embed them as data instead, for an SVG that is opened as a file or shown with an `<img>` element.
-[`renderToImage`](#create-an-image) always embeds them and has no `inlineImages`.
+[`renderToImage`](#create-an-image) always embeds them and has no `inlineImages`. The raster tiles of a PMTiles archive
+are always embedded, because a browser cannot load a `pmtiles://` URL.
 
 ## Show the first view before the script runs
 

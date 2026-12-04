@@ -229,7 +229,7 @@ names the option.
 | Name | Type | Description |
 |---|---|---|
 | `svg` | `string` | The SVG document of the render. |
-| `tiles` | `string[]` | The URLs of the tiles of the view. |
+| `tiles` | `string[]` | The URLs of the tiles of the view, except the tiles of a PMTiles archive. |
 | `attribution` | `string[]` | The credits of the sources that a visible layer uses at the zoom of the view, as HTML. |
 <!-- ref:RenderResult:end -->
 
