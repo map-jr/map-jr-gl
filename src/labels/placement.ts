@@ -427,8 +427,8 @@ function squaresInView(tr: Transform, id: TileID, k: number, cover: Map<number, 
  * the anchors in tiles of the level of the map (#2078). 1 without a level, or for a tile of that level or deeper.
  */
 const lift = (l: LabelSrc, level?: number) => level === undefined || l.tz === undefined ? 1 : 2 ** Math.max(0, level - l.tz - Math.log2(l.ov!));
-/** How many squares a side `squaresInView` cuts the tile of the line label `l` into (`f`: see `lift`). */
-const squares = (l: LabelSrc, maxZoom: number, f = 1) => l.tz === undefined ? 1 : Math.min(l.ov! * f, 2 ** Math.max(0, Math.floor(maxZoom) - 4 - l.tz));
+/** How many squares a side `squaresInView` cuts the tile of the line label `l` into (`f`: see `lift`). MapLibre GL JS slices an over-zoomed tile of a vector source only (`LabelSrc.cut`): a GeoJSON tile keeps its whole over-scaling (#3086). */
+const squares = (l: LabelSrc, maxZoom: number, f = 1) => l.tz === undefined ? 1 : Math.min((l.cut ? l.ov! : 1) * f, 2 ** Math.max(0, Math.floor(maxZoom) - 4 - l.tz));
 
 /** The most labels that the anchors along the lines of one tile layer make. Tiles come from other parties, and a line of many short turns with a small `symbol-spacing` could otherwise make millions. */
 export const MAX_LINE_ANCHORS = 20000;
