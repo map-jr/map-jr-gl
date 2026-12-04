@@ -674,7 +674,7 @@ for (const renderer of renderers) {
         // A worker from a blob URL that the page revokes at once loads under NO_WORKER_WEBGL and NO_OFFSCREENCANVAS (#3090).
         check(`[${renderer}] a worker from a revoked blob URL loads (the worker wrapper of test/launch.mjs, #3090)`, await page.evaluate(() => new Promise(resolve => {
             const u = URL.createObjectURL(new Blob(['postMessage(1)'], {type: 'text/javascript'})), w = new Worker(u);
-            URL.revokeObjectURL(u); w.onmessage = () => resolve(true); w.onerror = e => { e.preventDefault(); resolve(false); };
+            URL.revokeObjectURL(u); w.onmessage = () => resolve(true); w.onerror = e => { e.preventDefault(); resolve(e.message); };
         })));
 
         // A new height of the ground under the camera is not a movement (#436). 3D terrain that is switched on gives the
@@ -6795,7 +6795,7 @@ for (const renderer of ['worker', 'main']) {
             const probe = trustedTypes.createPolicy('probe', {createScriptURL: s => s});
             const gl = await new Promise(resolve => {
                 const w = new Worker(probe.createScriptURL(URL.createObjectURL(new Blob(['postMessage(typeof OffscreenCanvas !== "undefined" && !!new OffscreenCanvas(1, 1).getContext("webgl2"))'], {type: 'text/javascript'}))));
-                w.onmessage = e => { resolve(e.data); w.terminate(); }; w.onerror = e => { e.preventDefault(); resolve(false); };
+                w.onmessage = e => { resolve(e.data); w.terminate(); }; w.onerror = e => { e.preventDefault(); resolve(e.message); };
             });
             const lib = await import('/dist/map-jr-gl.js'), compat = await import('/dist/map-jr-gl-maplibre-compat.js'), {navigation} = await import('/dist/controls.js');
             const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}]};
