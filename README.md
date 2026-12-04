@@ -72,7 +72,7 @@ Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/mapl
 |---|---:|---:|---:|---|
 | MapLibre expression tests | 582 of 583 | 582 of 583 | 100.0% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
 | Methods of the MapLibre `Map` class | 139 of 139 | — | 100.0% | [Map methods](docs/reference/maplibre-differences.md#map-methods) |
-| Properties of the MapLibre style specification | 234 of 244 | 233 of 244 | 98.3% (+5) | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
+| Properties of the MapLibre style specification | 234 of 244 | 233 of 244 | 98.7% (+5) | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
 | MapLibre plugins, run in a browser | 17 of 17 | — | 100.0% | [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) |
 | Plugins and frameworks, read from npm | 25 of 27 | — | 92.6% | [Each package](docs/ecosystem.md#each-package) |
 | Example pages of the MapLibre documentation | 138 of 142 | — | 97.2% | [Example pages](docs/ecosystem.md#the-example-pages-of-maplibre-gl-js) |

@@ -68,7 +68,7 @@
       "passing": 234,
       "total": 244,
       "maplibre": 233,
-      "both": 229,
+      "both": 230,
       "plus": 5,
       "details": {
         "text": "Tests against MapLibre GL JS",
