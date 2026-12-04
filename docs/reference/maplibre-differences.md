@@ -121,6 +121,11 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ## What is different
 
+### `setNow` and the clock of the map
+
+- **MapLibre GL JS:** `setNow(ms)` freezes the clock of the map, so each frame is deterministic, and `now()` and `isTimeFrozen()` follow it.
+- **This library:** `@map-jr/map-jr-gl/maplibre-compat` exports the four functions. Only `now()` and `isTimeFrozen()` follow the frozen time. The animations of the map keep running, and `setNow` warns once in the development build. A plugin that captures frames of a frozen map (such as `maplibre-gl-video-export`) does not get deterministic frames.
+
 ### The attribution after a change of the global state
 
 - **MapLibre GL JS:** A source appears in the attribution when a `visibility` expression of the global state shows its layers. When the state hides them again, the source stays in the attribution until the next change of a source (MapLibre GL JS 6.17).
