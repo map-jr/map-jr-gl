@@ -573,7 +573,7 @@ void main() {
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `render`), or one of the
  * layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief';
+type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -775,6 +775,8 @@ export class GLRenderer {
     private groundTile?: TileID;
     /** The part of the globe (globe.ts), once a frame has shown the globe: the renderer takes the code of its shaders from it. */
     private globeCode?: typeof import('../geo/globe.ts');
+    /** The debug drawing of the compat entry, once a map has turned it on (debug-draw.ts, which loads on demand). */
+    debug?: import('./debug-draw.ts').Debug;
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
     private globeMesh?: {vao: WebGLVertexArrayObject; main: number; side: number; pole: number};
     private quad: WebGLVertexArrayObject;
@@ -865,6 +867,7 @@ export class GLRenderer {
     /** `globe`: the code of the globe (`GLOBE_GLSL` of globe.ts), for the variant of a program for the globe. */
     private link(vs: string, fs: string, globe?: string): Program {
         const gl = this.gl, prog = gl.createProgram()!;
+        if (this.debug?.linked) fs = this.debug.code.overdrawFs(fs);
         const shaders = ([[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const).map(([type, src]) => {
             const s = gl.createShader(type)!;
             gl.shaderSource(s, HEAD + (globe ? '#define GLOBE\n' + src.replace('GLOBE_GLSL', () => globe) : src));
@@ -1981,12 +1984,14 @@ export class GLRenderer {
         this.dropRamps(s.layers);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        this.debug?.code.begin.call(this);
         // (The pictures of the ground tiles are flat, also on the globe: only the mesh that shows them is on the sphere.)
         this.globe = undefined;
         const behind = s.terrain ? s.terrain.code.updateDrapes.call(this, s) : false;
         this.globe = s.globe;
         gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-        gl.clearColor(0, 0, 0, 0);
+        // (The overdraw view starts from black, as in MapLibre GL JS.)
+        gl.clearColor(0, 0, 0, +!!this.debug?.linked);
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.current = null;
         this.extrusionDepth = false;
@@ -2048,6 +2053,7 @@ export class GLRenderer {
 
         // (The halo of the globe is in the part of the globe, #2596.)
         if (s.globe && s.sky) this.globeCode!.drawHalo.call(this, s);
+        this.debug?.code.end.call(this, s);
         gl.bindVertexArray(null);
         const fading = this.fading; this.fading = false;
         return behind || fading;
