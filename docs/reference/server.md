@@ -69,6 +69,10 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | [`bounds`](#bounds-and-padding) | `LngLatBoundsInput` | | A box `[west, south, east, north]` to fit into the view. |
 | [`padding`](#bounds-and-padding) | `PaddingInput` | `0` | Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`. |
 | `fitMaxZoom` | `number \| null` | `maxZoom` of `renderFirstView`, else 22 | The highest zoom of the fit to `bounds`, as `initialView.fitMaxZoom` of the description. |
+| `viewPadding` | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the view that the map keeps free, as `padding` of the description: one number, or `{top, right, bottom, left}`. |
+| `renderWorldCopies` | `boolean \| null` | `true` | Whether copies of the world are drawn beside it, as `renderWorldCopies` of the description. |
+| `maxBounds` | `LngLatBoundsInput \| null` | | A box that the view cannot leave, as `maxBounds` of the description: `[[west, south], [east, north]]` or `[west, south, east, north]`. |
+| `centerElevation` | `number \| null` | `0` | The height of the center of the view in meters above sea level, as `centerElevation` of the description. |
 | `width` **required** | `number` | | The width of the render in CSS pixels. |
 | `height` **required** | `number` | | The height of the render in CSS pixels. |
 | [`images`](#images) | `Record<string, string \| {image: string; width?: number; height?: number}>` | | Images for the style layers, by name: an SVG document as a string, or `{image, width, height}` with the size in CSS pixels. |
@@ -111,6 +115,9 @@ With `bounds`, the renderer fits the box into the view and uses neither `center`
 them out. `padding` is the space in CSS pixels that the box keeps from each side. The fit zooms in up to `fitMaxZoom`,
 else up to `maxZoom` of `renderFirstView`, else up to 22, as the map fits `initialView.bounds` up to `fitMaxZoom` or
 else `maxZoom` of the description. Pass the same values as the description, so that the first view and the map agree.
+
+`padding` here is `initialView.fitPadding` of the description. The option for `padding` of the description is
+`viewPadding`: it moves the center of the view, and the box fits into the part that it leaves free.
 
 ```js
 import {renderToSVG} from '@map-jr/map-jr-gl/server';
@@ -415,7 +422,8 @@ Turns a description (`MapDescription`) into the options of [`renderFirstView`](#
 passes its description once: `renderFirstView(firstViewOptions(description))`. The function reads the same fields as
 [`renderElement`](#renderelement) and the Vue component do:
 
-- the view: `initialView` and `view`, with the `bounds` of `initialView` when `view` is not set;
+- the view: `initialView` and `view`, with the `bounds` of `initialView` when `view` is not set, and `padding`,
+  `renderWorldCopies`, `maxBounds` and `centerElevation`;
 - the content: `style`, `images`, `sources`, `layers`, `terrain`, `sprite`, `data`, `fontFamily`, `colorScheme` and
   `globalState`;
 - the first view: `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution`.
@@ -456,12 +464,13 @@ Returns the markup of the element `<map-jr>` of `@map-jr/map-jr-gl/element`, wit
 The element has an attribute for each field of the description that has one. The page sets each other field, such
 as `layers`, `data` or a style object, as a property of the element, with the same value. The render uses `style`,
 the view of `view` or `initialView`, `sources`, `layers`, `terrain`, `sprite`, `data`, `images`, `fontFamily`,
-`colorScheme`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution` of the description,
+`colorScheme`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection`, `attribution`, `padding`,
+`renderWorldCopies`, `maxBounds` and `centerElevation` of the description,
 so the first view has its controls (see [`renderFirstView`](#renderfirstview)).
 
 The element has no attribute for `bounds`. When `initialView` has `bounds` and the description has no `view`, the
-element gets the attributes `center` and `zoom` of the view that fits `bounds` and `fitPadding` into `width` by
-`height`, up to `fitMaxZoom` or else `maxZoom`, so the map starts at the view of the first view. A property `initialView` that the page sets on the element
+element gets the attributes `center` and `zoom` of the view that fits `bounds` and `fitPadding` into the part of `width` by
+`height` that `padding` leaves free, up to `fitMaxZoom` or else `maxZoom`, so the map starts at the view of the first view. A property `initialView` that the page sets on the element
 overrides these attributes (see [the element](element.md#mapjrelement)).
 
 **Returns** a promise of the markup as a string. When the render fails, the promise resolves to the element without
@@ -581,7 +590,8 @@ The prop `:attribution="false"` overrides `attribution` and shows none.
 
 The render uses the props `map-style`, `initial-view`, `view`, `sources`, `layers`, `terrain`, `sprite`, `data`,
 `images`, `font-family`, `color-scheme`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`, `max-pitch`,
-`projection` and `attribution`, including `fitPadding` and `fitMaxZoom` of `initial-view`.
+`projection`, `attribution`, `padding`, `render-world-copies`, `max-bounds` and `center-elevation`, including `fitPadding` and
+`fitMaxZoom` of `initial-view`.
 
 The React component of `@map-jr/map-jr-gl/react` has the prop `firstView`: `html` of the result of `renderFirstView`. The
 component reads it in its first render only.

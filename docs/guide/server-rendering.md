@@ -178,7 +178,8 @@ Two things go wrong most often:
 - The server and the map have different styles or views. The page then shows one map and replaces it with
   another. Pass the server the same `style`, `sources`, `layers`, `data`, `images`, `colorScheme` and `globalState` as the map. Pass
   `center`, `zoom` and `bearing` of `initialView` as options of the same names, and its `bounds`, `fitPadding` and
-  `fitMaxZoom` as `bounds`, `padding` and `fitMaxZoom`. The Vue component
+  `fitMaxZoom` as `bounds`, `padding` and `fitMaxZoom`. Pass `padding`, `renderWorldCopies`, `maxBounds` and
+  `centerElevation` of the description as `viewPadding`, `renderWorldCopies`, `maxBounds` and `centerElevation`. The Vue component
   and `renderElement` pass all of them themselves, and `firstViewOptions(description)` does the same for a page that
   calls `renderFirstView` (see [Show the first view before the script runs](#show-the-first-view-before-the-script-runs)).
 - The element of the map has no `position`. The first view is positioned at `inset: 0`, so the element needs

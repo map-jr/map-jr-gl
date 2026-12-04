@@ -2077,6 +2077,14 @@ The text of every label that the map places at one time must fit in one glyph at
 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so some labels are not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.
 ```
 
+## E3184
+
+`Warning` `Server renderer`
+
+```text
+server render: "centerElevation" is <ce>, which is not a number. The center is drawn at sea level. Pass a number of meters, or leave it out.
+```
+
 ## E10017
 
 `Warning` `Both entries`
