@@ -2090,6 +2090,62 @@ export class Engine {
         // (The raster tiles that only the pictures of the ground draw are not in the loop below.)
         if (ground && this.groundWaits) complete = false;
         if (this.globeWait && !this.tr.globe?.holdGlobe.call(this, wanted, frameNo)) complete = false;
+        // The tiles of the view at the end of the movement under way, requested at its start (#361). A few at most per
+        // source, the nearest to the center of that view first. When a newer movement starts, the tiles of the older one
+        // that were not requested yet are not requested, and those on their way finish and stay in the cache.
+        const aim = this.target;
+        const prefetch = (source: string, ground: boolean) => {
+            if (!aim) return;
+            const src = this.style.sources[source];
+            let n = 0;
+            for (const id of aim.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source])) {
+                const key = source + '|' + id.key;
+                if (wanted.has(key)) continue;
+                if (++n > PREFETCH_TILES) break;
+                wanted.add(key);
+                const t = this.tiles.get(key);
+                if (!t) { this.request(source, id, key); const made = this.tiles.get(key); if (made) { made.used = -1; this.early.add(key); } } else if (t.state !== 'loading') t.used = frameNo;
+            }
+        };
+        const drawn = (source: string) => this.layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && (!terrain || !this.terrainCode || l.type === 'symbol' || l.type === 'fill-extrusion' || l.type === 'circle' || l.type === 'heatmap'));
+        const cover = (source: string) => {
+            const src = this.style.sources[source], ground = this.style.terrain?.source === source;
+            return tr.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+        };
+        const ready = (t?: TileState) => t?.state === 'ok' && !t.missing;
+        // The places where a source draws nothing yet because it has no loaded tile there, not even one of a lower
+        // zoom, and whose layers start at this zoom (`water_us` with `minzoom` 7, which takes over the features
+        // that `water` filters out from zoom 7). There, the other sources keep their loaded tiles of the lower zoom
+        // until it has its tiles, so that the features are drawn by one of the two layers all the time (#3098).
+        const ideals = new Map<string, TileID[]>(), blank: {source: string; z: number; x: number; y: number}[] = [];
+        for (const source in this.style.sources) {
+            const src = this.style.sources[source];
+            if (src.coordinates || !drawn(source)) continue;
+            const ideal = cover(source);
+            ideals.set(source, ideal);
+            // (Only a source whose layers or tiles start less than one zoom level below the view: a pan to a place
+            // whose tiles of one source have not loaded yet holds back no other source.)
+            if (src.minzoom <= tr.zoom - 1 && !this.layers.some(l => l.source === source && l.visible && l.minzoom > tr.zoom - 1 && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) continue;
+            for (const id of ideal) {
+                const t = this.tiles.get(source + '|' + id.key);
+                if (t && t.state !== 'loading') continue;
+                let z = id.z;
+                while (z > src.minzoom && !ready(this.tiles.get(`${source}|${z - 1}/${id.x >> id.z - z + 1}/${id.y >> id.z - z + 1}`))) z--;
+                if (z === src.minzoom) blank.push({source, z: id.z, x: id.x, y: id.y});
+            }
+        }
+        // (A tile of another source is held back where it overlaps such a place, when a loaded tile of a lower zoom
+        // than that place can stand in for it.)
+        const heldBack = (source: string, k: string) => {
+            if (!blank.length) return false;
+            const [z, x, y] = k.split('/').map(Number);
+            for (const b of blank) {
+                if (b.source === source || z < b.z) continue;
+                if (x >> z - b.z !== b.x || y >> z - b.z !== b.y) continue;
+                for (let pz = b.z - 1; pz >= 0; pz--) if (ready(this.tiles.get(`${source}|${pz}/${x >> z - pz}/${y >> z - pz}`))) return true;
+            }
+            return false;
+        };
         const view: string[] = [];
         for (const source in this.style.sources) {
             // Skip sources nothing visible draws from at this zoom (e.g. low-zoom relief imagery when zoomed in). With 3D
@@ -2097,11 +2153,16 @@ export class Engine {
             // only labels, buildings, circles and heatmaps are drawn from the tiles of the view. (Without this, the elevation tiles for relief
             // shading were loaded two times, at two sets of zoom levels.) While the code of 3D terrain loads, the flat layers ask for
             // the tiles of the view, so that they do not wait behind the elevation tiles of `demFirst` (#1849).
-            if (!this.layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && (!terrain || !this.terrainCode || l.type === 'symbol' || l.type === 'fill-extrusion' || l.type === 'circle' || l.type === 'heatmap'))) {
+            if (!drawn(source)) {
                 // (Tiles on their way stay on their way: a page that hides a layer for a moment and shows it again, to
                 // load one layer after another, does not start again each time.)
                 // Its tiles for the view are kept too, so that the layer is there at once when the page shows it.
                 const src = this.style.sources[source];
+                // A source whose layers start at the zoom where the movement ends (a layer of `minzoom` 7 that takes
+                // over the features of another source there) has its tiles requested too, as the drawn sources do:
+                // otherwise the other source shows its tiles of that zoom first, without those features, and the
+                // background shows until the tiles of this source arrive (#3098).
+                if (aim && !src.coordinates && this.layers.some(l => l.source === source && l.visible && aim.zoom >= l.minzoom && aim.zoom < l.maxzoom && (!terrain || !this.terrainCode || l.type === 'symbol' || l.type === 'fill-extrusion' || l.type === 'circle' || l.type === 'heatmap'))) prefetch(source, this.style.terrain?.source === source);
                 if (!src.coordinates && this.layers.some(l => l.source === source)) for (const id of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, src.type === 'raster' || src.type === 'raster-dem', this.lod[source])) {
                     const key = source + '|' + id.key, t = this.tiles.get(key);
                     if (t) { t.used = frameNo; wanted.add(key); }
@@ -2113,7 +2174,7 @@ export class Engine {
             // (The elevation source of 3D terrain has the tiles of `viewCover` also while the map is seen from above and the
             // ground is flat: relief shading then looks the same as on a tilted map, and a tilt loads no other tiles.)
             const ground = this.style.terrain?.source === source;
-            const ideal = tr.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source]);
+            const ideal = ideals.get(source) ?? cover(source);
             if (this.tap) for (const id of ideal) view.push(source + '|' + id.key);
             for (const id of ideal) {
                 const key = source + '|' + id.key;
@@ -2170,24 +2231,10 @@ export class Engine {
                     }
                 }
             }
-            // The tiles of the view at the end of the movement under way, requested at its start (#361). A few at most per
-            // source, the nearest to the center of that view first. When a newer movement starts, the tiles of the older one
-            // that were not requested yet are not requested, and those on their way finish and stay in the cache.
-            const aim = this.target;
-            if (aim) {
-                let n = 0;
-                for (const id of aim.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source])) {
-                    const key = source + '|' + id.key;
-                    if (wanted.has(key)) continue;
-                    if (++n > PREFETCH_TILES) break;
-                    wanted.add(key);
-                    const t = this.tiles.get(key);
-                    if (!t) { this.request(source, id, key); const made = this.tiles.get(key); if (made) { made.used = -1; this.early.add(key); } } else if (t.state !== 'loading') t.used = frameNo;
-                }
-            }
+            prefetch(source, ground);
             const get = (k: string) => {
                 const t = this.tiles.get(source + '|' + k);
-                if (t?.state !== 'ok' || t.missing) return undefined;
+                if (t?.state !== 'ok' || t.missing || heldBack(source, k)) return undefined;
                 t.used = frameNo;
                 if ((t.stale || t.stateStale) && !t.rebuilding) {
                     // A tile of another zoom level standing in for a missing one: bring its data up to date as well, in
