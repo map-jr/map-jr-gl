@@ -17,6 +17,10 @@ const vectors = [
     '<style>@import url(https://example.com/x.css);</style>', '<rect width="1" height="1" fill="url(https://example.com/a.svg#p)"/>',
     '<rect width="1" height="1" style="fill:u\\72l(https://example.com/a.svg#p)"/>', '<rect width="1" height="1" style="fill:&#117;rl(https://example.com/a.svg#p)"/>',
     '<!DOCTYPE svg [<!ENTITY x "<script>window.ran=1</script>">]><text>&x;</text>', '<![CDATA[<script>window.ran=1</script>]]>', '<?xml-stylesheet href="https://example.com/x.css"?>',
+    // (A CSS function that loads an image by a string: each of these makes Chromium, Firefox and WebKit request the URL.)
+    ...['mask-image:image-set(&quot;https://example.com/x&quot; 1x)', "mask:-webkit-image-set('https://example.com/x' 1x)", 'cursor:image-set(&quot;https://example.com/x&quot; 1x),auto',
+        'mask-image:url(#a),image-set(&quot;https://example.com/x&quot; 1x)', 'mask-image:src(&quot;https://example.com/x&quot;)', 'mask-image:image(&quot;https://example.com/x&quot;)',
+        'mask-image:cross-fade(&quot;https://example.com/x&quot; 50%, red)', 'mask-image:IMAGE-SET(&quot;https://example.com/x&quot; 1x)'].map(s => `<rect width="1" height="1" style="${s}"/>`),
     '<rect width="1" height="1" x="1" x="2"/>', '<title>a</title></g></svg><script>window.ran=1</script>',
 ];
 const square = '<rect width="10" height="10" fill="#f00"/>';
@@ -41,6 +45,17 @@ test('the drawing elements and attributes stay as they were, an image may load a
     assert.equal(cleanSVG('<g></rect><rect a="1>2"/></g>'), '<g><rect/></g>');
 });
 
+test('the rules of a class of a <style> go into the style of its elements, and no rule styles the page', () => {
+    // (An export of Illustrator colors by classes. A <style> in a page would style the whole page: body, and the class st0 of the site.)
+    const left = new Set<string>();
+    assert.equal(cleanSVG('<style type="text/css">\n\t.st0{fill:#E30613;}\n\t.st1{fill:#fff;stroke:#000}\n</style><circle class="st0" r="9"/><rect class="st0 st1" style="stroke-width:2"/>', left),
+        '<circle class="st0" r="9" style="fill:#E30613;;"/><rect class="st0 st1" style="fill:#E30613;;fill:#fff;stroke:#000;stroke-width:2"/>');
+    assert.deepEqual([...left], []);
+    // (A rule of another selector, and a rule that loads from another host, are left out with the warning.)
+    assert.equal(cleanSVG('<style><![CDATA[body{display:none} .a,.b{fill:red} .c{mask-image:image-set("https://example.com/x" 1x)} @media x{.a{fill:blue}}]]></style><g class="b c"/>', left), '<g class="b c" style="fill:red;"/>');
+    assert.deepEqual([...left], ['<style>']);
+});
+
 test('renderToSVG writes an image of images and of the style without any of the vectors (#3227)', async (t) => {
     t.mock.method(console, 'warn', () => {});
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${vectors.join('')}${square}</svg>`;
@@ -56,7 +71,7 @@ test('renderToSVG writes an image of images and of the style without any of the 
 
 test('cleaning is linear in the size of the markup on hostile input', () => {
     const time = (part: string, n: number) => { const s = part.repeat(n), t0 = performance.now(); cleanSVG(s); return performance.now() - t0; };
-    for (const part of ['<g a="', '<g ', '<!--', '<!-- -->', '< ', '<g a="1" ', '&#', '<x>', '"\'', '<rect style="url(', ' ', '<!x [>', '<![', '<?x ']) {
+    for (const part of ['<g a="', '<g ', '<!--', '<!-- -->', '< ', '<g a="1" ', '&#', '<x>', '"\'', '<rect style="url(', ' ', '<!x [>', '<![', '<?x ', '<', '<g', '<style>.a{', '<style>.a{b:c}</style><g class="a a"/>']) {
         cleanSVG(part.repeat(1000));
         const small = time(part, 25_000), large = time(part, 100_000);
         // (Four times the length takes about four times as long; a quadratic cost would take sixteen times.)
@@ -68,7 +83,7 @@ test('renderToSVG warns once for an image of which it leaves out parts, and not 
     const warn = t.mock.method(console, 'warn', () => {});
     const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [['a', -20], ['b', 20], ['a', 0]].map(([i, x]) => ({type: 'Feature', geometry: {type: 'Point', coordinates: [x, 0]}, properties: {i}}))}}},
         layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': ['get', 'i'], 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]};
-    const images = {a: '<svg viewBox="0 0 10 10"><style>.c{fill:red}</style><rect class="c" width="10" height="10" onload="x()"/></svg>',
+    const images = {a: '<svg viewBox="0 0 10 10"><style>.c{fill:red} rect{fill:red}</style><rect class="c" width="10" height="10" onload="x()"/></svg>',
         b: '<svg viewBox="0 0 10 10"><title>b</title><metadata>m</metadata><g inkscape:label="l" data-x="1" aria-hidden="true"><rect width="10" height="10"/></g></svg>'};
     await renderToSVG({style, images, center: [0, 0], zoom: 2, width: 300, height: 200, fetch: async () => new Response('', {status: 404})});
     assert.deepEqual(warn.mock.calls.map(c => String(c.arguments[0])), ['[map-jr-gl] E3227 server render: the image "a" is drawn without <style>, onload of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.']);

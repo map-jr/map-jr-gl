@@ -147,9 +147,13 @@ writes only the parts of an SVG image that draw, and nothing of it can run scrip
 - It leaves out every other element with its content: `script`, `style`, `foreignObject`, `a`, `title`, `desc`, the
   animations (`animate`, `set` and the others), `iframe`, `embed`, `object`, any HTML element, and a name that has a
   prefix (`svg:script`) or another case (`SCRIPT`).
+- A `style` element in a page styles the whole page, so the server does not write it. It writes each rule of a
+  class (`.st0 { fill: #e30613 }`, as Adobe Illustrator exports it) into the `style` attribute of each element of
+  that class. It leaves out the other rules (`path { … }`, `@media`), with the warning.
 - It keeps the geometry and presentation attributes, `id`, `class` and `style`. It leaves out the event handlers
   (`onload` and the others), `xmlns` and every attribute that it does not know.
-- It leaves out an attribute whose value has a `url()` that does not refer to an `#id` of the image, or a CSS escape.
+- It leaves out an attribute whose value has a `url()` that does not refer to an `#id` of the image, a CSS function
+  that loads an image by a string (`image-set()`, `image()`, `src()` and `cross-fade()`), or a CSS escape.
 - `href` and `xlink:href` (written as `href`) refer to an `#id`. In `image`, they can also refer to an image by an
   `http:`, `https:`, `data:image/` or relative URL, which the browser of the visitor requests. Any other `href` is left
   out.
@@ -241,7 +245,8 @@ When a time limit ends, the renderer aborts the request. A time of `0` sets no l
 Each name of `allowHosts` is compared with the complete host name of the URL, without the port and the scheme.
 `example.com` does not allow `tiles.example.com`. `allowHosts` compares names only, and not the IP address of a
 name. Without `inlineImages`, the SVG links to raster tiles and to the sprite, which the browser of the visitor
-loads, and `allowHosts` does not check these links.
+loads, and `allowHosts` does not check these links. The URL of an `<image>` inside an SVG image stays a link with
+`inlineImages` too, and `allowHosts` does not check it either.
 
 A negative number, or a host name with a scheme, a port, a path, an `@` or an IPv6 address in brackets, makes the render reject with a message that
 names the option.
