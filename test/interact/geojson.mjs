@@ -1,6 +1,7 @@
 // The checks of GeoJSON sources: setData, updateData, layer events, sourcedata of tiles, style edits.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {out, check} from './setup.mjs';
+import {browserName} from '../launch.mjs';
 
 export default async function geojson({page, mode}) {
     // GeoJSON source added at runtime, hit through a layer-scoped click, then replaced with setData.
@@ -112,6 +113,8 @@ export default async function geojson({page, mode}) {
     // A reload of an expired vector tile that the server answers with 304 (not modified) fires no `sourcedata` with
     // `tile`, as in MapLibre GL JS (#2136). (`?etag` of the demo server gives the tile `max-age=1` and an `ETag`, and
     // answers the reload with 304; the browser gives that as a 200 with the same `ETag`. The check waits for two reloads.)
+    // Ours must fire none in every browser. MapLibre GL JS fires `0/0/0` for each reload in WebKit, so the comparison with
+    // it holds in the other browsers only.
     {
         const run = lib => page.evaluate(async ([lib, mode]) => {
             const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
@@ -129,7 +132,7 @@ export default async function geojson({page, mode}) {
             return (idle && first ? '' : 'no first load: ') + tiles.slice(first).join();
         }, [lib, mode]);
         const ours = await run('ours'), ml = await run('ml');
-        check(`[${mode}] maplibre-compat: a reload of an expired tile that answers 304 fires no sourcedata with a tile, as MapLibre GL JS (#2136)`, ours === '' && ours === ml, JSON.stringify({ours, ml}));
+        check(`[${mode}] maplibre-compat: a reload of an expired tile that answers 304 fires no sourcedata with a tile, as MapLibre GL JS (#2136)`, ours === '' && (browserName === 'webkit' || ours === ml), JSON.stringify({ours, ml}));
     }
     // updateData on a source whose data is a URL: two diffs in a row both apply, and a newer setData is kept (#83).
     const urlDiff = await page.evaluate(async () => {

@@ -42,12 +42,12 @@ export async function openDemo(mode, errors) {
     // CPU_THROTTLE=4 slows the CPU of the page four times (Chromium only), as a loaded CI runner does (#328).
     if (process.env.CPU_THROTTLE) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', {rate: Number(process.env.CPU_THROTTLE)});
     page.on('pageerror', e => errors.push(e.message));
-    // (The browser's own line for a 404 that a test asks for on purpose, from `/no-such-…`, can come after that test.)
+    // (The browser's own line for a 404 that a test asks for on purpose, from `/no-such-…` or from `/sparse<number>-…`, can come after that test.)
     // (WebKit keeps a context that loseContext() released on its list of active contexts until the canvas is collected,
     // so a page that makes and removes more than 16 maps gets these two lines from WebKit itself, about contexts that
     // the library has already lost; #776.)
     const webkitList = m => browserName === 'webkit' && /too many active WebGL contexts|loseContext: context already lost/.test(m.text());
-    page.on('console', m => { if (m.type() === 'error' && !webkitList(m) && !(m.text().startsWith('Failed to load resource') && (m.location().url?.includes('/no-such-') || m.location().url?.endsWith('/favicon.ico')))) errors.push(m.text() + (m.location().url ? ' (' + m.location().url + ')' : '')); });
+    page.on('console', m => { if (m.type() === 'error' && !webkitList(m) && !(m.text().startsWith('Failed to load resource') && (m.location().url?.includes('/no-such-') || /\/sparse\d+-/.test(m.location().url ?? '') || m.location().url?.endsWith('/favicon.ico')))) errors.push(m.text() + (m.location().url ? ' (' + m.location().url + ')' : '')); });
     await page.goto(`${origin}/?renderer=${mode}`);
     await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
     // (An area starts when the demo map has its tiles and stands still, as it did for the checks after the first ones when
