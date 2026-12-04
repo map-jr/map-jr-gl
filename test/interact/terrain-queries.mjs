@@ -129,6 +129,36 @@ export default async function terrainQueries({page, mode, decodes}) {
         check(`[${mode}] 3D terrain: fill-translate across a tile edge draws as without terrain, whole and in the same place (#2013)`,
             r.flat.n > 1000 && Math.abs(r.terrain.n - r.flat.n) < r.flat.n * 0.03 && Math.hypot(r.terrain.x - r.flat.x, r.terrain.y - r.flat.y) < 2, JSON.stringify(r));
     }
+    // #3093: with 3D terrain on flat ground (0 m), a checkerboard of squares of 4 px is as dark as without terrain (0.349
+    // and 0.341). The picture of a ground tile has 1024 pixels a side, as in MapLibre GL JS. With a smaller picture, the
+    // antialiased edge of each square was wider on the screen, and the board was darker (0.32).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const shot = (map, w, h) => new Promise(r => { map.once('render', () => { const k = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d'); k.drawImage(map.getCanvas(), 0, 0, w, h); r(k.getImageData(0, 0, w, h).data); }); map.triggerRepaint(); });
+            const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(128,0,0)'; g.fillRect(0, 0, 256, 256); // 0 m in the terrarium encoding
+            const squares = [], s = 0.0125;
+            for (let i = -56; i < 56; i++) for (let j = -48; j < 48; j++) if ((i + j) & 1) squares.push([[[i * s, j * s], [i * s + s, j * s], [i * s + s, j * s + s], [i * s, j * s + s], [i * s, j * s]]]);
+            const dark = async terrain => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:60'}));
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: [c.toDataURL('image/png')], encoding: 'terrarium', tileSize: 256, maxzoom: 4},
+                    sq: {type: 'geojson', data: {type: 'MultiPolygon', coordinates: squares}}},
+                    ...(terrain ? {terrain: {source: 'dem'}} : {}), layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'sq', type: 'fill', source: 'sq', paint: {'fill-color': '#000'}}]};
+                const map = new mod.Map({container: el, style, center: [0, 0], zoom: 7.95, renderer, attributionControl: false, fadeDuration: 0});
+                try {
+                    await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "3D terrain: a checkerboard of fills is as dark as without terrain"')), 30000); });
+                    const d = await shot(map, 500, 400);
+                    let sum = 0;
+                    for (let i = 0; i < d.length; i += 4) sum += d[i];
+                    return Math.round(sum / (d.length / 4) / 255 * 1000) / 1000;
+                } finally { map.remove(); el.remove(); }
+            };
+            return {flat: await dark(false), terrain: await dark(true)};
+        }, mode);
+        check(`[${mode}] 3D terrain: a checkerboard of fills is as dark as without terrain (#3093)`, r.flat > 0.3 && r.flat < 0.4 && Math.abs(r.terrain - r.flat) < 0.012, JSON.stringify(r));
+    }
     // #670: on a tilted map queryRenderedFeatures finds a circle where it is drawn: smaller far from the camera
     // (circle-pitch-scale: map), and an ellipse on the ground with circle-pitch-alignment: map. Both the array and the promise.
     {

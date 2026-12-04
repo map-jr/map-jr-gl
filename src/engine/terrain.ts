@@ -88,11 +88,8 @@ export function fillMesh(this: any, data: Float32Array, id: TileID) {
 /** 3D terrain: the straight-down view of one ground tile, and the source tiles that are drawn into its picture. */
 export function groundSources(this: any, id: TileID, zt: number, stamp: string) {
     const n = 2 ** id.z, view = new Transform(), keys: string[] = [];
-    // The view has the zoom of the pictures (see terrainTiles), so that a width in pixels is one of the map. The
-    // texture has the size of the tile three quarters of the way through the level of the map (`px`), a little above the
-    // tile's own: it is shown at up to twice its size before finer tiles take over.
+    // The view has the zoom of the pictures (see terrainTiles), so that a width in pixels is one of the map.
     view.width = view.height = TILE_SIZE * 2 ** (zt - id.z);
-    const px = TILE_SIZE * 2 ** (Math.floor(zt) + 0.75 - id.z);
     view.lng = lngFromMerc((id.x + 0.5) / n); view.lat = latFromMerc((id.y + 0.5) / n); view.zoom = zt;
     const cover = new Transform();
     Object.assign(cover, {lng: view.lng, lat: view.lat});
@@ -144,7 +141,7 @@ export function groundSources(this: any, id: TileID, zt: number, stamp: string) 
     // (A tile that waits to be requested, as contour tiles do while the zoom changes, is not there yet: the picture is not complete.)
     let revs = 0;
     for (const k of keys) { const t = this.tiles.get(k); if (t) { t.used = this.frameNo; revs += t.rev!; } else { revs = NaN; complete = false; } }
-    return {stamp, view, px, items, around, signature, complete, keys, revs, version: this.tilesVersion};
+    return {stamp, view, items, around, signature, complete, keys, revs, version: this.tilesVersion};
 }
 
 /** Whether a layer of the ground is moved by fill-translate or line-translate at the zoom of the pictures. */
@@ -194,7 +191,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         made.used = this.frameNo;
         for (const k of made.keys) wanted.add(k);
         if (!made.complete) this.groundWaits = true;
-        const {view, px, items, around, signature, complete} = made;
+        const {view, items, around, signature, complete} = made;
         // The heights themselves: make sure the elevation tiles for this ground tile are on their way. They are those of
         // `demLevel` that cover the tiles that the view selects for the source (which relief shading of the same source draws),
         // or those tiles themselves where they are coarser. Where the source has no tile at a level (the request failed),
@@ -238,7 +235,7 @@ export function terrainTiles(this: any, wanted: Set<string>): TerrainTile[] {
         mesh.used = this.frameNo;
         // Relief shading that is lit from the viewer's side turns with the map: the picture is drawn again when the
         // map has turned a dozen degrees (the renderer waits until the map is still, see updateDrapes).
-        out.push({id, key: tkey, matrix: tr.tileMatrix4(id), view, px, items, signature, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
+        out.push({id, key: tkey, matrix: tr.tileMatrix4(id), view, items, signature, light: viewLit ? Math.round(tr.bearing / 12) : 0, around, shift: around.size ? shift : '', complete, dem: this.demRef(id), heights: mesh.data, heightsVersion: mesh.version});
     }
     return out;
 }
@@ -319,8 +316,11 @@ export function updateDrapes(this: any, s: Scene) {
     const custom = this.custom?.revision?.() ?? '';
     for (const t of s.terrain!.tiles) {
         let d = this.drapes.get(t.key);
-        // 1024 pixels a side at most (what MapLibre uses): larger pictures cost high-density phones frames for little gain.
-        const full = Math.min(1024, Math.max(64, Math.round(t.px * this.dpr)));
+        // 1024 pixels a side, as MapLibre GL JS draws the picture of a ground tile for elevation tiles of 256 pixels
+        // (`rttSize`), whatever the pixel ratio. The antialiased edge of a fill, one pixel of the picture, then has the
+        // width on the screen that it has there; a smaller picture made a checkerboard of fills darker (#3093). (MapLibre
+        // GL JS takes 2048 for elevation tiles of 512 pixels; larger pictures cost high-density phones frames for little gain.)
+        const full = 1024;
         // A picture that is first made while the camera moves is made at half the size: a quarter of the work for the
         // GPU, which is what limits a zoom on a phone. It is made again at the full size when the camera is still.
         // A picture is also made again when the light in it is out of date. That waits until the camera is still: while

@@ -925,7 +925,7 @@
 "projection/globe/terrain/fill-extrusion": "near",
 "projection/globe/terrain/fill-extrusion-translate": "match",
 "projection/globe/terrain/fill-planet-pitched": "match",
-"projection/globe/terrain/fill-planet-pole": "near",
+"projection/globe/terrain/fill-planet-pole": "match",
 "projection/globe/terrain/fill-planet-solid": "match",
 "projection/globe/terrain/fill-planet-tiles": "match",
 "projection/globe/terrain/fill-planet-tiles-no-background": "match",
