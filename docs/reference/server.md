@@ -264,6 +264,11 @@ when the layer is visible at the zoom of the render. The warning names the id of
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
 
+A line with `line-gradient` is drawn in the colors of the gradient, and not in its `line-color`. SVG has no gradient
+along a path, so the render cuts the line into pieces of one color each: a piece ends at each 64th of the whole line and
+at each stop of a `step` gradient. An `interpolate` gradient therefore shows 64 bands along a line. The dashes of
+`line-dasharray` start again at the start of each piece.
+
 ## A view with pitch
 
 The server renderer draws a view with `pitch` with the projection of the map, so the fills, lines, circles, rasters and
