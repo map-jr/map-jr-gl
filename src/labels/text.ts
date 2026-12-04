@@ -405,17 +405,19 @@ abstract class BaseShaper implements Shaper {
 export class EstimateShaper extends BaseShaper {
     protected line(text: string, font: string, spacing: number): ShapedLine {
         let w = 0, n = 0;
-        const bold = /[6-9]00/.test(font) ? 1.06 : 1, chars: string[] = [], advances: number[] = [];
+        const bold = /[6-9]00/.test(font) ? 1.06 : 1, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
         let scale = 1, largest = 0;
         for (const ch of text) {
             const style = this.styleOf(ch);
             if (style) { scale = style.scale; continue; }
             n++;
             const a = scale * (this.imageGlyph(ch)?.advance ?? (IDEOGRAPH.test(ch) ? EM : /[iljtfr.,:;'|! ]/.test(ch) ? EM * 0.3 : /[mwMW@]/.test(ch) ? EM * 0.85 : /[A-Z0-9]/.test(ch) ? EM * 0.66 : EM * 0.54));
+            // A column of vertical text reads the scale of each glyph (`vertical`).
+            glyphs.push(this.imageGlyph(ch) ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale});
             largest = Math.max(largest, scale); scale = 1;
             w += a; chars.push(ch); advances.push(a * bold);
         }
-        return {text, width: w * bold + spacing * Math.max(0, n - 1), chars, advances, scale: this.styles.length ? largest || 1 : undefined};
+        return {text, width: w * bold + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined};
     }
 }
 

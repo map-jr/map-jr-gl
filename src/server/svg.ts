@@ -352,7 +352,20 @@ export function renderSVG(s: SVGScene): string {
             }
             const rot = turn(l.x, l.y, l.angle, l.frame);
             // Vertical text (`text-writing-mode`): each line is a column, from the right (see `Shaped.columns`).
-            if (shaped.columns) shaped.lines.forEach((line, i) => body.push(`<text x="${num(l.x + (shaped.width / 2 - (i + 0.5) * shaped.lineHeight) * k)}" y="${num(l.y - shaped.height / 2 * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${escapeXML(line.text)}</text>`));
+            if (shaped.columns) shaped.lines.forEach((line, i) => {
+                const col = shaped.columns![i], top = l.y - shaped.height / 2 * k, cx = l.x + (shaped.width / 2 - col.mid) * k;
+                // An image of the column is drawn at its place, and the text between images is a run of its own, as in the browser.
+                let run = '', from = 0;
+                const flush = () => { if (run) body.push(`<text x="${num(l.x + (shaped.width / 2 - (i + 0.5) * shaped.lineHeight) * k)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${escapeXML(run)}</text>`); run = ''; };
+                line.chars.forEach((ch, j) => {
+                    const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
+                    if (name === undefined || ch.length !== 1) { if (!run) from = j; run += ch; return; }
+                    flush();
+                    const w = line.advances[j] * k, h = d ? w * d.height / d.width : r ? w * r.height / r.width : w;
+                    if (d || r) put(name, !d, undefined, cx, top + col.at[j] * k + h / 2, w, h, rot);
+                });
+                flush();
+            });
             else shaped.lines.forEach((line, i) => {
                 const y = l.y + (lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1)) * k;
                 const x = l.x + (l.justify ?? src.justify) * (line.width - shaped.width) / 2 * k;
