@@ -5146,6 +5146,53 @@ for (const renderer of renderers) {
     } catch (e) { check('labels drawn with the canvas, no readback: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// Each texture that the engine fills in parts has defined contents first (#3059): Firefox warns "Texture has not been
+// initialized prior to a partial upload" for a texSubImage2D or copyTexSubImage2D into a texture that texImage2D made
+// with null. The check counts these uploads in the page and in every worker, for each renderer, in a map with labels
+// drawn with the canvas and an image added at runtime, so that it fails in every browser and not only in Firefox.
+{
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.addInitScript(() => {
+            const patch = `(() => { const P = self.WebGL2RenderingContext?.prototype; if (!P) return; const bc = new BroadcastChannel('partial'), open = new WeakSet();
+                const bound = gl => gl.getParameter(gl.TEXTURE_BINDING_2D), image = P.texImage2D;
+                P.texImage2D = function (...a) { const t = bound(this); if (t) { if (a.length === 9 && a[8] == null) open.add(t); else open.delete(t); } return image.apply(this, a); };
+                for (const k of ['texSubImage2D', 'copyTexSubImage2D']) { const f = P[k]; P[k] = function (...a) { const t = bound(this); if (t && open.has(t)) { open.delete(t); bc.postMessage(k + ': ' + (new Error().stack ?? '').split('\\n').slice(1, 3).join(' < ')); } return f.apply(this, a); }; }
+            })();`;
+            (0, eval)(patch);
+            const Real = window.Worker;
+            window.Worker = function (url, opts) {
+                const src = opts?.type === 'module' ? `${patch}\nawait import(${JSON.stringify(String(new URL(url, location.href)))});` : `${patch}\nimportScripts(${JSON.stringify(String(new URL(url, location.href)))});`;
+                return new Real(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})), opts);
+            };
+            window.partial = [];
+            new BroadcastChannel('partial').onmessage = e => window.partial.push(e.data);
+        });
+        await page.goto(`${origin}/style.json`);
+        const out = {};
+        for (const renderer of ['worker', 'main']) {
+            out[renderer] = await page.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl.js');
+                const pin = '<svg viewBox="0 0 24 31"><path fill="#d6453d" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
+                const features = ['Harbor', 'Market', 'Station', 'Library'].map((w, i) => ({type: 'Feature', properties: {name: `${w} ${renderer}`}, geometry: {type: 'Point', coordinates: [-74.02 + i * 0.012, 40.71]}}));
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'names', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'name'], 'text-size': 14, 'icon-image': 'pin', 'text-anchor': 'top', 'icon-anchor': 'bottom', 'text-allow-overlap': true, 'icon-allow-overlap': true}}]};
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+                window.partial = [];
+                const host = lib.createMap(el, {style, images: {pin}, renderer, initialView: {center: [-74.0, 40.71], zoom: 12.5}, attribution: false});
+                const idle = await Promise.race([new Promise(r => host.state.subscribe(s => s.idle, v => v && r(true))), new Promise(r => setTimeout(() => r(false), 20000))]);
+                const used = host.state.get().renderer;
+                await new Promise(r => setTimeout(r, 300));
+                host.destroy(); el.remove();
+                return {idle, used, partial: window.partial};
+            }, renderer);
+        }
+        const ok = r => r.idle && r.partial.length === 0;
+        check('textures that are filled in parts have defined contents first (no texSubImage2D into a texture made with null), with the worker and the main renderer (#3059)',
+            ok(out.worker) && ok(out.main) && out.main.used === 'main', JSON.stringify(out).slice(0, 900));
+    } catch (e) { check('textures filled in parts have defined contents: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 
 // Text of one view that needs more glyphs than the glyph atlas holds (#3046): 9000 different ideographs, about two and
 // a half atlases. The map shows the labels whose text fits, warns once, and is idle. After a pan away and back, the view
