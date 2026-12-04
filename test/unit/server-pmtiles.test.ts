@@ -41,6 +41,19 @@ test('server render embeds a raster tile of a PMTiles archive, with and without 
     }
 });
 
+test('server render draws no image for an empty raster tile of a PMTiles archive (#3185)', async () => {
+    const {fetch} = server(archive(new Uint8Array(0), 2));
+    const style = {version: 8, sources: {r: {type: 'raster', url: 'pmtiles://https://tiles.test/empty.pmtiles', tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]};
+    const {svg} = await renderToSVG({...view, style, fetch});
+    assert.doesNotMatch(svg, /<image/);
+});
+
+test('server render of a vector source with no tile URL outside the view does not throw (#3185)', async () => {
+    const style = {version: 8, sources: {v: {type: 'vector', tiles: [], minzoom: 5}}, layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'water'}]};
+    const {tiles} = await renderToSVG({...view, style, fetch: (async () => new Response(null, {status: 204})) as typeof fetch});
+    assert.deepEqual(tiles, []);
+});
+
 test('server render leaves the tiles of a vector PMTiles archive out of "tiles" (#3185)', async () => {
     const {fetch, asked} = server(archive(new Uint8Array(0), 1));
     const style = {version: 8, sources: {v: {type: 'vector', url: 'pmtiles://https://tiles.test/v.pmtiles'}}, layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'water'}]};

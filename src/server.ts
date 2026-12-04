@@ -382,14 +382,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const ideal = tr.tileCover(src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : src.tileSize, src.type === 'raster'), loaded = new Map<string, TileIR | TileImage>();
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
-        if (v && !src.tiles[0].startsWith(PM_PREFIX)) for (const id of dz ? tr.tileCover(src.minzoom, src.maxzoom, src.tileSize) : ideal) urls.push(tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1));
+        if (v) for (const id of dz ? tr.tileCover(src.minzoom, src.maxzoom, src.tileSize) : ideal) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
         await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i).map(async id => {
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
-            // `pmtiles://` URL. A tile that the archive does not have gets no image.
+            // `pmtiles://` URL. A tile that the archive does not have, or that is empty, gets no image.
             if (src.type === 'raster') {
                 const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, fetchFn);
-                if (pm !== null) loaded.set(id.key, {href: pm ? base64(pm, imageType(pm)) : o.inlineImages ? await dataURI(url) : url});
+                if (pm === false || pm?.length) loaded.set(id.key, {href: pm ? base64(pm, imageType(pm)) : o.inlineImages ? await dataURI(url) : url});
                 return;
             }
             loaded.set(id.key, await builder.loadIR({id: req++, source: name, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
