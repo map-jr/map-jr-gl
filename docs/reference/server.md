@@ -34,8 +34,10 @@ and the sprite.
 **Errors.** The promise rejects in these cases:
 
 - The style, a TileJSON file, a tile or the sprite cannot be loaded, or its HTTP status is not successful. A tile
-  with the status 404 or 204 is an empty tile, and the render continues. With `inlineImages`, the render also loads
-  the image of each `image` source that it draws, and any status that is not successful, 404 included, rejects it.
+  with the status 404 or 204 is an empty tile, and the render continues. This holds for vector tiles, and with
+  `inlineImages` for raster tiles too. With `inlineImages`, the render also loads the image of each `image` source
+  that it draws, and the same rule holds: an image with the status 404 or 204 leaves the source out with the warning
+  E3203, and any other failure rejects the render.
 - A [limit for requests](#limits-for-requests) is reached, or the value of a limit is not valid.
 - A key of `data` is the id of a source that is not a GeoJSON source.
 - `tileZoomOffset` is not a whole number.
