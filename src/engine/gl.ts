@@ -2299,22 +2299,33 @@ export class GLRenderer {
                 // (On the ground of a tilted map the images use the frame of their label, as its glyphs do. While the map
                 // moves, the images of a label with an icon move with its text and its icon, as the icon does above.)
                 const glide = !!s?.moving && !!l.icon, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
+                // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels.
+                const quad = (img: NonNullable<ReturnType<typeof lookup>>, cx: number, cy: number, w: number, h: number) => {
+                    const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
+                    room(54);
+                    for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
+                        const dx = x0 + ux * w, dy = y0 + uy * h;
+                        vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, near && img.pixelRatio === dpr ? still2 : plain);
+                    }
+                };
                 shaped.lines.forEach((line, row) => {
                     if (!line.glyphs?.some(g => g.image)) return;
+                    const col = shaped.columns?.[row];
+                    if (col) {
+                        // Vertical text: the image stands upright, centered across its column, and takes its height down it. It
+                        // starts 3 pixels less 7 units below its place, as in MapLibre GL JS (`getGlyphQuads`).
+                        line.glyphs.forEach((g, j) => {
+                            const img = g.image ? lookup(g.image) : undefined;
+                            if (img && !!img.custom === custom) quad(img, (shaped.width / 2 - col.mid) * k, (col.at[j] - shaped.height / 2 + g.imageHeight! / 2 - 7) * k + 3, g.advance * k, g.imageHeight! * k);
+                        });
+                        return;
+                    }
                     const justify = l.justify ?? l.src.justify;
                     let pen = justify < 0 ? -shaped.width / 2 : justify > 0 ? shaped.width / 2 - line.width : -line.width / 2;
                     const mid = lineMiddle(shaped, row);
                     for (const g of line.glyphs) {
                         const img = g.image ? lookup(g.image) : undefined;
-                        if (img && !!img.custom === custom) {
-                            const w = g.advance * k, h = g.imageHeight! * k, cx = (pen + g.advance / 2) * k, cy = (mid + (g.dy ?? 0)) * k;
-                            const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
-                            room(54);
-                            for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
-                                const dx = x0 + ux * w, dy = y0 + uy * h;
-                                vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, near && img.pixelRatio === dpr ? still2 : plain);
-                            }
-                        }
+                        if (img && !!img.custom === custom) quad(img, (pen + g.advance / 2) * k, (mid + (g.dy ?? 0)) * k, g.advance * k, g.imageHeight! * k);
                         pen += g.advance + l.src.spacing * EM;
                     }
                 });
@@ -2395,11 +2406,18 @@ export class GLRenderer {
             if (shaped.columns) {
                 // Vertical text: as in MapLibre GL JS, a line is a column, and an upright glyph is centered in it on a square of one
                 // em. A glyph on its side (`up` false) is drawn as in horizontal text turned a quarter clockwise.
-                shaped.columns.forEach(({at, up}, i) => {
-                    const mid = (i + 0.5) * shaped.lineHeight - shaped.width / 2;
+                // A glyph of another "font-scale" is centered in its column, as an image is (see `iconQuads`), and sits higher by
+                // the part of its glyph box above one em, as in horizontal text (see `shape`).
+                shaped.columns.forEach(({at, up, mid: m}, i) => {
+                    const mid = m - shaped.width / 2;
                     shaped.lines[i].glyphs!.forEach((g, j) => {
-                        const t = at[j] - shaped.height / 2, x0 = ((up[j] ? -mid - g.advance / 2 : t) + g.left - B) * s, y0 = ((up[j] ? t + 10 + EM * BASELINE : mid + EM * BASELINE) - g.top - B) * s;
-                        if (g.w) glyph(g, l.x, l.y, up[j] ? cos : nx, up[j] ? sin : ny, x0, y0, x0 + g.w * s, y0 + g.h * s, up[j] ? nx : -cos, up[j] ? ny : -sin);
+                        if (!g.w) return;
+                        const k = g.scale ?? 1, t = at[j] - shaped.height / 2, x0 = (up[j] ? -mid - g.advance / 2 + (g.left - B) * k : t + (g.left - B) * k) * s, y0 = ((up[j] ? t + (10 + EM * BASELINE) * k - ((g.file ? 17 + BASELINE * EM : 27.5) - EM) * (k - 1) : mid + EM * BASELINE * k - EM * (k - 1) / 2) - (g.top + B) * k) * s;
+                        const keep = [c0, c1, c2, gamma, haloGamma, hedge];
+                        if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
+                        if (k !== 1) { gamma /= k; haloGamma /= k; if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS; }
+                        glyph(g, l.x, l.y, up[j] ? cos : nx, up[j] ? sin : ny, x0, y0, x0 + g.w * k * s, y0 + g.h * k * s, up[j] ? nx : -cos, up[j] ? ny : -sin);
+                        [c0, c1, c2, gamma, haloGamma, hedge] = keep;
                     });
                 });
                 continue;
