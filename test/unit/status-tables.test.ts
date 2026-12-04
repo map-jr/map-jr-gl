@@ -27,7 +27,7 @@ const noSentences = (text: string, max: number) => { for (const row of cellsOf(t
 const figures = {
     maplibre: '6.17.0', unitTests: {pass: 241, fail: 0},
     sizes: [{file: 'Worker file', bytes: 86341, maplibreBytes: 148480}, {file: 'Server renderer', bytes: 48830, maplibreBytes: null}],
-    compatibility: [{area: 'MapLibre expression tests', passing: 357, maplibre: 582, both: 357, plus: 0, total: 583, details: {text: 'Tests', href: 'docs/development.md#tests'}}, {area: 'Properties', passing: 234, maplibre: 233, both: 229, plus: 5, total: 244, details: {text: 'Tests', href: 'docs/development.md#tests'}}, {area: 'Plugins', passing: 25, total: 27, details: {text: 'Each', href: 'docs/ecosystem.md'}, note: 'A note'}],
+    compatibility: [{area: 'MapLibre expression tests', passing: 357, maplibre: 582, both: 357, plus: 0, total: 583, details: {text: 'Tests', href: 'docs/development.md#tests'}}, {area: 'Properties', passing: 234, maplibre: 233, both: 230, plus: 5, plusNames: ['a-blend', 'sparse'], total: 244, details: {text: 'Tests', href: 'docs/development.md#tests'}}, {area: 'Plugins', passing: 25, total: 27, details: {text: 'Each', href: 'docs/ecosystem.md'}, note: 'A note'}],
 };
 
 test('the status block has a table of sizes and a table of compatibility with one number in each cell', () => {
@@ -36,7 +36,7 @@ test('the status block has a table of sizes and a table of compatibility with on
         ['Worker file', '84.3', '145.0', '58.1%'],
         ['Server renderer', '47.7', '', ''],
         ['MapLibre expression tests', '357 of 583', '582 of 583', '61.3%', '[Tests](docs/development.md#tests)'],
-        ['Properties', '234 of 244', '233 of 244', '98.3% (+5)', '[Tests](docs/development.md#tests)'],
+        ['Properties', '234 of 244', '233 of 244', '98.7%, 5 more than MapLibre GL JS', '[Tests](docs/development.md#tests)'],
         ['Plugins', '25 of 27', '—', '92.6%', '[Each](docs/ecosystem.md)'],
     ]);
     assert.match(block, /^<!-- status:start -->\n[\s\S]*\nUnit tests: 241 pass and 0 fail\.\n[\s\S]*\n<!-- status:end -->$/);

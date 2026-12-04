@@ -156,6 +156,7 @@ const count = re => gaps.filter(r => re.test(r.gap)).length;
 console.log(`Style specification ${specVersion} coverage: ${full} of ${rows.length} properties are read with every expression input that the specification allows`);
 console.log(`MapLibre GL JS: ${rows.filter(r => r.ml).length} of ${rows.length} properties are supported (by the sdk-support of the reference; ${Object.keys(MAPLIBRE_EXCEPTIONS).length} known exceptions)`);
 console.log(`MapLibre GL JS reads, this library does not (counting the inputs that MapLibre GL JS supports): ${rows.filter(r => r.ml && r.gap && !r.mlRead).map(r => r.name).join(', ')}`);
+console.log(`Only this library reads: ${rows.filter(r => !r.ml && !r.gap).map(r => r.name).join(', ')}`);
 console.log(`Both read: ${rows.filter(r => r.ml && (!r.gap || r.mlRead)).length}; only this library reads: ${rows.filter(r => !r.ml && !r.gap).length}`);
 console.log(`Gaps: ${gaps.length} (not read: ${count(/^not read/)}; fewer expression inputs: ${count(/^no /)}; not classified: ${count(/^not classified/)})`);
 console.log(`Defaults that differ: ${notes.length}`);

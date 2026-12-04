@@ -76,7 +76,7 @@ const figures = {
     compatibility: [
         {area: 'MapLibre expression tests', passing: exprPass, total: exprAll, maplibre: exprAll - num(expr, /MapLibre GL JS fails (\d+)/), both: exprPass, plus: 0, details: tests},
         {area: 'Methods of the MapLibre `Map` class', passing: num(api, /coverage: (\d+)/), total: num(api, /of (\d+) methods/), details: {text: 'Map methods', href: 'docs/reference/maplibre-differences.md#map-methods'}},
-        {area: 'Properties of the MapLibre style specification', passing: num(spec, /: (\d+) of/), total: num(spec, /of (\d+) properties/), maplibre: num(spec, /MapLibre GL JS: (\d+) of/), both: num(spec, /Both read: (\d+)/), plus: num(spec, /only this library reads: (\d+)/), details: tests},
+        {area: 'Properties of the MapLibre style specification', passing: num(spec, /: (\d+) of/), total: num(spec, /of (\d+) properties/), maplibre: num(spec, /MapLibre GL JS: (\d+) of/), both: num(spec, /Both read: (\d+)/), plus: num(spec, /only this library reads: (\d+)/), plusNames: /Only this library reads: (.*)/.exec(spec)[1].split(', '), details: tests},
         ...(ran ? [{area: 'MapLibre plugins, run in a browser', passing: +ran[1], total: +ran[2], details: {text: 'Plugins that were run', href: 'docs/ecosystem.md#plugins-that-were-run'}}] : []),
         ...(audited ? [{area: 'Plugins and frameworks, read from npm', passing: +audited[1], total: +audited[2], details: {text: 'Each package', href: 'docs/ecosystem.md#each-package'}}] : []),
         ...(pages ? [{area: 'Example pages of the MapLibre documentation', passing: +pages[1], total: +pages[2], details: {text: 'Example pages', href: 'docs/ecosystem.md#the-example-pages-of-maplibre-gl-js'}}] : []),

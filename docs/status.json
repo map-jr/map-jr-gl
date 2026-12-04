@@ -70,6 +70,13 @@
       "maplibre": 233,
       "both": 230,
       "plus": 5,
+      "plusNames": [
+        "fill-layer-blend",
+        "line-layer-blend",
+        "raster-layer-blend",
+        "font-faces",
+        "sparse"
+      ],
       "details": {
         "text": "Tests against MapLibre GL JS",
         "href": "docs/development.md#tests-against-maplibre-gl-js"

@@ -17,14 +17,14 @@ function compatibilityRow(c) {
     const details = `[${c.details.text}](${c.details.href})`;
     if (c.maplibre == null) return [c.area, `${c.passing} of ${c.total}`, '—', share(c.passing, c.total), details];
     const ratio = Math.min(100, c.both / c.maplibre * 100).toFixed(1) + '%';
-    return [c.area, `${c.passing} of ${c.total}`, `${c.maplibre} of ${c.total}`, c.plus ? `${ratio} (+${c.plus})` : ratio, details];
+    return [c.area, `${c.passing} of ${c.total}`, `${c.maplibre} of ${c.total}`, c.plus ? `${ratio}, ${c.plus} more than MapLibre GL JS` : ratio, details];
 }
 
 /**
  * The status block of the README.
  * @param f the figures of docs/status.json: `maplibre` (the version), `unitTests` (`{pass, fail}`), `sizes` (rows of
  * `{file, bytes, maplibreBytes}`, where `maplibreBytes` is null when MapLibre GL JS has no such file) and
- * `compatibility` (rows of `{area, passing, total, maplibre, both, plus, note, details: {text, href}}`, where `maplibre` is
+ * `compatibility` (rows of `{area, passing, total, maplibre, both, plus, plusNames, note, details: {text, href}}`, where `maplibre` is
  * the number that MapLibre GL JS itself passes on the same list (absent when the list is measured against MapLibre GL JS
  * already), `both` the number that both pass, `plus` the number that only this library passes and `note` a sentence for
  * a sentence below the table).
@@ -37,7 +37,8 @@ export function statusBlock(f) {
         ...table(['File', 'Map Jr. GL', 'MapLibre GL JS', 'Share'], f.sizes.map(s => [s.file, kb(s.bytes), kb(s.maplibreBytes), s.maplibreBytes ? share(s.bytes, s.maplibreBytes) : '']), [1, 2, 3]), '',
         'Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/maplibre-compat`:', '',
         ...table(['Area', 'Map Jr. GL', 'MapLibre GL JS', 'Map Jr. GL / MapLibre GL JS', 'Details'], f.compatibility.map(compatibilityRow), [1, 2, 3]), '',
-        'The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also passes, and "+N" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the exceptions that `test/conformance/spec.mjs` lists.', '',
+        'The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also passes, and the text "N more" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the exceptions that `test/conformance/spec.mjs` lists.', '',
+        ...f.compatibility.filter(c => c.plusNames?.length).flatMap(c => [`Map Jr. GL also reads ${c.plus} ${c.area.includes('style') ? 'properties' : 'items'} that MapLibre GL JS does not support: ${c.plusNames.join(', ')}.`, '']),
         ...f.compatibility.filter(c => c.note).flatMap(c => [`${c.area}: ${c.note}.`, '']),
         'An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The production build does not check expressions.',
         '<!-- status:end -->'].join('\n');
