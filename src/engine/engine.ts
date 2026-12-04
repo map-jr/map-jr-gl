@@ -972,7 +972,8 @@ export class Engine {
         }).map(p => p.catch(err => { if (spec === this.spriteUrl) this.emit({type: 'error', message: String(err.message), ...failed(err)}); })))).filter(l => !!l);
         if (spec !== this.spriteUrl || !loaded.length) return;
         const icons: Sprite['icons'] = {}, width = Math.max(...loaded.map(l => l.image.width)), height = loaded.reduce((sum, l) => sum + l.image.height, 0);
-        const all = loaded.length > 1 ? new OffscreenCanvas(width, height) : null, ctx = all?.getContext('2d');
+        // (Without OffscreenCanvas the engine runs on the page, and the sheets go into a canvas element.)
+        const all = loaded.length > 1 ? typeof OffscreenCanvas != 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), {width, height}) : null, ctx = all?.getContext('2d');
         let top = 0;
         for (const {id, sprite, image} of loaded) {
             ctx?.drawImage(image, 0, top);
