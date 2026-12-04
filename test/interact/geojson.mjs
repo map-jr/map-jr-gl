@@ -1,6 +1,7 @@
 // The checks of GeoJSON sources: setData, updateData, layer events, sourcedata of tiles, style edits.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {out, check} from './setup.mjs';
+import {browserName} from '../launch.mjs';
 
 export default async function geojson({page, mode}) {
     // GeoJSON source added at runtime, hit through a layer-scoped click, then replaced with setData.
@@ -112,6 +113,8 @@ export default async function geojson({page, mode}) {
     // A reload of an expired vector tile that the server answers with 304 (not modified) fires no `sourcedata` with
     // `tile`, as in MapLibre GL JS (#2136). (`?etag` of the demo server gives the tile `max-age=1` and an `ETag`, and
     // answers the reload with 304; the browser gives that as a 200 with the same `ETag`. The check waits for two reloads.)
+    // Ours must fire none in every browser. MapLibre GL JS fires `0/0/0` for each reload in WebKit, so the comparison with
+    // it holds in the other browsers only.
     {
         const run = lib => page.evaluate(async ([lib, mode]) => {
             const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
@@ -129,7 +132,7 @@ export default async function geojson({page, mode}) {
             return (idle && first ? '' : 'no first load: ') + tiles.slice(first).join();
         }, [lib, mode]);
         const ours = await run('ours'), ml = await run('ml');
-        check(`[${mode}] maplibre-compat: a reload of an expired tile that answers 304 fires no sourcedata with a tile, as MapLibre GL JS (#2136)`, ours === '' && ours === ml, JSON.stringify({ours, ml}));
+        check(`[${mode}] maplibre-compat: a reload of an expired tile that answers 304 fires no sourcedata with a tile, as MapLibre GL JS (#2136)`, ours === '' && (browserName === 'webkit' || ours === ml), JSON.stringify({ours, ml}));
     }
     // updateData on a source whose data is a URL: two diffs in a row both apply, and a newer setData is kept (#83).
     const urlDiff = await page.evaluate(async () => {
@@ -163,21 +166,26 @@ export default async function geojson({page, mode}) {
     check(`[${mode}] GeoJSON source with a URL: a newer setData aborts the older request, and getData makes no request`, urlReq.aborted === true && urlReq.requests === 1 && urlReq.names === 'second,second', JSON.stringify(urlReq));
     // 50 calls of setData in a loop send only the last data to the tile workers (as many messages as one call), and
     // every promise resolves (#28).
+    // (The map sends the next data of a source only when the tile workers have indexed the last, and setData resolves
+    // before that. So the check waits until the data that it set is drawn, not for a fixed time: under load the update of
+    // the check before this one can take longer than 100 ms, and the counts were 0 and 1, or 0 and 2; #2910.)
     const many = await page.evaluate(async () => {
         const m = window.map, source = m.getSource('zones'), point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});
+        const drawnNames = async () => (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name);
+        const until = async name => { for (let i = 0; i < 200 && (await drawnNames()).join() !== name; i++) await new Promise(r => setTimeout(r, 50)); };
         let sent = 0;
         const protos = [Worker.prototype, MessagePort.prototype], real = protos.map(p => p.postMessage);
         protos.forEach((p, i) => { p.postMessage = function (msg, ...rest) { if (msg?.type === 'geojson' && msg.source === 'zones') sent++; return real[i].call(this, msg, ...rest); }; });
         try {
             await source.setData({type: 'FeatureCollection', features: [point('single')]});
-            await new Promise(r => setTimeout(r, 100));
+            await until('single');
             const one = sent;
             sent = 0;
             const calls = [];
             for (let i = 0; i < 50; i++) calls.push(source.setData({type: 'FeatureCollection', features: [point('n' + i)]}));
             await Promise.all(calls);
-            await new Promise(r => setTimeout(r, 300));
-            const drawn = (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name);
+            await until('n49');
+            const drawn = await drawnNames();
             return {one, fifty: sent, drawn};
         } finally { protos.forEach((p, i) => { p.postMessage = real[i]; }); }
     });

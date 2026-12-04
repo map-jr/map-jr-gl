@@ -416,6 +416,30 @@ export default async function globe({page, mode}) {
             check(`[${mode}] Equal Earth: a zoom out by wheel and by pinch reaches minZoom and the smallest world each time, also after a pan (#2815)`,
                 Object.values(outs).every(s => s.every(([zoom, lat]) => zoom === -2 && Math.abs(Math.log2(Math.cos(lat * Math.PI / 180))) < 0.01)), JSON.stringify(outs));
         }
+        // A drag of 200 px in one pointer move on an Equal Earth map: at zoom 4 the place under the pointer at the start ends
+        // under it. At zoom 0 the world is less tall than the view and the center stays at the equator, so a diagonal drag
+        // moves the map along the equator only, and the place ends near the x of the pointer. A move that the place could
+        // not follow whole left the center where it was (#2819; WebKit sends the moves of `steps` in one frame).
+        {
+            const long = {};
+            for (const [zoom, x1, y1] of [[4, 341, 59], [4, 200, 400], [0, 341, 341], [0, 59, 59]]) {
+                await page.evaluate(async ([renderer, zoom]) => {
+                    const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:400px;z-index:99'}));
+                    const m = window.longDrag = new mod.Map({container: el, renderer, center: [10, 30], zoom, attributionControl: false, fadeDuration: 0, style: {version: 8, projection: {type: 'equal-earth'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                    await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+                    window.longPlace = m.unproject([200, 200]);
+                }, [mode, zoom]);
+                await page.mouse.move(200, 200); await page.mouse.down(); await page.mouse.move(x1, y1);
+                await page.waitForFunction(([x1, y1]) => { const p = window.longDrag.project(window.longPlace); return Math.abs(p.x - 200) > 2 || Math.abs(p.y - 200) > 2; }, [x1, y1], {polling: 'raf', timeout: 3000}).catch(() => {});
+                await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+                long[`zoom ${zoom} to ${x1},${y1}`] = await page.evaluate(() => { const p = window.longDrag.project(window.longPlace); return [+p.x.toFixed(1), +p.y.toFixed(1)]; });
+                await page.mouse.up();
+                await page.evaluate(() => { const el = window.longDrag.getContainer(); window.longDrag.remove(); el.remove(); });
+            }
+            check(`[${mode}] Equal Earth: a drag of 200 px in one pointer move moves the map, and the place under the pointer follows it as far as the world allows (#2819)`,
+                Object.entries(long).every(([k, [x, y]]) => { const [z, x1, y1] = k.match(/[\d.]+/g).map(Number); return z === 4 ? Math.hypot(x - x1, y - y1) < 3 : Math.abs(x - x1) < 30; }), JSON.stringify(long));
+        }
         // A projection of addProjection without a tile grid (#2825), Mollweide in meters with the radius of proj4, on a page
         // of its own (the registry is per page). The map renders in the mode that it asks for: in a worker, the handler of a
         // script of importScriptInWorkers makes the converter from the `definition`. It draws its outline (the ellipse
@@ -425,7 +449,12 @@ export default async function globe({page, mode}) {
         // the compiler of the map, and that map draws Mercator.
         {
             const own = await browser.newPage({viewport: {width: 1000, height: 700}}), said = [];
-            own.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') said.push(m.text()); });
+            // (Playwright's Firefox gives `m.text()` of a logged Error as only "Error", while the console of Firefox shows the message: read the Error of each argument, #3013.)
+            own.on('console', async m => {
+                if (m.type() !== 'error' && m.type() !== 'warning') return;
+                const parts = await Promise.all(m.args().map(a => a.evaluate(v => v instanceof Error ? v.message : String(v)).catch(() => '')));
+                said.push(parts.join(' ') || m.text());
+            });
             await own.goto(`${origin}/?renderer=${mode}`);
             const fixture = await import('../fixtures/mollweide.mjs'), handler = fixture.mollweideHandler();
             const mollweide = readFileSync(new URL('../fixtures/mollweide.mjs', import.meta.url), 'utf8').replace('export const MOLLWEIDE =', 'window.MOLLWEIDE =').replace(/export const mollweideHandler[\s\S]*$/, '');

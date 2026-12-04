@@ -257,8 +257,9 @@ export function of(name: string, P = PROJECTIONS[name]) {
     /**
      * Moves the center so that the place lng, lat comes under the screen point, by Newton's method on the center. A
      * change of latitude changes the zoom so that the world keeps its size, when `keep` is set (as on the globe).
+     * Returns false when the place cannot come under the point; the center then stays where it was.
      */
-    function turnTo(tr: Transform, lng: number, lat: number, px: number, py: number, keep = true) {
+    function turnTo(tr: Transform, lng: number, lat: number, px: number, py: number, keep = true): boolean {
         const lng0 = tr.lng, lat0 = tr.lat, zoom0 = tr.zoom;
         const at = (l: number, p: number) => {
             tr.lng = l; tr.lat = clamp(p, -MAX_LAT, MAX_LAT);
@@ -278,7 +279,9 @@ export function of(name: string, P = PROJECTIONS[name]) {
         }
         // (A place that cannot come under the point, as a point of the edge of the world for a pointer outside it, leaves the center where it was.)
         const e = at(wrap(l), p);
-        if (!(Math.hypot(e[0], e[1]) < 1)) { tr.lng = lng0; tr.lat = lat0; tr.zoom = zoom0; }
+        if (Math.hypot(e[0], e[1]) < 1) return true;
+        tr.lng = lng0; tr.lat = lat0; tr.zoom = zoom0;
+        return false;
     }
 
     /**
@@ -286,10 +289,19 @@ export function of(name: string, P = PROJECTIONS[name]) {
      * one. A pointer outside the world moves it as a drag of the same length at the center of the view does, as on the globe.
      */
     function drag(tr: Transform, x0: number, y0: number, x1: number, y1: number) {
+        const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 16);
+        if (step(tr, x0, y0, x1, y1) || n < 2) return;
+        // A long move whose place cannot come under the pointer (the world would leave the view, or the center pass the
+        // latitude of Mercator) moves in steps of 16 px, each kept on the world by `constrain`, as the same move in
+        // several pointer events does: the part along the edge of the world moves the map, and the rest stops (#2819).
+        // MapLibre GL JS moves a map of `addProjection` in the same way, on its plane, and then constrains it.
+        for (let i = 0; i < n; i++) { step(tr, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, x0 + (x1 - x0) * (i + 1) / n, y0 + (y1 - y0) * (i + 1) / n); tr.constrain(); }
+    }
+    function step(tr: Transform, x0: number, y0: number, x1: number, y1: number) {
         let [lng, lat] = toLngLat(tr, x0, y0);
         const s = screenOf(tr, lng, lat);
         if (!(Math.hypot(s[0] - x0, s[1] - y0) < 1)) { [lng, lat] = toLngLat(tr, tr.cx - (x1 - x0), tr.cy - (y1 - y0)); x1 = tr.cx; y1 = tr.cy; }
-        turnTo(tr, lng, lat, x1, y1);
+        return turnTo(tr, lng, lat, x1, y1);
     }
 
     /** The bounds of the view [west, south, east, north], from points along the edges of the screen, or of the rectangle `box` (left, top, right, bottom in pixels). */

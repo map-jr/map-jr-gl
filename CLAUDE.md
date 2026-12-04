@@ -82,7 +82,7 @@ to protect those qualities.
   request (see "How a release is made" in `docs/development.md`). The version follows the table in "The version
   number" in `docs/development.md`: while the version is 0.x, a breaking change increases the second number, and
   any other change increases the third. The workflow `Release` does the rest
-  when the pull request is merged. A release never goes out while `CI` is red on `main`.
+  when the pull request is merged. A release does not go out while the run of `CI` on `main` or the queue run of the last merge group is red.
 - **A pull request has one concern.** A fix and its test belong together. An unrelated cleanup goes into its own
   pull request. One exception: up to four small fixes of tests or of the agent tools (no change of `src/`, one commit
   each) can share a pull request, whose body says `Fixes #N` for each, because each pull request runs all of CI.
