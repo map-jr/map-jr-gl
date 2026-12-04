@@ -1068,5 +1068,24 @@ export default async function compatCamera({page, mode}) {
         const near479 = g => g === 16 ? Math.abs(m479['compat' + g] - m479['ml' + g]) <= Math.max(3, m479['ml' + g] / 5) : m479['compat' + g] >= m479['ml' + g] / 2 && m479['compat' + g] <= m479['ml' + g] * 2;
         check(`[${mode}] maplibre-compat: the inertia of a fast and of a slow pan goes as far as in MapLibre GL JS (#479, #2151)`,
             [16, 80].every(g => m479['ml' + g] > 3 && near479(g)), JSON.stringify(m479));
+        // #3010: WebKit gives the last move and the release in one frame. At `dragend` the camera has that move, as in
+        // MapLibre GL JS: with the main renderer it lacked it, and the inertia measured from there went 40 px further.
+        const last3010 = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
+            const m = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
+            await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+            const x0 = m.project([10, 45]).x, c = m.getCanvas(), frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
+            const at = (type, x) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, clientX: x, clientY: 150, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true}));
+            let end;
+            m.once('dragend', () => { end = m.project([10, 45]).x - x0; });
+            at('pointerdown', 20);
+            for (const x of [60, 100, 140]) { at('pointermove', x); await frame(); }
+            at('pointermove', 180); at('pointerup', 180);
+            await frame();
+            m.remove(); el.remove();
+            return Math.round(end);
+        }, mode);
+        check(`[${mode}] maplibre-compat: at dragend the camera has the move of the frame of the release (#3010)`, last3010 === 160, String(last3010));
     }
 }
