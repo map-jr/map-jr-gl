@@ -12,7 +12,7 @@ import {pickImage, type Feature} from '../style/expr.ts';
 import {overlaps} from '../tiles/tile.ts';
 import {isGeometrySource, screenTranslate, tileURL, type CompiledLayer, type SourceInfo} from '../style/style.ts';
 import {VARIANT} from '../style/markers.ts';
-import {boxAround, flatSize, groundSteps, padBy, stretchAt} from '../labels/placement.ts';
+import {boxAround, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import type {Command} from './engine.ts';
 import {sampleElevation} from '../tiles/elevation.ts';
@@ -222,7 +222,7 @@ function labelBoxes(this: any, layer: string) {
     const out: Shown[] = [], at: [number, number, number] = [0, 0, 0];
     for (const [key, {placed: p, target}] of this.labels) {
         if (!target || !key.startsWith(layer + '|')) continue;
-        const [x, y] = this.tr.projectTile(p.tile, p.src.x, p.src.y, undefined, at), dx = x - p.ax, dy = y - p.ay, of = labelOf(p), line = p.src.angle !== null;
+        const [x, y] = this.tr.projectTile(p.tile, p.src.x, p.src.y, liftOf(this.tr, p.tile, p.src), at), dx = x - p.ax, dy = y - p.ay, of = labelOf(p), line = p.src.angle !== null;
         const move = (b: number[]) => b.length > 4 ? [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy, b[4]] : [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
         if (p.shaped) for (const b of p.boxes ?? []) out.push({x, y, line, text: p.src.text, of, box: move(b)});
         if (p.iconBox) out.push({x, y, line, icon: true, of, box: move(p.iconBox), m: [(p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z]});

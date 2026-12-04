@@ -12,7 +12,7 @@ import {trustedScriptURL} from './page/trusted.ts';
 // out, and reads them from `MapJrWorker`, the global of this file (see build.mjs).
 export {EXTENT, TILE_SIZE, Transform, clamp, keepSize, latFromMerc, lngFromMerc, mercX, mercY, flats, projectionOf, projections, touches} from './geo/geo.ts';
 export {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, lightOnMap, opaque, skyValues} from './engine/gl.ts';
-export {boxAround, flatSize, groundSteps, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './labels/placement.ts';
+export {boxAround, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './labels/placement.ts';
 export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './style/expr.ts';
 export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style/style.ts';
 export {decodeElevation, sampleElevation} from './tiles/elevation.ts';
