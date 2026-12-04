@@ -101,7 +101,7 @@ To try a browser of this list, open [the benchmark page](https://map-jr.org/benc
 
 Safari on iOS 27 runs the JavaScript of a page without the JIT compiler when the page is not a secure context. A page that you open over plain http at the network address of your computer is such a page. The map then draws fewer frames per second than the same page over https, and the page itself runs slower. Every browser on iOS uses WebKit, so the rule holds for all of them.
 
-To test on a phone, serve the page over https. Whether `localhost` is exempt has not been tested on a phone.
+To test on a phone, serve the page over https.
 
 ## See also
 
