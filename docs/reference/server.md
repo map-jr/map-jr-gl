@@ -142,8 +142,8 @@ name, as in the map. The server draws it as follows:
 
 The ids inside an SVG document start with the name of its symbol in the output, such as `i0-`, so that two images
 that use the same id each keep their own gradient, clip path or filter. The server changes `id` attributes and the
-references `url(#…)`, `href="#…"` and `xlink:href="#…"` in attributes and in `<style>` elements, and it does not
-change other text.
+references `url(#…)`, `href="#…"` and `xlink:href="#…"` in attributes and in `<style>` elements. It does not change
+comments or other text, so a reference such as `aria-labelledby="a"` or `begin="a.click"` no longer finds its element.
 
 ### `overrides`
 

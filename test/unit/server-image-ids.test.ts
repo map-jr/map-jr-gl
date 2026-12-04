@@ -59,4 +59,18 @@ test('scopeIds inserts its prefix into tags and style sheets only, and an id can
     assert.equal(scopeIds(text, 'p-'), `<g id="p-a" data-id="b"><text> id="c" url(#c)</text><a xlink:href='#p-d' href=#p-e/><path style="clip-path:url( '#p-f')"/></g><style><![CDATA[x{fill:url(#p-h)}]]></style><style>y{fill:url(#p-i)}</style><text>url(#j)</text>`);
     // An id with a quote stays in its attribute.
     assert.equal(scopeIds(`<g id='a"b'/>`, 'p-'), `<g id='p-a"b'/>`);
+    // A comment stays as it is: the prefix, which ends with "-", would end `<!-- id=->` before the markup in it.
+    const comment = `<!-- id=-> <script>alert(1)</script> --><!-- href=#-> <g id="x"/>`;
+    assert.equal(scopeIds(comment, 'p-'), comment);
+    // A <style> element in capitals is one in an HTML page, and <style/> has no text.
+    assert.equal(scopeIds(`<STYLE>a{fill:url(#a)}</STYLE><style/><text>url(#b)</text>`, 'p-'), `<STYLE>a{fill:url(#p-a)}</STYLE><style/><text>url(#b)</text>`);
+});
+
+test('scopeIds takes linear time on a run of "<" without ">" and of "<!--" (#3188)', () => {
+    // (Each "<" read the rest of the text before: 200,000 of them, the length of one image of a style, took 14 s.)
+    for (const run of ['<'.repeat(200_000), '<!--'.repeat(50_000)]) {
+        const before = performance.now();
+        assert.equal(scopeIds(run, 'p-'), run);
+        assert.ok(performance.now() - before < 2000, `${Math.round(performance.now() - before)} ms`);
+    }
 });

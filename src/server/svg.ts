@@ -148,13 +148,15 @@ export interface SVGParts {open: string; defs: string[]; body: string}
 /**
  * `svg` with `prefix` before each id that its tags define (`id="…"`) and each one that they or a `<style>` element refer to
  * (`url(#…)`, `href="#…"`, `xlink:href="#…"`), so that the ids of two images, or of two maps on one page, do not
- * collide (#3188). The text of other elements stays as it is. It only inserts the prefix, which has no quote, so no id
- * or reference leaves its attribute.
+ * collide (#3188). The text of other elements and comments stay as they are. It only inserts the prefix, which has no
+ * quote, so no id or reference leaves its attribute, and no comment ends sooner (`<!-- id=->`). Its time is linear in the
+ * length (a `<` without `>` is one token to the end).
  */
 export function scopeIds(svg: string, prefix: string): string {
     let css = false;
-    return svg.replace(/<[^>]*>|[^<]+/g, t => {
-        if (/^<\/?style\b/.test(t)) css = t[1] !== '/';
+    return svg.replace(/<!--[\s\S]*?(?:-->|$)|<[^>]*>?|[^<]+/g, t => {
+        if (t.startsWith('<!--')) return t;
+        if (/^<\/?style\b/i.test(t)) css = t[1] !== '/' && !t.endsWith('/>');
         return t[0] === '<' || css ? t.replace(/\sid\s*=\s*["']?|url\(\s*(?:["']|&quot;)?#|\s(?:xlink:)?href\s*=\s*["']?#/g, m => m + prefix) : t;
     });
 }
