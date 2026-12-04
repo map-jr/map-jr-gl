@@ -44,7 +44,11 @@ export default async function globe({page, mode}) {
             const at = g.unproject([250, 230]);
             return [at.lng, at.lat];
         });
-        await page.mouse.move(250, 230); await page.mouse.down(); await page.mouse.move(180, 160, {steps: 10});
+        // Each of the ten moves comes in a frame of its own, because the moves of one frame turn the globe once (#479):
+        // Playwright's WebKit sends all ten in one frame, and Chromium and Firefox send one in each frame. MapLibre GL JS
+        // gives the same numbers with these moves in all three browsers (#2872).
+        await page.mouse.move(250, 230); await page.mouse.down();
+        for (let i = 1; i <= 10; i++) { await page.mouse.move(250 - 7 * i, 230 - 7 * i); await page.evaluate(() => new Promise(r => requestAnimationFrame(() => r()))); }
         // (The worker reports the camera a frame later.)
         await page.waitForTimeout(200);
         const held = await page.evaluate(([lng, lat]) => { const p = window.globeMap.project([lng, lat]); const c = window.globeMap.getCenter(); return [p.x, p.y, c.lng, c.lat, window.globeMap.getZoom()]; }, follow);

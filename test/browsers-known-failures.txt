@@ -59,7 +59,6 @@ webkit|queryElevation without a raster-dem source rejects with a [map-jr-gl] | #
 webkit|queryRenderedFeatures finds text on a line along all of its glyphs and | #3016
 webkit|text along a line on the ground at pitch 85 has the soft glyph edges o | #2875
 webkit|the globe shows no pinholes along the seam between tiles of zoom 2 and | #2873
-webkit|the globe: a drag turns the globe as in MapLibre GL JS, and at zoom 12 | #2872
 webkit|the parts of the worker: a map with 3D terrain loads the part dem (its | #2875
 webkit|the parts of the worker: a map with 3D terrain loads the part dem (one | #2875
 webkit|the sources of the first style: transformRequest gets the TileJSON and | #3020
