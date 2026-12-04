@@ -8,7 +8,7 @@ import {places, type ValueIndex} from './value-index.ts';
 import {decodeVectorTile} from './mvt.ts';
 import {GEOJSON_LAYER} from './geojson.ts';
 import {fontKey, type CompiledLayer} from '../style/style.ts';
-import {IMAGE_CLOSE, IMAGE_IN_TEXT, IMAGE_OPEN, IMAGE_OR, warnOnce, type Feature, type MapStates, type Prop, type RGBA} from '../style/expr.ts';
+import {IMAGE_CLOSE, IMAGE_IN_TEXT, IMAGE_OPEN, IMAGE_OR, geo, warnOnce, type Feature, type MapStates, type Prop, type RGBA} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 
 /**
@@ -102,6 +102,8 @@ export interface Batch {
     ordered?: boolean;
     /** Building extrusions with fill-extrusion-pattern: the walls carry the distance along their ring, for the image. */
     ed?: boolean;
+    /** Building extrusions with fill-extrusion-rounded-corner-distance: the light blends across the walls of a corner. */
+    smooth?: boolean;
     /** A pattern with a value for each feature: the image of the features of this batch (see `patternKey`). */
     pat?: string;
     /** A `line-dasharray` with a value for each feature: the dasharray of the features of this batch (see `patternKey`; empty for a solid line). */
@@ -209,6 +211,9 @@ const WHITE: RGBA = [1, 1, 1, 1];
 /** A decoded tile: named layers of features. Vector tiles and sliced GeoJSON both take this shape. */
 export type TileLayers = Record<string, {features: TileFeature[]}>;
 export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in `buildTile`). */ whole?: TileFeature; seed?: number }
+
+/** The code of fill-extrusion-rounded-corner-distance, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
+export const corners: {code?: typeof import('./round-corners.ts')} = {};
 
 export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}): TileIR {
     const vt: TileLayers = data instanceof Uint8Array ? decodeVectorTile(data) : data;
@@ -476,6 +481,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const most = [0, 0, 0];
             const progress: number[] | null = line && L.ramp ? [] : null, closed: number[] = [], caps: number[] | null = line && p.cap.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
+            // fill-extrusion-rounded-corner-distance, in units of the tile.
+            const round = extrude && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
             for (const f of fs) {
                 // Circle and heatmap layers take any geometry: every vertex of a line or polygon is a point.
                 if (kind === 'circle' ? false : want ? f.type !== want : f.type === 1) continue;
@@ -494,7 +501,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                         start = end;
                         continue;
                     }
-                    for (let i = start * 2; i < end * 2; i++) coords.push(g.coords[i]);
+                    if (round > 0 && corners.code) corners.code.roundRing(g.coords, start, end, round, coords);
+                    else for (let i = start * 2; i < end * 2; i++) coords.push(g.coords[i]);
                     // Polygon rings drawn as lines need an explicit closing point.
                     if (line && f.type === 3) coords.push(g.coords[start * 2], g.coords[start * 2 + 1]);
                     ringEnds.push(coords.length / 2);
@@ -550,7 +558,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (ddSb) batch.sb = Float32Array.from(sb);
             if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
             interleaveFeat(batch, feats);
-            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
+            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (round > 0) batch.smooth = true; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
             if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);
             if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
@@ -935,14 +943,15 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: number[]): GLB
                 for (let i = s, j = e - 1; i < e; j = i++) {
                     const ax = coords[j * 2], ay = coords[j * 2 + 1], bx = coords[i * 2], by = coords[i * 2 + 1], len = Math.hypot(bx - ax, by - ay);
                     if (!len || buffer(coords, i, j)) continue;
-                    const facing = Math.atan2(-(bx - ax) * out, (by - ay) * out) + Math.PI;
-                    const low = facing + otherTop, high = facing + WALL_TOP + otherBottom;
+                    // (With rounded corners, the light blends across the walls of a corner: see `facing` in round-corners.ts.)
+                    const facing = Math.atan2(-(bx - ax) * out, (by - ay) * out) + Math.PI, fa = b.smooth ? corners.code!.facing(coords, s, e, out, i - s, -1) : facing, fb = b.smooth ? corners.code!.facing(coords, s, e, out, i - s, 1) : facing;
+                    const low = fa + otherTop, high = fa + WALL_TOP + otherBottom, low1 = fb + otherTop, high1 = fb + WALL_TOP + otherBottom;
                     const d = dist[(i - s + n - 1) % n] ?? 0;
                     // The four corners of the wall: the two at the bottom, then the two at the top.
                     const q = count, o = q * 4;
                     v[o] = ax; v[o + 1] = ay; v[o + 2] = bottom; v[o + 3] = low;
-                    v[o + 4] = bx; v[o + 5] = by; v[o + 6] = bottom; v[o + 7] = low;
-                    v[o + 8] = bx; v[o + 9] = by; v[o + 10] = top; v[o + 11] = high;
+                    v[o + 4] = bx; v[o + 5] = by; v[o + 6] = bottom; v[o + 7] = low1;
+                    v[o + 8] = bx; v[o + 9] = by; v[o + 10] = top; v[o + 11] = high1;
                     v[o + 12] = ax; v[o + 13] = ay; v[o + 14] = top; v[o + 15] = high;
                     feats[q] = feats[q + 1] = feats[q + 2] = feats[q + 3] = f;
                     if (b.ed) { ed[q] = ed[q + 3] = d + len; ed[q + 1] = ed[q + 2] = d; }

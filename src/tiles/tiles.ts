@@ -1,6 +1,6 @@
 import {compileLayer, type CompiledLayer, type LayerJSON} from '../style/style.ts';
 import {compileFor, geo, mergeFeatureState, warnOnce, type MapStates} from '../style/expr.ts';
-import {buildTile, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
+import {buildTile, corners, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
 import {heightGridSize} from '../geo/geo.ts';
@@ -225,7 +225,10 @@ export class TileBuilder {
         // The code of `within` and `distance` starts to load with the style, and tiles and queries wait for it. A failed
         // load warns once, and the map draws on with false and NaN for the two (#1707).
         this.geo = geo.wanted ? this.loadGeo() : undefined;
+        // The code of fill-extrusion-rounded-corner-distance loads in the same way. Without it, the corners stay sharp.
+        if (!corners.code && layers.some(l => l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-rounded-corner-distance'] ?? 0) !== 0)) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
     }
+    private corners?: Promise<void>;
     private loadGeo() { return part('within').then(m => { geo.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, ''))); }
     /** The load of the code of `within` and `distance`, when the style of this map uses one of them. */
     private geo?: Promise<void>;
@@ -245,6 +248,7 @@ export class TileBuilder {
     }
     async loadIR(req: TileRequest): Promise<TileIR> {
         if (this.geo) await this.geo;
+        await this.corners;
         if (req.url.startsWith(GEOJSON_PREFIX)) return this.build(await this.slice(req.url), req);
         if (req.url.startsWith('contour://')) { const {layers, expires} = await this.contour(req.url); return {...this.build(layers, req), expires}; }
         const ac = new AbortController();
