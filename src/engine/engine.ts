@@ -2083,6 +2083,23 @@ export class Engine {
         // (The raster tiles that only the pictures of the ground draw are not in the loop below.)
         if (ground && this.groundWaits) complete = false;
         if (this.globeWait && !this.tr.globe?.holdGlobe.call(this, wanted, frameNo)) complete = false;
+        // The tiles of the view at the end of the movement under way, requested at its start (#361). A few at most per
+        // source, the nearest to the center of that view first. When a newer movement starts, the tiles of the older one
+        // that were not requested yet are not requested, and those on their way finish and stay in the cache.
+        const aim = this.target;
+        const prefetch = (source: string, ground: boolean) => {
+            if (!aim) return;
+            const src = this.style.sources[source];
+            let n = 0;
+            for (const id of aim.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source])) {
+                const key = source + '|' + id.key;
+                if (wanted.has(key)) continue;
+                if (++n > PREFETCH_TILES) break;
+                wanted.add(key);
+                const t = this.tiles.get(key);
+                if (!t) { this.request(source, id, key); const made = this.tiles.get(key); if (made) { made.used = -1; this.early.add(key); } } else if (t.state !== 'loading') t.used = frameNo;
+            }
+        };
         const view: string[] = [];
         for (const source in this.style.sources) {
             // Skip sources nothing visible draws from at this zoom (e.g. low-zoom relief imagery when zoomed in). With 3D
@@ -2095,6 +2112,11 @@ export class Engine {
                 // load one layer after another, does not start again each time.)
                 // Its tiles for the view are kept too, so that the layer is there at once when the page shows it.
                 const src = this.style.sources[source];
+                // A source whose layers start at the zoom where the movement ends (a layer of `minzoom` 7 that takes
+                // over the features of another source there) has its tiles requested too, as the drawn sources do:
+                // otherwise the other source shows its tiles of that zoom first, without those features, and the
+                // background shows until the tiles of this source arrive (#3098).
+                if (aim && !src.coordinates && this.layers.some(l => l.source === source && l.visible && aim.zoom >= l.minzoom && aim.zoom < l.maxzoom && (!terrain || !this.terrainCode || l.type === 'symbol' || l.type === 'fill-extrusion' || l.type === 'circle' || l.type === 'heatmap'))) prefetch(source, this.style.terrain?.source === source);
                 if (!src.coordinates && this.layers.some(l => l.source === source)) for (const id of tr.tileCover(src.minzoom, src.maxzoom, src.tileSize, src.type === 'raster' || src.type === 'raster-dem', this.lod[source])) {
                     const key = source + '|' + id.key, t = this.tiles.get(key);
                     if (t) { t.used = frameNo; wanted.add(key); }
@@ -2163,21 +2185,7 @@ export class Engine {
                     }
                 }
             }
-            // The tiles of the view at the end of the movement under way, requested at its start (#361). A few at most per
-            // source, the nearest to the center of that view first. When a newer movement starts, the tiles of the older one
-            // that were not requested yet are not requested, and those on their way finish and stay in the cache.
-            const aim = this.target;
-            if (aim) {
-                let n = 0;
-                for (const id of aim.tileCover(src.minzoom, src.maxzoom, ground ? src.tileSize * 2 : src.tileSize, !ground && (src.type === 'raster' || src.type === 'raster-dem'), this.lod[source])) {
-                    const key = source + '|' + id.key;
-                    if (wanted.has(key)) continue;
-                    if (++n > PREFETCH_TILES) break;
-                    wanted.add(key);
-                    const t = this.tiles.get(key);
-                    if (!t) { this.request(source, id, key); const made = this.tiles.get(key); if (made) { made.used = -1; this.early.add(key); } } else if (t.state !== 'loading') t.used = frameNo;
-                }
-            }
+            prefetch(source, ground);
             const get = (k: string) => {
                 const t = this.tiles.get(source + '|' + k);
                 if (t?.state !== 'ok' || t.missing) return undefined;
