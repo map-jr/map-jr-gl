@@ -241,8 +241,11 @@ the order of the style, so that an editor such as Illustrator or Inkscape can te
 symbol layer has its icons and then its text, so a layer that comes after it in the style is drawn over its labels, as
 in the map.
 
+Each icon has its `icon-opacity`. An SDF icon of the sprite is drawn in its `icon-color`, with its halo of
+`icon-halo-color` and `icon-halo-width`, through an SVG filter.
+
 The layer id is in `data-layer` and not in
-`id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0` and `sprite` as ids, and two SVGs on
+`id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0`, `f0` and `sprite` as ids, and two SVGs on
 one page share one set of ids.
 
 ## What the server renderer does not draw
