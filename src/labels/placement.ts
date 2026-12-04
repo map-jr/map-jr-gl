@@ -1119,9 +1119,9 @@ export function* placing(
 
 /**
  * As in MapLibre GL JS (`placeCollisionCircles`), text along a line takes space as circles of the height of the text and
- * `text-padding` (the radius `r`), on the line through the centers of its glyphs (`mids`, x and y pairs), from the center of the
- * first glyph to that of the last (inset by a quarter of the radius at each end), with their centers 2.5 radii apart. (The
- * glyph centers stand for the line between them; the text has two glyphs or more.) Each circle is its box and its radius.
+ * `text-padding` (the radius `r`), on a path (`mids`, x and y pairs: the center of the first glyph, the points of the line
+ * under the text, and the center of the last glyph), inset by a quarter of the radius at each end, with their centers 2.5
+ * radii apart. Each circle is its box and its radius.
  */
 export function lineCircles(mids: number[], r: number): Circle[] {
     const boxes: Circle[] = [], along = [0];
@@ -1172,19 +1172,26 @@ function followLine(
     let xs: number[] = [], ys: number[] = [], us: number[] = [], vs: number[] = [];
     for (let i = 0; i < n; i++) { const u = path[i * 2], v = path[i * 2 + 1], [x, y] = tr.projectTile(it.id, u, v); xs.push(x); ys.push(y); us.push(u); vs.push(v); }
     let anchorIndex = l.pathIndex!;
-    // Text should read left to right (`text-keep-upright`): run the path in whichever direction heads rightwards overall.
-    // Without it, the text follows the direction of the line.
-    if (l.keepUpright && xs[n - 1] < xs[0]) { xs = xs.reverse(); ys = ys.reverse(); us = us.reverse(); vs = vs.reverse(); anchorIndex = n - 1 - anchorIndex; }
     // Distances along the line. Flat text is measured on the ground, in pixels of the map without tilt: each glyph then
     // takes the length on the screen that its piece of ground has.
-    const cum = [0], k = flat && it.scale * g, size = flat || s;
+    const k = flat && it.scale * g, size = flat || s;
+    let cum = [0];
     for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (k ? onGround(us[i - 1], vs[i - 1], us[i] - us[i - 1], vs[i] - vs[i - 1]) * k : Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])));
     w *= size / s;
     // (`text-anchor` left or right puts the text after or before the anchor on the line, as `shapeText` of MapLibre GL JS does with its horizontal alignment, #2698.)
-    const start = cum[anchorIndex] - w * (l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5), spacing = l.spacing * EM * size;
+    const lead = w * (l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5), spacing = l.spacing * EM * size;
+    let span = (ad[ad.length - 1] - ad[0]) * size / 2;
+    for (let i = 0; i < ad.length - 1; i++) span += ad[i] * size + spacing;
+    // Text should read left to right (`text-keep-upright`): as in MapLibre GL JS (`requiresOrientationChange`), the path
+    // runs the other way when the center of the last glyph is left of that of the first on the screen (#3091).
+    // Without it, the text follows the direction of the line.
+    if (l.keepUpright) {
+        const xAt = (d: number) => { let i = 1; while (i < n - 1 && cum[i] < d) i++; const len = cum[i] - cum[i - 1]; return xs[i - 1] + (xs[i] - xs[i - 1]) * (len ? (d - cum[i - 1]) / len : 0); };
+        const first = cum[anchorIndex] - lead + ad[0] * size / 2;
+        if (xAt(first + span) < xAt(first)) { xs = xs.reverse(); ys = ys.reverse(); us = us.reverse(); vs = vs.reverse(); anchorIndex = n - 1 - anchorIndex; const end = cum[n - 1]; cum = cum.reverse().map(d => end - d); }
+    }
+    const start = cum[anchorIndex] - lead, lastStart = start + span - (ad[ad.length - 1] - ad[0]) * size / 2;
     // (Not enough line for the text at this zoom: the center of the first or of the last glyph is beyond an end of the line.)
-    let lastStart = start;
-    for (let i = 0; i < ad.length - 1; i++) lastStart += ad[i] * size + spacing;
     if (start + ad[0] * size / 2 < 0 || lastStart + ad[ad.length - 1] * size / 2 > cum[n - 1]) return null;
     // On the globe, text on the screen with a glyph behind the horizon is hidden, as in MapLibre GL JS (#1996). MapLibre
     // tests the vertices of the label line, which it divides on the globe into steps of 64 tile units, so the test of the
@@ -1195,7 +1202,7 @@ function followLine(
     // (The baseline drops so that the text is centered on the line. It is a part of the glyph, which is `fit` times as
     // large; `text-offset` is a part of the spacing, as in MapLibre GL JS.)
     const shift = l.offset[1] * EM * size, drop = BASELINE * EM * size;
-    const curve: number[] = [], ground: number[] = [], mids: number[] = [];
+    const curve: number[] = [], ground: number[] = [], mids: number[] = [], at: number[] = [];
     // (The first glyph and the length of the longest run of glyphs in front of the horizon, and of the current run.)
     let seg = 1, pen = start, last = NaN, bx = 0, by = 0, from = 0, most = 0, run = 0;
     // (The turns between neighboring glyphs within the window of `text-max-angle`: where each is, and its angle.)
@@ -1254,12 +1261,21 @@ function followLine(
         if (up && !k) curve.push(cx + bx * shift - a / 2 * fit - ax, cy + by * shift + drop * fit - ay, 0);
         else curve.push(cx + bx * shift + (hx * drop - gx * a / 2) * fit - ax, cy + by * shift + (hy * drop - gy * a / 2) * fit - ay, upright ? Math.atan2(gy, gx) : angle);
         if (k) ground.push(hidden ? 0 : Math.hypot(gx, gy), hx, hy);
-        mids.push(cx, cy);
+        mids.push(cx, cy); at.push(mid);
         pen += a + spacing;
     }
     // (Here `text-padding` stays in pixels of the screen, as MapLibre GL JS adds it to the radius of the circles.)
     if (!most) return null;
-    const shown = mids.slice(from * 2, (from + most) * 2), boxes = lineCircles(most > 1 ? shown : shown.concat(shown), h / 2 + l.padding);
+    // As in MapLibre GL JS, the circles follow the line itself between the first and the last glyph, through its points,
+    // and not the chords between the centers of the glyphs, which cut the corners of a bend (#3091). (With `text-offset`
+    // across the line the centers of the glyphs stay the path.)
+    let shown = mids.slice(from * 2, (from + most) * 2);
+    if (most > 1 && !shift) {
+        const a0 = at[from], a1 = at[from + most - 1], path = shown.slice(0, 2);
+        for (let i = 1; i < n - 1; i++) if (cum[i] > a0 && cum[i] < a1) path.push(xs[i], ys[i]);
+        shown = path.concat(shown.slice(-2));
+    }
+    const boxes = lineCircles(most > 1 ? shown : shown.concat(shown), h / 2 + l.padding);
     return {curve, ground: k ? ground : undefined, boxes};
 }
 
