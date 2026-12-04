@@ -72,11 +72,12 @@ const internal = want => {
 // Fixtures that do not pass by a decision. A fixture takes the first entry that matches it. `match` gets the id of
 // the fixture (its folder, for example "within/point-within-polygon"), its operator (the first part of the id) and
 // whether the fixture expects a compile error. The decision is 'later' (the work is planned) or 'wontfix' (the
-// library will not do it). Only the owner adds an entry with 'wontfix'.
+// library will not do it). Only the owner adds an entry with 'wontfix'. `maplibreFails` marks a fixture that MapLibre GL
+// JS itself fails, which the line "MapLibre GL JS" counts.
 const deliberate = [
     {label: 'compile-error', decision: 'wontfix', match: f => f.compileError,
         reason: 'The fixture expects a compile error. By a decision of the owner of 2026-11-16, the production build does not check the types of an expression or validate a style. The development build checks them (src/style/expr-check.ts, #1748), and the line "Development build" counts them.'},
-    {label: 'upstream-fixture', decision: 'later', match: f => f.id === 'legacy/identity/enum',
+    {label: 'upstream-fixture', decision: 'later', maplibreFails: true, match: f => f.id === 'legacy/identity/enum',
         reason: 'The fixture wants "c", which is not a value of the enum, from an identity function with no default; "legacy/identity/enum-default" and the identity function of MapLibre GL JS replace such a value. The fixture is to be corrected upstream (#656).'},
 ];
 const labelled = Object.fromEntries(deliberate.map(d => [d.label, 0]));
@@ -149,6 +150,7 @@ const total = decision => deliberate.reduce((n, d) => n + (d.decision === decisi
 const parts = decision => deliberate.filter(d => d.decision === decision).map(d => `${d.label} ${labelled[d.label]}`).join(', ');
 console.log(`Do not pass by a decision: later ${total('later')}${parts('later') && ` (${parts('later')})`}, wontfix ${total('wontfix')}${parts('wontfix') && ` (${parts('wontfix')})`}`);
 console.log(`Without the fixtures left out on purpose (wontfix): ${pass} of ${pass + fail + skipped - total('wontfix')} (${pct(pass, pass + fail + skipped - total('wontfix'))}%)`);
+console.log(`MapLibre GL JS fails ${deliberate.reduce((n, d) => n + (d.maplibreFails ? labelled[d.label] : 0), 0)} of the ${pass + fail + skipped} fixtures (marked maplibreFails above)`);
 console.log(`Fail with no label: ${fail + skipped - total('later') - total('wontfix')}`);
 console.log(`Development build: ${devSame} of ${skipped} compile-error fixtures give MapLibre's errors; ${devDiffer.length} fixtures in all differ from MapLibre in their errors`);
 if (process.argv.includes('--list')) console.log([...failures, ...devDiffer.map(d => '[development build] ' + d)].join('\n'));
