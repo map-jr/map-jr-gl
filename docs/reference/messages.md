@@ -1035,6 +1035,8 @@ The source "<source name>": "redFactor", "greenFactor", "blueFactor" and "baseSh
 
 ## E648
 
+Removed after 0.12.0.
+
 `Warning` `Main API` `Development build only`
 
 ```text

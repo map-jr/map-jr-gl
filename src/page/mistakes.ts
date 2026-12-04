@@ -61,7 +61,6 @@ texts[1009] = (layer, why) => `${layer}: "text-writing-mode" has "vertical", and
 texts[645] = (layer, set) => `${layer}: "color-relief-color" ${set ? 'is not an "interpolate" expression' : 'is missing'}, so the layer draws nothing, as in MapLibre GL JS. Write ["interpolate", ["linear"], ["elevation"], elevation, color, ...].`;
 texts[10645] = (layer, stops) => `${layer}: "color-relief-color" has ${stops} stops. The map uses the first 2048 and drops the others. Write at most 2048 stops.`;
 texts[1712] = () => 'style: the root property "centerAltitude" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.';
-texts[648] = (where, property) => `${where}: "${property}" has no effect, because this library does not read it, while MapLibre GL JS does. Remove the property, or see docs/reference/maplibre-differences.md.`;
 texts[20648] = source => `${source}: "volatile" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
 texts[2867] = (where, key) => `styles(): "${key}" is not an option of ${where === 'options' ? 'styles()' : 'an entry'}, so it has no effect. To give an entry a light and a dark form, write "colorSchemes: true" on the entry, for example {label: "Elevation", style, colorSchemes: true}.`;
 texts[685] = problem => `locale: ${problem}. Pass an object of strings by the keys of MapLibre GL JS, such as {"NavigationControl.ZoomIn": "Zoom avant"}.`;
@@ -418,10 +417,8 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
 }
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
-const unread: Record<string, string> = {fill: 'fill-rounded-corner-distance', line: 'line-gradient', symbol: 'symbol-avoid-edges symbol-height-offset symbol-height-anchor', heatmap: 'heatmap-color',
+const unread: Record<string, string> = {fill: 'fill-rounded-corner-distance', line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
     'fill-extrusion': 'fill-extrusion-layer-opacity', 'color-relief': 'color-relief-color'};
-/** The layout properties that the map accepts and does not read, while MapLibre GL JS reads them, by layer type, with their defaults (#648). */
-const noEffect: Record<string, Record<string, unknown>> = {symbol: {'symbol-height-offset': 0, 'symbol-height-anchor': 'ground'}};
 /** The paint and layout properties of the style specification for the layer type `type`, or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
     ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property'), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
@@ -492,11 +489,6 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         unknownProperties(layers, (l, g, k, near, right) => right ? warn(1683, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, right) : warn(1139, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, near));
         // (Accepted, and read neither here nor by MapLibre GL JS 6.17: #1692.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'symbol' && l.layout?.['symbol-avoid-edges'] != null) warn(1692, `the symbol layer "${l.id}"`);
-        // (Accepted, and not read here, while MapLibre GL JS reads them: #648. A value equal to the default draws the same.)
-        for (const l of Array.isArray(layers) ? layers : []) {
-            // (MapLibre GL JS reads the symbol properties only at a point: `symbol-placement` "point", the default.)
-            if (l?.type !== 'symbol' || (l.layout?.['symbol-placement'] ?? 'point') === 'point') for (const k in noEffect[l?.type]) { const v = l.layout?.[k]; if (v != null && differ(v, noEffect[l.type][k])) warn(648, `the ${l.type} layer "${l.id}"`, k); }
-        }
         // (Vertical text stays horizontal on the ground of a tilted map: #1009.)
         for (const l of Array.isArray(layers) ? layers : []) {
             const modes = l?.layout?.['text-writing-mode'];

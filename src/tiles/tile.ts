@@ -121,6 +121,9 @@ export interface LabelSrc {
     at: number;
     /** `symbol-sort-key`, when the layer has one. */
     key?: number;
+    /** `symbol-height-offset` at a point, in meters, when it is not 0, and `symbol-height-anchor` `absolute`: the anchor is
+     * that high above the ground, or above sea level (see `liftOf` of placement.ts). */
+    lift?: number; liftAbs?: boolean;
     /** Set by the placement of a point label whose anchor is outside the view: how far its text can reach from the anchor
      * across and down, in ems of the text size, and the `generation` of the shaper that shaped it (see `placeLabels`). */
     reach?: [number, number, number | undefined];
@@ -288,7 +291,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             type Piece = {base: any; ring: number[]; type: number; along: boolean | 'center'; spacing: number; key: number};
             const pieces: Piece[] = [], starts = new Map<string, Piece>(), ends = new Map<string, Piece>();
             // (The icons of `IconBatch`. The layer gives them one anchor, offset, alignment and color, and no order.)
-            const plain = direct && !sorted && !p.iconAnchor.dd && !p.iconOffset.dd && !p.iconAlign.dd && !p.iconPitch.dd && p.iconPitch.eval(zs) !== 'map' && !(p.iconPitch.eval(zs) === 'auto' && p.iconAlign.eval(zs) === 'map') && !p.iconColor.dd && !p.iconPadding.dd;
+            // (`symbol-height-offset` and `symbol-height-anchor` at a point: see `LabelSrc.lift`.)
+            const liftAbs = p.liftFrom.eval(zs) === 'absolute' || undefined, lifts = liftAbs || p.lift.dd || !!p.lift.eval(zs);
+            const plain = direct && !sorted && !lifts && !p.iconAnchor.dd && !p.iconOffset.dd && !p.iconAlign.dd && !p.iconPitch.dd && p.iconPitch.eval(zs) !== 'map' && !(p.iconPitch.eval(zs) === 'auto' && p.iconAlign.eval(zs) === 'map') && !p.iconColor.dd && !p.iconPadding.dd;
             const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [];
             let iconAvoid: boolean | undefined;
             const all = vl.features, some = L.only && all.length > 32 ? places(byValue, vl, L.only) : null;
@@ -325,7 +330,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 // else `viewport`, as in MapLibre GL JS (`viewport-glyph` along a line too; #2914).
                 const flat = (pitch: unknown, alignment: unknown) => pitch === 'map' || (pitch !== 'viewport' && alignment !== 'viewport-glyph' && !turns(alignment));
                 const base = {
-                    text, at, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
+                    text, at, ...lifts && !along ? {lift: +p.lift.eval(zs, f) || 0, liftAbs} : {}, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
                     color: [color[0], color[1], color[2], color[3] * op] as RGBA,
                     halo: [haloColor[0], haloColor[1], haloColor[2], haloColor[3] * op] as RGBA, haloWidth: p.haloWidth.eval(zs, f), haloBlur: p.haloBlur.eval(zs, f), rotate: p.rotate.eval(zs, f) * Math.PI / 180, justify: justification(p.justify.eval(zs, f), p.anchor.eval(zs, f)), font: fontKey(p.font.eval(zs, f)),
                     maxWidth: p.maxWidth.eval(zs, f), spacing: CURSIVE.test(text) ? 0 : p.spacing.eval(zs, f), offset: p.offset.eval(zs, f), anchor: p.anchor.eval(zs, f),

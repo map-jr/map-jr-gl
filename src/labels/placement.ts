@@ -141,6 +141,16 @@ const heightAt = (tr: Transform, it: RenderItem<unknown>, x: number, y: number) 
     const n = 2 ** it.id.z;
     return tr.heightAt ? tr.heightAt((it.id.x + x / EXTENT) / n, (it.id.y + y / EXTENT) / n) : undefined;
 };
+/**
+ * The height in meters of the anchor of the label `l` of the tile `id` with `symbol-height-offset` or
+ * `symbol-height-anchor` `absolute`, or undefined for a label on the ground. As in MapLibre GL JS (`getSymbolElevation`),
+ * the offset is above the ground (3D terrain or 0) with the anchor `ground`, and above 0 with `absolute`.
+ */
+export const liftOf = (tr: Transform, id: TileID, l: LabelSrc) => {
+    if (l.lift === undefined) return undefined;
+    const n = 2 ** id.z;
+    return l.lift + (!l.liftAbs && tr.heightAt ? tr.heightAt((id.x + l.x / EXTENT) / n, (id.y + l.y / EXTENT) / n) : 0);
+};
 /** How much longer a step at the row `y` of the tile is on the globe than in Mercator: see `groundFrame`. */
 const globeStep = (tr: Transform, it: RenderItem<unknown>, y: number) =>
     1 + tr.globeness * (Math.cosh(Math.PI * (1 - 2 * (it.id.y + y / EXTENT) / 2 ** it.id.z)) * Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180) - 1);
@@ -169,10 +179,10 @@ export const groundSteps = (m: number[] | undefined, c: number, s: number): numb
     // (Across: the image of the step along on the plane, turned by a right angle and taken back through `m`.)
     return m && det > 0 ? [c * k, s * k, -(m[3] * y + m[1] * x) / det * k, (m[2] * y + m[0] * x) / det * k] : [c, s, -s, c];
 };
-function groundFrame(tr: Transform, it: RenderItem<unknown>, x: number, y: number, ax: number, ay: number, angle: number): number[] {
+function groundFrame(tr: Transform, it: RenderItem<unknown>, x: number, y: number, ax: number, ay: number, angle: number, lift?: number): number[] {
     // On the globe a step in the tile is shorter on the sphere by the cosine of the latitude: as in MapLibre GL JS
     // (`getPitchedTextCorrection`), the step grows by the cosine at the center over that at (x, y), mixed by the globeness.
-    const e = 16, d = e / it.scale * globeStep(tr, it, y), [ux, uy, wx, wy] = groundSteps(stretchIn(tr, it, x, y), Math.cos(angle), Math.sin(angle)), m = heightAt(tr, it, x, y);
+    const e = 16, d = e / it.scale * globeStep(tr, it, y), [ux, uy, wx, wy] = groundSteps(stretchIn(tr, it, x, y), Math.cos(angle), Math.sin(angle)), m = lift ?? heightAt(tr, it, x, y);
     const P = (u: number, v: number) => tr.projectTile(it.id, x + (u * ux + v * wx) * d, y + (u * uy + v * wy) * d, m), [fx, fy] = P(1, 0), [qx, qy] = P(0, 1);
     const f = [(fx - ax) / e, (fy - ay) / e, (qx - ax) / e, (qy - ay) / e];
     if (!tr.globeness && !tr.pitch) return f;
@@ -225,10 +235,10 @@ const turnFrame = (f: number[], to: number[], c: number, s: number) => { for (le
  * of the tile `id`. The point is moved by tile units and projected again, as in MapLibre GL JS, so the offset shrinks
  * with the distance on a pitched map and follows the curve of the sphere on the globe (#2021).
  */
-function translateAt(tr: Transform, id: TileID, x: number, y: number, ax: number, ay: number, t: unknown[]): [number, number] {
+function translateAt(tr: Transform, id: TileID, l: LabelSrc, ax: number, ay: number, t: unknown[]): [number, number] {
     const [mx, my] = mapTranslate(t[0], t[1], tr.bearing), k = 2 ** id.z * EXTENT / tr.worldSize;
     if (!mx && !my) return [0, 0];
-    const [px, py] = tr.projectTile(id, x + mx * k, y + my * k);
+    const [px, py] = tr.projectTile(id, l.x + mx * k, l.y + my * k, liftOf(tr, id, l));
     return [px - ax, py - ay];
 }
 /**
@@ -239,7 +249,7 @@ function translateAt(tr: Transform, id: TileID, x: number, y: number, ax: number
 function moved(tr: Transform, p: Placed, ax: number, ay: number, was: unknown[] | undefined, t: unknown[] | undefined): [number, number] {
     const a = was?.[0] as number[] | undefined, b = t?.[0] as number[] | undefined;
     if (!was || !t || was[1] === t[1] && a?.[0] === b?.[0] && a?.[1] === b?.[1]) return [0, 0];
-    const [x0, y0] = translateAt(tr, p.tile, p.src.x, p.src.y, ax, ay, was), [x1, y1] = translateAt(tr, p.tile, p.src.x, p.src.y, ax, ay, t);
+    const [x0, y0] = translateAt(tr, p.tile, p.src, ax, ay, was), [x1, y1] = translateAt(tr, p.tile, p.src, ax, ay, t);
     return [x1 - x0, y1 - y0];
 }
 /**
@@ -294,7 +304,7 @@ export function groundCorners(tr: Transform, p: Placed, depth: number): number[]
     const i = p.icon!, m = i.merc!, n = 2 ** p.tile.z, ax = (p.tile.x + p.src.x / EXTENT) / n, ay = (p.tile.y + p.src.y / EXTENT) / n;
     const k = i.fixedSize ? 1 : flatSize(tr, depth) / flatSize(tr, p.depth), cx = ax + (m[0] - ax) * k, cy = ay + (m[1] - ay) * k, out: number[] = [];
     // (The corners take the height of the anchor, as the points of `groundFrame` do.)
-    const h = tr.heightAt?.(ax, ay), hz = tr.globe!.frame(tr).horizon, side = tr.globe!.side;
+    const h = liftOf(tr, p.tile, p.src) ?? tr.heightAt?.(ax, ay), hz = tr.globe!.frame(tr).horizon, side = tr.globe!.side;
     for (let c = 0; c < 4; c++) {
         const x = (c & 1 ? i.w : -i.w) / 2 * k, y = (c & 2 ? i.h : -i.h) / 2 * k, mx = cx + x * m[2] + y * m[4], my = cy + x * m[3] + y * m[5];
         const [sx, sy] = tr.projectTile(p.tile, (mx * n - p.tile.x) * EXTENT, (my * n - p.tile.y) * EXTENT, h);
@@ -714,7 +724,7 @@ export function* placing(
             for (const l of labels) {
                 if (pause && ++count % PAUSE_EVERY === 0 && pause()) yield;
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
-                const [ax, ay, depth] = tr.projectTile(it.id, l.x, l.y);
+                const lift = liftOf(tr, it.id, l), [ax, ay, depth] = tr.projectTile(it.id, l.x, l.y, lift);
                 // (`ox` and `oy`: how far the anchor is outside the grown view.)
                 const ox = Math.max(-margin - ax, ax - tr.width - margin), oy = Math.max(-margin - ay, ay - tr.height - margin), outside = ox > 0 || oy > 0;
                 if (outside && (l.angle !== null || ox > band || oy > band)) continue;
@@ -795,7 +805,7 @@ export function* placing(
                         const curved = followLine(tr, it, l, shaped!.lines[0], s, ax, ay, w, h, ground ? s / persp / persp : 0, fit, up);
                         if (!curved) continue;
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
-                        const [mx, my] = translateAt(tr, it.id, l.x, l.y, ax, ay, tt);
+                        const [mx, my] = translateAt(tr, it.id, l, ax, ay, tt);
                         if (mx || my) for (const b of curved.boxes) { b[0] += mx; b[1] += my; b[2] += mx; b[3] += my; }
                         if (!l.overlap && curved.boxes.some(b => grid.hits(...b))) { for (const b of curved.boxes) rejected?.push([...b.slice(0, 4), 1]); continue; }
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
@@ -861,7 +871,7 @@ export function* placing(
                         // is aligned with the viewport is turned on the ground so that it reads along the screen's x axis.
                         // On the globe each candidate has the frame at its own center (#2194): its glyphs go through the
                         // sphere from there.
-                        frame = groundFrame(tr, it, l.x, l.y, ax, ay, turned - north);
+                        frame = groundFrame(tr, it, l.x, l.y, ax, ay, turned - north, lift);
                         const [a, b, c, d] = frame, at = candidates.map(([dx, dy]) => frameAt(frame!, dx, dy));
                         ground = candidates;
                         textAngle = Math.atan2(b, a);
@@ -877,7 +887,7 @@ export function* placing(
                         textAngle = turned;
                         candidates = candidates.map(([dx, dy]) => [dx * c - dy * sn, dx * sn + dy * c]);
                     }
-                    const [mx, my] = translateAt(tr, it.id, l.x, l.y, ax, ay, tt);
+                    const [mx, my] = translateAt(tr, it.id, l, ax, ay, tt);
                     if (mx || my) {
                         candidates = candidates.map(([dx, dy]) => [dx + mx, dy + my]);
                     }
@@ -893,7 +903,7 @@ export function* placing(
                 const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
                 const isize = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) : 0;
                 // Where the icon goes and its size, for text centered at (tx, ty).
-                const sprite = meta, move = ic ? translateAt(tr, it.id, l.x, l.y, ax, ay, itt) : [0, 0], icon0 = isize;
+                const sprite = meta, move = ic ? translateAt(tr, it.id, l, ax, ay, itt) : [0, 0], icon0 = isize;
                 // (`tw`, `th`: the size of the text; `isize`: the size of the icon. On the ground both have their size there.)
                 const iconAt = (fit: string, tx: number, ty: number, tw = w, th = h, isize = icon0) => {
                     const ic = l.icon!, meta = sprite!, w = tw, h = th;
@@ -948,7 +958,7 @@ export function* placing(
                     const [pt, pr, pb, pl] = gpad as number[], rot = l.icon!.rotate * Math.PI / 180, c = Math.cos(rot), sn = Math.sin(rot);
                     const w0 = bw + pl + pr, h0 = bh + pt + pb;
                     const ox = dx * c - dy * sn + ((pr - pl) * c - (pb - pt) * sn) / 2, oy = dx * sn + dy * c + ((pr - pl) * sn + (pb - pt) * c) / 2;
-                    const [f, px, py] = frameAt(groundFrame(tr, it, l.x, l.y, ax, ay, l.upright ? -north : 0), ox, oy);
+                    const [f, px, py] = frameAt(groundFrame(tr, it, l.x, l.y, ax, ay, l.upright ? -north : 0, lift), ox, oy);
                     return quadBox(f, ax + move[0] + px, ay + move[1] + py, w0 * Math.abs(c) + h0 * Math.abs(sn), w0 * Math.abs(sn) + h0 * Math.abs(c), 0);
                 };
                 // An icon that `icon-text-fit` stretches around text on the ground has its box on the ground too, around the
@@ -1023,7 +1033,7 @@ export function* placing(
                             if (iflat) {
                                 // (On the globe the frame is the one at the center of the icon: see `frameAt`. The icon is drawn
                                 // between its corners, which `groundCorners` projects in each frame from `merc`.)
-                                const [g, px, py] = frameAt(groundFrame(tr, it, l.x, l.y, ax, ay, ga), ox, oy);
+                                const [g, px, py] = frameAt(groundFrame(tr, it, l.x, l.y, ax, ay, ga, lift), ox, oy);
                                 if (tr.globeness) {
                                     // (A pixel of the icon is that many units of the tile along the angle `ga`, as in `groundFrame`.)
                                     // (In a flat projection the steps keep the shape of the icon: see `groundSteps`.)

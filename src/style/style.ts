@@ -123,6 +123,8 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         iconPadding: ['icon-padding', 'padding', 2],
         sortKey: ['symbol-sort-key', 'number', 0],
         zOrder: ['symbol-z-order', 'string', 'auto'],
+        lift: ['symbol-height-offset', 'number', 0],
+        liftFrom: ['symbol-height-anchor', 'string', 'ground'],
         overlapMode: ['text-overlap', 'string', ''],
         iconOverlapMode: ['icon-overlap', 'string', ''],
         iconOpacity: ['icon-opacity', 'number', 1],

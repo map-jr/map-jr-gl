@@ -69,8 +69,6 @@ const OTHER = [
     // in the list of known properties of the check for unknown ones, #1139.)
     ['fill', 'fill-rounded-corner-distance', null, 'mistakes.ts', /fill: 'fill-rounded-corner-distance'/],
     ['fill-extrusion', 'fill-extrusion-layer-opacity', null, 'mistakes.ts', /'fill-extrusion': '[^']*fill-extrusion-layer-opacity'/],
-    // (Not read: the names are in src/ only in the check that warns for them in the development build, #648.)
-    ...['symbol-height-offset', 'symbol-height-anchor'].map(n => ['symbol', n, null, 'mistakes.ts', new RegExp(`symbol: \\{[^}]*'${n}'`)]),
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #648.)
     ...['vector', 'raster', 'raster-dem'].map(t => [`source ${t}`, 'volatile', null, 'mistakes.ts', /"volatile" has no effect, as in MapLibre GL JS/]),
 ];
