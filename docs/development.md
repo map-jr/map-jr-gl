@@ -35,19 +35,19 @@ pnpm install
 | `PW_CHROMIUM=/path/to/chrome` | Names the Chromium executable that the tests, the benchmarks and `website/scripts/check.mjs` start (through `chromiumOptions()` in `test/launch.mjs`). Without it they use the build that Playwright pins (`pnpm exec playwright install chromium`, as CI does). When that build is missing and `/opt/pw-browsers/chromium` exists, as on the image of the cloud VM, they use that file. Firefox and WebKit are not affected. |
 | `WD_URL=http://localhost:4444 node test/bench/webdriver.mjs out` | The same through a WebDriver server, for a browser that Playwright cannot drive: Safari (`safaridriver -p 4444` on macOS), or a phone on a device farm. `WD_CAPS` has the capabilities as JSON. Start `pnpm demo` first, or give the page of the docs site (`https://map-jr.org/bench/`) with `BENCH_URL`. A device farm needs credentials: give `WD_USER` and `WD_KEY`, or the user part of `WD_URL` (`https://user:key@hub.example.com/wd/hub`). The script sends them as basic authentication, and it cuts the key out of error messages, of the capabilities in the result files and of `driver`. Keep the key in the environment of your shell (a GitHub secret in a workflow), never in a file of the repository. The capabilities of a service go in `WD_CAPS` (see the two examples below this table). |
 
-Two examples of a phone on a device farm. Each turns the video off and sets an idle timeout (in seconds) above the length of one run of `/bench` (about 7 minutes). The page is https, because Safari on iOS 27 runs JavaScript without the JIT on an http page (#3069). The device names are examples: take them from the list of the service.
+Two examples of a phone on a device farm follow. They use only names that the services document. For the options that turn off video and logs, and for the hub of the data center of your account, use the capability generator of the service ([BrowserStack](https://www.browserstack.com/automate/capabilities), [Sauce Labs](https://docs.saucelabs.com/dev/test-configuration-options)). Turn video off, and set an idle timeout above the length of one run of `/bench` (about 7 minutes) where the service has one; the BrowserStack example sets `idleTimeout` in seconds. The page is https, because Safari on iOS 27 runs JavaScript without the JIT on an http page (#3069). The device names are examples: take them from the list of the service. These examples were not run against either service.
 
 ```sh
-# BrowserStack (real device, capabilities in "bstack:options")
+# BrowserStack (capabilities in "bstack:options")
 export WD_USER=<user name> WD_KEY=<access key>
 WD_URL=https://hub-cloud.browserstack.com/wd/hub BENCH_URL=https://map-jr.org/bench \
-WD_NAME=iphone-16 WD_CAPS='{"browserName":"safari","bstack:options":{"deviceName":"iPhone 16","osVersion":"18","realMobile":"true","video":"false","networkLogs":"false","idleTimeout":"300"}}' \
+WD_NAME=iphone-16 WD_CAPS='{"browserName":"safari","bstack:options":{"deviceName":"iPhone 16","osVersion":"18","idleTimeout":500}}' \
 node test/bench/webdriver.mjs out
 
-# Sauce Labs (real device, capabilities in "sauce:options")
+# Sauce Labs (capabilities in "sauce:options", which marks the session as W3C)
 export WD_USER=<user name> WD_KEY=<access key>
-WD_URL=https://ondemand.us-west-1.saucelabs.com/wd/hub BENCH_URL=https://map-jr.org/bench \
-WD_NAME=pixel-8 WD_CAPS='{"browserName":"chrome","platformName":"android","appium:deviceName":"Google Pixel 8.*","appium:automationName":"UiAutomator2","sauce:options":{"recordVideo":false,"idleTimeout":300,"build":"map-jr-bench"}}' \
+WD_URL=<the hub of your data center> BENCH_URL=https://map-jr.org/bench \
+WD_NAME=pixel-8 WD_CAPS='{"browserName":"chrome","platformName":"android","appium:deviceName":"Google Pixel 8.*","appium:platformVersion":"14","sauce:options":{}}' \
 node test/bench/webdriver.mjs out
 ```
 
