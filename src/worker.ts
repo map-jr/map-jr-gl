@@ -15,14 +15,15 @@ export {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, lightOnMap, opaque, skyValues
 export {boxAround, flatSize, groundSteps, liftOf, lineCircles, padBy, perspective, quadBox, renderItems, stretchAt} from './labels/placement.ts';
 export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, warnOnce} from './style/expr.ts';
 export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style/style.ts';
-export {decodeElevation} from './tiles/elevation.ts';
-export {decodePixels} from './tiles/exact-pixels.ts';
-export {heads} from './tiles/tile-fetch.ts';
+export {decodeElevation, sampleElevation} from './tiles/elevation.ts';
+export {decodePixels, imagePixels} from './tiles/exact-pixels.ts';
+export {fetchTile, heads} from './tiles/tile-fetch.ts';
+export {withTimeout} from './tiles/requests.ts';
 export {earcut, eachPolygon, overlaps} from './tiles/tile.ts';
 export {decodeVectorTile} from './tiles/mvt.ts';
 export {GEOJSON_LAYER} from './tiles/geojson.ts';
 export {VARIANT} from './style/markers.ts';
-export {BASELINE, EM} from './labels/text.ts';
+export {BASELINE, EM, RTL, RUNS, UPRIGHT, graphemes} from './labels/text.ts';
 
 /** One worker script, two roles: a tile parser, or the host of the whole rendering engine. */
 const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: unknown};
