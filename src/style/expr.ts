@@ -306,6 +306,8 @@ function interpolator(base: number, stops: number[], outs: Fn[], input: Fn, step
 }
 /** Interpolates numbers, colors (in the color space, if one is given) and arrays of these. */
 function mixValues(from: any, to: any, t: number, space?: Space): any {
+    // Two projections (the only strings that an interpolation has) give the transition, as `ProjectionDefinition.interpolate` of MapLibre GL JS does.
+    if (typeof from === 'string' && typeof to === 'string') return {from, to, transition: t};
     if (Array.isArray(from) && Array.isArray(to) && !COLORS.has(from) && typeof from[0] !== 'number') return from.map((v, i) => mixValues(colorize(v), colorize(to[i]), t, space));
     return space && COLORS.has(from) && COLORS.has(to) ? lerpInSpace(from as RGBA, to as RGBA, t, space) : lerp(from, to, t);
 }
