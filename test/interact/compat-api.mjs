@@ -78,6 +78,22 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         check('maplibre-compat: options with no effect (logoPosition, fadeDuration, pitchWithRotate and locationOccludedOpacity of Popup) each warn once, and validateStyle (#1748), visualizePitch, crossSourceCollisions (#1728) and opacityWhenCovered do not warn',
             Object.entries(r).every(([k, n]) => n === (k === 'validateStyle' || k === 'visualizePitch' || k === 'opacityWhenCovered' || k === 'crossSourceCollisions' ? 0 : 1)), JSON.stringify(r));
     }
+    // #3136: fire() leaves the `points` of a custom event as they are when they are not coordinates (mapbox-gl-draw fires
+    // `draw.selectionchange` with GeoJSON features), and still turns a list of [x, y] into Points.
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:200px'}));
+            const m = new mod.Map({container: el, attributionControl: false, style: {version: 8, sources: {}, layers: []}});
+            const feature = {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [1, 2]}}, out = {};
+            m.on('draw.selectionchange', e => { out.same = e.points[0] === feature; });
+            m.on('pts', e => { out.point = e.points[0] instanceof mod.Point; });
+            try { m.fire('draw.selectionchange', {features: [feature], points: [feature]}); m.fire('pts', {points: [[1, 2]]}); } catch (e) { out.error = e.message; }
+            m.remove(); el.remove();
+            return out;
+        });
+        check('maplibre-compat: fire() passes the `points` of a custom event unchanged when they are not coordinates, and converts [x, y] to Points (#3136)', r.same === true && r.point === true && !r.error, JSON.stringify(r));
+    }
     // #675: `on` of maplibre-compat returns a Subscription whose `unsubscribe()` removes the listener, as in MapLibre GL JS
     // 6.17; `once` with a listener returns the map, also with a layer id.
     {
