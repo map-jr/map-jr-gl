@@ -138,6 +138,32 @@ name, as in the map. The server draws it as follows:
 - Any other image is not drawn, and the sprite image of its name is not drawn either. For a URL that fails, the server
   writes a warning.
 
+An image can come from another party, as a style can, and the SVG of the render goes into a page. So the server
+writes only the parts of an SVG image that draw, and nothing of it can run script or load a document in the page:
+
+- It keeps the drawing elements: `g`, `svg`, `defs`, `symbol`, `use`, the shapes (`path`, `rect`, `circle`,
+  `ellipse`, `line`, `polyline`, `polygon`), `text`, `tspan`, `textPath`, the gradients, `stop`, `clipPath`, `mask`,
+  `pattern`, `marker`, `image`, `filter` and the filter primitives other than `feImage`.
+- It leaves out every other element with its content: `script`, `style`, `foreignObject`, `a`, `title`, `desc`, the
+  animations (`animate`, `set` and the others), `iframe`, `embed`, `object`, any HTML element, and a name that has a
+  prefix (`svg:script`) or another case (`SCRIPT`).
+- It keeps the geometry and presentation attributes, `id`, `class` and `style`. It leaves out the event handlers
+  (`onload` and the others), `xmlns` and every attribute that it does not know.
+- It leaves out an attribute whose value has a `url()` that does not refer to an `#id` of the image, or a CSS escape.
+- `href` and `xlink:href` (written as `href`) refer to an `#id`. In `image`, they can also refer to an image by an
+  `http:`, `https:`, `data:image/` or relative URL, which the browser of the visitor requests. Any other `href` is left
+  out.
+- It leaves out comments, CDATA, declarations (`<!DOCTYPE …>` with the entities that it declares) and processing
+  instructions. A reference to an entity other than `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and a character
+  number stays as text. Markup that is not well-formed ends the image at that point, and an element that is not
+  closed is closed at the end.
+
+The map in the browser draws an SVG image as an image (`<img>`), where no script runs, so it draws the parts that
+the server leaves out, such as an animation (its first frame) or a `foreignObject`. For each image of which the
+server leaves out a part, each render writes the warning `E3227` with up to five of those parts. Parts that only an
+editor or an assistive technology reads (`title`, `desc`, `metadata`, `role`, `data-*`, `aria-*` and the attributes
+of Inkscape) are left out without the warning.
+
 ### `overrides`
 
 A style sets changes for the server render in the `metadata` of a layer, under the key `map-jr:ssr`. MapLibre GL JS

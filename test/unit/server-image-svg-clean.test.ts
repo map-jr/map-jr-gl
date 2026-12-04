@@ -1,0 +1,75 @@
+// The server writes only the drawing elements and attributes of an SVG image, because the image can come from another
+// party and the SVG of the server is put into a page (#3227).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {renderToSVG} from '../../src/server.ts';
+import {cleanSVG} from '../../src/server/clean-svg.ts';
+
+// Each way that markup of an image can run script or load a document, with a red square that must stay.
+const vectors = [
+    '<script>window.ran=1</script>', '<SCRIPT>window.ran=1</SCRIPT>', '<svg:script xmlns:svg="http://www.w3.org/2000/svg">window.ran=1</svg:script>',
+    '<rect width="1" height="1" onload="window.ran=1"/>', '<image href="x.png" ONERROR="window.ran=1"/>', '<g onclick=\'window.ran=1\'><circle r="1"/></g>',
+    '<foreignObject width="9" height="9"><img xmlns="http://www.w3.org/1999/xhtml" src="x" onerror="window.ran=1"/></foreignObject>',
+    '<a href="javascript:window.ran=1"><circle r="1"/></a>', '<image href="javascript:window.ran=1"/>', '<image xlink:href="data:text/html,&lt;script&gt;window.ran=1&lt;/script&gt;"/>',
+    '<image href="&#106;avascript:window.ran=1"/>', '<image href=" javascript:window.ran=1"/>', '<use href="https://example.com/a.svg#x"/>', '<use href="data:image/svg+xml,&lt;svg/&gt;#x"/>',
+    '<feImage href="https://example.com/a.svg"/>', '<iframe src="javascript:window.ran=1"></iframe>', '<embed src="x.svg"/>', '<object data="x.svg"></object>',
+    '<set attributeName="href" to="javascript:window.ran=1"/>', '<animate attributeName="href" values="javascript:window.ran=1"/>',
+    '<style>@import url(https://example.com/x.css);</style>', '<rect width="1" height="1" fill="url(https://example.com/a.svg#p)"/>',
+    '<rect width="1" height="1" style="fill:u\\72l(https://example.com/a.svg#p)"/>', '<rect width="1" height="1" style="fill:&#117;rl(https://example.com/a.svg#p)"/>',
+    '<!DOCTYPE svg [<!ENTITY x "<script>window.ran=1</script>">]><text>&x;</text>', '<![CDATA[<script>window.ran=1</script>]]>', '<?xml-stylesheet href="https://example.com/x.css"?>',
+    '<rect width="1" height="1" x="1" x="2"/>', '<title>a</title></g></svg><script>window.ran=1</script>',
+];
+const square = '<rect width="10" height="10" fill="#f00"/>';
+const bad = /<\/?(?!rect|g\b|circle|image|use|title|text)[a-z]|\bon[a-z]+=|javascript|data:text|https?:|\\|url\(|x="1" x=|ENTITY|xlink|CDATA/i;
+
+test('each vector of an image is left out, and the drawing stays', () => {
+    for (const v of vectors) {
+        const out = cleanSVG(v + square);
+        assert.doesNotMatch(out, bad, v);
+        assert.ok(out.endsWith(square) || out.includes(square), `${v} → ${out}`);
+    }
+});
+
+test('the drawing elements and attributes stay as they were, an image may load an image, and the output is well-formed', () => {
+    const keep = '<defs><linearGradient id="a" x2="1"><stop offset="0" stop-color="#f00"/></linearGradient></defs><g transform="scale(2)" fill="url(#a)"><path d="M0 0h1v1z" style="stroke: url(&#34;#a&#34;)"/></g>' +
+        '<image href="https://example.com/a.png" width="1" height="1"/><image href="data:image/png;base64,AA==" width="1" height="1"/><use href="#a"/><text x="1">a &#38; b</text>';
+    assert.equal(cleanSVG(keep), keep);
+    assert.equal(cleanSVG('<text>a &amp; &#x3c; &unknown;</text>'), '<text>a &#38; &#60; &#38;unknown;</text>');
+    assert.equal(cleanSVG('<image xlink:href="pin.png"/>'), '<image href="pin.png"/>');
+    assert.equal(cleanSVG('<!DOCTYPE svg [<!ENTITY x "<script>a</script>">]><!-- c --><rect/>'), '<rect/>');
+    assert.equal(cleanSVG('<g><g><rect/>'), '<g><g><rect/></g></g>');
+    assert.equal(cleanSVG('<g></rect><rect a="1>2"/></g>'), '<g><rect/></g>');
+});
+
+test('renderToSVG writes an image of images and of the style without any of the vectors (#3227)', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${vectors.join('')}${square}</svg>`;
+    // (The map leaves out an image of the style that refers to another file, so the style has the other vectors.)
+    const style = {version: 8, metadata: {'map-jr:images': {b: `<svg viewBox="0 0 10 10">${vectors.filter(v => !/href|url\(/.test(v)).join('')}${square}</svg>`}},
+        sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [['a', -20], ['b', 20]].map(([i, x]) => ({type: 'Feature', geometry: {type: 'Point', coordinates: [x, 0]}, properties: {i}}))}}},
+        layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': ['get', 'i'], 'icon-allow-overlap': true}}]};
+    const out = (await renderToSVG({style, images: {a: svg}, center: [0, 0], zoom: 2, width: 300, height: 200, fetch: async () => new Response('', {status: 404})})).svg;
+    const symbols = [...out.matchAll(/<symbol[^>]*>([\s\S]*?)<\/symbol>/g)].map(m => m[1]);
+    assert.equal(symbols.length, 2, out);
+    for (const s of symbols) { assert.doesNotMatch(s, bad); assert.ok(s.includes(square), s); }
+});
+
+test('cleaning is linear in the size of the markup on hostile input', () => {
+    const time = (part: string, n: number) => { const s = part.repeat(n), t0 = performance.now(); cleanSVG(s); return performance.now() - t0; };
+    for (const part of ['<g a="', '<g ', '<!--', '<!-- -->', '< ', '<g a="1" ', '&#', '<x>', '"\'', '<rect style="url(', ' ', '<!x [>', '<![', '<?x ']) {
+        cleanSVG(part.repeat(1000));
+        const small = time(part, 25_000), large = time(part, 100_000);
+        // (Four times the length takes about four times as long; a quadratic cost would take sixteen times.)
+        assert.ok(large < 100 || large < small * 10, `${JSON.stringify(part)}: ${small.toFixed(1)} ms and ${large.toFixed(1)} ms`);
+    }
+});
+
+test('renderToSVG warns once for an image of which it leaves out parts, and not for what only an editor reads (E3227)', async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [['a', -20], ['b', 20], ['a', 0]].map(([i, x]) => ({type: 'Feature', geometry: {type: 'Point', coordinates: [x, 0]}, properties: {i}}))}}},
+        layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': ['get', 'i'], 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]};
+    const images = {a: '<svg viewBox="0 0 10 10"><style>.c{fill:red}</style><rect class="c" width="10" height="10" onload="x()"/></svg>',
+        b: '<svg viewBox="0 0 10 10"><title>b</title><metadata>m</metadata><g inkscape:label="l" data-x="1" aria-hidden="true"><rect width="10" height="10"/></g></svg>'};
+    await renderToSVG({style, images, center: [0, 0], zoom: 2, width: 300, height: 200, fetch: async () => new Response('', {status: 404})});
+    assert.deepEqual(warn.mock.calls.map(c => String(c.arguments[0])), ['[map-jr-gl] E3227 server render: the image "a" is drawn without <style>, onload of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.']);
+});

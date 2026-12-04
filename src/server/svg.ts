@@ -5,6 +5,7 @@ import type {Sprite} from '../style/style.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
 import {lineMiddle, BASELINE, EM} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
+import {cleanSVG} from './clean-svg.ts';
 import {cssFamilies, splitFontKey} from '../style/resolve.ts';
 import {type RGBA, colorT, paintT} from '../style/expr.ts';
 
@@ -318,8 +319,11 @@ export function renderSVG(s: SVGScene): string {
             let id = ids.get(name);
             if (!id) {
                 ids.set(name, id = 'i' + ids.size);
-                const {viewBox, inner} = parseSVG(img.svg);
-                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${inner}</symbol>`);
+                const {viewBox, inner} = parseSVG(img.svg), left = new Set<string>(), drawn = cleanSVG(inner, left), parts = [...left].join(', '), image = name;
+                // E3227: An image of `images` or of the style can come from another party, and the server render goes into a page,
+                // so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
+                if (left.size) console.warn(`[map-jr-gl] E3227 server render: the image "${image}" is drawn without ${parts} of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.`);
+                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${drawn}</symbol>`);
             }
             body.push(`<use href="#${id}" ${at}${rot}/>`);
         } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {

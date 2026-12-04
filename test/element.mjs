@@ -170,6 +170,84 @@ try {
     check('browser: the element takes over the markup of the server: the map removes the first view after its first frame, and nothing moves', early && !late.svg && late.canvas && late.layers === 1 && late.hover === true && late.projection?.type === 'globe' && late.after === before.after && !page.errors.length, JSON.stringify({early, late, errors: page.errors}));
     await page.close();
 
+    // #3227: an SVG image of `images` or of the style comes from another party, and nothing of it runs or loads a
+    // document in the page: not in the first view of renderFirstView and of renderElement, not in a document of
+    // renderToSVG, and not in the map of the main API, of the element and of the compat entry. Each vector sets a
+    // global of its own when it runs, and none of its elements may be in the document.
+    {
+        const vectors = ['<script>window.r1=1</script>', '<SCRIPT>window.r2=1</SCRIPT>', '<svg:script xmlns:svg="http://www.w3.org/2000/svg">window.r3=1</svg:script>',
+            '<svg onload="window.r4=1"/>', '<image href="data:," onerror="window.r5=1"/>', '<foreignObject width="9" height="9"><img xmlns="http://www.w3.org/1999/xhtml" src="data:," onerror="window.r6=1"/></foreignObject>',
+            '<foreignObject width="9" height="9"><iframe xmlns="http://www.w3.org/1999/xhtml" src="javascript:parent.r7=1"></iframe></foreignObject>', '<p><img src="data:," onerror="window.r8=1"/></p>',
+'<a href="javascript:window.r10=1"><rect width="9" height="9"/></a>', '<image href="javascript:window.r11=1"/>',
+            '<use href="data:image/svg+xml,%3Csvg%20id=%22x%22/%3E#x"/>', '<feImage href="https://example.com/a.svg"/>', '<embed src="data:text/html,x"/>', '<object data="data:text/html,x"></object>',
+            '<set attributeName="href" to="javascript:window.r12=1"/>', '<animate attributeName="href" values="javascript:window.r13=1"/>', '<style>@import url(https://example.com/x.css);</style>'];
+        const hostile = list => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#f00"/>${list.join('')}</svg>`;
+        // (The map leaves out an image of the style that refers to another file, so the style has the other vectors.)
+        // (An image that closes the elements around it is not XML, and the map cannot draw it: it is an image of its own.)
+        const images = {all: hostile(vectors), cut: hostile(['<title>t</title></g></symbol></defs></svg><img src="data:," onerror="window.r9=1"/>'])}, styled = {version: 8, metadata: {'map-jr:images': {own: hostile(vectors.filter(v => !/href=|url\(/.test(v)))}},
+            sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [['all', -20], ['own', 20], ['cut', 0]].map(([i, x]) => ({type: 'Feature', properties: {i}, geometry: {type: 'Point', coordinates: [x, 0]}}))}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': ['get', 'i'], 'icon-allow-overlap': true}}]};
+        const view = {center: [0, 0], zoom: 2, width: 400, height: 300, attribution: false}, warn = console.warn;
+        console.warn = () => {}; // (the server says that the image "own" of the style is left out where it refers to another file)
+        const first = (await renderFirstView({style: styled, images, ...view})).html, element = await renderElement({style: styled, images, initialView: {center: [0, 0], zoom: 2}, attribution: false}, {width: 400, height: 300, attributes: {style: 'width:400px;height:300px'}});
+        const svgDoc = (await (await import('../dist/server.js')).renderToSVG({style: styled, images, ...view})).svg;
+        console.warn = warn;
+        // (What runs sets window.r1 and the others; `scan` lists what of the vectors is in the document.)
+        const scan = `window.scan = () => [...document.querySelectorAll('*')].flatMap(e => [
+            ...['script', 'foreignObject', 'iframe', 'embed', 'object', 'a', 'set', 'animate', 'feImage', 'p', 'img'].includes(e.localName) && !e.hasAttribute('data-page') ? [e.localName] : [],
+            ...e.localName === 'style' && !e.hasAttribute('data-map-jr-ssr') ? ['style'] : [],
+            ...[...e.attributes].filter(a => /^on/i.test(a.name) || /href/.test(a.name) && !/^(#|https?:|data:image\\/(png|jpeg|webp))/.test(a.value)).map(a => e.localName + ' ' + a.name + '=' + a.value.slice(0, 20))]);
+          window.ran = () => Object.keys(window).filter(k => /^r\\d+$/.test(k));`;
+        // (The text of the images goes into a script of the page, where a "</script>" in it would end the script.)
+        const js = v => JSON.stringify(v).replace(/</g, '\\u003c');
+        const maps = {
+            first: `<div id="c" style="position:relative;width:400px;height:300px">${first}</div><script data-page type="module">${scan}
+  window.before = scan();
+  const lib = await import('/dist/map-jr-gl.js'), host = lib.createMap(document.getElementById('c'), {style: ${js(styled)}, images: ${js(images)}, initialView: {center: [0, 0], zoom: 2}, attribution: false});
+  host.state.subscribe(s => { if (s.loaded) window.done = true; });
+  window.has = () => ['all', 'own'].map(n => host._map.hasImage(n));
+  window.ready = true;
+</script>`,
+            element: `${element}<script data-page type="module">${scan}
+  window.before = scan();
+  const a = document.querySelector('map-jr');
+  a.mapStyle = ${js(styled)}; a.images = ${js(images)};
+  a.addEventListener('map-idle', () => { window.done = true; });
+  await import('/dist/element.js');
+  window.has = () => ['all', 'own'].map(n => a.map._map.hasImage(n));
+  window.ready = true;
+</script>`,
+            compat: `<div id="c" style="width:400px;height:300px"></div><script data-page type="module">${scan}
+  window.before = scan();
+  const {Map} = await import('/dist/map-jr-gl-maplibre-compat.js'), map = new Map({container: 'c', style: ${js(styled)}, center: [0, 0], zoom: 2, attributionControl: false});
+  const images = ${js(images)};
+  // (The image "cut" is not XML, and its promise rejects.)
+  map.on('styleimagemissing', e => { if (images[e.id]) map.addImage(e.id, images[e.id]).catch(() => {}); });
+  map.on('idle', () => { window.done = true; });
+  window.has = () => ['all', 'own'].map(n => map.hasImage(n));
+  window.ready = true;
+</script>`,
+        };
+        const results = {};
+        for (const [name, body] of Object.entries(maps)) {
+            pages['/hostile-' + name] = body;
+            const p = await open('/hostile-' + name);
+            await p.waitForFunction(() => window.done, null, {timeout: 60000}).catch(() => {});
+            await p.waitForTimeout(1000);
+            results[name] = await p.evaluate(() => ({before: window.before, after: window.scan(), ran: window.ran(), done: !!window.done, has: window.has()}));
+            await p.close();
+        }
+        // A document of renderToSVG (the SVG as a file): `svg:script` is a script there.
+        const p = await browser.newPage();
+        await p.route('**/hostile.svg', route => route.fulfill({contentType: 'image/svg+xml', body: svgDoc}));
+        await p.goto(origin + '/hostile.svg');
+        await p.waitForTimeout(1000);
+        results.svg = await p.evaluate(`(() => { ${scan}; return {before: [], after: scan(), ran: ran(), done: true, has: [true, true]}; })()`);
+        await p.close();
+        check('browser: no part of an SVG image of images or of the style runs or is in the document, in the first view of renderFirstView, renderElement and renderToSVG and in the map of the main API, the element and the compat entry (#3227)',
+            Object.values(results).every(r => !r.before.length && !r.after.length && !r.ran.length && r.done) && Object.values(results).every(r => r.has.every(Boolean)), JSON.stringify(results));
+    }
+
     // With initialView.bounds, the element starts at the view of the fit, so the dot stays where the first view drew it (#1669).
     // (The box does not have the dot at its center, so a start at another view moves the dot.)
     ssrPage = await renderElement({style: origin + '/blank.json', initialView: {bounds: [-74.03, 40.69, -73.99, 40.72], fitPadding: 20}, layers: dot, data: {dot: point}, attribution: false},
