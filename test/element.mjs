@@ -228,6 +228,41 @@ try {
     check('browser: with initialView.pitch, the first view draws the square and the dot where the map draws them', tiltOverlap.square >= 0.9 && tiltOverlap.dot >= 0.8 && liveTilt.red.length > 1000 && !page.errors.length, JSON.stringify({...tiltOverlap, errors: page.errors}));
     await page.close();
 
+    // The first view of colorScheme 'auto' is one SVG with both schemes: a page with a dark color scheme shows the dark one
+    // with no script, and a page with a light one the light one (#1425). The pair of styles has a layer for each scheme.
+    {
+        const land = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-5, -5], [5, -5], [5, 5], [-5, 5], [-5, -5]]]}};
+        const byScheme = (dark, light) => ['case', ['==', ['global-state', 'color-scheme'], 'dark'], dark, light];
+        const stateStyle = {version: 8, sources: {g: {type: 'geojson', data: land}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': byScheme('#101010', '#f0f0f0')}}, {id: 'land', type: 'fill', source: 'g', paint: {'fill-color': byScheme('#003300', '#00cc00')}}]};
+        const one = (bg, fill, extra) => ({version: 8, sources: {g: {type: 'geojson', data: land}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': bg}}, {id: extra, type: 'fill', source: 'g', paint: {'fill-color': fill}}]});
+        const views = [];
+        for (const style of [stateStyle, {light: one('#f0f0f0', '#00cc00', 'day'), dark: one('#101010', '#003300', 'night')}])
+            for (const options of [{}, {nonce: 'n1'}, {darkSelector: '.night'}]) views.push((await renderFirstView({style, colorScheme: 'auto', center: [0, 0], zoom: 2, width: 200, height: 200, attribution: false, ...options})).html);
+        const seen = {};
+        for (const scheme of ['light', 'dark']) {
+            const p = await browser.newPage({viewport: {width: 700, height: 500}, colorScheme: scheme, javaScriptEnabled: false});
+            // (The page of the third and the sixth view is dark by its class, whatever the scheme of the browser is.)
+            await p.setContent(`<body style="margin:0">${views.map((v, i) => `<div ${i % 3 === 2 ? 'class="night" ' : ''}style="position:absolute;left:${i * 100}px;top:0;width:100px;height:100px">${v}</div>`).join('')}</body>`);
+            const shot = (await p.screenshot()).toString('base64');
+            seen[scheme] = await p.evaluate(async shot => {
+                const img = new Image();
+                img.src = 'data:image/png;base64,' + shot;
+                await img.decode();
+                const c = document.createElement('canvas');
+                c.width = img.width; c.height = img.height;
+                const g = c.getContext('2d');
+                g.drawImage(img, 0, 0);
+                // The center of each view is land, and its corner is background.
+                const at = (x, y) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
+                return [...document.body.children].map((el, i) => at(i * 100 + 50, 50) + ' ' + at(i * 100 + 3, 3) + ' ' + el.querySelectorAll('svg').length);
+            }, shot);
+            await p.close();
+        }
+        const light = '00cc00 f0f0f0 1', dark = '003300 101010 1';
+        check('browser: the first view of colorScheme "auto" is one SVG that shows the dark scheme on a dark page and the light scheme on a light page, for a style that reads the global state and for a pair of styles, also with a nonce; with darkSelector the class of the page decides',
+            JSON.stringify(seen.light) === JSON.stringify([light, light, dark, light, light, dark]) && JSON.stringify(seen.dark) === JSON.stringify([dark, dark, dark, dark, dark, dark]), JSON.stringify(seen));
+    }
+
     // The first view of 200 by 200 in elements of another shape and size: drawn at 1:1 and centered, cropped by a smaller
     // element, and scaled up as little as covers a larger one, with no band of the page and no overflow (#1427).
     // With `bounds` the map fits them to the element, so the first view is scaled as the fit is: the bounds of 40 by 20 degrees

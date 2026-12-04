@@ -136,17 +136,29 @@ export interface SVGScene {
 }
 
 /**
- * Serializes one frame as a standalone SVG document. Pure string building: runs on any JavaScript server.
- * @internal Used by `renderToSVG` of `@map-jr/map-jr-gl/server`; not exported from any entry.
- */
-/**
  * Raster tiles sit at fractional pixel positions, and each is clipped at its own edge, so the anti-aliased edges of two neighbors
  * add up to less than full coverage and a lighter line shows between them (#388). Each tile reaches half a pixel (in image units)
  * past its right and bottom edge, under the neighbor that is drawn later.
  */
 const padOf = (m: number[]) => +(1 / (Math.hypot(m[0], m[1]) * Q || 1)).toFixed(3);
 
-export function renderSVG(s: SVGScene): string {
+/** An SVG document in parts: the open tag of the root, each definition of `<defs>` (its open tag has the `id`), and the markup after `<defs>`. */
+export interface SVGParts {open: string; defs: string[]; body: string}
+
+/** The document of the parts. */
+export const joinSVG = (p: SVGParts) => `${p.open}<defs>${p.defs.join('')}</defs>${p.body}</svg>`;
+
+/**
+ * Serializes one frame as a standalone SVG document. Pure string building: runs on any JavaScript server.
+ * @internal Used by `renderToSVG` of `@map-jr/map-jr-gl/server`; not exported from any entry.
+ */
+export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
+
+/**
+ * The parts of the SVG of one frame, for `mergeSchemes`, which writes two frames as one document.
+ * @internal
+ */
+export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0;
     const defs: string[] = [], body: string[] = [];
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
@@ -384,8 +396,7 @@ export function renderSVG(s: SVGScene): string {
         body.push('</g>');
     }
 
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${tr.width}" height="${tr.height}" viewBox="0 0 ${tr.width} ${tr.height}" role="img" aria-label="${escapeXML(s.label ?? 'Map')}"${s.rootAttrs ? ' ' + s.rootAttrs : ''}>` +
-        `<defs>${defs.join('')}</defs>${body.join('')}</svg>`;
+    return {open: `<svg xmlns="http://www.w3.org/2000/svg" width="${tr.width}" height="${tr.height}" viewBox="0 0 ${tr.width} ${tr.height}" role="img" aria-label="${escapeXML(s.label ?? 'Map')}"${s.rootAttrs ? ' ' + s.rootAttrs : ''}>`, defs, body: body.join('')};
 }
 
 /**

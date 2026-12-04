@@ -203,6 +203,51 @@ scaled to the size of the element and covers it, and it stays centered:
 Set `width` and `height` to the size that the element has on most screens, so that the first view shows what the
 live map shows. A render that is larger than the element costs bytes for the parts that the element crops.
 
+## Follow the color scheme of the browser
+
+With `colorScheme: 'auto'`, the first view has the light and the dark scheme of the style in one SVG, and the browser
+shows the one that fits its color scheme from the first paint. The schemes are the two styles of a pair
+`{light, dark}`, or one style that reads the global state `color-scheme`
+(see [Color scheme](color-scheme.md)). The Vue component and `renderElement` pass the `colorScheme` of the
+description, and no option is needed.
+
+**Map Jr**
+
+```js [Map Jr]
+import {renderFirstView} from '@map-jr/map-jr-gl/server';
+
+// The colors of this style read the global state "color-scheme".
+const {html} = await renderFirstView({
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  colorScheme: 'auto',
+  center: [8.31, 47.05],
+  zoom: 13,
+  width: 1280,
+  height: 800,
+});
+```
+
+What both schemes share is in the SVG once, so the dark scheme costs little when the two differ only in colors. The
+table has the size of the first view of four pairs at 1280 by 800 pixels (the view above), in bytes after gzip.
+
+| The two schemes | Light scheme only | Both schemes |
+|---|---|---|
+| One style whose colors read `color-scheme` (`elevation-zero`) | 26,735 | 27,077 |
+| The same style, with a dark form that also drops four layers, adds one, and changes a line width and a dash pattern | 26,735 | 30,354 |
+| Two styles with the same layers (`positron` and `dark` of OpenFreeMap) | 143,759 | 146,951 |
+| Two styles with different layers (`liberty` and `dark` of OpenFreeMap) | 130,254 | 205,550 |
+
+The server renders the view twice. The second render uses the responses of the first, and it added 20 to 45 ms for
+these four pairs on one laptop.
+
+- A page that sets its scheme with a class, and not from the browser, passes the selector of its dark state:
+  `darkSelector: '.dark'` shows the dark scheme inside an element with the class `dark`. The attribution and the
+  controls of the first view still follow the browser.
+- `schemeCSS: 'separate'` returns the CSS rule of the dark scheme as `css` of the result and leaves it out of `html`,
+  for a page that writes its styles into the head or into a style sheet. The rule belongs to this render: it changes
+  when the style or the view changes.
+- To send one scheme only, pass `colorScheme: 'light'` or `'dark'` to the render.
+
 ## Controls in the first view
 
 Pass the `controls` of the description to `renderFirstView`, and the HTML has the attribution and the built-in
@@ -240,7 +285,8 @@ Without the helper, pass these fields to `renderFirstView` by hand.
   less, as the map does for an element of that size. When the element has another width, the map replaces the
   attribution at the take-over.
 - With `colorScheme: 'auto'`, the style sheet follows the color scheme of the browser, and the control `colorScheme()`
-  has both icons, of which the browser shows one. The style of the first view is the `light` style of a pair.
+  has both icons, of which the browser shows one. The picture has both schemes
+  (see [Follow the color scheme of the browser](#follow-the-color-scheme-of-the-browser)).
 - With a [Content Security Policy](loading.md#content-security-policy), pass the `nonce` of the description. The
   position and size of the picture and of the credits are rules of a style sheet that has the nonce. Without a `nonce`,
   they are `style` attributes, which a policy with `style-src` and no `'unsafe-inline'` blocks. The element

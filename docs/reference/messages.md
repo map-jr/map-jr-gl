@@ -1371,6 +1371,14 @@ setMinPitch(<p>): the pitch must be between 0 and the largest pitch, <maxPitch>.
 the server render draws no image "<imageName>", because <cause>. The map loads it in the browser.
 ```
 
+## E1425
+
+`Error` `Server renderer`
+
+```text
+server render: "darkSelector" is <selector>. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkSelector: ".dark".
+```
+
 ## E1436
 
 `Error` `Both entries`
