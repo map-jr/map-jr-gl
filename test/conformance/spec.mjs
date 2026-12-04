@@ -87,6 +87,30 @@ const norm = v => {
 const written = text => { try { return JSON.parse(text.replace(/'/g, '"')); } catch { return undefined; } };
 
 const rows = [];
+// What MapLibre GL JS itself supports, from `sdk-support` of the reference: a property whose "basic functionality" has a
+// version of `js` (or "supported") is supported, and so is a property that has no such entry. A `js` that is an
+// issue link, "wontfix" or missing in that entry is not supported.
+// The expression inputs are not compared: MapLibre GL JS counts a property as supported whatever its inputs.
+// Known exceptions, where the reference is wrong about MapLibre GL JS 6.20: the value is whether MapLibre GL JS supports the property.
+const MAPLIBRE_EXCEPTIONS = {
+    'symbol-avoid-edges': [false, 'declared in the reference as js 0.10.0, but MapLibre GL JS 6.20 never reads it (#3120, #1692)'],
+    'symbol-height-anchor': [true, 'the reference says unsupported, but MapLibre GL JS 6.20 reads it in placement and in the shaders (#3128)'],
+};
+const maplibreSupports = (name, def) => {
+    if (name in MAPLIBRE_EXCEPTIONS) return MAPLIBRE_EXCEPTIONS[name][0];
+    // (A property with no "basic functionality" entry, such as every root and source property, has been there from the start.)
+    const basic = def['sdk-support']?.['basic functionality'];
+    return !basic || (typeof basic.js === 'string' && (/^\d/.test(basic.js) || basic.js === 'supported'));
+};
+// Whether MapLibre GL JS supports an expression input of a property: the `sdk-support` entry of the input, where there is
+// one (data-driven styling for `feature`, the `global-state` and `elevation` expressions); without an entry, it does.
+const INPUT_KEY = {feature: /data-driven/, 'global-state': /global-state/, elevation: /`elevation`/};
+const maplibreInput = (def, input) => {
+    const entry = Object.entries(def['sdk-support'] ?? {}).find(([k]) => INPUT_KEY[input]?.test(k));
+    return !entry || /^\d/.test(entry[1].js ?? '');
+};
+// A property that the library reads, but without an input, counts as read when MapLibre GL JS does not support that input.
+const readsWhatMaplibreSupports = (def, gap) => gap.startsWith('no ') && gap.slice(3).split(', ').every(i => !maplibreInput(def, i));
 const check = (group, name, def, layerType) => {
     const want = def.expression?.parameters ?? [];
     let status, inputs = [], note = '';
@@ -103,28 +127,33 @@ const check = (group, name, def, layerType) => {
     else status = 'not read';
     const fewer = status === 'read' ? want.filter(i => !inputs.includes(i)) : [];
     const gap = status !== 'read' ? status : fewer.length ? `no ${fewer.join(', ')}` : '';
-    rows.push({group, name, want, gap, note, type: def['property-type'] ?? ''});
+    rows.push({group, name, want, gap, note, type: def['property-type'] ?? '', ml: maplibreSupports(name, def), mlRead: readsWhatMaplibreSupports(def, gap)});
 };
 for (const [layerType, l] of Object.entries(ref.layer.type.values)) {
     for (const kind of ['layout', 'paint']) for (const [name, def] of Object.entries(ref[`${kind}_${layerType}`] ?? {})) check(`${kind} ${layerType}`, name, def, layerType);
-    if (!SPEC[layerType]) rows.push({group: 'layer', name: `type "${layerType}"`, want: [], gap: 'not read', note: '', type: ''});
+    if (!SPEC[layerType]) rows.push({group: 'layer', name: `type "${layerType}"`, want: [], gap: 'not read', note: '', type: '', ml: true});
 }
 for (const [name, def] of Object.entries(ref.$root)) check('root', name, def);
 for (const group of ['light', 'sky', 'terrain', 'projection', 'transition']) for (const [name, def] of Object.entries(ref[group])) {
     const o = other(group, name), want = def.expression?.parameters ?? [];
     const fewer = o ? want.filter(i => !o[2].includes(i)) : [];
-    rows.push({group, name, want, gap: !o ? 'not read' : fewer.length ? `no ${fewer.join(', ')}` : '', note: '', type: def['property-type'] ?? ''});
+    const gap = !o ? 'not read' : fewer.length ? `no ${fewer.join(', ')}` : '';
+    rows.push({group, name, want, gap, note: '', type: def['property-type'] ?? '', ml: maplibreSupports(name, def), mlRead: readsWhatMaplibreSupports(def, gap)});
 }
 const sourceTypes = src['resolve.ts'].match(/type: ('[a-z-]+'(?: \| '[a-z-]+')*);/)[1].match(/[a-z-]+/g);
 for (const s of ref.source) {
     const type = s.slice('source_'.length).replace('_', '-');
-    if (!sourceTypes.includes(type)) { rows.push({group: 'source', name: `type "${type}"`, want: [], gap: 'not read', note: '', type: ''}); continue; }
+    if (!sourceTypes.includes(type)) { rows.push({group: 'source', name: `type "${type}"`, want: [], gap: 'not read', note: '', type: '', ml: true}); continue; }
     for (const [name, def] of Object.entries(ref[s])) if (name !== '*') check(`source ${type}`, name, def);
 }
 
 const gaps = rows.filter(r => r.gap), notes = rows.filter(r => r.note), full = rows.length - gaps.length;
 const count = re => gaps.filter(r => re.test(r.gap)).length;
 console.log(`Style specification ${specVersion} coverage: ${full} of ${rows.length} properties are read with every expression input that the specification allows`);
+console.log(`MapLibre GL JS: ${rows.filter(r => r.ml).length} of ${rows.length} properties are supported (by the sdk-support of the reference; ${Object.keys(MAPLIBRE_EXCEPTIONS).length} known exceptions)`);
+console.log(`MapLibre GL JS reads, this library does not (counting the inputs that MapLibre GL JS supports): ${rows.filter(r => r.ml && r.gap && !r.mlRead).map(r => r.name).join(', ')}`);
+console.log(`Only this library reads: ${rows.filter(r => !r.ml && !r.gap).map(r => r.name).join(', ')}`);
+console.log(`Both read: ${rows.filter(r => r.ml && (!r.gap || r.mlRead)).length}; only this library reads: ${rows.filter(r => !r.ml && !r.gap).length}`);
 console.log(`Gaps: ${gaps.length} (not read: ${count(/^not read/)}; fewer expression inputs: ${count(/^no /)}; not classified: ${count(/^not classified/)})`);
 console.log(`Defaults that differ: ${notes.length}`);
 const table = list => ['| Where | Property | Gap | Inputs in the specification |', '|---|---|---|---|',

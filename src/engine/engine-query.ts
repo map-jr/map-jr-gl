@@ -15,6 +15,10 @@ import {VARIANT} from '../style/markers.ts';
 import {boxAround, flatSize, groundSteps, liftOf, padBy, stretchAt} from '../labels/placement.ts';
 import {circleCenters, circleRadius, circleTouches, featureKey, fromWorld, moveReach, movedCenter, pitchedCircles, setReach, shiftBox, tileShift, tilesUnderBox, type FoundFeature, type QueriedFeature, type TileQuery} from '../tiles/query.ts';
 import type {Command} from './engine.ts';
+import {sampleElevation} from '../tiles/elevation.ts';
+import {imagePixels} from '../tiles/exact-pixels.ts';
+import {fetchTile} from '../tiles/tile-fetch.ts';
+import {withTimeout} from '../tiles/requests.ts';
 
 export * from '../tiles/query.ts';
 
@@ -124,10 +128,43 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
     });
 }
 
+/** The tile of zoom `z` at a position, and the position in it (0 to 1). */
+function tileAt(this: any, lng: number, lat: number, z: number) {
+    const n = 2 ** z, mx = ((this.tr.proj.x(lng, lat) % 1) + 1) % 1 * n, my = clamp(this.tr.proj.y(lng, lat), 0, 1 - 1e-9) * n;
+    return {x: Math.floor(mx), y: Math.floor(my), u: mx - Math.floor(mx), v: my - Math.floor(my)};
+}
+
+/** `queryElevation()`: the height in meters at a position, read from a tile of a `raster-dem` source that this map fetches for it (the last 16 stay). */
+export async function queryElevation(this: any, c: Extract<Command, {type: 'elevation'}>): Promise<number | null> {
+    const entry = Object.entries<SourceInfo>(this.style.sources).find(([name, src]) => src.type === 'raster-dem' && (!c.source || c.source === name));
+    if (!entry) throw new Error(c.source
+        ? `[map-jr-gl] E1214 queryElevation(): the style has no "raster-dem" source "${c.source}". Name a source of type "raster-dem".`
+        : '[map-jr-gl] E11214 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.');
+    const src = entry[1], z = clamp(Math.floor(c.zoom ?? src.maxzoom), src.minzoom, src.maxzoom), t = tileAt.call(this, c.lng, c.lat, z);
+    const url = tileURL(src, z, t.x, t.y, this.dpr, this.tr?.proj.c?.tileMatrixSet);
+    const dem: Map<string, Promise<{width: number; height: number; data: Uint8ClampedArray} | null>> = this.dem;
+    let pixels = dem.get(url);
+    if (!pixels) {
+        pixels = (async () => {
+            const bytes = await fetchTile(url, withTimeout(this.fetchAs('Tile')), undefined, undefined, true);
+            if (!bytes) return null;
+            const image = 'length' in bytes ? await createImageBitmap(new Blob([bytes as BlobPart]), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'}) : bytes;
+            const {width, height} = image, data = imagePixels(image, width, height);
+            image.close();
+            return {width, height, data};
+        })();
+        dem.set(url, pixels);
+        pixels.catch(() => dem.delete(url));
+        if (dem.size > 16) dem.delete(dem.keys().next().value!);
+    }
+    const p = await pixels;
+    return p ? sampleElevation(p.data, p.width, p.height, t.u, t.v, src.encoding ?? 'mapbox') : null;
+}
+
 export async function queryFeatures(this: any, c: Extract<Command, {type: 'query'}>): Promise<QueriedFeature[]> {
     const zoom = c.zoom ?? this.tr.zoom;
     const jobs = Object.entries<SourceInfo>(this.style.sources).filter(([name, src]) => isGeometrySource(src) && (!c.sources || c.sources.includes(name))).map(([name, src]) => {
-        const z = clamp(Math.floor(zoom), src.minzoom, src.maxzoom), t = this.tileAt(c.lng, c.lat, z);
+        const z = clamp(Math.floor(zoom), src.minzoom, src.maxzoom), t = tileAt.call(this, c.lng, c.lat, z);
         // The tolerance is given in screen pixels at the queried zoom.
         const radius = c.radius * EXTENT / (512 * 2 ** (zoom - z));
         return askTile.call(this, src, {
