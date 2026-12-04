@@ -1271,7 +1271,8 @@ export class GLRenderer {
     uploadSprite(x: number, y: number, w: number, h: number, pixels: Uint8Array, edges = true) {
         const gl = this.gl;
         gl.bindTexture(gl.TEXTURE_2D, this.spriteTex);
-        if (!this.spriteSized) { this.spriteSized = true; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.spriteSize, this.spriteSize, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); }
+        // (A texture is made with zeros, not with null: Firefox warns once for a partial upload into contents that are not defined, #3059.)
+        if (!this.spriteSized) { this.spriteSized = true; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.spriteSize, this.spriteSize, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4 * this.spriteSize ** 2)); }
         gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
         // (The empty pixel to the right and below may hold an image that was there before: a filtered edge must not read it.
         // An image that is updated in its own place cleared it when it was added.)
@@ -1289,7 +1290,7 @@ export class GLRenderer {
         const gl = this.gl, old = this.spriteTex, fb = gl.createFramebuffer(), back = gl.getParameter(gl.FRAMEBUFFER_BINDING);
         this.spriteTex = this.newTexture();
         this.spriteSized = true;
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.spriteSize = size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.spriteSize = size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4 * size * size));
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, old, 0);
         for (const [x, y, nx, ny, w, h] of moves) gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, nx, ny, x, y, w, h);
@@ -2138,7 +2139,8 @@ export class GLRenderer {
             // The atlas grew: its glyphs keep their places, and those that the GPU computed exist only in the texture.
             const old = this.sdfTex;
             this.sdfTex = this.newTexture();
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a.width, a.height, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+            // (With `data`, so that the rows that the copy leaves have defined contents: see `uploadSprite`.)
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a.width, a.height, 0, gl.RED, gl.UNSIGNED_BYTE, a.data);
             gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, old, 0);
             gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, a.width, this.sdfHeight);
@@ -2168,12 +2170,12 @@ export class GLRenderer {
                 gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
             }
             gl.bindTexture(gl.TEXTURE_2D, this.coverageTex);
+            // (A new size takes the whole canvas, so that the texture has defined contents: see `uploadSprite`. After that only
+            // the rows that glyphs use. In Firefox this upload does not wait for the page thread, as getImageData does.)
             if (this.coverageSize[0] !== c.width || this.coverageSize[1] !== c.height) {
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, c.width, c.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
                 this.coverageSize = [c.width, c.height];
-            }
-            // (Only the rows that glyphs use. In Firefox this upload does not wait for the page thread, as getImageData does.)
-            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, c.width, a.canvasRows, gl.RGBA, gl.UNSIGNED_BYTE, c);
+            } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, c.width, a.canvasRows, gl.RGBA, gl.UNSIGNED_BYTE, c);
             const v = new Float32Array(a.drawn.length * 48);
             let o = 0;
             for (const [sx, sy, x, y, w, h] of a.drawn) {
