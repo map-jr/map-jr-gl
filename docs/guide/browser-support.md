@@ -97,6 +97,12 @@ No regular test runs in these browsers. Their support is not known:
 
 To try a browser of this list, open [the benchmark page](https://map-jr.org/bench/) in it. The page shows the GPU that the browser reports, and loads the map with each renderer.
 
+## A page over plain http on iOS
+
+Safari on iOS 27 runs the JavaScript of a page without the JIT compiler when the page is not a secure context. A page that you open over plain http at the network address of your computer is such a page. The map then draws fewer frames per second than the same page over https, and the page itself runs slower. Every browser on iOS uses WebKit, so the rule holds for all of them.
+
+To test on a phone, serve the page over https.
+
 ## See also
 
 - [Loading](loading.md) for the option `renderer` and what happens when a worker cannot start.
