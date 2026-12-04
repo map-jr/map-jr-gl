@@ -73,6 +73,28 @@ test('server limits: a host that is not in allowHosts is not requested', async (
     assert.deepEqual(requested, ['https://tiles.test/14/4823/6160.pbf']);
 });
 
+test('server limits: each render of one style object fetches its GeoJSON again, within its own limits (#3219)', async () => {
+    const geojson = {
+        version: 8,
+        sources: {g: {type: 'geojson', data: 'https://data.test/points.geojson'}},
+        layers: [{id: 'g', type: 'circle', source: 'g'}],
+    };
+    const requested: string[] = [];
+    let body = JSON.stringify({type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: center}}]});
+    const fetch = async (url: string) => { requested.push(url); return new Response(body); };
+    const first = await render(fetch, {allowHosts: ['data.test']}, geojson);
+    assert.match(first.svg, /<circle/);
+    assert.deepEqual(requested, ['https://data.test/points.geojson']);
+    // A second render with an allowHosts that excludes the host, and one with a smaller maxBytes, reject.
+    await assert.rejects(render(fetch, {allowHosts: ['tiles.test']}, geojson), /^Error: \[map-jr-gl\] E20025 server render: the host of https:\/\/data\.test\/points\.geojson is not in "allowHosts"/);
+    await assert.rejects(render(fetch, {maxBytes: 10}, geojson), /maxBytes/);
+    // Data that changed at its URL is read again.
+    body = JSON.stringify({type: 'FeatureCollection', features: []});
+    const last = await render(fetch, {}, geojson);
+    assert.doesNotMatch(last.svg, /<circle/);
+    assert.deepEqual(requested, ['https://data.test/points.geojson', 'https://data.test/points.geojson', 'https://data.test/points.geojson']);
+});
+
 test('server limits: a redirect is followed only to a host in allowHosts', async () => {
     const requested: string[] = [], modes: unknown[] = [];
     const to = (location: string) => async (url: string, init?: RequestInit) => {
