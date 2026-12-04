@@ -1,7 +1,11 @@
 {
   "label": "upstream expected image",
   "decision": "later",
+  "maplibreDiffers": true,
   "issue": 2724,
   "reason": "The expected images of these two tests draw the outline two pixels wide, and the six other tests of fill-outline-color draw the same outline one pixel wide. MapLibre GL JS 6.20 draws it one pixel wide in Chromium and differs from these two images by 1.46%, as the library does. The images are to be corrected upstream, as the expression fixture labelled upstream-fixture.",
-  "tests": ["fill-outline-color/function", "fill-outline-color/literal"]
+  "tests": [
+    "fill-outline-color/function",
+    "fill-outline-color/literal"
+  ]
 }

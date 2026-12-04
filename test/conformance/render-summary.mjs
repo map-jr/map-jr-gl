@@ -50,6 +50,7 @@ export function readExpectations(files) {
         if (!decisions.includes(e.decision)) throw new Error(`${where} "decision" is ${JSON.stringify(e.decision)}. Write "wontfix" or "later".`);
         if (!text('label') || !text('reason')) throw new Error(`${where} "label" and "reason" are required.`);
         if (e.fallback !== undefined && typeof e.fallback !== 'boolean') throw new Error(`${where} "fallback" is true or left out.`);
+        if (e.maplibreDiffers !== undefined && typeof e.maplibreDiffers !== 'boolean') throw new Error(`${where} "maplibreDiffers" is true or left out.`);
         let pattern = null;
         if (text('pattern')) try { pattern = new RegExp(e.pattern); } catch (err) { throw new Error(`${where} "pattern" is not a regular expression (${err.message}).`); }
         return {...e, file, fallback: e.fallback === true, matches: id => pattern ? pattern.test(id) : e.tests.includes(id)};
@@ -80,6 +81,8 @@ export function summarize(results, expectations = [], allIds = results.map(r => 
     const zero = () => Object.fromEntries(statuses.map(s => [s, 0]));
     const by = zero(), labels = {}, stale = [], tests = {}, overlaps = [];
     const differ = Object.fromEntries(decisions.map(d => [d, 0]));
+    // The tests of the labels with `maplibreDiffers`: MapLibre GL JS 6.20 does not draw the expected image there, and the library draws what the test means.
+    let maplibreDiffers = 0;
     for (const r of [...results].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) {
         by[r.status]++;
         tests[r.id] = r.status;
@@ -88,13 +91,14 @@ export function summarize(results, expectations = [], allIds = results.map(r => 
         if (fit.filter(f => f.fallback === e.fallback).length > 1) overlaps.push({id: r.id, labels: fit.filter(f => f.fallback === e.fallback).map(f => f.label)});
         (labels[e.label] ??= {decision: e.decision, tests: 0, ...zero()})[r.status]++;
         labels[e.label].tests++;
+        if (e.maplibreDiffers) maplibreDiffers++;
         if (r.status === 'differ') differ[e.decision]++;
         if (e.decision === 'wontfix' && r.status === 'match') stale.push({id: r.id, label: e.label});
     }
     const run = results.length - by.skipped;
     return {
         // "near" includes the tests that match: it is the count of tests where 5% of the pixels or less are different.
-        totals: {match: by.match, near: by.match + by.near, differ: by.differ, differWontfix: differ.wontfix, differLater: differ.later, errored: by.error, skipped: by.skipped, run},
+        totals: {match: by.match, near: by.match + by.near, differ: by.differ, differWontfix: differ.wontfix, differLater: differ.later, errored: by.error, skipped: by.skipped, run, maplibreDiffers},
         tests, labels, stale, overlaps,
         unused: expectations.filter(e => !allIds.some(id => e.matches(id))).map(e => e.label),
     };

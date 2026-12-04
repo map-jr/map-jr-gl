@@ -68,18 +68,21 @@ Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The pag
 
 Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/maplibre-compat`:
 
-| Area | Passing | MapLibre GL JS passes | Total | Share | Details |
-|---|---:|---:|---:|---:|---|
-| MapLibre expression tests | 579 | 582 | 583 | 99.3% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
-| Methods of the MapLibre `Map` class | 139 |  | 139 | 100.0% | [Map methods](docs/reference/maplibre-differences.md#map-methods) |
-| Properties of the MapLibre style specification | 234 | 232 | 244 | 95.9% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
-| MapLibre plugins, run in a browser | 17 |  | 17 | 100.0% | [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) |
-| Plugins and frameworks, read from npm | 25 |  | 27 | 92.6% | [Each package](docs/ecosystem.md#each-package) |
-| Example pages of the MapLibre documentation | 138 |  | 142 | 97.2% | [Example pages](docs/ecosystem.md#the-example-pages-of-maplibre-gl-js) |
-| MapLibre render tests, the same | 1608 |  | 1758 | 91.5% | [Render tests](docs/development.md#render-tests) |
-| MapLibre render tests, the same or near | 1753 |  | 1758 | 99.7% | [Render tests](docs/development.md#render-tests) |
+| Area | Map Jr. GL | MapLibre GL JS | Map Jr. GL / MapLibre GL JS | Details |
+|---|---:|---:|---:|---|
+| MapLibre expression tests | 582 of 583 | 582 of 583 | 100.0% | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
+| Methods of the MapLibre `Map` class | 139 of 139 | — | 100.0% | [Map methods](docs/reference/maplibre-differences.md#map-methods) |
+| Properties of the MapLibre style specification | 234 of 244 | 233 of 244 | 98.3% (+5) | [Tests against MapLibre GL JS](docs/development.md#tests-against-maplibre-gl-js) |
+| MapLibre plugins, run in a browser | 17 of 17 | — | 100.0% | [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) |
+| Plugins and frameworks, read from npm | 25 of 27 | — | 92.6% | [Each package](docs/ecosystem.md#each-package) |
+| Example pages of the MapLibre documentation | 138 of 142 | — | 97.2% | [Example pages](docs/ecosystem.md#the-example-pages-of-maplibre-gl-js) |
+| MapLibre render tests, the same | 1608 of 1758 | 1758 of 1758 | 91.5% | [Render tests](docs/development.md#render-tests) |
+| MapLibre render tests, the same or near | 1755 of 1758 | 1758 of 1758 | 99.8% | [Render tests](docs/development.md#render-tests) |
 
-The column "MapLibre GL JS passes" is what MapLibre GL JS itself passes on the same list. The script computes it, and an empty cell means that the list is measured against MapLibre GL JS already or that no figure is available. For the style specification, it counts a property as supported when `sdk-support` of the specification has a version of `js` for it (without comparing expression inputs), except `symbol-avoid-edges`, which MapLibre GL JS declares and never reads. It fails one expression test, `legacy/identity/enum` (#656).
+The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also passes, and "+N" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the exceptions that `test/conformance/spec.mjs` lists.
+
+MapLibre render tests, the same or near: 3 differ on purpose; MapLibre GL JS itself differs from the expected image in 3 tests where this library draws what the test means.
+
 An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The production build does not check expressions.
 <!-- status:end -->
 

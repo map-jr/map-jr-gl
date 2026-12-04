@@ -95,9 +95,13 @@ const rows = [];
 // version of `js` (or "supported") is supported, and so is a property that has no such entry. A `js` that is an
 // issue link, "wontfix" or missing in that entry is not supported.
 // The expression inputs are not compared: MapLibre GL JS counts a property as supported whatever its inputs.
-// Known exceptions: the reference claims support that MapLibre GL JS does not give (it declares the property and never reads it).
-const NOT_READ_BY_MAPLIBRE = {'symbol-avoid-edges': 'declared in the reference as js 0.10.0, but MapLibre GL JS 6.20 never reads it (#3120, #1692)'};
-const maplibreSupports = def => {
+// Known exceptions, where the reference is wrong about MapLibre GL JS 6.20: the value is whether MapLibre GL JS supports the property.
+const MAPLIBRE_EXCEPTIONS = {
+    'symbol-avoid-edges': [false, 'declared in the reference as js 0.10.0, but MapLibre GL JS 6.20 never reads it (#3120, #1692)'],
+    'symbol-height-anchor': [true, 'the reference says unsupported, but MapLibre GL JS 6.20 reads it in placement and in the shaders (#3128)'],
+};
+const maplibreSupports = (name, def) => {
+    if (name in MAPLIBRE_EXCEPTIONS) return MAPLIBRE_EXCEPTIONS[name][0];
     // (A property with no "basic functionality" entry, such as every root and source property, has been there from the start.)
     const basic = def['sdk-support']?.['basic functionality'];
     return !basic || (typeof basic.js === 'string' && (/^\d/.test(basic.js) || basic.js === 'supported'));
@@ -118,7 +122,7 @@ const check = (group, name, def, layerType) => {
     else status = 'not read';
     const fewer = status === 'read' ? want.filter(i => !inputs.includes(i)) : [];
     const gap = status !== 'read' ? status : fewer.length ? `no ${fewer.join(', ')}` : '';
-    rows.push({group, name, want, gap, note, type: def['property-type'] ?? '', ml: maplibreSupports(def) && !(name in NOT_READ_BY_MAPLIBRE)});
+    rows.push({group, name, want, gap, note, type: def['property-type'] ?? '', ml: maplibreSupports(name, def)});
 };
 for (const [layerType, l] of Object.entries(ref.layer.type.values)) {
     for (const kind of ['layout', 'paint']) for (const [name, def] of Object.entries(ref[`${kind}_${layerType}`] ?? {})) check(`${kind} ${layerType}`, name, def, layerType);
@@ -128,7 +132,7 @@ for (const [name, def] of Object.entries(ref.$root)) check('root', name, def);
 for (const group of ['light', 'sky', 'terrain', 'projection', 'transition']) for (const [name, def] of Object.entries(ref[group])) {
     const o = other(group, name), want = def.expression?.parameters ?? [];
     const fewer = o ? want.filter(i => !o[2].includes(i)) : [];
-    rows.push({group, name, want, gap: !o ? 'not read' : fewer.length ? `no ${fewer.join(', ')}` : '', note: '', type: def['property-type'] ?? '', ml: maplibreSupports(def)});
+    rows.push({group, name, want, gap: !o ? 'not read' : fewer.length ? `no ${fewer.join(', ')}` : '', note: '', type: def['property-type'] ?? '', ml: maplibreSupports(name, def)});
 }
 const sourceTypes = src['resolve.ts'].match(/type: ('[a-z-]+'(?: \| '[a-z-]+')*);/)[1].match(/[a-z-]+/g);
 for (const s of ref.source) {
@@ -140,7 +144,8 @@ for (const s of ref.source) {
 const gaps = rows.filter(r => r.gap), notes = rows.filter(r => r.note), full = rows.length - gaps.length;
 const count = re => gaps.filter(r => re.test(r.gap)).length;
 console.log(`Style specification ${specVersion} coverage: ${full} of ${rows.length} properties are read with every expression input that the specification allows`);
-console.log(`MapLibre GL JS: ${rows.filter(r => r.ml).length} of ${rows.length} properties are supported (by the sdk-support of the reference; ${Object.keys(NOT_READ_BY_MAPLIBRE).length} known exception)`);
+console.log(`MapLibre GL JS: ${rows.filter(r => r.ml).length} of ${rows.length} properties are supported (by the sdk-support of the reference; ${Object.keys(MAPLIBRE_EXCEPTIONS).length} known exceptions)`);
+console.log(`Both read: ${rows.filter(r => r.ml && !r.gap).length}; only this library reads: ${rows.filter(r => !r.ml && !r.gap).length}`);
 console.log(`Gaps: ${gaps.length} (not read: ${count(/^not read/)}; fewer expression inputs: ${count(/^no /)}; not classified: ${count(/^not classified/)})`);
 console.log(`Defaults that differ: ${notes.length}`);
 const table = list => ['| Where | Property | Gap | Inputs in the specification |', '|---|---|---|---|',
