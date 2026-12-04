@@ -2515,6 +2515,22 @@ styles(): "entries" is empty. Write styles({entries: [{label: "Streets", style: 
 styles(): preview has "zoom" without "center", so the pictures show the view of the map. Give both "center" and "zoom", or neither.
 ```
 
+## E11561
+
+`Warning` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E11561 https://map-jr.org/e/11561
+```
+
+`Development build`
+
+```text
+setNow(): only now() and isTimeFrozen() follow the frozen time. The animations of the map do not freeze. See "What is different" in docs/reference/maplibre-differences.md.
+```
+
 ## E11613
 
 `Error` `Both entries`
