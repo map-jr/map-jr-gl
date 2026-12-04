@@ -4547,6 +4547,35 @@ for (const renderer of ['worker', 'main']) {
                 check(`[${renderer}] the part layers does not load: the map reports one error, is idle and draws its other layers (#2215)`,
                     missing.idle && missing.errors.length === 1 && /layers/.test(missing.errors[0]) && missing.centre.slice(0, 3).every(v => v > 250), JSON.stringify(missing));
             } finally { await rare.close(); }
+            // Vertical text is the part `vertical` (#3122). A map whose labels have no `text-writing-mode` with "vertical"
+            // never asks for it, also with ideographs. A map with a vertical label asks for it, is idle, and draws the
+            // label in a column: the label is found below its point and not beside it.
+            const columns = await browser.newPage({viewport: {width: 900, height: 600}});
+            try {
+                const asked = [], file = /map-jr-gl-(worker-vertical|vertical-[\w-]+)\.js/;
+                columns.context().on('request', r => { if (file.test(r.url())) asked.push(r.url()); });
+                const run = (vertical) => columns.evaluate(async ({renderer, vertical}) => {
+                    const lib = await import('/dist/map-jr-gl.js'), errors = [];
+                    const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                        layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': '地図地図', 'text-size': 24, 'text-allow-overlap': true, ...vertical ? {'text-writing-mode': ['vertical']} : {}}},
+                            {id: 'latin', type: 'symbol', source: 'p', layout: {'text-field': 'Main Street', 'text-offset': [0, 3], 'text-allow-overlap': true}}]};
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:400px;height:400px'}));
+                    const host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 4}, renderer, attribution: false, onError: e => errors.push(e.message)});
+                    const until = async (f, ms) => { for (let t = 0; t < ms && !f(); t += 50) await new Promise(r => setTimeout(r, 50)); return f(); };
+                    const idle = await until(() => host.state.get().idle, 15000);
+                    const hit = async (dx, dy) => (await host.queryFeatures({x: 200 + dx, y: 200 + dy}, {layers: ['t']})).length;
+                    const out = {idle, below: await hit(0, 40), beside: await hit(40, 0), errors};
+                    host.destroy(); el.remove();
+                    return out;
+                }, {renderer, vertical});
+                await columns.goto(origin + '/bench');
+                const flat = await run(false), flatAsked = asked.splice(0);
+                const upright = await run(true), uprightAsked = asked.splice(0);
+                check(`[${renderer}] a map without vertical labels never asks for the part vertical (#3122)`,
+                    flat.idle && !flat.errors.length && flatAsked.length === 0, JSON.stringify({flat, flatAsked}));
+                check(`[${renderer}] a vertical label loads the part vertical, and the map is idle with the label in a column (#3122)`,
+                    upright.idle && !upright.errors.length && uprightAsked.length > 0 && upright.below === 1 && upright.beside === 0, JSON.stringify({upright, uprightAsked}));
+            } finally { await columns.close(); }
             // The queries of features are the part `query` (#2342). A map loads it after its first `idle`, and a query
             // finds the features. When the part does not load, a query rejects with an error that names the file, and
             // the map stays idle.

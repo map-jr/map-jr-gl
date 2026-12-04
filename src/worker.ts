@@ -23,7 +23,7 @@ export {earcut, eachPolygon, overlaps} from './tiles/tile.ts';
 export {decodeVectorTile} from './tiles/mvt.ts';
 export {GEOJSON_LAYER} from './tiles/geojson.ts';
 export {VARIANT} from './style/markers.ts';
-export {BASELINE, EM} from './labels/text.ts';
+export {BASELINE, EM, RTL, RUNS, UPRIGHT, graphemes} from './labels/text.ts';
 
 /** One worker script, two roles: a tile parser, or the host of the whole rendering engine. */
 const scope = self as unknown as {onmessage: ((e: MessageEvent) => void) | null; postMessage(m: unknown): void; importScripts(url: string): void; MapJrPart?: unknown};

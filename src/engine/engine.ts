@@ -468,6 +468,7 @@ export class Engine {
         this.atlas.flush = () => this.renderer.glyphs(this.atlas);
         this.atlas.fetchGlyphs = withTimeout(this.fetchAs('Glyphs'));
         this.atlas.onGlyphs = () => this.glyphsArrived();
+        this.atlas.onColumns = () => { if (!this.lost) this.glyphsArrived(); };
         // (A glyph file that failed is reported once, and the atlas requests it again (#2951).)
         this.atlas.onGlyphsError = err => this.emit({type: 'error', message: String(err.message), glyphs: true, ...failed(err)});
         this.tr.width = o.width;
