@@ -44,8 +44,11 @@
   "compatibility": [
     {
       "area": "MapLibre expression tests",
-      "passing": 579,
+      "passing": 582,
       "total": 583,
+      "maplibre": 582,
+      "both": 582,
+      "plus": 0,
       "details": {
         "text": "Tests against MapLibre GL JS",
         "href": "docs/development.md#tests-against-maplibre-gl-js"
@@ -62,8 +65,18 @@
     },
     {
       "area": "Properties of the MapLibre style specification",
-      "passing": 234,
+      "passing": 237,
       "total": 244,
+      "maplibre": 233,
+      "both": 233,
+      "plus": 5,
+      "plusNames": [
+        "fill-layer-blend",
+        "line-layer-blend",
+        "raster-layer-blend",
+        "font-faces",
+        "sparse"
+      ],
       "details": {
         "text": "Tests against MapLibre GL JS",
         "href": "docs/development.md#tests-against-maplibre-gl-js"
@@ -98,8 +111,11 @@
     },
     {
       "area": "MapLibre render tests, the same",
-      "passing": 1608,
+      "passing": 1611,
       "total": 1758,
+      "maplibre": 1758,
+      "both": 1611,
+      "plus": 0,
       "details": {
         "text": "Render tests",
         "href": "docs/development.md#render-tests"
@@ -107,8 +123,12 @@
     },
     {
       "area": "MapLibre render tests, the same or near",
-      "passing": 1753,
+      "passing": 1755,
       "total": 1758,
+      "maplibre": 1758,
+      "both": 1755,
+      "plus": 0,
+      "note": "3 differ on purpose; MapLibre GL JS itself differs from the expected image in 3 tests where this library draws what the test means",
       "details": {
         "text": "Render tests",
         "href": "docs/development.md#render-tests"
