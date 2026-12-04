@@ -106,8 +106,13 @@ function withWorkerPatch(browser, patch, inPage) {
         // (A function with the prototype of Worker, not a subclass: checks read the properties of Worker.prototype.)
         const W = self.Worker;
         self.Worker = function Worker(url, options) {
-            return options?.type === 'module' ? new W(url, options)
-                : new W(URL.createObjectURL(new Blob([`${patch} importScripts(${JSON.stringify(new URL(url, location.href).href)});`], {type: 'text/javascript'})), options);
+            if (options?.type === 'module') return new W(url, options);
+            const abs = new URL(String(url), location.href).href;
+            // A blob URL can be revoked right after `new Worker`, before the wrapper's stub runs `importScripts`, so the code
+            // of a blob is read now and runs in the stub (#3090). Other URLs stay URLs, so that the worker keeps its origin.
+            let body = `importScripts(${JSON.stringify(abs)});`;
+            if (abs.startsWith('blob:')) { const x = new XMLHttpRequest(); x.open('GET', abs, false); x.send(); body = x.responseText; }
+            return new W(URL.createObjectURL(new Blob([`${patch}\n${body}`], {type: 'text/javascript'})), options);
         };
         self.Worker.prototype = W.prototype;
     };
