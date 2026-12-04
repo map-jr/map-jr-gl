@@ -735,7 +735,9 @@ export function* placing(
                 const ratio = 0.5 + 0.5 * tr.cameraDistance / depth;
                 if (tooFar(tr, depth, far)) continue;
                 const persp = tr.pitch || tr.globeness ? Math.min(4, ratio) : 1;
-                const line = l.angle !== null, flat = (!!tr.pitch || tr.globeness > 0) && l.flat && !line;
+                // (A label at a point of a line with `text-rotation-alignment: viewport` lies on the ground too when
+                // `text-pitch-alignment` is `map`, as in MapLibre GL JS (#3087).)
+                const line = l.angle !== null, flat = (!!tr.pitch || tr.globeness > 0) && l.flat && (!line || l.upright);
                 // As in MapLibre GL JS, `text-rotation-alignment` decides whether every box of the symbol, the icon's too,
                 // is turned by the bearing (#2037).
                 const bturn = line || flat || l.upright ? 0 : north;
