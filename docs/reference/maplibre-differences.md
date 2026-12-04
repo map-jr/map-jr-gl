@@ -121,6 +121,11 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ## What is different
 
+### `setNow` and the clock of the map
+
+- **MapLibre GL JS:** `setNow(ms)` freezes the clock of the map, so each frame is deterministic, and `now()` and `isTimeFrozen()` follow it.
+- **This library:** `@map-jr/map-jr-gl/maplibre-compat` exports the four functions. Only `now()` and `isTimeFrozen()` follow the frozen time. The animations of the map keep running, and `setNow` warns once in the development build. A plugin that captures frames of a frozen map (such as `maplibre-gl-video-export`) does not get deterministic frames.
+
 ### The attribution after a change of the global state
 
 - **MapLibre GL JS:** A source appears in the attribution when a `visibility` expression of the global state shows its layers. When the state hides them again, the source stays in the attribution until the next change of a source (MapLibre GL JS 6.17).
@@ -679,7 +684,7 @@ Properties:
 - `symbol-z-order` sorts the symbols within each tile by the y of their anchor in the tile, turned with the map, as MapLibre GL JS does. The order is found at each placement (about four times a second while the map moves), so it can lag behind a map that rotates. Icons without text that always show (`icon-allow-overlap` with no `text-field`, at a point) keep their order while the map turns, and are sorted again in the first frame after the turn.
 - `symbol-avoid-edges` has no effect, as in MapLibre GL JS 6.17, which does not read it. The development build of the main API warns one time for each layer that has it.
 - The root property `centerAltitude` of a style has no effect, as in MapLibre GL JS 6.17, which does not read it. The development build of the main API warns one time for each map whose style has it.
-- `symbol-height-offset` and `symbol-height-anchor`. The properties are not read, so a symbol is placed on the ground. The development build of the main API warns one time for each layer with `symbol-placement` `point` and each property that has a value other than the default, because MapLibre GL JS reads the properties only at a point.
+- A symbol that `symbol-height-offset` lifts above 3D terrain or the globe is hidden when the ground under its anchor is hidden (behind a hill or behind the horizon). MapLibre GL JS tests the lifted point, so it can show such a symbol above a hill.
 - The source property `volatile` has no effect, as in MapLibre GL JS 6.17, which does not read it. The development build of the main API warns one time for each source that has `volatile: true`.
 - The transition of a first icon halo. A symbol layer whose icons get a halo where they had none (`icon-halo-width` from 0, or a first `icon-halo-color`) shows it when the tiles are built again, with no transition, and nothing warns. Other paint transitions are available: see [Paint transitions](map.md#update).
 - `vertical-align` in `format` text in the server renderer. Its SVG (`renderToSVG`) draws each line in one size on one baseline.

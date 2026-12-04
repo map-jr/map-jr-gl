@@ -1362,7 +1362,7 @@
 "symbol-geometry/multipolygon": "match",
 "symbol-geometry/point": "match",
 "symbol-geometry/polygon": "match",
-"symbol-height-offset/collision-with-grounded-symbol": "near",
+"symbol-height-offset/collision-with-grounded-symbol": "match",
 "symbol-height-offset/elevated-symbol-above-horizon": "match",
 "symbol-placement/line": "match",
 "symbol-placement/line-center": "near",

@@ -843,12 +843,13 @@ export class Map {
     /** The `seq` of the `pan` of `dragMove`: an older camera report fires `move` without it (#2157). */
     private dragSeq = 0;
     /**
-     * A drag with one pointer and the worker renderer (#38): the number of its first `pan`, the ground that the engine
+     * A drag with one pointer (#38): the number of its first `pan`, the ground that the engine
      * grabbed (known from its first report), and the pointer positions that the page has placed (`x`, `y`, at the time
      * `t`), will place in the next frame (`next`) and has just received (`pend`). The page moves its own camera as the
      * engine does and places the HTML markers from it in the frame in which the worker draws the move. Placed from the
      * camera that the engine reports, they trailed the map by a frame. (The page does not grab the ground itself: its
-     * camera can be behind the engine's, for example when a drag stops an `easeTo`.)
+     * camera can be behind the engine's, for example when a drag stops an `easeTo`.) With the main renderer only the number
+     * and the ground are kept, for the camera of the page at the release (#3010).
      */
     private held: {from: number; at?: [number, number]; start?: [number, number]; x?: number; y?: number; t: number; pend?: [number, number]; next?: [number, number]; loop?: boolean} | null = null;
     /** @internal What places the HTML markers and popups of this map (see `held`). */
@@ -2710,8 +2711,9 @@ export class Map {
                 this.dragMove = e;
                 this.dragSeq = seq ?? 0;
                 // (Not on the globe: there each move turns the globe from the last pointer, and the page waits for the engine's camera.)
-                const h = seq === undefined || this.tr.heightAt || this.renderer !== 'worker' ? null : this.held ??= {from: seq, t: 0, start: this.tr.unproject(p.x - dx, p.y - dy)};
-                if (h) {
+                // (The main renderer keeps `held` too, for the release: its engine reports a move in the next frame, see `up`.)
+                const h = seq === undefined || this.tr.heightAt ? null : this.held ??= {from: seq, t: 0, start: this.tr.unproject(p.x - dx, p.y - dy)};
+                if (h && this.renderer === 'worker') {
                     // The worker draws a move in the frame after the one in which the page receives it: the page places
                     // the markers for each move one frame later too.
                     h.pend = [p.x, p.y];
@@ -2737,9 +2739,10 @@ export class Map {
             if (!pointers.has(e.pointerId)) return;
             // (The pan of the moves of this frame comes before the end of the drag, as in MapLibre GL JS.)
             flushPan();
-            // With the worker renderer the camera of the page is a frame or two behind the drag. At `dragend` it is where
-            // the last move put the map, as in MapLibre GL JS, and older reports of the engine do not move it back: the
-            // inertia then starts from there (#2151).
+            // With the worker renderer the camera of the page is a frame or two behind the drag, and with the main renderer
+            // it lacks the moves of this frame, which the engine reports in its next frame (WebKit gives a move and the
+            // release in one frame, #3010). At `dragend` it is where the last move put the map, as in MapLibre GL JS, and
+            // older reports of the engine do not move it back: the inertia then starts from there (#2151).
             // (Before the first report of the engine, the point under the pointer is the one where the drag began.)
             const h = this.held, at = pointers.get(e.pointerId), grab = h?.at ?? h?.start;
             if (grab && at && !this.tr.heightAt && !this.tr.globeness) {

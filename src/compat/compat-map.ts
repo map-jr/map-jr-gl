@@ -1371,7 +1371,8 @@ export class Map extends CoreMap {
         // As in MapLibre, `point` and `points` of mouse and touch events are a `Point`.
         // (In place: the object has a getter, `defaultPrevented`, that a copy would lose.)
         if (data.point) data.point = Point.convert(data.point as Point);
-        if (Array.isArray(data.points)) data.points = data.points.map(Point.convert);
+        // (Only a list of coordinates: the `points` of another event, as `draw.selectionchange`, are GeoJSON features and stay as they are.)
+        if (Array.isArray(data.points) && data.points.every((p: any) => Array.isArray(p) || (p && typeof p.x === 'number' && typeof p.y === 'number'))) data.points = data.points.map(Point.convert);
         const point = data.point as Point | undefined;
         if (!point || !this.rawStyle || data.asked) return super.fire(type, data);
         const warm = () => {

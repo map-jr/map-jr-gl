@@ -1,4 +1,4 @@
-// Draws popular public styles at several places and zooms with MapLibre GL JS and with this library, and compares
+// Draws the free public styles of the catalog of Make with MapLibre (and a few more) at several places and zooms with MapLibre GL JS and with this library, and compares
 // the two images. A large difference shows something that the library draws wrongly or not at all.
 //   node test/conformance/styles.mjs [out-dir] [--write]      (needs the demo server: pnpm demo; and python3 with Pillow for the comparison)
 // --write puts the results in docs/ecosystem.md.
@@ -7,14 +7,19 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {launch} from '../launch.mjs';
+import {CREDIT, freeBasemaps, loadCatalog} from './catalog.mjs';
 
 const out = process.argv.slice(2).find(a => !a.startsWith('--')) ?? '.cache/styles', base = process.env.BENCH_BASE ?? 'http://localhost:8080';
-const STYLES = {
-    liberty: 'https://tiles.openfreemap.org/styles/liberty', bright: 'https://tiles.openfreemap.org/styles/bright', positron: 'https://tiles.openfreemap.org/styles/positron',
-    versatiles: 'https://tiles.versatiles.org/assets/styles/colorful/style.json', demotiles: 'https://demotiles.maplibre.org/style.json',
-    voyager: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json', darkmatter: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
-    dark: 'https://tiles.openfreemap.org/styles/dark', shortbread: 'https://vector.openstreetmap.org/styles/shortbread/colorful.json',
+// The free basemaps of the catalog of Make with MapLibre (catalog.mjs), by their slug there, and the styles of EXTRA,
+// which the catalog does not have. An entry of the catalog that has only tiles is drawn by a small style (catalog.mjs).
+const EXTRA = {
+    'carto-voyager': 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json', // free to use with credit; the catalog lists no style of CARTO as free
+    'carto-darkmatter': 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+    'osm-shortbread': 'https://vector.openstreetmap.org/styles/shortbread/colorful.json', // the vector tiles of openstreetmap.org, in the Shortbread schema
 };
+const catalog = await loadCatalog(), LINKS = {};
+const STYLES = Object.fromEntries(freeBasemaps(catalog).map(b => { LINKS[b.slug] = typeof b.style === 'string' ? b.style : `https://makewithmaplibre.com/basemaps/styles/${b.slug}/`; return [b.slug, b.style]; }));
+for (const [name, url] of Object.entries(EXTRA)) if (!Object.values(STYLES).includes(url)) { STYLES[name] = url; LINKS[name] = url; }
 const VIEWS = [
     {name: 'world', center: [10, 30], zoom: 1.6}, {name: 'country', center: [10.4, 51.2], zoom: 5.3}, {name: 'city', center: [13.4, 52.52], zoom: 11.2},
     {name: 'streets', center: [-74.0065, 40.7085], zoom: 14.6}, {name: 'close', center: [13.4, 52.52], zoom: 17.4}, {name: 'tilted', center: [-74.0065, 40.7085], zoom: 15.7, pitch: 55, bearing: 30},
@@ -32,7 +37,7 @@ for (const [styleName, style] of Object.entries(STYLES)) {
         document.body.innerHTML = '<div id="a" style="position:absolute;left:0;top:0;width:640px;height:440px"></div><div id="b" style="position:absolute;left:650px;top:0;width:640px;height:440px"></div>';
         const maplibre = await import('/ml/maplibre-gl.mjs'), mapjr = await import('/dist/map-jr-gl-maplibre-compat.js');
         maplibre.setWorkerUrl('/ml/maplibre-gl-worker.mjs');
-        const json = await (await fetch(style)).json();
+        const json = typeof style === 'string' ? await (await fetch(style)).json() : style;
         // The parts that this library does not have are taken out for the two, so that the comparison is of the rest.
         delete json.projection; delete json.sky; delete json.terrain;
         window.a = new maplibre.Map({container: 'a', style: structuredClone(json), center: [0, 0], zoom: 1, attributionControl: false, fadeDuration: 0});
@@ -76,8 +81,9 @@ if (process.argv.includes('--write') && !only && !oneView) {
         'the same places. Each number is the percentage of pixels that differ clearly between the two images. The two',
         'libraries draw text in different ways and can select different labels, so 2 to 7 percent is usual for a view with',
         'many labels. A larger number shows something that the library draws wrongly or not at all.', '',
+        CREDIT + ' An entry of the catalog that has only tiles (raster or terrain) is drawn by a style of one `raster` or `hillshade` layer.', '',
         `| Style | ${VIEWS.map(v => v.name).join(' | ')} |`, `|---|${VIEWS.map(() => '---').join('|')}|`,
-        ...Object.entries(STYLES).map(([name, url]) => `| [${name}](${url}) | ${VIEWS.map(v => rows.find(r => r.style === name && r.view === v.name)?.diff ?? '').join(' | ')} |`),
+        ...Object.keys(STYLES).map(name => `| [${name}](${LINKS[name]}) | ${VIEWS.map(v => rows.find(r => r.style === name && r.view === v.name)?.diff ?? '').join(' | ')} |`),
         '', `The views: ${VIEWS.map(v => `${v.name} (zoom ${v.zoom}${v.pitch ? ', tilted' : ''})`).join(', ')}.`, '<!-- styles:end -->'];
     const file = path.resolve(import.meta.dirname, '../../docs/ecosystem.md'), doc = readFileSync(file, 'utf8'), block = lines.join('\n');
     writeFileSync(file, doc.includes('<!-- styles:start -->') ? doc.replace(/<!-- styles:start -->[\s\S]*<!-- styles:end -->/, block) : doc.replace('## What is missing most often', block + '\n\n## What is missing most often'));

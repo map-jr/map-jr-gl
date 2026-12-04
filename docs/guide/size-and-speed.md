@@ -87,6 +87,9 @@ Open [the benchmark page](https://map-jr.org/bench/) in the browser that you
 want to test. The page loads the same map with MapLibre GL JS and with each renderer of Map Jr. GL, and shows the
 time to idle and the frames per second of each. It also shows the GPU that the browser reports.
 
+> [!WARNING]
+> Test on a phone over https. Safari on iOS 27 runs the JavaScript of a page without the JIT compiler when the page is not a secure context, such as a page served over plain http from the network address of your computer. Every browser on iOS uses WebKit, so this applies to all of them. On such a page a map draws fewer frames per second. The same page served over https draws at the speed of a normal page. See [Browser support](browser-support.md#a-page-over-plain-http-on-ios).
+
 ## See also
 
 - [Loading](loading.md) for the files that a map loads and how to preload them.

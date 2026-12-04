@@ -20,6 +20,9 @@ const {counted, tally} = guard(message => { console.log(`FAIL  ${message}`); fai
 // A check that cannot run in this browser prints SKIP with the reason; it is neither passed nor failed.
 const skip = (name, reason) => { console.log(`SKIP  ${name} (${reason})`); counted(); finished(name); };
 // Touch events through a CDP session (newCDPSession) exist in Chromium only.
+// Elevation tiles are decoded in the tile workers with OffscreenCanvas (#778): without it in a worker, a check of raster-dem
+// tiles prints SKIP (#3118).
+const checkDecoding = async (page, name, ok, detail) => await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"') ? check(name, ok, detail) : skip(name, 'no OffscreenCanvas in workers');
 const cdpTouch = browserName === 'chromium', noCDP = `${browserName} has no CDP session for touch events`;
 
 // RENDERER=main or RENDERER=worker runs the checks of one renderer, and CI runs each in its own job (#519). The checks
@@ -683,8 +686,10 @@ for (const renderer of renderers) {
         // of three tries is read.
         // Elevation tiles are decoded in the tile workers, which needs OffscreenCanvas there (#778).
         const decodes = await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
+        const drawsInWorker = renderer !== 'worker' || await workerRenders(page);
+        const checkDraws = (name, ok, detail) => drawsInWorker ? check(name, ok, detail) : skip(name, noWorkerRender);
         const terrainName = `[${renderer}] 3D terrain that is switched on: the map is idle when the elevation data has come, not 200 ms after the camera got its height (#436)`;
-        if (!decodes) skip(terrainName, 'no OffscreenCanvas in workers');
+        if (!decodes || !drawsInWorker) skip(terrainName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
         const terrainIdle = await page.evaluate(async renderer => {
             const t = window.t, times = [];
@@ -697,9 +702,15 @@ for (const renderer of renderers) {
                 const host = t.lib.createMap(el, spec);
                 await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
                 await new Promise(r => setTimeout(r, 300));
-                const began = performance.now(), done = new Promise(r => host._map.once('idle', () => r(performance.now())));
+                // The time is read from the moment that the camera has its height (the elevation data has come, in the page
+                // and after the decoding in the tile workers), and not from the update: how long the decoding takes depends on the machine (#3113).
+                let high = 0;
+                const poll = setInterval(() => { if (!high && host._map.getCenterElevation() > 500) high = performance.now(); }, 2);
+                const done = new Promise(r => host._map.once('idle', () => r(performance.now())));
                 host.update({...spec, terrain: {source: 'dem'}});
-                times.push(Math.round(await done - began));
+                const end = await done;
+                clearInterval(poll);
+                times.push(Math.round(end - (high || end))); // (the camera has its height at the idle or later: 0)
                 const ground = Math.round(await host.queryElevation([7.7, 46]));
                 host.destroy(); el.remove();
                 if (ground !== 1000) return [`the ground is at ${ground} m`];
@@ -713,7 +724,7 @@ for (const renderer of renderers) {
         // looks at the ground under the centre, and the globe is 2.5 % larger, so it covers a little more of the view
         // (before #1430 it covered the same). queryElevation gives the height there.
         const globeName = `[${renderer}] 3D terrain on the globe raises the ground: the globe covers more of the view than without terrain, and queryElevation gives the height (#1430)`;
-        if (!decodes) skip(globeName, 'no OffscreenCanvas in workers');
+        if (!decodes || !drawsInWorker) skip(globeName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
         const globeTerrain = await page.evaluate(async renderer => {
             const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
@@ -743,7 +754,7 @@ for (const renderer of renderers) {
         // #2718: the relief is drawn at every pitch, as in MapLibre GL JS. The ground is 1000 m everywhere with an exaggeration
         // of 2, and the height of the center is 2000 m at pitch 0 as well (it was 0 below 10 degrees of pitch).
         const pitchName = `[${renderer}] 3D terrain is drawn at pitch 0: the height of the center is the height of the ground times the exaggeration (#2718)`;
-        if (!decodes) skip(pitchName, 'no OffscreenCanvas in workers');
+        if (!decodes || !drawsInWorker) skip(pitchName, !drawsInWorker ? noWorkerRender : 'no OffscreenCanvas in workers');
         else {
         const pitchZero = await page.evaluate(async renderer => {
             const t = window.t, c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d');
@@ -813,6 +824,9 @@ for (const renderer of renderers) {
         // of the map and the label agree, onTerrainChange gets the value, an update with the description keeps it, and no
         // click loads the style (#1143). An update with a new description without `terrain`, as a component of Vue gives,
         // replaces the click with the terrain of the style (none here), and the label follows.
+        const buttonName = `[${renderer}] the control terrain() sets terrain of the description without a new style, calls onTerrainChange, and an update with the description keeps the terrain (#1106)`;
+        if (!drawsInWorker) skip(buttonName, noWorkerRender);
+        else {
         const terrainButton = await page.evaluate(async renderer => {
             const t = window.t, {terrain} = await import('/dist/controls.js'), out = [], calls = [], styleRequests = [];
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
@@ -840,10 +854,14 @@ for (const renderer of renderers) {
             return `${out.join(' > ')} calls ${calls.join(',')} ${clickLoads}`;
         }, renderer);
         const tOn1 = '{"source":"dem"}/{"source":"dem"}/Disable terrain', tOff = 'null/null/Enable terrain', tOn2 = '{"source":"dem","exaggeration":2}/{"source":"dem","exaggeration":2}/Disable terrain';
-        check(`[${renderer}] the control terrain() sets terrain of the description without a new style, calls onTerrainChange, and an update with the description keeps the terrain (#1106)`,
+        check(buttonName,
             terrainButton === `${tOn1} > ${tOff} > ${tOff} > ${tOn2} > ${tOn2} > undefined/null/Enable terrain calls null,{"source":"dem","exaggeration":2} loads 0 style requests 0`, terrainButton);
+        }
 
         // #1214: queryElevation on a style without a raster-dem source rejects with a message that says what to add.
+        const noDemName = `[${renderer}] queryElevation without a raster-dem source rejects with a [map-jr-gl] message that says to add one (#1214)`;
+        if (!drawsInWorker) skip(noDemName, noWorkerRender);
+        else {
         const noDem = await page.evaluate(async renderer => {
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
             const host = window.t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false});
@@ -851,10 +869,14 @@ for (const renderer of renderers) {
             host.destroy(); el.remove();
             return message;
         }, renderer);
-        check(`[${renderer}] queryElevation without a raster-dem source rejects with a [map-jr-gl] message that says to add one (#1214)`,
+        check(noDemName,
             (renderer === 'worker' ? noDem === '[map-jr-gl] E11214 https://map-jr.org/e/11214' : noDem.startsWith('[map-jr-gl] E11214 queryElevation()') && noDem.includes('raster-dem')), noDem);
+        }
 
         // #1213: the option `source` of queryElevation reads the named raster-dem source, and an unknown one rejects.
+        const namedName = `[${renderer}] queryElevation reads the raster-dem source that the option source names, and rejects for an unknown one (#1213)`;
+        if (!drawsInWorker) skip(namedName, noWorkerRender);
+        else {
         const named = await page.evaluate(async renderer => {
             const tile = rgb => { const c = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), g = c.getContext('2d'); g.fillStyle = rgb; g.fillRect(0, 0, 256, 256); return c.toDataURL('image/png'); };
             const dem = rgb => ({type: 'raster-dem', tiles: [tile(rgb)], encoding: 'terrarium', tileSize: 256, maxzoom: 10});
@@ -866,8 +888,9 @@ for (const renderer of renderers) {
             host.destroy(); el.remove();
             return out;
         }, renderer);
-        check(`[${renderer}] queryElevation reads the raster-dem source that the option source names, and rejects for an unknown one (#1213)`,
+        check(namedName,
             named[0] === 1000 && named[1] === 2000 && (renderer === 'worker' ? named[2] === '[map-jr-gl] E1214 https://map-jr.org/e/1214 source="none"' : String(named[2]).includes('"none"')), JSON.stringify(named));
+        }
 
         // 3b. `projection` of the description (#463): it takes the place of the projection of the style, `null` gives the
         // projection of the style back, the same content does nothing, and the control `globe()` switches it.
@@ -1348,7 +1371,7 @@ for (const renderer of renderers) {
             host.destroy(); el.remove();
             return out;
         }, renderer).catch(e => ({error: String(e)}));
-        check(`[${renderer}] patch keeps the other fields, undefined removes a field, and description is the last description`,
+        checkDraws(`[${renderer}] patch keeps the other fields, undefined removes a field, and description is the last description`,
             JSON.stringify(patched) === JSON.stringify({first: true, kept: ['crosshair', 10, 2, 10, 2, 'crosshair'], removed: [false, false, 2, 22, ''], style: '[map-jr-gl] E57 patch(): the description has no "style". Do not set "style" to undefined.', styleKept: true, pitch: [180, 1, 60], elevation: [10000, 0]}), JSON.stringify(patched));
 
         // 3b4. `null` in an optional field means "not set" (#1146): a description from JSON with `null` in every optional
@@ -1377,7 +1400,7 @@ for (const renderer of renderers) {
                 return {same: JSON.stringify(a) === JSON.stringify(b) && JSON.stringify(a) === JSON.stringify(c), a, b, c, warned: warned.filter(w => w.includes('map-jr-gl'))};
             } finally { console.warn = warn; console.error = error; }
         }, renderer).catch(e => ({error: String(e)}));
-        check(`[${renderer}] null in every optional field draws the same map as a description without those keys, and warns nothing`,
+        checkDraws(`[${renderer}] null in every optional field draws the same map as a description without those keys, and warns nothing`,
             nulls.same === true && nulls.warned.length === 0, JSON.stringify(nulls).slice(0, 2000));
 
         // 3b3. `patch` merges `data` by key, and a key that is `null` removes its source; `layers` is replaced whole (#1160).
@@ -1506,7 +1529,7 @@ for (const renderer of renderers) {
             return out;
         }, renderer);
         await page.unroute(/map-jr-gl-worker-query[^/]*$/, failQueryPart);
-        check(`[${renderer}] a part of the worker that failed to load once loads again, so that a later query finds features (#2950)`,
+        checkDraws(`[${renderer}] a part of the worker that failed to load once loads again, so that a later query finds features (#2950)`,
             (renderer === 'worker' ? queryPartTries.includes(false) : true) && afterFailedPart.at(-1) > 0, JSON.stringify({queryPartTries, afterFailedPart}));
 
         // 3d. `radius` widens a query for what the style layers draw, as it widens a query of `querySource` (#12).
@@ -4330,6 +4353,9 @@ for (const renderer of ['worker', 'main']) {
         const parts = [];
         page.context().on('request', r => { const m = /map-jr-gl-worker-(\w+)\.js/.exec(r.url()); if (m) parts.push(m[1]); });
         await page.goto(origin + '/bench');
+        // The requests of these checks are those of a worker renderer that draws; a browser that cannot draw in a worker has the fallback (#3118).
+        const partsDraw = renderer !== 'worker' || await workerRenders(page);
+        const checkParts = (name, ok, detail) => partsDraw ? check(name, ok, detail) : skip(name, noWorkerRender);
         const run = (what, missing) => page.evaluate(async ({renderer, what, missing}) => {
             const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json(), errors = [];
             const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-30, -30], [30, -30], [30, 30], [-30, 30], [-30, -30]]]}};
@@ -4361,7 +4387,9 @@ for (const renderer of ['worker', 'main']) {
         const within = await run('within'), afterWithin = parts.splice(0);
         const seen = browserName === 'chromium';
         // Every map loads the part `query` (#2342) after its second frame, in each thread: the tile workers, and the engine worker with the worker renderer. The other parts are counted without it.
-        const others = list => list.filter(p => p !== 'query'), queries = list => list.filter(p => p === 'query').length;
+        // (A tile worker without OffscreenCanvas loads the part colors for the color names of the data, #72, #2875.)
+        const noCanvasInWorker = !await inWorker(page, 'typeof OffscreenCanvas !== "undefined"');
+        const others = list => list.filter(p => p !== 'query' && !(noCanvasInWorker && p === 'colors')), queries = list => list.filter(p => p === 'query').length;
         // The threads: the tile workers (src/page/loader.ts: max(1, min(4, cores - 2)), shared by the two maps), and with the worker renderer one engine worker for each map.
         const tileWorkers = Math.max(1, Math.min(4, (await page.evaluate(() => navigator.hardwareConcurrency || 4)) - 2));
         // (The tile workers live 3 s after the maps of a run were removed, and the maps of the next run take them with the part
@@ -4372,10 +4400,10 @@ for (const renderer of ['worker', 'main']) {
         const demName = `[${renderer}] the parts of the worker: a map with 3D terrain loads the part dem (${renderer === 'worker' ? 'one request of the file' : 'its chunk, not the file'}) and is idle with the height of the ground (#1849)`;
         // (Elevation tiles are decoded with OffscreenCanvas in the tile workers; WebKit on Windows has none, #2875.)
         if (!await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"')) skip(demName, 'no OffscreenCanvas in workers');
-        else check(`[${renderer}] the parts of the worker: a map with 3D terrain loads the part dem (${renderer === 'worker' ? 'one request of the file' : 'its chunk, not the file'}) and is idle with the height of the ground (#1849)`,
+        else checkParts(`[${renderer}] the parts of the worker: a map with 3D terrain loads the part dem (${renderer === 'worker' ? 'one request of the file' : 'its chunk, not the file'}) and is idle with the height of the ground (#1849)`,
             terrain.idle.every(Boolean) && !terrain.errors.length && terrain.ground === 1000 && (!seen || queryOnce(afterTerrain) && (renderer === 'worker' ? others(afterTerrain).length === 1 && others(afterTerrain)[0] === 'dem' : others(afterTerrain).length === 0)),
             JSON.stringify({terrain, afterTerrain}));
-        check(`[${renderer}] the parts of the worker: a map of vector tiles requests none but the part query, and two maps with a GeoJSON source request the GeoJSON part once in each tile worker and draw it (#79)`,
+        checkParts(`[${renderer}] the parts of the worker: a map of vector tiles requests none but the part query, and two maps with a GeoJSON source request the GeoJSON part once in each tile worker and draw it (#79)`,
             vector.idle.every(Boolean) && !vector.errors.length && geojson.idle.every(Boolean) && !geojson.errors.length && geojson.centre[2] > 200 && geojson.centre[0] < 50 &&
             (!seen || (others(afterVector).length === 0 && queryOnce(afterVector, true) && queryOnce(afterGeoJSON) && others(afterGeoJSON).length >= 1 && others(afterGeoJSON).length <= tileWorkers && others(afterGeoJSON).every(p => p === 'geojson'))), JSON.stringify({vector, afterVector, geojson, afterGeoJSON}));
         // `within` and `distance` (#1707): a style that uses one loads their part, and its tiles wait for it.
@@ -4507,14 +4535,14 @@ for (const renderer of ['worker', 'main']) {
                 }, {renderer, terrain, globe});
                 for (const globe of [false, true]) {
                     const flat = await wide(false, globe), raised = await wide(true, globe);
-                    check(`[${renderer}] a heatmap on 3D terrain${globe ? ' on the globe' : ''} has the size that it has without terrain (#2590)`,
+                    await checkDecoding(rare, `[${renderer}] a heatmap on 3D terrain${globe ? ' on the globe' : ''} has the size that it has without terrain (#2590)`,
                         flat.idle && raised.idle && !flat.errors.length && !raised.errors.length && flat.n > 20 && flat.m > 20 && Math.abs(raised.n / flat.n - 1) < 0.15 && Math.abs(raised.m / flat.m - 1) < 0.15, JSON.stringify({flat, raised}));
                 }
                 await rare.context().route(file, route => route.fulfill({status: 404, body: ''}));
                 // (A new page: it has not loaded the part.)
                 await rare.goto(origin + '/bench');
                 const missing = await run();
-                check(`[${renderer}] a heatmap loads the part layers once, is idle and draws (#2215)`,
+                checkParts(`[${renderer}] a heatmap loads the part layers once, is idle and draws (#2215)`,
                     drawn.idle && !drawn.errors.length && drawnAsked.length === 1 && drawn.centre[0] > 200 && drawn.centre[2] < 100, JSON.stringify({drawn, drawnAsked}));
                 check(`[${renderer}] the part layers does not load: the map reports one error, is idle and draws its other layers (#2215)`,
                     missing.idle && missing.errors.length === 1 && /layers/.test(missing.errors[0]) && missing.centre.slice(0, 3).every(v => v > 250), JSON.stringify(missing));
@@ -4585,7 +4613,7 @@ for (const renderer of ['worker', 'main']) {
                 // (A new page: it has not loaded the part.)
                 await shade.goto(origin + '/bench');
                 const late = await run(mode);
-                check(`[${renderer}] a hillshade on 3D terrain (${mode}) whose part layers comes 1.5 s late draws as when it comes at once (#2215)`,
+                await checkDecoding(shade, `[${renderer}] a hillshade on 3D terrain (${mode}) whose part layers comes 1.5 s late draws as when it comes at once (#2215)`,
                     late.idle && soon.idle && !late.errors.length && soon.dark > 500 && Math.abs(late.dark - soon.dark) < soon.dark * 0.05, JSON.stringify({soon, late}));
             } finally { await shade.close(); }
             }
@@ -4611,7 +4639,7 @@ for (const renderer of ['worker', 'main']) {
                         host.destroy(); el.remove();
                         return errors.filter(m => !/late-raster|404/.test(m));
                     });
-                    check(`[${renderer}] 3D terrain whose part comes 1.5 s late: the tiles of the flat layers are requested before the part arrives (#1849)`,
+                    checkParts(`[${renderer}] 3D terrain whose part comes 1.5 s late: the tiles of the flat layers are requested before the part arrives (#1849)`,
                         rasterAt > 0 && partAt > 0 && rasterAt < partAt && !errors.length, JSON.stringify({early: partAt - rasterAt, errors}));
                 } finally { await late.close(); }
             }
@@ -5988,7 +6016,7 @@ for (const how of ['easeTo', 'wheel']) {
             window.host = lib.createMap(el, {style, initialView: {center: [-74.04, 40.67], zoom: 12.5}, renderer: 'main', attribution: false});
             await new Promise(r => { if (window.host.state.get().idle) r(); else window.host.state.subscribe(s => s.idle, idle => idle && r()); });
         });
-        const pixel = async () => { const png = await page.screenshot({clip: {x: 298, y: 198, width: 4, height: 4}}); return page.evaluate(async b64 => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()); const c = new OffscreenCanvas(4, 4).getContext('2d'); c.drawImage(bm, 0, 0); return [...c.getImageData(1, 1, 1, 1).data.slice(0, 3)].join(','); }, png.toString('base64')); };
+        const pixel = async () => { const png = await page.screenshot({clip: {x: 298, y: 198, width: 4, height: 4}}); return page.evaluate(async b64 => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()); const c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(4, 4) : Object.assign(document.createElement('canvas'), {width: 4, height: 4})).getContext('2d'); c.drawImage(bm, 0, 0); return [...c.getImageData(1, 1, 1, 1).data.slice(0, 3)].join(','); }, png.toString('base64')); };
         const first = await pixel();
         const seen = [], sample = async () => seen.push(`${(await page.evaluate(() => window.host._map.getZoom())).toFixed(2)}:${await pixel()}`);
         if (how === 'easeTo') {
@@ -6111,7 +6139,7 @@ for (const status of [404, 403, 503]) {
             return {errors, idle};
         });
         const most = seen.size ? Math.max(...seen.values()) : 0;
-        check('a raster-dem tile that cannot be decoded is requested once and gives one error with the source, and the map is idle (#2109)',
+        await checkDecoding(page, 'a raster-dem tile that cannot be decoded is requested once and gives one error with the source, and the map is idle (#2109)',
             seen.size > 0 && most === 1 && got.errors.length === seen.size && got.idle
             && got.errors.every(e => e.source === 'dem' && e.message.startsWith('[map-jr-gl] E2106 https://map-jr.org/e/2106 source="dem" E1163 https://map-jr.org/e/1163 what="tile" url="http') && e.message.includes('reason="undecodable image"')),
             JSON.stringify({tiles: seen.size, most, idle: got.idle, errors: got.errors.slice(0, 2)}));
@@ -6385,11 +6413,11 @@ for (const renderer of renderers) for (const [name, host, meta] of [['the same o
         const [main, worker, usual] = await Promise.all([run('main', true), run('worker', true), run('main', false)]);
         for (const [name, r] of [['main', main], ['worker', worker]]) {
             const most = Math.max(0, ...r.seen.values()), steps = r.ys.slice(1).map((y, i) => Math.sign(y - r.ys[i])).filter(Boolean);
-            check(`[${name}] an elevation tile with max-age=2 is requested again, and the terrain keeps the old tile until the new one is there (#1988)`,
+            await checkDecoding(pages[0], `[${name}] an elevation tile with max-age=2 is requested again, and the terrain keeps the old tile until the new one is there (#1988)`,
                 most >= 3 && steps.length >= 2 && steps.every(d => d === steps[0]), JSON.stringify({requests: most, ys: [...new Set(r.ys)].slice(0, 8)}));
         }
         const twice = [...usual.seen].filter(([, n]) => n > 1);
-        check('an elevation tile with max-age=3600 is requested once (#1988)', usual.seen.size > 0 && twice.length === 0, JSON.stringify({tiles: usual.seen.size, twice: twice.slice(0, 3)}));
+        await checkDecoding(pages[0], 'an elevation tile with max-age=3600 is requested once (#1988)', usual.seen.size > 0 && twice.length === 0, JSON.stringify({tiles: usual.seen.size, twice: twice.slice(0, 3)}));
     } catch (e) { check('the test of elevation tiles that expire was completed', false, String(e.message).split('\n')[0]); }
     for (const page of pages) await page?.close();
 }
@@ -6426,7 +6454,7 @@ for (const renderer of renderers) for (const [name, host, meta] of [['the same o
             return {first, last};
         });
         const east = [...seen].filter(([k]) => k.startsWith('/dem2055/4/') && !k.startsWith('/dem2055/4/8/')).map(([, n]) => n);
-        check('an elevation tile whose reload answers 404 leaves the terrain and is not requested again, as a vector tile (#2055)',
+        await checkDecoding(page, 'an elevation tile whose reload answers 404 leaves the terrain and is not requested again, as a vector tile (#2055)',
             east.length > 0 && east.every(n => n === 2) && out.first > 5 && out.last < 0.5, JSON.stringify({requests: east, ...out}));
     } catch (e) { check('the test of an elevation tile whose reload answers 404 was completed', false, String(e.message).split('\n')[0]); }
     await page.close();

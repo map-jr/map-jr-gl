@@ -1,6 +1,7 @@
 // Runs popular MapLibre plugins with this library in a browser, each in a short scenario (test/conformance/plugins/).
 // The plugins import `maplibre-gl`; the page gives them this library in its place.
 //   node test/conformance/plugins.mjs [--write] [name ...]      (--write puts the results in docs/ecosystem.md)
+//   node test/conformance/plugins.mjs --uncovered      (lists the entries of the catalog of Make with MapLibre that no tool covers)
 // The plugins are installed into .cache/plugins without their install scripts. Their code runs only in the browser.
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
@@ -9,17 +10,54 @@ import http from 'node:http';
 import path from 'node:path';
 import {launch} from '../launch.mjs';
 import {pluginsBlock} from './report.mjs';
+import {freeBasemaps, glJsPlugins, glJsWithoutNpm, loadCatalog} from './catalog.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..'), dir = path.join(root, '.cache/plugins'), scenarios = path.join(import.meta.dirname, 'plugins');
 const PACKAGES = {draw: '@mapbox/mapbox-gl-draw', 'terra-draw': 'terra-draw terra-draw-maplibre-gl-adapter', compare: '@maplibre/maplibre-gl-compare', 'sync-move': '@mapbox/mapbox-gl-sync-move',
-    pmtiles: 'pmtiles', opacity: 'maplibre-gl-opacity', inspect: '@maplibre/maplibre-gl-inspect', export: '@watergis/maplibre-gl-export', react: '@vis.gl/react-maplibre react react-dom', 'react-controlled': '@vis.gl/react-maplibre react react-dom', vue: '@indoorequal/vue-maplibre-gl vue', deck: '@deck.gl/mapbox @deck.gl/layers @deck.gl/core', geocoder: '@maplibre/maplibre-gl-geocoder', directions: '@maplibre/maplibre-gl-directions', language: '@mapbox/mapbox-gl-language', geoman: '@geoman-io/maplibre-geoman-free', 'svelte-gl': 'svelte-maplibre-gl svelte esbuild-svelte'};
+    pmtiles: 'pmtiles', opacity: 'maplibre-gl-opacity', inspect: '@maplibre/maplibre-gl-inspect', export: '@watergis/maplibre-gl-export', react: '@vis.gl/react-maplibre react react-dom', 'react-controlled': '@vis.gl/react-maplibre react react-dom', vue: '@indoorequal/vue-maplibre-gl vue', deck: '@deck.gl/mapbox @deck.gl/layers @deck.gl/core', geocoder: '@maplibre/maplibre-gl-geocoder', directions: '@maplibre/maplibre-gl-directions', language: '@mapbox/mapbox-gl-language', geoman: '@geoman-io/maplibre-geoman-free', 'svelte-gl': 'svelte-maplibre-gl svelte esbuild-svelte',
+    contour: 'maplibre-contour', dates: '@openhistoricalmap/maplibre-gl-dates', diplomat: '@americana/diplomat', legend: '@watergis/maplibre-gl-legend', 'layer-control': 'maplibre-gl-layer-control',
+    measures: 'maplibre-gl-measures', 'terradraw-control': '@watergis/maplibre-gl-terradraw', spiderfy: '@nazka/map-gl-js-spiderfy', mask: 'maplibre-gl-mask-plugin', 'svg-export': '@versatiles/maplibre-svg-export',
+    transition: 'maplibre-transition', geogrid: 'geogrid-maplibre-gl'};
+// The plugins of the catalog of Make with MapLibre (catalog.mjs) that no scenario runs, with the reason.
+// `--uncovered` prints the plugins of the catalog that are in neither list.
+const NOT_RUN = {
+    'deck.gl': 'run as @deck.gl/mapbox (the scenario deck)',
+    '@esri/maplibre-arcgis': 'needs an ArcGIS key',
+    'maplibre-gl-indoorequal': 'needs a key of indoor=',
+    '@maptoolkit/maplibre-style-control': 'switches between the styles of Maptoolkit, which need a key',
+    '@maplibre/maplibre-gl-leaflet': 'puts a map into Leaflet; the scenario needs Leaflet and a page of its own',
+    '@geoblocks/ol-maplibre-layer': 'puts a map into OpenLayers; the scenario needs OpenLayers and a page of its own',
+    'maplibre-theme': 'only CSS for the controls; it has no code that calls the map',
+    '@allmaps/maplibre': 'needs a Georeference Annotation of a IIIF server; no scenario yet',
+    '@geomatico/maplibre-cog-protocol': 'needs a Cloud Optimized GeoTIFF on a server with range requests; no scenario yet',
+    'maplibre-gl-lidar': 'needs a COPC or LAS file; no scenario yet',
+    'maplibre-gl-panoramax': 'reads the pictures of a Panoramax server; no scenario yet',
+    '@openmeteo/weather-map-layer': 'reads the weather files of Open-Meteo; no scenario yet',
+    '@carbonplan/zarr-layer': 'needs a Zarr store; no scenario yet',
+    '@dvt3d/maplibre-three-plugin': 'a custom layer with three.js; no scenario yet',
+    'maplibre-gl-basemaps': 'no scenario yet',
+    'maplibre-gl-temporal-control': 'no scenario yet',
+    'maplibre-gl-video-export': 'records a video of the map; no scenario yet',
+    'maplibre-image-plugins': 'no scenario yet',
+    '@leoneljdias/maplibre-label-callout': 'no scenario yet',
+};
+if (process.argv.includes('--uncovered')) {
+    const catalog = await loadCatalog(), run = new Set(Object.values(PACKAGES).flatMap(p => p.split(' ')));
+    const left = glJsPlugins(catalog).filter(l => !run.has(l.name) && !NOT_RUN[l.name]);
+    console.log(`The catalog has ${glJsPlugins(catalog).length} plugins for MapLibre GL JS on npm: ${glJsPlugins(catalog).filter(l => run.has(l.name)).length} run here, ${Object.keys(NOT_RUN).length} are listed with a reason in NOT_RUN.`);
+    console.log(`Plugins in neither list: ${left.map(l => l.name).join(', ') || 'none'}`);
+    for (const [name, why] of Object.entries(NOT_RUN)) if (!glJsPlugins(catalog).some(l => l.name === name)) console.log(`NOT_RUN names ${name}, which the catalog no longer lists as a plugin (${why})`);
+    console.log(`Libraries for MapLibre GL JS that are not on npm (no tool reads them): ${glJsWithoutNpm(catalog).join(', ') || 'none'}`);
+    console.log(`Free basemaps that styles.mjs draws: all ${freeBasemaps(catalog).length} (it reads the catalog).`);
+    process.exit(0);
+}
 const only = process.argv.slice(2).filter(a => !a.startsWith('--')), names = Object.keys(PACKAGES).filter(n => !only.length || only.includes(n));
 // (The folder also has shims/, which is not a scenario.)
 
 mkdirSync(dir, {recursive: true});
 if (!existsSync(path.join(dir, 'package.json'))) writeFileSync(path.join(dir, 'package.json'), '{"name":"plugins","private":true}');
 const wanted = names.flatMap(n => PACKAGES[n].split(' ')).filter(p => !existsSync(path.join(dir, 'node_modules', p)));
-if (wanted.length) execFileSync('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--silent', ...wanted], {cwd: dir, stdio: 'inherit'});
+if (wanted.length) execFileSync('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--legacy-peer-deps', '--silent', ...wanted], {cwd: dir, stdio: 'inherit'});
 
 // Each scenario is made into one file with its plugin. `maplibre-gl` stays an import: the page maps it to this library.
 const {build} = createRequire(import.meta.url)('esbuild'), bundles = {};

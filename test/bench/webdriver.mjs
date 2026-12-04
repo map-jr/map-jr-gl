@@ -26,6 +26,15 @@ const benchURL = (process.env.BENCH_URL ?? `${base}/bench`) + `?auto&seconds=${s
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 mkdirSync(out, {recursive: true});
 
+// A phone needs an https page: Safari on iOS 27 runs JavaScript without the JIT on an http page whose address is not
+// localhost (WebKit bug 324968), and the numbers then are wrong by 15 fps (#3069).
+const phone = /^(ios|android)$/i.test(String(caps.platformName ?? caps['appium:platformName'] ?? ''));
+const target = new URL(benchURL);
+if (phone && target.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)) {
+    console.error(`[bench] ${target.origin} is an http page, and a phone does not measure well on it: Safari on iOS 27 runs JavaScript without the JIT there. Use https, for example BENCH_URL=https://map-jr.org/bench or a tunnel (cloudflared tunnel --url http://localhost:8000).`);
+    process.exit(1);
+}
+
 /** One command of the protocol. A failure of the browser is an error with the message of the server. */
 async function wd(method, url, body) {
     const res = await fetch(server + url, {method, headers: {'content-type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
