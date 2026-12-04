@@ -1,12 +1,15 @@
 // The checks of 3D terrain with circles and fills, the globe with terrain, and the queries of a pitched map.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {check} from './setup.mjs';
+import {check, skip} from './setup.mjs';
 
-export default async function terrainQueries({page, mode}) {
+export default async function terrainQueries({page, mode, decodes}) {
     // #1430: with 3D terrain a circle stands on the ground, and the ground in front of its centre hides it, as in MapLibre
     // GL JS. The ground is 1000 m with a ridge of 1500 m along lng 0.01: a circle behind the ridge is hidden (0 px), and
     // one in front of it is whole (about 1176 px for a radius of 20).
-    {
+    // (The elevation tiles are made with OffscreenCanvas in the page and decoded with it in the workers; WebKit on Windows
+    // has neither, #2875.)
+    if (!decodes) skip(`[${mode}] 3D terrain: a circle behind a ridge is hidden, and a circle in front of it is whole (#1430)`, 'no OffscreenCanvas in the page or in workers');
+    else {
         const r = await page.evaluate(async renderer => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), proto = 'ridge' + renderer;
             // The pixels of the canvas, read in the frame that draws them (the canvas keeps no picture after its frame).

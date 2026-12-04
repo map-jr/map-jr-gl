@@ -47,7 +47,7 @@ export default async function drawing({page, mode}) {
     const symbolsAtIdle = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
         const red = async blob => {
-            const bmp = await createImageBitmap(blob), g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            const bmp = await createImageBitmap(blob), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
             g.drawImage(bmp, 0, 0);
             const d = g.getImageData(0, 0, bmp.width, bmp.height).data;
             let n = 0;
@@ -295,7 +295,7 @@ export default async function drawing({page, mode}) {
                 layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}},
                     {id: 't', type: 'symbol', source: 'l', layout: {'symbol-placement': 'line', 'text-field': 'WWWWW', 'text-font': font, 'text-size': 20, 'text-allow-overlap': true, 'text-pitch-alignment': 'map'}, paint: {'text-color': '#fff'}}]}});
             await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
-            const bmp = await createImageBitmap(await m.toBlob()), c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            const bmp = await createImageBitmap(await m.toBlob()), c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
             c.drawImage(bmp, 0, 0);
             const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
             let soft = 0, ink = 0;

@@ -4336,7 +4336,10 @@ for (const renderer of ['worker', 'main']) {
         const queryOnce = (list, first) => queries(list) >= (first || renderer === 'worker' ? 1 : 0) && queries(list) <= tileWorkers + (renderer === 'worker' ? 2 : 0);
         // 3D terrain (#1849): the engine loads the part for elevation data. In an engine worker that is the file of the part,
         // which the page fetches once with the style; an engine on the page imports the chunk of the same part instead.
-        check(`[${renderer}] the parts of the worker: a map with 3D terrain loads the part dem (${renderer === 'worker' ? 'one request of the file' : 'its chunk, not the file'}) and is idle with the height of the ground (#1849)`,
+        const demName = `[${renderer}] the parts of the worker: a map with 3D terrain loads the part dem (${renderer === 'worker' ? 'one request of the file' : 'its chunk, not the file'}) and is idle with the height of the ground (#1849)`;
+        // (Elevation tiles are decoded with OffscreenCanvas in the tile workers; WebKit on Windows has none, #2875.)
+        if (!await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"')) skip(demName, 'no OffscreenCanvas in workers');
+        else check(`[${renderer}] the parts of the worker: a map with 3D terrain loads the part dem (${renderer === 'worker' ? 'one request of the file' : 'its chunk, not the file'}) and is idle with the height of the ground (#1849)`,
             terrain.idle.every(Boolean) && !terrain.errors.length && terrain.ground === 1000 && (!seen || queryOnce(afterTerrain) && (renderer === 'worker' ? others(afterTerrain).length === 1 && others(afterTerrain)[0] === 'dem' : others(afterTerrain).length === 0)),
             JSON.stringify({terrain, afterTerrain}));
         check(`[${renderer}] the parts of the worker: a map of vector tiles requests none but the part query, and two maps with a GeoJSON source request the GeoJSON part once in each tile worker and draw it (#79)`,
@@ -4603,8 +4606,10 @@ for (const renderer of ['worker', 'main']) {
             w.onmessage = e => { if (e.data.count !== undefined) { resolve(e.data); w.terminate(); } };
             w.onerror = e => { e.preventDefault(); resolve({error: e.message}); };
         }));
-        check('[worker] each of the 148 CSS color names gives the value of the table in a worker that asks the browser, and system colors are not colors (#72)',
-            names.count === 148 && names.canvas === 'function' && !names.wrong?.length && !names.refused?.length, JSON.stringify(names));
+        const colorsName = '[worker] each of the 148 CSS color names gives the value of the table in a worker that asks the browser, and system colors are not colors (#72)';
+        // (A worker without OffscreenCanvas cannot ask the browser; the fallback below checks that case, #2875.)
+        if (names.canvas === 'undefined') skip(colorsName, 'no OffscreenCanvas in workers');
+        else check(colorsName, names.count === 148 && names.canvas === 'function' && !names.wrong?.length && !names.refused?.length, JSON.stringify(names));
         parts.length = 0;
         const fallback = await page.evaluate(async () => {
             const lib = await import('/dist/map-jr-gl.js'), errors = [];
