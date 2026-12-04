@@ -2077,6 +2077,14 @@ The text of every label that the map places at one time must fit in one glyph at
 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so some labels are not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.
 ```
 
+## E3208
+
+`Warning` `Server renderer`
+
+```text
+server render: the render does not draw 3D terrain, so it draws the layers on flat ground. The map draws the terrain in the browser. To render without this warning, pass terrain: null to the server render.
+```
+
 ## E10017
 
 `Warning` `Both entries`
@@ -2659,6 +2667,18 @@ The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribu
 
 ```text
 <where>: ["get", "<property>"] has no value here. "<property>" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.
+```
+
+## E13208
+
+`Warning` `Server renderer`
+
+```text
+server render: the render does not draw the globe, so it draws the view in Mercator. The map draws the globe in the browser. To render without this warning, pass the server render a style with projection: {type: "mercator"}.
+```
+
+```text
+server render: the render does not draw the globe, so it draws the view in Mercator. The map draws the globe in the browser. To render without this warning, pass projection: {type: "mercator"}.
 ```
 
 ## E20017

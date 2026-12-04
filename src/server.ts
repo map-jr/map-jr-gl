@@ -1,5 +1,5 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {MAX_PITCH, Transform, fitBox, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {MAX_PITCH, Transform, fitBox, flatName, globeStops, globenessAt, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder} from './tiles/tiles.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
@@ -326,6 +326,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }
     if (o.bounds) { const fit = fitBounds(o.bounds, o.padding, o.width, o.height, o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22); tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
     else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch, o.roll ?? 0);
+    // The server render draws neither 3D terrain nor the globe, so each warns once for each render (#3208). A projection of the
+    // options (`renderFirstView`) takes the place of that of the style, as the projection of the description does in the map.
+    if (full.terrain) warn('[map-jr-gl] E3208 server render: the render does not draw 3D terrain, so it draws the layers on flat ground. The map draws the terrain in the browser. To render without this warning, pass terrain: null to the server render.');
+    const ownProjection = (o as FirstViewOptionsBase).projection?.type, type = ownProjection ?? full.projection?.type;
+    if (!flatName(type) && globenessAt(globeStops(type), tr.zoom) > 0) {
+        const projectionFix = ownProjection == null ? 'pass the server render a style with projection: {type: "mercator"}' : 'pass projection: {type: "mercator"}';
+        warn(`[map-jr-gl] E13208 server render: the render does not draw the globe, so it draws the view in Mercator. The map draws the globe in the browser. To render without this warning, ${projectionFix}.`);
+    }
 
     const builder = new TileBuilder(fetchFn);
     builder.setStyle(style.layers, state);
@@ -463,7 +471,7 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
     /** The limits of the zoom of the description, which disable a zoom button with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. */
     minZoom?: number | null;
     maxZoom?: number | null;
-    /** The projection of the description, which sets the state of the globe control. It has an effect with `controls`. */
+    /** The projection of the description, which sets the state of the globe control. It has an effect with `controls`, and the warning about the globe (E13208) reads it in place of the projection of the style. The render is in Mercator. */
     projection?: {type?: unknown} | null;
     /** The options of the attribution, as `attribution` of the description. They have an effect with `controls`. */
     attributionOptions?: AttributionOptions | null;
