@@ -3,7 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {lineLabels} from '../../src/labels/placement.ts';
-import {EstimateShaper} from '../../src/labels/text.ts';
+import {EstimateShaper, EM} from '../../src/labels/text.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
@@ -11,7 +11,7 @@ import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 test('a line of a z14 tile shown at z22 has its anchors in the rhythm of the z18 squares, as in MapLibre GL JS', () => {
     const spacing = 350 * 4096 / 512 / 256;
     // A straight line across the tile, from its west edge. At z22 the tile is cut into 16 squares a side of 256 units.
-    const label: any = {text: '', line: [0, 100, 4096, 100], lineSpacing: spacing, tpr: 4096 / 512 / 256, ov: 256, tz: 14, window: 0, maxAngle: 45, size0: 10, size1: 10};
+    const label: any = {text: '', line: [0, 100, 4096, 100], lineSpacing: spacing, tpr: 4096 / 512 / 256, ov: 256, tz: 14, cut: true, window: 0, maxAngle: 45, size0: 10, size1: 10};
     const xs = lineLabels([label], new EstimateShaper() as any, undefined, 22).map(l => l.x).filter(x => x >= 256 && x < 512);
     assert.ok(xs.length > 10, `anchors in the second square: ${xs.length}`);
     for (const x of xs) {
@@ -24,7 +24,7 @@ test('the path of text along a gentle slope in a z14 tile shown at z22 keeps the
     // The line falls by 1 unit over 1000: at z22 a unit is 16 pixels. Rounding the path to whole units made the text flat,
     // with a step where the rounding changed. (The ends of the part in a square and the path are each rounded to 1 / 16.)
     const spacing = 350 * 4096 / 512 / 256;
-    const label: any = {text: 'Luhova Street', font: 'Noto Sans Regular', spacing: 0, lineHeight: 1.2, line: [0, 2000, 4096, 2004.096], lineSpacing: spacing, tpr: 4096 / 512 / 256, ov: 256, tz: 14, window: 30, maxAngle: 45, size0: 16, size1: 16};
+    const label: any = {text: 'Luhova Street', font: 'Noto Sans Regular', spacing: 0, lineHeight: 1.2, line: [0, 2000, 4096, 2004.096], lineSpacing: spacing, tpr: 4096 / 512 / 256, ov: 256, tz: 14, cut: true, window: 30, maxAngle: 45, size0: 16, size1: 16};
     const out = lineLabels([label], new EstimateShaper() as any, undefined, 22, () => [8 * 16 + 7]);
     assert.ok(out.length > 0);
     for (const l of out) {
@@ -57,7 +57,7 @@ test('a line of a z0 tile shown at z22 has anchors only in the squares in view, 
     // At z22 a z0 tile is cut into 2^18 squares a side. Only the 3 by 3 squares in view are laid out.
     const ov = 2 ** 22, line: number[] = [];
     for (let i = 0; i <= 200; i++) line.push(i * 20, (i % 2) * 4000 + 50);
-    const label: any = {text: 'Road', line, lineSpacing: 350 * 8 / ov, tpr: 8 / ov, ov, tz: 0, window: 0, maxAngle: 45, size0: 10, size1: 10};
+    const label: any = {text: 'Road', line, lineSpacing: 350 * 8 / ov, tpr: 8 / ov, ov, tz: 0, cut: true, window: 0, maxAngle: 45, size0: 10, size1: 10};
     let asked = 0;
     const view = (k: number) => {
         asked = k;
@@ -72,4 +72,19 @@ test('a line of a z0 tile shown at z22 has anchors only in the squares in view, 
     for (const l of out) assert.ok(Math.abs(l.x - 1010) < 2 * size && Math.abs(l.y - 2050) < 2 * size, `an anchor out of view at ${l.x}, ${l.y}`);
     // (About 10 ms; it took 3.5 s when every square that the line crosses was laid out.)
     assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
+});
+
+test('a line of a GeoJSON tile of z1 shown at z4 has its anchors from the offset of the whole over-scaling, as in MapLibre GL JS (#3086)', () => {
+    // MapLibre GL JS does not slice a GeoJSON tile: the anchors are (length / 2 + 2 glyphs) * 8 % spacing from the start
+    // of the line, and then every spacing.
+    const ov = 8, tpr = 4096 / 512 / ov, spacing = 15 * tpr;
+    const label: any = {text: 'Cover me in Circles', font: 'Noto Sans Regular', spacing: 0, lineHeight: 1.2, line: [100, 100, 4000, 100], lineSpacing: spacing, tpr, ov, tz: 1, window: 0, maxAngle: 45, size0: 16, size1: 16};
+    const shaper = new EstimateShaper() as any, scale = tpr * 16 / EM, length = shaper.shape(label.text, label.font, 1e3, 0, 1.2, 16).width * scale;
+    const s = spacing - length < spacing / 4 ? length + spacing / 4 : spacing, offset = (length / 2 + 2 * EM * scale) * ov % s;
+    const xs = lineLabels([label], shaper, undefined, 22).map(l => l.x);
+    assert.ok(xs.length > 0);
+    for (const x of xs) {
+        const n = (x - 100 - offset) / s;
+        assert.ok(Math.abs(n - Math.round(n)) < 1e-3, `the anchor at ${x} is not a whole number of spacings from ${100 + offset}`);
+    }
 });
