@@ -1305,6 +1305,8 @@ export class GLRenderer {
      * of one ground tile ('ground') or the layers that are drawn on the screen over the terrain: buildings, circles and
      * heatmaps ('buildings').
      */
+    /** The heatmaps that are drawn after an opaque layer above them, by its index; a key -1 - i skips layer i (#3076). */
+    private heatLate?: Map<number, CompiledLayer[]>;
     private layerTarget?: {fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number};
     private belowTex?: WebGLTexture;
     /**
@@ -1388,8 +1390,13 @@ export class GLRenderer {
         // (The width, the gap and the offset of the layer, as the uniforms of the line program get them below.)
         const reachOf = (L: CompiledLayer, b: GLBuffers) => b.cells ? lineReach(b.cells, Math.max(0, L.p.width.dd ? b.cells[1] : L.p.width.eval(zoom)), L.p.gap.dd ? 0 : Math.max(0, L.p.gap.eval(zoom)), L.p.offset.dd ? 0 : L.p.offset.eval(zoom)) : 0;
 
-        for (const L of only ? [only] : s.layers.slice(from, to)) {
-            if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom || L.type === 'symbol') continue;
+        // (`late` holds the heatmaps that are drawn after a layer above them, by the index of that layer: see heatLate.)
+        const late = only || pass !== 'all' ? undefined : this.heatLate;
+        const flush = (i: number) => { for (const H of late?.get(i) ?? []) s.layerCode?.drawHeatmap.call(this, H, tr, bySource.get(H.source!) ?? [], target, s); };
+        for (let i = only ? 0 : from; i < (only ? 1 : to); i++) {
+            const L = only ?? s.layers[i];
+            if (i > from) flush(i - 1);
+            if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom || L.type === 'symbol' || late?.has(-1 - i)) continue;
             // (A custom layer draws on the screen, also with 3D terrain and on the globe. On the globe it gets the matrices
             // of the globe, #1431. With 3D terrain, a layer that has `renderToTerrainTile` draws into the pictures of the
             // ground tiles instead, as in MapLibre GL JS; custom-layers.ts decides, #1787.)
@@ -1762,6 +1769,7 @@ export class GLRenderer {
                 gl.disable(gl.CULL_FACE);
             }
         }
+        if (!only) flush(to - 1);
 
         this.current = null;
     }
@@ -2000,6 +2008,24 @@ export class GLRenderer {
         const shown = (L: CompiledLayer) => L.visible && tr.zoom >= L.minzoom && tr.zoom < L.maxzoom;
         let above = 0, first = -1;
         s.layers.forEach((L, i) => { if (L.type === 'symbol' && shown(L) && s.items.get(L.source!)?.some(it => it.tile.labels[L.id]?.length)) { above = i + 1; if (first < 0) first = i; } });
+        // MapLibre GL JS draws an opaque fill or background (one color, opacity 1, no pattern) in its opaque pass before
+        // the other layers, and a heatmap ignores the depth buffer there, so a heatmap is drawn over the opaque layers
+        // above it, up to the first fill extrusion or layer blend. The heatmap is drawn here after the last of them, in
+        // the same part of the labels (#3076). With 3D terrain MapLibre GL JS has no opaque pass.
+        this.heatLate = undefined;
+        if (!s.terrain) s.layers.forEach((H, i) => {
+            if (H.type !== 'heatmap' || !shown(H)) return;
+            let last = -1;
+            for (let j = i + 1; j < s.layers.length; j++) {
+                const M = s.layers[j], p = M.p, z = tr.zoom;
+                if (M.type === 'fill-extrusion' || M.type === 'symbol' && shown(M) || p.layerBlend && p.layerBlend.eval(z) !== 'normal') break;
+                if (!shown(M) || M.type !== 'fill' && M.type !== 'background' || p.color.dd || p.opacity.dd || p.pattern.dd || p.pattern.eval(z) || (p.layerOpacity?.eval(z) ?? 1) < 1) continue;
+                if (p.color.eval(z)[3] === 1 && p.opacity.eval(z) === 1) last = j;
+            }
+            if (last < 0) return;
+            const m = this.heatLate ??= new Map();
+            m.set(-1 - i, []).set(last, [...m.get(last) ?? [], H]);
+        });
         if (s.terrain) {
             s.terrain.code.drawTerrain.call(this, s); s.terrain.code.terrainDepth.call(this, s); this.drawLayers(s, tr, s.items, target, 'buildings');
             this.drawLabels(s, s.labels, 0, above);
@@ -2387,7 +2413,7 @@ export class GLRenderer {
                 const baseline = lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1);
                 for (const g of line.glyphs!) {
                     if (g.w) {
-                        if (g.scale || g.color) {
+                        if (g.scale || g.color || g.dy) {
                             // Rich text: this glyph has its own size or color. The label's values come back after it.
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
