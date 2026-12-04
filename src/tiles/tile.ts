@@ -137,6 +137,8 @@ export interface LabelSrc {
     center?: boolean;
     /** With `line`: `symbol-spacing` in tile units, tile units per pixel, the over-scaling of the tile, the stretch of line kept for curved text, and the zoom of the tile. */
     lineSpacing?: number; tpr?: number; ov?: number; window?: number; tz?: number;
+    /** With `line`: the tile is of a vector source, which MapLibre GL JS cuts into slices when it is over-zoomed (see `slices`). A GeoJSON tile is not cut. */
+    cut?: boolean;
     size0: number; size1: number; color: RGBA; halo: RGBA; haloWidth: number; haloBlur: number;
     /** `text-opacity` when it has a value for each feature, else 1. It is in `color` and `halo` too; the page multiplies a color of the layer by it. */
     op: number;
@@ -372,7 +374,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 // `line-center` text, which MapLibre GL JS drops where the label does not fit or bends more than
                 // `text-max-angle`; a `line-center` icon alone keeps the middle of the line, as there.)
                 if (along && type !== 1 && (along === true || text)) {
-                    const label: LabelSrc = Object.assign(Object.create(base), {x: ring[0], y: ring[1], angle: 0, len: 0, line: ring, lineSpacing: spacing / ov, tpr: EXTENT / 512 * 2 ** (tz - z) / ov, ov, window: window / ov, tz});
+                    const label: LabelSrc = Object.assign(Object.create(base), {x: ring[0], y: ring[1], angle: 0, len: 0, line: ring, lineSpacing: spacing / ov, tpr: EXTENT / 512 * 2 ** (tz - z) / ov, ov, window: window / ov, tz, cut: maxZoom !== undefined});
                     if (along !== true) label.center = true;
                     labels.push(label);
                     if (sorted) keys.push(label.key = key);
