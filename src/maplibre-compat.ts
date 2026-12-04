@@ -8,6 +8,8 @@ export type {FontFaces} from './style/resolve.ts';
 export type {QueriedFeature} from './tiles/query.ts';
 export type {LngLatLike} from './geo/geo.ts';
 export {AttributionControl, type Control, type ControlPosition} from './controls/controls.ts';
+// (These classes load up front, about 4.1 KB gzip, although the main entry loads them on demand. A page constructs them
+// with `new` and MapLibre GL JS calls `onAdd` and their methods synchronously, and 11 of 65 packages use them; #3166.)
 export {NavigationControl, ScaleControl, GeolocateControl, TerrainControl, LogoControl} from './controls/controls-more.ts';
 export type {MarkerOptions, PopupOptions} from './page/overlays.ts';
 import {Marker as CoreMarker, Popup as CorePopup, type MarkerOptions, type PopupOptions} from './page/overlays.ts';
