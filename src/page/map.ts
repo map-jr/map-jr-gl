@@ -629,6 +629,7 @@ export class Map {
             // The engine got the style without what `restyle` adds: the number of each source (without it the page does not
             // accept the report that a source is loaded), the layers that the page has hidden, and the global state.
             this.restyle(true);
+            this.atRest = this.eased ? undefined : this.seq;
             this.resumeEase();
             this.templates.clear(); // (as after a fall back; #882)
             for (const [name, [source, options]] of this.imageInputs) await this.putImage(name, source, options);
@@ -661,6 +662,12 @@ export class Map {
         if (ease) this.post({...ease.c, duration: Math.max(1, ease.at + (ease.c as {duration: number}).duration - performance.now())} as Command);
     }
 
+    /**
+     * The `seq` at a restart without an ease to run. The first report of the new engine has the camera that the page
+     * has: it is no movement and fires no `movestart` and `moveend` unless a jump or an ease came after it, also when an
+     * ease ended just before the loss (#3012).
+     */
+    private atRest?: number;
     /** The engine of the last start has drawn a frame. */
     private drew = false;
     /** The number of the last `ping` that the engine has answered. */
@@ -891,7 +898,9 @@ export class Map {
             // first frame arrives. Movement has not ended until the inertia has been seen to start and then stop.
             if (e.moving) this.awaitingInertia = false;
             this.engineMoving = !!e.moving;
-            if (this.loud(e)) {
+            const still = this.atRest !== undefined && !e.moving && !this.moving && !this.eased && this.jumped <= this.atRest;
+            this.atRest = undefined;
+            if (!still && this.loud(e)) {
                 // (An ease during a drag that goes on after the release continues the movement: the release has fired the `moveend` of the drag, #2469.)
                 if (!this.moving && !this.easedDuringDrag) this.fire('movestart');
                 this.moving = true;

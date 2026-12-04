@@ -559,6 +559,11 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 - **MapLibre GL JS:** The error leaves `fire`, and the listeners after it do not get the event.
 - **This library:** Each listener gets the event, and what a listener threw is an `error` event.
 
+### The move events of a lost WebGL context
+
+- **MapLibre GL JS:** At `webglcontextrestored` a map at rest fires `movestart`, `move`, `resize` and `moveend` before `webglcontextrestored`, because the handler calls `resize()`.
+- **This library:** A map at rest fires none of these events for the restart. An ease that runs at the loss fires one `moveend` at its end, as in MapLibre GL JS.
+
 ### A query and `remove()`
 
 - **MapLibre GL JS:** The result is synchronous.
