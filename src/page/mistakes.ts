@@ -418,11 +418,10 @@ function checkValue(where: string, v: any, c: string, found: (where: string, why
 }
 const differ = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 /** The properties of the style specification that the map does not read (and so are not in `SPEC` of src/style/style.ts), by layer type. */
-const unread: Record<string, string> = {fill: 'fill-rounded-corner-distance', line: 'line-gradient', symbol: 'symbol-avoid-edges symbol-height-offset symbol-height-anchor', heatmap: 'heatmap-color',
+const unread: Record<string, string> = {fill: 'fill-rounded-corner-distance', line: 'line-gradient', symbol: 'symbol-avoid-edges', heatmap: 'heatmap-color',
     'fill-extrusion': 'fill-extrusion-rounded-corner-distance fill-extrusion-layer-opacity', 'color-relief': 'color-relief-color'};
 /** The layout properties that the map accepts and does not read, while MapLibre GL JS reads them, by layer type, with their defaults (#648). */
-const noEffect: Record<string, Record<string, unknown>> = {symbol: {'symbol-height-offset': 0, 'symbol-height-anchor': 'ground'},
-    'fill-extrusion': {'fill-extrusion-rounded-corner-distance': 0}};
+const noEffect: Record<string, Record<string, unknown>> = {'fill-extrusion': {'fill-extrusion-rounded-corner-distance': 0}};
 /** The paint and layout properties of the style specification for the layer type `type`, or undefined for a type that the map does not know or that has none. */
 export const layerProperties = (type: string) => Object.hasOwn(SPEC, type) && type !== 'custom'
     ? [...Object.values(SPEC[type]).map(p => p[0]).filter(n => n !== 'heatmap-no-such-property'), 'visibility', ...unread[type]?.split(' ') ?? []] : undefined;
@@ -495,8 +494,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'symbol' && l.layout?.['symbol-avoid-edges'] != null) warn(1692, `the symbol layer "${l.id}"`);
         // (Accepted, and not read here, while MapLibre GL JS reads them: #648. A value equal to the default draws the same.)
         for (const l of Array.isArray(layers) ? layers : []) {
-            // (MapLibre GL JS reads the symbol properties only at a point: `symbol-placement` "point", the default.)
-            if (l?.type !== 'symbol' || (l.layout?.['symbol-placement'] ?? 'point') === 'point') for (const k in noEffect[l?.type]) { const v = l.layout?.[k]; if (v != null && differ(v, noEffect[l.type][k])) warn(648, `the ${l.type} layer "${l.id}"`, k); }
+            for (const k in noEffect[l?.type]) { const v = l.layout?.[k]; if (v != null && differ(v, noEffect[l.type][k])) warn(648, `the ${l.type} layer "${l.id}"`, k); }
         }
         // (Vertical text stays horizontal on the ground of a tilted map: #1009.)
         for (const l of Array.isArray(layers) ? layers : []) {
