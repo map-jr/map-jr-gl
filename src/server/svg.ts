@@ -226,9 +226,10 @@ export function svgParts(s: SVGScene): SVGParts {
             if (!i || !(o > 0) || !(i.custom ? s.images?.has(i.name) : s.sprite)) continue;
             let fx = alpha('opacity', o);
             if (i.color) {
-                // (`edge` is a level of the field, and `g` is half the ramp of the edge, about one pixel of the screen:
-                // one pixel of the image is an eighth of the field. A color with alpha is the cut field times the alpha.)
-                const ic = src.icon!, color = at(L?.p.iconColor, i.color), hc = at(L?.p.iconHalo, ic.halo), hw = at(L?.p.iconHaloWidth, ic.haloWidth), g = Math.max(0.0875 / i.k, 0.01);
+                // (`edge` is a level of the field, and `g` is half the ramp of the edge, about one device pixel: one pixel of
+                // the image is an eighth of the field, and the @2x sheet of `highDensity` is for two device pixels to a CSS
+                // pixel. A color with alpha is the cut field times the alpha.)
+                const ic = src.icon!, color = at(L?.p.iconColor, i.color), hc = at(L?.p.iconHalo, ic.halo), hw = at(L?.p.iconHaloWidth, ic.haloWidth), g = Math.max(0.0875 / i.k / (s.sprite?.icons[i.name]?.pixelRatio ?? 1), 0.01);
                 const pass = (c: number[], edge: number, g: number, src: string, out: string) => {
                     const k = 0.5 / g, a = c[3] < 1;
                     return `<feColorMatrix${src}${a ? '' : out} values="0 0 0 0 ${num(c[0])} 0 0 0 0 ${num(c[1])} 0 0 0 0 ${num(c[2])} 0 0 0 ${num(k)} ${num(0.5 - edge * k)}"/>` +

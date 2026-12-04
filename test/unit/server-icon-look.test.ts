@@ -55,6 +55,17 @@ test('the halo of a distance-field icon is drawn around it in icon-halo-color', 
     near(await center('dot', paint, 50 + 18), [0, 0, 255, 255], 40);
 });
 
+test('the edge of a distance-field icon of the @2x sheet of highDensity is one device pixel, as on a screen with two to a CSS pixel', async () => {
+    // (The @2x sheet is the same picture with pixelRatio 2, so the icon is half as large in CSS pixels and as large in device pixels.)
+    const fetch2 = (async (url: string) => String(url).endsWith('@2x.json')
+        ? new Response(JSON.stringify({dot: {x: 0, y: 0, width: 24, height: 24, pixelRatio: 2, sdf: true}}))
+        : fetch(url)) as unknown as typeof globalThis.fetch;
+    const slope = (svg: string) => Number(svg.match(/<feColorMatrix values="(?:[-\d.]+ ){18}([\d.]+)/)![1]);
+    const one = await renderToSVG({...view, style: style('dot', {'icon-color': '#ff0000'})});
+    const two = await renderToSVG({...view, fetch: fetch2, highDensity: true, style: style('dot', {'icon-color': '#ff0000'})});
+    assert.equal(slope(two.svg), slope(one.svg));
+});
+
 test('the first view of colorScheme "auto" gives a distance-field icon the color of each scheme', async () => {
     const color = ['case', ['==', ['global-state', 'color-scheme'], 'dark'], '#00ff00', '#ff0000'];
     const {html} = await renderFirstView({...view, style: style('dot', {'icon-color': color}), colorScheme: 'auto'});
