@@ -5169,6 +5169,48 @@ for (const renderer of renderers) {
     } catch (e) { check('text of one view that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+
+// A slow zoom over a view whose text does not fit in the glyph atlas (#3096): the placements during the zoom keep the
+// glyphs of the atlas and do not draw them again. (Before, each placement emptied the atlas, placed three times and drew
+// every glyph of the view again with the canvas, and the zoom lagged.) The count is of the calls of `fillText` during a
+// zoom of 2 s, against the glyphs of one view (about 7500).
+{
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        const r = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.dev.js'), features = [];
+            for (let i = 0; i < 900; i++) {
+                let text = '';
+                for (let k = 0; k < 10; k++) text += String.fromCodePoint(0x4E00 + i * 10 + k);
+                features.push({type: 'Feature', properties: {t: text}, geometry: {type: 'Point', coordinates: [(i % 25 - 12) * 0.012, (Math.floor(i / 25) - 18) * 0.006]}});
+            }
+            const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'symbol', source: 'p', layout: {'text-field': ['get', 't'], 'text-size': 10, 'text-allow-overlap': true, 'text-ignore-placement': true}}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99'}));
+            const host = lib.createMap(el, {style, renderer: 'main', initialView: {center: [0, 0], zoom: 12}, attribution: false});
+            const idle = () => Promise.race([new Promise(r => { if (host.state.get().idle) r(true); const off = host.state.subscribe(s => s.idle, v => { if (v) { off(); r(true); } }); }), new Promise(r => setTimeout(() => r(false), 30000))]);
+            const first = await idle();
+            // (A few frames, so that the glyphs of the first placement have reached the GPU before the zoom starts.)
+            for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
+            let drawn = 0;
+            for (const C of [globalThis.CanvasRenderingContext2D, globalThis.OffscreenCanvasRenderingContext2D]) {
+                if (!C) continue;
+                const fill = C.prototype.fillText;
+                C.prototype.fillText = function (...a) { drawn++; return fill.apply(this, a); };
+            }
+            // (The count is taken before the zoom ends: when the camera stops at another view, the atlas is filled once for it.)
+            host.moveTo({zoom: 12.3, duration: 2000});
+            await new Promise(r => setTimeout(r, 1800));
+            const during = drawn, end = await idle();
+            host.destroy(); el.remove();
+            return {first, end, during};
+        });
+        check('a slow zoom over text that needs more than the glyph atlas does not draw the glyphs again in each placement (#3096)',
+            r.first && r.end && r.during < 3000, JSON.stringify(r));
+    } catch (e) { check('a slow zoom over text that needs more than the glyph atlas: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // Web fonts of the description (#494): `fonts` in the shape of `font-faces` follows update(). A font that is added draws
 // the labels again with it, and a font file that does not load is an error that names the font.
 {
@@ -5918,6 +5960,41 @@ for (const method of ['easeTo', 'flyTo']) {
         await page.mouse.up();
         check('prefetch: a drag requests no tiles beyond the leading edge', ahead.length === 0, JSON.stringify({ahead: ahead.length, z}));
     } catch (e) { check(`prefetch: the drag test was completed`, false, String(e.message).split('\n')[0]); }
+    await page?.close();
+}
+// A layer that takes over the features of another source at a zoom (#3098): `a` draws the water below zoom 13 (its
+// filter), and `b`, whose source and layer start at zoom 13 and whose tiles come 400 ms late, draws it from there. On a
+// zoom from 12.5 across 13, by `easeTo` and by the wheel, the pixel of the Upper Bay at the center never shows the white
+// background: `a` keeps its tiles of zoom 12 drawn there until `b` has its tiles.
+for (const how of ['easeTo', 'wheel']) {
+    let page;
+    try {
+        page = await browser.newPage({viewport: {width: 600, height: 400}});
+        await page.goto(`${origin}/bench`);
+        await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf\?b$/, async route => { await new Promise(r => setTimeout(r, 400)); route.continue().catch(() => {}); });
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), base = await (await fetch('/style.json')).json(), url = base.sources.omt.tiles?.[0];
+            const water = {type: 'fill', 'source-layer': 'water', paint: {'fill-color': '#0000ff', 'fill-antialias': false}};
+            const style = {version: 8, sources: {a: {type: 'vector', tiles: [url], maxzoom: 14}, b: {type: 'vector', tiles: [url + '?b'], minzoom: 13, maxzoom: 14}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {...water, id: 'a', source: 'a', filter: ['<', ['zoom'], 13]}, {...water, id: 'b', source: 'b', minzoom: 13}]};
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            window.host = lib.createMap(el, {style, initialView: {center: [-74.04, 40.67], zoom: 12.5}, renderer: 'main', attribution: false});
+            await new Promise(r => { if (window.host.state.get().idle) r(); else window.host.state.subscribe(s => s.idle, idle => idle && r()); });
+        });
+        const pixel = async () => { const png = await page.screenshot({clip: {x: 298, y: 198, width: 4, height: 4}}); return page.evaluate(async b64 => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()); const c = new OffscreenCanvas(4, 4).getContext('2d'); c.drawImage(bm, 0, 0); return [...c.getImageData(1, 1, 1, 1).data.slice(0, 3)].join(','); }, png.toString('base64')); };
+        const first = await pixel();
+        const seen = [], sample = async () => seen.push(`${(await page.evaluate(() => window.host._map.getZoom())).toFixed(2)}:${await pixel()}`);
+        if (how === 'easeTo') {
+            await page.evaluate(() => window.host._map.easeTo({zoom: 13.5, duration: 3000, easing: t => t}));
+            for (const start = Date.now(); Date.now() - start < 4000; ) await sample();
+        } else {
+            await page.mouse.move(300, 200);
+            for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -50); await sample(); }
+            for (const start = Date.now(); Date.now() - start < 1500; ) await sample();
+        }
+        const white = seen.filter(s => s.endsWith('255,255,255')), last = parseFloat(seen.at(-1));
+        check(`a layer that takes over at a zoom: the background never shows on a zoom across it by ${how} (#3098)`, first === '0,0,255' && seen.length > 5 && last > 13 && !white.length, JSON.stringify({first, samples: seen.length, last, white: white.slice(0, 5)}));
+    } catch (e) { check(`the test of a handover between two sources by ${how} was completed (#3098)`, false, String(e.message).split('\n')[0]); }
     await page?.close();
 }
 // A tile whose request fails is requested again while the view needs it (#360). The first request of each tile of
