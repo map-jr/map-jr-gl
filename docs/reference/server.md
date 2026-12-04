@@ -264,10 +264,13 @@ when the layer is visible at the zoom of the render. The warning names the id of
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
 
-A line with `line-gradient` is drawn in the colors of the gradient, and not in its `line-color`. SVG has no gradient
-along a path, so the render cuts the line into pieces of one color each: a piece ends at each 64th of the whole line and
-at each stop of a `step` gradient. An `interpolate` gradient therefore shows 64 bands along a line. The dashes of
-`line-dasharray` start again at the start of each piece.
+A line with `line-gradient` has the colors of the gradient, and its `line-color` has no effect. The render draws the
+line in bands of one color: at most 64 bands over the whole line, and each band at least 4 pixels long, so that a line
+shorter than 8 pixels has one color.
+
+A band of a `step` gradient ends at a stop. Where the stops are closer together than a 64th of the line or than 4
+pixels, a band covers several stops and has the color at its middle. With `line-opacity`, two lines of the layer that
+cross are not darker where they cross.
 
 ## A view with pitch
 

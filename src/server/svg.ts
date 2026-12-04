@@ -20,34 +20,44 @@ const linecap = (cap: string | undefined, dash: unknown) => cap === 'round' || c
  * Path data for one feature, or '' when nothing of it would be visible. `box` is the viewport in path units;
  * `minSize` and `tol` (path units) drop features and vertices too small to see at this scale. Without `P`, a path unit
  * is `Q` tile units; `P` puts the points of a ring (tile units) on the screen of a tilted view instead (see `cut`).
+ * `G` gets the points of each ring that is visible (tile units, after `line-offset`).
  */
-function pathData(b: Batch, f: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, off = 0, P?: (pts: number[], close: boolean) => number[][]): string {
+function pathData(b: Batch, f: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, off = 0, P?: (pts: number[], close: boolean) => number[][], G?: (pts: number[]) => void): string {
     const {ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1;
     let d = '';
     for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) {
         const start = r ? ringEnds[r - 1] : 0, end = ringEnds[r], src = off ? offsetLine(b.geom.coords, start, end, k, off) : b.geom.coords, pts: number[] = [];
         for (let i = start; i < end; i++) pts.push(src[i * 2] * k, src[i * 2 + 1] * k);
-        for (const q of P ? P(pts, close) : [pts.map(v => v / Q)]) {
-            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-            for (let i = 0; i < q.length; i += 2) {
-                const x = q[i], y = q[i + 1];
-                if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-            }
-            if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) continue;
-            let px = 0, py = 0, ring = '', n = 0, len = 0, sx = 0, sy = 0, ax = 0, ay = 0, bx = 0, by = 0;
-            for (let i = 0; i < q.length; i += 2) {
-                const x = Math.round(q[i]), y = Math.round(q[i + 1]);
-                if (!i) { ring = `M${x} ${y}`; n = 1; } else if (i === q.length - 2 ? (x !== px || y !== py) : Math.abs(x - px) + Math.abs(y - py) > tol) {
-                    const dx = x - px, dy = y - py;
-                    ring += dy === 0 ? `h${dx}` : dx === 0 ? `v${dy}` : `l${dx} ${dy}`;
-                    if (n++ === 1) { sx = px; sy = py; ax = x; ay = y; }
-                    len += Math.hypot(dx, dy); bx = px; by = py;
-                } else continue;
-                px = x; py = y;
-            }
-            if (n >= (close ? 3 : 2)) d += close ? ring + 'z' : ring;
-            if (cap && n >= 2 && !close) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
+        const s = ringPath(pts, close, box, minSize, tol, cap, P);
+        d += s;
+        if (s) G?.(pts);
+    }
+    return d;
+}
+
+/** The path data of one ring (tile units), as `pathData` describes it. */
+function ringPath(pts: number[], close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, P?: (pts: number[], close: boolean) => number[][]): string {
+    let d = '';
+    for (const q of P ? P(pts, close) : [pts.map(v => v / Q)]) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let i = 0; i < q.length; i += 2) {
+            const x = q[i], y = q[i + 1];
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
         }
+        if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) continue;
+        let px = 0, py = 0, ring = '', n = 0, len = 0, sx = 0, sy = 0, ax = 0, ay = 0, bx = 0, by = 0;
+        for (let i = 0; i < q.length; i += 2) {
+            const x = Math.round(q[i]), y = Math.round(q[i + 1]);
+            if (!i) { ring = `M${x} ${y}`; n = 1; } else if (i === q.length - 2 ? (x !== px || y !== py) : Math.abs(x - px) + Math.abs(y - py) > tol) {
+                const dx = x - px, dy = y - py;
+                ring += dy === 0 ? `h${dx}` : dx === 0 ? `v${dy}` : `l${dx} ${dy}`;
+                if (n++ === 1) { sx = px; sy = py; ax = x; ay = y; }
+                len += Math.hypot(dx, dy); bx = px; by = py;
+            } else continue;
+            px = x; py = y;
+        }
+        if (n >= (close ? 3 : 2)) d += close ? ring + 'z' : ring;
+        if (cap && n >= 2 && !close) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
     }
     return d;
 }
@@ -94,39 +104,6 @@ function offsetLine(coords: ArrayLike<number>, start: number, end: number, k: nu
         }
         const j = (start + i) * 2;
         out[j] = (coords[j] * k + ox * off) / k; out[j + 1] = (coords[j + 1] * k + oy * off) / k;
-    }
-    return out;
-}
-
-/**
- * `line-gradient`: the rings of the feature `f` as pieces, each a batch of one feature with the color of the gradient at
- * its middle. SVG has no gradient along a path, so a piece ends at each 64th of the whole line and at each stop of a `step`
- * gradient (`steps`, whose color from each stop is in `ramp`; otherwise `ramp` has 256 colors from 0 to 1).
- */
-function pieces(b: Batch, f: number, ramp: Uint8Array, steps?: Float32Array): [string, number, Batch][] {
-    const {coords: c, ringEnds, featEnds} = b.geom, from = b.progress![f * 2], span = b.progress![f * 2 + 1] - from, out: [string, number, Batch][] = [];
-    const add = (pts: number[], t: number) => {
-        let i = 0;
-        if (steps) while (i < steps.length - 1 && steps[i + 1] <= t) i++; else i = Math.round(t * 255);
-        const a = ramp[i * 4 + 3];
-        out.push([hex([0, 1, 2].map(k => ramp[i * 4 + k] / (a || 1))), a / 255, {...b, geom: {...b.geom, coords: Float32Array.from(pts), ringEnds: Uint32Array.of(pts.length / 2), featEnds: Uint32Array.of(1)}}]);
-    };
-    for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) {
-        const s = r ? ringEnds[r - 1] : 0, e = ringEnds[r], len = (i: number) => Math.hypot(c[i * 2 + 2] - c[i * 2], c[i * 2 + 3] - c[i * 2 + 1]);
-        let total = 0, d = 0, d0 = 0;
-        for (let i = s; i < e - 1; i++) total += len(i);
-        // The cuts as distances along the ring, in rising order.
-        const cuts = [...Array(63)].map((_, j) => (j + 1) / 64).concat(steps ? [...steps] : []).map(t => (t - from) / span * total).filter(v => v > 0 && v < total).sort((x, y) => x - y);
-        let pts = [c[s * 2], c[s * 2 + 1]], j = 0;
-        for (let i = s; i < e - 1; i++) {
-            const l = len(i);
-            for (; j < cuts.length && cuts[j] < d + l; j++) {
-                const q = [0, 1].map(k => c[i * 2 + k] + (c[i * 2 + 2 + k] - c[i * 2 + k]) * (cuts[j] - d) / l);
-                add([...pts, ...q], from + span * (d0 + cuts[j]) / 2 / total); pts = q; d0 = cuts[j];
-            }
-            d += l; pts.push(c[i * 2 + 2], c[i * 2 + 3]);
-        }
-        add(pts, from + span * (d0 + total) / 2 / (total || 1));
     }
     return out;
 }
@@ -309,23 +286,65 @@ export function svgParts(s: SVGScene): SVGParts {
                 const box = [Math.min(...corners.map(p => p[0])) - pad, Math.min(...corners.map(p => p[1])) - pad,
                     Math.max(...corners.map(p => p[0])) + pad, Math.max(...corners.map(p => p[1])) + pad];
                 const minSize = (L.ssr?.minSize ?? 0.8) * unitsPerPx, tol = (L.ssr?.simplify ?? 0.6) * unitsPerPx;
-                for (let f = 0; f < n; f++) for (const [col, a, g, gf] of b.progress && L.ramp ? pieces(b, f, L.ramp, L.steps).map(q => [q[0], q[1] * opacity, q[2], 0] as const) : [[...styleOf(f), b, f] as const]) {
-                    const w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
-                    if (fill ? a <= 0 && !outline : a <= 0 || w <= 0) continue;
+                const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close) : undefined;
+                // The pieces of lines with a gradient by their attributes, with the place in the gradient that orders them.
+                const gm = new Map<string, [number, string]>();
+                for (let f = 0; f < n; f++) {
+                    const [col, a] = styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
+                    if (fill ? a <= 0 && !outline : a <= 0 && !L.ramp || w <= 0) continue;
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
-                    const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap;
+                    const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
+                    if (b.progress && L.ramp) {
+                        // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
+                        // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. Each piece
+                        // after the first starts a line width (at least 4 pixels, at most half the piece before) before its cut and
+                        // is drawn over the piece before it, so that it draws the join and no seam shows. The pieces of one color
+                        // share a path, and the paths are drawn in the order of the gradient. The opacity of the layer is on the
+                        // group of the tile, so that the line is not darker where pieces overlap. Inner pieces have butt ends, and
+                        // the dashes run on from piece to piece.
+                        const {ramp, steps} = L, da = dash && ` stroke-dasharray="${dash.map(d => num(d * Math.max(w, 0.5))).join(' ')}"`, from = b.progress[f * 2], span = b.progress[f * 2 + 1] - from, sc = it.scale;
+                        const minLen = Math.max(4, 2 / unitsPerPx) / sc, lead = Math.max(w, 4, 2 / unitsPerPx) / sc;
+                        // The number of stops at or before `t` (a binary search).
+                        const idx = (t: number) => { let lo = 0, hi = steps!.length; while (lo < hi) { const c = lo + hi >> 1; if (steps![c] <= t) lo = c + 1; else hi = c; } return lo; };
+                        pathData(b, f, false, box, minSize, tol, undefined, off, P, pts => {
+                            const m = pts.length / 2, cum = [0];
+                            for (let i = 1; i < m; i++) cum.push(cum[i - 1] + Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]));
+                            const total = cum[m - 1], gap = Math.max(minLen, total / 64 / span), prog = (d: number) => from + span * d / total;
+                            // The points of the ring from the distance `s` to `e` along it.
+                            const part = (s: number, e: number) => {
+                                const o: number[] = [];
+                                for (let i = 0; i < m - 1; i++) if (cum[i + 1] >= s && cum[i] <= e) {
+                                    for (const d of o.length ? [Math.min(e, cum[i + 1])] : [Math.max(s, cum[i]), Math.min(e, cum[i + 1])]) {
+                                        const u = (d - cum[i]) / (cum[i + 1] - cum[i] || 1);
+                                        o.push(pts[i * 2] + (pts[i * 2 + 2] - pts[i * 2]) * u, pts[i * 2 + 1] + (pts[i * 2 + 3] - pts[i * 2 + 1]) * u);
+                                    }
+                                }
+                                return o;
+                            };
+                            for (let d = 0, e = 0, c = 0; d < total; c = d, d = e) {
+                                e = d + gap;
+                                if (steps) { const t = steps[idx(prog(e))]; e = t === undefined ? total : (t - from) / span * total; }
+                                if (!(total - e >= minLen)) e = total;
+                                const s = d && d - Math.min(lead, (d - c) / 2), t = prog((d + e) / 2), i = steps ? idx(t) - 1 : Math.round(t * 255), ra = ramp![i * 4 + 3], q = ringPath(part(s, e), false, box, 0, tol, undefined, P);
+                                const key = `stroke="${hex([0, 1, 2].map(k => ramp![i * 4 + k] / ra))}" stroke-width="${num(w)}"${alpha('stroke-opacity', ra / 255 * Math.min(1, w))}${da ? da + ` stroke-dashoffset="${num(s * sc)}"` : ''}${d && e < total ? linecap(fc, dash) && ' stroke-linecap="butt"' : b.caps ? linecap(fc, dash) : ''}`;
+                                if (q && ra) gm.set(key, [gm.get(key)?.[0] ?? t, (gm.get(key)?.[1] ?? '') + q]);
+                            }
+                        });
+                        continue;
+                    }
                     const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}`
                         : `stroke="${col}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}` +
                             (dash ? ` stroke-dasharray="${dash.map(d => num(d * Math.max(w, 0.5))).join(' ')}"` : '') + (b.caps && !dash ? linecap(fc, dash) : '');
                     const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat: dash.map(d => d * Math.max(w, 0.5)), px: 1 / unitsPerPx, e: ''} : undefined;
-                    const d = pathData(g, gf, fill, box, minSize, tol, cap, fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale, tilt ? (pts, close) => cut(tr, it.id, pts, close) : undefined);
+                    const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
                     if (cap?.e) { const k2 = `stroke="${col}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}`; groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
                 }
-                if (!groups.size) continue;
+                if (!groups.size && !gm.size) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
-                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}>`);
+                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gm.size ? alpha('opacity', opacity) : ''}>`);
+                for (const [attrs, [, d]] of [...gm].sort((x, y) => x[1][0] - y[1][0])) body.push(`<path ${attrs} vector-effect="non-scaling-stroke" d="${d}"/>`);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
                 else if (d) body.push(`<path ${attrs}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');
