@@ -111,7 +111,8 @@ export interface RenderOptionsBase {
     /** A function that returns `false` for the ids of style layers to leave out of the render, for example dense building footprints. */
     layerFilter?: (layerId: string) => boolean;
     /**
-     * Whether raster tiles and the icon sheet are embedded as data URIs instead of linked. A rasterized SVG needs it.
+     * Whether raster tiles, the images of `image` sources and the icon sheet are embedded as data URIs instead of linked.
+     * A rasterized SVG needs it.
      * `renderToImage` always embeds them and does not take this option.
      * @default false
      */
@@ -356,13 +357,16 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (!layers.some(l => l.source === name && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) return;
         if (src.type === 'raster-dem') return; // hillshading is drawn by the client only
         if (src.coordinates) {
-            // An image source is drawn with the map of three of its corners ([top left, top right, bottom right, bottom left]). Where the
-            // fourth corner is more than a pixel away from where that map puts it (a tilted view, corners that are not a rectangle), the
-            // layer is left out with the warning E2434, as are video and canvas sources, whose frames only the page has.
-            // (The copy of the world is the one nearest the center, for the first corner, as for a marker.)
-            const [lng0, lat0] = src.coordinates[0], w = tr.copies ? Math.round(tr.mx - tr.proj.x(lng0, lat0)) : 0;
-            const [a, b, c, d] = src.coordinates.map(([lng, lat]) => tr.projectTile({z: 0, x: 0, y: 0, w} as TileID, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT));
-            pictures.set(name, src.type !== 'image' ? src.type + ' sources' : Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) > 1 ? 'image sources that are not a rectangle on the screen, as in a tilted view' : {href: o.inlineImages ? await dataURI(src.url!) : src.url!, m: [b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]]});
+            // An image source is drawn with the map of its first, second and fourth corners ([top left, top right, bottom right, bottom
+            // left]). Where the third corner is more than a pixel away from where that map puts it (a view with pitch, corners that are not
+            // a parallelogram), the layer is left out with the warning E2434, as are video and canvas sources, whose frames only the page has.
+            // (The copies of the world are those that the map draws, see `pictureItems` of the engine.)
+            const lngs = src.coordinates.map(c => c[0]), reach = 360 * Math.max(tr.width, tr.height) / tr.worldSize, w = Math.floor(tr.mx), at = tr.lng - 360 * w;
+            const ms = (tr.copies ? [-1, 0, 1] : [0]).filter(k => Math.max(...lngs) + k * 360 > at - reach && Math.min(...lngs) + k * 360 < at + reach).map(k => {
+                const [a, b, c, d] = src.coordinates!.map(([lng, lat]) => tr.projectTile({z: 0, x: 0, y: 0, w: w + k} as TileID, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT));
+                return Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) > 1 ? null : [b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]];
+            });
+            pictures.set(name, src.type !== 'image' ? src.type + ' sources' : ms.includes(null) ? 'image sources that are not a parallelogram on the screen, as in a view with pitch' : {href: o.inlineImages && ms.length ? await dataURI(src.url!) : src.url!, m: ms as number[][]});
             return;
         }
         // (`tileZoomOffset` of vector sources: a positive value lowers the zoom through `maxzoom`, a negative one raises it through a smaller tile size.)

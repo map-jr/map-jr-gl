@@ -122,10 +122,10 @@ export interface SVGScene {
     layers: CompiledLayer[];
     items: Map<string, RenderItem<TileIR | TileImage>[]>;
     /**
-     * The image, video and canvas sources by id: the image with the map from the unit square to the screen, or what the
-     * SVG does not draw (for the warning of `skipped`).
+     * The image, video and canvas sources by id: the image with a map from the unit square to the screen for each copy of
+     * the world that shows it, or what the SVG does not draw (for the warning of `skipped`).
      */
-    pictures?: Map<string, {href: string; m: number[]} | string>;
+    pictures?: Map<string, {href: string; m: number[][]} | string>;
     labels: Placed[];
     /** Sprite sheet for icons; `image` may be a URL or a data URI. */
     sprite?: Sprite | null;
@@ -200,7 +200,7 @@ export function svgParts(s: SVGScene): SVGParts {
         const pixelated = L.type === 'raster' && (p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
         const pic = s.pictures?.get(L.source!);
         if (typeof pic === 'string') s.skipped?.(L.id, pic);
-        else if (pic) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${pic.m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
+        else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
         for (const it of s.items.get(L.source!) ?? []) {
             if ('href' in it.tile) {
                 if (L.type === 'raster') {
