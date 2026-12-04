@@ -261,7 +261,8 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 - **Merge through the merge queue of `main`** (since 2026-11-28, #2579). The ruleset `main` has a queue that takes
   groups of 1 to 4 pull requests, builds 2 groups at once, waits 5 minutes to fill a group, times out after 60 minutes
   and merges with squash. The queue runs `CI` on `main` with the pull requests ahead of it, and merges a group when
-  `checks`, `browser` and `render` pass on it.
+  `checks`, `browser` and `render` pass on it. A push to `main` runs only `checks` (#3213), so the queue run is the
+  evidence for the browser and render jobs of a commit.
 - **To merge, turn on auto-merge** once the worker's last push is in and you have read the source diff at that head
   (the tool `enable_pr_auto_merge` of the GitHub MCP server; `gh` cannot, because GraphQL is blocked in a cloud
   session). The pull request enters the queue when its own checks pass. The answer names the method "merge", but the
@@ -323,7 +324,7 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
   (`gh api repos/map-jr/map-jr-gl/commits/<sha>/check-runs -q '.check_runs[] | "\(.name)=\(.conclusion)"'`) and see
   `checks`, the four `browser-*` jobs and `render` among them.
 - **A run of merges cancels CI on `main`,** because each push cancels the run before it. The run of the merge group
-  is the evidence for a commit of the queue, so no pause is needed between merges.
+  has every job and is the evidence for a commit of the queue, so no pause is needed between merges.
 - **The `Browsers` workflow keeps one waiting run for each group,** and a newer run in the group replaces the waiting
   one. Pushes to `main` and starts by hand with `safari` share one group, because they write `bench-results`. A start
   by hand with `safari_only` has a group of its own (#1929), so merges go on while it runs, and no hold is needed.

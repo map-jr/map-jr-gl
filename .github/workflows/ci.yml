@@ -1,5 +1,7 @@
 # The checks that a change must pass before it is merged. Runs for each pull request, for each group of the merge
-# queue of main (#2579), and for each push to main. A merge group runs every job, as a push does.
+# queue of main (#2579), and for each push to main. A merge group runs every job. A push to main runs only "checks"
+# (#3213): the squash merge from the queue puts on main the tree that its merge group tested with every job, so a
+# push would repeat the browser and render jobs on the same tree. A pull request runs "checks" and, when needed, "render".
 # (The workflow "Browsers" measures and tests in three browsers on three systems after a merge; it does not gate.)
 name: CI
 on:
@@ -13,8 +15,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # Which of the slow jobs a pull request needs. A push to main and a group of the merge queue run all of them.
-  # A pull request never runs the four browser-* jobs (#2902): they run in the merge queue and on main, so "browser"
+  # Which of the slow jobs the event needs. A group of the merge queue runs all of them. A push to main runs none of
+  # them (#3213), because the group that produced the commit tested the same tree with every job.
+  # A pull request never runs the four browser-* jobs (#2902): they run in the merge queue, so "browser"
   # passes on a pull request because they are skipped. A pull request that changes nothing that the built files or the
   # render tests read also skips "render". A skipped job counts as passed for a required check, so these jobs can
   # stay required.
@@ -33,6 +36,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          if [ "$EVENT" = push ]; then echo "browser=false" >> "$GITHUB_OUTPUT"; echo "render=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$EVENT" != pull_request ]; then echo "browser=true" >> "$GITHUB_OUTPUT"; echo "render=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           files="$(git diff --name-only "$BASE"...HEAD)"
           # Documents and the tools and tests that no browser job reads (the list is NO_BROWSER of
