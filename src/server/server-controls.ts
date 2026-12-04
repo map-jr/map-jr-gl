@@ -62,6 +62,12 @@ function sheets(auto: boolean): string {
 
 /** The style sheet and the layer of controls for the first view: both carry `data-map-jr-ssr`, so the map removes them when it takes over. */
 export function controlsMarkup(o: FirstViewControls): string {
+    const {css, markup} = controlsParts(o);
+    return `<style data-map-jr-ssr=""${o.nonce ? ` nonce="${esc(o.nonce)}"` : ''}>${css}</style>${markup}`;
+}
+
+/** The rules of the style sheet of the controls, and the layer of controls, for a first view that returns its CSS apart from its markup. */
+export function controlsParts(o: FirstViewControls): {css: string; markup: string} {
     const ui = (key: string, text: string) => esc(typeof o.locale?.[key] === 'string' ? o.locale[key] : text);
     const group = (inner: string) => `<div class="${cls('ctrl', 'ctrl-group')}">${inner}</div>`;
     const button = (kind: string, label: string, body: string, attrs = '', klass = cls('ctrl-' + kind)) => `<button class="${klass}" type="button" title="${label}" aria-label="${label}"${attrs}><span class="${cls('ctrl-icon')}">${body}</span></button>`;
@@ -127,5 +133,5 @@ export function controlsMarkup(o: FirstViewControls): string {
         ...o.colorScheme === 'auto' ? ['@media (prefers-color-scheme:dark){.map-jr-ssr-sun{display:none}}', '@media (prefers-color-scheme:light){.map-jr-ssr-moon{display:none}}'] : [], ...rules];
     const scheme = o.colorScheme === 'dark' ? ' map-jr-dark' : o.colorScheme === 'auto' ? ' map-jr-auto' : '';
     const layer = CORNERS.filter(c => corners[c]).map(c => `<div class="${cls('ctrl-' + c)}">${corners[c].join('')}</div>`).join('');
-    return `<style data-map-jr-ssr=""${o.nonce ? ` nonce="${esc(o.nonce)}"` : ''}>${sheets(o.colorScheme === 'auto')}\n${own.join('\n')}</style><div data-map-jr-ssr="" class="map-jr-map map-jr-glass${scheme} map-jr-ssr-layer">${layer}</div>`;
+    return {css: `${sheets(o.colorScheme === 'auto')}\n${own.join('\n')}`, markup: `<div data-map-jr-ssr="" class="map-jr-map map-jr-glass${scheme} map-jr-ssr-layer">${layer}</div>`};
 }

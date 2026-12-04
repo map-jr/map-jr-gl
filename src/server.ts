@@ -5,9 +5,10 @@ import {TileBuilder} from './tiles/tiles.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
 import {DEFAULT_FONT, EstimateShaper, loadColumns} from './labels/text.ts';
-import {dataTypeError, escapeXML, extended, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
-import {renderSVG, cleanCredits} from './server/svg.ts';
-import {controlsMarkup} from './server/server-controls.ts';
+import {dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
+import {type SVGParts, svgParts, joinSVG, cleanCredits} from './server/svg.ts';
+import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
+import {controlsParts} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
 import type {AttributionOptions, ColorScheme, ControlSpec, MapDescription, SpriteInput} from './page/host.ts';
 import {unset, type Given} from './page/unset.ts';
@@ -38,6 +39,7 @@ export interface RenderOptionsBase {
     /**
      * The style: a style object, the URL of a style, or `{light, dark}` with one style or URL for each scheme, as
      * `style` of `MapDescription`. Of `{light, dark}`, the server renders `dark` when `colorScheme` is `'dark'`, and `light` otherwise.
+     * With `colorScheme: 'auto'`, `renderFirstView` and `renderElement` render both.
      */
     style: unknown;
     /** The color scheme that selects the style of `{light, dark}` in `style`, and the colors of the credits of `renderFirstView`. */
@@ -46,7 +48,8 @@ export interface RenderOptionsBase {
      * Values for the `global-state` expressions of the style, by name, as `globalState` of `MapDescription`. A value here
      * overrides the default in `state` of the style; a name that is left out or set to `null` uses the default. Unless
      * `globalState` sets it, the global state `color-scheme` is the scheme, as in the map. The server has no browser, so
-     * `'auto'` and no value are `'light'` here, while the map follows `prefers-color-scheme` for `'auto'`.
+     * `'auto'` and no value are `'light'` here, while the map follows `prefers-color-scheme` for `'auto'`. `renderFirstView`
+     * and `renderElement` render `'auto'` with `'light'` and with `'dark'`, and the browser shows one of the two.
      */
     globalState?: Record<string, unknown> | null;
     /** The center of the view, `[lng, lat]`. Required without `bounds`; `bounds` overrides it. */
@@ -257,7 +260,7 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
  * @returns A promise of the SVG, the URLs of the tiles and the credits. It rejects when the style or a limit of the options fails.
  */
 export async function renderToSVG(o: RenderOptions): Promise<RenderResult> {
-    const {view: _view, ...result} = await renderView(o);
+    const {view: _view, parts: _parts, ...result} = await renderView(o);
     return result;
 }
 
@@ -271,7 +274,7 @@ function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined,
 let warnedPitch = false;
 
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
-async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"'): Promise<RenderResult & {view: {lat: number; zoom: number; bearing: number}}> {
+async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared): Promise<RenderResult & {parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
     if (!o.bounds && (o.center == null || o.zoom == null)) throw new Error(`[map-jr-gl] ${o.center == null && o.zoom == null ? 'E1640 server render: the options have no "center" and no "zoom"' : o.center == null ? 'E11640 server render: the options have "zoom" but no "center"' : 'E21640 server render: the options have "center" but no "zoom"'}, and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".`);
@@ -283,7 +286,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     const dz = o.tileZoomOffset ?? 0;
     if (!Number.isInteger(dz)) throw new Error(`[map-jr-gl] E985 tileZoomOffset: ${dz} is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.`);
-    const fetchFn = limitedFetch(o, o.fetch ?? ((...a) => fetch(...a)));
+    const limited = limitedFetch(o, o.fetch ?? ((...a) => fetch(...a))), fetchFn = shared ? sharedFetch(limited, shared) : limited;
     // (`sources`, `layers` and `data` are added to the style. A style from a URL is fetched here, to add them to it and to read its images.)
     let given = styleFor(o.style, o.colorScheme === 'dark'), base: string | undefined;
     const adds = !!(o.sources || o.layers || o.terrain !== undefined || o.sprite?.length);
@@ -302,7 +305,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (src.contour && bad(src.contour.encoding)) src.contour.encoding = 'mapbox';
         if (!bad(src.encoding)) continue;
         src.encoding = 'mapbox';
-        console.warn(`[map-jr-gl] E10654 server render: the source "${source}": "redFactor", "greenFactor", "blueFactor" and "baseShift" of the encoding "custom" must be finite numbers. The source is read with the encoding "mapbox". Write a number for each one, or leave it out for its default (1, 1, 1 and 0).`);
+        warn(`[map-jr-gl] E10654 server render: the source "${source}": "redFactor", "greenFactor", "blueFactor" and "baseShift" of the encoding "custom" must be finite numbers. The source is read with the encoding "mapbox". Write a number for each one, or leave it out for its default (1, 1, 1 and 0).`);
     }
     const over = o.overrides;
     // (`false` also removes `map-jr:ssr` from the layers, because `compileLayer` reads `simplify` and `minSize` from it (#723).)
@@ -320,7 +323,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     tr.maxPitch = Math.min(MAX_PITCH, o.maxPitch ?? 60);
     // A pitch that is not a number would leave the view with a pitch of NaN and draw nothing.
     let pitch = o.pitch;
-    if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; console.warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }
+    if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }
     if (o.bounds) { const fit = fitBounds(o.bounds, o.padding, o.width, o.height, o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22); tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
     else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch, o.roll ?? 0);
 
@@ -328,7 +331,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     builder.setStyle(style.layers, state);
     // The images of `images` that are SVG documents: the SVG and the size, and for a template its slots.
     // (The images of the style come first, and an image of `images` with the same name takes the place of one (#495).)
-    const defined = Object.entries({...styleImages(given, message => console.warn(message), undefined, base), ...o.images}).map(([name, v]) => [name, typeof v === 'string' ? {image: v} : v] as const);
+    const defined = Object.entries({...styleImages(given, warn, undefined, base), ...o.images}).map(([name, v]) => [name, typeof v === 'string' ? {image: v} : v] as const);
     const documents = new Map(defined.filter(([, v]) => typeof v.image === 'string' && v.image.trimStart().startsWith('<')));
     // Every name that the style or `images` defines hides the sprite image of that name, also an image that is a URL or that is left
     // out, as in the map (#1300). An image that is a URL is drawn when a symbol layer names it and its size is known or it decodes.
@@ -394,7 +397,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             }
             images.set(imageName, {svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><image href="${escapeXML(href)}" width="${width}" height="${height}" preserveAspectRatio="none"/></svg>`, width: width!, height: height!});
         } catch (cause) {
-            console.warn(`[map-jr-gl] E1300 the server render draws no image "${imageName}", because ${(cause as Error)?.message ?? cause}. The map loads it in the browser.`);
+            warn(`[map-jr-gl] E1300 the server render draws no image "${imageName}", because ${(cause as Error)?.message ?? cause}. The map loads it in the browser.`);
         }
     })());
     await Promise.all(jobs);
@@ -422,7 +425,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
     const shaper = new EstimateShaper();
-    if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; console.warn(err.message); });
+    if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
     const labels = placeLabels(tr, all, layers, shaper, grid, name => {
         const one = pickImage(name, find);
@@ -430,14 +433,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         return find(one);
     });
     for (const l of labels) if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
-    const svg = renderSVG({
+    const parts = svgParts({
         tr, layers, items, labels, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
         rootAttrs,
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
-        skipped: (layerId, kind) => console.warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
+        skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
     });
     // (The credits are those of `getAttributions` of the map: only the sources that a visible layer uses at this zoom, so that they do not change when the map takes over.)
-    return {svg, tiles: urls, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing}};
+    return {svg: joinSVG(parts), parts, tiles: urls, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing}};
 }
 
 /** The options of `renderFirstView`: those of `renderToSVG`, and the credits and the controls of the first view. */
@@ -464,12 +467,26 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
     projection?: {type?: unknown} | null;
     /** The options of the attribution, as `attribution` of the description. They have an effect with `controls`. */
     attributionOptions?: AttributionOptions | null;
+    /**
+     * A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'` for
+     * `<html class="dark">`. With `colorScheme: 'auto'`, the first view then shows its dark scheme inside such an element,
+     * and no longer follows the media query `prefers-color-scheme`. It changes the picture of the map only.
+     */
+    darkModeSelector?: string | null;
 }
 
 /** The result of `renderFirstView`. */
 export interface FirstViewResult {
-    /** The HTML of the first view: put it into the element of the map. */
+    /** The HTML of the first view: put it into the element of the map. It is a `<style>` element with `css`, when there is any, and then `markup`. */
     html: string;
+    /**
+     * The CSS rules of the first view, for a page that writes them into its head or a style sheet and puts `markup`
+     * into the element: the rule of the dark scheme with `colorScheme: 'auto'`, the style sheet of the controls with
+     * `controls`, and the positions with a `nonce`. It is `''` when the first view has no rule.
+     */
+    css: string;
+    /** The HTML of the first view without its `<style>` element, for a page that uses `css`. */
+    markup: string;
     /** The URLs of the tiles of the view, as `tiles` of `RenderResult`. Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. */
     tiles: string[];
 }
@@ -480,7 +497,8 @@ export interface FirstViewResult {
  * With `controls`, the HTML also has the attribution and the controls of the map as static markup, with their style
  * sheet, in the positions and the look that the map gives them, so that the map takes over with no visible change.
  * @param o The options of `renderToSVG`. `attribution` sets the credits instead of those of the sources, and `false` shows none.
- * `colorScheme` sets the colors of the credits and the controls; `'auto'` follows the browser.
+ * `colorScheme` sets the colors of the credits and the controls; `'auto'` follows the browser. With `'auto'`, the picture
+ * has the light and the dark scheme of the style in one SVG, and a CSS rule shows the dark one in a dark browser.
  * @returns A promise of the HTML and the URLs of the tiles. It rejects as `renderToSVG` does.
  */
 export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewResult> {
@@ -498,20 +516,50 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         return `class="map-jr-ssr-${key}"`;
     };
     const wh = `${o.width}x${o.height}`.replace(/\W/g, '_');
-    const made = await renderView(o, `data-map-jr-ssr="" preserveAspectRatio="xMidYMid slice" ${st(o.bounds ? 'p' : 'p' + wh, `position:absolute;${o.bounds ? 'inset:0;width:100%;height:100%' : `left:50%;top:50%;width:max(100%,${o.width}px);height:max(100%,${o.height}px);transform:translate(-50%,-50%)`};max-width:none;max-height:none`)}`);
-    made.svg = `<div data-map-jr-ssr="" ${st('w', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
-    const first = () => o.nonce ? `<style data-map-jr-ssr="" nonce="${escapeXML(o.nonce)}">${sheet.join('')}</style>` : '';
+    const auto = o.colorScheme === 'auto', selector = o.darkModeSelector;
+    // (The selector is written into a style sheet: it has no character that ends a rule or the element, no comment, and its quotes and brackets are closed.)
+    const open = (text: string, a: string, b: string) => text.split(a).length !== text.split(b).length;
+    if (selector != null && (typeof selector !== 'string' || !selector.trim() || /[<>{}\\;@]|\/\*/.test(selector) || selector.split('"').length % 2 === 0 || selector.split("'").length % 2 === 0 || open(selector, '(', ')') || open(selector, '[', ']'))) throw new Error(`[map-jr-gl] E1425 server render: "darkModeSelector" is ${JSON.stringify(selector)}. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".`);
+    // With 'auto', the light and the dark scheme are rendered and written as one SVG (#1425). The two renders share their
+    // requests, so the second one fetches only what the first did not; each has the whole of `timeout`. A warning that both give is written once.
+    const told = new Set<string>(), warn = (message: string) => { if (!told.has(message)) { told.add(message); console.warn(message); } };
+    const shared: Shared | undefined = auto ? new Map() : undefined;
+    const rootAttrs = `data-map-jr-ssr="" preserveAspectRatio="xMidYMid slice" ${st(o.bounds ? 'p' : 'p' + wh, `position:absolute;${o.bounds ? 'inset:0;width:100%;height:100%' : `left:50%;top:50%;width:max(100%,${o.width}px);height:max(100%,${o.height}px);transform:translate(-50%,-50%)`};max-width:none;max-height:none`)}`;
+    const made = await renderView(o, rootAttrs, warn, shared);
+    let scope = '', rule = '';
+    // (A global state `color-scheme` of the options sets both schemes of one style, so the second render would be the first.)
+    if (auto && (o.globalState?.['color-scheme'] == null || isStylePair(o.style))) {
+        const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn, shared), merged = mergeSchemes(made.parts, dark.parts);
+        made.svg = merged.svg;
+        made.tiles = [...new Set([...made.tiles, ...dark.tiles])];
+        made.attribution = [...new Set([...made.attribution, ...dark.attribution])];
+        if (merged.dark) {
+            // The rule is named by its content, as the rules of the sheet are: two maps on one page with other colors do not share it.
+            let h = 0x811c9dc5;
+            for (let i = 0; i < merged.dark.length; i++) h = Math.imul(h ^ merged.dark.charCodeAt(i), 0x01000193);
+            const at = `[data-map-jr-scheme="${(h >>> 0).toString(36)}"]`;
+            scope = ` ${at.slice(1, -1)}`;
+            rule = selector ? `:is(${selector.trim()}) ${at}{${merged.dark}}` : `@media (prefers-color-scheme:dark){${at}{${merged.dark}}}`;
+        }
+    }
+    made.svg = `<div data-map-jr-ssr=""${scope} ${st('w', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
+    // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
+    const result = (markup: string, more = ''): FirstViewResult => {
+        const css = sheet.join('') + rule + more;
+        return {tiles, css, markup, html: (css ? `<style data-map-jr-ssr=""${o.nonce ? ` nonce="${escapeXML(o.nonce)}"` : ''}>${css}</style>` : '') + markup};
+    };
     const raw = o.attribution === false ? false : [o.attribution ?? made.attribution].flat();
     const {tiles} = made;
     if (o.controls) {
-        return {tiles, html: first() + made.svg + controlsMarkup({controls: o.controls, ...made.view, width: o.width, colorScheme: o.colorScheme ?? 'light', locale: o.locale, nonce: o.nonce, minZoom: o.minZoom, maxZoom: o.maxZoom,
-            projection: o.projection, terrain: !!o.terrain, credits: raw, attribution: o.attributionOptions})};
+        const parts = controlsParts({controls: o.controls, ...made.view, width: o.width, colorScheme: o.colorScheme ?? 'light', locale: o.locale, nonce: o.nonce, minZoom: o.minZoom, maxZoom: o.maxZoom,
+            projection: o.projection, terrain: !!o.terrain, credits: raw, attribution: o.attributionOptions});
+        return result(made.svg + parts.markup, parts.css);
     }
     const credits = raw === false ? [] : raw.map(cleanCredits).filter(Boolean);
     const light = 'background:rgba(255,255,255,.75);color:#333', dark = 'background:rgba(30,30,30,.75);color:#ccc';
     const colors = o.colorScheme === 'dark' ? dark : o.colorScheme === 'auto' ? light + ';color-scheme:light dark;background:light-dark(rgba(255,255,255,.75),rgba(30,30,30,.75));color:light-dark(#333,#ccc)' : light;
     const box = credits.length ? `<div data-map-jr-ssr="" ${st(o.colorScheme === 'dark' ? 'cdark' : o.colorScheme === 'auto' ? 'cauto' : 'clight', `position:absolute;right:0;bottom:0;${colors};font:11px/1.4 sans-serif;padding:2px 6px`)}>${credits.join(' ')}</div>` : '';
-    return {tiles, html: first() + made.svg + box};
+    return result(made.svg + box);
 }
 
 /** The options of `renderElement`: those of `renderToSVG` that the description does not give, and the attributes of the element. */
@@ -528,6 +576,8 @@ export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 
     height?: number;
     /** The credits to show, when the server must not take them from the sources of the style. */
     attribution?: string | string[];
+    /** The selector of a dark page, as `darkModeSelector` of `FirstViewOptions`. */
+    darkModeSelector?: string | null;
     /**
      * More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. The text of
      * `style` is appended to `display:block;position:relative;overflow:hidden`. A name that starts with `on` throws.

@@ -101,7 +101,9 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | A style object | Draws it. |
 | `{light, dark}`, each a URL or a style object | Draws `dark` when `colorScheme` is `'dark'`, and `light` otherwise. |
 
-The server cannot read the color scheme of the browser, so `colorScheme: 'auto'` selects `light`.
+The server cannot read the color scheme of the browser. With `colorScheme: 'auto'`, `renderToSVG` and `renderToImage`
+select `light`, and `renderFirstView` and `renderElement` render both schemes
+(see [`colorScheme: 'auto'`](#colorscheme-auto)).
 
 ### `bounds` and `padding`
 
@@ -308,18 +310,54 @@ The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `attribution` | `string \| string[] \| false` | the attribution of the sources that a visible layer uses | The attribution as HTML. `false` shows none, also with `controls`. |
-| `colorScheme` | `'auto' \| 'light' \| 'dark'` | `'light'` | The colors of the attribution and the controls, and the [style](#style) of a pair `{light, dark}`. |
+| `colorScheme` | `'auto' \| 'light' \| 'dark'` | `'light'` | The colors of the attribution and the controls, and the scheme of the picture. With `'auto'`, the picture has both schemes (see [`colorScheme: 'auto'`](#colorscheme-auto)). |
 | `controls` | `ControlSpec[]` | | The controls of the description, for example `[navigation(), scale()]`. With the option (also `[]`), the HTML has these controls and the attribution as markup. `custom()` controls are left out. |
 | `locale` | `Record<string, string>` | | The texts of the controls, as `locale` of the description. It has an effect with `controls`. |
 | `nonce` | `string` | | The nonce of a Content Security Policy with `style-src 'nonce-…'`. The position and size of the first view are rules of a style sheet that has it, not `style` attributes. |
 | `minZoom`, `maxZoom` | `number` | `-2`, `22` | The limits of the zoom of the description. At a limit, the zoom button is disabled with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. |
 | `projection` | `{type?: string}` | | The projection of the description. With `{type: 'globe'}`, the globe control is on. It has an effect with `controls`. |
 | `attributionOptions` | `{compact?: boolean; customAttribution?: string \| string[]}` | | The options of the attribution, as `attribution` of the description. It has an effect with `controls`. |
+| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. It has an effect with `colorScheme: 'auto'`, and it changes the picture only. |
 
 The HTML keeps only the text and the links to `http` and `https` URLs of the attribution. Without `controls`, and with
-`'auto'`, the box of the credits follows the color scheme of the browser with the CSS function `light-dark()`, and the
-render uses the `light` style. A browser without `light-dark()` shows the light colors. With `controls`, the style
+`'auto'`, the box of the credits follows the color scheme of the browser with the CSS function `light-dark()`. A
+browser without `light-dark()` shows the light colors. With `controls`, the style
 sheet has a copy of the dark rules inside `@media (prefers-color-scheme: dark)`.
+
+### `colorScheme: 'auto'`
+
+With `colorScheme: 'auto'`, `renderFirstView` renders the view in the light and in the dark scheme and writes both as
+one SVG. The light scheme is what `colorScheme: 'light'` renders, and the dark scheme is what `colorScheme: 'dark'`
+renders: the other style of a pair `{light, dark}`, and the other value of the global state `color-scheme`. A page
+with a dark color scheme shows the dark scheme from its first paint, and no script is needed.
+
+- An element that both schemes have is in the SVG once. A color, an opacity, a line width or a dash pattern that
+  differs is a CSS custom property with a name that starts with `--map-jr-`, whose value in the attribute is the light
+  one.
+- An element that only one scheme has, such as a layer of only one style of a pair, is in the SVG with a `display`
+  that the dark scheme changes.
+- One CSS rule has the values of the dark scheme. It is inside `@media (prefers-color-scheme: dark)`, which is what
+  the map follows for `'auto'`. It selects the box of the SVG by the attribute `data-map-jr-scheme`, whose value is
+  made from the rule, so two maps on one page do not share a rule unless their rules are equal.
+- The rule is in a `<style>` element of `html`, which has the `nonce` when the options have one. A Content Security
+  Policy that blocks the element leaves the light scheme.
+- With `darkModeSelector`, the rule has that selector in front in place of the media query. For example
+  `darkModeSelector: '.dark'` shows the dark scheme inside an element with the class `dark`, whatever the scheme of the
+  browser is. A list such as `'.dark, [data-theme="dark"]'` matches any of its selectors. The attribution and the
+  controls still follow the browser. The promise rejects for a selector that is empty, that has `<`, `>`, `{`, `}`,
+  `;`, `@`, `\` or `/*`, or that leaves a quote or a bracket open.
+- The rule is also in `css` of the result, for a page that writes its styles into the head or into a style sheet
+  and uses `markup` in place of `html`.
+- When the two schemes do not differ, the picture is the one of `colorScheme: 'light'`, and there is no rule. This is
+  also the case when `globalState` sets `color-scheme` for a style that is not a pair.
+
+The second render uses the responses of the first, so the server makes a request once when both schemes need it.
+`timeout` applies to each of the two renders, and `maxBytes` to each response. `tiles` and the attribution are those of both
+schemes. A warning that both renders give is written once.
+
+How much the dark scheme adds depends on how much the two schemes share: about 1% of the bytes of the SVG (gzip) for a
+style that changes only its colors, and more than half for two styles with different layers. The guide
+[Server rendering](../guide/server-rendering.md#follow-the-color-scheme-of-the-browser) has the numbers of four pairs of schemes.
 
 Without `controls`, the HTML has the credits in a plain box and no controls. With `controls`, it has:
 
@@ -341,8 +379,28 @@ The buttons of the markup do nothing until the map takes over. The
 
 | Name | Type | Description |
 |---|---|---|
-| `html` | `string` | The HTML of the first view, for the element of the map. |
+| `html` | `string` | The HTML of the first view, for the element of the map. It is a `<style>` element with `css`, when there is any, and then `markup`. |
+| `css` | `string` | The CSS rules of the first view, or `''` when it has none. See [`css` and `markup`](#css-and-markup). |
+| `markup` | `string` | The HTML of the first view without its `<style>` element. |
 | `tiles` | `string[]` | The URLs of the tiles of the view, as `tiles` of [`RenderResult`](#renderresult). Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. |
+
+### `css` and `markup`
+
+A page that puts `html` into the element of the map needs neither. They are the two parts of `html`, for a page that
+writes its styles into the head or into a style sheet: put `css` there, and `markup` into the element.
+
+`css` has these rules, each only when the first view has it:
+
+| Rule | When |
+|---|---|
+| The dark scheme of the picture | With `colorScheme: 'auto'`, when the two schemes differ. |
+| The style sheet of the controls | With `controls`. |
+| The position and size of the picture and of the credits | With a `nonce`. Without one, they are `style` attributes of `markup`. |
+
+- The rules belong to one render. They change when the style, the view, the size or the controls change.
+- The map removes `markup` when it takes over. It does not remove rules that the page wrote somewhere else, and they
+  select nothing after that.
+- A `<style>` element that the page writes for `css` needs the nonce of the page under a Content Security Policy.
 
 ## `firstViewOptions`
 
@@ -419,6 +477,7 @@ the first view, and the console of the server has the error.
 | `width` | `number` | `800` | The width in CSS pixels that the element has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | | The credits to show, when the server must not take them from the sources of the style. |
+| `darkModeSelector` | `string \| null` | | The selector of a dark page, as `darkModeSelector` of `FirstViewOptions`. |
 | `attributes` | `Record<string, string>` | | More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. |
 <!-- ref:ElementRenderOptions:end -->
 
@@ -515,6 +574,7 @@ the first view, writes the error to the console of the server, and emits it as `
 | `allowHosts` | `string[]` | | The host names that the render can request, as `allowHosts` of `renderToSVG`. |
 | `tileZoomOffset` | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. |
 | `label` | `string` | the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'` | The `aria-label` of the SVG, as `label` of `renderToSVG`. |
+| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the map while the page is dark, for example `'.dark'`, as `darkModeSelector` of `renderFirstView`. |
 <!-- ref:MapJrSSROptions:end -->
 
 The prop `:attribution="false"` overrides `attribution` and shows none.
