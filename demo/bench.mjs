@@ -63,7 +63,7 @@ const gl = document.createElement('canvas').getContext('webgl2'), info = gl?.get
 let commit = q.get('commit') ?? '';
 // (Safari 27.2 has the extension and gives null for it, #967: then the plain renderer string, or a note that there is none.)
 const gpu = (info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) || gl?.getParameter(gl.RENDERER) || 'not given by the browser';
-const env = () => `GPU: ${gpu} · screen pixel ratio ${devicePixelRatio} · map-jr-gl ${compat.getVersion()}, commit ${commit || 'unknown'} · MapLibre GL JS ${maplibre.getVersion()} · ${navigator.userAgent.replace(/^.*?\) /, '')}`;
+const env = () => `GPU: ${gpu} · secure context: ${isSecureContext ? 'yes' : 'no (Safari on iOS 27 runs JavaScript without the JIT on such a page, so the numbers are too low: open the page over https)'} · screen pixel ratio ${devicePixelRatio} · map-jr-gl ${compat.getVersion()}, commit ${commit || 'unknown'} · MapLibre GL JS ${maplibre.getVersion()} · ${navigator.userAgent.replace(/^.*?\) /, '')}`;
 $('env').textContent = env();
 // (The copy of scripts/site.mjs has commit.txt next to the page, at bench/; the demo server has none, and answers 404.)
 if (!commit) fetch('commit.txt').then(r => r.ok ? r.text() : '').then(t => { if (/^[0-9a-f]{7,40}$/.test(t.trim())) { commit = t.trim().slice(0, 12); $('env').textContent = env(); } }).catch(() => {});
@@ -487,26 +487,33 @@ async function runAll(chosen, kept = null) {
         if (ended) { const r = {scenario: ended.s.id, scenarioName: ended.s.name, lib: ended.lib, libName: LIBS[ended.lib], name: kept.current, measures: ended.s.measures, runs: [], error: 'the page ended during this scenario'}; for (const [key] of r.measures) r[key] = NaN; results.push(r); addRow(r); }
         save();
     } else writeKept(null);
-    let n = 0;
-    for (const {s, lib} of jobs) {
-        n++;
-        if (results.some(x => x.scenario === s.id && x.lib === lib)) continue;
-        const r = {scenario: s.id, scenarioName: s.name, lib, libName: LIBS[lib], name: `${s.name}: ${LIBS[lib]}`, measures: s.measures, runs: []};
-        keep.current = r.name; save();
-        for (let i = 0; i < runs; i++) {
-            status.textContent = `Running ${n} of ${jobs.length}, run ${i + 1} of ${runs}: ${r.name}`;
+    // The libraries take turns run by run (A B C, A B C), so that a device that heats up during the run does not favor
+    // the first of them (#3065). The results of a pair stay in `rec` until its last run.
+    const todo = jobs.filter(({s, lib}) => !results.some(x => x.scenario === s.id && x.lib === lib));
+    const recs = todo.map(({s, lib}) => ({scenario: s.id, scenarioName: s.name, lib, libName: LIBS[lib], name: `${s.name}: ${LIBS[lib]}`, measures: s.measures, runs: []}));
+    // (A scenario with its libraries is one group, so that its rows stay together and the pairs of a group take turns.)
+    const groups = [...new Set(todo.map(j => j.s))].map(s => ({s, idx: todo.map((j, k) => j.s === s ? k : -1).filter(k => k >= 0)}));
+    for (const {s, idx} of groups) {
+        for (let i = 0; i < runs; i++) for (const k of idx) {
+            const r = recs[k];
+            if (r.error) continue;
+            keep.current = r.name; save();
+            status.textContent = `Running ${jobs.indexOf(todo[k]) + 1} of ${jobs.length}, run ${i + 1} of ${runs}: ${r.name}`;
             stage.replaceChildren();
             await intoView();
-            try { const x = await s.run(lib); if (stageOut) x.outOfView = true; r.runs.push(x); } catch (err) { r.error = String(err?.message ?? err); break; }
+            try { const x = await s.run(r.lib); if (stageOut) x.outOfView = true; r.runs.push(x); } catch (err) { r.error = String(err?.message ?? err); continue; }
             stage.replaceChildren();
             // (A pause, so that the browser can give back the memory of the removed maps before the next run. Safari on
             // an iPhone ended the page during 3 runs when the pause was 300 ms, #959.)
             await sleep(1000);
             await window.benchBetween?.(`${r.name}, run ${i + 1}`); // (a measuring script can set it, to read the memory once the maps of a run are removed)
         }
-        for (const [key] of s.measures) r[key] = median(r.runs.map(x => x.values[key]));
-        results.push(r); keep.current = null; save();
-        addRow(r);
+        for (const k of idx) {
+            const r = recs[k];
+            for (const [key] of s.measures) r[key] = median(r.runs.map(x => x.values[key]));
+            results.push(r); addRow(r);
+        }
+        keep.current = null; save();
     }
     const lines = timelineLines();
     const shown = [...(keptNote ? [keptNote] : []), ...(results.some(r => r.runs.some(x => x.outOfView)) ? [OUT_NOTE] : []), ...(lines.length ? [TIMELINE, ...lines] : [])];
