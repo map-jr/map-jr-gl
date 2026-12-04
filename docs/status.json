@@ -1,33 +1,33 @@
 {
   "maplibre": "6.20.0",
   "unitTests": {
-    "pass": 830,
+    "pass": 936,
     "fail": 0
   },
   "sizes": [
     {
       "file": "Page script of `@map-jr/map-jr-gl`",
-      "bytes": 55738,
+      "bytes": 56393,
       "maplibreBytes": 313965
     },
     {
       "file": "Page script of `@map-jr/map-jr-gl/maplibre-compat`",
-      "bytes": 64779,
+      "bytes": 65751,
       "maplibreBytes": 313965
     },
     {
       "file": "Worker file",
-      "bytes": 94457,
+      "bytes": 102314,
       "maplibreBytes": 160400
     },
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl`",
-      "bytes": 150195,
+      "bytes": 158707,
       "maplibreBytes": 474365
     },
     {
       "file": "Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat`",
-      "bytes": 159236,
+      "bytes": 168065,
       "maplibreBytes": 474365
     },
     {
@@ -37,7 +37,7 @@
     },
     {
       "file": "Server renderer",
-      "bytes": 91850,
+      "bytes": 96627,
       "maplibreBytes": null
     }
   ],
@@ -53,7 +53,7 @@
     },
     {
       "area": "Methods of the MapLibre `Map` class",
-      "passing": 136,
+      "passing": 139,
       "total": 139,
       "details": {
         "text": "Map methods",
@@ -71,7 +71,7 @@
     },
     {
       "area": "MapLibre plugins, run in a browser",
-      "passing": 16,
+      "passing": 17,
       "total": 17,
       "details": {
         "text": "Plugins that were run",
@@ -80,7 +80,7 @@
     },
     {
       "area": "Plugins and frameworks, read from npm",
-      "passing": 26,
+      "passing": 25,
       "total": 27,
       "details": {
         "text": "Each package",
@@ -98,7 +98,7 @@
     },
     {
       "area": "MapLibre render tests, the same",
-      "passing": 1566,
+      "passing": 1608,
       "total": 1758,
       "details": {
         "text": "Render tests",
@@ -107,7 +107,7 @@
     },
     {
       "area": "MapLibre render tests, the same or near",
-      "passing": 1736,
+      "passing": 1753,
       "total": 1758,
       "details": {
         "text": "Render tests",
@@ -121,7 +121,7 @@
     "fail": 0
   },
   "mapMethods": {
-    "noEffect": 3,
+    "noEffect": 0,
     "internal": 18
   },
   "styleProperties": {
@@ -129,31 +129,65 @@
     "fewerExpressionInputs": 2
   },
   "renderTests": {
-    "differ": 22,
-    "differWontfix": 11,
-    "differLater": 10,
+    "differ": 5,
+    "differWontfix": 3,
+    "differLater": 0,
     "skipped": 2
   },
   "speed": {
-    "date": "2026-12-01T17:44:08.684Z",
-    "commit": "55a48ace0fd5dfab6070563812d998484a6d0f5c",
+    "date": "2026-12-04T07:12:03.141Z",
+    "commit": "8d64c37406bfe40a5a87c292c3a68a44f91c88bb",
     "maplibre": "6.20.0",
     "rows": [
       {
+        "system": "macOS",
+        "browser": "Chromium",
+        "renderer": "worker",
+        "load": {
+          "maplibre": 1425.1499999999796,
+          "mapJr": 618.3500000000204
+        },
+        "moving": {
+          "maplibre": 33.72412169244078,
+          "mapJr": 30.1155987000625
+        },
+        "markers": {
+          "maplibre": 1.7225374028104186,
+          "mapJr": 18.17734996330867
+        }
+      },
+      {
+        "system": "macOS",
+        "browser": "WebKit",
+        "renderer": "worker",
+        "load": {
+          "maplibre": 1687.5,
+          "mapJr": 678.5
+        },
+        "moving": {
+          "maplibre": 52.66309576198524,
+          "mapJr": 56.22382602438739
+        },
+        "markers": {
+          "maplibre": 2.5798915595299783,
+          "mapJr": 55.21341887804816
+        }
+      },
+      {
         "system": "Linux",
         "browser": "Chromium",
         "renderer": "worker",
         "load": {
-          "maplibre": 1082.7999999999884,
-          "mapJr": 505.3999999999942
+          "maplibre": 839.5999999999913,
+          "mapJr": 481.3000000000029
         },
         "moving": {
-          "maplibre": 8.733223018937165,
-          "mapJr": 7.177140806531236
+          "maplibre": 5.995203836930472,
+          "mapJr": 6.300403225806483
         },
         "markers": {
-          "maplibre": 3.182686187141966,
-          "mapJr": 10.674581478299293
+          "maplibre": 2.1812893843916625,
+          "mapJr": 7.242541574974187
         }
       },
       {
@@ -161,16 +195,16 @@
         "browser": "Firefox",
         "renderer": "worker",
         "load": {
-          "maplibre": 1144.5,
-          "mapJr": 647
+          "maplibre": 1035,
+          "mapJr": 479.5
         },
         "moving": {
-          "maplibre": 17.59330601224373,
-          "mapJr": 52.148033126293996
+          "maplibre": 21.19112431671967,
+          "mapJr": 57.438794726930325
         },
         "markers": {
-          "maplibre": 5.648859600420165,
-          "mapJr": 43.90200382329628
+          "maplibre": 6.119142483136503,
+          "mapJr": 44.94043476769963
         }
       },
       {
@@ -178,16 +212,16 @@
         "browser": "WebKit",
         "renderer": "worker",
         "load": {
-          "maplibre": 1400,
-          "mapJr": 695.5
+          "maplibre": 1479.5,
+          "mapJr": 589
         },
         "moving": {
-          "maplibre": 15.842438562391305,
-          "mapJr": 15.364793678821082
+          "maplibre": 13.868606759102196,
+          "mapJr": 14.435099459740442
         },
         "markers": {
-          "maplibre": 3.193800036390102,
-          "mapJr": 27.550250482023493
+          "maplibre": 2.355431815391009,
+          "mapJr": 23.622048768100683
         }
       },
       {
@@ -195,16 +229,16 @@
         "browser": "Chromium",
         "renderer": "worker",
         "load": {
-          "maplibre": 1338.2999999999884,
-          "mapJr": 1039.0999999999767
+          "maplibre": 784.5499999999884,
+          "mapJr": 564.6000000000058
         },
         "moving": {
-          "maplibre": 18.867133453524144,
-          "mapJr": 14.766063367506659
+          "maplibre": 29.964004952486142,
+          "mapJr": 23.86231819990366
         },
         "markers": {
-          "maplibre": 1.4567349713508624,
-          "mapJr": 34.11028993746405
+          "maplibre": 3.5227946916696182,
+          "mapJr": 40.082949338488305
         }
       },
       {
@@ -212,16 +246,16 @@
         "browser": "Firefox",
         "renderer": "worker",
         "load": {
-          "maplibre": 1368,
-          "mapJr": 1122
+          "maplibre": 1261,
+          "mapJr": 827
         },
         "moving": {
-          "maplibre": 17.857142857142858,
-          "mapJr": 11.2
+          "maplibre": 22.42905459456845,
+          "mapJr": 15.190220920273738
         },
         "markers": {
-          "maplibre": 5.1216389244558265,
-          "mapJr": 23.6734693877551
+          "maplibre": 4.729656593988395,
+          "mapJr": 29.03910079176078
         }
       },
       {
@@ -229,16 +263,16 @@
         "browser": "WebKit",
         "renderer": "worker",
         "load": {
-          "maplibre": 1728,
-          "mapJr": 1304
+          "maplibre": 1307.5,
+          "mapJr": 612
         },
         "moving": {
-          "maplibre": 12.906097018246552,
-          "mapJr": 11.235955056179774
+          "maplibre": 15.987517402795424,
+          "mapJr": 15.127233877233877
         },
         "markers": {
-          "maplibre": 1.926252063841497,
-          "mapJr": 18.1360201511335
+          "maplibre": 3.243149665411149,
+          "mapJr": 23.410633812473876
         }
       }
     ]
