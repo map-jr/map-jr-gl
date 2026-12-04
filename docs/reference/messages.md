@@ -2158,6 +2158,7 @@ first view: an item of "controls" has no "key", so the first view leaves it out.
 `Error` `Server renderer`
 
 ```text
+<<<<<<< HEAD
 server render: the view needs more than the "maxTiles" of <maxTiles> tiles from the source "<source>". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).
 ```
 
@@ -2175,6 +2176,9 @@ server render: the view needs more than the "maxTiles" of <maxTiles> tiles from 
 
 ```text
 setTransformCameraUpdate: the function <bad>. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.
+=======
+server render: "allowHosts" refuses <url>, because the URL has no host name, and only a data: URL passes without one. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
+>>>>>>> f06f99f9 (fix(server): refuse blob: URLs under allowHosts, drop E13204, and test redirects to file: and data: URLs (#3204))
 ```
 
 ## E10017
@@ -2763,7 +2767,13 @@ The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribu
 
 ## E13208
 
+<<<<<<< HEAD
 `Warning` `Server renderer`
+=======
+Removed after 0.12.0.
+
+`Error` `Server renderer`
+>>>>>>> f06f99f9 (fix(server): refuse blob: URLs under allowHosts, drop E13204, and test redirects to file: and data: URLs (#3204))
 
 ```text
 server render: the server render draws the projection "<known>" as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.
