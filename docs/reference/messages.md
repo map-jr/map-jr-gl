@@ -2082,7 +2082,7 @@ The text of the labels in this view needs more glyphs than the glyph atlas holds
 `Warning` `Server renderer`
 
 ```text
-server render: the render does not draw 3D terrain, so it draws the layers on flat ground. The map draws the terrain in the browser. To render without this warning, pass terrain: null to the server render.
+server render: the server render draws 3D terrain as a flat map, and the map draws the terrain in the browser. This warning is written once. Without terrain (terrain: null), the render writes no warning.
 ```
 
 ## E10017
@@ -2674,11 +2674,11 @@ The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribu
 `Warning` `Server renderer`
 
 ```text
-server render: the render does not draw the globe, so it draws the view in Mercator. The map draws the globe in the browser. To render without this warning, pass the server render a style with projection: {type: "mercator"}.
+server render: the server render draws the projection "<known>" as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.
 ```
 
 ```text
-server render: the render does not draw the globe, so it draws the view in Mercator. The map draws the globe in the browser. To render without this warning, pass projection: {type: "mercator"}.
+server render: the server render draws a projection of addProjection as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.
 ```
 
 ## E20017

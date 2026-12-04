@@ -1,5 +1,5 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {MAX_PITCH, Transform, fitBox, flatName, globeStops, globenessAt, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {MAX_PITCH, Transform, fitBox, globeStops, globenessAt, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder} from './tiles/tiles.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
@@ -272,6 +272,8 @@ function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined,
 
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
 let warnedPitch = false;
+// The warnings about 3D terrain and a projection that the server render does not draw are shown once per process (#3208).
+let warnedTerrain = false, warnedProjection = false;
 
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
 async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared): Promise<RenderResult & {parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
@@ -326,13 +328,16 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }
     if (o.bounds) { const fit = fitBounds(o.bounds, o.padding, o.width, o.height, o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22); tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
     else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch, o.roll ?? 0);
-    // The server render draws neither 3D terrain nor the globe, so each warns once for each render (#3208). A projection of the
-    // options (`renderFirstView`) takes the place of that of the style, as the projection of the description does in the map.
-    if (full.terrain) warn('[map-jr-gl] E3208 server render: the render does not draw 3D terrain, so it draws the layers on flat ground. The map draws the terrain in the browser. To render without this warning, pass terrain: null to the server render.');
-    const ownProjection = (o as FirstViewOptionsBase).projection?.type, type = ownProjection ?? full.projection?.type;
-    if (!flatName(type) && globenessAt(globeStops(type), tr.zoom) > 0) {
-        const projectionFix = ownProjection == null ? 'pass the server render a style with projection: {type: "mercator"}' : 'pass projection: {type: "mercator"}';
-        warn(`[map-jr-gl] E13208 server render: the render does not draw the globe, so it draws the view in Mercator. The map draws the globe in the browser. To render without this warning, ${projectionFix}.`);
+    // The server render draws 3D terrain as a flat map, and the globe and the flat projections in Mercator (#3208): each warns once
+    // per process, as E395 does. A projection of the options (`renderFirstView`) takes the place of that of the style, as in the map.
+    if (full.terrain && !warnedTerrain) { warnedTerrain = true; warn('[map-jr-gl] E3208 server render: the server render draws 3D terrain as a flat map, and the map draws the terrain in the browser. This warning is written once. Without terrain (terrain: null), the render writes no warning.'); }
+    const type = (o as FirstViewOptionsBase).projection?.type ?? full.projection?.type, text = JSON.stringify(type) ?? '';
+    // (The name in the warning is one of these, never text of the style. Another name is a projection of `addProjection`, flat as `equal-earth` is.)
+    const known = ['globe', 'vertical-perspective', 'equal-earth', 'equirectangular'].find(n => text.includes(`"${n}"`));
+    if (!warnedProjection && globenessAt(typeof type == 'string' && !known && type !== 'mercator' && type !== 'identity' ? [4, 1, 8, 0] : globeStops(type), tr.zoom) > 0) {
+        warnedProjection = true;
+        const projectionName = known ? `the projection "${known}"` : 'a projection of addProjection';
+        warn(`[map-jr-gl] E13208 server render: the server render draws ${projectionName} as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.`);
     }
 
     const builder = new TileBuilder(fetchFn);

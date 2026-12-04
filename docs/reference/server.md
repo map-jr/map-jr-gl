@@ -255,7 +255,7 @@ everything when it takes over in the browser.
 | `hillshade`, `color-relief` and `heatmap` layers | Nothing for that layer. |
 | Lines with a `line-gap-width` above 0 | Nothing for that layer. |
 | 3D terrain (`terrain` of the style or of the options) | The layers on flat ground. |
-| The globe (the projection `globe` or `vertical-perspective`, below the zoom where it turns into Mercator) | The view in Mercator. |
+| The projections `globe`, `vertical-perspective`, `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. |
 | Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`) | Nothing for that layer. |
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
@@ -265,13 +265,19 @@ when the layer is visible at the zoom of the render. The warning names the id of
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
 
-A render with 3D terrain writes one warning (`E3208`), and a render of the globe writes one warning (`E13208`).
-`renderFirstView` with `colorScheme: 'auto'` also writes each of them once.
+The first render with 3D terrain writes one warning (`E3208`), and the first render in one of these projections
+writes one warning (`E13208`). Each warning is written once for the process. The map draws the terrain and the
+projection in the browser. The render writes no warning when it has no terrain (`terrain: null`) or the projection
+`{type: 'mercator'}`, which ask for the flat Mercator picture:
 
-- To render without the warning of the terrain, pass `terrain: null`.
-- To render without the warning of the globe, pass a style with `projection: {type: 'mercator'}`. The option
-  `projection` of `renderFirstView` takes the place of the projection of the style, as `projection` of the description
-  does in the map, so pass `projection: {type: 'mercator'}` there when the options have it.
+| Function | What to write for the flat picture |
+|---|---|
+| `renderToSVG`, `renderToImage` | The option `terrain: null`, or a style with `projection: {type: 'mercator'}`. |
+| `renderFirstView` | The same, or the option `projection: {type: 'mercator'}`, which takes the place of the projection of the style. |
+| `renderElement` | Nothing: the description is that of the map. The warning is written once. |
+
+In `renderFirstView` with the `terrain` and `globe` controls, these options also change the state that the buttons show,
+so the buttons change when the map takes over.
 
 ## A view with pitch
 
