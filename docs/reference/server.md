@@ -140,6 +140,11 @@ name, as in the map. The server draws it as follows:
 - Any other image is not drawn, and the sprite image of its name is not drawn either. For a URL that fails, the server
   writes a warning.
 
+The ids inside an SVG document start with the name of its symbol in the output, such as `i0-`, so that two images
+that use the same id each keep their own gradient, clip path or filter. The server changes `id` attributes and the
+references `url(#…)`, `href="#…"` and `xlink:href="#…"` in attributes and in `<style>` elements, and it does not
+change other text.
+
 ### `overrides`
 
 A style sets changes for the server render in the `metadata` of a layer, under the key `map-jr:ssr`. MapLibre GL JS
@@ -300,6 +305,9 @@ The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and b
   live map then shows a larger area at the render's zoom.
 - With `bounds`, the SVG is scaled to cover the element. It shows the area that the map shows when the map fits the
   bounds to an element of the shape of the render.
+
+Each id of the SVG starts with a name that is made from its content, such as `m1x2y3z-`, so that two maps on one page
+do not use each other's definitions.
 
 The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 

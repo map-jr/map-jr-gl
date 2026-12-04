@@ -145,6 +145,20 @@ const padOf = (m: number[]) => +(1 / (Math.hypot(m[0], m[1]) * Q || 1)).toFixed(
 /** An SVG document in parts: the open tag of the root, each definition of `<defs>` (its open tag has the `id`), and the markup after `<defs>`. */
 export interface SVGParts {open: string; defs: string[]; body: string}
 
+/**
+ * `svg` with `prefix` before each id that its tags define (`id="…"`) and each one that they or a `<style>` element refer to
+ * (`url(#…)`, `href="#…"`, `xlink:href="#…"`), so that the ids of two images, or of two maps on one page, do not
+ * collide (#3188). The text of other elements stays as it is. It only inserts the prefix, which has no quote, so no id
+ * or reference leaves its attribute.
+ */
+export function scopeIds(svg: string, prefix: string): string {
+    let css = false;
+    return svg.replace(/<[^>]*>|[^<]+/g, t => {
+        if (/^<\/?style\b/.test(t)) css = t[1] !== '/';
+        return t[0] === '<' || css ? t.replace(/\sid\s*=\s*["']?|url\(\s*(?:["']|&quot;)?#|\s(?:xlink:)?href\s*=\s*["']?#/g, m => m + prefix) : t;
+    });
+}
+
 /** The document of the parts. */
 export const joinSVG = (p: SVGParts) => `${p.open}<defs>${p.defs.join('')}</defs>${p.body}</svg>`;
 
@@ -189,7 +203,8 @@ export function svgParts(s: SVGScene): SVGParts {
             if (!id) {
                 ids.set(name, id = 'i' + ids.size);
                 const {viewBox, inner} = parseSVG(img.svg);
-                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${inner}</symbol>`);
+                // (The ids inside the image start with the id of its symbol, `i0-`, as `mergeSchemes` expects.)
+                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${scopeIds(inner, id + '-')}</symbol>`);
             }
             body.push(`<use href="#${id}" ${at}${rot}${fx}/>`);
         } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {

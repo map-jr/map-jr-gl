@@ -6,7 +6,7 @@ import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
 import {DEFAULT_FONT, EstimateShaper} from './labels/text.ts';
 import {dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
-import {type SVGParts, svgParts, joinSVG, cleanCredits} from './server/svg.ts';
+import {type SVGParts, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {controlsParts} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
@@ -489,6 +489,13 @@ export interface FirstViewResult {
     tiles: string[];
 }
 
+/** A short name of a text (FNV-1a, in base 36). */
+const hash = (text: string) => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+    return (h >>> 0).toString(36);
+};
+
 /**
  * Renders the first view of a map as HTML for a page from a server: the SVG, with the credits over it. Put the HTML into
  * the element of the map; the map removes it when it has loaded the tiles of its first view, just before `load`.
@@ -533,13 +540,13 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         made.attribution = [...new Set([...made.attribution, ...dark.attribution])];
         if (merged.dark) {
             // The rule is named by its content, as the rules of the sheet are: two maps on one page with other colors do not share it.
-            let h = 0x811c9dc5;
-            for (let i = 0; i < merged.dark.length; i++) h = Math.imul(h ^ merged.dark.charCodeAt(i), 0x01000193);
-            const at = `[data-map-jr-scheme="${(h >>> 0).toString(36)}"]`;
+            const at = `[data-map-jr-scheme="${hash(merged.dark)}"]`;
             scope = ` ${at.slice(1, -1)}`;
             rule = selector ? `:is(${selector.trim()}) ${at}{${merged.dark}}` : `@media (prefers-color-scheme:dark){${at}{${merged.dark}}}`;
         }
     }
+    // The ids of the SVG start with a name of its content, so that two maps on one page do not refer to each other's definitions (#3188).
+    made.svg = scopeIds(made.svg, 'm' + hash(made.svg) + '-');
     made.svg = `<div data-map-jr-ssr=""${scope} ${st('w', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
     // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
     const result = (markup: string, more = ''): FirstViewResult => {
