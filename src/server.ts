@@ -196,7 +196,9 @@ export interface RenderOptionsBase {
     maxTiles?: number;
     /**
      * The host names that the render can request, for example `['tiles.openfreemap.org']`, compared with the host of the
-     * URL without the port. The render rejects for a request or a redirect to another host. Without it, all hosts are allowed.
+     * URL without the port. The render rejects for a request or a redirect to another host, and for a URL with no host
+     * other than a `data:` or `blob:` URL, such as a `file:` URL. A `data:` or `blob:` URL reaches no host and passes.
+     * Without it, all hosts are allowed.
      */
     allowHosts?: string[];
     /**
@@ -236,9 +238,12 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
     if (!total && !each && !max && !hosts) return fetchFn;
     const end = total ? Date.now() + total : Infinity;
     const check = (url: string) => {
-        let host: string | undefined;
-        try { host = new URL(url).hostname; } catch { /* not a complete URL: no host */ }
-        if (hosts && (host === undefined || !hosts.includes(host))) throw new Error(`[map-jr-gl] E20025 server render: the host of ${url} is not in "allowHosts". Add "${host ?? ''}" to "allowHosts" if the render can request it.`);
+        let u: URL | undefined;
+        try { u = new URL(url); } catch { /* not a complete URL: no host */ }
+        // A `data:` or `blob:` URL reaches no host, so it passes; "maxBytes" still counts its body (#3204).
+        if (!hosts || u?.protocol === 'data:' || u?.protocol === 'blob:') return;
+        if (!u?.hostname) throw new Error(`[map-jr-gl] E3204 server render: ${url} has no host, so "allowHosts" refuses it. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
+        if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${url} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
     };
     return async (input, init) => {
         let url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -368,7 +373,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     const dz = o.tileZoomOffset ?? 0;
     if (!Number.isInteger(dz)) throw new Error(`[map-jr-gl] E985 tileZoomOffset: ${dz} is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.`);
-    const limited = limitedFetch(o, o.fetch ?? ((...a) => fetch(...a))), fetchFn = shared ? sharedFetch(limited, shared) : limited;
+    // The `fetch` of the runtime: a request of a scheme that it does not load (`file:` in Node) rejects with a message that names the URL (#3204).
+    const limited = limitedFetch(o, o.fetch ?? (async (input, init) => {
+        try { return await fetch(input, init); } catch (cause) {
+            const url = String((input as Request).url ?? input), scheme = /^([a-z][\w+.-]*:)/i.exec(url)?.[1].toLowerCase();
+            if (scheme && !/^(https?|data|blob):$/.test(scheme)) throw new Error(`[map-jr-gl] E13204 server render: the "fetch" of this runtime does not load ${url}. Write an http:, https: or data: URL, or pass a "fetch" that loads ${scheme} URLs.`, {cause});
+            throw cause;
+        }
+    })), fetchFn = shared ? sharedFetch(limited, shared) : limited;
     // (`sources`, `layers` and `data` are added to the style. A style from a URL is fetched here, to add them to it and to read its images.)
     let given = styleFor(o.style, o.colorScheme === 'dark'), base: string | undefined;
     const adds = !!(o.sources || o.layers || o.terrain !== undefined || o.sprite?.length);

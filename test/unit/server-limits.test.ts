@@ -95,6 +95,27 @@ test('server limits: each render of one style object fetches its GeoJSON again, 
     assert.deepEqual(requested, ['https://data.test/points.geojson', 'https://data.test/points.geojson', 'https://data.test/points.geojson']);
 });
 
+test('server limits: a data: or blob: URL passes allowHosts and counts for maxBytes, a file: URL gets a message (#3204)', async () => {
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+    const dataURL = 'data:image/png;base64,' + btoa(String.fromCharCode(...png)), blobURL = URL.createObjectURL(new Blob([png], {type: 'image/png'}));
+    const requested: string[] = [];
+    const fetch = (url: string, init?: RequestInit) => { requested.push(url); return /^(data|blob):/.test(url) ? globalThis.fetch(url, init) : Promise.resolve(new Response(bytes)); };
+    const picture = (url: string) => ({...style(), sources: {...style().sources, i: {type: 'image', url, coordinates: [[center[0] - 0.001, center[1] + 0.001], [center[0] + 0.001, center[1] + 0.001], [center[0] + 0.001, center[1] - 0.001], [center[0] - 0.001, center[1] - 0.001]]}},
+        layers: [...style().layers, {id: 'i', type: 'raster', source: 'i'}]});
+    for (const url of [dataURL, blobURL]) {
+        const {svg} = await render(fetch, {allowHosts: ['tiles.test'], inlineImages: true}, picture(url));
+        assert.ok(svg.includes(`href="${dataURL}"`), `the image of ${url.slice(0, 5)} is embedded`);
+        await assert.rejects(render(fetch, {allowHosts: ['tiles.test'], inlineImages: true, maxBytes: png.length - 1}, picture(url)), /is larger than "maxBytes"/);
+    }
+    requested.length = 0;
+    await assert.rejects(render(fetch, {allowHosts: ['tiles.test']}, style('file:///etc/{z}/{x}/{y}.pbf')),
+        /^Error: \[map-jr-gl\] E3204 server render: file:\/\/\/etc\/14\/4823\/6160\.pbf has no host, so "allowHosts" refuses it\. Write an http: or https: URL/);
+    assert.deepEqual(requested, []);
+    // Without the option "fetch", the fetch of Node does not load file: URLs, and the message names the URL.
+    await assert.rejects(renderToSVG({style: style('file:///etc/{z}/{x}/{y}.pbf'), ...view}),
+        /^Error: \[map-jr-gl\] E13204 server render: the "fetch" of this runtime does not load file:\/\/\/etc\/14\/4823\/6160\.pbf\. Write an http:, https: or data: URL, or pass a "fetch" that loads file: URLs\./);
+});
+
 test('server limits: a redirect is followed only to a host in allowHosts', async () => {
     const requested: string[] = [], modes: unknown[] = [];
     const to = (location: string) => async (url: string, init?: RequestInit) => {

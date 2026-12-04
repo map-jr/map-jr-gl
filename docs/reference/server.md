@@ -276,6 +276,19 @@ name. Without `inlineImages`, the SVG links to raster tiles and to the sprite, w
 loads, and `allowHosts` does not check these links. The URL of an `<image>` inside an SVG image stays a link with
 `inlineImages` too, and `allowHosts` does not check it either.
 
+`allowHosts` treats each scheme of URL as this table says. The URL can be in any place where the style or the options
+name one: the style, a source, the tiles, the sprite, `images`, an image source or a PMTiles archive.
+
+| Scheme | With `allowHosts` |
+|---|---|
+| `http:`, `https:` and other schemes with a host | The request goes out when the host is in the list. |
+| `data:`, `blob:` | The request goes out, because the URL reaches no host. `maxBytes` and the time limits still apply. |
+| `file:`, and a URL without a host | The render rejects with a message that names the URL. |
+
+Without a `fetch` option, the renderer uses the `fetch` of the runtime. The `fetch` of Node loads `http:`, `https:`,
+`data:` and `blob:` URLs. When it fails for a URL of another scheme, such as `file:`, the render rejects with a message
+that names the URL. Pass a `fetch` that loads that scheme, or write an `https:` or `data:` URL.
+
 A negative number, or a host name with a scheme, a port, a path, an `@` or an IPv6 address in brackets, makes the render reject with a message that
 names the option.
 
