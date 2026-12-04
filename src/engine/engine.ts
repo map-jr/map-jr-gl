@@ -419,6 +419,8 @@ export class Engine {
     private placeJob: PlaceJob | null = null;
     /** Whether the map has warned that the text of a view does not fit in the glyph atlas (#3046). */
     private toldGlyphsFull = false;
+    /** The camera of the last placement from an empty atlas that did not fit (see `placeAgain`). */
+    private fittedCamera = '';
     /** The opacity of each label (by key) when the glyph atlas was emptied, until the next placement shows it again. */
     private shownBeforeReset = new Map<string, number>();
     private placeAngle = 0;
@@ -571,6 +573,10 @@ export class Engine {
         atlas.clear(); atlas.onReset!();
         calls = 0; limit = full; full = -1;
         placed = job.again(shaper).filter(p => !p.shaped || made.get(p.shaped) === atlas.resets);
+        // Until the camera stops at another view, the atlas keeps these glyphs and is not emptied when it is full: the
+        // text that needs more waits. Otherwise each placement of a zoom would place three times and draw every glyph
+        // again (#3096).
+        atlas.keep = true; this.fittedCamera = job.camera;
         if (!this.toldGlyphsFull) {
             this.toldGlyphsFull = true;
             // E3046: The text of every label that the map places at one time must fit in one glyph atlas of 2048 × 2048
@@ -2276,6 +2282,9 @@ export class Engine {
             // The glyph atlas filled up and was emptied part-way through: earlier labels now point at stale glyphs. Place
             // again, to the end; the fresh atlas only has to hold this view's text.
             if (this.atlas.resets !== job.glyphGen) placed = this.placeAgain(job);
+            // (When the camera has stopped at another view while the atlas keeps the glyphs of an earlier one, the atlas is
+            // filled again for this view.)
+            else if (placed && this.atlas.keep && !sliced && job.camera !== this.fittedCamera) placed = this.placeAgain(job);
             job.cost += performance.now() - start;
             if (placed) {
                 this.placeJob = null;
