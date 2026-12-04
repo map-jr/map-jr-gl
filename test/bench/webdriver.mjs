@@ -165,7 +165,11 @@ try {
     // (When the page does not finish, the rows that it has and its status line are still read.)
     const budget = +(process.env.BENCH_BUDGET_MIN ?? 12) * 60000, most = +(process.env.BENCH_RUNS ?? 3), t0 = Date.now(), lists = [];
     for (let longest = 0, start = Date.now(); ; start = Date.now()) {
-        const ok = await until('return !!window.benchResults', Math.max(60000, Math.min(14 * 60000, t0 + budget - Date.now())), 2000).then(() => true, async e => { result.errors.push(`${e.message}; the page says: ${await run('return document.getElementById("status").textContent').catch(() => '?')}`); return false; });
+        // (A page that has an error in benchError cannot finish: the wait ends at once, and the error is the result's error.)
+        const ok = await until('return window.benchError ? {error: String(window.benchError)} : !!window.benchResults', Math.max(60000, Math.min(14 * 60000, t0 + budget - Date.now())), 2000).then(v => {
+            if (v?.error) { result.errors.push(`the page failed: ${v.error}`); return false; }
+            return true;
+        }, async e => { result.errors.push(`${e.message}; the page says: ${await run('return document.getElementById("status").textContent').catch(() => '?')}`); return false; });
         lists.push(await run('return window.benchResults || []'));
         longest = Math.max(longest, Date.now() - start);
         if (!ok || lists.length >= most || Date.now() + longest - t0 >= budget) break;

@@ -63,12 +63,14 @@ else try {
         const start = Date.now();
         await page.goto(`${base}/bench?auto&nocold&seconds=${process.env.BENCH_SECONDS ?? 4}&runs=1`);
         try {
-            await page.waitForFunction(() => window.benchResults, null, {timeout: Math.max(60000, t0 + budget - Date.now()), polling: 1000});
+            await page.waitForFunction(() => window.benchResults || window.benchError, null, {timeout: Math.max(60000, t0 + budget - Date.now()), polling: 1000});
         } catch (e) {
             result.errors.push(`bench: run ${lists.length + 1} of the page did not end within ${budget / 60000} min; the page says: ${await page.textContent('#status').catch(() => '?')}`);
             if (!lists.length) partial = await page.$$eval('#results tr', trs => trs.map(tr => [...tr.cells].map(c => c.textContent)));
             break;
         }
+        const failure = await page.evaluate(() => window.benchResults ? null : String(window.benchError));
+        if (failure) { result.errors.push(`bench: the page failed: ${failure}`); break; }
         lists.push(await page.evaluate(() => window.benchResults));
         longest = Math.max(longest, Date.now() - start);
     } while (lists.length < most && Date.now() + longest - t0 < budget);
@@ -88,7 +90,9 @@ else try {
         p.on('pageerror', e => result.errors.push(e.message));
         try {
             await p.goto(`${base}/bench?auto&only=cold&runs=1&libs=${lib}&latency=${latency}`);
-            await p.waitForFunction(() => window.benchResults, null, {timeout: Math.max(30000, Math.min(3 * 60000, t0 + budget - Date.now())), polling: 500});
+            await p.waitForFunction(() => window.benchResults || window.benchError, null, {timeout: Math.max(30000, Math.min(3 * 60000, t0 + budget - Date.now())), polling: 500});
+            const failure = await p.evaluate(() => window.benchResults ? null : String(window.benchError));
+            if (failure) throw new Error(failure);
             lists.push(await p.evaluate(() => window.benchResults));
         } catch (e) { result.errors.push(`bench: a cold start of ${lib} did not end: ${String(e.message).split('\n')[0]}`); break cold; }
         finally { await context.close(); }
