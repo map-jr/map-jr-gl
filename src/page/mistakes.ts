@@ -498,12 +498,11 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             // (MapLibre GL JS reads the symbol properties only at a point: `symbol-placement` "point", the default.)
             if (l?.type !== 'symbol' || (l.layout?.['symbol-placement'] ?? 'point') === 'point') for (const k in noEffect[l?.type]) { const v = l.layout?.[k]; if (v != null && differ(v, noEffect[l.type][k])) warn(648, `the ${l.type} layer "${l.id}"`, k); }
         }
-        // (Vertical text stays horizontal with images or sections in the text, and on the ground of a tilted map: #1009.)
+        // (Vertical text stays horizontal on the ground of a tilted map: #1009.)
         for (const l of Array.isArray(layers) ? layers : []) {
-            const f = l?.layout?.['text-field'], modes = l?.layout?.['text-writing-mode'];
+            const modes = l?.layout?.['text-writing-mode'];
             if (l?.type !== 'symbol' || !Array.isArray(modes) || !modes.includes('vertical') || (l.layout['symbol-placement'] ?? 'point') !== 'point') continue;
-            if (Array.isArray(f) && /"(format|image)"/.test(JSON.stringify(f))) warn(1009, `the symbol layer "${l.id}"`, 'with an image or "format" sections');
-            else if (l.layout['text-pitch-alignment'] === 'map') warn(1009, `the symbol layer "${l.id}"`, 'when "text-pitch-alignment" is "map"');
+            if (l.layout['text-pitch-alignment'] === 'map') warn(1009, `the symbol layer "${l.id}"`, 'when "text-pitch-alignment" is "map"');
         }
         // (A color-relief layer draws an `interpolate` expression of the elevation, with at most 2048 stops, as src/style/style.ts reads it: #645.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'color-relief') {

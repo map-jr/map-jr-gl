@@ -46,7 +46,7 @@ test('vertical text that stays horizontal warns once for each layer (#1009)', ()
         v('a', {'text-field': ['format', 'x', {}]}), v('b', {'text-pitch-alignment': 'map'}), v('c', {}),
         v('d', {'text-pitch-alignment': 'map', 'symbol-placement': 'line'}),
     ]});
-    assert.equal(warnings.length, 2);
-    assert.match(warnings[0], /E1009 the symbol layer "a": .* horizontal with an image or "format" sections/);
-    assert.match(warnings[1], /E1009 the symbol layer "b": .* horizontal when "text-pitch-alignment" is "map"/);
+    // (Text with an image or "format" sections is drawn in columns since #3074.)
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /E1009 the symbol layer "b": .* horizontal when "text-pitch-alignment" is "map"/);
 });

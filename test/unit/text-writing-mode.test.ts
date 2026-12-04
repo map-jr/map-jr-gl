@@ -23,6 +23,20 @@ test('vertical shaping: columns of one em for each upright glyph, punctuation in
     assert.deepEqual(shaper.vertical('氣-b', 'f', 10, 0)!.lines[0].chars, ['氣', '-', 'b'], 'a hyphen next to a Latin letter keeps its form');
 });
 
+test('vertical shaping: an image takes its height down the column, and a wide image or a larger "font-scale" widens it (#3074)', () => {
+    // As in MapLibre GL JS 6.20 (`shapeImageSection`), text with an image or a "format" section is shaped in columns too.
+    const shaper = new EstimateShaper();
+    shaper.images = name => name === 'wide' ? {width: 54, height: 16, pixelRatio: 1} : undefined;
+    // At a text size of 16 px an image pixel is 1.5 units: the image is 81 units across and 24 down.
+    const v = shaper.vertical('ロン\uE000wide\uE001', 'f', 10, 0, 1.2, 16)!;
+    assert.ok(v, 'text with an image has a vertical form');
+    assert.deepEqual(v.columns![0].at, [0, EM, 2 * EM]);
+    assert.equal(v.height, 2 * EM + 24, 'the image takes its height down the column');
+    assert.equal(v.width, 1.2 * EM + 81 - EM, 'the image widens its column by its width beyond one em');
+    const scaled = shaper.vertical('ロ\uE0021.8|||\uE003ン', 'f', 10, 0)!;
+    assert.equal(scaled.width, 1.2 * EM * 1.8, 'a column with font-scale 1.8 is 1.8 line heights wide');
+});
+
 const z = 14, tx = 8000, ty = 5000, n = 2 ** z;
 const lngOf = (x: number) => x / n * 360 - 180, latOf = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
 const id = {z, x: tx, y: ty, w: 0, key: `${z}/${tx}/${ty}`};

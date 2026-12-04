@@ -55,9 +55,10 @@ export interface Shaped { lines: ShapedLine[]; width: number; height: number; li
     /**
      * Vertical text (`text-writing-mode`): each line is a column, and the columns go from right to left. For each glyph
      * of a line: where it starts down the column, from the top of the text, and whether it stands upright (an ideograph)
-     * or lies on its side (whitespace, Arabic). `width` and `height` are those of the columns on the screen.
+     * or lies on its side (whitespace, Arabic), and the middle of the column across, from the right edge of the text.
+     * `width` and `height` are those of the columns on the screen.
      */
-    columns?: {at: number[]; up: boolean[]}[] }
+    columns?: {at: number[]; up: boolean[]; mid: number}[] }
 /** The middle of line `i`, from the middle of the text. Lines of rich text can have different heights. */
 export function lineMiddle(shaped: Shaped, i: number): number {
     const line = shaped.lines[i];
@@ -316,25 +317,34 @@ abstract class BaseShaper implements Shaper {
     protected upright = false;
     protected rtl = false;
     vertical(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped | null {
-        // (Text with images or with styles of its own stays horizontal.)
         text = capText(text);
-        if (!verticalText(text) || /[\uE000\uE002]/.test(text)) return null;
+        if (!verticalText(text)) return null;
         // As in MapLibre GL JS, the lines break where they break in horizontal text. In a column an upright glyph takes one
-        // em, and a glyph on its side its advance.
+        // em (times its "font-scale"), an image its height, and a glyph on its side its advance (`shapeImageSection`).
         // (A line in a script that the browser shapes is cut into its runs: see `runs`.)
         this.upright = true; this.rtl = RTL.test(text.match(/\p{L}/u)?.[0] ?? '');
         const h = this.shape(verticalize(text), font, maxWidthEm, spacingEm, lineHeightEm, sizePx), spacing = spacingEm * EM;
         this.upright = false;
         let v = this.columns.get(h);
         if (h.wait || v) return v ?? h;
-        let height = 0;
+        let height = 0, width = 0;
         const columns = h.lines.map(line => {
             let pen = 0;
-            const up = line.chars.map(c => !SIDEWAYS.test(c)), at = up.map((u, i) => { const p = pen; pen += (u ? EM : line.advances[i]) + spacing; return p; });
+            // (The shaper of the server has no glyphs: its images come from their characters.)
+            const gs = line.glyphs ?? line.chars.map(c => this.imageGlyph(c) ?? undefined), up = line.chars.map(c => !SIDEWAYS.test(c));
+            const at = up.map((u, i) => { const p = pen, g = gs[i]; pen += (g?.image ? g.imageHeight! : u ? EM * (g?.scale ?? 1) : line.advances[i]) + spacing; return p; });
             height = Math.max(height, pen - spacing);
-            return {at, up};
+            // As in MapLibre GL JS (`shapeLines`), a column is as wide as the line height times its largest "font-scale",
+            // and an image wider than one em at that scale widens it by the difference. The glyphs and the images of a
+            // column are centered on one axis, which an image or a larger scale moves away from the middle.
+            const k = line.scale ?? 1, wide = Math.max(0, ...gs.map(g => g?.image ? g.advance - EM * k : 0)), cw = h.lineHeight * k + wide;
+            const mid = width + EM * k + wide - Math.max(wide, EM * (k - 1)) / 2 - 7;
+            width += cw;
+            return {at, up, mid};
         });
-        this.columns.set(h, v = {...h, width: h.lines.length * h.lineHeight, height, columns});
+        // When every column is as wide as the line height, each axis is in the middle of its column.
+        if (width === h.lines.length * h.lineHeight) columns.forEach((c, i) => c.mid = (i + 0.5) * h.lineHeight);
+        this.columns.set(h, v = {...h, width, height, columns});
         return v;
     }
     /** Puts a style character before each character of the styled sections, so that a part of the text keeps its styles. */
