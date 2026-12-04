@@ -2377,7 +2377,33 @@ for (const renderer of renderers) {
         check(`[${renderer}] coalesce of images with a template with params second requests the image of the style from a URL first and draws it, and draws the template when that image does not load (#2827)`,
             fallback['drop+template'] === '#0f0' && fallback['gone+template'] === '#f60' && requested.includes('/test-2827/drop.png'), JSON.stringify({fallback, requested}));
 
-        // A sprite of the description (#495): added to the sprite of the style, its images named `id:name` in icon-image,
+                // #3089: without OffscreenCanvas, several sprite sheets are put into one canvas element of the page.
+        {
+            const p2 = await browser.newPage({viewport: {width: 600, height: 400}}), errors = [];
+            try {
+                p2.on('pageerror', e => errors.push(e.message));
+                await p2.addInitScript(() => { delete globalThis.OffscreenCanvas; });
+                await p2.route(/\/test-sprite-3089\//, route => route.request().url().endsWith('.json')
+                    ? route.fulfill({contentType: 'application/json', body: JSON.stringify({box: {x: 0, y: 0, width: 40, height: 40, pixelRatio: 1}})})
+                    : route.fulfill({contentType: 'image/png', body: solidPNG(40, [0x88, 0x00, 0xff])}));
+                await p2.goto(`${origin}/bench`);
+                const r = await p2.evaluate(async () => {
+                    const lib = await import('/dist/map-jr-gl.js'), wait = ms => new Promise(r => setTimeout(r, ms)), errs = [];
+                    const el = Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'});
+                    document.body.appendChild(el);
+                    const host = lib.createMap(el, {style: {version: 8, sources: {}, layers: []}, renderer: 'main', attribution: false, onError: e => errs.push(e.message),
+                        sprite: [{id: 'a', url: '/test-sprite-3089/a'}, {id: 'b', url: '/test-sprite-3089/b'}]});
+                    for (let i = 0; i < 40 && !host._map.hasImage('b:box'); i++) await wait(100);
+                    const out = {a: host._map.hasImage('a:box'), b: host._map.hasImage('b:box'), errs, noOffscreen: typeof OffscreenCanvas};
+                    host.destroy();
+                    return out;
+                });
+                check(`[${renderer}] without OffscreenCanvas, several sprite sheets load: hasImage is true and there is no error (#3089)`,
+                    r.a && r.b && !r.errs.length && !errors.length && r.noOffscreen === 'undefined', JSON.stringify({r, errors}));
+            } finally { await p2.close(); }
+        }
+
+// A sprite of the description (#495): added to the sprite of the style, its images named `id:name` in icon-image,
         // a relative URL is relative to the page, a sprite that does not load is an error and the other sprite is drawn,
         // and a description without it removes it.
         await page.route(/\/test-sprite-495\//, route => {
