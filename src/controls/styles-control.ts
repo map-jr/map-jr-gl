@@ -10,7 +10,7 @@ import type {StylesOptions, StyleEntry} from '../control-specs.ts';
 import type {StyleSpecification} from '../compat/compat-types.ts';
 import {applySSROverrides} from '../style/style.ts';
 import type {LayerJSON} from '../style/resolve.ts';
-import {styleFor} from '../style/markers.ts';
+import {autoDark, styleFor} from '../style/markers.ts';
 import {trustedHTML} from '../page/trusted.ts';
 
 declare const __DEV__: boolean;
@@ -300,8 +300,8 @@ export class StylesControl implements Control {
      */
     private choose(instance: MapInstance, entry: StyleEntry, scheme?: Scheme) {
         this.close(true);
-        // As colorScheme() does: once the description has had 'auto', the scheme of the system gives 'auto'.
-        const desc = instance.description, d = desc.colorScheme, system: Scheme = globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        // As colorScheme() does: once the description has had 'auto', the scheme that 'auto' gives (the system, or `darkModeSelector`) gives 'auto'.
+        const desc = instance.description, d = desc.colorScheme, system: Scheme = autoDark(instance.container, desc.darkModeSelector) ? 'dark' : 'light';
         if (d === 'auto') this.followed = true;
         const want = scheme && (this.followed && scheme === system ? 'auto' : scheme), to = want !== d ? want : undefined;
         const same = this.current(desc) === entry;

@@ -81,7 +81,9 @@ const pages = {
 };
 
 const types = {'.js': 'text/javascript', '.json': 'application/json', '.map': 'application/json'};
-let ssrPage = '', controlsPage = '';
+let ssrPage = '', controlsPage = '', darkPage = '';
+// A style whose background reads the global state `color-scheme`, for the take-over of a page that is dark by a class (#3232).
+const schemeStyle = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': ['case', ['==', ['global-state', 'color-scheme'], 'dark'], '#101010', '#f0f0f0']}}]};
 // A map whose first view the server and the browser draw the same (one colour), so a screenshot compares the controls (#1396).
 const blank = {version: 8, sources: {credited: {type: 'geojson', data: {type: 'FeatureCollection', features: []}, attribution: '<a href="https://example.com/credits">Test credits</a> &amp; more'}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#dde8d4'}}, {id: 'edge', type: 'line', source: 'credited'}]};
 const controlList = () => [navigation(), scale(), fullscreen(), geolocate(), globe(), terrain({source: 'dem'}), colorScheme()];
@@ -112,6 +114,23 @@ const server = http.createServer((req, res) => {
   window.idle = false;
   a.addEventListener('map-idle', () => { window.idle = true; });
   a.controls = [${controlNames}];
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`, 'text/html');
+        if (url.pathname === '/scheme.json') return send(JSON.stringify(schemeStyle), 'application/json');
+        // (A page that is dark by the class of its root, whatever the scheme of the browser is. Each frame of the map records the color of the center of the canvas, read in the event of the frame.)
+        if (url.pathname === '/ssrdark') return send(`<!doctype html><html class="dark"><meta charset="utf-8"><body style="margin:0">${darkPage}<script type="module">
+  const a = document.querySelector('map-jr');
+  window.frames = [];
+  const c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}), g = c.getContext('2d', {willReadFrequently: true});
+  a.addEventListener('map-render', () => {
+    const canvas = a.querySelector(':scope > canvas');
+    if (!canvas || a.querySelector('[data-map-jr-ssr]')) return;
+    g.clearRect(0, 0, 1, 1);
+    g.drawImage(canvas, canvas.width / 2, canvas.height / 2, 1, 1, 0, 0, 1, 1);
+    const p = g.getImageData(0, 0, 1, 1).data;
+    window.frames.push(p[3] ? [...p.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('') : 'empty');
+  });
   await import('/dist/element.js');
   window.ready = true;
 </script>`, 'text/html');
@@ -291,6 +310,34 @@ try {
         const want = mediaTone => ['ddd', 'lll', '-d-', '-l-', '-d-', '-l-', mediaTone, 'lll', 'ddd', 'ddd', 'lll'];
         check('browser: with darkModeSelector, the controls and the attribution of the first view are dark inside an element that matches it and light outside it, whatever the scheme of the browser is, with and without controls, and next to a first view with another selector or none',
             JSON.stringify(seen.light) === JSON.stringify(want('lll')) && JSON.stringify(seen.dark) === JSON.stringify(want('ddd')), JSON.stringify(seen));
+    }
+
+    // The take-over from the first view of renderElement on a page that is dark by the class of its root, in a light browser
+    // (#3232): darkModeSelector of the description reaches the first view and the attribute of the element, and the first view
+    // and each frame of the map show the dark scheme, so the scheme does not change when the map takes over.
+    {
+        darkPage = await renderElement({style: origin + '/scheme.json', initialView: {center: [0, 0], zoom: 2}, colorScheme: 'auto', darkModeSelector: '.dark', attribution: false},
+            {width: 300, height: 200, attributes: {style: 'width:300px;height:200px'}});
+        const written = darkPage.slice(0, darkPage.indexOf('>'));
+        let p = await open('/ssrdark', {colorScheme: 'light', javaScriptEnabled: false});
+        const shot = (await p.screenshot({clip: {x: 150, y: 100, width: 1, height: 1}})).toString('base64');
+        const first = await p.evaluate(async shot => {
+            const img = new Image();
+            img.src = 'data:image/png;base64,' + shot;
+            await img.decode();
+            const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d');
+            g.drawImage(img, 0, 0);
+            return [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
+        }, shot);
+        await p.close();
+        p = await open('/ssrdark', {colorScheme: 'light'});
+        await p.waitForFunction(() => document.querySelector('map-jr').map?.state.get().idle && !document.querySelector('[data-map-jr-ssr]') && window.frames.some(f => f !== 'empty'), null, {timeout: 60000}).catch(() => {});
+        const live = await p.evaluate(() => { const a = document.querySelector('map-jr'); return {frames: [...new Set(window.frames)], scheme: a.map?.state.get().colorScheme, dark: a.classList.contains('map-jr-dark')}; });
+        const errors = p.errors;
+        await p.close();
+        const drawn = live.frames.filter(f => f !== 'empty');
+        check('browser: on a page that is dark by a class, in a light browser, the first view of renderElement with darkModeSelector is dark and every frame of the map after the take-over is dark, so the scheme does not change',
+            written.includes(' dark-mode-selector=".dark"') && first === '101010' && drawn.length > 0 && drawn.every(f => f === '101010') && live.scheme === 'dark' && live.dark && !errors.length, JSON.stringify({written: written.slice(-120), first, live, errors}));
     }
 
     // The first view of 200 by 200 in elements of another shape and size: drawn at 1:1 and centered, cropped by a smaller

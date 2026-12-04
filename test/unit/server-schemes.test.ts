@@ -122,7 +122,10 @@ test('the two renders request each URL once and write a warning once', async () 
 test('renderElement and renderToSVG: the element has both schemes, and renderToSVG keeps the light one', async () => {
     const element = await renderElement({style: byState, colorScheme: 'auto', attribution: false, initialView: {center: [0, 0], zoom: 5}}, {width: 200, height: 200, fetch: none});
     assert.match(element, /fill="var\(--map-jr-a,#ffffff\)"/);
-    assert.match(await renderElement({style: byState, colorScheme: 'auto', attribution: false, initialView: {center: [0, 0], zoom: 5}}, {width: 200, height: 200, fetch: none, darkModeSelector: '.dark'}), /<style data-map-jr-ssr="">:is\(\.dark\) \[data-map-jr-scheme=/);
+    // (`darkModeSelector` of the description reaches the first view and the attribute of the element: #3232.)
+    const selected = await renderElement({style: byState, colorScheme: 'auto', darkModeSelector: '.dark', attribution: false, initialView: {center: [0, 0], zoom: 5}}, {width: 200, height: 200, fetch: none});
+    assert.match(selected, /<style data-map-jr-ssr="">:is\(\.dark\) \[data-map-jr-scheme=/);
+    assert.match(selected, /^<map-jr [^>]* dark-mode-selector="\.dark"/);
     const {svg} = await renderToSVG({...view, style: byState, colorScheme: 'auto'});
     assert.ok(svg.includes('fill="#ffffff"') && !svg.includes('var('));
 });

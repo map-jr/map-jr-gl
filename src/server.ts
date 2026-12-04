@@ -5,7 +5,7 @@ import {TileBuilder} from './tiles/tiles.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
 import {DEFAULT_FONT, EstimateShaper} from './labels/text.ts';
-import {dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
+import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, svgParts, joinSVG, cleanCredits} from './server/svg.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
@@ -468,7 +468,8 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
     /**
      * A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'` for
      * `<html class="dark">`. With `colorScheme: 'auto'`, the first view then shows its dark scheme inside such an element,
-     * and no longer follows the media query `prefers-color-scheme`. The picture, the attribution and the controls follow it.
+     * and no longer follows the media query `prefers-color-scheme`. The picture, the attribution and the controls follow it,
+     * as the map does with `darkModeSelector` of the description.
      */
     darkModeSelector?: string | null;
 }
@@ -516,8 +517,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     const wh = `${o.width}x${o.height}`.replace(/\W/g, '_');
     const auto = o.colorScheme === 'auto', selector = o.darkModeSelector;
     // (The selector is written into a style sheet: it has no character that ends a rule or the element, no comment, and its quotes and brackets are closed.)
-    const open = (text: string, a: string, b: string) => text.split(a).length !== text.split(b).length;
-    if (selector != null && (typeof selector !== 'string' || !selector.trim() || /[<>{}\\;@]|\/\*/.test(selector) || selector.split('"').length % 2 === 0 || selector.split("'").length % 2 === 0 || open(selector, '(', ')') || open(selector, '[', ']'))) throw new Error(`[map-jr-gl] E1425 server render: "darkModeSelector" is ${JSON.stringify(selector)}. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".`);
+    if (selector != null && badSelector(selector)) throw new Error(`[map-jr-gl] E1425 server render: "darkModeSelector" is ${JSON.stringify(selector)}. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".`);
     // With 'auto', the light and the dark scheme are rendered and written as one SVG (#1425). The two renders share their
     // requests, so the second one fetches only what the first did not; each has the whole of `timeout`. A warning that both give is written once.
     const told = new Set<string>(), warn = (message: string) => { if (!told.has(message)) { told.add(message); console.warn(message); } };
@@ -577,8 +577,6 @@ export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 
     height?: number;
     /** The credits to show, when the server must not take them from the sources of the style. */
     attribution?: string | string[];
-    /** The selector of a dark page, as `darkModeSelector` of `FirstViewOptions`. */
-    darkModeSelector?: string | null;
     /**
      * More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. The text of
      * `style` is appended to `display:block;position:relative;overflow:hidden`. A name that starts with `on` throws.
@@ -608,7 +606,7 @@ export function firstViewOptions(description: MapDescription, options: Descripti
     return {...rest, style: d.style as FirstViewOptions['style'], center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bearing: view.bearing as number, pitch: view.pitch as number, roll: view.roll as number,
         bounds: fit ? fit as LngLatBoundsInput : undefined, padding: d.initialView?.fitPadding, fitMaxZoom: d.initialView?.fitMaxZoom, width, height,
         images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: d.terrain, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily,
-        attribution: d.attribution === false ? false : attribution, colorScheme: d.colorScheme ?? 'light', globalState: d.globalState as Record<string, unknown> | null | undefined,
+        attribution: d.attribution === false ? false : attribution, colorScheme: d.colorScheme ?? 'light', darkModeSelector: d.darkModeSelector, globalState: d.globalState as Record<string, unknown> | null | undefined,
         controls: (d.controls ?? []) as ControlSpec[], locale: d.locale, label: rest.label ?? d.locale?.['Map.Title'], nonce: d.nonce, minZoom: d.minZoom, maxZoom: d.maxZoom, maxPitch: d.maxPitch, projection: d.projection as {type?: unknown} | null | undefined,
         attributionOptions: d.attribution === false ? undefined : d.attribution as AttributionOptions | undefined};
 }

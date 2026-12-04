@@ -75,6 +75,25 @@ export function withData(style: any, data: Record<string, unknown> | undefined, 
 export const isStylePair = (s: unknown): s is {light?: unknown; dark?: unknown} => !!s && typeof s === 'object' && !('layers' in s) && ('light' in s || 'dark' in s);
 /** The style for the color scheme: of a pair the value of the scheme (or the other one when it is missing), else `style` itself. */
 export const styleFor = (s: unknown, dark: boolean): unknown => isStylePair(s) ? (dark ? s.dark ?? s.light : s.light ?? s.dark) : s;
+
+// `darkModeSelector` of the description and of the first view of the server (#1425, #3232). (Here, in a file that the page
+// script, the controls and the server share, so that the two functions do not become a file of their own that the page loads.)
+const open = (text: string, a: string, b: string) => text.split(a).length !== text.split(b).length;
+/**
+ * Whether `selector` is not a selector that a style sheet can carry: it is not a string, it is empty, or it has a character
+ * that ends a rule or the element, a comment, or a quote or a bracket that is not closed.
+ */
+export const badSelector = (selector: unknown): boolean => typeof selector !== 'string' || !selector.trim() || /[<>{}\\;@]|\/\*/.test(selector)
+    || selector.split('"').length % 2 === 0 || selector.split("'").length % 2 === 0 || open(selector, '(', ')') || open(selector, '[', ']');
+/**
+ * Whether `colorScheme: 'auto'` is dark for the element `el`: with a selector that passes `badSelector`, the element or an
+ * ancestor of it matches the selector; otherwise the browser prefers a dark scheme.
+ */
+export function autoDark(el: Element, selector: unknown): boolean {
+    // (A selector that the browser cannot read counts as none: the development build reports it.)
+    if (selector != null && !badSelector(selector)) try { return !!el.closest(selector as string); } catch { /* see above */ }
+    return !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches;
+}
 export const dataTypeError = (id: string, type: string) => new Error(`[map-jr-gl] E487 data: the source "${id}" has the type "${type}", and only a GeoJSON source takes data. Use another key in "data", or another id for the source.`);
 
 /**

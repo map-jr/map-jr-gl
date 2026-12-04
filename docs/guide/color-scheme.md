@@ -82,6 +82,143 @@ On a system with a dark appearance, the map, the controls and the attribution ar
 
 The compat entry has no `colorScheme`. See [In the compat entry](#in-the-compat-entry).
 
+## Follow the dark mode of a site
+
+A site whose dark mode is a class on `<html>` passes the selector of that class as
+[`darkModeSelector`](../reference/description.md#darkmodeselector), with `colorScheme: 'auto'`. The map is then dark
+while the class is there, whatever the scheme of the browser is, and it changes when the toggle of the site adds or
+removes the class. Tailwind CSS with `darkMode: 'class'` and the color mode module of Nuxt (`@nuxtjs/color-mode`) both
+set the class `dark`.
+
+**Map Jr**
+
+```js [Map Jr]
+// The module script of a page that has <button id="theme">Dark mode</button>
+// and <div id="map" style="height: 500px"></div>.
+import {createMap} from '@map-jr/map-jr-gl';
+import {navigation} from '@map-jr/map-jr-gl/controls';
+
+createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  initialView: {center: [-74.0065, 40.7085], zoom: 13},
+  controls: [navigation()],
+  colorScheme: 'auto',
+  darkModeSelector: '.dark',
+});
+
+// The toggle of the site sets the class that Tailwind CSS reads.
+document.getElementById('theme').addEventListener('click', () => {
+  document.documentElement.classList.toggle('dark');
+});
+```
+
+**Vue**
+
+```vue [Vue]
+<script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+import {navigation} from '@map-jr/map-jr-gl/controls';
+
+const controls = [navigation()];
+const toggle = () => document.documentElement.classList.toggle('dark');
+</script>
+
+<template>
+  <button @click="toggle">Dark mode</button>
+  <div style="height: 400px">
+    <MapJr
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
+      :controls="controls"
+      color-scheme="auto"
+      dark-mode-selector=".dark"
+    />
+  </div>
+</template>
+```
+
+**Nuxt**
+
+```vue [Nuxt] uses=useColorMode
+<script setup>
+// A page of a Nuxt app whose nuxt.config.ts has
+// modules: ['@nuxtjs/color-mode', '@map-jr/map-jr-gl/nuxt'].
+const colorMode = useColorMode();
+const controls = [navigationControl()];
+const toggle = () => {
+  colorMode.preference = colorMode.value === 'dark' ? 'light' : 'dark';
+};
+</script>
+
+<template>
+  <button @click="toggle">Dark mode</button>
+  <div style="height: 400px">
+    <MapJr
+      map-style="https://styles.map-jr.org/1/elevation-zero.json"
+      :initial-view="{center: [-74.0065, 40.7085], zoom: 13}"
+      :controls="controls"
+      color-scheme="auto"
+      dark-mode-selector=".dark"
+    />
+  </div>
+</template>
+```
+
+**React**
+
+```jsx [React]
+import {MapJr} from '@map-jr/map-jr-gl/react';
+import {navigation} from '@map-jr/map-jr-gl/controls';
+
+const controls = [navigation()];
+
+export function CityMap() {
+  return (
+    <div style={{height: 400}}>
+      <button onClick={() => document.documentElement.classList.toggle('dark')}>
+        Dark mode
+      </button>
+      <MapJr
+        mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+        initialView={{center: [-74.0065, 40.7085], zoom: 13}}
+        controls={controls}
+        colorScheme="auto"
+        darkModeSelector=".dark"
+      />
+    </div>
+  );
+}
+```
+
+**`<map-jr>`**
+
+```html [<map-jr>]
+<button id="theme">Dark mode</button>
+<map-jr
+  map-style="https://styles.map-jr.org/1/elevation-zero.json"
+  center="-74.0065,40.7085"
+  zoom="13"
+  color-scheme="auto"
+  dark-mode-selector=".dark"
+  style="height: 400px"
+></map-jr>
+<script type="module">
+  import '@map-jr/map-jr-gl/element';
+
+  document.getElementById('theme').addEventListener('click', () => {
+    document.documentElement.classList.toggle('dark');
+  });
+</script>
+```
+
+- A site that marks its dark mode with an attribute passes a selector of the attribute, such as
+  `'[data-theme="dark"]'`. A list of selectors, such as `'.dark, [data-theme="dark"]'`, also works.
+- The [first view of the server](server-rendering.md#follow-the-color-scheme-of-the-browser) reads the same field. A
+  page that renders the map on the server therefore shows the same scheme before and after the map takes over.
+- The control `colorScheme()` changes the map only. On such a page, it sets the scheme opposite to the class, and the
+  next click sets `'auto'` again (see [`colorScheme()`](../reference/controls.md#colorscheme)). To switch the whole
+  site, give the site its own toggle, as above.
+
 ## Let the user switch the scheme
 
 The control `colorScheme()` of `@map-jr/map-jr-gl/controls` is a button that switches the map between light and dark.

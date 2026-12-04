@@ -2077,6 +2077,14 @@ The text of every label that the map places at one time must fit in one glyph at
 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so some labels are not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.
 ```
 
+## E3232
+
+`Warning` `Main API` `Development build only`
+
+```text
+darkModeSelector: <selector> is not a CSS selector that the map and the first view of the server can read, so colorScheme 'auto' follows prefers-color-scheme of the browser. Write a selector without <, >, {, }, ;, @, \ or a comment, for example ".dark".
+```
+
 ## E10017
 
 `Warning` `Both entries`
@@ -2659,6 +2667,14 @@ The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribu
 
 ```text
 <where>: ["get", "<property>"] has no value here. "<property>" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.
+```
+
+## E13232
+
+`Warning` `Main API` `Development build only`
+
+```text
+darkModeSelector has an effect only with colorScheme: 'auto', and colorScheme is <scheme>, so the map ignores the selector. Write colorScheme: 'auto', or remove darkModeSelector.
 ```
 
 ## E20017

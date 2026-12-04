@@ -422,7 +422,7 @@ passes its description once: `renderFirstView(firstViewOptions(description))`. T
 [`renderElement`](#renderelement) and the Vue component do:
 
 - the view: `initialView` and `view`, with the `bounds` of `initialView` when `view` is not set;
-- the content: `style`, `images`, `sources`, `layers`, `terrain`, `sprite`, `data`, `fontFamily`, `colorScheme` and
+- the content: `style`, `images`, `sources`, `layers`, `terrain`, `sprite`, `data`, `fontFamily`, `colorScheme`, `darkModeSelector` and
   `globalState`;
 - the first view: `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution`.
 
@@ -462,7 +462,7 @@ Returns the markup of the element `<map-jr>` of `@map-jr/map-jr-gl/element`, wit
 The element has an attribute for each field of the description that has one. The page sets each other field, such
 as `layers`, `data` or a style object, as a property of the element, with the same value. The render uses `style`,
 the view of `view` or `initialView`, `sources`, `layers`, `terrain`, `sprite`, `data`, `images`, `fontFamily`,
-`colorScheme`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution` of the description,
+`colorScheme`, `darkModeSelector`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution` of the description,
 so the first view has its controls (see [`renderFirstView`](#renderfirstview)).
 
 The element has no attribute for `bounds`. When `initialView` has `bounds` and the description has no `view`, the
@@ -483,7 +483,6 @@ the first view, and the console of the server has the error.
 | `width` | `number` | `800` | The width in CSS pixels that the element has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | | The credits to show, when the server must not take them from the sources of the style. |
-| `darkModeSelector` | `string \| null` | | The selector of a dark page, as `darkModeSelector` of `FirstViewOptions`. |
 | `attributes` | `Record<string, string>` | | More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. |
 <!-- ref:ElementRenderOptions:end -->
 
@@ -580,13 +579,12 @@ the first view, writes the error to the console of the server, and emits it as `
 | `allowHosts` | `string[]` | | The host names that the render can request, as `allowHosts` of `renderToSVG`. |
 | `tileZoomOffset` | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. |
 | `label` | `string` | the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'` | The `aria-label` of the SVG, as `label` of `renderToSVG`. |
-| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the map while the page is dark, for example `'.dark'`, as `darkModeSelector` of `renderFirstView`. |
 <!-- ref:MapJrSSROptions:end -->
 
 The prop `:attribution="false"` overrides `attribution` and shows none.
 
 The render uses the props `map-style`, `initial-view`, `view`, `sources`, `layers`, `terrain`, `sprite`, `data`,
-`images`, `font-family`, `color-scheme`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`, `max-pitch`,
+`images`, `font-family`, `color-scheme`, `dark-mode-selector`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`, `max-pitch`,
 `projection` and `attribution`, including `fitPadding` and `fitMaxZoom` of `initial-view`.
 
 The React component of `@map-jr/map-jr-gl/react` has the prop `firstView`: `html` of the result of `renderFirstView`. The

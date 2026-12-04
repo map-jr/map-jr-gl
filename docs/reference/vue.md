@@ -59,6 +59,7 @@ new `key`.
 | `cursor` | `string \| null` | | The CSS cursor over the map. |
 | `cooperativeGestures` | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls. |
 | `colorScheme` | `ColorScheme \| null` | `'light'` | The color scheme of the controls, the popup and the attribution, for `v-model:color-scheme`. |
+| `darkModeSelector` | `string \| null` | | A CSS selector that matches the map or an ancestor of it while the page is dark, for example `'.dark'`. |
 | `locale` | `Record<string, string> \| null` | | The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. |
 | `padding` | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the map that the view keeps free: one number, or `{top, right, bottom, left}`. |
 | `controls` | `ControlSpec[] \| null` | | Controls from `@map-jr/map-jr-gl/controls`, for example `[navigation(), scale()]`. |
@@ -80,7 +81,7 @@ new `key`.
 
 `mapStyle` sets the field [`style`](description.md#style) of the description. A Vue element reserves the name
 `style` for its CSS. With `{light, dark}`, the map draws the style that matches
-[`colorScheme`](description.md#colorscheme-and-oncolorschemechange): `'auto'` follows `prefers-color-scheme` of the
+[`colorScheme`](description.md#colorscheme-and-oncolorschemechange): `'auto'` follows `dark-mode-selector` or else `prefers-color-scheme` of the
 browser, and the map loads the other style when the scheme changes. The component sees a change inside a reactive style object, such as
 `style.layers[4].paint['fill-color'] = '#d6453d'`.
 

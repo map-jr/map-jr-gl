@@ -208,8 +208,8 @@ live map shows. A render that is larger than the element costs bytes for the par
 With `colorScheme: 'auto'`, the first view has the light and the dark scheme of the style in one SVG, and the browser
 shows the one that fits its color scheme from the first paint. The schemes are the two styles of a pair
 `{light, dark}`, or one style that reads the global state `color-scheme`
-(see [Color scheme](color-scheme.md)). The Vue component and `renderElement` pass the `colorScheme` of the
-description, and no option is needed.
+(see [Color scheme](color-scheme.md)). The Vue component and `renderElement` pass the `colorScheme` and the
+`darkModeSelector` of the description, and no option is needed.
 
 **Map Jr**
 
@@ -242,7 +242,9 @@ these four pairs on one laptop.
 
 - A page that sets its scheme with a class, and not from the browser, passes the selector of its dark state:
   `darkModeSelector: '.dark'` shows the dark scheme of the picture, the attribution and the controls inside an element
-  with the class `dark`.
+  with the class `dark`. Set it as [`darkModeSelector`](../reference/description.md#darkmodeselector) of the
+  description: `firstViewOptions`, `renderElement` and the Vue component pass it to the first view, and the map in the
+  browser follows the same selector.
 - A page that writes its styles into the head or into a style sheet uses `css` and `markup` of the result in place of
   `html` (see [`css` and `markup`](../reference/server.md#css-and-markup)). The rules belong to this render: they
   change when the style or the view changes.
@@ -287,8 +289,8 @@ Without the helper, pass these fields to `renderFirstView` by hand.
 - With `colorScheme: 'auto'`, the style sheet follows the color scheme of the browser, or `darkModeSelector` when the
   options have it, and the control `colorScheme()` has both icons, of which the browser shows one. The picture has
   both schemes (see [Follow the color scheme of the browser](#follow-the-color-scheme-of-the-browser)). The map in the
-  browser follows the color scheme of the browser for `'auto'`, so on a page whose class and browser differ, the
-  controls change their colors when the map takes over.
+  browser follows the same [`darkModeSelector`](../reference/description.md#darkmodeselector) of the description, so
+  on a page whose class and browser differ, the scheme does not change when the map takes over.
 - With a [Content Security Policy](loading.md#content-security-policy), pass the `nonce` of the description. The
   position and size of the picture and of the credits are rules of a style sheet that has the nonce. Without a `nonce`,
   they are `style` attributes, which a policy with `style-src` and no `'unsafe-inline'` blocks. The element
