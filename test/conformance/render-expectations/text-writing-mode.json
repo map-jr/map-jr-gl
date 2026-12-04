@@ -1,10 +1,9 @@
 {
   "label": "text-writing-mode",
   "decision": "later",
-  "issue": 1009,
-  "reason": "Vertical text is drawn as in MapLibre GL JS, with two exceptions. Arabic in a column is shaped by the browser with its own font, as in horizontal text (#1733), so its glyphs differ while the columns and their order agree. An image inside vertical text (`format` with `image`) leaves the text horizontal.",
+  "issue": 3074,
+  "reason": "An image inside vertical text (`format` with `image`) and a section with its own `font-scale` leave the text horizontal: `vertical()` in src/labels/text.ts returns null for such text, because the drawing of columns in src/engine/gl.ts places neither images nor scaled glyphs.",
   "tests": [
-    "text-writing-mode/point_label/cjk-arabic-vertical-mode",
     "text-field/formatted-images-vertical"
   ]
 }
