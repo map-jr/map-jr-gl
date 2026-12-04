@@ -192,11 +192,21 @@ jobs:
         with:
           name: results-safari
           path: results
-      # After the upload: a benchmark of Safari on macOS that did not finish fails the job (#704). The simulator is
-      # left out, because it does not start in each run.
-      - name: Fail when a benchmark did not finish
+      # After the upload: the job fails when a benchmark of Safari on macOS did not finish (#704), and when no step wrote
+      # a table of benchmark results (#2220), with the reason in the summary. The simulator is left out, because it does
+      # not start in each run.
+      - name: Fail when a benchmark did not finish or no results were written
+        if: always()
         run: |
-          if ls results/darwin-safari*-failed.txt >/dev/null 2>&1; then cat results/darwin-safari*-failed.txt; echo "::error::a benchmark of Safari did not finish"; exit 1; fi
+          fail=0
+          if ls results/darwin-safari*-failed.txt >/dev/null 2>&1; then cat results/darwin-safari*-failed.txt; echo "::error::a benchmark of Safari did not finish"; fail=1; fi
+          if ! grep -qs '^| ' results/darwin-safari*.md; then
+            echo "::error::no step of the Safari job wrote benchmark results"
+            echo "### The Safari job has no benchmark results" >> "$GITHUB_STEP_SUMMARY"
+            echo "No file \`results/darwin-safari*.md\` has a table of results, so the job fails. The reason is in the log of the steps above (for example a session that did not start)." >> "$GITHUB_STEP_SUMMARY"
+            fail=1
+          fi
+          exit $fail
   publish:
     needs: [bench, tests, safari]
     if: ${{ always() && !inputs.safari_only }}

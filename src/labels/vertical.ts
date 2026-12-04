@@ -1,0 +1,61 @@
+// Vertical text (`text-writing-mode` with "vertical"): the code that only a map with such a layer and upright text needs.
+// It is the part `vertical` of the worker, which loads on demand (see parts.ts and `vertical` in text.ts). `vertical` runs as a
+// method of the shaper (`fn.call(this, ...)`), and the build gives each `this.name` the same short name in every file.
+import {EM, RTL, RUNS, UPRIGHT, graphemes, type Glyph, type Shaped} from './text.ts';
+
+const NEUTRAL = /[\xA7\xA9\xAE\xB1\xBC-\xBE\xD7\xF7\u2016\u2020\u2021\u2030\u2031\u203B\u203C\u2042\u2047-\u2049\u2051\u2100-\u218F\u221E\u2234\u2235\u2300-\u2307\u230C-\u231F\u2324-\u2328\u232B\u237D-\u239A\u23BE-\u23CD\u23CF\u23D1-\u23DB\u23E2-\u2422\u2424-\u24FF\u25A0-\u2619\u2620-\u2767\u2776-\u2793\u2B12-\u2B2F\u2B50-\u2B59\u2BB8-\u2BEB\u3000-\u303F\u30A0-\u30FF\uE000-\uF8FF\uFE30-\uFE6F\uFF00-\uFFEF\uFFFC\uFFFD]/;
+// The punctuation that has a vertical form, and that form at the same place of the second string (`verticalizedCharacterMap`).
+const PUNCT = '!#$%&()*+,-./:;<=>?@[\\]^_`{|}~¢£¥¦¬¯–—‘’“”…⋯‧₩、。〈〉《》「」『』【】〔〕〖〗！（），－．：；＜＞？［］＿｛｜｝｟｠｡｢｣';
+const PUNCT_V = '︕＃＄％＆︵︶＊＋︐︲・／︓︔︿＝﹀︖＠﹇＼﹈＾︳｀︷―︸～￠￡￥￤￢￣︲︱﹃﹄﹁﹂︙︙・￦︑︒︿﹀︽︾﹁﹂﹃﹄︻︼︹︺︗︘︕︵︶︐︲・︓︔︿﹀︖﹇﹈︳︷―︸︵︶︒﹁﹂';
+/** Arabic: in a column, as in MapLibre GL JS, it lies on its side like whitespace. */
+const SIDEWAYS = /[\s\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+/**
+ * The parts of a line of vertical text that has a script the browser shapes: each run of right-to-left text is one part,
+ * which lies on its side in the column, and each other character is a part of its own. When the text starts with a
+ * right-to-left letter, the runs go in the reverse order, as the bidirectional algorithm of MapLibre GL JS puts them.
+ */
+export function runs(text: string, rtl: boolean): string[] {
+    const segments = text.split(RUNS).filter(p => p);
+    return (rtl ? segments.reverse() : segments).flatMap(p => RTL.test(p) ? [p] : graphemes(p));
+}
+/**
+ * Punctuation in the vertical form where its neighbors are not letters that lie on their side, as MapLibre GL JS does
+ * (`verticalizePunctuation`): "（" becomes "︵".
+ */
+function verticalize(text: string): string {
+    const cs = Array.from(text), sideways = (c?: string) => c !== undefined && !PUNCT.includes(c) && !UPRIGHT.test(c) && !NEUTRAL.test(c);
+    return cs.map((c, i) => { const k = PUNCT.indexOf(c); return k >= 0 && !sideways(cs[i - 1]) && !sideways(cs[i + 1]) ? PUNCT_V[k] : c; }).join('');
+}
+
+
+/** The text in columns (see `Shaped.columns`); `this` is the shaper. */
+export function vertical(this: any, text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped | null {
+    // As in MapLibre GL JS, the lines break where they break in horizontal text. In a column an upright glyph takes one
+    // em (times its "font-scale"), an image its height, and a glyph on its side its advance (`shapeImageSection`).
+    // (A line in a script that the browser shapes is cut into its runs: see `runs`.)
+    this.upright = true; this.rtl = RTL.test(text.match(/\p{L}/u)?.[0] ?? '');
+    const h: Shaped = this.shape(verticalize(text), font, maxWidthEm, spacingEm, lineHeightEm, sizePx), spacing = spacingEm * EM;
+    this.upright = false;
+    let v: Shaped | undefined = this.columns.get(h);
+    if (h.wait || v) return v ?? h;
+    let height = 0, width = 0;
+    const columns = h.lines.map(line => {
+        let pen = 0;
+        // (The shaper of the server has no glyphs: its images come from their characters.)
+        const gs = line.glyphs ?? line.chars.map((c): Glyph | undefined => this.imageGlyph(c) ?? undefined), up = line.chars.map(c => !SIDEWAYS.test(c));
+        const at = up.map((u, i) => { const p = pen, g = gs[i]; pen += (g?.image ? g.imageHeight! : u ? EM * (g?.scale ?? 1) : line.advances[i]) + spacing; return p; });
+        height = Math.max(height, pen - spacing);
+        // As in MapLibre GL JS (`shapeLines`), a column is as wide as the line height times its largest "font-scale",
+        // and an image wider than one em at that scale widens it by the difference. The glyphs and the images of a
+        // column are centered on one axis, which an image or a larger scale moves away from the middle.
+        const k = line.scale ?? 1, wide = Math.max(0, ...gs.map(g => g?.image ? g.advance - EM * k : 0)), cw = h.lineHeight * k + wide;
+        const mid = width + EM * k + wide - Math.max(wide, EM * (k - 1)) / 2 - 7;
+        width += cw;
+        return {at, up, mid};
+    });
+    // When every column is as wide as the line height, each axis is in the middle of its column.
+    if (width === h.lines.length * h.lineHeight) columns.forEach((c, i) => c.mid = (i + 0.5) * h.lineHeight);
+    this.columns.set(h, v = {...h, width, height, columns});
+    return v;
+}
