@@ -65,10 +65,10 @@
     },
     {
       "area": "Properties of the MapLibre style specification",
-      "passing": 235,
+      "passing": 237,
       "total": 244,
       "maplibre": 233,
-      "both": 231,
+      "both": 233,
       "plus": 5,
       "plusNames": [
         "fill-layer-blend",
@@ -111,10 +111,10 @@
     },
     {
       "area": "MapLibre render tests, the same",
-      "passing": 1610,
+      "passing": 1611,
       "total": 1758,
       "maplibre": 1758,
-      "both": 1610,
+      "both": 1611,
       "plus": 0,
       "details": {
         "text": "Render tests",
