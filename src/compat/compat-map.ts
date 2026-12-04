@@ -387,7 +387,7 @@ export class Map extends CoreMap {
     /**
      * As in MapLibre GL JS, the map calls the function before a frame in which the camera changed and draws the camera
      * that it returns, when the map draws on the main thread (`renderer: 'main'`). With the worker renderer the map does
-     * not apply what the function returns, and it warns once when the function changes the camera.
+     * not apply what the function returns during a movement, goes to that camera when the movement ends, and warns once when the function changes the camera.
      */
     setTransformCameraUpdate(fn?: ((tr: CameraLike) => CameraChanges | undefined) | null) {
         this.cameraUpdate = typeof fn == 'function' ? fn : undefined;
@@ -397,6 +397,7 @@ export class Map extends CoreMap {
         if (this.cameraUpdate && !this.recent) {
             this.recent = [];
             this.on('move', () => this.checkCameraUpdate());
+            this.on('moveend', () => this.endCameraUpdate());
         }
         return this;
     }
@@ -410,6 +411,21 @@ export class Map extends CoreMap {
             t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch, r.roll);
             this.drawn = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
         } : null;
+    }
+    /**
+     * With the worker renderer, the map goes to the camera that the function returns when a movement ends (#1962): a
+     * controlled react-map-gl map whose `onMove` changed the camera calls `jumpTo` only while the map does not move.
+     */
+    private endCameraUpdate() {
+        const fn = this.cameraUpdate;
+        if (!fn || this.mainThread) return;
+        const c = this.getCenter(), t = {zoom: this.getZoom(), bearing: this.getBearing(), pitch: this.getPitch()};
+        let r: CameraChanges | undefined;
+        try { r = fn({center: c, ...t, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}); } catch { return; }
+        if (!r || typeof r != 'object') return;
+        const [lng, lat] = r.center ? toLngLat(r.center as LngLatLike) : [c.lng, c.lat], far = (a: number | undefined, b: number) => typeof a == 'number' && Math.abs(a - b) > 1e-9;
+        if (far(lng, c.lng) || far(lat, c.lat) || far(r.zoom, t.zoom) || far(r.bearing, t.bearing) || far(r.pitch, t.pitch))
+            this.jumpTo({center: [lng, lat], zoom: r.zoom, bearing: r.bearing, pitch: r.pitch});
     }
     /** The camera that the last frame drew after the function of `setTransformCameraUpdate` changed it. */
     declare private drawn?: number[];
