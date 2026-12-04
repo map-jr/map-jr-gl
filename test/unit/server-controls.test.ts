@@ -83,8 +83,10 @@ test('renderFirstView and renderElement put the controls into the first view; wi
     const plain = (await renderFirstView(view)).html;
     assert.doesNotMatch(plain, /<style|ctrl-/);
     assert.match(plain, /<div data-map-jr-ssr="" style="position:absolute;right:0;bottom:0/);
-    const withControls = (await renderFirstView({...view, controls: [navigation(), scale()]})).html;
-    assert.match(withControls, /^<div data-map-jr-ssr="" style="position:absolute;inset:0;overflow:hidden"><svg[^>]*data-map-jr-ssr/);
+    const parts = await renderFirstView({...view, controls: [navigation(), scale()]}), withControls = parts.html;
+    // The style sheet of the controls is `css`, and `html` has it in one <style> element in front of the markup (#1425).
+    assert.match(parts.markup, /^<div data-map-jr-ssr="" style="position:absolute;inset:0;overflow:hidden"><svg[^>]*data-map-jr-ssr/);
+    assert.equal(withControls, `<style data-map-jr-ssr="">${parts.css}</style>${parts.markup}`);
     assert.match(withControls, /map-jr-ctrl-zoom-in/);
     assert.match(withControls, /<a href="https:\/\/example.com" target="_blank" rel="noopener noreferrer">credits<\/a>/);
     const element = await renderElement({style, initialView: {center: [0, 0], zoom: 4}, controls: [navigation()], nonce: 'n1', locale: {'NavigationControl.ZoomOut': 'Dezoomer'}}, {width: 600, height: 400, attribution: 'Credits'});

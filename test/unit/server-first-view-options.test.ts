@@ -53,7 +53,7 @@ test('renderFirstView returns the HTML and the URLs of the tiles that renderToSV
     const tiled = {version: 8, sources: {v: {type: 'vector', tiles: ['https://tiles.example.com/{z}/{x}/{y}.pbf']}}, layers: [{id: 'w', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-color': '#0af'}}]};
     const o = {style: tiled, center: [0, 0] as [number, number], zoom: 1, width: 256, height: 256, fetch: async () => new Response(new Uint8Array())} as any;
     const first = await renderFirstView(o);
-    assert.deepEqual(Object.keys(first).sort(), ['html', 'tiles']);
+    assert.deepEqual(Object.keys(first).sort(), ['css', 'html', 'markup', 'tiles']);
     assert.match(first.html, /^<div data-map-jr-ssr=""/);
     assert.ok(first.tiles.length > 0 && first.tiles.every(t => t.startsWith('https://tiles.example.com/1/')), first.tiles.join());
     assert.deepEqual(first.tiles, (await renderToSVG(o)).tiles);

@@ -22,11 +22,12 @@ const wide = {file: new URL('../public/home-first-paint-wide.svg', import.meta.u
 const smallDark = {file: new URL('../public/home-first-paint-dark.svg', import.meta.url), width: 1000, height: 1000};
 const wideDark = {file: new URL('../public/home-first-paint-wide-dark.svg', import.meta.url), width: 2560, height: 1600};
 const styleUrl = 'https://styles.map-jr.org/1/elevation-zero.json';
-const render = async ({width, height}, controls, colorScheme = 'light') => (await renderFirstView({
+// (A render gives `markup`, the picture and the layer of controls, and `css`, the style sheet of the controls.)
+const render = async ({width, height}, controls, colorScheme = 'light') => renderFirstView({
     // The first view (`firstCamera` of app/utils/home-scenes.ts, with the first style of the demo "styles").
     style: styleUrl, center: [8.33, 47.03], zoom: 10.6, width, height,
     colorScheme, timeout: 120000, requestTimeout: 30000, ...(controls && {controls: [navigation(), scale()]}),
-})).html;
+});
 // The SVG and the credits that come after it. The SVG is taken out of the box that the renderer puts around it, and its root gets the
 // style `place` in place of the placement of the renderer (#1427); the lines below replace `place` with their own.
 const place = 'position:absolute;inset:0;width:100%;height:100%';
@@ -44,17 +45,17 @@ const [a, narrow, b, aDark, narrowDark, bDark, smallPictureDark] = await Promise
     render(small, true), render({width: 390, height: small.height}, true), render(wide),
     render(small, true, 'dark'), render({width: 390, height: small.height}, true, 'dark'), render(wide, false, 'dark'), render(smallDark, false, 'dark'),
 ]);
-const inline = split(a);
+const inline = split(a.markup);
 if (!inline.svg.includes(`style="${place}"`)) throw new Error('[map-jr-gl site] first-paint: the style of the SVG root is not the one that this script replaces.');
 // The controls markup of a render: its style sheet and its layer. The compact form has a few more rules (the width of the credits).
-const layer = html => { const rest = split(html).credits, style = /<style[^>]*>([\s\S]*?)<\/style>/.exec(rest); return {css: style?.[1].split('\n') ?? [], html: rest.replace(/<style[\s\S]*?<\/style>/, '')}; };
+const layer = made => ({css: made.css ? made.css.split('\n') : [], html: split(made.markup).credits});
 const regular = layer(a), compact = layer(narrow), regularDark = layer(aDark), compactDark = layer(narrowDark);
 // The style sheet has the dark rules already (under `.map-jr-dark`), so the dark layers need no more rules than the light ones.
 const css = [...regular.css, ...compact.css.filter(line => !regular.css.includes(line))].join('\n');
 const sheetOf = layers => layers.flatMap(one => one.css).join('\n');
 if (sheetOf([regularDark, compactDark]) !== sheetOf([regular, compact])) throw new Error('[map-jr-gl site] first-paint: the style sheet of the dark controls differs from the light one.');
 // A picture without the root style and without the marker of the server renderer, for a background image.
-const file = html => split(html).svg.replace(`style="${place}"`, '').replace(' data-map-jr-ssr=""', '');
+const file = made => split(made.markup).svg.replace(`style="${place}"`, '').replace(' data-map-jr-ssr=""', '');
 const centred = `position:absolute;left:50%;top:50%;width:${small.width}px;height:${small.height}px;margin:-${small.height / 2}px 0 0 -${small.width / 2}px;max-width:none`;
 const files = new Map([
     [small.file, `<div class="home-first-small">${inline.svg.replace(`style="${place}"`, `style="${centred}"`)}</div><style>${css}</style><div class="home-first-small-dark" role="img" aria-label="Map"></div>`

@@ -7,8 +7,8 @@ import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels
 import {DEFAULT_FONT, EstimateShaper} from './labels/text.ts';
 import {dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, svgParts, joinSVG, cleanCredits} from './server/svg.ts';
-import {mergeSchemes} from './server/schemes.ts';
-import {controlsMarkup} from './server/server-controls.ts';
+import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
+import {controlsParts} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
 import type {AttributionOptions, ColorScheme, ControlSpec, MapDescription, SpriteInput} from './page/host.ts';
 import {unset, type Given} from './page/unset.ts';
@@ -256,24 +256,6 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
 }
 
 /**
- * A `fetch` that makes each GET request of a URL once and gives every caller its own response, for the two renders of
- * `colorScheme: 'auto'`. A response keeps its `url`, which the check of `allowHosts` reads.
- */
-function sharedFetch(fetchFn: typeof fetch): typeof fetch {
-    const made = new Map<string, Promise<{bytes: ArrayBuffer; status: number; statusText: string; headers: Headers; url: string}>>();
-    return (input, init) => {
-        if (init?.method && init.method !== 'GET' || typeof input !== 'string' && !(input instanceof URL)) return fetchFn(input, init);
-        const url = String(input);
-        let one = made.get(url);
-        if (!one) made.set(url, one = fetchFn(input, init).then(async r => ({bytes: await r.arrayBuffer(), status: r.status, statusText: r.statusText, headers: r.headers, url: r.url})));
-        return one.then(r => {
-            const res = new Response([101, 204, 205, 304].includes(r.status) ? null : r.bytes, {status: r.status, statusText: r.statusText, headers: r.headers});
-            return r.url ? Object.defineProperty(res, 'url', {value: r.url}) : res;
-        });
-    };
-}
-
-/**
  * Renders the first frame of a map as SVG without a browser, for server-side rendering, a static export or a social image.
  * @returns A promise of the SVG, the URLs of the tiles and the credits. It rejects when the style or a limit of the options fails.
  */
@@ -292,7 +274,7 @@ function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined,
 let warnedPitch = false;
 
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
-async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message)): Promise<RenderResult & {parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
+async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared): Promise<RenderResult & {parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
     if (!o.bounds && (o.center == null || o.zoom == null)) throw new Error(`[map-jr-gl] ${o.center == null && o.zoom == null ? 'E1640 server render: the options have no "center" and no "zoom"' : o.center == null ? 'E11640 server render: the options have "zoom" but no "center"' : 'E21640 server render: the options have "center" but no "zoom"'}, and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".`);
@@ -304,7 +286,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     const dz = o.tileZoomOffset ?? 0;
     if (!Number.isInteger(dz)) throw new Error(`[map-jr-gl] E985 tileZoomOffset: ${dz} is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.`);
-    const fetchFn = limitedFetch(o, o.fetch ?? ((...a) => fetch(...a)));
+    const limited = limitedFetch(o, o.fetch ?? ((...a) => fetch(...a))), fetchFn = shared ? sharedFetch(limited, shared) : limited;
     // (`sources`, `layers` and `data` are added to the style. A style from a URL is fetched here, to add them to it and to read its images.)
     let given = styleFor(o.style, o.colorScheme === 'dark'), base: string | undefined;
     const adds = !!(o.sources || o.layers || o.terrain !== undefined || o.sprite?.length);
@@ -488,26 +470,23 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
      * `<html class="dark">`. With `colorScheme: 'auto'`, the first view then shows its dark scheme inside such an element,
      * and no longer follows the media query `prefers-color-scheme`. It changes the picture of the map only.
      */
-    darkSelector?: string | null;
-    /**
-     * Where the CSS rule of the dark scheme goes with `colorScheme: 'auto'`. `'inline'` writes it into a `<style>` element
-     * of `html`. `'separate'` leaves it out of `html` and returns it as `css`, for the style sheet or the head of the page.
-     * @default 'inline'
-     */
-    schemeCSS?: 'inline' | 'separate';
+    darkModeSelector?: string | null;
 }
 
 /** The result of `renderFirstView`. */
 export interface FirstViewResult {
-    /** The HTML of the first view: put it into the element of the map. */
+    /** The HTML of the first view: put it into the element of the map. It is a `<style>` element with `css`, when there is any, and then `markup`. */
     html: string;
+    /**
+     * The CSS rules of the first view, for a page that writes them into its head or a style sheet and puts `markup`
+     * into the element: the rule of the dark scheme with `colorScheme: 'auto'`, the style sheet of the controls with
+     * `controls`, and the positions with a `nonce`. It is `''` when the first view has no rule.
+     */
+    css: string;
+    /** The HTML of the first view without its `<style>` element, for a page that uses `css`. */
+    markup: string;
     /** The URLs of the tiles of the view, as `tiles` of `RenderResult`. Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. */
     tiles: string[];
-    /**
-     * With `schemeCSS: 'separate'`: the CSS rule of the dark scheme of this first view, which `html` then does not have.
-     * It is `''` when `colorScheme` is not `'auto'` or the two schemes do not differ.
-     */
-    css?: string;
 }
 
 /**
@@ -535,18 +514,20 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         return `class="map-jr-ssr-${key}"`;
     };
     const wh = `${o.width}x${o.height}`.replace(/\W/g, '_');
-    const auto = o.colorScheme === 'auto', selector = o.darkSelector;
-    if (selector != null && (typeof selector !== 'string' || !selector.trim() || /[<>{}]/.test(selector))) throw new Error(`[map-jr-gl] E1425 server render: "darkSelector" is ${JSON.stringify(selector)}. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkSelector: ".dark".`);
+    const auto = o.colorScheme === 'auto', selector = o.darkModeSelector;
+    // (The selector is written into a style sheet: it has no character that ends a rule or the element, no comment, and its quotes and brackets are closed.)
+    const open = (text: string, a: string, b: string) => text.split(a).length !== text.split(b).length;
+    if (selector != null && (typeof selector !== 'string' || !selector.trim() || /[<>{}\\;@]|\/\*/.test(selector) || selector.split('"').length % 2 === 0 || selector.split("'").length % 2 === 0 || open(selector, '(', ')') || open(selector, '[', ']'))) throw new Error(`[map-jr-gl] E1425 server render: "darkModeSelector" is ${JSON.stringify(selector)}. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".`);
     // With 'auto', the light and the dark scheme are rendered and written as one SVG (#1425). The two renders share their
     // requests, so the second one fetches only what the first did not; each has the whole of `timeout`. A warning that both give is written once.
     const told = new Set<string>(), warn = (message: string) => { if (!told.has(message)) { told.add(message); console.warn(message); } };
-    if (auto) o = {...o, fetch: sharedFetch(o.fetch ?? ((...a) => fetch(...a)))};
+    const shared: Shared | undefined = auto ? new Map() : undefined;
     const rootAttrs = `data-map-jr-ssr="" preserveAspectRatio="xMidYMid slice" ${st(o.bounds ? 'p' : 'p' + wh, `position:absolute;${o.bounds ? 'inset:0;width:100%;height:100%' : `left:50%;top:50%;width:max(100%,${o.width}px);height:max(100%,${o.height}px);transform:translate(-50%,-50%)`};max-width:none;max-height:none`)}`;
-    const made = await renderView(o, rootAttrs, warn);
+    const made = await renderView(o, rootAttrs, warn, shared);
     let scope = '', rule = '';
     // (A global state `color-scheme` of the options sets both schemes of one style, so the second render would be the first.)
     if (auto && (o.globalState?.['color-scheme'] == null || isStylePair(o.style))) {
-        const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn), merged = mergeSchemes(made.parts, dark.parts);
+        const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn, shared), merged = mergeSchemes(made.parts, dark.parts);
         made.svg = merged.svg;
         made.tiles = [...new Set([...made.tiles, ...dark.tiles])];
         made.attribution = [...new Set([...made.attribution, ...dark.attribution])];
@@ -556,24 +537,27 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
             for (let i = 0; i < merged.dark.length; i++) h = Math.imul(h ^ merged.dark.charCodeAt(i), 0x01000193);
             const at = `[data-map-jr-scheme="${(h >>> 0).toString(36)}"]`;
             scope = ` ${at.slice(1, -1)}`;
-            rule = selector ? `${selector.trim()} ${at}{${merged.dark}}` : `@media (prefers-color-scheme:dark){${at}{${merged.dark}}}`;
+            rule = selector ? `:is(${selector.trim()}) ${at}{${merged.dark}}` : `@media (prefers-color-scheme:dark){${at}{${merged.dark}}}`;
         }
     }
-    const separate = o.schemeCSS === 'separate', css = separate ? {css: rule} : {};
     made.svg = `<div data-map-jr-ssr=""${scope} ${st('w', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
-    // (Without a `nonce` the sheet is empty, and the element has only the rule of the dark scheme.)
-    const first = () => { const text = sheet.join('') + (separate ? '' : rule); return text ? `<style data-map-jr-ssr=""${o.nonce ? ` nonce="${escapeXML(o.nonce)}"` : ''}>${text}</style>` : ''; };
+    // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
+    const result = (markup: string, more = ''): FirstViewResult => {
+        const css = sheet.join('') + rule + more;
+        return {tiles, css, markup, html: (css ? `<style data-map-jr-ssr=""${o.nonce ? ` nonce="${escapeXML(o.nonce)}"` : ''}>${css}</style>` : '') + markup};
+    };
     const raw = o.attribution === false ? false : [o.attribution ?? made.attribution].flat();
     const {tiles} = made;
     if (o.controls) {
-        return {tiles, ...css, html: first() + made.svg + controlsMarkup({controls: o.controls, ...made.view, width: o.width, colorScheme: o.colorScheme ?? 'light', locale: o.locale, nonce: o.nonce, minZoom: o.minZoom, maxZoom: o.maxZoom,
-            projection: o.projection, terrain: !!o.terrain, credits: raw, attribution: o.attributionOptions})};
+        const parts = controlsParts({controls: o.controls, ...made.view, width: o.width, colorScheme: o.colorScheme ?? 'light', locale: o.locale, nonce: o.nonce, minZoom: o.minZoom, maxZoom: o.maxZoom,
+            projection: o.projection, terrain: !!o.terrain, credits: raw, attribution: o.attributionOptions});
+        return result(made.svg + parts.markup, parts.css);
     }
     const credits = raw === false ? [] : raw.map(cleanCredits).filter(Boolean);
     const light = 'background:rgba(255,255,255,.75);color:#333', dark = 'background:rgba(30,30,30,.75);color:#ccc';
     const colors = o.colorScheme === 'dark' ? dark : o.colorScheme === 'auto' ? light + ';color-scheme:light dark;background:light-dark(rgba(255,255,255,.75),rgba(30,30,30,.75));color:light-dark(#333,#ccc)' : light;
     const box = credits.length ? `<div data-map-jr-ssr="" ${st(o.colorScheme === 'dark' ? 'cdark' : o.colorScheme === 'auto' ? 'cauto' : 'clight', `position:absolute;right:0;bottom:0;${colors};font:11px/1.4 sans-serif;padding:2px 6px`)}>${credits.join(' ')}</div>` : '';
-    return {tiles, ...css, html: first() + made.svg + box};
+    return result(made.svg + box);
 }
 
 /** The options of `renderElement`: those of `renderToSVG` that the description does not give, and the attributes of the element. */
@@ -590,8 +574,8 @@ export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 
     height?: number;
     /** The credits to show, when the server must not take them from the sources of the style. */
     attribution?: string | string[];
-    /** The selector of a dark page, as `darkSelector` of `FirstViewOptions`. */
-    darkSelector?: string | null;
+    /** The selector of a dark page, as `darkModeSelector` of `FirstViewOptions`. */
+    darkModeSelector?: string | null;
     /**
      * More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. The text of
      * `style` is appended to `display:block;position:relative;overflow:hidden`. A name that starts with `on` throws.

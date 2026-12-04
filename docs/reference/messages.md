@@ -1376,7 +1376,7 @@ the server render draws no image "<imageName>", because <cause>. The map loads i
 `Error` `Server renderer`
 
 ```text
-server render: "darkSelector" is <selector>. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkSelector: ".dark".
+server render: "darkModeSelector" is <selector>. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".
 ```
 
 ## E1436

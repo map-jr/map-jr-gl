@@ -232,20 +232,20 @@ table has the size of the first view of four pairs at 1280 by 800 pixels (the vi
 
 | The two schemes | Light scheme only | Both schemes |
 |---|---|---|
-| One style whose colors read `color-scheme` (`elevation-zero`) | 26,735 | 27,077 |
-| The same style, with a dark form that also drops four layers, adds one, and changes a line width and a dash pattern | 26,735 | 30,354 |
-| Two styles with the same layers (`positron` and `dark` of OpenFreeMap) | 143,759 | 146,951 |
-| Two styles with different layers (`liberty` and `dark` of OpenFreeMap) | 130,254 | 205,550 |
+| One style whose colors read `color-scheme` (`elevation-zero`) | 26,735 | 27,104 |
+| The same style, with a dark form that also drops four layers, adds one, and changes a line width and a dash pattern | 26,735 | 30,384 |
+| Two styles with the same layers (`positron` and `dark` of OpenFreeMap) | 143,759 | 146,995 |
+| Two styles with different layers (`liberty` and `dark` of OpenFreeMap) | 130,254 | 205,619 |
 
-The server renders the view twice. The second render uses the responses of the first, and it added 20 to 45 ms for
+The server renders the view twice. The second render uses the responses of the first, and it added 20 to 65 ms for
 these four pairs on one laptop.
 
 - A page that sets its scheme with a class, and not from the browser, passes the selector of its dark state:
-  `darkSelector: '.dark'` shows the dark scheme inside an element with the class `dark`. The attribution and the
+  `darkModeSelector: '.dark'` shows the dark scheme inside an element with the class `dark`. The attribution and the
   controls of the first view still follow the browser.
-- `schemeCSS: 'separate'` returns the CSS rule of the dark scheme as `css` of the result and leaves it out of `html`,
-  for a page that writes its styles into the head or into a style sheet. The rule belongs to this render: it changes
-  when the style or the view changes.
+- A page that writes its styles into the head or into a style sheet uses `css` and `markup` of the result in place of
+  `html` (see [`css` and `markup`](../reference/server.md#css-and-markup)). The rules belong to this render: they
+  change when the style or the view changes.
 - To send one scheme only, pass `colorScheme: 'light'` or `'dark'` to the render.
 
 ## Controls in the first view

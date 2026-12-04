@@ -145,7 +145,7 @@ try {
     const open_ = ssrPage.slice(0, ssrPage.indexOf('>'));
     check('server: renderElement writes the attributes of the description, escaped, and leaves out objects and false booleans',
         open_ === `<map-jr map-style="${origin}/style.json" center="-74.0065,40.7085" zoom="14" interactive-layers="dot water" projection="globe" hover-state no-attribution id="a" data-x="a&quot;b" style="display:block;position:relative;overflow:hidden;width:600px;height:400px"`, open_);
-    check('server: the first view is the children of the element, with the layers and the data of the description', /<map-jr[^>]*><div data-map-jr-ssr=""[^>]*><svg[^>]*data-map-jr-ssr/.test(ssrPage) && ssrPage.includes('#123456') && ssrPage.endsWith('</map-jr>'), `${(ssrPage.length / 1024).toFixed(0)} KB`);
+    check('server: the first view is the children of the element, with the layers and the data of the description', /<map-jr[^>]*><style data-map-jr-ssr="">[\s\S]*?<\/style><div data-map-jr-ssr=""[^>]*><svg[^>]*data-map-jr-ssr/.test(ssrPage) && ssrPage.includes('#123456') && ssrPage.endsWith('</map-jr>'), `${(ssrPage.length / 1024).toFixed(0)} KB`);
     let thrown = '';
     try { await renderElement(description, {attributes: {'on click': 'x'}}); } catch (e) { thrown = e.message; }
     check('server: an attribute name that is not one throws a message', thrown.startsWith('[map-jr-gl] E50826 renderElement(): "on click"'), thrown);
@@ -237,7 +237,7 @@ try {
         const one = (bg, fill, extra) => ({version: 8, sources: {g: {type: 'geojson', data: land}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': bg}}, {id: extra, type: 'fill', source: 'g', paint: {'fill-color': fill}}]});
         const views = [];
         for (const style of [stateStyle, {light: one('#f0f0f0', '#00cc00', 'day'), dark: one('#101010', '#003300', 'night')}])
-            for (const options of [{}, {nonce: 'n1'}, {darkSelector: '.night'}]) views.push((await renderFirstView({style, colorScheme: 'auto', center: [0, 0], zoom: 2, width: 200, height: 200, attribution: false, ...options})).html);
+            for (const options of [{}, {nonce: 'n1'}, {darkModeSelector: '.night'}]) views.push((await renderFirstView({style, colorScheme: 'auto', center: [0, 0], zoom: 2, width: 200, height: 200, attribution: false, ...options})).html);
         const seen = {};
         for (const scheme of ['light', 'dark']) {
             const p = await browser.newPage({viewport: {width: 700, height: 500}, colorScheme: scheme, javaScriptEnabled: false});
@@ -259,7 +259,7 @@ try {
             await p.close();
         }
         const light = '00cc00 f0f0f0 1', dark = '003300 101010 1';
-        check('browser: the first view of colorScheme "auto" is one SVG that shows the dark scheme on a dark page and the light scheme on a light page, for a style that reads the global state and for a pair of styles, also with a nonce; with darkSelector the class of the page decides',
+        check('browser: the first view of colorScheme "auto" is one SVG that shows the dark scheme on a dark page and the light scheme on a light page, for a style that reads the global state and for a pair of styles, also with a nonce; with darkModeSelector the class of the page decides',
             JSON.stringify(seen.light) === JSON.stringify([light, light, dark, light, light, dark]) && JSON.stringify(seen.dark) === JSON.stringify([dark, dark, dark, dark, dark, dark]), JSON.stringify(seen));
     }
 

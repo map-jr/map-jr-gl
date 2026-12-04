@@ -3,6 +3,8 @@ import {type SVGParts, joinSVG} from './svg.ts';
 /**
  * The paint attributes that the dark rule can change, each with the value of an element that does not have the attribute.
  * `fill` has none, because an element without it inherits one. Each is a CSS property whose attribute takes `var()`.
+ * (The values hold because the writer puts these attributes on the element that it draws and not on a group around it,
+ * except for a group whose elements have no paint attribute at all.)
  */
 const PAINT: Record<string, string | undefined> = {fill: undefined, stroke: 'none', 'fill-opacity': '1', 'stroke-opacity': '1', opacity: '1', 'stroke-width': '1', 'stroke-dasharray': 'none'};
 const paintOf = / (fill|stroke|fill-opacity|stroke-opacity|opacity|stroke-width|stroke-dasharray)="([^"]*)"/g;
@@ -25,25 +27,33 @@ function parse(body: string): Node[] {
 }
 const write = (n: Node): string => n.kids ? n.open + n.kids.map(write).join('') + `</${n.tag}>` : n.open;
 
-/** Pairs `[i, j]` of a longest common subsequence of two lists of keys, or none when the lists are too long to compare. */
+/** Pairs `[i, j]` of a longest common subsequence of two lists of keys. Where the lists differ over too long a stretch to compare, that stretch has no pairs. */
 function common(x: number[], y: number[]): [number, number][] {
-    const n = x.length, m = y.length, w = m + 1;
-    if (n * m > MAX_PAIRS) return [];
-    const t = new Uint16Array((n + 1) * w), out: [number, number][] = [];
-    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) t[i * w + j] = x[i] === y[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
-    for (let i = 0, j = 0; i < n && j < m;) {
-        if (x[i] === y[j]) out.push([i++, j++]);
-        else if (t[(i + 1) * w + j] >= t[i * w + j + 1]) i++; else j++;
+    // The equal start and the equal end of the two lists are pairs as they are, so that two long lists that differ in
+    // a few places (the labels of two schemes) are compared only between their first and their last difference.
+    const out: [number, number][] = [], tail: [number, number][] = [];
+    let a = 0, xe = x.length, ye = y.length;
+    while (a < xe && a < ye && x[a] === y[a]) out.push([a, a++]);
+    while (xe > a && ye > a && x[xe - 1] === y[ye - 1]) tail.unshift([--xe, --ye]);
+    const n = xe - a, m = ye - a, w = m + 1;
+    if (n * m <= MAX_PAIRS) {
+        const t = new Uint16Array((n + 1) * w);
+        for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) t[i * w + j] = x[a + i] === y[a + j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
+        for (let i = 0, j = 0; i < n && j < m;) {
+            if (x[a + i] === y[a + j]) out.push([a + i++, a + j++]);
+            else if (t[(i + 1) * w + j] >= t[i * w + j + 1]) i++; else j++;
+        }
     }
-    return out;
+    return [...out, ...tail];
 }
 
 /**
  * Writes the SVG of the light scheme and the SVG of the dark scheme of one view as one document, for a first view
  * that follows the color scheme of the browser (#1425). An element that both have is written once. A paint attribute
- * that differs is `var(--name, light value)`, and `dark` sets the name to the dark value. An element of one scheme has
- * a `display` that `dark` changes: `--L` hides what only the light scheme has, and `--D` shows what only the dark one has.
- * @returns The document, and the declarations of the dark scheme (`--a:#000;…`) for a rule that matches an ancestor of
+ * that differs is `var(--map-jr-a, light value)`, and `dark` sets the name to the dark value. An element of one scheme has
+ * a `display` that `dark` changes: `--map-jr-L` hides what only the light scheme has, and `--map-jr-D` shows what only the
+ * dark one has. The names have the prefix of the library, because a page that sets `--a` itself would change the light picture.
+ * @returns The document, and the declarations of the dark scheme (`--map-jr-a:#000;…`) for a rule that matches an ancestor of
  * the SVG or the SVG. `dark` is '' when the two schemes do not differ.
  * @internal Used by `renderFirstView` of `@map-jr/map-jr-gl/server`; not exported from any entry.
  */
@@ -61,7 +71,7 @@ export function mergeSchemes(light: SVGParts, dark: SVGParts): {svg: string; dar
         }
         const nodes = parse(parts.body);
         const rename = (n: Node) => {
-            if (n.tag) n.open = n.open.replace(/(url\(#|href="#)([\w-]+)/g, (_, pre: string, id: string) => pre + (map.get(id) ?? id));
+            if (n.tag) n.open = n.open.replace(/( clip-path="url\(#| href="#)([\w-]+)/g, (_, pre: string, id: string) => pre + (map.get(id) ?? id));
             n.kids?.forEach(rename);
         };
         nodes.forEach(rename);
@@ -77,7 +87,7 @@ export function mergeSchemes(light: SVGParts, dark: SVGParts): {svg: string; dar
 
     const names = new Map<string, string>();
     let rule = '', lightOnly = false, darkOnly = false;
-    const name = (i: number) => { let s = ''; do { s = String.fromCharCode(97 + i % 26) + s; i = Math.floor(i / 26) - 1; } while (i >= 0); return '--' + s; };
+    const name = (i: number) => { let s = ''; do { s = String.fromCharCode(97 + i % 26) + s; i = Math.floor(i / 26) - 1; } while (i >= 0); return '--map-jr-' + s; };
     const attr = (tag: string, n: string) => new RegExp(` ${n}="([^"]*)"`).exec(tag)?.[1];
     /** The open tag for both schemes, or nothing when a paint attribute of one has no value in the other. */
     const paint = (l: string, d: string) => {
@@ -97,7 +107,7 @@ export function mergeSchemes(light: SVGParts, dark: SVGParts): {svg: string; dar
     };
     const only = (n: Node, ofDark: boolean): Node => {
         if (ofDark) darkOnly = true; else lightOnly = true;
-        return {...n, open: n.open.replace(/\/?>$/, end => ` display="var(${ofDark ? '--D,none' : '--L,inline'})"${end}`)};
+        return {...n, open: n.open.replace(/\/?>$/, end => ` display="var(${ofDark ? '--map-jr-D,none' : '--map-jr-L,inline'})"${end}`)};
     };
     const merge = (xs: Node[], ys: Node[]): Node[] => {
         const out: Node[] = [];
@@ -123,5 +133,24 @@ export function mergeSchemes(light: SVGParts, dark: SVGParts): {svg: string; dar
         return out;
     };
     const body = merge(a, b).map(write).join('');
-    return {svg: joinSVG({open: light.open, defs, body}), dark: ((lightOnly ? ';--L:none' : '') + (darkOnly ? ';--D:inline' : '') + rule).slice(1)};
+    return {svg: joinSVG({open: light.open, defs, body}), dark: ((lightOnly ? ';--map-jr-L:none' : '') + (darkOnly ? ';--map-jr-D:inline' : '') + rule).slice(1)};
+}
+
+/** The responses of the requests of one call of `renderFirstView`, by method, URL and headers. */
+export type Shared = Map<string, Promise<{bytes: ArrayBuffer; status: number; statusText: string; headers: Headers}>>;
+
+/**
+ * A `fetch` that makes each request once and gives every caller its own response, for the two renders of
+ * `colorScheme: 'auto'`. It sits over the limits of the options, so a response is counted against `maxBytes` before it
+ * is kept. Requests of one URL with other headers, such as the `Range` of a PMTiles archive, are different requests.
+ * @internal
+ */
+export function sharedFetch(fetchFn: typeof fetch, made: Shared): typeof fetch {
+    return (input, init) => {
+        if (init?.body != null || typeof input !== 'string' && !(input instanceof URL)) return fetchFn(input, init);
+        const key = JSON.stringify([init?.method ?? 'GET', String(input), [...new Headers(init?.headers)].sort()]);
+        let one = made.get(key);
+        if (!one) made.set(key, one = fetchFn(input, init).then(async r => ({bytes: await r.arrayBuffer(), status: r.status, statusText: r.statusText, headers: r.headers})));
+        return one.then(r => new Response([101, 204, 205, 304].includes(r.status) ? null : r.bytes, r));
+    };
 }
