@@ -1175,8 +1175,8 @@ function followLine(
     // Distances along the line. Flat text is measured on the ground, in pixels of the map without tilt: each glyph then
     // takes the length on the screen that its piece of ground has.
     const k = flat && it.scale * g, size = flat || s;
-    const along = () => { const c = [0]; for (let i = 1; i < n; i++) c.push(c[i - 1] + (k ? onGround(us[i - 1], vs[i - 1], us[i] - us[i - 1], vs[i] - vs[i - 1]) * k : Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]))); return c; };
-    let cum = along();
+    let cum = [0];
+    for (let i = 1; i < n; i++) cum.push(cum[i - 1] + (k ? onGround(us[i - 1], vs[i - 1], us[i] - us[i - 1], vs[i] - vs[i - 1]) * k : Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])));
     w *= size / s;
     // (`text-anchor` left or right puts the text after or before the anchor on the line, as `shapeText` of MapLibre GL JS does with its horizontal alignment, #2698.)
     const lead = w * (l.anchor.includes('left') ? 0 : l.anchor.includes('right') ? 1 : .5), spacing = l.spacing * EM * size;
@@ -1188,7 +1188,7 @@ function followLine(
     if (l.keepUpright) {
         const xAt = (d: number) => { let i = 1; while (i < n - 1 && cum[i] < d) i++; const len = cum[i] - cum[i - 1]; return xs[i - 1] + (xs[i] - xs[i - 1]) * (len ? (d - cum[i - 1]) / len : 0); };
         const first = cum[anchorIndex] - lead + ad[0] * size / 2;
-        if (xAt(first + span) < xAt(first)) { xs = xs.reverse(); ys = ys.reverse(); us = us.reverse(); vs = vs.reverse(); anchorIndex = n - 1 - anchorIndex; cum = along(); }
+        if (xAt(first + span) < xAt(first)) { xs = xs.reverse(); ys = ys.reverse(); us = us.reverse(); vs = vs.reverse(); anchorIndex = n - 1 - anchorIndex; const end = cum[n - 1]; cum = cum.reverse().map(d => end - d); }
     }
     const start = cum[anchorIndex] - lead, lastStart = start + span - (ad[ad.length - 1] - ad[0]) * size / 2;
     // (Not enough line for the text at this zoom: the center of the first or of the last glyph is beyond an end of the line.)
