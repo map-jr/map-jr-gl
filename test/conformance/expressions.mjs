@@ -77,8 +77,6 @@ const internal = want => {
 const deliberate = [
     {label: 'compile-error', decision: 'wontfix', match: f => f.compileError,
         reason: 'The fixture expects a compile error. By a decision of the owner of 2026-11-16, the production build does not check the types of an expression or validate a style. The development build checks them (src/style/expr-check.ts, #1748), and the line "Development build" counts them.'},
-    {label: 'projection-transition', decision: 'later', match: f => f.id.startsWith('interpolate/projection'),
-        reason: 'An "interpolate" between two projections gives the first projection, and not the transition between the two ({from, to, transition}).'},
     {label: 'upstream-fixture', decision: 'later', maplibreFails: true, match: f => f.id === 'legacy/identity/enum',
         reason: 'The fixture wants "c", which is not a value of the enum, from an identity function with no default; "legacy/identity/enum-default" and the identity function of MapLibre GL JS replace such a value. The fixture is to be corrected upstream (#656).'},
 ];
