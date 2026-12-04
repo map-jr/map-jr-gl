@@ -702,9 +702,15 @@ for (const renderer of renderers) {
                 const host = t.lib.createMap(el, spec);
                 await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
                 await new Promise(r => setTimeout(r, 300));
-                const began = performance.now(), done = new Promise(r => host._map.once('idle', () => r(performance.now())));
+                // The time is read from the moment that the camera has its height (the elevation data has come, in the page
+                // and after the decoding in the tile workers), and not from the update: how long the decoding takes depends on the machine (#3113).
+                let high = 0;
+                const poll = setInterval(() => { if (!high && host._map.getCenterElevation() > 500) high = performance.now(); }, 2);
+                const done = new Promise(r => host._map.once('idle', () => r(performance.now())));
                 host.update({...spec, terrain: {source: 'dem'}});
-                times.push(Math.round(await done - began));
+                const end = await done;
+                clearInterval(poll);
+                times.push(Math.round(end - (high || end))); // (the camera has its height at the idle or later: 0)
                 const ground = Math.round(await host.queryElevation([7.7, 46]));
                 host.destroy(); el.remove();
                 if (ground !== 1000) return [`the ground is at ${ground} m`];
