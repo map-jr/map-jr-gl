@@ -263,6 +263,34 @@ try {
             JSON.stringify(seen.light) === JSON.stringify([light, light, dark, light, light, dark]) && JSON.stringify(seen.dark) === JSON.stringify([dark, dark, dark, dark, dark, dark]), JSON.stringify(seen));
     }
 
+    // With darkModeSelector, the controls and the attribution of the first view follow the selector as the picture does, with
+    // and without controls and with a nonce, and two first views with other selectors, or without one, on one page do not take each other's rules (#3205).
+    {
+        const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': ['case', ['==', ['global-state', 'color-scheme'], 'dark'], '#101010', '#f0f0f0']}}]};
+        const view = async options => (await renderFirstView({style, colorScheme: 'auto', center: [0, 0], zoom: 2, width: 300, height: 120, attribution: 'Credits', ...options})).html;
+        const controls = [navigation(), colorScheme()];
+        const withControls = await view({controls, darkModeSelector: '.dark'}), plain = await view({darkModeSelector: '.dark'}), nonce = await view({darkModeSelector: '.dark', nonce: 'n1'});
+        const media = await view({controls}), other = await view({controls, darkModeSelector: '.b'});
+        // (Each entry is the class of the wrapper and the first view in it.)
+        const boxes = [['dark', withControls], ['', withControls], ['dark', plain], ['', plain], ['dark', nonce], ['', nonce], ['', media], ['dark', other], ['b', other]];
+        const seen = {};
+        for (const scheme of ['light', 'dark']) {
+            const p = await browser.newPage({viewport: {width: 400, height: 1300}, colorScheme: scheme, javaScriptEnabled: false});
+            await p.setContent(`<body style="margin:0">${boxes.map(([c, v]) => `<div class="${c}"><div style="position:relative;width:300px;height:120px;margin-bottom:10px">${v}</div></div>`).join('')}</body>`);
+            // `d` or `l` for the background of the group of buttons, of the attribution, and for the icon of the color scheme control that shows.
+            seen[scheme] = await p.evaluate(() => [...document.body.children].map(el => {
+                const tone = node => node ? (getComputedStyle(node).backgroundColor.startsWith('rgba(30') ? 'd' : 'l') : '-';
+                const moon = el.querySelector('.map-jr-ssr-moon');
+                return tone(el.querySelector('.map-jr-ctrl-group')) + tone(el.querySelector('.map-jr-ctrl-attrib') ?? el.querySelector('div[data-map-jr-ssr]:last-child'))
+                    + (moon ? getComputedStyle(moon).display !== 'none' && getComputedStyle(el.querySelector('.map-jr-ssr-sun')).display === 'none' ? 'd' : 'l' : '-');
+            }));
+            await p.close();
+        }
+        const want = mediaTone => ['ddd', 'lll', '-d-', '-l-', '-d-', '-l-', mediaTone, 'lll', 'ddd'];
+        check('browser: with darkModeSelector, the controls and the attribution of the first view are dark inside an element that matches it and light outside it, whatever the scheme of the browser is, with and without controls, and next to a first view with another selector or none',
+            JSON.stringify(seen.light) === JSON.stringify(want('lll')) && JSON.stringify(seen.dark) === JSON.stringify(want('ddd')), JSON.stringify(seen));
+    }
+
     // The first view of 200 by 200 in elements of another shape and size: drawn at 1:1 and centered, cropped by a smaller
     // element, and scaled up as little as covers a larger one, with no band of the page and no overflow (#1427).
     // With `bounds` the map fits them to the element, so the first view is scaled as the fit is: the bounds of 40 by 20 degrees

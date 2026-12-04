@@ -241,8 +241,8 @@ The server renders the view twice. The second render uses the responses of the f
 these four pairs on one laptop.
 
 - A page that sets its scheme with a class, and not from the browser, passes the selector of its dark state:
-  `darkModeSelector: '.dark'` shows the dark scheme inside an element with the class `dark`. The attribution and the
-  controls of the first view still follow the browser.
+  `darkModeSelector: '.dark'` shows the dark scheme of the picture, the attribution and the controls inside an element
+  with the class `dark`.
 - A page that writes its styles into the head or into a style sheet uses `css` and `markup` of the result in place of
   `html` (see [`css` and `markup`](../reference/server.md#css-and-markup)). The rules belong to this render: they
   change when the style or the view changes.

@@ -1,7 +1,7 @@
 // The first view from the server has the controls of the description as static markup (#1396).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {controlsMarkup, type FirstViewControls} from '../../src/server/server-controls.ts';
+import {controlsMarkup, controlsParts, type FirstViewControls} from '../../src/server/server-controls.ts';
 import {navigation, scale, fullscreen, geolocate, terrain, globe, colorScheme} from '../../src/control-specs.ts';
 import {renderFirstView, renderElement} from '../../src/server.ts';
 
@@ -75,6 +75,21 @@ test('the color scheme sets the class of the layer, and auto gets rules for the 
     let depth = 0;
     for (const ch of style.replace(/"[^"]*"/g, '""')) { depth += ch === '{' ? 1 : ch === '}' ? -1 : 0; assert.ok(depth >= 0); }
     assert.equal(depth, 0, 'the braces of the style balance');
+});
+
+test('with darkModeSelector, the dark rules of the controls select the layer inside the selector, and each selector has its own rules (#3205)', () => {
+    const one = controlsParts(base({controls: [colorScheme()], colorScheme: 'auto', darkModeSelector: ' .dark '}));
+    const other = controlsParts(base({controls: [colorScheme()], colorScheme: 'auto', darkModeSelector: "[class$='night']"}));
+    const key = one.markup.match(/data-map-jr-dark="(\w+)"/)![1];
+    assert.match(one.markup, /class="map-jr-map map-jr-glass map-jr-ssr-layer"/, 'no class map-jr-auto, which the media rules of another first view select');
+    assert.doesNotMatch(one.css, /prefers-color-scheme/);
+    assert.ok(one.css.includes(`:where(:is(.dark) [data-map-jr-dark="${key}"]) :where(.map-jr-ctrl){`));
+    assert.ok(one.css.includes(`:is(.dark) &[data-map-jr-dark="${key}"]{--map-jr-o:.45`));
+    assert.ok(one.css.includes(`:is(.dark) [data-map-jr-dark="${key}"] .map-jr-ssr-sun,[data-map-jr-dark="${key}"]:not(:is(.dark) *) .map-jr-ssr-moon{display:none}`));
+    // (The `$'` of the selector stays as it is: it is not a pattern of a replacement string.)
+    assert.ok(other.css.includes(":where(:is([class$='night']) [data-map-jr-dark="));
+    assert.ok(!other.css.includes(':is(.dark)') && !other.css.includes(key), 'the second selector does not get the rules of the first');
+    assert.ok(controlsParts(base({controls: [colorScheme()], colorScheme: 'auto'})).css.includes('@media (prefers-color-scheme:light){.map-jr-auto .map-jr-ssr-moon{display:none}}'));
 });
 
 const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abcdef'}}]};
