@@ -60,7 +60,6 @@ webkit|text along a line on the ground at pitch 85 has the soft glyph edges o | 
 webkit|the globe shows no pinholes along the seam between tiles of zoom 2 and | #2873
 webkit|the parts of the worker: a map with 3D terrain loads the part dem (its | #2875
 webkit|the parts of the worker: a map with 3D terrain loads the part dem (one | #2875
-webkit|the sources of the first style: transformRequest gets the TileJSON and | #3020
 webkit|the test run was completed page.evaluate: ReferenceError: Can't find v | #2875
 webkit|the test run was completed page.evaluate: Target page, context or brow | #2258
 webkit|only | #2875

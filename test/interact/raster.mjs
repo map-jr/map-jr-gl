@@ -8,6 +8,9 @@ export default async function raster({page, mode}) {
     // The sources of the first style go through transformRequest and addProtocol, as those of a later addSource do.
     {
         await page.route('**/test-first-tiles.json*', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({tilejson: '2.2.0', tiles: [new URL('/test-first/{z}/{x}/{y}.pbf', page.url()).href], minzoom: 0, maxzoom: 14})}));
+        // (The URLs that the route answered: WebKit gives no resource-timing entry for a request that a route answers.)
+        const routed = [];
+        await page.route('**/test-first-tiles.json*', route => { routed.push(route.request().url()); return route.fallback(); });
         const first = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), asked = [], errors = [];
             mod.addProtocol('first', async request => ({data: {type: 'Feature', properties: {from: request.url}, geometry: {type: 'Point', coordinates: [0, 0]}}}));
@@ -19,11 +22,11 @@ export default async function raster({page, mode}) {
             m.on('error', e => errors.push(String(e.error?.message ?? e.error)));
             await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
             const found = await Promise.race([m.queryRenderedFeatures({layers: ['point']}), new Promise(r => setTimeout(() => r([]), 4000))]);
-            const tileJson = performance.getEntriesByType('resource').some(e => e.name.includes('/test-first-tiles.json?seen=1'));
             m.remove(); el.remove(); mod.removeProtocol('first');
-            return {asked, errors, from: found[0]?.properties.from, tileJson};
+            return {asked, errors, from: found[0]?.properties.from};
         }, mode);
         await page.unroute('**/test-first-tiles.json*');
+        first.tileJson = routed.some(u => u.includes('/test-first-tiles.json?seen=1'));
         const kind = url => first.asked.find(a => a[1] === url)?.[0];
         check(`[${mode}] the sources of the first style: transformRequest gets the TileJSON and the GeoJSON as Source, and addProtocol supplies the GeoJSON`,
             kind('/test-first-tiles.json') === 'Source' && kind('first://point') === 'Source' && first.tileJson && first.from === 'first://point?seen=1' && !first.errors.length, JSON.stringify(first));
