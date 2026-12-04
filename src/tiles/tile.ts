@@ -337,7 +337,10 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 const g = geometry(f), spacing = p.symbolSpacing.eval(zs, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zs, f) || 0 : 0;
                 let start = 0;
                 for (const end of g.ringEnds) {
-                    const piece: Piece = {base, ring: g.coords.slice(start * 2, end * 2), type: f.type, along: along && (placement === 'line' || 'center'), spacing, key};
+                    const ring = g.coords.slice(start * 2, end * 2);
+                    // A ring of a polygon comes without its closing edge. As in MapLibre GL JS, a label along it follows the whole ring (#3091).
+                    if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
+                    const piece: Piece = {base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key};
                     pieces.push(piece);
                     // A road often comes as several short lines, each too short for its name. As in MapLibre, lines with
                     // the same text that meet end to end are joined to one line before the labels are made.
