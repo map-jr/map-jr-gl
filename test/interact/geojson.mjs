@@ -166,21 +166,26 @@ export default async function geojson({page, mode}) {
     check(`[${mode}] GeoJSON source with a URL: a newer setData aborts the older request, and getData makes no request`, urlReq.aborted === true && urlReq.requests === 1 && urlReq.names === 'second,second', JSON.stringify(urlReq));
     // 50 calls of setData in a loop send only the last data to the tile workers (as many messages as one call), and
     // every promise resolves (#28).
+    // (The map sends the next data of a source only when the tile workers have indexed the last, and setData resolves
+    // before that. So the check waits until the data that it set is drawn, not for a fixed time: under load the update of
+    // the check before this one can take longer than 100 ms, and the counts were 0 and 1, or 0 and 2; #2910.)
     const many = await page.evaluate(async () => {
         const m = window.map, source = m.getSource('zones'), point = name => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-74.008, 40.7085]}});
+        const drawnNames = async () => (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name);
+        const until = async name => { for (let i = 0; i < 200 && (await drawnNames()).join() !== name; i++) await new Promise(r => setTimeout(r, 50)); };
         let sent = 0;
         const protos = [Worker.prototype, MessagePort.prototype], real = protos.map(p => p.postMessage);
         protos.forEach((p, i) => { p.postMessage = function (msg, ...rest) { if (msg?.type === 'geojson' && msg.source === 'zones') sent++; return real[i].call(this, msg, ...rest); }; });
         try {
             await source.setData({type: 'FeatureCollection', features: [point('single')]});
-            await new Promise(r => setTimeout(r, 100));
+            await until('single');
             const one = sent;
             sent = 0;
             const calls = [];
             for (let i = 0; i < 50; i++) calls.push(source.setData({type: 'FeatureCollection', features: [point('n' + i)]}));
             await Promise.all(calls);
-            await new Promise(r => setTimeout(r, 300));
-            const drawn = (await m.querySource('zones', [-74.008, 40.7085], {radius: 5})).map(f => f.properties.name);
+            await until('n49');
+            const drawn = await drawnNames();
             return {one, fifty: sent, drawn};
         } finally { protos.forEach((p, i) => { p.postMessage = real[i]; }); }
     });
