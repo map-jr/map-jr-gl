@@ -1,6 +1,6 @@
 // The checks of images of addImage: render() and renderWithWebGL, replacement, setStyle, wrong sizes, updateImage.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {check} from './setup.mjs';
+import {browser, check, origin} from './setup.mjs';
 
 export default async function images({page, mode}) {
     // #2784: an image whose data has renderWithWebGL (StyleImageWebGLData) draws into its place in the texture of the images
@@ -183,6 +183,54 @@ export default async function images({page, mode}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] a second addImage with an existing name replaces the image, calls onRemove of the old one and fires no error (#2234)`,
         JSON.stringify(again.log) === '["onAdd1","onRemove1","onAdd2"]' && again.errors?.length === 0 && again.red === 2, JSON.stringify(again));
+    // #431: in a browser whose 2D canvas adds noise to getImageData (Safari in private browsing), the pixels of an icon of
+    // addImage and of getImage come through WebGL and are exact, and the glyphs of local fonts (a style without
+    // "glyphs") read no pixels back. A page of its own flips the lowest bit of red, green and blue in each getImageData
+    // that the map makes, and records its size; the reads of the check itself set `exactRead`. Before the fix the icon
+    // and getImage were (11, 201, 31) and the map read the 20×20 icon twice.
+    if (mode === 'main') {
+        const pg = await browser.newPage({viewport: {width: 400, height: 300}});
+        await pg.addInitScript(() => {
+            window.reads = [];
+            for (const C of [CanvasRenderingContext2D, globalThis.OffscreenCanvasRenderingContext2D].filter(Boolean)) {
+                const get = C.prototype.getImageData;
+                C.prototype.getImageData = function (x, y, w, h, ...rest) {
+                    const d = get.call(this, x, y, w, h, ...rest);
+                    if (!window.exactRead) { window.reads.push(`${w}x${h}`); for (let k = 0; k < d.data.length; k++) if (k % 4 !== 3) d.data[k] ^= 1; }
+                    return d;
+                };
+            }
+        });
+        await pg.route('**/noisy-canvas-431', r => r.fulfill({contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>'}));
+        await pg.goto(`${origin}/noisy-canvas-431`);
+        const r = await pg.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 1, fadeDuration: 0, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'sq', 'text-field': 'Wg', 'text-size': 24, 'text-offset': [0, 2], 'text-font': ['sans-serif']}, paint: {'text-color': '#000'}}]}});
+            const c = Object.assign(document.createElement('canvas'), {width: 20, height: 20}), g = c.getContext('2d');
+            g.fillStyle = 'rgb(10,200,30)'; g.fillRect(0, 0, 20, 20);
+            await m.addImage('sq', c);
+            await new Promise((res, rej) => { m.once('idle', res); setTimeout(() => rej(new Error('no idle within 30 s')), 30000); });
+            m.triggerRepaint(); await new Promise(res => m.once('render', res));
+            window.exactRead = true;
+            const cv = m.getCanvas(), k = cv.width / 200, read = Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height}).getContext('2d');
+            read.drawImage(cv, 0, 0);
+            const icon = [...read.getImageData(Math.round(100 * k), Math.round(100 * k), 1, 1).data.slice(0, 3)];
+            const text = read.getImageData(0, Math.round(120 * k), cv.width, Math.round(60 * k)).data;
+            let dark = 0;
+            for (let i = 0; i < text.length; i += 4) if (text[i] < 100) dark++;
+            window.exactRead = false;
+            const image = [...m.getImage('sq').data.data.slice(0, 4)];
+            const out = {icon, image, dark, reads: window.reads};
+            m.remove(); el.remove();
+            return out;
+        }).catch(e => ({error: String(e)}));
+        await pg.close();
+        check('[main] a canvas that adds noise to getImageData: icons and getImage are exact, and local glyphs read no pixels back (#431)',
+            r.icon?.join() === '10,200,30' && r.image?.join() === '10,200,30,255' && r.dark > 20 && r.reads.every(s => s === '5x5'), JSON.stringify(r));
+    }
     // #2309: setStyle with diff: false drops the images that addImage added, with no onRemove and no more render(), as MapLibre GL JS 6.17 does; the default diff keeps them.
     const swap = await page.evaluate(async renderer => {
         const mod = await import('/dist/map-jr-gl-maplibre-compat.js');

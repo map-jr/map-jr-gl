@@ -39,7 +39,7 @@ g.OffscreenCanvas = class { w: number; h: number; constructor(w: number, h: numb
 g.createImageBitmap = async () => ({width: W, height: H, px: tile, close() {}});
 
 test('a distorted 2D canvas is detected, and elevation tiles are read through WebGL with exact heights (#427)', async () => {
-    const {canvasDistorted} = await import('../../src/tiles/exact-pixels.ts');
+    const {canvasDistorted} = await import('../../src/tiles/distorted.ts');
     const {decodeDEM} = await import('../../src/tiles/contour.ts');
     assert.equal(canvasDistorted(), true, 'the check finds the noise');
     const before = used.noisyReads;

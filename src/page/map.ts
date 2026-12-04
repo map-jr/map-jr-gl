@@ -7,6 +7,7 @@ import {MAX_PITCH, MERCATOR, Transform, bezier, fitBox, addTurnSample, turnInert
 import type {PreparedSource} from '../tiles/geojson.ts';
 import {DEFAULT_FONT, absolute, derefLayers, fontFaces, keep, kept, resolveStyle, type FontFaces, type ResolvedStyle} from '../style/resolve.ts';
 import {layerRules} from '../engine/rules.ts';
+import {canvasDistorted} from '../tiles/distorted.ts';
 import type {CameraOptions, Command, EngineEvent, FontSource} from '../engine/engine.ts';
 import type {QueriedFeature, QuerySet} from '../tiles/query.ts';
 import type {ProjectionSpecification, ResourceType} from '../compat/compat-types.ts';
@@ -2169,7 +2170,14 @@ export class Map {
             width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= (source as ImageBitmap).height as number / (options.pixelRatio ?? 1);
         }
         if (!w) { w = Math.ceil(width * this.dpr); h = Math.ceil(height * this.dpr); }
-        const data = drawable ? pixels(this.scratch[0] ??= document.createElement('canvas'), drawable, w, h) : premultiply((source as {data: ArrayLike<number>}).data);
+        // A browser that adds noise to the pixels of a 2D canvas (Safari in private browsing) gets the pixels through WebGL
+        // (exact-pixels.ts, loaded only in such a browser; #431). A source that it cannot read takes the 2D canvas.
+        let px: ArrayLike<number> | null = null;
+        if (drawable && canvasDistorted()) {
+            px = await (exact ??= await import('../tiles/exact-pixels.ts')).scaledPixels(drawable as ImageBitmapSource, w, h).catch(() => null);
+            if (this.removed || this.imageTurns.get(name) !== turn) return this;
+        }
+        const data = px ? premultiply(px) : drawable ? pixels(this.scratch[0] ??= document.createElement('canvas'), drawable, w, h) : premultiply((source as {data: ArrayLike<number>}).data);
         // Stretch ranges and the content box are given in the source image's pixels; the stored copy may be another size.
         const k = sourceWidth ? w / sourceWidth : 1, scale = (v?: number[]) => v?.map(n => n * k);
         if (!variant) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
@@ -2993,6 +3001,12 @@ export interface ImageOptions {
     /** The image is a signed distance field in its alpha channel: `icon-color` and `icon-halo-*` recolor it. Default false. */
     sdf?: boolean;
 }
+
+/**
+ * The exact read of pixels (exact-pixels.ts), once a browser that distorts the canvas has needed it for an image. It
+ * describes the browser, not a map. `getImage` of the compat entry reads images with it.
+ */
+export let exact: typeof import('../tiles/exact-pixels.ts') | undefined;
 
 function pixels(canvas: HTMLCanvasElement, source: CanvasImageSource, w: number, h: number): Uint8Array {
     canvas.width = w; canvas.height = h;

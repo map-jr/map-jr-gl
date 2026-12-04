@@ -8,33 +8,11 @@
 // browser, not a map, so two maps can share them. The context exists only in a browser that distorts the canvas, and
 // it is kept because it reads every elevation and contour tile; such a page holds one for each JavaScript context
 // that reads tiles (the page and each tile worker), which counts toward WebKit's limit of active contexts (#839).
+// The page reads icons of `addImage` here too, and loads this module for them only in such a browser (#431).
 
-type Canvas = OffscreenCanvas | HTMLCanvasElement;
+import {canvas, canvasDistorted} from './distorted.ts';
+
 type Source = CanvasImageSource & TexImageSource;
-
-function canvas(w: number, h: number): Canvas {
-    return typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h)
-        : Object.assign((globalThis as any).document.createElement('canvas') as HTMLCanvasElement, {width: w, height: h});
-}
-
-let distorted: boolean | undefined;
-
-/** Whether `getImageData` returns other pixels than the ones drawn. Checked once per JavaScript context. */
-export function canvasDistorted(): boolean {
-    if (distorted === undefined) {
-        distorted = false;
-        try {
-            const n = 5, ctx = canvas(n, n).getContext('2d', {willReadFrequently: true}) as CanvasRenderingContext2D | null;
-            if (ctx) {
-                // Pixel i gets the color (4i, 4i + 1, 4i + 2), so byte k of the result must be k (alpha aside).
-                for (let i = 0; i < n * n; i++) { ctx.fillStyle = `rgb(${i * 4},${i * 4 + 1},${i * 4 + 2})`; ctx.fillRect(i % n, i / n | 0, 1, 1); }
-                const d = ctx.getImageData(0, 0, n, n).data;
-                for (let k = 0; k < d.length; k++) if (k % 4 !== 3 && d[k] !== k) { distorted = true; break; }
-            }
-        } catch { /* No 2D canvas here: nothing is read back through one. */ }
-    }
-    return distorted;
-}
 
 let gl: WebGLRenderingContext | null | undefined;
 
@@ -74,6 +52,16 @@ export function imagePixels(source: Source, w: number, h: number): Uint8ClampedA
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(source, 0, 0);
     return ctx.getImageData(0, 0, w, h).data;
+}
+
+/**
+ * The pixels (not premultiplied) of `source` scaled to `w` × `h`, for a browser that distorts the canvas: the page
+ * reads icons of `addImage` with it. `createImageBitmap` scales the image as `drawImage` does, and WebGL reads the
+ * bitmap. Rejects when the browser cannot make a bitmap of the source.
+ */
+export async function scaledPixels(source: ImageBitmapSource, w: number, h: number): Promise<Uint8ClampedArray> {
+    const bitmap = await createImageBitmap(source, {resizeWidth: w, resizeHeight: h});
+    try { return imagePixels(bitmap, w, h); } finally { bitmap.close(); }
 }
 
 /** Decoded image pixels, four bytes (red, green, blue, alpha) each. */
