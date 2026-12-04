@@ -5895,10 +5895,10 @@ for (const method of ['easeTo', 'flyTo']) {
     await page?.close();
 }
 // A layer that takes over the features of another source at a zoom (#3098): `a` draws the water below zoom 13 (its
-// filter), and `b`, whose source and layer start at zoom 13 and whose tiles come 400 ms late, draws it from there. The
-// tiles of `b` at the end of a zoom from 12.5 to 13.5 are requested at its start, as those of `a` are, so the pixel of
-// the Upper Bay at the center never shows the white background on the way.
-{
+// filter), and `b`, whose source and layer start at zoom 13 and whose tiles come 400 ms late, draws it from there. On a
+// zoom from 12.5 across 13, by `easeTo` and by the wheel, the pixel of the Upper Bay at the center never shows the white
+// background: `a` keeps its tiles of zoom 12 drawn there until `b` has its tiles.
+for (const how of ['easeTo', 'wheel']) {
     let page;
     try {
         page = await browser.newPage({viewport: {width: 600, height: 400}});
@@ -5915,12 +5915,18 @@ for (const method of ['easeTo', 'flyTo']) {
         });
         const pixel = async () => { const png = await page.screenshot({clip: {x: 298, y: 198, width: 4, height: 4}}); return page.evaluate(async b64 => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()); const c = new OffscreenCanvas(4, 4).getContext('2d'); c.drawImage(bm, 0, 0); return [...c.getImageData(1, 1, 1, 1).data.slice(0, 3)].join(','); }, png.toString('base64')); };
         const first = await pixel();
-        await page.evaluate(() => window.host._map.easeTo({zoom: 13.5, duration: 3000, easing: t => t}));
-        const seen = [];
-        for (const start = Date.now(); Date.now() - start < 4000; ) seen.push(`${(await page.evaluate(() => window.host._map.getZoom())).toFixed(2)}:${await pixel()}`);
-        const white = seen.filter(s => s.endsWith('255,255,255'));
-        check('a layer that takes over at a zoom has its tiles before that zoom, and the background never shows (#3098)', first === '0,0,255' && seen.length > 5 && !white.length, JSON.stringify({first, samples: seen.length, white: white.slice(0, 5)}));
-    } catch (e) { check('the test of a handover between two sources was completed (#3098)', false, String(e.message).split('\n')[0]); }
+        const seen = [], sample = async () => seen.push(`${(await page.evaluate(() => window.host._map.getZoom())).toFixed(2)}:${await pixel()}`);
+        if (how === 'easeTo') {
+            await page.evaluate(() => window.host._map.easeTo({zoom: 13.5, duration: 3000, easing: t => t}));
+            for (const start = Date.now(); Date.now() - start < 4000; ) await sample();
+        } else {
+            await page.mouse.move(300, 200);
+            for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -50); await sample(); }
+            for (const start = Date.now(); Date.now() - start < 1500; ) await sample();
+        }
+        const white = seen.filter(s => s.endsWith('255,255,255')), last = parseFloat(seen.at(-1));
+        check(`a layer that takes over at a zoom: the background never shows on a zoom across it by ${how} (#3098)`, first === '0,0,255' && seen.length > 5 && last > 13 && !white.length, JSON.stringify({first, samples: seen.length, last, white: white.slice(0, 5)}));
+    } catch (e) { check(`the test of a handover between two sources by ${how} was completed (#3098)`, false, String(e.message).split('\n')[0]); }
     await page?.close();
 }
 // A tile whose request fails is requested again while the view needs it (#360). The first request of each tile of
