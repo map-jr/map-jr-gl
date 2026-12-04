@@ -89,6 +89,9 @@ test('with darkModeSelector, the dark rules of the controls select the layer ins
     // (The `$'` of the selector stays as it is: it is not a pattern of a replacement string.)
     assert.ok(other.css.includes(":where(:is([class$='night']) [data-map-jr-dark="));
     assert.ok(!other.css.includes(':is(.dark)') && !other.css.includes(key), 'the second selector does not get the rules of the first');
+    // (The `&` of the nested rule goes before the attribute of the layer, and not before a ` [` of the selector.)
+    const list = controlsParts(base({controls: [colorScheme()], colorScheme: 'auto', darkModeSelector: '.a, [data-theme="dark"]'}));
+    assert.match(list.css, /:is\(\.a, \[data-theme="dark"\]\) &\[data-map-jr-dark="\w+"\]\{--map-jr-o:\.45/);
     assert.ok(controlsParts(base({controls: [colorScheme()], colorScheme: 'auto'})).css.includes('@media (prefers-color-scheme:light){.map-jr-auto .map-jr-ssr-moon{display:none}}'));
 });
 

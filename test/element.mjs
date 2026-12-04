@@ -271,8 +271,10 @@ try {
         const controls = [navigation(), colorScheme()];
         const withControls = await view({controls, darkModeSelector: '.dark'}), plain = await view({darkModeSelector: '.dark'}), nonce = await view({darkModeSelector: '.dark', nonce: 'n1'});
         const media = await view({controls}), other = await view({controls, darkModeSelector: '.b'});
+        // (A list whose second selector starts with `[`: the nested rule of the glass look takes its `&` before the attribute of the layer.)
+        const list = await view({controls, darkModeSelector: '.x, [class="dark"]'});
         // (Each entry is the class of the wrapper and the first view in it.)
-        const boxes = [['dark', withControls], ['', withControls], ['dark', plain], ['', plain], ['dark', nonce], ['', nonce], ['', media], ['dark', other], ['b', other]];
+        const boxes = [['dark', withControls], ['', withControls], ['dark', plain], ['', plain], ['dark', nonce], ['', nonce], ['', media], ['dark', other], ['b', other], ['dark', list], ['', list]];
         const seen = {};
         for (const scheme of ['light', 'dark']) {
             const p = await browser.newPage({viewport: {width: 400, height: 1300}, colorScheme: scheme, javaScriptEnabled: false});
@@ -286,7 +288,7 @@ try {
             }));
             await p.close();
         }
-        const want = mediaTone => ['ddd', 'lll', '-d-', '-l-', '-d-', '-l-', mediaTone, 'lll', 'ddd'];
+        const want = mediaTone => ['ddd', 'lll', '-d-', '-l-', '-d-', '-l-', mediaTone, 'lll', 'ddd', 'ddd', 'lll'];
         check('browser: with darkModeSelector, the controls and the attribution of the first view are dark inside an element that matches it and light outside it, whatever the scheme of the browser is, with and without controls, and next to a first view with another selector or none',
             JSON.stringify(seen.light) === JSON.stringify(want('lll')) && JSON.stringify(seen.dark) === JSON.stringify(want('ddd')), JSON.stringify(seen));
     }

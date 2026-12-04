@@ -79,10 +79,11 @@ function sheets(auto: boolean, at?: string): string {
     sheet ??= (CONTROL_CSS + GLASS_CSS + LAST_CSS).replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map(l => l.trim()).filter(Boolean).join('\n');
     if (!auto) return sheet;
     // (The replacement is a function: a selector such as `[class$='dark']` has a `$` that a replacement string reads as a pattern.)
-    // (A nested rule `&.map-jr-dark` becomes `:is(<selector>) &[data-map-jr-dark="…"]`.)
+    // (A nested rule `&.map-jr-dark` becomes `:is(<selector>) &[data-map-jr-dark="…"]`: the `&` goes before the last `[`, which is
+    // the attribute, since the selector can have a ` [` of its own.)
     const copy = (rule: string, from: string, to?: string) => to ? rule.replaceAll(from, () => to) : `@media (prefers-color-scheme:dark){${rule.replaceAll('.map-jr-dark', '.map-jr-auto')}}`;
     const make = () => sheet!.split('\n').map(line => /^(@media \(hover:hover\)\{)?:where\(\.map-jr-dark\)/.test(line) ? `${line}\n${copy(line, '.map-jr-dark', at)}`
-        : line.replace(/&\.map-jr-dark\{[^}]*\}/, m => m + copy(m, '&.map-jr-dark', at?.replace(' [', ' &[')))).join('\n');
+        : line.replace(/&\.map-jr-dark\{[^}]*\}/, m => m + copy(m, '&.map-jr-dark', at && at.replace(/ \[(?=[^[]*$)/, ' &[')))).join('\n');
     return at ? make() : autoSheet ??= make();
 }
 

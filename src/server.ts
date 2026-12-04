@@ -554,13 +554,13 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     }
     const credits = raw === false ? [] : raw.map(cleanCredits).filter(Boolean);
     const light = 'background:rgba(255,255,255,.75);color:#333', dark = 'background:rgba(30,30,30,.75);color:#ccc';
-    // With 'auto' the box has `light-dark()`, which follows the `color-scheme` of the box: the browser's, or with `darkModeSelector` the one
-    // that a rule gives inside and outside an element that matches the selector. (A rule cannot win over a `style` attribute, a value of it can.)
+    // With 'auto' the box has `light-dark()`, which follows the scheme of the browser. With `darkModeSelector` the colors are two rules,
+    // inside and outside an element that matches the selector, and the `style` attribute has none, because it would win over a rule.
+    // (WebKit resolves `light-dark()` by the scheme of the browser even under `color-scheme: light`, so a rule of `color-scheme` does not do.)
     const page = auto && selector ? darkScope(selector) : undefined;
-    const both = ';background:light-dark(rgba(255,255,255,.75),rgba(30,30,30,.75));color:light-dark(#333,#ccc)';
-    const colors = o.colorScheme === 'dark' ? dark : page ? light + both : auto ? light + ';color-scheme:light dark' + both : light;
-    const box = credits.length ? `<div data-map-jr-ssr=""${page?.attr ?? ''} ${st(o.colorScheme === 'dark' ? 'cdark' : page ? 'csel' : auto ? 'cauto' : 'clight', `position:absolute;right:0;bottom:0;${colors};font:11px/1.4 sans-serif;padding:2px 6px`)}>${credits.join(' ')}</div>` : '';
-    return result(made.svg + box, box && page ? `${page.out}{color-scheme:light}${page.at}{color-scheme:dark}` : '');
+    const colors = o.colorScheme === 'dark' ? dark : page ? '' : auto ? light + ';color-scheme:light dark;background:light-dark(rgba(255,255,255,.75),rgba(30,30,30,.75));color:light-dark(#333,#ccc)' : light;
+    const box = credits.length ? `<div data-map-jr-ssr=""${page?.attr ?? ''} ${st(o.colorScheme === 'dark' ? 'cdark' : page ? 'csel' : auto ? 'cauto' : 'clight', `position:absolute;right:0;bottom:0;${colors && colors + ';'}font:11px/1.4 sans-serif;padding:2px 6px`)}>${credits.join(' ')}</div>` : '';
+    return result(made.svg + box, box && page ? `${page.out}{${light}}${page.at}{${dark}}` : '');
 }
 
 /** The options of `renderElement`: those of `renderToSVG` that the description does not give, and the attributes of the element. */
