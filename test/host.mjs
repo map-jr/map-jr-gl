@@ -2269,7 +2269,7 @@ for (const renderer of renderers) {
             c.drawImage(bitmap, 0, 0);
             return [[438, 288], [462, 312]].map(([x, y]) => '#' + [...c.getImageData(x, y, 1, 1).data.slice(0, 3)].map(v => (v >> 4).toString(16)).join(''));
         }, (await page.screenshot()).toString('base64'));
-        const shows = async colour => { let got; for (let i = 0; i < 40 && !(got = await colourAt()).includes(colour); i++) await page.waitForTimeout(150); return got.includes(colour) ? colour : got.join(' '); };
+        const shows = async (colour, polls = 40) => { let got; for (let i = 0; i < polls && !(got = await colourAt()).includes(colour); i++) await page.waitForTimeout(150); return got.includes(colour) ? colour : got.join(' '); };
         const images = await page.evaluate(async () => {
             const t = window.t, map = t.host._map, c = t.host.unproject({x: 450, y: 300}), add = map.addImage;
             t.square = colour => `<svg viewBox="0 0 40 40"><rect width="40" height="40" fill="${colour}"/></svg>`;
@@ -2368,7 +2368,8 @@ for (const renderer of renderers) {
                     sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
                     layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': ['coalesce', ['image', first], second], 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]}});
             }, [first, second, colour]);
-            fallback[first + (second.length > 2 ? '+template' : '')] = await shows(colour);
+            // (A template is drawn while the image of the style loads, so the wait for the image is long: #3109.)
+            fallback[first + (second.length > 2 ? '+template' : '')] = await shows(colour, second.length > 2 ? 200 : 40);
         }
         page.off('request', seen);
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, style: t.style}); });
