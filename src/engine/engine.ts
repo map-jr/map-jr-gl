@@ -1452,8 +1452,10 @@ export class Engine {
         this.scheduled = true;
         // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
         // that was asked for before it would draw the same picture a second time.)
-        raf(t => { this.scheduled = false; if (this.wants !== this.served) this.frame(t); });
+        raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) this.frame(t); });
     }
+    /** The `idle` of the last frame, waiting for the next animation frame of the worker (see `frame`). */
+    private idleSend?: () => void;
 
     /** Advances camera animations; returns true while any is still running. */
     private animate(now: number): boolean {
@@ -2460,14 +2462,17 @@ export class Engine {
         }
         // In a worker, the frame of the `OffscreenCanvas` reaches the page after this task, and on a loaded machine one
         // frame of the page later still (#555). The next animation frame of the worker starts once this frame has gone
-        // to the page, so `idle` goes then; a hidden page runs no frames, so a timer sends it too.
+        // to the page, so `idle` goes then: from the next frame that the engine has asked for, or else from an animation
+        // frame that is asked for 34 ms later; a hidden page runs no frames, so a timer sends it too.
+        // (The animation frame is not asked for at once: in WebKit, a worker with an animation frame waiting runs it
+        // before the message of the page that came in the same frame, and a `triggerRepaint()` of each frame of the page
+        // then draws in the frame after, so that about one frame in six is lost; #3172. 34 ms is two frames at 60 Hz.)
         if (idle && !this.wasIdle) {
             if (typeof document !== 'undefined' && !this.inResize) this.emit({type: 'idle', seq: this.seq});
             else {
                 const seq = this.seq;
-                let sent = false;
-                const send = () => { if (!sent) { sent = true; if (this.wasIdle && seq === this.seq) this.emit({type: 'idle', seq}); } };
-                raf(send); setTimeout(send, 100);
+                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) this.emit({type: 'idle', seq}); } };
+                setTimeout(() => { if (this.idleSend === send && this.wasIdle) raf(send); }, 34); setTimeout(send, 100);
             }
         }
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
