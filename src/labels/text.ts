@@ -448,6 +448,12 @@ export class GlyphAtlas extends BaseShaper {
     flush?: () => void;
     /** How many times the atlas has been emptied. Shaped text from before a reset points at stale positions. */
     resets = 0;
+    /**
+     * When set, a full atlas is not emptied: a glyph that does not fit is not kept, and its text waits (see `Shaped.wait`).
+     * The map sets it while the text of the view does not fit in the atlas, so that each placement during a zoom does not
+     * empty the atlas and draw every glyph again (#3096). `clear` unsets it.
+     */
+    keep = false;
     private glyphs = new Map<string, Glyph>();
     /** Called when the atlas had to be emptied, invalidating any shaped text held elsewhere. */
     onReset?: () => void;
@@ -544,7 +550,7 @@ export class GlyphAtlas extends BaseShaper {
         if (fontsChanged) { this.ctx = this.newContext(); this.warmed.clear(); this.fontsRev++; }
         this.data.fill(0); this.glyphs.clear(); this.reset(); this.drawnSent();
         this.penX = this.penY = 1; this.shelf = 0;
-        this.version++; this.resets++; this.dirty = [];
+        this.version++; this.resets++; this.dirty = []; this.keep = false;
     }
 
     /**
@@ -600,7 +606,9 @@ export class GlyphAtlas extends BaseShaper {
                 this.generation++; this.onGlyphs?.();
             });
     }
-    private fromFile(text: string, stack: string): Glyph | null | undefined {
+    /** A glyph that does not fit in the full atlas (see `keep`): the text waits, and the glyph is not kept. */
+    private full(): Glyph { this.waiting = true; return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: EM / 2}; }
+    private fromFile(text: string, stack: string): Glyph | null | undefined | false {
         const code = text.codePointAt(0)!;
         if (text.length > (code > 0xFFFF ? 2 : 1)) return null;
         const glyphs = this.file(stack, code >> 8);
@@ -614,12 +622,12 @@ export class GlyphAtlas extends BaseShaper {
         if (f.bitmap) {
             const cell = new Uint8Array(w * h);
             for (let row = 0; row < h - 2 * pad; row++) cell.set(f.bitmap.subarray(row * gw, row * gw + gw), (row + pad) * w + pad);
-            this.pack(g, cell, w, h);
+            if (!this.pack(g, cell, w, h)) return false;
         }
         return g;
     }
     /** Finds the place of a glyph in the atlas. With `sdf` (a glyph from a file), its distance field goes into `data`. */
-    private pack(g: Glyph, sdf: Uint8Array | null, w: number, h: number) {
+    private pack(g: Glyph, sdf: Uint8Array | null, w: number, h: number): boolean {
         if (this.penX + w + 1 > this.width) { this.penX = 1; this.penY += this.shelf + 1; this.shelf = 0; }
         // (Rows keep their offsets when the atlas grows: the renderer copies its texture into a larger one.)
         while (this.penY + h + 1 > this.height && this.height < 2048) {
@@ -627,6 +635,7 @@ export class GlyphAtlas extends BaseShaper {
             data.set(this.data); this.data = data;
         }
         if (this.penY + h + 1 > this.height) {
+            if (this.keep) return false;
             // Atlas full: start over. Shaped text holds glyph references, so drop those too.
             this.clear();
             this.onReset?.();
@@ -641,6 +650,7 @@ export class GlyphAtlas extends BaseShaper {
         this.penX += w + 1;
         this.shelf = Math.max(this.shelf, h);
         this.version++;
+        return true;
     }
 
     /** Finds a place on the canvas for a glyph of w × h pixels; the renderer takes the glyphs on it first when it is full. */
@@ -666,6 +676,7 @@ export class GlyphAtlas extends BaseShaper {
             // (A glyph that waits for its file is not kept: the text is shaped again when the file is there.)
             if (found === undefined) { this.waiting = true; return {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: EM / 2}; }
             if (found) { this.glyphs.set(key, found); return found; }
+            if (found === false) return this.full();
         }
         const ctx = this.ctx, B = SDF_BUFFER;
         const css = this.css(font), direction = text[0] === RLM ? 'rtl' : 'ltr';
@@ -680,7 +691,7 @@ export class GlyphAtlas extends BaseShaper {
         g = {x: 0, y: 0, w, h, left: -left, top, advance: m.width};
         if (gw && gh && w < this.width) {
             // (The place in the atlas comes first: when the atlas is full, it is emptied, and the canvas with it.)
-            this.pack(g, null, w, h);
+            if (!this.pack(g, null, w, h)) return this.full();
             const [x, y] = this.place(w, h), c = this.ctx;
             c.font = css; c.direction = direction; c.textAlign = 'left';
             c.textBaseline = 'alphabetic';
