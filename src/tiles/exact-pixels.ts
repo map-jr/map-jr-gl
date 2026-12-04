@@ -1,5 +1,6 @@
 // Reads the pixels of an image exactly. Some browsers add noise to the pixels that `getImageData` returns, to make
-// fingerprinting harder (Safari in private browsing does this, also on an OffscreenCanvas). Heights of elevation
+// fingerprinting harder (MapLibre GL JS reports it of Safari in private browsing; on 2026-12-04 Safari 27.2 added none,
+// and Helium, a Chromium browser, did). Heights of elevation
 // tiles are stored in the color channels, so that noise turns terrain into spikes. The check for a distorted canvas
 // follows the method of MapLibre GL JS (`isOffscreenCanvasDistorted`, BSD-3-Clause); the code here is new. When the
 // canvas is distorted, the image is read through WebGL (`texImage2D` and `readPixels`), which is not distorted.
@@ -8,33 +9,13 @@
 // browser, not a map, so two maps can share them. The context exists only in a browser that distorts the canvas, and
 // it is kept because it reads every elevation and contour tile; such a page holds one for each JavaScript context
 // that reads tiles (the page and each tile worker), which counts toward WebKit's limit of active contexts (#839).
+// The page reads the icons of `addImage` here too: it draws each icon on a 2D canvas and uploads that canvas, which is
+// exact where `getImageData` is not (measured in Helium, a Chromium browser, on 2026-12-04). It loads this module only
+// in such a browser (#431).
 
-type Canvas = OffscreenCanvas | HTMLCanvasElement;
+import {canvas, canvasDistorted} from './distorted.ts';
+
 type Source = CanvasImageSource & TexImageSource;
-
-function canvas(w: number, h: number): Canvas {
-    return typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h)
-        : Object.assign((globalThis as any).document.createElement('canvas') as HTMLCanvasElement, {width: w, height: h});
-}
-
-let distorted: boolean | undefined;
-
-/** Whether `getImageData` returns other pixels than the ones drawn. Checked once per JavaScript context. */
-export function canvasDistorted(): boolean {
-    if (distorted === undefined) {
-        distorted = false;
-        try {
-            const n = 5, ctx = canvas(n, n).getContext('2d', {willReadFrequently: true}) as CanvasRenderingContext2D | null;
-            if (ctx) {
-                // Pixel i gets the color (4i, 4i + 1, 4i + 2), so byte k of the result must be k (alpha aside).
-                for (let i = 0; i < n * n; i++) { ctx.fillStyle = `rgb(${i * 4},${i * 4 + 1},${i * 4 + 2})`; ctx.fillRect(i % n, i / n | 0, 1, 1); }
-                const d = ctx.getImageData(0, 0, n, n).data;
-                for (let k = 0; k < d.length; k++) if (k % 4 !== 3 && d[k] !== k) { distorted = true; break; }
-            }
-        } catch { /* No 2D canvas here: nothing is read back through one. */ }
-    }
-    return distorted;
-}
 
 let gl: WebGLRenderingContext | null | undefined;
 

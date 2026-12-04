@@ -364,7 +364,8 @@ part of the library that they belong to (#104):
 | `src/tiles/pmtiles-info.ts` | The function of the PMTiles reader that the style resolver uses, which loads on demand |
 | `src/tiles/contour.ts` | Contour lines from elevation tiles |
 | `src/tiles/elevation.ts` | The elevation of a `raster-dem` source |
-| `src/tiles/exact-pixels.ts` | The exact pixels of an image, without the noise that some browsers add |
+| `src/tiles/exact-pixels.ts` | The exact pixels of an image, without the noise that some browsers add; the page loads it on demand for the images of `addImage` |
+| `src/tiles/distorted.ts` | The check whether the 2D canvas of the browser adds noise to the pixels that it returns |
 | `src/tiles/subdivide.ts` | The cut of tile geometry for the globe, a part of the worker that loads on demand |
 | `src/tiles/query.ts` | The queries of the tiles, which load on demand as the part `query` (#2342) |
 | `src/tiles/requests.ts` | `transformRequest`, custom protocols and the timeout of requests |
