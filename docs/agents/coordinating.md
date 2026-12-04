@@ -259,9 +259,9 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 ## Merging
 
 - **Merge through the merge queue of `main`** (since 2026-11-28, #2579). The ruleset `main` has a queue that takes
-  groups of 1 to 4 pull requests, builds 2 groups at once, waits 5 minutes to fill a group, times out after 60 minutes
+  groups of 1 to 4 pull requests, builds 3 entries at once, waits 5 minutes to fill a group, times out after 120 minutes
   and merges with squash. The queue runs `CI` on `main` with the pull requests ahead of it, and merges a group when
-  `checks`, `browser` and `render` pass on it. A push to `main` runs only `checks` (#3213), so the queue run is the
+  `checks`, `browser` and `render` pass on it. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs (#3213), so the queue run is the
   evidence for the browser and render jobs of a commit.
 - **To merge, turn on auto-merge** once the worker's last push is in and you have read the source diff at that head
   (the tool `enable_pr_auto_merge` of the GitHub MCP server; `gh` cannot, because GraphQL is blocked in a cloud

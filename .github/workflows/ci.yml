@@ -1,5 +1,5 @@
 # The checks that a change must pass before it is merged. Runs for each pull request, for each group of the merge
-# queue of main (#2579), and for each push to main. A merge group runs every job. A push to main runs only "checks"
+# queue of main (#2579), and for each push to main. A merge group runs every job. A push to main runs "checks" and "nuxt" and skips the browser and render jobs
 # (#3213): the squash merge from the queue puts on main the tree that its merge group tested with every job, so a
 # push would repeat the browser and render jobs on the same tree. A pull request runs "checks" and, when needed, "render".
 # (The workflow "Browsers" measures and tests in three browsers on three systems after a merge; it does not gate.)

@@ -620,7 +620,7 @@ A pull request runs `render` only when it needs it. The job `changes` reads the 
   `.github/workflows/ci.yml`.
 
 A skipped job counts as passed for a required check. The job `browser` runs always and passes when the browser jobs
-were skipped. A group of the merge queue runs all of the jobs. A push to `main` runs only `checks`, because the squash merge puts on
+were skipped. A group of the merge queue runs all of the jobs. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs, because the squash merge puts on
 `main` the tree that the merge group tested with every job.
 
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
