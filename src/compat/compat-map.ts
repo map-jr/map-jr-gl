@@ -2,7 +2,7 @@
 // These methods are here, and not in the core, because the main entry does not need them: other names for a camera
 // change, values that are fixed in this library, methods that only frameworks for MapLibre GL JS read, and query
 // results that are arrays and promises at the same time.
-import {Map as CoreMap, exact, type CameraInput, type PointLike, type RenderedFeature, type RenderedQueryOptions, type PaddingInput, type ImageOptions, type FlyOptions} from '../page/map.ts';
+import {Map as CoreMap, canvasPixels, type CameraInput, type PointLike, type RenderedFeature, type RenderedQueryOptions, type PaddingInput, type ImageOptions, type FlyOptions} from '../page/map.ts';
 import type {QueriedFeature} from '../tiles/query.ts';
 import type {Command, EngineEvent} from '../engine/engine.ts';
 import {GPUInitializationError} from './gpu-error.ts';
@@ -1148,12 +1148,8 @@ export class Map extends CoreMap {
             if ('data' in data) { const d = data as {width: number; height: number; data: ArrayLike<number>}; data = {width: d.width, height: d.height, data: new Uint8Array(d.data)}; }
             else try {
                 const s = data as HTMLImageElement, width = s.naturalWidth || s.width, height = s.naturalHeight || s.height;
-                // (In a browser that distorts the canvas, addImage has loaded the exact read: see `exact` of map.ts, #431.)
-                data = {width, height, data: new Uint8Array((exact ? exact.imagePixels(s, width, height) : (() => {
-                    const g = Object.assign(document.createElement('canvas'), {width, height}).getContext('2d', {willReadFrequently: true})!;
-                    g.drawImage(s, 0, 0);
-                    return g.getImageData(0, 0, width, height).data;
-                })()).buffer)};
+                // (Read as addImage reads it: through WebGL in a browser that adds noise to getImageData, #431.)
+                data = {width, height, data: new Uint8Array(canvasPixels(document.createElement('canvas'), s, width, height).buffer)};
             } catch { /* A source of another origin or with no size stays as given. */ }
         }
         return {pixelRatio: i[1].pixelRatio ?? 1, sdf: false, ...i[1], data};

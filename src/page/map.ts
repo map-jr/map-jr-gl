@@ -2170,14 +2170,13 @@ export class Map {
             width ??= sourceWidth / (options.pixelRatio ?? 1); height ??= (source as ImageBitmap).height as number / (options.pixelRatio ?? 1);
         }
         if (!w) { w = Math.ceil(width * this.dpr); h = Math.ceil(height * this.dpr); }
-        // A browser that adds noise to the pixels of a 2D canvas (Safari in private browsing) gets the pixels through WebGL
-        // (exact-pixels.ts, loaded only in such a browser; #431). A source that it cannot read takes the 2D canvas.
-        let px: ArrayLike<number> | null = null;
-        if (drawable && canvasDistorted()) {
-            px = await (exact ??= await import('../tiles/exact-pixels.ts')).scaledPixels(drawable as ImageBitmapSource, w, h).catch(() => null);
+        // A browser that adds noise to `getImageData` (Helium, a Chromium browser, does) reads the canvas through WebGL
+        // (`pixels`). The read is in exact-pixels.ts, which loads only in such a browser (#431).
+        if (drawable && canvasDistorted() && !exact) {
+            exact = await import('../tiles/exact-pixels.ts');
             if (this.removed || this.imageTurns.get(name) !== turn) return this;
         }
-        const data = px ? premultiply(px) : drawable ? pixels(this.scratch[0] ??= document.createElement('canvas'), drawable, w, h) : premultiply((source as {data: ArrayLike<number>}).data);
+        const data = drawable ? pixels(this.scratch[0] ??= document.createElement('canvas'), drawable, w, h) : premultiply((source as {data: ArrayLike<number>}).data);
         // Stretch ranges and the content box are given in the source image's pixels; the stored copy may be another size.
         const k = sourceWidth ? w / sourceWidth : 1, scale = (v?: number[]) => v?.map(n => n * k);
         if (!variant) { this.imageNames.add(name); this.imageInputs.set(name, [source, options]); }
@@ -3004,16 +3003,22 @@ export interface ImageOptions {
 
 /**
  * The exact read of pixels (exact-pixels.ts), once a browser that distorts the canvas has needed it for an image. It
- * describes the browser, not a map. `getImage` of the compat entry reads images with it.
+ * describes the browser, not a map.
  */
-export let exact: typeof import('../tiles/exact-pixels.ts') | undefined;
+let exact: typeof import('../tiles/exact-pixels.ts') | undefined;
 
-function pixels(canvas: HTMLCanvasElement, source: CanvasImageSource, w: number, h: number): Uint8Array {
+/**
+ * The pixels (not premultiplied) of `source` drawn at `w` × `h` on `canvas`. A browser that adds noise to
+ * `getImageData` gets them by an upload of the canvas into WebGL, once `addImage` has loaded that read (#431).
+ */
+export function canvasPixels(canvas: HTMLCanvasElement, source: CanvasImageSource, w: number, h: number): Uint8ClampedArray {
     canvas.width = w; canvas.height = h;
     const ctx = canvas.getContext('2d', {willReadFrequently: true})!;
     ctx.drawImage(source, 0, 0, w, h);
-    return premultiply(ctx.getImageData(0, 0, w, h).data);
+    return exact ? exact.imagePixels(canvas, w, h) : ctx.getImageData(0, 0, w, h).data;
 }
+
+const pixels = (canvas: HTMLCanvasElement, source: CanvasImageSource, w: number, h: number) => premultiply(canvasPixels(canvas, source, w, h));
 
 function premultiply(px: ArrayLike<number>): Uint8Array {
     const out = new Uint8Array(px.length);

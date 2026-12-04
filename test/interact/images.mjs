@@ -1,6 +1,7 @@
 // The checks of images of addImage: render() and renderWithWebGL, replacement, setStyle, wrong sizes, updateImage.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
 import {browser, check, origin} from './setup.mjs';
+import {browserName} from '../launch.mjs';
 
 export default async function images({page, mode}) {
     // #2784: an image whose data has renderWithWebGL (StyleImageWebGLData) draws into its place in the texture of the images
@@ -183,11 +184,12 @@ export default async function images({page, mode}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] a second addImage with an existing name replaces the image, calls onRemove of the old one and fires no error (#2234)`,
         JSON.stringify(again.log) === '["onAdd1","onRemove1","onAdd2"]' && again.errors?.length === 0 && again.red === 2, JSON.stringify(again));
-    // #431: in a browser whose 2D canvas adds noise to getImageData (Safari in private browsing), the pixels of an icon of
+    // #431: in a browser whose 2D canvas adds noise to getImageData (Helium, a Chromium browser), the pixels of an icon of
     // addImage and of getImage come through WebGL and are exact, and the glyphs of local fonts (a style without
     // "glyphs") read no pixels back. A page of its own flips the lowest bit of red, green and blue in each getImageData
-    // that the map makes, and records its size; the reads of the check itself set `exactRead`. Before the fix the icon
-    // and getImage were (11, 201, 31) and the map read the 20×20 icon twice.
+    // that the map makes, and records its size; the reads of the check itself set `exactRead`. The icon has a green top
+    // and a red bottom, so that rows in the wrong order show. getImage of an SVG with a gradient equals the plain read of
+    // getImageData without noise. Before the fix the icon and getImage were off by 1 and the map read the icon twice.
     if (mode === 'main') {
         const pg = await browser.newPage({viewport: {width: 400, height: 300}});
         await pg.addInitScript(() => {
@@ -210,26 +212,37 @@ export default async function images({page, mode}) {
                 sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
                     {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'sq', 'text-field': 'Wg', 'text-size': 24, 'text-offset': [0, 2], 'text-font': ['sans-serif']}, paint: {'text-color': '#000'}}]}});
             const c = Object.assign(document.createElement('canvas'), {width: 20, height: 20}), g = c.getContext('2d');
-            g.fillStyle = 'rgb(10,200,30)'; g.fillRect(0, 0, 20, 20);
+            g.fillStyle = 'rgb(10,200,30)'; g.fillRect(0, 0, 20, 10); g.fillStyle = 'rgb(200,30,10)'; g.fillRect(0, 10, 20, 10);
             await m.addImage('sq', c);
+            const svg = new Image();
+            svg.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16"><defs><linearGradient id="g" x2="0.3" y2="1"><stop offset="0" stop-color="#ffd23f"/><stop offset="1" stop-color="#540d6e" stop-opacity="0.4"/></linearGradient><linearGradient id="h"><stop offset="0" stop-color="#0e1428"/><stop offset="1" stop-color="#3bceac"/></linearGradient></defs><rect width="24" height="16" fill="url(#g)"/><rect width="24" height="6" fill="url(#h)"/></svg>');
+            await svg.decode();
+            await m.addImage('grad', svg);
             await new Promise((res, rej) => { m.once('idle', res); setTimeout(() => rej(new Error('no idle within 30 s')), 30000); });
             m.triggerRepaint(); await new Promise(res => m.once('render', res));
             window.exactRead = true;
             const cv = m.getCanvas(), k = cv.width / 200, read = Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height}).getContext('2d');
             read.drawImage(cv, 0, 0);
-            const icon = [...read.getImageData(Math.round(100 * k), Math.round(100 * k), 1, 1).data.slice(0, 3)];
+            const icon = [94, 106].map(y => [...read.getImageData(Math.round(100 * k), Math.round(y * k), 1, 1).data.slice(0, 3)].join()).join('|');
+            const plain = Object.assign(document.createElement('canvas'), {width: 24, height: 16}).getContext('2d', {willReadFrequently: true});
+            plain.drawImage(svg, 0, 0);
+            const want = [...plain.getImageData(0, 0, 24, 16).data];
             const text = read.getImageData(0, Math.round(120 * k), cv.width, Math.round(60 * k)).data;
             let dark = 0;
             for (let i = 0; i < text.length; i += 4) if (text[i] < 100) dark++;
             window.exactRead = false;
-            const image = [...m.getImage('sq').data.data.slice(0, 4)];
-            const out = {icon, image, dark, reads: window.reads};
+            const image = [...m.getImage('sq').data.data.slice(0, 4)], got = [...m.getImage('grad').data.data];
+            // (Values that differ, and the most that one differs by. WebKit's WebGL rounds the color of a translucent pixel
+            // down where getImageData rounds it to the nearest: by 1, never on an opaque pixel.)
+            const off = got.map((v, i) => [Math.abs(v - want[i]), want[i - i % 4 + 3]]).filter(([d]) => d), differ = got.length === want.length ? off.length : -1;
+            const most = Math.max(0, ...off.map(([d]) => d)), opaque = off.filter(([, a]) => a === 255).length;
+            const out = {icon, image, differ, most, opaque, dark, reads: window.reads};
             m.remove(); el.remove();
             return out;
         }).catch(e => ({error: String(e)}));
         await pg.close();
         check('[main] a canvas that adds noise to getImageData: icons and getImage are exact, and local glyphs read no pixels back (#431)',
-            r.icon?.join() === '10,200,30' && r.image?.join() === '10,200,30,255' && r.dark > 20 && r.reads.every(s => s === '5x5'), JSON.stringify(r));
+            r.icon === '10,200,30|200,30,10' && r.image?.join() === '10,200,30,255' && (r.differ === 0 || browserName === 'webkit' && r.differ > 0 && r.most === 1 && r.opaque === 0) && r.dark > 20 && r.reads.every(s => s === '5x5'), JSON.stringify(r));
     }
     // #2309: setStyle with diff: false drops the images that addImage added, with no onRemove and no more render(), as MapLibre GL JS 6.17 does; the default diff keeps them.
     const swap = await page.evaluate(async renderer => {

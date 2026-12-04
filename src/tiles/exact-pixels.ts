@@ -1,5 +1,6 @@
 // Reads the pixels of an image exactly. Some browsers add noise to the pixels that `getImageData` returns, to make
-// fingerprinting harder (Safari in private browsing does this, also on an OffscreenCanvas). Heights of elevation
+// fingerprinting harder (MapLibre GL JS reports it of Safari in private browsing; on 2026-12-04 Safari 27.2 added none,
+// and Helium, a Chromium browser, did). Heights of elevation
 // tiles are stored in the color channels, so that noise turns terrain into spikes. The check for a distorted canvas
 // follows the method of MapLibre GL JS (`isOffscreenCanvasDistorted`, BSD-3-Clause); the code here is new. When the
 // canvas is distorted, the image is read through WebGL (`texImage2D` and `readPixels`), which is not distorted.
@@ -8,7 +9,9 @@
 // browser, not a map, so two maps can share them. The context exists only in a browser that distorts the canvas, and
 // it is kept because it reads every elevation and contour tile; such a page holds one for each JavaScript context
 // that reads tiles (the page and each tile worker), which counts toward WebKit's limit of active contexts (#839).
-// The page reads icons of `addImage` here too, and loads this module for them only in such a browser (#431).
+// The page reads the icons of `addImage` here too: it draws each icon on a 2D canvas and uploads that canvas, which is
+// exact where `getImageData` is not (measured in Helium, a Chromium browser, on 2026-12-04). It loads this module only
+// in such a browser (#431).
 
 import {canvas, canvasDistorted} from './distorted.ts';
 
@@ -52,16 +55,6 @@ export function imagePixels(source: Source, w: number, h: number): Uint8ClampedA
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(source, 0, 0);
     return ctx.getImageData(0, 0, w, h).data;
-}
-
-/**
- * The pixels (not premultiplied) of `source` scaled to `w` × `h`, for a browser that distorts the canvas: the page
- * reads icons of `addImage` with it. `createImageBitmap` scales the image as `drawImage` does, and WebGL reads the
- * bitmap. Rejects when the browser cannot make a bitmap of the source.
- */
-export async function scaledPixels(source: ImageBitmapSource, w: number, h: number): Promise<Uint8ClampedArray> {
-    const bitmap = await createImageBitmap(source, {resizeWidth: w, resizeHeight: h});
-    try { return imagePixels(bitmap, w, h); } finally { bitmap.close(); }
 }
 
 /** Decoded image pixels, four bytes (red, green, blue, alpha) each. */
