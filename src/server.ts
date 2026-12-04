@@ -1,12 +1,12 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {MAX_PITCH, Transform, fitBox, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, Transform, type TileID, fitBox, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder} from './tiles/tiles.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
 import {DEFAULT_FONT, EstimateShaper} from './labels/text.ts';
 import {dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
-import {type SVGParts, svgParts, joinSVG, cleanCredits} from './server/svg.ts';
+import {type SVGParts, type SVGScene, svgParts, joinSVG, cleanCredits} from './server/svg.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {controlsParts} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
@@ -351,9 +351,20 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         return `data:${res.headers.get('content-type') ?? 'image/png'};base64,${btoa(bin)}`;
     };
     let req = 0, sprite: Sprite | null = null;
+    const pictures: SVGScene['pictures'] = new Map();
     const jobs = Object.entries(style.sources).map(async ([name, src]) => {
         if (!layers.some(l => l.source === name && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) return;
         if (src.type === 'raster-dem') return; // hillshading is drawn by the client only
+        if (src.coordinates) {
+            // An image source is drawn with the map of three of its corners ([top left, top right, bottom right, bottom left]). Where the
+            // fourth corner is more than a pixel away from where that map puts it (a tilted view, corners that are not a rectangle), the
+            // layer is left out with the warning E2434, as are video and canvas sources, whose frames only the page has.
+            // (The copy of the world is the one nearest the center, for the first corner, as for a marker.)
+            const [lng0, lat0] = src.coordinates[0], w = tr.copies ? Math.round(tr.mx - tr.proj.x(lng0, lat0)) : 0;
+            const [a, b, c, d] = src.coordinates.map(([lng, lat]) => tr.projectTile({z: 0, x: 0, y: 0, w} as TileID, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT));
+            pictures.set(name, src.type !== 'image' ? src.type + ' sources' : Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) > 1 ? 'image sources that are not a rectangle on the screen, as in a tilted view' : {href: o.inlineImages ? await dataURI(src.url!) : src.url!, m: [b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]]});
+            return;
+        }
         // (`tileZoomOffset` of vector sources: a positive value lowers the zoom through `maxzoom`, a negative one raises it through a smaller tile size.)
         const v = src.type === 'vector', maxzoom = v ? Math.max(src.minzoom, Math.min(src.maxzoom, Math.floor(tr.zoom) - dz)) : src.maxzoom;
         const ideal = tr.tileCover(src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : src.tileSize, src.type === 'raster'), loaded = new Map<string, TileIR | TileImage>();
@@ -432,7 +443,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     });
     for (const l of labels) if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
     const parts = svgParts({
-        tr, layers, items, labels, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
+        tr, layers, items, pictures, labels, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
         rootAttrs,
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),

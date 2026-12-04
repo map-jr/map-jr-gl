@@ -255,11 +255,13 @@ everything when it takes over in the browser.
 | `hillshade`, `color-relief` and `heatmap` layers | Nothing for that layer. |
 | Lines with a `line-gap-width` above 0 | Nothing for that layer. |
 | 3D terrain | The layers on flat ground. |
+| `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
+| `raster` layers on an `image` source whose `coordinates` are not a rectangle on the screen (a view with `pitch`, or corners that are not a rectangle) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
 | Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`) | Nothing for that layer. |
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
 
-Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its image pattern or its `line-gap-width`,
+Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source, its image pattern or its `line-gap-width`,
 when the layer is visible at the zoom of the render. The warning names the id of the layer. To leave such a layer
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
