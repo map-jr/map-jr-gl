@@ -46,6 +46,7 @@
       "area": "MapLibre expression tests",
       "passing": 579,
       "total": 583,
+      "maplibre": 582,
       "details": {
         "text": "Tests against MapLibre GL JS",
         "href": "docs/development.md#tests-against-maplibre-gl-js"
@@ -64,6 +65,7 @@
       "area": "Properties of the MapLibre style specification",
       "passing": 234,
       "total": 244,
+      "maplibre": 232,
       "details": {
         "text": "Tests against MapLibre GL JS",
         "href": "docs/development.md#tests-against-maplibre-gl-js"

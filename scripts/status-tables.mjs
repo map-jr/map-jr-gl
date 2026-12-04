@@ -16,7 +16,8 @@ export const speedMeasures = [
  * The status block of the README.
  * @param f the figures of docs/status.json: `maplibre` (the version), `unitTests` (`{pass, fail}`), `sizes` (rows of
  * `{file, bytes, maplibreBytes}`, where `maplibreBytes` is null when MapLibre GL JS has no such file) and
- * `compatibility` (rows of `{area, passing, total, details: {text, href}}`).
+ * `compatibility` (rows of `{area, passing, total, maplibre, details: {text, href}}`, where `maplibre` is the number that
+ * MapLibre GL JS itself passes on the same list, or absent when the list does not apply to it).
  */
 export function statusBlock(f) {
     return ['<!-- status:start -->',
@@ -25,7 +26,8 @@ export function statusBlock(f) {
         'Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The page script of this library is the file of the entry and the files that it imports when it loads.', '',
         ...table(['File', 'Map Jr. GL', 'MapLibre GL JS', 'Share'], f.sizes.map(s => [s.file, kb(s.bytes), kb(s.maplibreBytes), s.maplibreBytes ? share(s.bytes, s.maplibreBytes) : '']), [1, 2, 3]), '',
         'Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/maplibre-compat`:', '',
-        ...table(['Area', 'Passing', 'Total', 'Share', 'Details'], f.compatibility.map(c => [c.area, c.passing, c.total, share(c.passing, c.total), `[${c.details.text}](${c.details.href})`]), [1, 2, 3]), '',
+        ...table(['Area', 'Passing', 'MapLibre GL JS passes', 'Total', 'Share', 'Details'], f.compatibility.map(c => [c.area, c.passing, c.maplibre ?? '', c.total, share(c.passing, c.total), `[${c.details.text}](${c.details.href})`]), [1, 2, 3, 4]), '',
+        'The column "MapLibre GL JS passes" is what MapLibre GL JS itself passes on the same list. The script computes it, and an empty cell means that the list is measured against MapLibre GL JS already or that no figure is available. For the style specification, it counts a property as supported when `sdk-support` of the specification has a version of `js` for it (without comparing expression inputs), except `symbol-avoid-edges`, which MapLibre GL JS declares and never reads. It fails one expression test, `legacy/identity/enum` (#656).',
         'An expression test that expects a compile error passes when the development build gives the error of MapLibre GL JS. The production build does not check expressions.',
         '<!-- status:end -->'].join('\n');
 }

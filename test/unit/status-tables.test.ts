@@ -27,7 +27,7 @@ const noSentences = (text: string, max: number) => { for (const row of cellsOf(t
 const figures = {
     maplibre: '6.17.0', unitTests: {pass: 241, fail: 0},
     sizes: [{file: 'Worker file', bytes: 86341, maplibreBytes: 148480}, {file: 'Server renderer', bytes: 48830, maplibreBytes: null}],
-    compatibility: [{area: 'MapLibre expression tests', passing: 357, total: 583, details: {text: 'Tests', href: 'docs/development.md#tests'}}],
+    compatibility: [{area: 'MapLibre expression tests', passing: 357, maplibre: 582, total: 583, details: {text: 'Tests', href: 'docs/development.md#tests'}}],
 };
 
 test('the status block has a table of sizes and a table of compatibility with one number in each cell', () => {
@@ -35,7 +35,7 @@ test('the status block has a table of sizes and a table of compatibility with on
     assert.deepEqual(cellsOf(block), [
         ['Worker file', '84.3', '145.0', '58.1%'],
         ['Server renderer', '47.7', '', ''],
-        ['MapLibre expression tests', '357', '583', '61.2%', '[Tests](docs/development.md#tests)'],
+        ['MapLibre expression tests', '357', '582', '583', '61.2%', '[Tests](docs/development.md#tests)'],
     ]);
     assert.match(block, /^<!-- status:start -->\n[\s\S]*\nUnit tests: 241 pass and 0 fail\.\n[\s\S]*\n<!-- status:end -->$/);
 });
