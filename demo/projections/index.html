@@ -1,0 +1,133 @@
+<!doctype html>
+<!-- Test page for projections (EXPERIMENTAL, branch exp/interrupted-projections). Switch between the projections of
+     catalog.mjs. A change of projection makes a new map over the old one and fades between them, so the two are seen
+     together for a moment; the old map is removed when the new one has loaded. The slider moves the view in longitude:
+     the lobes of an interrupted projection stay where they are. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projections (experiment)</title>
+<script type="importmap">
+{"imports": {"@map-jr/map-jr-gl": "/dist/map-jr-gl.dev.js", "@map-jr/map-jr-gl/controls": "/dist/controls.dev.js"}}
+</script>
+<style>
+  html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, sans-serif; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; z-index: 10; display: flex; gap: 12px; align-items: center;
+         padding: 8px 12px; background: rgba(255, 255, 255, 0.92); border-bottom: 1px solid #d0d7de; flex-wrap: wrap; }
+  #bar label { display: flex; gap: 6px; align-items: center; }
+  #bar input[type=range] { width: 260px; }
+  #status { margin-left: auto; color: #57606a; font-variant-numeric: tabular-nums; }
+  #stage { position: absolute; top: 44px; left: 0; right: 0; bottom: 0; }
+  .layer { position: absolute; inset: 0; transition: opacity 600ms ease; }
+  .layer.leaving { opacity: 0; }
+  .layer.entering { opacity: 0; }
+  .layer.shown { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <label>Projection
+    <select id="pick" aria-label="Projection"></select>
+  </label>
+  <label>Center longitude
+    <input id="lng" type="range" min="-180" max="180" step="1" value="0" aria-label="Center longitude">
+    <span id="lngValue">0</span>°
+  </label>
+  <span id="status">loading</span>
+</div>
+<div id="stage"></div>
+<script type="module">
+import {createMap, addProjection} from '@map-jr/map-jr-gl';
+import {navigation, scale} from '@map-jr/map-jr-gl/controls';
+import {CATALOG, registerAll} from './catalog.mjs';
+
+registerAll(addProjection);
+
+const stage = document.getElementById('stage');
+const pick = document.getElementById('pick');
+const lng = document.getElementById('lng');
+const lngValue = document.getElementById('lngValue');
+const status = document.getElementById('status');
+
+// The menu, in the groups of the catalog.
+for (const group of [...new Set(CATALOG.map(e => e.group))]) {
+  const og = document.createElement('optgroup');
+  og.label = group;
+  for (const entry of CATALOG.filter(e => e.group === group)) {
+    const option = document.createElement('option');
+    option.value = entry.id;
+    option.textContent = entry.label;
+    og.append(option);
+  }
+  pick.append(og);
+}
+
+// The projection named in the address (?projection=custom:...&lng=60) starts the page; a default otherwise.
+const params = new URLSearchParams(location.search);
+const start = params.get('projection') ?? 'custom:interrupted-goode-homolosine';
+pick.value = start;
+lng.value = params.get('lng') ?? '0';
+lngValue.textContent = lng.value;
+
+const describe = (id, center, zoom) => ({
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  projection: {type: id},
+  initialView: {center: [center, 0], zoom},
+  controls: [navigation(), scale({position: 'bottom-left'})],
+  attribution: {compact: true},
+});
+
+let shown = null; // {layer, map, id}
+let pending = null; // the layer of a change that has not finished loading
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Waits until the map has drawn its view, or until a timeout, so that the fade starts on a full frame.
+async function ready(map, ms = 8000) {
+  const until = performance.now() + ms;
+  while (performance.now() < until) {
+    const s = map.state.get();
+    if (s.loaded && s.idle) return true;
+    await sleep(60);
+  }
+  return false;
+}
+
+async function show(id) {
+  const center = shown ? Number(shown.map.state.get().view.center[0]) : Number(lng.value);
+  const zoom = shown ? shown.map.state.get().view.zoom : 1;
+  const layer = document.createElement('div');
+  layer.className = 'layer entering';
+  stage.append(layer);
+  status.textContent = `loading ${id}`;
+  const map = createMap(layer, describe(id, Number(lng.value) || center, zoom));
+  pending = layer;
+  const ok = await ready(map);
+  // A newer change may have started: this map is then dropped.
+  if (layer.dataset.dropped) { map.destroy(); layer.remove(); return; }
+  requestAnimationFrame(() => {
+    layer.classList.remove('entering');
+    layer.classList.add('shown');
+    if (shown) {
+      shown.layer.classList.remove('shown');
+      shown.layer.classList.add('leaving');
+      const old = shown;
+      setTimeout(() => { old.map.destroy(); old.layer.remove(); }, 650);
+    }
+    shown = {layer, map, id};
+    status.textContent = `${id}${ok ? '' : ' (not idle after 8 s)'}`;
+  });
+  // Every map of the page is kept; the slider moves the one on top.
+  window.map = map;
+}
+
+pick.addEventListener('change', () => { if (pending) pending.dataset.dropped = '1'; show(pick.value); });
+lng.addEventListener('input', () => {
+  lngValue.textContent = lng.value;
+  if (shown) shown.map.moveTo({center: [Number(lng.value), 0]});
+});
+
+show(start);
+</script>
+</body>
+</html>

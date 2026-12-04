@@ -2977,7 +2977,7 @@ const sheets = new WeakMap<Document, CSSStyleSheet[]>();
  * which it draws then.
  */
 /** What an engine in a worker needs of a projection of `addProjection` that reprojects Mercator tiles: its GLSL and its `definition` (see `flatOf` of reproject.ts). */
-const flatSpec = (type: unknown) => { const name = flatName(type), P = flats.get(name); return P && {name: name!, pre: P.pre, glsl: P.glsl, d: P.d}; };
+const flatSpec = (type: unknown) => { const name = flatName(type), P = flats.get(name); return P && {name: name!, pre: P.pre, glsl: P.glsl, d: P.d, absolute: P.absolute}; };
 export const projectionName = (type: unknown): string => flatName(type) ?? (Array.isArray(type) ? 'globe' : type === 'globe' || type === 'vertical-perspective' || projectionWait(type) ? type as string : projectionOf(type).name);
 /** A deep copy. Structured clone refuses a proxy (a Vue reactive object, #242), and JSON reads through one. */
 function plain<T>(v: T): T { try { return structuredClone(v); } catch { return JSON.parse(JSON.stringify(v)); } }

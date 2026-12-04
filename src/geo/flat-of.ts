@@ -12,19 +12,20 @@ const R = EARTH, D = 180 / Math.PI;
  * 0, 0, as for a CRS: outside the outline of the world, a point of its edge. The GLSL of `glsl` (degrees to meters) is
  * the function `mjProject` before `flatOf`.
  */
-export function flatOf({projection: f, glsl, definition}: FlatProjection): Flat {
+export function flatOf({projection: f, glsl, definition, absolute}: FlatProjection): Flat {
     // (Near a pole, `forward` is asked 1e-7 degrees from it: a projection can have no single point at the pole.)
     const to = (l: number, p: number) => { const r = f.forward([l * D, clamp(p * D, -90 + 1e-7, 90 - 1e-7)]); return [r[0] / R, r[1] / R]; };
     const back = (x: number, y: number): [number, number] | null => {
         let q;
         try { q = f.inverse([x * R, y * R]); } catch { return null; }
-        if (!q || !(Math.abs(q[0]) <= 180) || !(Math.abs(q[1]) <= 90)) return null;
+        // (An absolute projection gives a copy of the world past 180, as its `forward` does.)
+        if (!q || !(absolute || Math.abs(q[0]) <= 180) || !(Math.abs(q[1]) <= 90)) return null;
         const l = q[0] / D, p = q[1] / D, [a, b] = to(l, p);
         return Math.hypot(a - x, b - y) <= 1e-6 ? [l, p] : null;
     };
     const [cx, cy] = to(0, 0), along = (x: number, y: number, k: number) => back(cx + (x - cx) * k, cy + (y - cy) * k);
     return {
-        f: to, d: definition,
+        f: to, d: definition, absolute,
         i(x, y) {
             let p = back(x, y);
             if (!p) {

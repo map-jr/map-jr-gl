@@ -136,6 +136,12 @@ export interface ProjectionCRS {
  * `equal-earth`. MapLibre GL JS does not have this form.
  */
 export interface FlatProjection {
+    /**
+     * Whether `forward` takes the longitude of the place itself, from -180 to 180 (or past it, for a copy of the world), and
+     * not the longitude from the central meridian. A projection with lobes or cuts at fixed longitudes needs it. EXPERIMENTAL on
+     * branch exp/interrupted-projections.
+     */
+    absolute?: boolean;
     /** The name, with a colon (`ESRI:54009`, `custom:mollweide`), as `projection.type` of the style gives it. */
     name: string;
     /**
@@ -203,7 +209,7 @@ export const flatName = (type: unknown): string | undefined => Array.isArray(typ
  * a vec2. A projection of `addProjection` that reprojects Mercator tiles (see `flatOf` of reproject.ts) also has the inverse
  * `i` (x and y in radii to `l` and `p`), the GLSL `pre` that comes before that body, and its `definition` `d`.
  */
-export interface Flat { f(l: number, p: number): number[]; glsl: string; i?(x: number, y: number): [number, number]; pre?: string; d?: string }
+export interface Flat { f(l: number, p: number): number[]; glsl: string; i?(x: number, y: number): [number, number]; pre?: string; d?: string; absolute?: boolean }
 /**
  * The projections of `addProjection` without a `tileMatrixSet`, which the map draws from Mercator tiles, by name: on the
  * page those that crs-page.ts has checked, and in an engine worker those that it made from their `definition` with the

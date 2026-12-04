@@ -46,11 +46,11 @@ export const PROJECTIONS: Record<string, Flat> = {
  * handler of the workers (projection-handler.ts). It throws when it cannot: the engine then moves to the main thread
  * (worker.ts).
  */
-export function flatIn({name, pre, glsl, d}: NonNullable<ResolvedStyle['flat']>, handler: ((definition: string) => ProjectionConverter) | null) {
+export function flatIn({name, pre, glsl, d, absolute}: NonNullable<ResolvedStyle['flat']>, handler: ((definition: string) => ProjectionConverter) | null) {
     if (!handler) throw new Error(`the projection "${name}" has a "definition", but the workers have no projection handler. Call importScriptInWorkers() with a script that calls self.setProjectionHandler()`);
     let projection;
     try { projection = handler(d!); } catch (err) { throw new Error(`the projection handler of the workers failed for the projection "${name}" (${(err as Error)?.message})`); }
-    flats.set(name, {...flatOf({name, projection, glsl: '', definition: d}), pre, glsl});
+    flats.set(name, {...flatOf({name, projection, glsl: '', definition: d, absolute}), pre, glsl});
 }
 
 /** Column-major 4x4 matrices, as WebGL takes them. */
@@ -100,7 +100,8 @@ void main() { gl_Position = vec4(flatOf(0.5, 0.5), 0.0, 1.0); }`);
 }
 
 /** The GLSL that takes the place of `GLOBE_GLSL` of globe.ts for the projection `P`: the same functions, on a plane. */
-const glslOf = (P: Flat) => `uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat;
+const glslOf = (P: Flat) => `const bool MJ_ABSOLUTE = ${P.absolute ? 'true' : 'false'};
+uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat;
 const float GLOBE_PI = 3.141592653589793;
 bool isPole(vec2 t) { return t.y < -32767.5 || t.y > 32766.5; }
 vec2 unpole(vec2 t) { return vec2(t.x, t.y < -32767.5 ? 0.0 : t.y > 32766.5 ? ${EXTENT}.0 : t.y); }
@@ -109,8 +110,8 @@ ${P.pre ?? ''}vec2 flatOf(float l, float p) { ${P.glsl} }
 // the GPU clips the triangle, at the meridian opposite the center (see mixClip).
 vec3 toPlane(vec2 t) {
   vec2 m = u_tileMerc.xy + u_tileMerc.zw * t;
-  float l = (m.x - 0.5) * 2.0 * GLOBE_PI - u_horizon.x;
-  return vec3(flatOf(l, t.y < -32767.5 ? GLOBE_PI / 2.0 : t.y > 32766.5 ? -GLOBE_PI / 2.0 : atan(sinh(GLOBE_PI * (1.0 - 2.0 * m.y)))), l / GLOBE_PI);
+  float l = (m.x - 0.5) * 2.0 * GLOBE_PI, r = l - u_horizon.x;
+  return vec3(flatOf(MJ_ABSOLUTE ? l : r, t.y < -32767.5 ? GLOBE_PI / 2.0 : t.y > 32766.5 ? -GLOBE_PI / 2.0 : atan(sinh(GLOBE_PI * (1.0 - 2.0 * m.y)))), r / GLOBE_PI);
 }
 // f is the Mercator position in clip space, s the point of toPlane, h its height in meters.
 vec4 mixClip(vec4 f, vec3 s, float h) {
@@ -187,7 +188,7 @@ export function of(name: string, P = PROJECTIONS[name]) {
         if (k && k[0] === tr.width && k[1] === tr.height && k[2] === tr.lng && k[3] === tr.lat && k[4] === tr.zoom && k[5] === tr.bearing && k[6] === tr.pitch && k[7] === tr.elevation && k[8] === pad[0] && k[9] === pad[1] && k[10] === pad[2] && k[11] === pad[3] && k[12] === tr.roll) return kept.f;
         const key = [tr.width, tr.height, tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.elevation, pad[0], pad[1], pad[2], pad[3], tr.roll];
         // The radius in pixels: the scale at the center of the view is that of Mercator at the same zoom, as on the globe.
-        const R = tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.lat), MAX_LAT) * RAD)), d = tr.cameraDistance, w = tr.width, h = tr.height, c = P.f(0, tr.lat * RAD);
+        const R = tr.worldSize / (2 * PI * Math.cos(Math.min(Math.abs(tr.lat), MAX_LAT) * RAD)), d = tr.cameraDistance, w = tr.width, h = tr.height, c = P.f(P.absolute ? tr.lng * RAD : 0, tr.lat * RAD);
         const proj = [2 * d / w, 0, 0, 0, 0, 2 * d / h, 0, 0, -(tr.cx - w / 2) * 2 / w, (tr.cy - h / 2) * 2 / h, -1, -1, 0, 0, 0, 0];
         const view = [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -d, 1], rot(2, tr.roll * RAD), rot(0, -tr.pitch * RAD), rot(2, tr.bearing * RAD), [R, 0, 0, 0, 0, R, 0, 0, 0, 0, R, 0, -R * c[0], -R * c[1], -R * tr.elevation / EARTH, 1]].reduce(mul);
         const f: Frame = {m: mul(proj, view), cam: [0, 0, 0], horizon: [tr.lng * RAD, d / 100, 0, 0], radius: R};
@@ -197,7 +198,8 @@ export function of(name: string, P = PROJECTIONS[name]) {
 
     /** Clip-space x, y, w of the place `l` degrees of longitude from the central meridian at the latitude `p`, lifted by `lift` radii. */
     const clipOf = (f: Frame, l: number, p: number, lift = 0) => {
-        const [x, y] = P.f(l * RAD, p * RAD), m = f.m;
+        // (The longitude of the frame is the center of the view: a projection with `absolute` takes the place itself.)
+        const [x, y] = P.f((P.absolute ? f.horizon[0] : 0) + l * RAD, p * RAD), m = f.m;
         return [m[0] * x + m[4] * y + m[8] * lift + m[12], m[1] * x + m[5] * y + m[9] * lift + m[13], m[3] * x + m[7] * y + m[11] * lift + m[15]];
     };
 
@@ -216,6 +218,7 @@ export function of(name: string, P = PROJECTIONS[name]) {
         const c = [0, 1, 3].map(r => m[8 + r] * z + m[12 + r]), a0 = m[0] - nx * m[3], b0 = m[4] - nx * m[7], a1 = m[1] - ny * m[3], b1 = m[5] - ny * m[7];
         const e0 = nx * c[2] - c[0], e1 = ny * c[2] - c[1], det = a0 * b1 - a1 * b0;
         let [l, p] = inverse(P, (e0 * b1 - e1 * b0) / det, (a0 * e1 - a1 * e0) / det).map(v => v / RAD);
+        if (P.absolute) l = wrap(l - tr.lng);
         // While the map turns into Mercator (zoom 4 to 8 by default), a pixel shows the mix of the two positions, and the two differ
         // away from the center because the plane is not conformal: the place is found by Newton's method on the mix. The mix stops at
         // the latitude of Mercator, so the start and the step of the derivative stay inside it: past it a step of latitude
@@ -346,7 +349,8 @@ export function of(name: string, P = PROJECTIONS[name]) {
      */
     function stretch(tr: Transform, mx: number, my: number): number[] {
         const l = wrap(lngFromMerc(mx) - tr.lng) * RAD, p = clamp(latFromMerc(my), -MAX_LAT, MAX_LAT) * RAD, h = 1e-6, c = Math.cos(p) * h;
-        const a = P.f(l, p), e = P.f(l + h, p), n = P.f(l, p + h);
+        const at = (l: number, p: number) => P.f(P.absolute ? tr.lng * RAD + l : l, p);
+        const a = at(l, p), e = at(l + h, p), n = at(l, p + h);
         return [(e[0] - a[0]) / c, (a[0] - n[0]) / h, (a[1] - e[1]) / c, (n[1] - a[1]) / h];
     }
 
