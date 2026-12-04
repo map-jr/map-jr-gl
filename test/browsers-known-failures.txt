@@ -15,7 +15,6 @@ firefox|3D terrain: a drag moves the map over ground whose elevation has not a |
 firefox|a color and an opacity that read the zoom and the feature blend each a | #3009
 firefox|a lost WebGL context during an easeTo and a restart slower than the ea | #3012
 firefox|a tile with max-age=2 is requested again while it is in view, and the | #3015
-firefox|addProjection without a tile grid: GLSL that does not compile writes E | #3013
 firefox|compat: at the idle after setData of another source, getCanvas().toBlo | #3009
 firefox|compat: on a pitched map a line across a tile edge has each pixel draw | #3008
 firefox|compat: on a pitched map the soft edge of a line is as wide on the scr | #3008
