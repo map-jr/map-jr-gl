@@ -13,6 +13,7 @@ register('data:text/javascript,' + encodeURIComponent(
 const nothing: any = new Proxy(function () {}, {get: (_, k) => k === Symbol.toPrimitive ? () => 0 : k === 'then' ? undefined : nothing, apply: () => nothing, construct: () => nothing});
 (globalThis as any).OffscreenCanvas ??= class { constructor(public width: number, public height: number) {} getContext() { return nothing; } };
 const {Engine} = await import('../../src/engine/engine.ts');
+const {queryElevation} = await import('../../src/engine/engine-query.ts');
 const {Map: JrMap} = await import('../../src/page/map.ts');
 const {resolveStyle} = await import('../../src/style/resolve.ts');
 /** A `fetch` that never answers, except for the URLs of `answers`, with the URLs that it was asked for. */
@@ -64,7 +65,7 @@ test('request timeout: each request of the engine that never answers fails after
         const failures: string[] = [];
         engine.atlas.fetchGlyphs('https://glyphs.test/F/0-255.pbf').catch((e: Error) => failures.push(e.message));
         engine.pictureItems('picture', engine.tr);
-        engine.queryElevation({type: 'elevation', lng: 0, lat: 0, source: 'dem', zoom: 1}).catch((e: Error) => failures.push(e.message));
+        queryElevation.call(engine, {type: 'elevation', lng: 0, lat: 0, source: 'dem', zoom: 1}).catch((e: Error) => failures.push(e.message));
         // (The engine asks for the tiles in its first frames, which a timer starts. A raster tile is fetched by the tile builder, #2068.)
         await settle();
         t.mock.timers.tick(100);
