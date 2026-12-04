@@ -62,7 +62,7 @@ const OTHER = [
     ['transition', 'duration', [], 'style.ts', /duration: 300/],
     ['transition', 'delay', [], 'style.ts', /delay: 0/],
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #1692.)
-    ['symbol', 'symbol-avoid-edges', [], 'mistakes.ts', /"symbol-avoid-edges" has no effect, as in MapLibre GL JS/],
+    ['symbol', 'symbol-avoid-edges', null, 'mistakes.ts', /"symbol-avoid-edges" has no effect, as in MapLibre GL JS/],
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #1712.)
     ['root', 'centerAltitude', [], 'mistakes.ts', /"centerAltitude" has no effect, as in MapLibre GL JS/],
     // (Not read here, as in MapLibre GL JS 6.20, which declares them and does not read them. The names are in src/ only
