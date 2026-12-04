@@ -29,8 +29,9 @@ const runs = name => !chosen || chosen.includes(name);
 const failedAreas = new Set();
 let owned = 0;
 const inArea = async (name, run) => {
-    const before = shared.failed;
+    const before = shared.failed, started = Date.now();
     try { await run(); } finally {
+        console.log(`TIME  [${name}] ${((Date.now() - started) / 1000).toFixed(1)} s`);
         if (shared.failed > before) { failedAreas.add(name); owned += shared.failed - before; }
     }
 };
