@@ -8,7 +8,10 @@ import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
-import {EM, EstimateShaper} from '../../src/labels/text.ts';
+import {loadColumns, EM, EstimateShaper} from '../../src/labels/text.ts';
+
+// (The code of vertical text is a part that loads on demand, #3122.)
+await loadColumns();
 
 test('vertical shaping: columns of one em for each upright glyph, punctuation in its vertical form (#1009)', () => {
     const shaper = new EstimateShaper();
