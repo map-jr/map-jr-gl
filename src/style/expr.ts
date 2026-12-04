@@ -283,7 +283,7 @@ function colorize(v: any): any {
     return typeof v === 'string' ? (parseColor(v) ?? v) : v;
 }
 
-function interpolator(base: number, stops: number[], outs: Fn[], input: Fn, step: boolean, ease?: (t: number) => number, space?: Space): Fn {
+function interpolator(base: number, stops: number[], outs: Fn[], input: Fn, step: boolean, ease?: (t: number) => number, space?: Space, proj?: boolean): Fn {
     const n = stops.length;
     return c => {
         const x = input(c);
@@ -301,13 +301,13 @@ function interpolator(base: number, stops: number[], outs: Fn[], input: Fn, step
         const from = colorize(outs[i - 1](c)), to = colorize(outs[i](c));
         // A stop that has no value (a `to-color` that converts nothing) is an error in MapLibre GL JS, so the property takes its default.
         if (from == null || to == null) return null;
+        // Two projections (the only strings that an `interpolate` expression has) give the transition, as `ProjectionDefinition.interpolate` of MapLibre GL JS does.
+        if (proj && typeof from === 'string' && typeof to === 'string') return {from, to, transition: t};
         return mixValues(from, to, t, space);
     };
 }
 /** Interpolates numbers, colors (in the color space, if one is given) and arrays of these. */
 function mixValues(from: any, to: any, t: number, space?: Space): any {
-    // Two projections (the only strings that an interpolation has) give the transition, as `ProjectionDefinition.interpolate` of MapLibre GL JS does.
-    if (typeof from === 'string' && typeof to === 'string') return {from, to, transition: t};
     if (Array.isArray(from) && Array.isArray(to) && !COLORS.has(from) && typeof from[0] !== 'number') return from.map((v, i) => mixValues(colorize(v), colorize(to[i]), t, space));
     return space && COLORS.has(from) && COLORS.has(to) ? lerpInSpace(from as RGBA, to as RGBA, t, space) : lerp(from, to, t);
 }
@@ -462,7 +462,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
             const kind = e[1], input = arg(2), stops: number[] = [], outs: Fn[] = [];
             for (let i = 3; i + 1 < e.length; i += 2) { stops.push(e[i]); outs.push(arg(i + 1)); }
             return interpolator(kind[0] === 'exponential' ? kind[1] : 1, stops, outs, input, false,
-                kind[0] === 'cubic-bezier' ? bezier(kind[1], kind[2], kind[3], kind[4]) : undefined, SPACES[op.slice(12)]);
+                kind[0] === 'cubic-bezier' ? bezier(kind[1], kind[2], kind[3], kind[4]) : undefined, SPACES[op.slice(12)], true);
         }
         case 'to-string': {
             const a = arg(1);

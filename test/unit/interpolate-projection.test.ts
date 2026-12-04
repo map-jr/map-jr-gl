@@ -11,3 +11,8 @@ test('interpolate between two projections gives the transition', () => {
     assert.equal(p.eval(0, f), 'vertical-perspective');
     assert.equal(p.eval(12, f), 'mercator');
 });
+
+test("a legacy function with string stops keeps stepping", () => {
+    const p = compileProp({type: "interval", stops: [[0, "0"], [10, "1"]]}, "string", "x");
+    assert.equal(p.eval(5, {type: 1, properties: {}} as any), "0");
+});
