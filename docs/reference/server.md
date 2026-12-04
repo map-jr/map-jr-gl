@@ -554,6 +554,7 @@ the first view, writes the error to the console of the server, and emits it as `
 | `allowHosts` | `string[]` | | The host names that the render can request, as `allowHosts` of `renderToSVG`. |
 | `tileZoomOffset` | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. |
 | `label` | `string` | the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'` | The `aria-label` of the SVG, as `label` of `renderToSVG`. |
+| `darkSelector` | `string` | | A CSS selector that matches an ancestor of the map while the page is dark, for example `'.dark'`, as `darkSelector` of `renderFirstView`. |
 <!-- ref:MapJrSSROptions:end -->
 
 The prop `:attribution="false"` overrides `attribution` and shows none.

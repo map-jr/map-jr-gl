@@ -285,6 +285,8 @@ export interface MapJrSSROptions {
      * @default the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'`
      */
     label?: string;
+    /** A CSS selector that matches an ancestor of the map while the page is dark, for example `'.dark'`, as `darkSelector` of `renderFirstView`. It has an effect with `color-scheme="auto"`. */
+    darkSelector?: string;
 }
 
 /**
