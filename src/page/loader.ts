@@ -110,6 +110,7 @@ export function partUrls(o: LoadOptions): Record<string, string> | undefined {
         colors: at('colors', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-colors.js?no-inline', import.meta.url)),
         mlt: at('mlt', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-mlt.js?no-inline', import.meta.url)),
         crs: at('crs', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-crs.js?no-inline', import.meta.url)),
+        debug: at('debug', () => new URL(/* @vite-ignore */ './map-jr-gl-worker-debug.js?no-inline', import.meta.url)),
     };
     if (!out.geojson && !warnedParts) {
         warnedParts = true;

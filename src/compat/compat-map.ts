@@ -346,33 +346,43 @@ export class Map extends CoreMap {
         if (__DEV__ && !this.warned.has('elevation')) { this.warned.add('elevation'); console.warn('[map-jr-gl] E897 setCenterElevation(): the map center is clamped to the ground, which replaces the height in the next frame, as in MapLibre GL JS. Call setCenterClampedToGround(false) first.'); }
         return this;
     }
-    // The debug drawing of MapLibre GL JS is not available (#752): setting one of these to true warns once.
+    // The debug drawing of MapLibre GL JS (#3075). Its code loads on demand when one of these is first set to true.
     /**
-     * Has no effect: the map does not draw tile borders. Reading it returns the value that was set.
+     * Draws a red line around each tile of one source, as MapLibre GL JS does: of the sources of the visible layers, a source
+     * of vector tiles before others, and of those the one with the deepest tiles. The text with the ID and size of each tile
+     * is not drawn.
      * @default false
      */
     get showTileBoundaries() { return !!this.debugDraw.showTileBoundaries; }
     set showTileBoundaries(v: boolean) { this.setDebug('showTileBoundaries', v); }
     /**
-     * Has no effect: the map does not draw the padding. Reading it returns the value that was set.
+     * Draws the padding of the camera as a line on each side (top red, bottom green, left blue, right magenta) and a cyan
+     * cross at the center of the map, as MapLibre GL JS does.
      * @default false
      */
     get showPadding() { return !!this.debugDraw.showPadding; }
     set showPadding(v: boolean) { this.setDebug('showPadding', v); }
     /**
-     * Has no effect: the map does not draw collision boxes. Reading it returns the value that was set.
+     * Draws the collision boxes of labels and icons, and the collision circles of text along a line: blue where the
+     * label is placed and red where a collision hid it, as MapLibre GL JS does. The boxes are where the last placement put
+     * them, and they move with the next placement.
      * @default false
      */
     get showCollisionBoxes() { return !!this.debugDraw.showCollisionBoxes; }
     set showCollisionBoxes(v: boolean) { this.setDebug('showCollisionBoxes', v); }
     /**
-     * Has no effect: the map has no overdraw view. Reading it returns the value that was set.
+     * Draws the overdraw view, as MapLibre GL JS does: each fragment that the map draws adds one eighth of white to a black
+     * picture, so a pixel that is drawn eight times or more is white.
      * @default false
      */
     get showOverdrawInspector() { return !!this.debugDraw.showOverdrawInspector; }
     set showOverdrawInspector(v: boolean) { this.setDebug('showOverdrawInspector', v); }
     private debugDraw: Record<string, boolean> = {};
-    private setDebug(name: string, v: boolean) { this.debugDraw[name] = !!v; this.unsupported(name, !v); }
+    private setDebug(name: string, v: boolean) {
+        if (this.debugDraw[name] === !!v) return;
+        this.debugDraw[name] = !!v;
+        this.post({type: 'debug', on: {...this.debugDraw}});
+    }
 
     /**
      * As in MapLibre GL JS, the map calls the function before a frame in which the camera changed and draws the camera
@@ -457,6 +467,7 @@ export class Map extends CoreMap {
         if (fn) void this.ask(id => ({type: 'bound', id, fn}));
         if (this.mainThread && this.cameraUpdate) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
         for (const [id, lod] of Object.entries(this.lods)) this.post({type: 'lod', sources: [id], lod});
+        if (Object.values(this.debugDraw).some(v => v)) this.post({type: 'debug', on: {...this.debugDraw}});
     }
     /** As in MapLibre GL JS, `fn(lngLat, zoom)` returns `{center, zoom}` and replaces the constraint of the camera; null restores it. */
     setTransformConstrain(fn?: ((lngLat: LngLat, zoom: number) => {center: LngLatLike; zoom: number}) | null) {

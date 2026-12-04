@@ -55,6 +55,8 @@ export type Command =
     | {type: 'refresh'; source?: string}
     /** The parameters of `setSourceTileLodParams` (maximum zoom levels on screen, tile count ratio) for these sources; an empty `lod` drops them (removeSource). */
     | {type: 'lod'; sources: string[]; lod: number[]}
+    /** The debug drawing of the compat entry (`showCollisionBoxes` and the others; #3075). */
+    | {type: 'debug'; on: Record<string, boolean>}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
         /** The data of the GeoJSON sources that are new or changed since the last style (the sources in `style` carry no data). */ data?: Record<string, unknown>;
         /** A whole new style (`setStyle` without `diff`): its paint values do not transition from the style before. */ instant?: boolean}
@@ -212,7 +214,7 @@ const PLACE_SLICE = 2;
  * are what its result brings, `until` is the end of the slice of this frame, and `cost` is the time of its slices so far.
  * `again` places in one piece with the same arguments.
  */
-type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number; waited: boolean};
+type PlaceJob = {run: Generator<void, Placed[]>; again: (shaper: Shaper) => Placed[]; camera: string; layers: CompiledLayer[]; glyphGen: number; angle: number; fade: number; until: number; cost: number; waited: boolean; /** The boxes that collisions rejected, for `showCollisionBoxes` (see `placing`). */ rejected?: number[][]};
 /**
  * Says whether the labels are placed again in this frame. `now` and `last` are the times of this frame and of the last
  * placement, and `cost` is how long the last placement took, all in milliseconds. While the camera moves, the time
@@ -1192,6 +1194,14 @@ export class Engine {
             case 'limits': Object.assign(tr, {minZoom: c.minZoom, maxZoom: c.maxZoom, maxPitch: c.maxPitch, minPitch: c.minPitch ?? 0, maxBounds: c.maxBounds ?? null, worldCopies: c.worldCopies ?? true, aniso: c.aniso});
                 // (`keep`: setRenderWorldCopies does not move the view, as in MapLibre GL JS; the next camera change does.)
                 if (c.keep) { this.viewCovers.clear(); this.invalidate(); } else tr.set(undefined, tr.zoom, undefined, tr.pitch);
+                break;
+            case 'debug':
+                // (The part loads at the first switch that is on; a map that never turns one on does not load it.)
+                if (this.renderer.debug || Object.values(c.on).some(v => v)) part('debug').then(code => {
+                    if (this.removed) return;
+                    this.renderer.debug = Object.assign(this.renderer.debug ?? {code}, c.on);
+                    this.invalidate();
+                }, (err: Error) => this.emit({type: 'error', message: String(err.message)}));
                 break;
             case 'lod': for (const id of c.sources) if (c.lod.length) this.lod[id] = c.lod; else delete this.lod[id]; this.viewCovers.clear(); this.invalidate(); break;
             case 'refresh':
@@ -2249,9 +2259,10 @@ export class Engine {
             // (A label with several anchors tries the one that it shows first, as in MapLibre GL JS.)
             const shown = (key: string) => { const st = this.labels.get(key); return st?.target ? st.placed.anchor : undefined; };
             const reserve = (L: CompiledLayer, g: CollisionGrid) => this.reserve(g, items, L, at);
+            const rejected = this.renderer.debug?.showCollisionBoxes ? [] : undefined;
             const made: PlaceJob = {
-                run: placing(at, all, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined, low),
-                again: shaper => placeLabels(at, all, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource, undefined, low), camera, layers, glyphGen: this.atlas.resets,
+                run: placing(at, all, layers, this.atlas, new CollisionGrid(), this.icon, reserve, shown, this.bySource, sliced ? () => performance.now() > made.until : undefined, low, rejected), rejected,
+                again: shaper => placeLabels(at, all, layers, shaper, new CollisionGrid(), this.icon, reserve, shown, this.bySource, undefined, low, rejected && (made.rejected = [])), camera, layers, glyphGen: this.atlas.resets,
                 angle: -tr.turn * Math.PI / 180, fade: zooming ? ZOOMING_FADE : FADE, until: 0, cost: 0,
                 waited: layers.some(L => L.type === 'symbol' && tr.zoom >= L.minzoom && waits(L, tr.zoom, low))};
             job = this.placeJob = made;
@@ -2271,6 +2282,7 @@ export class Engine {
                 if (job.waited) this.placeDirty = true;
                 this.placeCost = job.cost;
                 this.placeAngle = job.angle;
+                if (this.renderer.debug) this.renderer.debug.rejected = job.rejected;
                 this.fade = job.fade;
                 const keep = new Set<string>();
                 for (const p of placed) {

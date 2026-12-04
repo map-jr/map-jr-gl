@@ -1,9 +1,24 @@
 // After the renderers, on pages of their own: 3D terrain (the camera over a plateau, getBounds, buildings on
 // slopes, idle and the pictures of the ground). test/interact.mjs runs these checks once, after the areas of each
 // renderer (see docs/development.md).
-import {browser, origin, check, renderers} from './setup.mjs';
+import {browser, origin, check, skip, renderers} from './setup.mjs';
+import {inWorker} from '../launch.mjs';
 
 export default async function pagesTerrain() {
+    // Each check below makes its elevation tiles with OffscreenCanvas in the page, and the tile workers decode them with
+    // OffscreenCanvas. WebKit on Windows has neither: the checks then print SKIP, and the run goes on (#2875).
+    {
+        const page = await browser.newPage();
+        await page.goto(origin + '/?renderer=main&nomarkers');
+        const has = await page.evaluate(() => typeof OffscreenCanvas !== 'undefined') && await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
+        await page.close();
+        if (!has) {
+            const reason = 'no OffscreenCanvas in the page or in workers';
+            for (const name of ['the camera above the ground (#1480, #1486, #1489)', 'getBounds at a high pitch (#898)']) skip(`[main] 3D terrain: ${name}`, reason);
+            for (const mode of renderers) for (const name of ['a building in the buffer of a tile (#2287)', 'the ground past the edge of an elevation tile (#2319)', 'the walls of a building on a slope (#2341)', 'idle and the tiles of the ground pictures (#1493)', 'the center at the first idle (#3056)']) skip(`[${mode}] 3D terrain: ${name}`, reason);
+            return;
+        }
+    }
     // 3D terrain: the camera is kept above the ground as MapLibre GL JS 6.17 keeps it (#1480, #1486). A pitch drag and a rotate
     // drag keep the pitch and the zoom that they edit (the centre's height rises instead), and a jumpTo whose camera would be
     // inside a cone solves the pitch and the zoom again. (The MapLibre values were measured with the same terrain.)

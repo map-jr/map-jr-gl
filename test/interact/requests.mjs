@@ -105,8 +105,9 @@ export default async function requests({page, mode}) {
     {
         const r = await page.evaluate(async () => {
             const m = window.map, mod = await import('/dist/map-jr-gl-maplibre-compat.js'), asked = [], kinds = [];
-            const c = new OffscreenCanvas(3, 2), g = c.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 3, 2);
-            const png = await (await c.convertToBlob({type: 'image/png'})).arrayBuffer();
+            // (A canvas of the page where the browser has no OffscreenCanvas, as WebKit on Windows; #2875.)
+            const c = Object.assign(document.createElement('canvas'), {width: 3, height: 2}), g = c.getContext('2d'); g.fillStyle = '#f00'; g.fillRect(0, 0, 3, 2);
+            const png = await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer();
             mod.addProtocol('pic650', async request => { asked.push(request.url); return {data: png.slice(0)}; });
             m.setTransformRequest((url, kind) => { if (url.startsWith('pic650:') || url.startsWith('https://example.com/')) kinds.push(kind); return url.startsWith('https://example.com/') ? {url: 'pic650://from-transform'} : undefined; });
             const size = i => `${i.data.width}x${i.data.height}`;
@@ -129,11 +130,11 @@ export default async function requests({page, mode}) {
                 const what = request.url.slice(9).split(/[@.]/)[0];
                 asked[request.url.slice(9).replace('@2x', '')] = request.type + ' ' + request.headers?.accept;
                 if (request.url.endsWith('.json')) return {data: {s651: {x: 0, y: 0, width: 64, height: 64, pixelRatio: 1}}};
-                const c = new OffscreenCanvas(what === 'load' ? 3 : 64, what === 'load' ? 2 : 64), g = c.getContext('2d');
+                const c = Object.assign(document.createElement('canvas'), {width: what === 'load' ? 3 : 64, height: what === 'load' ? 2 : 64}), g = c.getContext('2d');
                 g.fillStyle = fills[what]; g.fillRect(0, 0, c.width, c.height);
-                return {data: c.transferToImageBitmap()};
+                return {data: await createImageBitmap(c)};
             });
-            const middle = async () => { const bmp = await createImageBitmap(await m.toBlob()), g = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d'); g.drawImage(bmp, 0, 0); return [...g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data].slice(0, 3).join(); };
+            const middle = async () => { const bmp = await createImageBitmap(await m.toBlob()), g = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d'); g.drawImage(bmp, 0, 0); return [...g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data].slice(0, 3).join(); };
             const settle = async done => { for (let i = 0; i < 80 && !done(); i++) await new Promise(r => setTimeout(r, 100)); await new Promise(r => { m.once('idle', r); m.triggerRepaint(); setTimeout(r, 5000); }); };
             const onError = e => errors.push(String(e.error?.message ?? e.error));
             const c = m.getCenter(), b = m.getBounds(), seen = {}, sprite = m.getStyle().sprite;

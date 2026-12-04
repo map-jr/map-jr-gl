@@ -573,7 +573,7 @@ void main() {
  * the atmosphere of the globe, which the renderer adds from the part of the globe (see `render`), or one of the
  * layer types that the part `layers` adds (see layers-more.ts).
  */
-type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief';
+type ProgramName = keyof typeof BUILTIN | 'lineStep' | 'linePattern' | 'terrain' | 'halo' | 'heat' | 'heatColor' | 'hillshade' | 'color-relief' | 'debug';
 /**
  * The second order of a frame on the globe (see `groundFrame` in placement.ts) at the point (u, v) of a symbol: for
  * x on the screen with k = 0, for y with k = 1. Without it (Mercator, a frame of four numbers, no frame) it is 0.
@@ -775,6 +775,8 @@ export class GLRenderer {
     private groundTile?: TileID;
     /** The part of the globe (globe.ts), once a frame has shown the globe: the renderer takes the code of its shaders from it. */
     private globeCode?: typeof import('../geo/globe.ts');
+    /** The debug drawing of the compat entry, once a map has turned it on (debug-draw.ts, which loads on demand). */
+    debug?: import('./debug-draw.ts').Debug;
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
     private globeMesh?: {vao: WebGLVertexArrayObject; main: number; side: number; pole: number};
     private quad: WebGLVertexArrayObject;
@@ -865,6 +867,7 @@ export class GLRenderer {
     /** `globe`: the code of the globe (`GLOBE_GLSL` of globe.ts), for the variant of a program for the globe. */
     private link(vs: string, fs: string, globe?: string): Program {
         const gl = this.gl, prog = gl.createProgram()!;
+        if (this.debug?.linked) fs = this.debug.code.overdrawFs(fs);
         const shaders = ([[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const).map(([type, src]) => {
             const s = gl.createShader(type)!;
             gl.shaderSource(s, HEAD + (globe ? '#define GLOBE\n' + src.replace('GLOBE_GLSL', () => globe) : src));
@@ -1302,6 +1305,8 @@ export class GLRenderer {
      * of one ground tile ('ground') or the layers that are drawn on the screen over the terrain: buildings, circles and
      * heatmaps ('buildings').
      */
+    /** The heatmaps that are drawn after an opaque layer above them, by its index; a key -1 - i skips layer i (#3076). */
+    private heatLate?: Map<number, CompiledLayer[]>;
     private layerTarget?: {fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number};
     private belowTex?: WebGLTexture;
     /**
@@ -1385,8 +1390,13 @@ export class GLRenderer {
         // (The width, the gap and the offset of the layer, as the uniforms of the line program get them below.)
         const reachOf = (L: CompiledLayer, b: GLBuffers) => b.cells ? lineReach(b.cells, Math.max(0, L.p.width.dd ? b.cells[1] : L.p.width.eval(zoom)), L.p.gap.dd ? 0 : Math.max(0, L.p.gap.eval(zoom)), L.p.offset.dd ? 0 : L.p.offset.eval(zoom)) : 0;
 
-        for (const L of only ? [only] : s.layers.slice(from, to)) {
-            if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom || L.type === 'symbol') continue;
+        // (`late` holds the heatmaps that are drawn after a layer above them, by the index of that layer: see heatLate.)
+        const late = only || pass !== 'all' ? undefined : this.heatLate;
+        const flush = (i: number) => { for (const H of late?.get(i) ?? []) s.layerCode?.drawHeatmap.call(this, H, tr, bySource.get(H.source!) ?? [], target, s); };
+        for (let i = only ? 0 : from; i < (only ? 1 : to); i++) {
+            const L = only ?? s.layers[i];
+            if (i > from) flush(i - 1);
+            if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom || L.type === 'symbol' || late?.has(-1 - i)) continue;
             // (A custom layer draws on the screen, also with 3D terrain and on the globe. On the globe it gets the matrices
             // of the globe, #1431. With 3D terrain, a layer that has `renderToTerrainTile` draws into the pictures of the
             // ground tiles instead, as in MapLibre GL JS; custom-layers.ts decides, #1787.)
@@ -1759,6 +1769,7 @@ export class GLRenderer {
                 gl.disable(gl.CULL_FACE);
             }
         }
+        if (!only) flush(to - 1);
 
         this.current = null;
     }
@@ -1973,12 +1984,14 @@ export class GLRenderer {
         this.dropRamps(s.layers);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        this.debug?.code.begin.call(this);
         // (The pictures of the ground tiles are flat, also on the globe: only the mesh that shows them is on the sphere.)
         this.globe = undefined;
         const behind = s.terrain ? s.terrain.code.updateDrapes.call(this, s) : false;
         this.globe = s.globe;
         gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-        gl.clearColor(0, 0, 0, 0);
+        // (The overdraw view starts from black, as in MapLibre GL JS.)
+        gl.clearColor(0, 0, 0, +!!this.debug?.linked);
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.current = null;
         this.extrusionDepth = false;
@@ -1995,6 +2008,24 @@ export class GLRenderer {
         const shown = (L: CompiledLayer) => L.visible && tr.zoom >= L.minzoom && tr.zoom < L.maxzoom;
         let above = 0, first = -1;
         s.layers.forEach((L, i) => { if (L.type === 'symbol' && shown(L) && s.items.get(L.source!)?.some(it => it.tile.labels[L.id]?.length)) { above = i + 1; if (first < 0) first = i; } });
+        // MapLibre GL JS draws an opaque fill or background (one color, opacity 1, no pattern) in its opaque pass before
+        // the other layers, and a heatmap ignores the depth buffer there, so a heatmap is drawn over the opaque layers
+        // above it, up to the first fill extrusion or layer blend. The heatmap is drawn here after the last of them, in
+        // the same part of the labels (#3076). With 3D terrain MapLibre GL JS has no opaque pass.
+        this.heatLate = undefined;
+        if (!s.terrain) s.layers.forEach((H, i) => {
+            if (H.type !== 'heatmap' || !shown(H)) return;
+            let last = -1;
+            for (let j = i + 1; j < s.layers.length; j++) {
+                const M = s.layers[j], p = M.p, z = tr.zoom;
+                if (M.type === 'fill-extrusion' || M.type === 'symbol' && shown(M) || p.layerBlend && p.layerBlend.eval(z) !== 'normal') break;
+                if (!shown(M) || M.type !== 'fill' && M.type !== 'background' || p.color.dd || p.opacity.dd || p.pattern.dd || p.pattern.eval(z) || (p.layerOpacity?.eval(z) ?? 1) < 1) continue;
+                if (p.color.eval(z)[3] === 1 && p.opacity.eval(z) === 1) last = j;
+            }
+            if (last < 0) return;
+            const m = this.heatLate ??= new Map();
+            m.set(-1 - i, []).set(last, [...m.get(last) ?? [], H]);
+        });
         if (s.terrain) {
             s.terrain.code.drawTerrain.call(this, s); s.terrain.code.terrainDepth.call(this, s); this.drawLayers(s, tr, s.items, target, 'buildings');
             this.drawLabels(s, s.labels, 0, above);
@@ -2022,6 +2053,7 @@ export class GLRenderer {
 
         // (The halo of the globe is in the part of the globe, #2596.)
         if (s.globe && s.sky) this.globeCode!.drawHalo.call(this, s);
+        this.debug?.code.end.call(this, s);
         gl.bindVertexArray(null);
         const fading = this.fading; this.fading = false;
         return behind || fading;

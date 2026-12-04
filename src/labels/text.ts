@@ -110,9 +110,9 @@ function verticalize(text: string): string {
 }
 
 // Where a line can break, as in MapLibre: after a space, a hyphen or a dash, "/", "&", "+", ")", a soft hyphen, a middle
-// dot, a zero-width space, an image in the text or an ideograph; before "(" and before an ideograph; and between two
+// dot, a zero-width space, an image in the text or an ideograph (the set of MapLibre, without Hangul); before "("; and between two
 // words of a script that is written without spaces (Thai, Lao, Khmer, Burmese, ...), where the browser finds the words.
-const BREAK_AFTER = /[\s\-/&+)\u00AD\u00B7\u200B\u2010\u2013\u2027\uE100-\uE7FF]/, IDEO_BREAK = /[⺀-鿿가-힯]/;
+const BREAK_AFTER = /[\s\-/&+)\u00AD\u00B7\u200B\u2010\u2013\u2027\uE100-\uE7FF]/, IDEO_BREAK = /[\u02EA\u02EB\u2E80-\u2FDF\u2FF0-\u303F\u3041-\u3096\u309D-\u309F\u30A1-\u30FA\u30FD-\u30FF\u3105-\u312F\u31A0-\u4DBF\u4E00-\uA48C\uA490-\uA4C6\uF900-\uFA6D\uFA70-\uFAD9\uFE10-\uFE1F\uFE30-\uFE4F\uFF00-\uFFEF]/;
 const WORDLESS = /[\u0E01-\u0E3A\u0E40-\u0E4E\u0E81-\u0EDF\u0F00-\u0FD4\u1000-\u109F\u1780-\u17DD\u1950-\u19DF\u1A20-\u1AAD\u1B00-\u1B7F\uA980-\uA9FE\uAA60-\uAADF]/;
 const wordSegmenter = segmenter && new (Intl as any).Segmenter(undefined, {granularity: 'word'});
 /** Splits a paragraph into the units between which a line can break. A style character stays with the character after it. */
@@ -127,7 +127,7 @@ function splitWords(para: string): string[] {
         const c = para[k], at = k > 0 && isStyle(k - 1) ? k - 1 : k;
         p++;
         if (c >= '\uDC00' && c <= '\uDFFF') continue;
-        if (prev && (BREAK_AFTER.test(prev) || IDEO_BREAK.test(prev) || IDEO_BREAK.test(c) || c === '(' && k < para.length - 1 ||
+        if (prev && (BREAK_AFTER.test(prev) || IDEO_BREAK.test(prev) || c === '(' && k < para.length - 1 ||
             bounds?.has(p) && WORDLESS.test(prev) && WORDLESS.test(c))) { words.push(para.slice(from, at)); from = at; }
         prev = c;
     }
