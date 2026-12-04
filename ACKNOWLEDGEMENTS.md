@@ -54,6 +54,9 @@ BSD-3-Clause.
   and `anchorIsTooClose` of MapLibre GL JS (BSD-3-Clause): the offset of the first anchor, the spacing, the fit of the
   label on the line and the largest bend under it. The code in `src/labels/placement.ts` is new.
 - `vertical-align` in `format` text follows the method of `shapeTextSection` and `shapeImageSection` of MapLibre GL JS (BSD-3-Clause): a section moves within the height of the largest text or image of its line. The code in `src/labels/text.ts` is new.
+- `fill-extrusion-rounded-corner-distance` (`src/tiles/round-corners.ts`, a part of the worker) follows the method of `roundRing`,
+  `appendRoundCorner`, `roundedWallNormals` and `smoothNormal` of MapLibre GL JS 6.20 (BSD-3-Clause): each corner is cut by an
+  arc of at most a fifth of each side, and the light blends across the walls of the arc. The code is new.
 - The sky and the fog of the root property `sky` follow the formulas of MapLibre GL JS (BSD-3-Clause; the shaders `sky` and `terrain` and `fog` in `shaders/_prelude_fog`). The code in `src/engine/gl.ts` is new; the sky on the globe follows the blend of `u_sky_blend` in `sky.fragment.glsl` and `skyUniformValues`. The atmosphere on the globe is a close translation of `atmosphere.fragment.glsl` of MapLibre GL JS (BSD-3-Clause), changed, and follows its `drawAtmosphere`, `getSunPos` and `getAtmosphereAltitudeBlend`; the notice is in `THIRD-PARTY-LICENSES.md`.
 - The blend modes of `fill-layer-blend`, `line-layer-blend` and `raster-layer-blend` use the formulas of the W3C
   Compositing and Blending specification, from a copy of the colors underneath, as `draw_layer_composite.ts` of
