@@ -51,7 +51,6 @@ webkit|examples, harness page: the svelte form of each example runs in the st | 
 webkit|examples, hover, back and fit examples (svelte): the test run was comp | #2875
 webkit|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #3010
 webkit|no check finished within 120 s after "[worker] the control terrain() s | #2258
-webkit|no page errors | #3021
 webkit|on the globe a large icon on the ground far from the center has the wi | #2575
 webkit|queryElevation reads the raster-dem source that the option source name | #2875
 webkit|queryElevation without a raster-dem source rejects with a [map-jr-gl] | #2875
