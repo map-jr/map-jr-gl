@@ -1370,3 +1370,11 @@ test('sizedSVG accepts a comment, an XML declaration and a DOCTYPE before the sv
         assert.match(sizedSVG(head + '<svg width="9" height="9"><rect/></svg>', 18, 18), /width="18" height="18" viewBox="0 0 9 9"><rect\/><\/svg>$/);
     }
 });
+
+test('parseSVG skips a long prolog in linear time (#3234)', () => {
+    const time = (n: number) => { const t = performance.now(); assert.throws(() => sizedSVG('<!--a-->'.repeat(n) + 'x', 1, 1)); return performance.now() - t; };
+    time(500);
+    const small = Math.max(time(2000), 1), big = time(16000);
+    assert.ok(big < small * 8 * 4, `16000 comments took ${big} ms, 2000 took ${small} ms`);
+    assert.match(sizedSVG('<!--a-->'.repeat(5000) + '<svg width="9" height="9"></svg>', 2, 2), /width="2"/);
+});

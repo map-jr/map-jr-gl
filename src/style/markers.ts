@@ -30,8 +30,24 @@ export const variantName = (name: string, templates: Record<string, string[]> | 
     return slots ? [image, ...slots.map(s => given.find(g => g.startsWith(s + '='))?.slice(s.length + 1) ?? String(properties[s] ?? '').replaceAll(VARIANT, ''))].join(VARIANT) : image;
 };
 
+/** The index after a DOCTYPE that starts at `i` (with its internal subset in brackets), or 0 when it does not end. */
+const doctypeEnd = (svg: string, i: number) => {
+    const gt = svg.indexOf('>', i), open = svg.indexOf('[', i), subset = open >= 0 && open < gt;
+    const close = subset ? svg.indexOf(']', open) : -1, end = subset ? (close >= 0 ? svg.indexOf('>', close) : -1) : gt;
+    return end + 1;
+};
+
 export function parseSVG(svg: string): {viewBox: string | null; inner: string} {
-    const m = /^\s*(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^[>]*(?:\[[\s\S]*?\])?\s*>)\s*)*<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg);
+    // Skip the prolog (processing instructions, comments, a DOCTYPE) with `indexOf`, so that the time stays linear on untrusted input.
+    let i = 0;
+    for (;;) {
+        while (i < svg.length && svg.charCodeAt(i) <= 32) i++;
+        const end = svg.startsWith('<?', i) ? svg.indexOf('?>', i + 2) + 2 : svg.startsWith('<!--', i) ? svg.indexOf('-->', i + 4) + 3 : svg.startsWith('<!DOCTYPE', i) ? doctypeEnd(svg, i) : -1;
+        if (end === -1) break;
+        if (end < 3) throw new Error('Marker template must be a single <svg> element');
+        i = end;
+    }
+    const m = /^<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg.slice(i));
     if (!m) throw new Error('Marker template must be a single <svg> element');
     return {viewBox: /viewBox\s*=\s*["']([^"']+)["']/.exec(m[1])?.[1] ?? null, inner: m[2]};
 }
