@@ -64,14 +64,15 @@ export function mergeSchemes(light: SVGParts, dark: SVGParts): {svg: string; dar
     const refs = (parts: SVGParts, own: boolean) => {
         const map = new Map<string, string>();
         for (const def of parts.defs) {
-            const id = idOf.exec(def)![1], content = def.replace(idOf, '');
+            // (The ids inside a definition start with its id and `-` (`scopeIds`), so they are renamed with it, and they are not part of its content.)
+            const id = idOf.exec(def)![1], inner = new RegExp(`(\\sid\\s*=\\s*["']?|#)${id}-`, 'g'), content = def.replace(idOf, '').replace(inner, '$1\0');
             let to = ids.get(content);
-            if (!to) { ids.set(content, to = own ? id : 'd' + defs.length); defs.push(def.replace(idOf, ` id="${to}"`)); }
+            if (!to) { ids.set(content, to = own ? id : 'd' + defs.length); defs.push(def.replace(inner, `$1${to}-`).replace(idOf, ` id="${to}"`)); }
             map.set(id, to);
         }
         const nodes = parse(parts.body);
         const rename = (n: Node) => {
-            if (n.tag) n.open = n.open.replace(/( clip-path="url\(#| href="#)([\w-]+)/g, (_, pre: string, id: string) => pre + (map.get(id) ?? id));
+            if (n.tag) n.open = n.open.replace(/( (?:clip-path|filter)="url\(#| href="#)([\w-]+)/g, (_, pre: string, id: string) => pre + (map.get(id) ?? id));
             n.kids?.forEach(rename);
         };
         nodes.forEach(rename);

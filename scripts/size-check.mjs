@@ -77,7 +77,8 @@ const sizes = [
     // The server renderer (`@map-jr/map-jr-gl/server`), with the files that it imports when it loads. It contains every
     // part that it uses, the decoder of MapLibre Tiles included (#1436). The ceiling is 100 KB since the owner's decision
     // of 2026-12-02 in #1047, which placed labels whose box reaches into the view from outside it.
-    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 100],
+    // It is 108 KB since the owner's decision of 2026-12-04 in #3187, for the gaps of the server render that #3187 lists.
+    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 108],
 ];
 let ok = true;
 for (const [name, kb, budget] of sizes) {
