@@ -88,3 +88,14 @@ test('renderToSVG warns once for an image of which it leaves out parts, and not 
     await renderToSVG({style, images, center: [0, 0], zoom: 2, width: 300, height: 200, fetch: async () => new Response('', {status: 404})});
     assert.deepEqual(warn.mock.calls.map(c => String(c.arguments[0])), ['[map-jr-gl] E3227 server render: the image "a" is drawn without <style>, onload of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.']);
 });
+
+test('renderToSVG writes well-formed XML for an image with a hostile viewBox and a control character reference (#3235)', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [{type: 'Feature', geometry: {type: 'Point', coordinates: [0, 0]}, properties: {}}]}}},
+        layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'a'}}]};
+    const images = {a: '<svg viewBox=\'0 0 <2 &x\'><text x="1" y="1" fill="&#1;red">a&#1;b&#0;&#xD800;&#x9;c</text></svg>'};
+    const svg = (await renderToSVG({style, images, center: [0, 0], zoom: 2, width: 300, height: 200, fetch: async () => new Response('', {status: 404})})).svg;
+    assert.match(svg, /<symbol [^>]*viewBox="0 0 &#60;2 &#38;x"/);
+    assert.doesNotMatch(svg, /[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]/);
+    assert.equal(cleanSVG('<text>a&#1;b&#x9;c</text>'), '<text>ab\tc</text>');
+});
