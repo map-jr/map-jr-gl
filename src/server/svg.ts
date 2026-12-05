@@ -498,8 +498,11 @@ export function svgParts(s: SVGScene): SVGParts {
         }
         const pixelated = L.type === 'raster' && (p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
         // `raster-hue-rotate`, `-saturation`, `-contrast` and `-brightness-min`/`-max` are one color matrix, composed in the order of the
-        // map's shader (hue, saturation, contrast, brightness). One filter for each look, shared by the layers that have it.
-        let tint = '';
+        // map's shader (hue, saturation, contrast, brightness). One filter for each look, shared by the layers that have it. It is on one
+        // group around the layer, in pixels of the view, with the view as its region: on a tile group, the region of the filter is the
+        // whole tile in its transform, and a tile of zoom 6 at zoom 12 made a rasterizer filter 4,096 by 4,096 pixels and more (#3346).
+        // The matrix changes each pixel on its own and keeps its alpha, so it gives the same colors after the opacity of the tiles.
+        let tint = '', tintAt = -1;
         if (L.type === 'raster') {
             const sat = p.saturation.eval(zoom), con = p.contrast.eval(zoom), lo = p.brightnessMin.eval(zoom), hi = p.brightnessMax.eval(zoom), h = p.hueRotate.eval(zoom) * Math.PI / 180;
             const c = con > 0 ? 1 / (1 - con) : 1 + con, u = sat > 0 ? 1 - 1 / (1.001 - sat) : -sat, sn = Math.sin(h) * Math.sqrt(3), cs = Math.cos(h);
@@ -507,13 +510,14 @@ export function svgParts(s: SVGScene): SVGParts {
             const look = [0, 1, 2].map(r => [0, 1, 2].map(j => +(((1 - u) * a[(j - r + 3) % 3] + u / 3) * k).toFixed(4)).join(' ') + ` 0 ${off}`).join(' ') + ' 0 0 0 1 0';
             if (look !== '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0') {
                 let id = filters.get(look);
-                if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${look}"/></filter>`); }
+                if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="0" y="0" width="${tr.width}" height="${tr.height}"><feColorMatrix type="matrix" values="${look}"/></filter>`); }
                 tint = ` filter="url(#${id})"`;
+                tintAt = body.push(`<g${tint}>`);
             }
         }
         const pic = s.pictures?.get(L.source!);
         if (typeof pic === 'string') s.skipped?.(L.id, pic);
-        else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}${tint}/>`);
+        else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
         // With 3D terrain: the triangles of the raster tiles of the layer with their distance from the camera, drawn after the tiles from the farthest.
         const ground: [number, string][] = [];
                 for (const it of s.items.get(L.source!) ?? []) {
@@ -521,7 +525,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (L.type === 'raster') {
                     const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
                     const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
-                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}${tint}>${img}</g>`); continue; }
+                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in 4 by 4 cells (8 by 8 with 3D terrain,
                     // so that the image follows the ground), each with the map of three of its corners and clipped by a nested
                     // <svg>, which uses the image in <defs>. A cell that reaches past the near plane is left out.
@@ -554,7 +558,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         m.push(a[0] - m[0] * u - m[2] * v, a[1] - m[1] * u - m[3] * v);
                         cells += `<g transform="matrix(${m.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2)).join(' ')})"><svg viewBox="${x} ${y} ${cw} ${ch}" x="${x}" y="${y}" width="${cw}" height="${ch}"><use href="#${id}"/></svg></g>`;
                     }
-                    if (cells) body.push(`<g${alpha('opacity', opacity)}${tint}>${cells}</g>`);
+                    if (cells) body.push(`<g${alpha('opacity', opacity)}>${cells}</g>`);
                 }
                 continue;
             }
@@ -729,7 +733,9 @@ export function svgParts(s: SVGScene): SVGParts {
             }
         }
         // (From the farthest, so that a ridge near the camera hides the ground behind it, as the depth buffer of the map does.)
-        if (ground.length) body.push(`<g${alpha('opacity', opacity)}${tint}>${ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join('')}</g>`);
+        if (ground.length) body.push(`<g${alpha('opacity', opacity)}>${ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join('')}</g>`);
+        // (A layer that drew nothing writes nothing, as without the tint.)
+        if (tintAt >= 0) { if (body.length > tintAt) body.push('</g>'); else body.pop(); }
     }
     // The clips of the two triangles of a cell on 3D terrain (see above), 0.03 of the cell larger on their long side.
     if (tr.heightAt || H) defs.push('<clipPath id="t0"><path d="M-.03-.03H1.06L-.03 1.06z"/></clipPath>', '<clipPath id="t1"><path d="M1.03 1.03H-.06L1.03-.06z"/></clipPath>');
