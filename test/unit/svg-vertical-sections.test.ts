@@ -4,7 +4,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Transform} from '../../src/geo/geo.ts';
 import {renderSVG} from '../../src/server/svg.ts';
-import {EstimateShaper, EM} from '../../src/labels/text.ts';
+import {loadColumns, EstimateShaper, EM} from '../../src/labels/text.ts';
+
+// (The code of vertical text is a part that loads on demand, #3122.)
+await loadColumns();
 import {compileExpr} from '../../src/style/expr.ts';
 
 const font = '400\u0000Noto Sans';

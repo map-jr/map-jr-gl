@@ -1,0 +1,37 @@
+// The vertical part of `text-anchor` on a line label (#3155): as `shapeText` of MapLibre GL JS does with its vertical
+// alignment, "bottom" puts the text half a line height above the line and "top" below it. The collision circles stay on
+// the line.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Transform} from '../../src/geo/geo.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {buildTile} from '../../src/tiles/tile.ts';
+import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
+import {CollisionGrid, placeLabels, renderItems} from '../../src/labels/placement.ts';
+import {EstimateShaper} from '../../src/labels/text.ts';
+
+const id = {z: 0, x: 0, y: 0, w: 0, key: '0/0/0'};
+
+/** The label of a level line along the equator, on a view of 256 pixels at zoom 0, with `text-anchor` `anchor`. */
+function place(anchor: string): any {
+    const layer = compileLayer({id: 't', type: 'symbol', source: 'g', layout: {'symbol-placement': 'line', 'text-field': 'AAAA', 'text-size': 20, 'text-anchor': anchor} as any})!;
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-60, 0], [60, 0]]}} as any), 0, 0, 0);
+    const labels = buildTile(data, 0, [layer], false).labels;
+    const tr = new Transform();
+    tr.width = 256; tr.height = 256;
+    tr.set([0, 0], 0, 0, 0);
+    return (placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid())[0];
+}
+
+const ys = (p: any): number[] => p.curve.filter((_: number, i: number) => i % 3 === 1);
+
+test('text-anchor bottom and top move a line label across the line by half a line height, as in MapLibre GL JS (#3155)', () => {
+    const center = place('center'), bottom = place('bottom'), top = place('top'), corner = place('bottom-left');
+    assert.ok(center?.curve && bottom?.curve && top?.curve && corner?.curve, 'all four labels are placed');
+    // Half of `text-line-height` (1.2 em by default) of 20 px text is 12 px.
+    for (const [i, y] of ys(center).entries()) {
+        assert.ok(Math.abs(ys(bottom)[i] - (y - 12)) < 1e-6, `bottom: ${ys(bottom)[i]} is 12 px above ${y}`);
+        assert.ok(Math.abs(ys(top)[i] - (y + 12)) < 1e-6, `top: ${ys(top)[i]} is 12 px below ${y}`);
+    }
+    assert.deepEqual(bottom.boxes, center.boxes, 'the collision circles stay on the line');
+});

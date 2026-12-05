@@ -1211,7 +1211,11 @@ function followLine(
     const z = 2 ** it.id.z, behind = (u: number, v: number) => !!tr.globeness && tr.globe!.hidden(tr, (it.id.x + u / EXTENT) / z, (it.id.y + v / EXTENT) / z);
     // (The baseline drops so that the text is centered on the line. It is a part of the glyph, which is `fit` times as
     // large; `text-offset` is a part of the spacing, as in MapLibre GL JS.)
-    const shift = l.offset[1] * EM * size, drop = BASELINE * EM * size;
+    // (The vertical part of `text-anchor` moves the text across the line by half a line height, as `shapeText` of
+    // MapLibre GL JS does with its vertical alignment: "bottom" puts the text above the line (#3155). The circles stay
+    // on the line, as in MapLibre GL JS, where this shift is a part of the glyphs and not of the line offset.)
+    const v = l.anchor.includes('bottom') ? -.5 : l.anchor.includes('top') ? .5 : 0;
+    const shift = l.offset[1] * EM * size, drop = (BASELINE + v * l.lineHeight) * EM * size;
     const curve: number[] = [], ground: number[] = [], mids: number[] = [], at: number[] = [];
     // (The first glyph and the length of the longest run of glyphs in front of the horizon, and of the current run.)
     let seg = 1, pen = start, last = NaN, bx = 0, by = 0, from = 0, most = 0, run = 0;

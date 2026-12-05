@@ -20,7 +20,7 @@ pnpm install
 | `pnpm test:loading` | Checks each method of loading the library. Start `pnpm demo` first. |
 | `pnpm test:cloudflare` | Runs the server renderer in the Cloudflare runtime. Start `pnpm demo` first. |
 | `pnpm test:render` | Runs the MapLibre render tests. This takes about 10 minutes. |
-| `pnpm test:size` | Prints the bytes (gzip) of each built file, and how far the page script and the worker file together are from their target, a third of what MapLibre GL JS downloads (#2596). Fails if they are more than 40% of it, or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
+| `pnpm test:size` | Prints the bytes (gzip) of each built file, and how far the page script and the worker file together are from their target, a third of what MapLibre GL JS downloads (#2596). The target of `@map-jr/map-jr-gl/maplibre-compat` is that third plus 9.5 KB for the page script that only the compat entry loads (#3166). Fails if they are more than 40% of it, or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
 | `pnpm test:package` | Packs the tarball with `pnpm pack` into `.cache/package` and runs `publint` and `arethetypeswrong` (profile `esm-only`) on it. Then it unpacks the tarball into `node_modules` of a copy of the application in `test/consumer`, which imports `@map-jr/map-jr-gl`, `@map-jr/map-jr-gl/controls` and `@map-jr/map-jr-gl/maplibre-compat`, and builds that application with Vite in production mode. This step needs no network. Fails if the build of the application fails, if a file that `package.json` names is not in the tarball, if a source map points at the wrong lines of `src/`, if an image is in the tarball, or if `README.md` shows an image by a relative path (npm shows the README without the images of the repository, so the README uses `https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/...`). Run `pnpm build` first. |
 | `node test/conformance/ecosystem.mjs --write` | Reads the plugins and frameworks for MapLibre GL JS of the catalog of Make with MapLibre, and the packages of `EXTRA` in the script, from npm and writes which parts of the MapLibre API they use that the entry `@map-jr/map-jr-gl/maplibre-compat` does not have, or accepts with no effect (`docs/ecosystem.md`). It reads that entry with `test/conformance/compat-surface.mjs`. |
 | `node test/conformance/plugins.mjs --write` | Runs plugins with the library in a browser, each in a short scenario. The plugins come from the catalog of Make with MapLibre (`test/conformance/catalog.mjs`, downloaded into `.cache/catalog` and kept for a day); `NOT_RUN` in the script lists those that it does not run, with the reason. `--uncovered` prints the entries of the catalog for MapLibre GL JS that no tool covers. |
@@ -33,7 +33,40 @@ pnpm install
 | `BROWSER=webkit node test/bench/browsers.mjs out` | Runs the benchmark page and a short check in one browser (`chromium`, `firefox` or `webkit`). Start `pnpm demo` first. Every tool that starts a browser through `test/launch.mjs` reads `BROWSER` this way; any other value, such as the `BROWSER=open` of macOS, uses `chromium` and prints one line that says so. |
 | `COMPILE_HINTS=page pnpm demo` | Builds with the explicit compile hint of V8 (`//# allFunctionsCalledOnLoad`) as the first line of each file that the page loads up front, for both entries (not the worker file), and starts the demo server. Chromium then compiles the functions of those files on a background thread when the file loads. The published files do not have the hint. To compare, open `/bench` once on a build without the variable and once on a build with it, on the same device, and compare the time to idle of the scenarios ([issue 1688](https://github.com/map-jr/map-jr-gl/issues/1688)). Other browsers ignore the comment. `node build.mjs` and `pnpm build` read the variable too. |
 | `PW_CHROMIUM=/path/to/chrome` | Names the Chromium executable that the tests, the benchmarks and `website/scripts/check.mjs` start (through `chromiumOptions()` in `test/launch.mjs`). Without it they use the build that Playwright pins (`pnpm exec playwright install chromium`, as CI does). When that build is missing and `/opt/pw-browsers/chromium` exists, as on the image of the cloud VM, they use that file. Firefox and WebKit are not affected. |
-| `WD_URL=http://localhost:4444 node test/bench/webdriver.mjs out` | The same through a WebDriver server, for a browser that Playwright cannot drive: Safari (`safaridriver -p 4444` on macOS), or a phone on a device farm. `WD_CAPS` has the capabilities as JSON. Start `pnpm demo` first, or give the page of the docs site (`https://map-jr.org/bench/`) with `BENCH_URL`. |
+| `WD_URL=http://localhost:4444 node test/bench/webdriver.mjs out` | The same through a WebDriver server, for a browser that Playwright cannot drive: Safari (`safaridriver -p 4444` on macOS), or a phone on a device farm. `WD_CAPS` has the capabilities as JSON. Start `pnpm demo` first, or give the page of the docs site (`https://map-jr.org/bench/`) with `BENCH_URL`. A device farm needs credentials: give `WD_USER` and `WD_KEY`, or the user part of `WD_URL` (`https://user:key@hub.example.com/wd/hub`). The script sends them as basic authentication, and it cuts the key out of error messages, of the capabilities in the result files and of `driver`. Keep the key in the environment of your shell (a GitHub secret in a workflow), never in a file of the repository. The capabilities of a service go in `WD_CAPS` (see the two examples below this table). |
+
+Two examples of a phone on a device farm follow. They use only names that the services document. For the options that turn off video and logs, and for the hub of the data center of your account, use the capability generator of the service ([BrowserStack](https://www.browserstack.com/automate/capabilities), [Sauce Labs](https://docs.saucelabs.com/dev/test-configuration-options)). Turn video off, and set an idle timeout above the length of one run of `/bench` (about 7 minutes) where the service has one; the BrowserStack example sets `idleTimeout` in seconds. The page is https, because Safari on iOS 27 runs JavaScript without the JIT on an http page (#3069). The device names are examples: take them from the list of the service. These examples were not run against either service.
+
+```sh
+# BrowserStack (capabilities in "bstack:options")
+export WD_USER=<user name> WD_KEY=<access key>
+WD_URL=https://hub-cloud.browserstack.com/wd/hub BENCH_URL=https://map-jr.org/bench \
+WD_NAME=iphone-16 WD_CAPS='{"browserName":"safari","bstack:options":{"deviceName":"iPhone 16","osVersion":"18","idleTimeout":500}}' \
+node test/bench/webdriver.mjs out
+
+# Sauce Labs (capabilities in "sauce:options", which marks the session as W3C)
+export WD_USER=<user name> WD_KEY=<access key>
+WD_URL=<the hub of your data center> BENCH_URL=https://map-jr.org/bench \
+WD_NAME=pixel-8 WD_CAPS='{"browserName":"chrome","platformName":"android","appium:deviceName":"Google Pixel 8.*","appium:platformVersion":"14","sauce:options":{}}' \
+node test/bench/webdriver.mjs out
+```
+
+`test/bench/farm.mjs` runs `webdriver.mjs` on each device of a list and writes one table of the key measures of all
+of them (`farm.md` in the output folder). Each cell of the table gives MapLibre GL JS, the main renderer and the
+worker renderer, and a device that gave no result has a line with its error. `test/bench/farm-devices.json` is the
+list of eight phones and tablets on BrowserStack that ran on 2026-12-04 (#3169). Set `WD_USER` and `WD_KEY` in your
+shell first, as above:
+
+```sh
+WD_URL=https://hub-cloud.browserstack.com/wd/hub BENCH_URL=https://map-jr.org/bench BENCH_BUDGET_MIN=10 \
+node test/bench/farm.mjs test/bench/farm-devices.json .cache/farm
+```
+
+The script runs at most `FARM_PARALLEL` devices at once (5) and
+stops a device after `FARM_TIMEOUT_MIN` minutes (40). The run of the eight devices takes about 25 minutes and uses
+about 50 device minutes of the account. `node test/bench/farm.mjs --table .cache/farm` writes the table again from the
+result files. The script prints only the name of each device and how it ended; the output of `webdriver.mjs` goes
+into `<name>.log` in the output folder.
 
 ### The development build
 
@@ -610,8 +643,8 @@ and its name in `areas` or `after`.
 | `pages-terrain.mjs` | After the renderers, on pages of their own: 3D terrain (the camera over a plateau, `getBounds`, buildings on slopes, `idle` and the pictures of the ground) |
 | `pages-restart.mjs` | After the renderers, on pages of their own: a restart after a lost context, `refreshExpiredTiles`, the server-rendered SVG |
 
-The four browser jobs run only in the merge queue (`merge_group`) and on a push to `main`, not on a pull request
-(#2902). Run the suites that your change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`).
+The four browser jobs run only in the merge queue (`merge_group`), not on a pull request (#2902) and not on a push to
+`main` (#3213). Run the suites that your change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`).
 A pull request runs `render` only when it needs it. The job `changes` reads the changed files:
 
 - The browser jobs are skipped on every pull request.
@@ -620,7 +653,8 @@ A pull request runs `render` only when it needs it. The job `changes` reads the 
   `.github/workflows/ci.yml`.
 
 A skipped job counts as passed for a required check. The job `browser` runs always and passes when the browser jobs
-were skipped. A group of the merge queue and a push to `main` run all of the jobs.
+were skipped. A group of the merge queue runs all of the jobs. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs, because the squash merge puts on
+`main` the tree that the merge group tested with every job.
 
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
 documentation, when a field, a member, an export or an event of the main API is not in its page of `docs/reference/`,

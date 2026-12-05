@@ -24,6 +24,7 @@ import * as maplibre from '../ml/maplibre-gl.mjs';
 import {manyMarkers, addImages, addMarkers} from './markers.mjs';
 import {startSteps, timelineLine} from './start-timeline.mjs';
 
+window.benchStarted = true; // (bench.html reports an error when this stays unset)
 maplibre.setWorkerUrl(new URL('../ml/maplibre-gl-worker.mjs', import.meta.url).href);
 const q = new URLSearchParams(location.search);
 const STYLE = q.get('style') || 'https://tiles.openfreemap.org/styles/liberty';
