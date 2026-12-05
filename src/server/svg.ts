@@ -618,7 +618,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
                     const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
                     const pat = dash ? dash.map(d => d * Math.max(w, 0.5)) : [], da = dash ? ` stroke-dasharray="${pat.map(num).join(' ')}"` : '';
-                    const sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}`;
+                    const sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(w - blur, w / 4))}"${alpha('stroke-opacity', a * Math.min(1, w))}`;
                     if (b.progress && L.ramp) {
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
                         // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces
@@ -681,7 +681,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 // The filter is on a group outside the transformed one, so that its deviation is in pixels of the image.
                 let blurId = '';
                 if (blur > 0) {
-                    const look = `<feGaussianBlur stdDeviation="${num(blur / 2)}"/>`;
+                    const look = `<feGaussianBlur stdDeviation="${num(blur / 2.5)}"/>`;
                     if (!(blurId = filters.get(look) ?? '')) { filters.set(look, blurId = 'f' + filters.size); defs.push(`<filter id="${blurId}" filterUnits="userSpaceOnUse" x="-20" y="-20" width="${tr.width + 40}" height="${tr.height + 40}">${look}</filter>`); }
                     body.push(`<g filter="url(#${blurId})">`);
                 }

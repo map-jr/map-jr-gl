@@ -20,9 +20,9 @@ test('line-blur gives the lines a blur filter, from a constant and from a zoom e
     const plain = await render([line(undefined)]), blurred = await render([line(4)]), zoomed = await render([line(['interpolate', ['linear'], ['zoom'], 0, 0, 2, 16])]);
     assert.ok(!plain.includes('<filter'));
     assert.notEqual(blurred, plain);
-    assert.match(blurred, /<filter id="f0"[^>]*><feGaussianBlur stdDeviation="2"\/>/);
+    assert.match(blurred, /<filter id="f0"[^>]*><feGaussianBlur stdDeviation="1.6"\/>/);
     assert.ok(blurred.includes('filter="url(#f0)"'));
-    assert.match(zoomed, /stdDeviation="4"/);
+    assert.match(zoomed, /stdDeviation="3.2"/);
 });
 
 test('a line-blur that differs between features warns once for each render and uses the first feature', async () => {
