@@ -2411,6 +2411,23 @@ for (const renderer of renderers) {
             fallback['not-in-the-style'] === '#0af' && fallback.gone === '#a0f', JSON.stringify(fallback));
         check(`[${renderer}] coalesce of images with a template with params second requests the image of the style from a URL first and draws it, and draws the template when that image does not load (#2827)`,
             fallback['drop+template'] === '#0f0' && fallback['gone+template'] === '#f60' && requested.includes('/test-2827/drop.png'), JSON.stringify({fallback, requested}));
+        // #3109: the template is drawn while the image of the style is held back. The image is released after the template
+        // shows, and the icon must change to it (an icon buffer that drew a later name of a `coalesce` waits for the earlier ones).
+        let release;
+        const held = new Promise(r => { release = r; });
+        await page.route(/\/test-3109\//, async route => { await held; await route.fulfill({contentType: 'image/png', body: solidPNG(40, [0x00, 0xff, 0x00])}); });
+        await page.evaluate(() => {
+            const t = window.t, c = t.host.unproject({x: 450, y: 300});
+            t.host.update(t.spec = {...t.spec, style: {...t.style, metadata: {...t.style.metadata, 'map-jr:images': {tpl: t.square('{{c}}'), late: '/test-3109/late.png'}},
+                sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': ['coalesce', ['image', 'late'], ['image', 'tpl', {params: {c: '#f60'}}]], 'icon-allow-overlap': true, 'icon-ignore-placement': true}}]}});
+        });
+        const beforeLoad = await shows('#f60', 60);
+        release();
+        const afterLoad = await shows('#0f0', 60);
+        await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, style: t.style}); });
+        check(`[${renderer}] coalesce of images draws the template first and changes to the image of the style when it has loaded (#3109)`,
+            beforeLoad === '#f60' && afterLoad === '#0f0', JSON.stringify({beforeLoad, afterLoad}));
 
                 // #3089: without OffscreenCanvas, several sprite sheets are put into one canvas element of the page.
         {
