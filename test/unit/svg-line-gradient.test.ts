@@ -4,9 +4,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {renderToSVG} from '../../src/server.ts';
 
-const svg = async (paint: Record<string, unknown>) => (await renderToSVG({center: [0, 0], zoom: 1, width: 600, height: 200, style: {version: 8,
+const svg = async (paint: Record<string, unknown>, layout = {}) => (await renderToSVG({center: [0, 0], zoom: 1, width: 600, height: 200, style: {version: 8,
     sources: {l: {type: 'geojson', lineMetrics: true, data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-90, 0], [90, 0]]}}}},
-    layers: [{id: 'l', type: 'line', source: 'l', paint: {'line-width': 4, ...paint}}]}})).svg;
+    layers: [{id: 'l', type: 'line', source: 'l', layout, paint: {'line-width': 4, ...paint}}]}})).svg;
 /** Each stroke color with the screen x of the start of its path. */
 const strokes = (out: string) => [...out.matchAll(/matrix\(([^)]+)\)[^>]*>(.*?)<\/g>/g)].flatMap(([, m, paths]) => {
     const t = m.split(' ').map(Number);
@@ -47,4 +47,49 @@ test('line-opacity is on the group, so that the line is not darker where its pie
     const out = await svg({'line-opacity': 0.5, 'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']});
     assert.match(out, /<g transform="[^"]+"[^>]* opacity="0.5">/);
     assert.doesNotMatch(out, /stroke-opacity/);
+});
+
+/** Each path of the SVG with its stroke, its other attributes, its data and the screen x of the start of each subpath. */
+const paths = (out: string) => [...out.matchAll(/matrix\(([^)]+)\)[^>]*>(.*?)<\/g>/g)].flatMap(([, m, ps]) => {
+    const t = m.split(' ').map(Number);
+    return [...ps.matchAll(/<path stroke="(#[0-9a-f]{6})"([^>]*) d="([^"]+)"/g)].map(p => ({color: p[1], attrs: p[2], d: p[3],
+        xs: [...p[3].matchAll(/M(-?[\d.]+) /g)].map(x => +x[1] * t[0] + t[4])}));
+});
+const step = (at: number) => ['step', ['line-progress'], 'red', at, 'blue'];
+
+test('a stop of a step gradient is within 1 pixel of its place for every width and cap, and is drawn over the band before it', async () => {
+    // The stop at 0.25 of the line from -90 to 90 degrees is at -45 degrees, 128 pixels left of the center (x 300).
+    for (const w of [4, 20]) for (const cap of ['butt', 'round', 'square']) {
+        const out = await svg({'line-width': w, 'line-gradient': step(0.25)}, {'line-cap': cap});
+        const blue = Math.min(...paths(out).filter(p => p.color === '#0000ff').flatMap(p => p.xs));
+        assert.ok(Math.abs(blue - 172) <= 1, `width ${w}, ${cap}: blue starts at ${blue}`);
+        // In the tile of the stop, the red piece comes before the blue one.
+        const g = out.split('<g transform').find(g => g.includes('#ff0000') && g.includes('#0000ff'))!;
+        assert.ok(g.indexOf('stroke="#ff0000"') < g.indexOf('stroke="#0000ff"'), `width ${w}, ${cap}`);
+    }
+});
+
+test('only the two ends of a gradient line have the cap of the layer', async () => {
+    for (const cap of ['round', 'square']) {
+        const out = await svg({'line-width': 20, 'line-gradient': step(0.5)}, {'line-cap': cap});
+        assert.doesNotMatch(out, /<g [^>]*stroke-linecap/, cap);
+        // A cap is a segment `M…L…` (a piece has `h`), one at each end of the line in a tile; a square cap shares the path
+        // of its piece. The line runs from x 44 to x 556, and a square cap starts half the width (10 pixels) before it and
+        // ends 10 pixels after it.
+        const ps = paths(out), ends = ps.filter(p => p.d.includes('L'));
+        assert.ok(ps.every(p => p.attrs.includes('stroke-linecap') === (cap === 'round' && ends.includes(p))), cap);
+        const at = cap === 'round' ? [44, 556] : [34, 566];
+        for (const [x, color] of [[at[0], '#ff0000'], [at[1], '#0000ff']] as const)
+            assert.ok(ends.some(p => p.color === color && p.xs.some(px => Math.abs(px - x) <= 1)),`${cap}: no ${color} cap at ${x}: ${JSON.stringify(ends)}`);
+    }
+});
+
+test('a gradient line is drawn over the lines before it, in the order of the features', async () => {
+    // The vertical line comes first and is blue where the horizontal line, red there, crosses it: the red one is on top.
+    const line = (c: number[][]) => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: c}});
+    const out = (await renderToSVG({center: [0, 0], zoom: 1, width: 600, height: 400, style: {version: 8,
+        sources: {l: {type: 'geojson', lineMetrics: true, data: {type: 'FeatureCollection', features: [line([[-100, 50], [-100, 25]]), line([[-160, 30], [-30, 30]])]}}},
+        layers: [{id: 'l', type: 'line', source: 'l', paint: {'line-width': 6, 'line-gradient': step(0.5)}}]}})).svg;
+    const ps = paths(out), v = ps.flatMap((p, i) => p.d.includes('v') ? [i] : []), h = ps.flatMap((p, i) => p.d.includes('h') ? [i] : []);
+    assert.ok(v.length && h.length && Math.max(...v) < Math.min(...h), `vertical ${v}, horizontal ${h}`);
 });

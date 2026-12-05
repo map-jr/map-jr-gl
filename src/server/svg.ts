@@ -109,8 +109,11 @@ function offsetLine(coords: ArrayLike<number>, start: number, end: number, k: nu
     return out;
 }
 
-/** The extra length of a square cap (path units), the dash pattern in pixels, pixels for each path unit, and the extension paths. */
-interface Cap {half: number; pat: number[]; px: number; e: string}
+/**
+ * The extra length of a square cap (path units), the dash pattern in pixels, pixels for each path unit, and the extension
+ * paths. `x` leaves out the start (1) or the end (2), and `o` is the dash offset in pixels.
+ */
+interface Cap {half: number; pat: number[]; px: number; e: string; x?: number; o?: number}
 
 /**
  * MapLibre GL JS extends the two ends of a line with a square cap by half the width, and draws the dashes with butt
@@ -123,9 +126,9 @@ function capEnds(c: Cap, sx: number, sy: number, ax: number, ay: number, bx: num
         return `M${+(x + (x - tx) * c.half / l).toFixed(2)} ${+(y + (y - ty) * c.half / l).toFixed(2)}L${x} ${y}`;
     };
     const pat = c.pat.length % 2 ? [...c.pat, ...c.pat] : c.pat, period = pat.reduce((t, v) => t + v, 0);
-    let at = period > 0 ? len * c.px % period : 0, i = 0;
+    let at = period > 0 ? (len * c.px + (c.o || 0)) % period : 0, i = 0;
     while (i < pat.length - 1 && at >= pat[i]) at -= pat[i++];
-    return seg(sx, sy, ax, ay) + (i % 2 ? '' : seg(ex, ey, bx, by));
+    return (c.x! & 1 ? '' : seg(sx, sy, ax, ay)) + (c.x! & 2 || i % 2 ? '' : seg(ex, ey, bx, by));
 }
 
 export interface SVGScene {
@@ -288,23 +291,32 @@ export function svgParts(s: SVGScene): SVGParts {
                     Math.max(...corners.map(p => p[0])) + pad, Math.max(...corners.map(p => p[1])) + pad];
                 const minSize = (L.ssr?.minSize ?? 0.8) * unitsPerPx, tol = (L.ssr?.simplify ?? 0.6) * unitsPerPx;
                 const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close) : undefined;
-                // The pieces of lines with a gradient by their attributes, with the place in the gradient that orders them.
-                const gm = new Map<string, [number, string]>();
+                // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
+                // paths of each line are written (`gp`) before the next line, so that a line is drawn over the lines before it,
+                // as in the map.
+                const gm = new Map<string, [number, string]>(), gp: string[] = [];
+                const flush = () => {
+                    for (const [attrs, [, d]] of [...gm].sort((x, y) => x[1][0] - y[1][0])) gp.push(`<path ${attrs} vector-effect="non-scaling-stroke" d="${d}"/>`);
+                    gm.clear();
+                };
                 for (let f = 0; f < n; f++) {
                     const [col, a] = styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
                     if (fill ? a <= 0 && !outline : a <= 0 && !L.ramp || w <= 0) continue;
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
                     const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
+                    const pat = dash ? dash.map(d => d * Math.max(w, 0.5)) : [], da = dash ? ` stroke-dasharray="${pat.map(num).join(' ')}"` : '';
+                    const sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}`;
                     if (b.progress && L.ramp) {
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
-                        // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. Each piece
-                        // after the first starts a line width (at least 4 pixels, at most half the piece before) before its cut and
-                        // is drawn over the piece before it, so that it draws the join and no seam shows. The pieces of one color
-                        // share a path, and the paths are drawn in the order of the gradient. The opacity of the layer is on the
-                        // group of the tile, so that the line is not darker where pieces overlap. Inner pieces have butt ends, and
-                        // the dashes run on from piece to piece.
-                        const {ramp, steps} = L, da = dash && ` stroke-dasharray="${dash.map(d => num(d * Math.max(w, 0.5))).join(' ')}"`, from = b.progress[f * 2], span = b.progress[f * 2 + 1] - from, sc = it.scale;
+                        // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces
+                        // are drawn in the order of the gradient. A piece of a smooth gradient after the first starts a line width
+                        // (at least 4 pixels, at most half the piece before) before its cut, so that it draws the join and no seam
+                        // shows; a piece of a `step` gradient starts at its stop, and the piece before it runs on 1 pixel under it.
+                        // The pieces of one color of a line share a path. The opacity of the layer is on the group of the tile, so
+                        // that the line is not darker where pieces overlap. The pieces have butt ends, the cap of the layer is a path
+                        // of its own at the two ends of the line (as `capEnds` writes it), and the dashes run on from piece to piece.
+                        const {ramp, steps} = L, from = b.progress[f * 2], span = b.progress[f * 2 + 1] - from, sc = it.scale;
                         const minLen = Math.max(4, 2 / unitsPerPx) / sc, lead = Math.max(w, 4, 2 / unitsPerPx) / sc;
                         // The number of stops at or before `t` (a binary search).
                         const idx = (t: number) => { let lo = 0, hi = steps!.length; while (lo < hi) { const c = lo + hi >> 1; if (steps![c] <= t) lo = c + 1; else hi = c; } return lo; };
@@ -327,25 +339,27 @@ export function svgParts(s: SVGScene): SVGParts {
                                 e = d + gap;
                                 if (steps) { const t = steps[idx(prog(e))]; e = t === undefined ? total : (t - from) / span * total; }
                                 if (!(total - e >= minLen)) e = total;
-                                const s = d && d - Math.min(lead, (d - c) / 2), t = prog((d + e) / 2), i = steps ? idx(t) - 1 : Math.round(t * 255), ra = ramp![i * 4 + 3], q = ringPath(part(s, e), false, box, 0, tol, undefined, P);
-                                const key = `stroke="${hex([0, 1, 2].map(k => ramp![i * 4 + k] / ra))}" stroke-width="${num(w)}"${alpha('stroke-opacity', ra / 255 * Math.min(1, w))}${da ? da + ` stroke-dashoffset="${num(s * sc)}"` : ''}${d && e < total ? linecap(fc, dash) && ' stroke-linecap="butt"' : b.caps ? linecap(fc, dash) : ''}`;
-                                if (q && ra) gm.set(key, [gm.get(key)?.[0] ?? t, (gm.get(key)?.[1] ?? '') + q]);
+                                const s = steps ? d : d && d - Math.min(lead, (d - c) / 2), t = prog((d + e) / 2), i = steps ? idx(t) - 1 : Math.round(t * 255), ra = ramp![i * 4 + 3];
+                                const cp = fc! > 'r' && (!d || e >= total) ? {half: fc! < 's' ? 0.01 : w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', x: (d ? 1 : 0) + (e < total ? 2 : 0), o: s * sc} : undefined;
+                                const q = ringPath(part(s, steps && e < total ? e + 1 / sc : e), false, box, 0, tol, cp, P), k0 = sk(hex([0, 1, 2].map(k => ramp![i * 4 + k] / ra)), ra / 255);
+                                const add = (key: string, d: string) => d && ra && gm.set(key, [gm.get(key)?.[0] ?? t, (gm.get(key)?.[1] ?? '') + d]);
+                                add(k0 + (da ? da + ` stroke-dashoffset="${num(s * sc)}"` : ''), q);
+                                add(k0 + (fc! < 's' ? ' stroke-linecap="round"' : ''), cp?.e ?? '');
                             }
                         });
+                        flush();
                         continue;
                     }
                     const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}`
-                        : `stroke="${col}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}` +
-                            (dash ? ` stroke-dasharray="${dash.map(d => num(d * Math.max(w, 0.5))).join(' ')}"` : '') + (b.caps && !dash ? linecap(fc, dash) : '');
-                    const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat: dash.map(d => d * Math.max(w, 0.5)), px: 1 / unitsPerPx, e: ''} : undefined;
+                        : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
+                    const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
-                    if (cap?.e) { const k2 = `stroke="${col}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}`; groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
+                    if (cap?.e) { const k2 = sk(col, a); groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
                 }
-                if (!groups.size && !gm.size) continue;
+                if (!groups.size && !gp.length) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
-                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gm.size ? alpha('opacity', opacity) : ''}>`);
-                for (const [attrs, [, d]] of [...gm].sort((x, y) => x[1][0] - y[1][0])) body.push(`<path ${attrs} vector-effect="non-scaling-stroke" d="${d}"/>`);
+                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
                 else if (d) body.push(`<path ${attrs}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');
