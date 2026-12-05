@@ -335,6 +335,12 @@ The render applies `fill-layer-opacity` and `line-layer-opacity` of `fill` and `
 features form one surface, as in the map. A value of the blend that the style specification does not list is left out. A viewer that does
 not support `mix-blend-mode` in SVG (some image converters) draws the layer without the blend.
 
+The render applies `raster-hue-rotate`, `raster-saturation`, `raster-contrast`, `raster-brightness-min` and `raster-brightness-max`
+of a `raster` layer as one `<feColorMatrix>` filter, composed in the order of the shader of the map, and applies `raster-resampling`
+`nearest` as `image-rendering: pixelated`. Layers with the same values share one filter. A viewer that does not support SVG filters
+(some image converters) draws the tiles without the adjustment. The render does not apply `raster-fade-duration`, because an SVG
+is one still frame in which every tile has arrived.
+
 Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source, its image pattern or its `line-gap-width`,
 when the layer is visible at the zoom of the render. The warning names the id of the layer. To leave such a layer
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for

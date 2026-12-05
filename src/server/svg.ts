@@ -372,15 +372,29 @@ export function svgParts(s: SVGScene): SVGParts {
             marks[marks.length - 1][2] = alpha('opacity', lo) + (BLENDS.has(lb) ? ` style="mix-blend-mode:${lb}"` : '');
         }
         const pixelated = L.type === 'raster' && (p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
+        // `raster-hue-rotate`, `-saturation`, `-contrast` and `-brightness-min`/`-max` are one color matrix, composed in the order of the
+        // map's shader (hue, saturation, contrast, brightness). One filter for each look, shared by the layers that have it.
+        let tint = '';
+        if (L.type === 'raster') {
+            const sat = p.saturation.eval(zoom), con = p.contrast.eval(zoom), lo = p.brightnessMin.eval(zoom), hi = p.brightnessMax.eval(zoom), h = p.hueRotate.eval(zoom) * Math.PI / 180;
+            const c = con > 0 ? 1 / (1 - con) : 1 + con, u = sat > 0 ? 1 - 1 / (1.001 - sat) : -sat, sn = Math.sin(h) * Math.sqrt(3), cs = Math.cos(h);
+            const a = [(2 * cs + 1) / 3, (-sn - cs + 1) / 3, (sn - cs + 1) / 3], k = c * (hi - lo), off = +(lo + (hi - lo) * (1 - c) / 2).toFixed(4);
+            const look = [0, 1, 2].map(r => [0, 1, 2].map(j => +(((1 - u) * a[(j - r + 3) % 3] + u / 3) * k).toFixed(4)).join(' ') + ` 0 ${off}`).join(' ') + ' 0 0 0 1 0';
+            if (look !== '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0') {
+                let id = filters.get(look);
+                if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${look}"/></filter>`); }
+                tint = ` filter="url(#${id})"`;
+            }
+        }
         const pic = s.pictures?.get(L.source!);
         if (typeof pic === 'string') s.skipped?.(L.id, pic);
-        else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
+        else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}${tint}/>`);
         for (const it of s.items.get(L.source!) ?? []) {
             if ('href' in it.tile) {
                 if (L.type === 'raster') {
                     const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
                     const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
-                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
+                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}${tint}>${img}</g>`); continue; }
                     defs.push(img);
                     // A tilted view has no affine map for a whole tile: the tile is drawn in 4 by 4 cells, each with the map of
                     // three of its corners and clipped by a nested <svg>, which uses the image in <defs>. A cell that reaches past the
@@ -394,7 +408,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         m.push(a[0] - m[0] * u - m[2] * v, a[1] - m[1] * u - m[3] * v);
                         cells += `<g transform="matrix(${m.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2)).join(' ')})"><svg viewBox="${x} ${y} ${cw} ${ch}" x="${x}" y="${y}" width="${cw}" height="${ch}"><use href="#${id}"/></svg></g>`;
                     }
-                    body.push(`<g${alpha('opacity', opacity)}>${cells}</g>`);
+                    body.push(`<g${alpha('opacity', opacity)}${tint}>${cells}</g>`);
                 }
                 continue;
             }
