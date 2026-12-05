@@ -321,6 +321,32 @@ when the layer is visible at the zoom of the render. The warning names the id of
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
 
+### Lines with `line-gradient`
+
+A line with `line-gradient` has the colors of the gradient, and its `line-color` has no effect. The render draws the
+line in bands of one color: at most 64 bands over the whole line, and each band at least 4 pixels long, so that a line
+shorter than 8 pixels has one color. The `line-cap` of the layer is at the two ends of the line, and the lines of a
+layer are drawn in the order of their features, as in the map.
+
+A band of a `step` gradient ends at a stop. Where the stops are closer together than a 64th of the line or than 4
+pixels, a band covers several stops and has the color at its middle.
+
+These parts of a line with `line-gradient` differ from the map:
+
+| Part | What the render shows |
+|---|---|
+| `line-dasharray` | The dashes have the lengths of a line without a gradient. The map measures them along the whole line. The paragraph after the table has an example. |
+| Dashes with `line-cap: round` | The dashes have butt ends, except at the two ends of the line. |
+| Dashes in a view with `pitch` | A dash can break where one band meets the next. |
+| `line-offset` | The line has notches near the inner corners of a zigzag. |
+| Colors of the gradient that are partly transparent | The faint parts show stripes where two bands overlap. |
+| Two lines of one layer that cross, with `line-opacity` below 1 | The crossing has the opacity of one line. The map draws the crossing darker. |
+
+The render makes each dash of a gradient line `line-width` times its value of `line-dasharray` long, in pixels, as on a
+line without a gradient. The map measures the dashes of a gradient line along the whole line when the source has
+`lineMetrics`. At a `line-width` of 6 with `line-dasharray: [2, 1]`, the render repeats the pattern every 18 pixels,
+and the map every 4.5 pixels.
+
 ## A view with pitch
 
 The server renderer draws a view with `pitch` with the projection of the map, so the fills, lines, circles, rasters and
