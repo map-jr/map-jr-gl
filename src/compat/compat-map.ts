@@ -413,6 +413,13 @@ export class Map extends CoreMap {
         } : null;
     }
     /**
+     * With the main renderer, the camera at the release of a drag is the one that the function returns, as in every frame
+     * of the drag: the `move` and `dragend` of the release see that camera, as in MapLibre GL JS (#3154).
+     */
+    protected override dropped() {
+        if (this.mainThread) try { this.cameraFrame()?.(this.tr); } catch { /* (the frame reports the error) */ }
+    }
+    /**
      * With the worker renderer, the map goes to the camera that the function returns when a movement ends (#1962): a
      * controlled react-map-gl map whose `onMove` changed the camera calls `jumpTo` only while the map does not move.
      */

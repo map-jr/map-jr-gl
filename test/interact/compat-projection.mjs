@@ -345,4 +345,31 @@ export default async function compatProjection({page, mode}) {
         else check(`[${mode}] maplibre-compat: setTransformCameraUpdate warns once when its function changes the camera, not when it returns an earlier camera, and the map goes to the camera that it returns when a movement ends (#1962)`,
             hook.lagging?.calls > 0 && hook.lagging.warnings === 0 && hook.warnings === 1 && hook.zoomed === 1 && Math.abs(hook.limited - 30) < 1e-6, JSON.stringify(hook));
     }
+    // On the main thread a drag also ends at the camera that the function returns: the release put the camera where the
+    // drag asked, and its `move` and `dragend` had a latitude past the limit of a controlled react-map-gl map (#3154).
+    if (mode === 'main') {
+        await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+            const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            await new Promise(r => m.once('load', r));
+            const out = {maxLat: -90};
+            m.setTransformCameraUpdate(tr => ({center: {lng: tr.center.lng, lat: Math.min(tr.center.lat, 0)}}));
+            m.on('move', () => { out.maxLat = Math.max(out.maxLat, m.getCenter().lat); });
+            m.on('dragend', () => { out.dragend = m.getCenter().lat; });
+            window.__drop = {m, el, out, end: new Promise(r => m.once('moveend', () => setTimeout(r, 100)))};
+        });
+        // (A drag downwards moves the map north, past the limit.)
+        await page.mouse.move(150, 50); await page.mouse.down();
+        await page.mouse.move(150, 100, {steps: 4}); await page.mouse.move(150, 150, {steps: 4}); await page.mouse.up();
+        const drop = await page.evaluate(async () => {
+            const {m, el, out, end} = window.__drop;
+            await Promise.race([end, new Promise(r => setTimeout(r, 3000))]);
+            out.lat = m.getCenter().lat;
+            m.remove(); el.remove(); delete window.__drop;
+            return out;
+        }).catch(e => ({error: String(e)}));
+        check('[main] maplibre-compat: a drag ends at the camera that the function of setTransformCameraUpdate returns, and no move event has a latitude past its limit (#3154)',
+            drop.maxLat <= 1e-9 && drop.dragend <= 1e-9 && drop.lat <= 1e-9, JSON.stringify(drop));
+    }
 }

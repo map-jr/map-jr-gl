@@ -1540,6 +1540,8 @@ export class Map {
     protected reportTiles() { if (!this.wantsTiles) { this.wantsTiles = true; this.post({type: 'tileLoads', on: true}); } }
     /** Called when the style has changed, before it is resolved (for a class that extends this one). */
     protected styleChanged() {}
+    /** Called when the release of a drag has put the camera of the page where the drag asked: the compat entry applies the function of `setTransformCameraUpdate` to it (#3154). */
+    protected dropped() {}
     /** The buffer of a GeoJSON source that gives none, in pixels; `undefined` keeps the default of the tiles (16). */
     protected geojsonBuffer(): number | undefined { return undefined; }
     /** The `raster-fade-duration` of a raster layer that gives none, in ms: 0 here, so that a tile shows at once. */
@@ -2763,6 +2765,7 @@ export class Map {
             const h = this.held, at = pointers.get(e.pointerId), grab = h?.at ?? h?.start;
             if (grab && at && !this.tr.heightAt && !this.tr.globeness) {
                 this.tr.setLocationAt(grab[0], grab[1], at.x, at.y);
+                this.dropped();
                 this.jumped = this.seq;
                 for (const place of this.overlays) place();
             }
