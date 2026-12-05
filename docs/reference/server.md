@@ -213,6 +213,17 @@ estimate of the widths. The fonts come from `font-faces` of the style and from `
 | `renderToSVG` | Writes no `@font-face`. A standalone SVG shows the labels in the fonts of the page that shows it, or in the fallback font of `fontFamily`. |
 | `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
 
+The estimate counts these widths for each character:
+
+| Characters | Width in the estimate |
+|---|---|
+| Letters, digits and signs of ASCII, and accented Latin letters | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
+| Ideographs | 1 em |
+| Other scripts | 0.54 em |
+
+A label in a font of other widths is drawn wider or narrower than the server computed, and so are the `icon-text-fit`
+boxes around it.
+
 A relative URL in `fonts` is left out: write an absolute URL. The first view keeps `http:`, `https:` and `data:` URLs only, and an `http:` or `https:` URL only when its host is in `allowHosts`
 (the server does not load the font). It writes at most 64 rules, leaves out the other fonts and warns once (E3206).
 

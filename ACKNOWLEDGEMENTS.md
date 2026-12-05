@@ -217,7 +217,9 @@ These are not part of the built library.
   glyph files, copied unchanged from the test assets of
   [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) (commit a5b3ed02bf0a). Only a test in
   `test/interact/label-queries.mjs` reads it, to draw the same text in this library and in MapLibre GL JS. It is not
-  part of the package.
+  part of the package. The advance widths of the estimate of text widths in the server render (`EstimateShaper` in
+  `src/labels/text.ts`) were measured from Open Sans at weight 400 in Chromium; the numbers are new, and no font data
+  is copied.
 - [Natural Earth](https://www.naturalearthdata.com/) (public domain): the countries and the states and provinces at
   1:50m, version 5.1.2, in the PMTiles file of the PMTiles example
   (`https://styles.map-jr.org/data/natural-earth-5.1.2.pmtiles`, published by map-jr-styles). The file is built by

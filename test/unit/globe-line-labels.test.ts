@@ -84,10 +84,10 @@ test('a label on the ground of the globe is placed when some of its glyphs are b
     assert.equal(along[0], 0, `the glyph behind the horizon is not drawn: ${along.map((v: number) => v.toFixed(2))}`);
     assert.ok(along.slice(1).every((v: number) => v > 0), 'the glyphs in front of the horizon are drawn');
     assert.deepEqual(place(true, line, [0, 39], 2, 512, 0, true, {'text-pitch-alignment': 'viewport'}), [], 'text on the screen is hidden');
-    // Seen from 48° N, the anchor and eight glyphs are behind the horizon, and the label is placed (#2686). Seen from
+    // Seen from 48° N, the anchor and nine glyphs are behind the horizon, and the label is placed (#2686). Seen from
     // 51° N, every glyph is behind the horizon, and the label is hidden.
     const [far] = place(true, line, [0, 48], 2, 512, 0, true);
-    assert.ok(far?.behind && far.ground.filter((_: number, i: number) => i % 3 === 0).filter((v: number) => v > 0).length === 3, 'seen from 48° N, three glyphs are drawn');
+    assert.ok(far?.behind && far.ground.filter((_: number, i: number) => i % 3 === 0).filter((v: number) => v > 0).length === 2, 'seen from 48° N, two glyphs are drawn');
     assert.deepEqual(place(true, line, [0, 51], 2, 512, 0, true), [], 'seen from 51° N, the label is hidden');
 });
 
