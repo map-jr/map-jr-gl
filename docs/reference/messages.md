@@ -2113,6 +2113,14 @@ An image of `images` or of the style can come from another party, and the server
 server render: the image "<image>" is drawn without <parts> of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.
 ```
 
+## E3243
+
+`Error` `Server renderer`
+
+```text
+server render: the view needs more than the "maxTiles" of <maxTiles> tiles from the source "<source>". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).
+```
+
 ## E10017
 
 `Warning` `Both entries`

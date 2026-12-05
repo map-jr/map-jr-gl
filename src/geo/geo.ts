@@ -791,6 +791,9 @@ export class Transform {
             cos * ox - sin * oy + this.cx, sin * ox + cos * oy + this.cy];
     }
 
+    /** The most tiles that `tileCover` returns for one source. A cover with more throws a `RangeError` before it is built (the server render sets it). */
+    maxTiles = Infinity;
+
     /** `tileSize` shifts the zoom level chosen: 256px tiles are fetched one level deeper than 512px ones. */
     tileCover(minzoom: number, maxzoom: number, tileSize = TILE_SIZE, round = false, lod?: number[]): TileID[] {
         const all = this.cover(minzoom, maxzoom, tileSize, round, lod);
@@ -816,6 +819,7 @@ export class Transform {
         const out: TileID[] = [];
         const cx = this.mx * n, cy = this.my * n;
         const ty0 = clamp(Math.floor(y0 * n), 0, n - 1), ty1 = clamp(Math.floor(y1 * n), 0, n - 1);
+        if ((Math.floor(x1 * n) - Math.floor(x0 * n) + 1) * (ty1 - ty0 + 1) > this.maxTiles) throw new RangeError('tiles');
         for (let tx = Math.floor(x0 * n); tx <= Math.floor(x1 * n); tx++) {
             const w = Math.floor(tx / n), x = tx - w * n;
             for (let y = ty0; y <= ty1; y++) out.push({z, x, y, w, key: `${z}/${x}/${y}`});
@@ -864,7 +868,7 @@ export class Transform {
             const wanted = !this.mlRule() ? maxZ : Math.min(maxZ, (round ? Math.round : Math.floor)(lodZoom(lod ?? [9.314, 3], exact,
                 Math.hypot(clamp(cam[0], x0, x1) - cam[0], clamp(cam[1], y0, y1) - cam[1]), camZ, d / ws, this.fov)));
             // Far ground that wants a level below the source's minimum zoom has no tile, as in MapLibre (#1480).
-            if (z >= maxZ || z >= wanted) { if (z >= minZ) out.push({z, x, y, w, key: `${z}/${x}/${y}`}); return; }
+            if (z >= maxZ || z >= wanted) { if (z >= minZ) { if (out.length >= this.maxTiles) throw new RangeError('tiles'); out.push({z, x, y, w, key: `${z}/${x}/${y}`}); } return; }
             for (let i = 0; i < 4; i++) visit(z + 1, x * 2 + (i & 1), y * 2 + (i >> 1), w);
         };
         const w0 = Math.floor(Math.min(...quad.map(q => q[0]))), w1 = Math.floor(Math.max(...quad.map(q => q[0])));
