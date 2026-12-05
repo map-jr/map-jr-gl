@@ -266,7 +266,7 @@ renderer then rejects the response when its `url` has a host that is not in `all
 | `requestTimeout` | `number` | `10000` | The render rejects when one request takes longer, from its start to the end of its body, with its redirects. |
 | `maxBytes` | `number` | `0` (no limit) | The render rejects when the body of one response is larger after decompression, or its `content-length` is larger. |
 | `allowHosts` | `string[]` | every host | The render rejects when a request or a redirect goes to a host that is not in the list. |
-| `maxTiles` | `number` | `1000` | The render rejects when the view needs more tiles than this from one source, because of a large `width` or `height`, or a high `pitch` with a low `zoom`. `0` sets no limit. The check runs before the tiles are listed, so the rejection is fast. |
+| `maxTiles` | `number` | `1000` | The render rejects (E3243) when the view needs more tiles than this from one source, as a large `width` or `height` can. `0` sets no limit. |
 
 When a time limit ends, the renderer aborts the request. A time of `0` sets no limit.
 
