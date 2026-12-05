@@ -345,6 +345,14 @@ export default async function compatProjection({page, mode}) {
                     done = moved(); m.easeTo({padding: {left: 100}, duration: 100}); await done;
                     out.padded = turns - before;
                     m.setTransformCameraUpdate(null);
+                    // A page that sets the function again in each `moveend` listener moves once, as in MapLibre GL JS (#3263).
+                    let ends = 0;
+                    m.jumpTo({bearing: 0}); await new Promise(r => setTimeout(r, 100));
+                    m.on('moveend', () => { ends++; m.setTransformCameraUpdate(tr => ({bearing: tr.bearing + 1})); });
+                    m.setTransformCameraUpdate(tr => ({bearing: tr.bearing + 1}));
+                    m.jumpTo({center: [6, 6]}); await new Promise(r => setTimeout(r, 1000));
+                    out.loop = {ends, bearing: m.getBearing()};
+                    m.setTransformCameraUpdate(null);
                 } else {
                     // A controlled map whose state is one move behind: the function returns the camera before.
                     let last = null, calls = 0;
@@ -369,7 +377,7 @@ export default async function compatProjection({page, mode}) {
             return out;
         }, mode).catch(e => ({error: String(e)}));
         if (mode === 'main') check('[main] maplibre-compat: setTransformCameraUpdate draws the camera that its function returns when the camera changed, goes idle, and null removes the function (#1711, #1970)',
-            Math.abs(hook.applied?.lat - 30) < 1e-6 && hook.applied.zoom === 5 && hook.applied.maxLat <= 30 + 1e-9 && Math.abs(hook.cleared - 50) < 1e-6 && hook.warnings === 0 && hook.idle === true && hook.turns < 10 && hook.padded > 0, JSON.stringify(hook));
+            Math.abs(hook.applied?.lat - 30) < 1e-6 && hook.applied.zoom === 5 && hook.applied.maxLat <= 30 + 1e-9 && Math.abs(hook.cleared - 50) < 1e-6 && hook.warnings === 0 && hook.idle === true && hook.turns < 10 && hook.padded > 0 && hook.loop.ends === 1 && hook.loop.bearing === 1, JSON.stringify(hook));
         else check(`[${mode}] maplibre-compat: setTransformCameraUpdate warns once when its function changes the camera, not when it returns an earlier camera, and the map goes to the camera that it returns when a movement ends (#1962)`,
             hook.lagging?.calls > 0 && hook.lagging.warnings === 0 && hook.warnings === 1 && hook.zoomed === 1 && Math.abs(hook.limited - 30) < 1e-6, JSON.stringify(hook));
     }
