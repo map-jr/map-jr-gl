@@ -249,6 +249,22 @@ The source "<source>":
 server render: the font URLs <urls> has no @font-face in the first view. Give an absolute http:, https: or data: URL whose host is in "allowHosts", and at most 64 fonts. The labels use the fallback font until the map loads it.
 ```
 
+## E3306
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E3306 https://map-jr.org/e/3306 id=…
+```
+
+`Development build`
+
+```text
+server render: the layer "<id>" has a line-blur that differs between features, and the SVG draws every line of a tile with the blur of its first feature. The map draws each feature with its own blur. To draw the same in both, use a blur that depends on the zoom only.
+```
+
 ## E10206
 
 `Warning` `Compat entry` `Development build only`
@@ -3119,6 +3135,24 @@ update(): "view" is a view that the map reported earlier, so the map does not mo
 
 ```text
 <layer>: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.
+```
+
+## E3192
+
+`Warning` `Both entries`
+
+The SVG has no small equivalent of `circle-blur` that every viewer draws the same way, so it leaves the blur out.
+
+`Production build`
+
+```text
+[map-jr-gl] E3192 https://map-jr.org/e/3192 id=…
+```
+
+`Development build`
+
+```text
+server render: the layer "<id>" has circle-blur, which the SVG does not draw, so its circles have hard edges. The map draws the blur in the browser. To draw the same in both, leave out circle-blur.
 ```
 
 ## E893

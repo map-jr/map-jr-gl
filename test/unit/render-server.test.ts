@@ -22,6 +22,8 @@ test('a fixture is left out for an operation, a debug view or a feature that the
     assert.equal(leaveOut({...base, layers: [{id: 'h', type: 'heatmap', source: 's'}]}), notDrawn[0].row);
     assert.equal(leaveOut({...base, layers: [{id: 'l', type: 'line', source: 's', paint: {'line-gap-width': 0}}]}), null);
     assert.equal(leaveOut({...base, layers: [{id: 'l', type: 'line', source: 's', paint: {'line-gap-width': ['get', 'gap']}}]}), null);
+    assert.equal(leaveOut({...base, layers: [{id: 'c', type: 'circle', source: 's', paint: {'circle-blur': 0.5}}]}), '`circle-blur` above 0');
+    assert.equal(leaveOut({...base, layers: [{id: 'c', type: 'circle', source: 's', paint: {'circle-blur': 0}}]}), null);
     assert.equal(leaveOut({...base, projection: {type: 'mercator'}, layers: []}), null);
     assert.equal(leaveOut({...base, projection: {type: 'globe'}, layers: []}), notDrawn[1].row);
     assert.equal(leaveOut({...base, layers: [{id: 'f', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-height': 0}}]}), null);
