@@ -230,7 +230,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 // (Then the ids that `cleanSVG` keeps, and their references, start with the id of the symbol, `i0-`, as `mergeSchemes` expects (#3188).
                 // `cleanSVG` goes first: it decides which ids and references stay, and writes them in one form, so a reference to an id that
                 // it left out gets the prefix too and reaches no other image.)
-                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${scopeIds(drawn, id + '-')}</symbol>`);
+                defs.push(`<symbol id="${id}" viewBox="${escapeXML(viewBox ?? '0 0 ' + svgSize(img.svg).join(' '))}" preserveAspectRatio="none">${scopeIds(drawn, id + '-')}</symbol>`);
             }
             body.push(`<use href="#${id}" ${at}${rot}${fx}/>`);
         } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {
