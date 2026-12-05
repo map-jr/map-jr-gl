@@ -241,6 +241,9 @@ export default async function Page() {
 
 See [Show the first view before the script runs](../guide/server-rendering.md#show-the-first-view-before-the-script-runs) for the size of the render and how the page shows it.
 
+Pass the same `colorScheme` and [`darkModeSelector`](description.md#darkmodeselector) to `firstViewOptions` and to
+`MapJr`. On a page that is dark by a class, the first view and the map then show the same scheme.
+
 ## `MapOverlay`
 
 `MapOverlay` places its React children at a position of the map, as a marker or a popup. Use it inside `MapJr`. Its

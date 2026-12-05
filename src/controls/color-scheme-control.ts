@@ -5,14 +5,15 @@ import type {MapInstance} from '../page/host.ts';
 import {ui, type Control} from './controls.ts';
 import {button, group, svg} from './controls-more.ts';
 import {trustedHTML} from '../page/trusted.ts';
+import {autoDark} from '../style/markers.ts';
 
 /**
  * A button that switches the color scheme of a map of the main API between light and dark (#541). It
  * shows the scheme that the map has: a sun for light and a moon for dark. A click changes `colorScheme` of the
  * description with `patch` and calls `onColorSchemeChange` of the description, so that an application with a
  * framework can keep the value. When the description follows the system (`'auto'`), a click sets the opposite of
- * the system, and a later click that lands on the scheme of the system sets `'auto'` again. Otherwise a click
- * flips between `'light'` and `'dark'`.
+ * the system, and a later click that lands on the scheme of the system sets `'auto'` again. With `darkModeSelector`,
+ * the scheme of the page (the selector) takes the place of the system. Otherwise a click flips between `'light'` and `'dark'`.
  */
 export class ColorSchemeControl implements Control {
     private el?: HTMLElement;
@@ -25,7 +26,7 @@ export class ColorSchemeControl implements Control {
         const b = button(el, 'color-scheme', '', '', () => {
             if (!instance) return;
             if (instance.description.colorScheme === 'auto') this.followed = true;
-            const toDark = instance.state.get().colorScheme !== 'dark', system = !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches;
+            const toDark = instance.state.get().colorScheme !== 'dark', system = autoDark(instance.container, instance.description.darkModeSelector);
             const to = this.followed && toDark === system ? 'auto' : toDark ? 'dark' : 'light';
             instance.patch({colorScheme: to});
             instance.description.onColorSchemeChange?.(to);

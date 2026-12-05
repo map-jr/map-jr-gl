@@ -5,7 +5,7 @@
 import type {Map} from './map.ts';
 import type {FeatureOptions, MapDescription, MapInstance, SourceOptions} from './host.ts';
 import type {Given} from './unset.ts';
-import {isStylePair, templateSlots} from '../style/markers.ts';
+import {badSelector, isStylePair, templateSlots} from '../style/markers.ts';
 import {maplibreMembers} from './maplibre-members.ts';
 import {SPEC} from '../style/style.ts';
 import {parseColor} from '../style/expr.ts';
@@ -66,6 +66,8 @@ texts[2867] = (where, key) => `styles(): "${key}" is not an option of ${where ==
 texts[685] = problem => `locale: ${problem}. Pass an object of strings by the keys of MapLibre GL JS, such as {"NavigationControl.ZoomIn": "Zoom avant"}.`;
 texts[2272] = (name, near) => `new Map(): "${name}" is not an option of the map, so it has no effect. Did you mean "${near}"? Check the spelling against the options of MapLibre GL JS, or remove "${name}".`;
 texts[40] = scheme => `colorScheme: ${scheme} is not a color scheme, so the map uses the light colors. Write 'auto', 'light' or 'dark'.`;
+texts[3232] = selector => `darkModeSelector: ${selector} is not a CSS selector that the map and the first view of the server can read, so it matches nothing and colorScheme 'auto' is light. Write a selector of at most 200 characters without <, >, {, }, ;, @, \\ or a comment, for example ".dark".`;
+texts[13232] = scheme => `darkModeSelector has an effect only with colorScheme: 'auto', and colorScheme is ${scheme}, so the map ignores the selector. Write colorScheme: 'auto', or remove darkModeSelector.`;
 texts[45] = () => 'style: the object is not a style, because it has no "version" and "layers", and it is not a pair {light, dark}. Give a style object, the URL of a style, or {light: style, dark: style}.';
 texts[46] = (missing, used) => `style: the pair has no "${missing}", so the map uses "${used}" in both color schemes. Give both "light" and "dark".`;
 texts[524] = field => `the description has no field "${field}", so the map ignores it. Check the spelling against MapDescription in docs/reference/description.md, or remove "${field}".`;
@@ -145,7 +147,7 @@ export const warnOnce = (code: number, a = '') => { if (!pageWarned.has(code)) {
 const setupOnly = ['renderer', 'fontFamily', 'antialias', 'attribution', 'hash', 'nonce', 'initialView'] as const;
 /** The fields of `MapDescription` (and of `MapSetup`). `pnpm test:consistency` compares the list with src/page/host.ts. Other fields warn (#524). */
 const gestureNames = ['dragPan', 'scrollZoom', 'doubleClickZoom', 'dragRotate', 'touchZoomRotate', 'touchPitch', 'keyboard', 'boxZoom'];
-const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
+const descriptionFields = new Set(['renderer', 'fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'style', 'sources', 'layers', 'terrain', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale']);
 /** The options of the compat `new Map()`: those of MapLibre GL JS 6.17 (`MapOptions`) and those of this library. A name that is close to one of them warns (#2272); other names do not, because a wrapper passes its own props. */
 const mapOptions = 'hash interactive container bearingSnap zoomSnap attributionControl maplibreLogo logoPosition canvasContextAttributes refreshExpiredTiles maxBounds scrollZoom minZoom maxZoom minPitch maxPitch anisotropicFilterPitch boxZoom dragRotate dragPan keyboard doubleClickZoom touchZoomRotate touchPitch cooperativeGestures trackResize center elevation zoom bearing pitch roll renderWorldCopies maxTileCacheSize maxTileCacheZoomLevels transformRequest transformCameraUpdate transformConstrain locale fadeDuration crossSourceCollisions collectResourceTiming clickTolerance bounds fitBoundsOptions localIdeographFontFamily style pitchWithRotate rollEnabled rotateSpeed pitchSpeed reduceMotion pixelRatio validateStyle globalState transformStyle maxCanvasSize cancelPendingTileRequestsWhileZooming centerClampedToGround terrainSkirtLength zoomLevelsToOverscale aroundCenter projection glyphs renderer fontFamily fonts antialias nonce startPadding wake workerUrl createWorker tileWorkers strict'.split(' ');
 /** The warning for the option `name` of `new Map()` when it is not a known option but differs by few letters from one, or ''. Other names give no warning (react-map-gl and other wrappers pass their own props). */
@@ -534,6 +536,13 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             else for (const k in next.locale) if (typeof next.locale[k] !== 'string') warn(685, `the value of "${k}" is not a string`);
         }
         if (next.colorScheme != null && next.colorScheme !== before?.colorScheme && !['auto', 'light', 'dark'].includes(next.colorScheme)) warn(40, JSON.stringify(next.colorScheme));
+        // (A change of `colorScheme` alone, as the control colorScheme() makes it, does not warn: #3232.)
+        const selector = next.darkModeSelector;
+        if (selector != null && selector !== before?.darkModeSelector) {
+            let bad = badSelector(selector);
+            if (!bad) try { map.getContainer().closest(selector); } catch { bad = true; }
+            if (bad) warn(3232, String(JSON.stringify(selector)).slice(0, 80)); else if (next.colorScheme !== 'auto') warn(13232, JSON.stringify(next.colorScheme ?? 'light'));
+        }
         const st = next.style as Record<string, unknown> | undefined;
         if (st && typeof st === 'object' && differ(st, before?.style)) {
             if (isStylePair(st)) { if (!st.light !== !st.dark) warn(46, st.light ? 'dark' : 'light', st.light ? 'light' : 'dark'); }

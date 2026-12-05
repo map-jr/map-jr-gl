@@ -461,6 +461,26 @@ try {
         return seen.join(' ');
     });
     check('browser: v-model:color-scheme follows the control colorScheme(), and the map keeps the value', schemes === 'dark/dark light/light', schemes);
+    // The prop dark-mode-selector (#3232): with color-scheme "auto", the class of an ancestor sets the scheme and a toggle of it moves the map;
+    // the control colorScheme() sets the opposite of the class, and then "auto" again when a click lands on the scheme of the class.
+    const selected = await page.evaluate(async () => {
+        const {createApp, h, ref} = await import('vue'), {MapJr} = await import('/dist/vue.js'), {colorScheme} = await import('/dist/controls.js');
+        const scheme = ref('auto'), controls = [colorScheme()], seen = [];
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {className: 'dark', style: 'width:300px;height:200px'}));
+        const app = createApp({render: () => h(MapJr, {mapStyle: '/style.json', attribution: false, controls, colorScheme: scheme.value, darkModeSelector: '.dark', 'onUpdate:colorScheme': v => { scheme.value = v; }, style: 'height:200px'})});
+        app.mount(el);
+        const wait = ms => new Promise(r => setTimeout(r, ms));
+        for (let i = 0; i < 80 && !el.querySelector('.map-jr-ctrl-color-scheme'); i++) await wait(100);
+        const look = () => `${scheme.value}/${el.querySelector('.map-jr-map').classList.contains('map-jr-dark') ? 'dark' : 'light'}`;
+        seen.push(look());
+        el.classList.remove('dark'); await wait(100); seen.push(look());
+        for (let i = 0; i < 2; i++) { el.querySelector('.map-jr-ctrl-color-scheme').click(); await wait(100); seen.push(look()); }
+        el.classList.add('dark'); await wait(100); seen.push(look());
+        app.unmount(); el.remove();
+        return seen.join(' ');
+    });
+    check('browser: the prop dark-mode-selector with color-scheme "auto" follows the class of an ancestor, and the control colorScheme() sets the opposite of the class and then "auto" again',
+        selected === 'auto/dark auto/light dark/dark auto/light auto/dark', selected);
     // useMapFeatures gives what the style layers draw, and useMapSource the tile data of one source (#502).
     const kept = await page.evaluate(async () => {
         const {createApp, h, ref} = await import('vue'), {MapJr, useMapFeatures, useMapSource} = await import('/dist/vue.js');

@@ -52,6 +52,7 @@ const map = createMap('map', {
 | [`cooperativeGestures`](#cooperativegestures) | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls. |
 | [`interactive`](#interactive) | `boolean \| Gestures \| null` | `true` | Whether the user can move the map with the mouse, touch and keyboard, while `onClick` and `state.hover` work either way. |
 | [`colorScheme`](#colorscheme-and-oncolorschemechange) | `ColorScheme \| null` | `'light'` | The color scheme of the controls, the popup and the attribution. |
+| [`darkModeSelector`](#darkmodeselector) | `string \| null` | | A CSS selector that matches the container of the map, or an ancestor of it, while the page is dark, for example `'.dark'` for `<html class="dark">`. |
 | [`onColorSchemeChange`](#colorscheme-and-oncolorschemechange) | `((colorScheme: ColorScheme) => void) \| null` | | Called with the new value when the control `colorScheme()` changes `colorScheme`. |
 | [`locale`](#locale) | `Record<string, string> \| null` | | The texts of the controls, the popup, the marker and the hint of `cooperativeGestures`, by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. |
 | [`padding`](#padding) | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the map that the view keeps free, for example under a side panel: one number for all sides, or `{top, right, bottom, left}` with 0 for a side that is left out. |
@@ -871,6 +872,42 @@ An application that keeps the description in its state must store the value ther
 passes the old value and changes the map back.
 
 See [Dark mode](../guide/color-scheme.md) for a style that follows the scheme.
+
+## `darkModeSelector`
+
+`darkModeSelector` sets the scheme of `colorScheme: 'auto'` from a class or an attribute of the page, in place of the
+scheme of the browser. It is a CSS selector, or a list of selectors, that matches an element while the page is dark.
+
+```js
+import {createMap} from '@map-jr/map-jr-gl';
+
+// The page sets <html class="dark"> for its dark mode.
+createMap('map', {
+  style: 'https://styles.map-jr.org/1/elevation-zero.json',
+  colorScheme: 'auto',
+  darkModeSelector: '.dark',
+});
+```
+
+- With `colorScheme: 'auto'`, the map is dark while the selector matches the container or one of its ancestors, and
+  light otherwise. `darkModeSelector` overrides `prefers-color-scheme` of the browser.
+- The map follows a change of an attribute of the container or of an ancestor while the page is open, such as the class
+  that the dark mode toggle of a site adds to `<html>`. It also follows a move of the container to another parent, into
+  or out of a shadow root, or out of the page and back. An element that is not the container or one of its ancestors
+  does not count, and the selector does not reach outside of a shadow root.
+- With `'light'` or `'dark'`, `darkModeSelector` has no effect.
+- The selector has at most 200 characters, and it cannot have `<`, `>`, `{`, `}`, `;`, `@`, `\`, a comment, or a quote
+  or a bracket that is not closed. A value
+  that is not such a string, or a selector that the browser cannot read (such as `'..dark'`), matches nothing, so
+  `'auto'` is light on the map and in the first view of the server.
+- The map warns for each of these values in its development build (E3232). The server warns (E1425) for a value that
+  is not a string, that is longer than 200 characters or that breaks one of the other rules, and it gives no warning for
+  a selector that only the browser cannot read, such as `'..dark'`.
+- The [first view of the server](../guide/server-rendering.md) reads the same field, so the page shows the same scheme
+  before and after the map takes over.
+
+The control [`colorScheme()`](controls.md#colorscheme) changes the map only. It does not change the class of the page.
+See [Follow the dark mode of a site](../guide/color-scheme.md#follow-the-dark-mode-of-a-site) for Tailwind CSS and Nuxt.
 
 ## `locale`
 

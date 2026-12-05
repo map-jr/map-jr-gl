@@ -217,6 +217,9 @@ the scheme opposite to that of the system, and the next click sets `'auto'` agai
 `'light'`, `'dark'` or no value, a click switches between `'light'` and `'dark'`. See
 [Light and dark maps](../guide/color-scheme.md#let-the-user-switch-the-scheme) for an example.
 
+With [`darkModeSelector`](description.md#darkmodeselector), the scheme that the selector gives takes the place of the
+scheme of the system. The control changes the map only, and it does not change the class of the page.
+
 ## `styles()`
 
 Creates a button that opens a list of styles. Each entry shows a square picture of its style with its label below
@@ -438,7 +441,7 @@ with `aria-pressed="true"`.
 The scheme of a choice follows the rule of [`colorScheme()`](#colorscheme):
 
 - When the description has `colorScheme: 'auto'`, or has had it while the control was on the map, a choice of the
-  form whose scheme is the scheme of the system keeps or sets `'auto'`. A choice of the other form sets `'light'` or
+  form whose scheme is the scheme of the system (or of [`darkModeSelector`](description.md#darkmodeselector)) keeps or sets `'auto'`. A choice of the other form sets `'light'` or
   `'dark'`. For example, with `'auto'` and the system in dark, the dark form keeps `'auto'`, the light form sets
   `'light'`, and the dark form then sets `'auto'` again.
 - When the description has never had `'auto'`, a choice sets `'light'` or `'dark'`, never `'auto'`.

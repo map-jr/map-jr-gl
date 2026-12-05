@@ -12,7 +12,7 @@ export type {FeatureOptions, FeaturePlace, SourceOptions};
 import {createStore, type Readable} from './store.ts';
 import {Marker, Popup, part, type PopupOffset} from './overlays.ts';
 export {defaultPin} from './overlays.ts';
-import {dataTypeError, extended, isStylePair, styleFor, withData, type Anchor} from '../style/markers.ts';
+import {autoDark, dataTypeError, extended, isStylePair, styleFor, withData, type Anchor} from '../style/markers.ts';
 import type {QueriedFeature} from '../tiles/query.ts';
 import {cls, LAST_CSS, type Control, type ControlPosition} from '../controls/controls.ts';
 import {GLASS_CSS} from '../controls/glass-css.ts';
@@ -377,6 +377,14 @@ export interface MapDescription extends MapSetup {
      * @default 'light'
      */
     colorScheme?: ColorScheme | null;
+    /**
+     * A CSS selector that matches the container of the map, or an ancestor of it, while the page is dark, for example
+     * `'.dark'` for `<html class="dark">`. With `colorScheme: 'auto'`, the map is dark while the selector matches and light
+     * otherwise, in place of `prefers-color-scheme`, and it follows a change of an attribute (such as `class`) of the
+     * container and its ancestors. It has no effect with `'light'` or `'dark'`. The first view of the server reads it too.
+     * A selector of more than 200 characters matches nothing.
+     */
+    darkModeSelector?: string | null;
     /**
      * Called with the new value when the control `colorScheme()` changes `colorScheme`. The map has applied the value
      * already; an application that keeps the description in its state stores it.
@@ -996,8 +1004,8 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const typeError = (id: string, type: string) => setTimeout(() => { if (alive) map.fire('error', {error: dataTypeError(id, type)}); });
     // `style: {light, dark}`: the scheme of the style that the map has (`colorScheme` resolved), and the last description.
     let styledDark = false, latest = spec;
-    const darkOf = (to: MapDescription['colorScheme']) => to === 'dark' || to === 'auto' && !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches;
-    const restyle = (next: Given) => { styled = false; styledDark = darkOf(next.colorScheme); map.setStyle(styleFor(next.style, styledDark) as MapOptions['style'], {transformStyle: (_, style) => {
+    const darkOf = (d: Given) => d.colorScheme === 'dark' || d.colorScheme === 'auto' && autoDark(box, d.darkModeSelector);
+    const restyle = (next: Given) => { styled = false; styledDark = darkOf(next); map.setStyle(styleFor(next.style, styledDark) as MapOptions['style'], {transformStyle: (_, style) => {
         styled = true;
         baseSources = style.sources ?? {};
         styleTerrain = style.terrain ?? null;
@@ -1034,22 +1042,38 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     const viewOf = (): View => { const c = map.getCenter(), b = map.getBounds().toArray() as View['bounds']; return {center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), roll: map.getRoll(), bounds: b}; };
     const state = createStore<MapState>({loaded: false, idle: false, moving: false, view: viewOf(), hover: [], pointer: null, renderer: undefined, colorScheme: 'light'});
     const controls = new globalThis.Map<string, ReturnType<ControlSpec['create']>>(), placed = new globalThis.Map<string, ControlSpec['position']>();
-    // `colorScheme`: the class `map-jr-dark` on the container. With `'auto'`, a listener of the media query, which `destroy()` removes.
-    let wanted: MapDescription['colorScheme'], dark: MediaQueryList | undefined;
+    // `colorScheme`: the class `map-jr-dark` on the container. With `'auto'`, a listener of the media query, and with
+    // `darkModeSelector` an observer of the attributes of the container and its ancestors (#3232), which `destroy()` removes.
+    let dark: MediaQueryList | undefined, watcher: MutationObserver | undefined;
     // The resolved scheme is also the global state property `color-scheme` (#492), unless `globalState` gives that name.
     let forced = false, schemeSent: string | undefined;
     const paint = () => {
-        const on = wanted === 'dark' || wanted === 'auto' && !!dark?.matches;
-        map.getContainer().classList.toggle('map-jr-dark', on);
+        const on = darkOf(latest);
+        box.classList.toggle('map-jr-dark', on);
         state.set({colorScheme: on ? 'dark' : 'light'});
         if (!forced && schemeSent !== (schemeSent = on ? 'dark' : 'light')) map.setGlobalStateProperty('color-scheme', schemeSent);
         if (isStylePair(latest.style) && on !== styledDark && alive) { state.set({idle: false}); sent.clear(); restyle(latest); }
     };
-    const scheme = (to: MapDescription['colorScheme']) => {
-        wanted = to;
+    const watchPage = () => {
+        watcher ??= new MutationObserver(records => { if (records.some(r => r.type === 'childList')) watchPage(); paint(); });
+        watcher.disconnect();
+        for (let e: Element | null = box; e; e = e.parentElement) watcher.observe(e, {attributes: true, childList: e !== box});
+        // (The chain of parents stops at a shadow root or a fragment, whose children are watched too.)
+        const root = box.getRootNode();
+        if (root.nodeType === 11) watcher.observe(root, {childList: true});
+        if (!box.isConnected) watcher.observe(box.ownerDocument, {childList: true, subtree: true});
+    };
+    const scheme = (d: Given) => {
         dark ??= globalThis.matchMedia?.('(prefers-color-scheme: dark)');
         dark?.removeEventListener('change', paint);
-        if (to === 'auto') dark?.addEventListener('change', paint);
+        watcher?.disconnect();
+        if (d.colorScheme === 'auto') {
+            dark?.addEventListener('change', paint);
+            // (A class or an attribute of the page changes the scheme: the observer sees the attributes of the container and of its
+            // ancestors, and the children of the ancestors, so that a move of the container to another parent observes the new
+            // ancestors, and those of a shadow root. A container out of the page waits for its return through the document.)
+            if (d.darkModeSelector != null) watchPage();
+        }
         paint();
     };
     // The images of `images` that the map has, by name. The value says what the image was made from: the text of an
@@ -1326,7 +1350,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (next.images !== before?.images) putImages();
         if (before && gestureKey(next.interactive) !== gestureKey(before.interactive)) interact(next.interactive);
         if (!next.cooperativeGestures !== !before?.cooperativeGestures) cooperate(!!next.cooperativeGestures);
-        if (next.colorScheme !== before?.colorScheme || !before) scheme(next.colorScheme);
+        if (next.colorScheme !== before?.colorScheme || next.darkModeSelector !== before?.darkModeSelector || !before) scheme(next);
         if (differ(next.interactiveLayers, before?.interactiveLayers) || !next.hoverState !== !before?.hoverState) hover();
         check(2, next, before);
         now = next;
@@ -1428,7 +1452,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         },
         get description() { return now; },
         getResolvedDescription: () => ({...now, style: map.getStyle() as StyleSpecification ?? now.style, globalState: copy(map.getGlobalState())}),
-        destroy() { if (!alive) return; alive = false; cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
+        destroy() { if (!alive) return; alive = false; cooperate(false); box.removeEventListener('keydown', input, true); box.removeEventListener('pointerdown', input, true); dark?.removeEventListener('change', paint); watcher?.disconnect(); map.remove(); box.classList.remove('map-jr-glass', 'map-jr-dark'); for (const drop of waiting) drop(); waiting.clear(); },
         state,
         queryFeatures,
         setFeatureState(target, value) { if (alive) map.setFeatureState(target, value); },

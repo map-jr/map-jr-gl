@@ -1384,7 +1384,7 @@ for (const renderer of renderers) {
         const nulls = await page.evaluate(async renderer => {
             const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms));
             const idle = async host => { await wait(100); for (let i = 0; i < 200 && !host.state.get().idle; i++) await wait(50); };
-            const fields = ['fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'sources', 'layers', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale'];
+            const fields = ['fontFamily', 'interactive', 'antialias', 'attribution', 'hash', 'nonce', 'sources', 'layers', 'fonts', 'initialView', 'view', 'onViewChange', 'data', 'images', 'sprite', 'controls', 'projection', 'globalState', 'interactiveLayers', 'hoverState', 'onClick', 'onError', 'minZoom', 'maxZoom', 'maxPitch', 'renderWorldCopies', 'centerElevation', 'maxBounds', 'cursor', 'cooperativeGestures', 'colorScheme', 'darkModeSelector', 'onColorSchemeChange', 'padding', 'transformRequest', 'locale'];
             const plain = {style: t.style, renderer};
             const withNulls = JSON.parse(JSON.stringify({...plain, ...Object.fromEntries(fields.map(k => [k, null]))}));
             const warned = [], warn = console.warn, error = console.error;
@@ -3383,6 +3383,70 @@ for (const renderer of renderers) {
         const D = 'class dark rgb(230, 230, 230)', L = '- light rgb(34, 34, 34)';
         check(`[${renderer}] colorScheme: no value is light also when the browser asks for dark, 'auto' follows prefers-color-scheme while the page is open, 'light' and 'dark' fix it, with the class map-jr-dark and the colour of a control`,
             schemes.none === L && schemes.autoDark === D && schemes.autoLight === L && schemes.light === L && schemes.dark === D && schemes.autoBack === D && schemes.follows === 'light', JSON.stringify(schemes));
+        // `darkModeSelector` (#3232): with 'auto', the class of an ancestor sets the scheme in place of the browser (which asks
+        // for dark here), for the class map-jr-dark, the state, the global state and the style of a pair, of two maps on one
+        // page; a toggle of the class while the page is open moves each map, also after a move of the container to another
+        // parent; 'light' keeps light inside the class and warns; a selector that the browser cannot read is light and warns; a
+        // removed map no longer follows the class.
+        await page.emulateMedia({colorScheme: 'dark'});
+        const selected = await page.evaluate(async renderer => {
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), warned = [], warn = console.warn;
+            console.warn = (...a) => { warned.push(String(a[0])); warn(...a); };
+            const make = name => ({version: 8, name, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': name === 'dark' ? '#000' : '#fff'}}]});
+            const outer = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0'}));
+            const map = (wrapper, extra = {}) => {
+                const box = outer.appendChild(Object.assign(document.createElement('div'), {className: wrapper})), el = box.appendChild(Object.assign(document.createElement('div'), {style: 'width:100px;height:80px'}));
+                return {box, el, host: t.lib.createMap(el, {style: {light: make('light'), dark: make('dark')}, colorScheme: 'auto', darkModeSelector: '.dark', renderer, attribution: false, ...extra})};
+            };
+            const seen = async ({el, host}, expect) => {
+                for (let i = 0; i < 100; i++) { const d = host.getResolvedDescription(); if (host.state.get().colorScheme === expect && d.style?.name === expect) break; await wait(50); }
+                const d = host.getResolvedDescription();
+                return [el.classList.contains('map-jr-dark') ? 'class' : '-', host.state.get().colorScheme, d.globalState?.['color-scheme'], d.style?.name].join(' ');
+            };
+            const a = map('dark'), b = map('light'), out = {};
+            try {
+                out.start = [await seen(a, 'dark'), await seen(b, 'light')];
+                a.box.classList.remove('dark'); b.box.classList.add('dark');
+                out.toggled = [await seen(a, 'light'), await seen(b, 'dark')];
+                document.documentElement.classList.add('dark');
+                out.root = await seen(a, 'dark');
+                document.documentElement.classList.remove('dark');
+                out.rootOff = await seen(a, 'light');
+                // A move to another parent: the map watches the new ancestors, also after a time out of the page.
+                const c = outer.appendChild(document.createElement('div'));
+                c.appendChild(a.el);
+                out.moved = await seen(a, 'light');
+                c.classList.add('dark');
+                out.movedOn = await seen(a, 'dark');
+                a.el.remove(); await wait(100);
+                outer.appendChild(Object.assign(document.createElement('div'), {className: 'dark'})).appendChild(a.el);
+                c.classList.remove('dark');
+                out.back = await seen(a, 'dark');
+                // A container at the top of a shadow root (where the chain of parents ends) and then moved out of it.
+                outer.appendChild(document.createElement('div')).attachShadow({mode: 'open'}).appendChild(a.el);
+                out.shadow = await seen(a, 'light');
+                outer.appendChild(Object.assign(document.createElement('div'), {className: 'dark'})).appendChild(a.el);
+                out.shadowOut = await seen(a, 'dark');
+                const fixed = map('dark', {colorScheme: 'light'});
+                out.fixed = await seen(fixed, 'light');
+                // A selector that the browser cannot read, that is empty or that is longer than 200 characters matches nothing:
+                // light, as the first view of the server is.
+                const odd = map('dark', {darkModeSelector: '..dark'}), empty = map('dark', {darkModeSelector: ''}), long = map('dark', {darkModeSelector: '.dark' + ':not(.x)'.repeat(25)});
+                out.unreadable = [await seen(odd, 'light'), await seen(empty, 'light'), await seen(long, 'light')];
+                odd.host.destroy(); empty.host.destroy(); long.host.destroy();
+                for (let i = 0; i < 100 && !(warned.some(w => w.includes('E13232')) && warned.some(w => w.includes('E3232 '))); i++) await wait(50);
+                out.warned = [...new Set(warned.filter(w => w.includes('3232')).map(w => w.slice(0, 18)))].sort();
+                fixed.host.destroy();
+                b.host.destroy();
+                b.box.classList.remove('dark'); await wait(300); b.box.classList.add('dark'); await wait(300);
+                out.removed = b.el.classList.contains('map-jr-dark');
+            } finally { console.warn = warn; a.host.destroy(); outer.remove(); }
+            return out;
+        }, renderer).catch(e => ({error: String(e)}));
+        await page.emulateMedia({colorScheme: null});
+        check(`[${renderer}] darkModeSelector: with 'auto' the class of an ancestor sets the scheme of two maps (class, state, global state, style of a pair) in a dark browser, a toggle of the class moves each map, also after a move to another parent and out of a shadow root, 'light' keeps light and warns, an unreadable or too long selector is light and warns, and a removed map stops following`,
+            JSON.stringify(selected) === JSON.stringify({start: ['class dark dark dark', '- light light light'], toggled: ['- light light light', 'class dark dark dark'], root: 'class dark dark dark', rootOff: '- light light light',
+                moved: '- light light light', movedOn: 'class dark dark dark', back: 'class dark dark dark', shadow: '- light light light', shadowOut: 'class dark dark dark', fixed: '- light light light', unreadable: ['- light light light', '- light light light', '- light light light'], warned:['[map-jr-gl] E13232', '[map-jr-gl] E3232 '], removed: false}), JSON.stringify(selected));
         // The look of the main API (#541): the class map-jr-glass gives the controls a blur. A rule of the page still wins
         // (the CSS of MapLibre GL JS on /bench sets the radius of a group to 4px), and a map of the compat entry has neither.
         const glass = await page.evaluate(async () => {

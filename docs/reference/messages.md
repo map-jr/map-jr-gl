@@ -1373,10 +1373,10 @@ the server render draws no image "<imageName>", because <cause>. The map loads i
 
 ## E1425
 
-`Error` `Server renderer`
+`Warning` `Server renderer`
 
 ```text
-server render: "darkModeSelector" is <selector>. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".
+server render: "darkModeSelector" is <selector>, which is not a CSS selector of at most 200 characters without <, >, {, }, ;, @, \ or a comment, so it matches nothing and the first view is light, as the map is. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".
 ```
 
 ## E1436
@@ -2129,6 +2129,14 @@ An image of `images` or of the style can come from another party, and the server
 server render: the image "<image>" is drawn without <parts> of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.
 ```
 
+## E3232
+
+`Warning` `Main API` `Development build only`
+
+```text
+darkModeSelector: <selector> is not a CSS selector that the map and the first view of the server can read, so it matches nothing and colorScheme 'auto' is light. Write a selector of at most 200 characters without <, >, {, }, ;, @, \ or a comment, for example ".dark".
+```
+
 ## E3241
 
 `Warning` `Both entries`
@@ -2763,6 +2771,14 @@ server render: the server render draws the projection "<known>" as a flat Mercat
 
 ```text
 server render: the server render draws a projection of addProjection as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.
+```
+
+## E13232
+
+`Warning` `Main API` `Development build only`
+
+```text
+darkModeSelector has an effect only with colorScheme: 'auto', and colorScheme is <scheme>, so the map ignores the selector. Write colorScheme: 'auto', or remove darkModeSelector.
 ```
 
 ## E20017

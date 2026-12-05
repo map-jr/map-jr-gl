@@ -448,6 +448,13 @@ inside and outside an element that matches the selector. With `controls`, the st
 rules inside `@media (prefers-color-scheme: dark)`, or with `darkModeSelector` a copy that selects the controls inside
 an element that matches the selector.
 
+A `darkModeSelector` that is not a string, that is longer than 200 characters, or that has `<`, `>`, `{`, `}`, `;`, `@`,
+`\`, a comment, or a quote or a bracket that is not closed warns (E1425) and matches nothing, so the first view is light, as the map is. `renderElement` then
+gives the element the selector `:not(*)`.
+
+A selector that only the browser cannot read, such as `'..dark'`, gives no
+warning on the server, and it matches nothing in the first view and on the map, whose development build warns (E3232).
+
 ### `colorScheme: 'auto'`
 
 With `colorScheme: 'auto'`, `renderFirstView` renders the view in the light and in the dark scheme and writes both as
@@ -544,7 +551,7 @@ passes its description once: `renderFirstView(firstViewOptions(description))`. T
 
 - the view: `initialView` and `view`, with the `bounds` of `initialView` when `view` is not set, and `padding`,
   `renderWorldCopies`, `maxBounds` and `centerElevation`;
-- the content: `style`, `images`, `sources`, `layers`, `terrain`, `sprite`, `data`, `fontFamily`, `colorScheme` and
+- the content: `style`, `images`, `sources`, `layers`, `terrain`, `sprite`, `data`, `fontFamily`, `colorScheme`, `darkModeSelector` and
   `globalState`;
 - the first view: `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution`.
 
@@ -584,7 +591,7 @@ Returns the markup of the element `<map-jr>` of `@map-jr/map-jr-gl/element`, wit
 The element has an attribute for each field of the description that has one. The page sets each other field, such
 as `layers`, `data` or a style object, as a property of the element, with the same value. The render uses `style`,
 the view of `view` or `initialView`, `sources`, `layers`, `terrain`, `sprite`, `data`, `images`, `fontFamily`,
-`colorScheme`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection`, `attribution`, `padding`,
+`colorScheme`, `darkModeSelector`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection`, `attribution`, `padding`,
 `renderWorldCopies`, `maxBounds` and `centerElevation` of the description. The controls of the description are drawn in
 the first view (see [`renderFirstView`](#renderfirstview)).
 
@@ -606,7 +613,6 @@ the first view, and the console of the server has the error.
 | `width` | `number` | `800` | The width in CSS pixels that the element has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | | The credits to show, when the server must not take them from the sources of the style. |
-| `darkModeSelector` | `string \| null` | | The selector of a dark page, as `darkModeSelector` of `FirstViewOptions`. |
 | `attributes` | `Record<string, string>` | | More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. |
 <!-- ref:ElementRenderOptions:end -->
 
@@ -703,13 +709,12 @@ the first view, writes the error to the console of the server, and emits it as `
 | `allowHosts` | `string[]` | | The host names that the render can request, as `allowHosts` of `renderToSVG`. |
 | `tileZoomOffset` | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. |
 | `label` | `string` | the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'` | The `aria-label` of the SVG, as `label` of `renderToSVG`. |
-| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the map while the page is dark, for example `'.dark'`, as `darkModeSelector` of `renderFirstView`. |
 <!-- ref:MapJrSSROptions:end -->
 
 The prop `:attribution="false"` overrides `attribution` and shows none.
 
 The render uses the props `map-style`, `initial-view`, `view`, `sources`, `layers`, `terrain`, `sprite`, `data`,
-`images`, `font-family`, `color-scheme`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`, `max-pitch`,
+`images`, `font-family`, `color-scheme`, `dark-mode-selector`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`, `max-pitch`,
 `projection`, `attribution`, `padding`, `render-world-copies`, `max-bounds` and `center-elevation`, including `fitPadding` and
 `fitMaxZoom` of `initial-view`.
 

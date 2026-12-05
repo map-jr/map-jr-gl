@@ -7,8 +7,8 @@ import {navigation} from '../../src/control-specs.ts';
 const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
 
 test('the options have the fields of the description, and the size defaults to 800 by 500', () => {
-    const o = firstViewOptions({style, initialView: {center: [5, 6], zoom: 3, bearing: 20}, colorScheme: 'dark', minZoom: 2, nonce: 'n', locale: {'Map.Title': 'Hotels'}, controls: [navigation()]} as any);
-    assert.deepEqual([o.center, o.zoom, o.bearing, o.width, o.height, o.colorScheme, o.minZoom, o.nonce, o.label], [[5, 6], 3, 20, 800, 500, 'dark', 2, 'n', 'Hotels']);
+    const o = firstViewOptions({style, initialView: {center: [5, 6], zoom: 3, bearing: 20}, colorScheme: 'dark', darkModeSelector: '.dark', minZoom: 2, nonce: 'n', locale: {'Map.Title': 'Hotels'}, controls: [navigation()]} as any);
+    assert.deepEqual([o.center, o.zoom, o.bearing, o.width, o.height, o.colorScheme, o.darkModeSelector, o.minZoom, o.nonce, o.label], [[5, 6], 3, 20, 800, 500, 'dark', '.dark', 2, 'n', 'Hotels']);
     assert.equal(o.style, style);
     assert.equal(o.controls?.length, 1);
     assert.equal(o.bounds, undefined);

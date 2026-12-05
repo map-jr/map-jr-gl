@@ -12,7 +12,7 @@
  * `attribution: {compact: true}` (#1258).
  */
 export const ATTRIBUTES = {
-    style: 's', center: 'c', zoom: 'n', bearing: 'n', pitch: 'n', colorScheme: 's', cursor: 's', renderer: 's', fontFamily: 's',
+    style: 's', center: 'c', zoom: 'n', bearing: 'n', pitch: 'n', colorScheme: 's', darkModeSelector: 's', cursor: 's', renderer: 's', fontFamily: 's',
     minZoom: 'n', maxZoom: 'n', maxPitch: 'n', centerElevation: 'n', padding: 'n', interactiveLayers: 'l', projection: 'p', hoverState: 'b', cooperativeGestures: 'b', hash: 'h',
     interactive: 'o', antialias: 'b', attribution: 'o', renderWorldCopies: 'o', attributionCompact: 'b',
 } as const;

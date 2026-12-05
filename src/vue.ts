@@ -285,8 +285,6 @@ export interface MapJrSSROptions {
      * @default the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'`
      */
     label?: string;
-    /** A CSS selector that matches an ancestor of the map while the page is dark, for example `'.dark'`, as `darkModeSelector` of `renderFirstView`. It has an effect with `color-scheme="auto"`. */
-    darkModeSelector?: string;
 }
 
 /**
@@ -362,6 +360,11 @@ const MapJrComponent = defineComponent({
          * @default 'light'
          */
         colorScheme: String as PropType<MapDescription['colorScheme']>,
+        /**
+         * A CSS selector that matches the map or an ancestor of it while the page is dark, for example `'.dark'`. With
+         * `color-scheme="auto"`, the map, and the first view of `ssr`, follow it in place of the scheme of the browser.
+         */
+        darkModeSelector: String as PropType<MapDescription['darkModeSelector']>,
         /** The texts of the controls by the keys of MapLibre GL JS, for example `{'NavigationControl.ZoomIn': 'Zoom avant'}`. */
         locale: Object as PropType<MapDescription['locale']>,
         /**
@@ -466,7 +469,7 @@ const MapJrComponent = defineComponent({
         const spec = computed<MapDescription>(() => {
             const out: MapDescription = {
                 style: style.value, sources: sources.value, layers: added.value, terrain: terrain.value, view: view.value, initialView: props.initialView && toRaw(props.initialView), images: images.value, data: data.value, interactiveLayers: layers.value, hoverState: props.hoverState, controls: controls.value,
-                minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, renderWorldCopies: props.renderWorldCopies, centerElevation: props.centerElevation, maxBounds: props.maxBounds && toRaw(props.maxBounds), cursor: props.cursor, transformRequest: props.transformRequest, cooperativeGestures: props.cooperativeGestures, colorScheme: props.colorScheme, locale: props.locale && toRaw(props.locale), padding: props.padding && typeof props.padding === 'object' ? toRaw(props.padding) : props.padding, projection: props.projection && toRaw(props.projection), globalState: props.globalState && toRaw(props.globalState),
+                minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, renderWorldCopies: props.renderWorldCopies, centerElevation: props.centerElevation, maxBounds: props.maxBounds && toRaw(props.maxBounds), cursor: props.cursor, transformRequest: props.transformRequest, cooperativeGestures: props.cooperativeGestures, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, locale: props.locale && toRaw(props.locale), padding: props.padding && typeof props.padding === 'object' ? toRaw(props.padding) : props.padding, projection: props.projection && toRaw(props.projection), globalState: props.globalState && toRaw(props.globalState),
                 fonts: props.fonts && toRaw(props.fonts), sprite: props.sprite && toRaw(props.sprite), renderer: props.renderer, fontFamily: props.fontFamily, interactive: props.interactive, antialias: props.antialias,
                 attribution: (props.attribution as unknown) === true ? undefined : props.attribution && toRaw(props.attribution), hash: props.hash, nonce: props.nonce,
                 onViewChange: view => emit('update:view', view), onColorSchemeChange: scheme => emit('update:colorScheme', scheme), onClick: event => emit('click', event),
@@ -528,7 +531,7 @@ const MapJrComponent = defineComponent({
             // (The props are the fields of the description, with `mapStyle` for `style`.)
             first.value = (await server.renderFirstView(server.firstViewOptions(unwrapped({
                 style: props.mapStyle, initialView: props.initialView, view: props.view, images: props.images, sources: props.sources, layers: props.layers, terrain: props.terrain, sprite: props.sprite, data: props.data,
-                fontFamily: props.fontFamily, attribution: props.attribution, colorScheme: props.colorScheme, globalState: props.globalState, controls: controls.value ?? [], locale: props.locale, nonce: props.nonce,
+                fontFamily: props.fontFamily, attribution: props.attribution, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, globalState: props.globalState, controls: controls.value ?? [], locale: props.locale, nonce: props.nonce,
                 minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, projection: props.projection,
                 padding: props.padding, renderWorldCopies: props.renderWorldCopies, maxBounds: props.maxBounds, centerElevation: props.centerElevation,
             } as MapDescription), o as import('./server.ts').DescriptionRenderOptions))).html;
