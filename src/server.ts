@@ -534,14 +534,30 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
         if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
+        const rasters = new Map<string, Promise<string | 0 | false | undefined>>();
+        let extra = 0;
+        const rasterTile = async (url: string) => {
+            const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, fetchFn, undefined, undefined, undefined, undefined, builder.pm);
+            return pm === false ? o.inlineImages ? await dataURI(url, true) : url : pm?.length && base64(pm, imageType(pm));
+        };
         await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i).map(async id => {
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
             // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.
+            // The map draws the part of a loaded ancestor in its place (`renderItems`), so the render asks for the ancestors of
+            // a missing tile, up to `minzoom` and within `maxTiles`, each once for all of its children. An ancestor that fails leaves the hole (#3309).
             if (src.type === 'raster') {
-                const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, fetchFn, undefined, undefined, undefined, undefined, builder.pm);
-                const href = pm === false ? o.inlineImages ? await dataURI(url, true) : url : pm?.length && base64(pm, imageType(pm));
-                if (href) loaded.set(id.key, {href});
+                for (let dz = 0; dz <= id.z - src.minzoom; dz++) {
+                    const key = `${id.z - dz}/${id.x >> dz}/${id.y >> dz}`;
+                    let one = rasters.get(key);
+                    if (!one) {
+                        if (dz && ++extra + ideal.length > tr.maxTiles) throw tooMany(source);
+                        const get = rasterTile(tileURL(src, id.z - dz, id.x >> dz, id.y >> dz, o.highDensity ? 2 : 1));
+                        rasters.set(key, one = dz ? get.catch(() => undefined) : get);
+                    }
+                    const href = await one;
+                    if (href) { loaded.set(key, {href}); return; }
+                }
                 return;
             }
             loaded.set(id.key, await builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
