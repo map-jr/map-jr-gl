@@ -1,5 +1,5 @@
 import {type Transform, type TileID, EXTENT, apply} from '../geo/geo.ts';
-import type {CompiledLayer} from '../style/style.ts';
+import {screenTranslate, type CompiledLayer} from '../style/style.ts';
 import {type Batch, type TileImage, type TileIR, LINE_CAPS} from '../tiles/tile.ts';
 import type {Sprite} from '../style/style.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
@@ -426,7 +426,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const c = [0, 1, 2].map(k => (s0 ? mix(s0[o + k], s1![o + k], sk) / 255 : 1) * lc[k]);
                         return [sw, sw > 0 ? ` stroke="${hex(c)}" stroke-width="${num(sw)}"${alpha('stroke-opacity', (s0 ? mix(s0[o + 3], s1![o + 3], sk) / 255 : 1) * la)}` : ''] as const;
                     };
-                    const {coords, ringEnds, featEnds} = b.geom;
+                    const {coords, ringEnds, featEnds} = b.geom, mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
                     for (let f = 0, r = 0; f < n; f++) {
                         const [col, a] = styleOf(f), [sw, stroke] = strokeOf(f), radius = (b.radius ? mix(b.radius[f], b.radius1?.[f], tw) : p.radius.eval(zoom)) + sw / 2;
                         if (a <= 0 && !stroke) { r = featEnds[f]; continue; }
@@ -436,7 +436,7 @@ export function svgParts(s: SVGScene): SVGParts {
                             // In a tilted view a circle is drawn at its point on the screen, larger nearer the camera unless circle-pitch-scale is "viewport".
                             const [x, y, depth] = tilt ? tr.projectTile(it.id, tx, ty) : [...apply(it.matrix, tx, ty), 1], z = tilt && L.p.pitchScale.eval(zoom) == 'map' ? tr.cameraDistance / depth : 1;
                             if (depth <= 0) continue;
-                            body.push(`<circle cx="${num(x)}" cy="${num(y)}" r="${num(radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`);
+                            body.push(`<circle cx="${num(x + mv[0])}" cy="${num(y + mv[1])}" r="${num(radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`);
                         }
                     }
                     continue;
@@ -528,6 +528,9 @@ export function svgParts(s: SVGScene): SVGParts {
                 }
                 if (!groups.size && !gp.length) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
+                // fill-translate and line-translate move the group (and its clip) by pixels of the screen.
+                const mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
+                m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
                 else if (d) body.push(`<path ${attrs}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
