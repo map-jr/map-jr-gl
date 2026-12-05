@@ -404,12 +404,29 @@ export class Map extends CoreMap {
         }
         return this;
     }
+    /**
+     * The camera that the function of `setTransformCameraUpdate` returns, or undefined, with one warning per map, when
+     * the function throws or returns a camera with a field that is not a finite number: that camera never reaches the map.
+     */
+    private cameraResult(call: () => CameraChanges | undefined): CameraChanges | undefined {
+        let r: CameraChanges | undefined, bad = '';
+        try { r = call(); } catch (e) { bad = `threw ${e}`; }
+        if (!bad && r && typeof r == 'object') {
+            const c = r.center as {lng?: number; lat?: number; 0?: number; 1?: number} | undefined;
+            const [lng, lat] = c ? Array.isArray(c) ? [c[0], c[1]] : [c.lng, c.lat] : [0, 0];
+            const o = r as Record<string, unknown>;
+            if (!Number.isFinite(lng) || !Number.isFinite(lat) || ['zoom', 'bearing', 'pitch', 'roll'].some(k => o[k] !== undefined && !Number.isFinite(o[k]))) bad = 'returned a camera with a value that is not a finite number';
+        }
+        if (!bad) return r && typeof r == 'object' ? r : undefined;
+        if (!this.warned.has('camera-update-invalid')) { this.warned.add('camera-update-invalid'); console.warn(`[map-jr-gl] E3261 setTransformCameraUpdate: the function ${bad}. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.`); }
+        return undefined;
+    }
     /** The function that the engine calls before each frame: it applies the camera that the function of `setTransformCameraUpdate` returns. */
     private cameraFrame() {
         const fn = this.cameraUpdate;
         return fn ? (t: typeof this.tr) => {
-            const r = fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: this.getPadding(), elevation: t.elevation});
-            if (!r || typeof r != 'object') return;
+            const r = this.cameraResult(() => fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: this.getPadding(), elevation: t.elevation}));
+            if (!r) return;
             const c = r.center as LngLatLike | undefined;
             t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch, r.roll);
             this.drawn = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
@@ -439,7 +456,7 @@ export class Map extends CoreMap {
         const [lng0, lat0, zoom, bearing, pitch] = now;
         let r: CameraChanges | undefined;
         if (same(called)) r = called![5] as CameraChanges | undefined;
-        else try { r = fn({center: new LngLat(lng0, lat0), zoom, bearing, pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}); } catch { return; }
+        else r = this.cameraResult(() => fn({center: new LngLat(lng0, lat0), zoom, bearing, pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}));
         if (!r || typeof r != 'object') return;
         const [lng, lat] = r.center ? toLngLat(r.center as LngLatLike) : [lng0, lat0], far = (a: number | undefined, b: number) => typeof a == 'number' && Math.abs(a - b) > 1e-9;
         if (!(far(lng, lng0) || far(lat, lat0) || far(r.zoom, zoom) || far(r.bearing, bearing) || far(r.pitch, pitch))) return;
@@ -470,8 +487,7 @@ export class Map extends CoreMap {
         // with the changed camera would replace that camera in react-map-gl.)
         if (this.mainThread && this.drawn?.every((v, i) => v === [now.lng, now.lat, now.zoom, now.bearing, now.pitch][i])) return;
         recent.unshift(now); recent.length = Math.min(recent.length, 8);
-        let r: CameraChanges | undefined;
-        try { r = fn({center, zoom: now.zoom, bearing: now.bearing, pitch: now.pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}); } catch { return; }
+        const r = this.cameraResult(() => fn({center, zoom: now.zoom, bearing: now.bearing, pitch: now.pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}));
         if (!this.mainThread) this.called = [now.lng, now.lat, now.zoom, now.bearing, now.pitch, r];
         if (!__DEV__ || this.mainThread || !r || typeof r != 'object' || this.warned.has('setTransformCameraUpdate')) return;
         const c = r.center as {lng?: number; lat?: number} | number[] | undefined, lng = Array.isArray(c) ? c[0] : c?.lng, lat = Array.isArray(c) ? c[1] : c?.lat;

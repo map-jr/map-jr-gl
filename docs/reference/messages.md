@@ -2129,6 +2129,22 @@ server render: the image "<image>" is drawn without <parts> of its SVG, because 
 darkModeSelector: <selector> is not a CSS selector that the map and the first view of the server can read, so it matches nothing and colorScheme 'auto' is light. Write a selector of at most 200 characters without <, >, {, }, ;, @, \ or a comment, for example ".dark".
 ```
 
+## E3261
+
+`Warning` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E3261 https://map-jr.org/e/3261 bad=…
+```
+
+`Development build`
+
+```text
+setTransformCameraUpdate: the function <bad>. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.
+```
+
 ## E10017
 
 `Warning` `Both entries`
