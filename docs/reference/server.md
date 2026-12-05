@@ -46,6 +46,10 @@ and the sprite.
 - The options have no `bounds` and lack `center`, `zoom` or both. This happens in JavaScript, or when TypeScript does
   not check the options.
 
+A field of the options that the function does not read, such as `overlay` or a misspelled `allowHost`, has no effect. Each render function
+warns once for each such field with [E3303](messages.md#e3303), and names the documented option for a near miss.
+[E13303](messages.md#e13303) is the warning for `overlay`, markers, popups and controls, which the map adds in the browser.
+
 Without `inlineImages`, the render does not load raster tiles or the images of `image` sources, except the raster
 tiles of a PMTiles archive. The SVG links to them, and the browser of the visitor draws nothing for a link that
 fails. The library gives no warning for such a link.
@@ -429,6 +433,9 @@ labels of the first view are where the map draws them when it takes over. These 
 | Lines | Each line has its `line-width` and its dashes in pixels over its whole length. The map draws a line thinner where it is farther from the camera. |
 | Raster tiles | Each tile is drawn in 4 by 4 cells, each with one affine transform. Near the camera, a line of the image can bend at a cell edge, and the background can show between cells. For 3D terrain, see below. |
 | Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
+| The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
+
+A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`). On the globe it draws the atmosphere and no sky (see [The globe](#the-globe)).
 
 ### 3D terrain
 
@@ -493,7 +500,7 @@ These parts differ from the map:
 |---|---|
 | The atmosphere | One radial gradient, with the colors of the map averaged around the globe. The map draws it lighter on the side of the sun. |
 | The atmosphere in a view with pitch where the horizon passes behind the camera (from about zoom 6 at a pitch of 60) | Not drawn. |
-| The sky | Not drawn, as in a Mercator view. |
+| The sky | Not drawn: on the globe the render draws the atmosphere and no sky. The map draws the sky there from the edge of the sphere, where a ray passes through the atmosphere, with the opacity 1 - `atmosphere-blend`. |
 | Raster tiles | They end at 85.05° north and south, and the background shows past that. The map draws the edge of a tile on to the pole. |
 | A fill with `fill-outline-color` | The outline is also drawn along the horizon, where the render closes the fill. |
 | A line with a round or square `line-cap`, at the horizon | The cap reaches past the edge of the globe. |
