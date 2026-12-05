@@ -242,7 +242,7 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
         // A `data:` URL reaches no host, so it passes; "maxBytes" still counts its body (#3204). A `blob:` URL does not pass:
         // it reads a blob that the process of the server made, which a style must not reach.
         if (!hosts || u?.protocol === 'data:') return;
-        if (!u?.hostname) throw new Error(`[map-jr-gl] E3204 server render: "allowHosts" refuses ${url}, because the URL has no host name, and only a data: URL passes without one. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
+        if (u?.protocol !== 'http:' && u?.protocol !== 'https:') throw new Error(`[map-jr-gl] E3204 server render: "allowHosts" refuses ${url}, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
         if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${url} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
     };
     return async (input, init) => {
