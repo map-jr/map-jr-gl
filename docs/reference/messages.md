@@ -2087,6 +2087,24 @@ The server render reads `viewPadding`, `renderWorldCopies`, `maxBounds` and `cen
 server render: <option> is <wrongValue>, which cannot be used. The view is drawn without it. Pass <expected>.
 ```
 
+## E3227
+
+`Warning` `Both entries`
+
+An image of `images` or of the style can come from another party, and the server render goes into a page, so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
+
+`Production build`
+
+```text
+[map-jr-gl] E3227 https://map-jr.org/e/3227 image=… parts=…
+```
+
+`Development build`
+
+```text
+server render: the image "<image>" is drawn without <parts> of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.
+```
+
 ## E10017
 
 `Warning` `Both entries`
