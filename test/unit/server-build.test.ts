@@ -12,7 +12,7 @@ const n = 2 ** 14, center: [number, number] = [(4823 + 0.5) / n * 360 - 180, Mat
 
 test('the built server renderer has no code of the camera of the map, of queries or of image decoding by a browser', () => {
     const code = readFileSync('dist/server.js', 'utf8');
-    for (const text of ['fogRange', 'unproject', 'loadElevation', 'createImageBitmap', 'Elevation tiles need a browser']) assert.ok(!code.includes(text), text);
+    for (const text of ['fogRange', 'unproject', 'createImageBitmap', 'Elevation tiles need a browser']) assert.ok(!code.includes(text), text);
 });
 
 test('the built server renderer draws vector tiles, labels, GeoJSON and a bearing as the source does', async () => {
@@ -63,4 +63,18 @@ test('the built server renderer decodes elevation tiles and draws contours as th
     const [a, b] = await Promise.all([source.renderToSVG(options), built.renderToSVG(options)]);
     assert.match(b.svg, /<(path|use)[^>]*stroke="#996633"/);
     assert.equal(b.svg, a.svg);
+});
+
+test('the built server renderer draws 3D terrain as the source does (#3212)', async () => {
+    // A cone 0-1000 m high in terrarium encoding, the same for every tile, at a pitch of 50 degrees.
+    const dem = png(64, 64, (x, y) => { const e = Math.max(0, 1000 - Math.hypot(x - 32, y - 32) * 40) + 32768; return [Math.floor(e / 256), Math.floor(e) % 256, 0]; });
+    const style = {version: 8, terrain: {source: 'dem'}, sources: {
+        dem: {type: 'raster-dem', tiles: ['https://example.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 12},
+        g: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-0.5, -0.5], [0.5, 0.5]]}}}},
+    layers: [{id: 'l', type: 'line', source: 'g', paint: {'line-color': '#963'}}]};
+    const options = {style, width: 256, height: 256, center: [0, 0] as [number, number], zoom: 8, pitch: 50, fetch: (async () => new Response(dem as BodyInit)) as typeof fetch};
+    const [a, b, flat] = await Promise.all([source.renderToSVG(options), built.renderToSVG(options), built.renderToSVG({...options, terrain: null})]);
+    assert.match(b.svg, /stroke="#996633"/);
+    assert.equal(b.svg, a.svg);
+    assert.notEqual(b.svg, flat.svg);
 });

@@ -71,6 +71,15 @@ function ringPath(pts: number[], close: boolean, box: number[], minSize: number,
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
  */
 function cut(tr: Transform, id: TileID, pts: number[], close: boolean): number[][] {
+    // With 3D terrain an edge follows the ground: it gets a point every 256 tile units (#3212).
+    if (tr.heightAt) {
+        const d: number[] = [], m = pts.length / 2;
+        for (let i = 0; i < m; i++) {
+            const j = i + 1 < m ? i + 1 : close ? 0 : i, x = pts[i * 2], y = pts[i * 2 + 1], dx = pts[j * 2] - x, dy = pts[j * 2 + 1] - y, k = Math.ceil(Math.hypot(dx, dy) / 256) || 1;
+            for (let s = 0; s < k; s++) d.push(x + dx * s / k, y + dy * s / k);
+        }
+        pts = d;
+    }
     const out: number[][] = [], near = tr.cameraDistance / 10, n = pts.length / 2;
     let piece: number[] = [];
     const put = (x: number, y: number) => { const p = tr.projectTile(id, x, y); piece.push(p[0] * Q, p[1] * Q); };
@@ -196,7 +205,7 @@ export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
  * @internal
  */
 export function svgParts(s: SVGScene): SVGParts {
-    const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0;
+    const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt;
     const defs: string[] = [], body: string[] = [];
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
     const lines: [number, string, string][] = [], seen = new Map<string, number>();
@@ -382,13 +391,13 @@ export function svgParts(s: SVGScene): SVGParts {
                     const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                     if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
                     defs.push(img);
-                    // A tilted view has no affine map for a whole tile: the tile is drawn in 4 by 4 cells, each with the map of
-                    // three of its corners and clipped by a nested <svg>, which uses the image in <defs>. A cell that reaches past the
-                    // near plane is left out.
-                    const [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / 4, h = (y1 - y0) / 4;
+                    // A tilted view has no affine map for a whole tile: the tile is drawn in 4 by 4 cells (8 by 8 with 3D terrain,
+                    // so that the image follows the ground), each with the map of three of its corners and clipped by a nested
+                    // <svg>, which uses the image in <defs>. A cell that reaches past the near plane is left out.
+                    const N = tr.heightAt ? 8 : 4, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N;
                     let cells = '';
-                    for (let i = 0; i < 16; i++) {
-                        const u = x0 + i % 4 * w, v = y0 + (i >> 2) * h, [a, b, c] = [[u, v], [u + w, v], [u, v + h]].map(([x, y]) => tr.projectTile(it.id, x, y));
+                    for (let i = 0; i < N * N; i++) {
+                        const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c] = [[u, v], [u + w, v], [u, v + h]].map(([x, y]) => tr.projectTile(it.id, x, y));
                         if (Math.min(a[2], b[2], c[2]) < tr.cameraDistance / 10) continue;
                         const m = [(b[0] - a[0]) / w, (b[1] - a[1]) / w, (c[0] - a[0]) / h, (c[1] - a[1]) / h], pad = padOf(m), x = u / Q, y = v / Q, cw = w / Q + pad, ch = h / Q + pad;
                         m.push(a[0] - m[0] * u - m[2] * v, a[1] - m[1] * u - m[3] * v);
