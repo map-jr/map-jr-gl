@@ -73,7 +73,6 @@ test('server limits: a host that is not in allowHosts is not requested', async (
     assert.deepEqual(requested, ['https://tiles.test/14/4823/6160.pbf']);
 });
 
-<<<<<<< HEAD
 test('server limits: each render of one style object fetches its GeoJSON again, within its own limits (#3219)', async () => {
     const geojson = {
         version: 8,
@@ -96,10 +95,7 @@ test('server limits: each render of one style object fetches its GeoJSON again, 
     assert.deepEqual(requested, ['https://data.test/points.geojson', 'https://data.test/points.geojson', 'https://data.test/points.geojson']);
 });
 
-test('server limits: a data: or blob: URL passes allowHosts and counts for maxBytes, a file: URL gets a message (#3204)', async () => {
-=======
 test('server limits: a data: URL passes allowHosts and counts for maxBytes, a blob: or file: URL gets a message (#3204)', async () => {
->>>>>>> f06f99f9 (fix(server): refuse blob: URLs under allowHosts, drop E13204, and test redirects to file: and data: URLs (#3204))
     const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
     const dataURL = 'data:image/png;base64,' + btoa(String.fromCharCode(...png));
     const requested: string[] = [];
