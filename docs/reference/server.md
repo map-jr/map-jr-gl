@@ -342,6 +342,13 @@ The SVG draws each icon with its `icon-opacity`. It draws an SDF icon of the spr
 `icon-color` and with the halo of `icon-halo-color`, `icon-halo-width` and `icon-halo-blur`. It draws the halo of text
 as a stroke, and with `text-halo-blur` above 0 as a blurred copy of the text under the text.
 
+The SVG shows an icon of the sprite as a part of the PNG of its sheet. With `inlineImages`, the server reads the size of
+the sheet from the header of the PNG. Without `inlineImages`, the server does not fetch the PNG, and the `<image>` of the
+sheet has no `width` and `height`, so that the browser uses the size of the PNG.
+
+A header that is
+shorter than 24 bytes or is not the header of a PNG leaves the size that the icons of the JSON file reach.
+
 The layer id is in `data-layer` and not in
 `id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0`, `f0` and `sprite` as ids, and two SVGs on
 one page share one set of ids. To show two maps on one page, use `renderFirstView`, whose ids differ between maps, or
