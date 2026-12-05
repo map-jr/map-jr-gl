@@ -351,7 +351,6 @@ everything when it takes over in the browser.
 |---|---|
 | `hillshade`, `color-relief` and `heatmap` layers | Nothing for that layer. |
 | Lines with a `line-gap-width` above 0 | Nothing for that layer. |
-| 3D terrain (`terrain` of the style or of the options) | The layers on flat ground. |
 | The projections `globe`, `vertical-perspective`, `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
@@ -380,19 +379,18 @@ when the layer is visible at the zoom of the render. The warning names the id of
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
 
-The first render with 3D terrain writes one warning (`E3208`), and the first render in one of these projections
-writes one warning (`E13208`). Each warning is written once for the process. The map draws the terrain and the
-projection in the browser. The render writes no warning when it has no terrain (`terrain: null`) or the projection
-`{type: 'mercator'}`, which ask for the flat Mercator picture:
+The first render in one of these projections writes one warning (`E13208`) for the process. The map draws the
+projection in the browser. The render writes no warning with the projection `{type: 'mercator'}`, which asks for the
+Mercator picture:
 
-| Function | What to write for the flat picture |
+| Function | What to write for the Mercator picture |
 |---|---|
-| `renderToSVG`, `renderToImage` | The option `terrain: null`, or a style with `projection: {type: 'mercator'}`. |
+| `renderToSVG`, `renderToImage` | A style with `projection: {type: 'mercator'}`. |
 | `renderFirstView` | The same, or the option `projection: {type: 'mercator'}`, which takes the place of the projection of the style. |
 | `renderElement` | Nothing: the description is that of the map. The warning is written once. |
 
-In `renderFirstView` with the `terrain` and `globe` controls, these options also change the state that the buttons show,
-so the buttons change when the map takes over.
+In `renderFirstView` with the `globe` control, the option `projection` also changes the state that the button shows,
+so the button changes when the map takes over.
 
 ### Lines with `line-gradient`
 
@@ -429,8 +427,44 @@ labels of the first view are where the map draws them when it takes over. These 
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
 | Lines | Each line has its `line-width` and its dashes in pixels over its whole length. The map draws a line thinner where it is farther from the camera. |
-| Raster tiles | Each tile is drawn in 4 by 4 cells, and each cell has one affine transform. Near the camera, a line of the image can bend at the edge of a cell, and a gap of the background can show between cells. |
+| Raster tiles | Each tile is drawn in 4 by 4 cells, each with one affine transform. Near the camera, a line of the image can bend at a cell edge, and the background can show between cells. For 3D terrain, see below. |
 | Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
+
+### 3D terrain
+
+With 3D terrain (`terrain` of the style or of the options, with an `exaggeration` above 0), the server renderer draws
+the layers on the ground, as the map draws them at rest:
+
+- It loads the elevation tiles of the `raster-dem` source that the map loads first (one level less detailed than the
+  map), and reads them with the `encoding` of the source.
+- Each point of a fill, a line and a circle, each anchor of a label and each corner of a raster cell is at the height of
+  the ground times `exaggeration`. A raster tile is drawn in 8 by 8 cells, and each cell is two triangles that meet
+  without a gap. The triangles of a raster layer are drawn from the farthest, so that a ridge hides the ground behind it. An edge of a fill or a line gets a point every 256 tile units, so that it follows the ground.
+- The center of the view is on the ground, or at `centerElevation` when it is given, as in the map.
+
+The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests). The
+render loads them before the tiles of the other sources, because the view with the heights decides which of those
+tiles it needs. It chooses them twice, before and after the center has its height, and the tiles of both choices count
+against one `maxTiles`. When the view needs more, the render rejects with `E3243`, as for the other sources.
+
+An elevation tile that the server does not have (HTTP 404 or 204) is at sea level, as in the map. The ground of an
+elevation tile is also at sea level, and the render goes on, in these cases:
+
+- its request fails, or `allowHosts`, `maxBytes` or `requestTimeout` refuses it;
+- its image does not decode, or has more than 8192 pixels a side or 16 777 216 pixels in all.
+
+The render then writes one warning (`E3212`) that names the first such tile. When an elevation tile reaches `timeout`,
+the render goes on as well, but each request that the render makes after it reaches the same `timeout`, so the tiles
+of a vector source then reject the render.
+
+These parts differ from the map:
+
+| Part | What the render shows |
+|---|---|
+| The ground | No shading of the relief, and no fog or sky. A `hillshade` layer is left out as without terrain. |
+| A mountain next to the center | The camera stays where the view puts it. The map raises the camera when the ground under it is higher than the camera. |
+| Fills, lines and circles | Drawn in the order of the layers, over the raster layers below them, also where a ridge is in front of them. |
+| Two raster tiles of different zoom levels side by side | A thin gap or a step can show along the edge where they meet. |
 
 ## `renderFirstView`
 
@@ -732,6 +766,10 @@ type ImageDecoder = (bytes: Uint8Array) => Pixels | Promise<Pixels>;
 The decoders that `decodeImage` uses by default. `data` has the RGBA bytes of the image, and `bytes` is the file of
 an elevation tile. Each returns the pixels of an image as RGBA bytes. Call one of them
 from your own `decodeImage` to keep these formats and add another one.
+
+Each decoder fails on an image whose header gives more than 8192 pixels a side or 16 777 216 pixels in all, because
+another party writes the header. `decodePNG` also fails on an image whose data is shorter than its header needs, and it
+reads no more of the data than that.
 
 ## The `ssr` prop of `<MapJr>`
 
