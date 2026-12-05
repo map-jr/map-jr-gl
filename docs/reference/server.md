@@ -46,6 +46,10 @@ and the sprite.
 - The options have no `bounds` and lack `center`, `zoom` or both. This happens in JavaScript, or when TypeScript does
   not check the options.
 
+A field of the options that the function does not read, such as `overlay` or a misspelled `allowHost`, has no effect. Each render function
+warns once for each such field with [E3303](messages.md#e3303), and names the documented option for a near miss.
+[E13303](messages.md#e13303) is the warning for `overlay`, markers, popups and controls, which the map adds in the browser.
+
 Without `inlineImages`, the render does not load raster tiles or the images of `image` sources, except the raster
 tiles of a PMTiles archive. The SVG links to them, and the browser of the visitor draws nothing for a link that
 fails. The library gives no warning for such a link.
