@@ -297,7 +297,8 @@ symbol layer has its icons and then its text, so a layer that comes after it in 
 in the map.
 
 The SVG draws each icon with its `icon-opacity`. It draws an SDF icon of the sprite through an SVG filter, in its
-`icon-color` and with the halo of `icon-halo-color`, `icon-halo-width` and `icon-halo-blur`.
+`icon-color` and with the halo of `icon-halo-color`, `icon-halo-width` and `icon-halo-blur`. It draws the halo of text
+as a stroke, and with `text-halo-blur` above 0 as a blurred copy of the text under the text.
 
 The layer id is in `data-layer` and not in
 `id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0`, `f0` and `sprite` as ids, and two SVGs on

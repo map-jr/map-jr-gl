@@ -24,7 +24,8 @@ const QUIET = /^<?(title|desc|metadata|version|role|xmlns|(inkscape|sodipodi|ske
 const decode = (v: string) => v.replace(/&(?:#(\d+)|#x([\da-f]+)|(amp|lt|gt|quot|apos));/gi, (e, d, x, n) => {
     if (n) return ({amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"} as Record<string, string>)[n.toLowerCase()];
     const c = d ? +d : parseInt(x, 16);
-    return c < 0x110000 ? String.fromCodePoint(c) : '';
+    // (A character that XML 1.0 does not allow, as `&#1;`, is left out: written raw it would make the file ill-formed.)
+    return c === 9 || c === 10 || c === 13 || (c >= 0x20 && c < 0xd800) || (c >= 0xe000 && c <= 0xfffd) || (c >= 0x10000 && c < 0x110000) ? String.fromCodePoint(c) : '';
 });
 
 /**
