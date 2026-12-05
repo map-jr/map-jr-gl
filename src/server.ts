@@ -336,6 +336,13 @@ function base64(bytes: Uint8Array, type: string) {
     return `data:${type};base64,${btoa(bin)}`;
 }
 
+/** The width and height in the header of a PNG (the first 24 bytes), or `undefined` for bytes that are not a PNG header. */
+function pngSize(b: Uint8Array): [number, number] | undefined {
+    if (b.length < 24 || b[0] !== 0x89 || b[1] !== 0x50 || b[2] !== 0x4e || b[3] !== 0x47) return;
+    const v = new DataView(b.buffer, b.byteOffset), w = v.getUint32(16), h = v.getUint32(20);
+    return w && h ? [w, h] : undefined;
+}
+
 /** The type of an image by its first bytes: JPEG, WebP, AVIF, or else PNG (the types of the raster tiles of a PMTiles archive). */
 const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x52 ? 'image/webp' : b[4] === 0x66 ? 'image/avif' : 'image/png';
 
@@ -618,7 +625,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             const sheets: {id: string; url: string}[] = style.sprite![0] === '[' ? JSON.parse(style.sprite!) : [{id: 'default', url: style.sprite!}];
             const loaded = await Promise.all(sheets.map(async ({id, url}) => {
                 const one = await loadSprite(url, !!o.highDensity, fetchFn);
-                if (o.inlineImages) one.image = await dataURI(one.image);
+                if (o.inlineImages) {
+                    one.image = await dataURI(one.image);
+                    // The sheet has the size of its PNG, which can reach beyond the icons of the JSON file (#3338). Only the header is read.
+                    const head = /^data:image\/png;base64,([A-Za-z0-9+/]{32})/.exec(one.image)?.[1];
+                    const size = head ? pngSize(Uint8Array.from(atob(head), c => c.charCodeAt(0))) : undefined;
+                    if (size) [one.width, one.height] = size;
+                }
                 return {id, one};
             }));
             const icons: Sprite['icons'] = {};
