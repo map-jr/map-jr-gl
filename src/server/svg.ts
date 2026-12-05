@@ -544,8 +544,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     // map of their corners (see 3D terrain below), which use the image in <defs>. A rasterizer decodes the whole
                     // image again for each triangle (resvg and Takumi take about 3 ms for a tile of 512 px, whatever part of it
                     // shows), so a tile has as few cells as the view allows (#3347): a cell is halved, across the side whose halves
-                    // fit better, until each point of a grid of 8 by 8 steps in it is within `FIT` px of its place, or it is a
-                    // quarter of the tile on each side. A cell off the screen is left out, and so is a cell of that smallest size
+                    // fit better, until each point of a grid of 8 by 8 steps in it is within `FIT` px of its place. The halving
+                    // stops at a quarter of the tile on each side, so a cell of that size can be farther off (up to 15 px at pitch 60,
+                    // measured; the cells of 4 by 4 were up to 26 px). A cell off the screen is left out, and so is a cell of that smallest size
                     // that reaches past the near plane. With 3D terrain a tile has 8 by 8 cells, so that the image follows the ground.
                     // On the globe a tile is drawn in triangles as on 3D terrain, in cells of at most 1/16 of the world, and a
                     // corner that the horizon hides goes to the nearest point of the horizon (#3216).
