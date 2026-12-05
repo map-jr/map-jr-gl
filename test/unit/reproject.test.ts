@@ -139,6 +139,27 @@ for (const name of names) {
         assert.ok(tall.lat > 20 && Math.abs(flatY(name, tall.lat) - room) < 1e-6 && Math.abs(radius(tall) / r1 - 1) < 1e-6, `the view is at ${tall.lat}, zoom ${tall.zoom}`);
     });
 
+    test(`reproject ${name}: a drag of 200 px in one move ends as the same drag in ten moves, also past the edge of the world (#2819)`, () => {
+        const make = (zoom: number) => {
+            const tr = new Transform();
+            tr.width = 600; tr.height = 600; tr.globeStops = globeStops(name); tr.flat = name; tr.globe = of(name) as unknown as Transform['globe'];
+            tr.set([10, 30], zoom);
+            return tr;
+        };
+        // At zoom 4 the place under the pointer follows it. At zoom 0 the world is less tall than the view, so the center
+        // stays at the equator: the drag moves the map along the equator, and the place ends within 5 px of where ten
+        // moves put it, near the x of the pointer (a meridian bends, so not on it). A move that the place could not follow
+        // whole left the center where it was.
+        for (const [zoom, x1, y1] of [[4, 441, 159], [4, 300, 500], [0, 441, 441], [0, 159, 159]]) {
+            const one = make(zoom), ten = make(zoom), [lng, lat] = one.unproject(300, 300);
+            one.globe!.drag(one, 300, 300, x1, y1); one.constrain();
+            for (let i = 0; i < 10; i++) { ten.globe!.drag(ten, 300 + (x1 - 300) * i / 10, 300 + (y1 - 300) * i / 10, 300 + (x1 - 300) * (i + 1) / 10, 300 + (y1 - 300) * (i + 1) / 10); ten.constrain(); }
+            const [x, y] = one.project(lng, lat), [tx, ty] = ten.project(lng, lat);
+            assert.ok(Math.hypot(x - tx, y - ty) < 5 && Math.abs(x - x1) < 30 && (zoom === 0 || Math.hypot(x - x1, y - y1) < 3), `at zoom ${zoom}, a drag to ${x1},${y1} puts the place at ${x},${y} in one move and at ${tx},${ty} in ten`);
+            assert.ok(Math.abs(one.lng - ten.lng) < 3 && Math.abs(one.lat - ten.lat) < 0.5, `at zoom ${zoom} one move ends at ${one.lng},${one.lat} and ten at ${ten.lng},${ten.lat}`);
+        }
+    });
+
     test(`reproject ${name}: without copies of the world, the tiles still cover each longitude`, () => {
         const tr = transform(name, [90, 10], 0.3);
         tr.worldCopies = false;

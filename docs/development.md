@@ -51,6 +51,23 @@ WD_NAME=pixel-8 WD_CAPS='{"browserName":"chrome","platformName":"android","appiu
 node test/bench/webdriver.mjs out
 ```
 
+`test/bench/farm.mjs` runs `webdriver.mjs` on each device of a list and writes one table of the key measures of all
+of them (`farm.md` in the output folder). Each cell of the table gives MapLibre GL JS, the main renderer and the
+worker renderer, and a device that gave no result has a line with its error. `test/bench/farm-devices.json` is the
+list of eight phones and tablets on BrowserStack that ran on 2026-12-04 (#3169). Set `WD_USER` and `WD_KEY` in your
+shell first, as above:
+
+```sh
+WD_URL=https://hub-cloud.browserstack.com/wd/hub BENCH_URL=https://map-jr.org/bench BENCH_BUDGET_MIN=10 \
+node test/bench/farm.mjs test/bench/farm-devices.json .cache/farm
+```
+
+The script runs at most `FARM_PARALLEL` devices at once (5) and
+stops a device after `FARM_TIMEOUT_MIN` minutes (40). The run of the eight devices takes about 25 minutes and uses
+about 50 device minutes of the account. `node test/bench/farm.mjs --table .cache/farm` writes the table again from the
+result files. The script prints only the name of each device and how it ended; the output of `webdriver.mjs` goes
+into `<name>.log` in the output folder.
+
 ### The development build
 
 `build.mjs` builds the page entries twice. The production build is `dist/<entry>.js`. The development build is
@@ -626,8 +643,8 @@ and its name in `areas` or `after`.
 | `pages-terrain.mjs` | After the renderers, on pages of their own: 3D terrain (the camera over a plateau, `getBounds`, buildings on slopes, `idle` and the pictures of the ground) |
 | `pages-restart.mjs` | After the renderers, on pages of their own: a restart after a lost context, `refreshExpiredTiles`, the server-rendered SVG |
 
-The four browser jobs run only in the merge queue (`merge_group`) and on a push to `main`, not on a pull request
-(#2902). Run the suites that your change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`).
+The four browser jobs run only in the merge queue (`merge_group`), not on a pull request (#2902) and not on a push to
+`main` (#3213). Run the suites that your change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`).
 A pull request runs `render` only when it needs it. The job `changes` reads the changed files:
 
 - The browser jobs are skipped on every pull request.
@@ -636,7 +653,8 @@ A pull request runs `render` only when it needs it. The job `changes` reads the 
   `.github/workflows/ci.yml`.
 
 A skipped job counts as passed for a required check. The job `browser` runs always and passes when the browser jobs
-were skipped. A group of the merge queue and a push to `main` run all of the jobs.
+were skipped. A group of the merge queue runs all of the jobs. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs, because the squash merge puts on
+`main` the tree that the merge group tested with every job.
 
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
 documentation, when a field, a member, an export or an event of the main API is not in its page of `docs/reference/`,
