@@ -1,6 +1,6 @@
-// The server render draws the globe and the flat projections in Mercator, and says so once per process (#3208). It draws
-// 3D terrain (#3212, test/unit/server-terrain.test.ts). The test runner runs this file in a process of its own, so the
-// order of the checks matters.
+// The server render draws the flat projections in Mercator, and says so once per process (#3208). It draws the globe
+// (#3216, test/unit/server-globe.test.ts) and 3D terrain (#3212, test/unit/server-terrain.test.ts), with no warning.
+// The test runner runs this file in a process of its own, so the order of the checks matters.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {renderFirstView, renderToSVG} from '../../src/server.ts';
@@ -17,7 +17,11 @@ async function warnings(render: () => Promise<unknown>) {
 }
 
 test('a projection that the server draws in Mercator warns once per process with E13208 and its name', async () => {
-    for (const run of [() => renderToSVG({...view, style: style({projection: {type: 'globe'}}), zoom: 12}),
+    // (The globe comes first: a warning for it would use the one warning of the process.)
+    for (const run of [() => renderToSVG({...view, style: style({projection: {type: 'globe'}})}),
+        () => renderToSVG({...view, style: style({projection: {type: 'vertical-perspective'}})}),
+        () => renderFirstView({...view, style: style(), projection: {type: 'globe'}}),
+        () => renderToSVG({...view, style: style({projection: {type: 'globe'}}), zoom: 12}),
         () => renderToSVG({...view, style: style({projection: {type: 'equal-earth'}}), zoom: 8}),
         () => renderToSVG({...view, style: style({projection: {type: 'mercator'}})}),
         () => renderFirstView({...view, style: style({projection: {type: 'globe'}}), projection: {type: 'mercator'}})]) assert.deepEqual(await warnings(run), []);

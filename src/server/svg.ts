@@ -1,11 +1,13 @@
 import {type Transform, type TileID, EXTENT, apply} from '../geo/geo.ts';
 import {screenTranslate, type CompiledLayer} from '../style/style.ts';
 import {type Batch, type TileImage, type TileIR, LINE_CAPS} from '../tiles/tile.ts';
-import type {Sprite} from '../style/style.ts';
+import type {Light, Sprite} from '../style/style.ts';
+import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
 import {lineMiddle, BASELINE, EM} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
+import {cutGlobe, disc, halo, horizonOf, onGlobe} from './horizon.ts';
 import {cssFamilies, splitFontKey} from '../style/resolve.ts';
 import {type RGBA, colorT, paintT} from '../style/expr.ts';
 
@@ -71,15 +73,18 @@ function ringPath(pts: number[], close: boolean, box: number[], minSize: number,
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
  */
 function cut(tr: Transform, id: TileID, pts: number[], close: boolean): number[][] {
-    // With 3D terrain an edge follows the ground: it gets a point every 256 tile units (#3212).
-    if (tr.heightAt) {
+    // With 3D terrain an edge follows the ground: it gets a point every 256 tile units (#3212). On the globe an edge follows
+    // the sphere: it gets a point every 1/128 of the world (about 2.8° of longitude), and it is cut at the horizon (#3216).
+    const step = Math.min(tr.heightAt ? 256 : Infinity, tr.globeness ? 64 * 2 ** id.z : Infinity);
+    if (step < Infinity) {
         const d: number[] = [], m = pts.length / 2;
         for (let i = 0; i < m; i++) {
-            const j = i + 1 < m ? i + 1 : close ? 0 : i, x = pts[i * 2], y = pts[i * 2 + 1], dx = pts[j * 2] - x, dy = pts[j * 2 + 1] - y, k = Math.ceil(Math.hypot(dx, dy) / 256) || 1;
+            const j = i + 1 < m ? i + 1 : close ? 0 : i, x = pts[i * 2], y = pts[i * 2 + 1], dx = pts[j * 2] - x, dy = pts[j * 2 + 1] - y, k = Math.ceil(Math.hypot(dx, dy) / step) || 1;
             for (let s = 0; s < k; s++) d.push(x + dx * s / k, y + dy * s / k);
         }
         pts = d;
     }
+    if (tr.globeness) return cutGlobe(tr, id, pts, close, Q);
     const out: number[][] = [], near = tr.cameraDistance / 10, n = pts.length / 2;
     let piece: number[] = [];
     const put = (x: number, y: number) => { const p = tr.projectTile(id, x, y); piece.push(p[0] * Q, p[1] * Q); };
@@ -163,6 +168,9 @@ export interface SVGScene {
     label?: string;
     /** Called once for each layer that the SVG leaves out although it is visible at this zoom, with what the SVG does not draw. */
     skipped?: (layerId: string, kind: string) => void;
+    /** The `sky` and the `light` of the style, for the atmosphere around the globe. */
+    sky?: Sky;
+    light?: Light;
 }
 
 /**
@@ -205,7 +213,7 @@ export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
  * @internal
  */
 export function svgParts(s: SVGScene): SVGParts {
-    const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt;
+    const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
     const defs: string[] = [], body: string[] = [];
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
     const lines: [number, string, string][] = [], seen = new Map<string, number>();
@@ -214,9 +222,15 @@ export function svgParts(s: SVGScene): SVGParts {
         for (const it of list) {
             const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, pad = 'href' in it.tile ? padOf(it.matrix) : 0;
             clipIds.set(it, id);
-            // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units.)
-            const q = tilt ? cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true)[0] ?? [] : [];
-            defs.push(`<clipPath id="${id}">${tilt ? `<path d="M${q.map(Math.round).join(' ')}z"/>` : `<rect x="${x0 / Q}" y="${y0 / Q}" width="${(x1 - x0) / Q + pad}" height="${(y1 - y0) / Q + pad}"/>`}</clipPath>`);
+            // (In a tilted view and on the globe the clip is the part of the tile in front of the near plane or of the horizon,
+            // on the screen in path units. Each point moves 3 units (1.5 pixels) away from the middle, so that two tiles overlap
+            // and their edge shows no hairline of the background.)
+            const q = tilt ? cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(r => {
+                let cx = 0, cy = 0;
+                for (let i = 0; i < r.length; i += 2) { cx += r[i] * 2 / r.length; cy += r[i + 1] * 2 / r.length; }
+                return 'M' + r.map((v, i) => { const dx = r[i & ~1] - cx, dy = r[i | 1] - cy; return Math.round(v + 3 * (i & 1 ? dy : dx) / (Math.hypot(dx, dy) || 1)); }).join(' ') + 'z';
+            }).join('') : '';
+            defs.push(`<clipPath id="${id}">${tilt ? `<path d="${q}"/>` : `<rect x="${x0 / Q}" y="${y0 / Q}" width="${(x1 - x0) / Q + pad}" height="${(y1 - y0) / Q + pad}"/>`}</clipPath>`);
         }
     }
 
@@ -311,7 +325,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     // Text along a line: one position and rotation per character, which SVG text supports directly.
                     const c = l.curve, g = l.ground, chars = shaped.lines[0].chars, at = (k: number) => chars.map((_, i) => num(c[i * 3 + k] + (k ? l.y : l.x))).join(' ');
                     // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
-                    if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})">${escapeXML(ch)}</text>`).join('')}</g>`);
+                    // (A glyph behind the horizon of the globe has the scale 0 and is not drawn.)
+                    if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})">${escapeXML(ch)}</text>`).join('')}</g>`);
                     else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}" rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${escapeXML(chars.join(''))}</text>`);
                     soften();
                     continue;
@@ -367,7 +382,8 @@ export function svgParts(s: SVGScene): SVGParts {
         if (L.type === 'background' ? L.p.pattern.eval(zoom) != null : (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion') && L.p.pattern.eval(zoom)) { s.skipped?.(L.id, 'image patterns'); continue; } // image patterns are not drawn in SVG output
         if (L.type === 'background') {
             // A world that does not repeat (`identity`) has its background on the world square only, as in MapLibre GL JS and the map.
-            const square = tr.proj.wraps ? '<rect width="100%" height="100%"' : `<path d="M${[[0, 0], [EXTENT, 0], [EXTENT, EXTENT], [0, EXTENT]].map(([x, y]) => tr.projectTile({z: 0, x: 0, y: 0, w: 0} as TileID, x, y).slice(0, 2).map(v => +v.toFixed(2)).join(' ')).join('L')}z"`;
+            // On the globe the background is on the globe only, as in the map.
+            const square = tr.globeness >= 1 ? `<path d="M${disc(tr).map(p => p.map(v => +v.toFixed(2)).join(' ')).join('L')}z"` : tr.proj.wraps ? '<rect width="100%" height="100%"' : `<path d="M${[[0, 0], [EXTENT, 0], [EXTENT, EXTENT], [0, EXTENT]].map(([x, y]) => tr.projectTile({z: 0, x: 0, y: 0, w: 0} as TileID, x, y).slice(0, 2).map(v => +v.toFixed(2)).join(' ')).join('L')}z"`;
             if (opacity > 0 && uniform![3] > 0) body.push(`${square} fill="${hex(uniform!)}"${alpha('fill-opacity', uniform![3] * opacity)}/>`);
             continue;
         }
@@ -409,20 +425,23 @@ export function svgParts(s: SVGScene): SVGParts {
                     // A tilted view has no affine map for a whole tile: the tile is drawn in 4 by 4 cells (8 by 8 with 3D terrain,
                     // so that the image follows the ground), each with the map of three of its corners and clipped by a nested
                     // <svg>, which uses the image in <defs>. A cell that reaches past the near plane is left out.
-                    const N = tr.heightAt ? 8 : 4, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N, size = EXTENT / Q + padOf(it.matrix);
+                    // On the globe a tile is drawn in triangles as on 3D terrain, in cells of at most 1/16 of the world, and a
+                    // corner that the horizon hides goes to the nearest point of the horizon (#3216).
+                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z) : tr.heightAt ? 8 : 4, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N, size = EXTENT / Q + padOf(it.matrix);
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
-                    defs.push(tr.heightAt ? img.replace(/ width="[^"]*" height="[^"]*"/, ` width="${num(size * Q / w)}" height="${num(size * Q / h)}"`) : img);
+                    defs.push(tri ? img.replace(/ width="[^"]*" height="[^"]*"/, ` width="${num(size * Q / w)}" height="${num(size * Q / h)}"`) : img);
                     let cells = '';
                     for (let i = 0; i < N * N; i++) {
-                        const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => tr.projectTile(it.id, x, y));
+                        const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y));
                         if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) continue;
-                        if (tr.heightAt) {
+                        if (tri) {
                             // On 3D terrain the four corners of a cell are not a parallelogram on the screen, so one affine map leaves a
                             // gap. The cell is drawn as two triangles, each with the map of its three corners (#3212): the image of the
                             // cell is put on the unit square, which the map of the triangle puts on the screen, and the clip `t0` or `t1`
                             // (in <defs>, a little larger than the triangle, so that no hairline of the background shows) keeps the triangle.
                             const put = `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`;
                             for (const [k, o, p, q] of [[0, a, b, c], [1, d, c, b]] as const) {
+                                if (o[3] && p[3] && q[3]) continue;
                                 const t = [p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], o[0], o[1]];
                                 // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
                                 if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
@@ -475,7 +494,7 @@ export function svgParts(s: SVGScene): SVGParts {
                             if (tx < it.clip[0] || ty < it.clip[1] || tx >= it.clip[2] || ty >= it.clip[3]) continue;
                             // In a tilted view a circle is drawn at its point on the screen, larger nearer the camera unless circle-pitch-scale is "viewport".
                             const [x, y, depth] = tilt ? tr.projectTile(it.id, tx, ty) : [...apply(it.matrix, tx, ty), 1], z = tilt && L.p.pitchScale.eval(zoom) == 'map' ? tr.cameraDistance / depth : 1;
-                            if (depth <= 0) continue;
+                            if (depth <= 0 || H && H.side((it.id.x + tx / EXTENT) / 2 ** it.id.z, (it.id.y + ty / EXTENT) / 2 ** it.id.z) < 0) continue;
                             body.push(`<circle cx="${num(x + mv[0])}" cy="${num(y + mv[1])}" r="${num(radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`);
                         }
                     }
@@ -581,7 +600,7 @@ export function svgParts(s: SVGScene): SVGParts {
         if (ground.length) body.push(`<g${alpha('opacity', opacity)}${tint}>${ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join('')}</g>`);
     }
     // The clips of the two triangles of a cell on 3D terrain (see above), 0.03 of the cell larger on their long side.
-    if (tr.heightAt) defs.push('<clipPath id="t0"><path d="M-.03-.03H1.06L-.03 1.06z"/></clipPath>', '<clipPath id="t1"><path d="M1.03 1.03H-.06L1.03-.06z"/></clipPath>');
+    if (tr.heightAt || H) defs.push('<clipPath id="t0"><path d="M-.03-.03H1.06L-.03 1.06z"/></clipPath>', '<clipPath id="t1"><path d="M1.03 1.03H-.06L1.03-.06z"/></clipPath>');
 
     const pathIds = new Map<string, string>();
     for (const [i, attrs, d] of lines) {
@@ -601,6 +620,9 @@ export function svgParts(s: SVGScene): SVGParts {
         body[at] = `<g data-layer="${escapeXML(layer)}"${extra ?? ''}>${body[at]}`;
         body[end - 1] += '</g>';
     });
+    // (The atmosphere is over the layers and the labels, as in the map.)
+    const air = halo(tr, s.sky, s.light, 'atmosphere');
+    if (air) { defs.push(air[0]); body.push(air[1]); }
 
     return {open: `<svg xmlns="http://www.w3.org/2000/svg" width="${tr.width}" height="${tr.height}" viewBox="0 0 ${tr.width} ${tr.height}" role="img" aria-label="${escapeXML(s.label ?? 'Map')}"${s.rootAttrs ? ' ' + s.rootAttrs : ''}>`, defs, body: body.join('')};
 }

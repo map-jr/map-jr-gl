@@ -1,5 +1,6 @@
 // The size passes of #2006 and #2075: the globe, with the GLSL of its programs, is a part of the worker
 // (map-jr-gl-worker-globe.js), and the server renderer reads the members of Math through the names of the plugin global-names.
+// The server renderer has the maths of the globe (#3216), and none of its GLSL.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -30,8 +31,12 @@ test('the GLSL of the globe and of its atmosphere is in the part of the globe, a
     assert.match(worker, /#ifdef GLOBE\nGLOBE_GLSL\n#else/, 'VS_COMMON keeps the place of the code of the globe');
 });
 
-test('the server renderer has no globe code and reads each member of Math once', () => {
+test('the server renderer has the maths of the globe and none of its GLSL or WebGL, and reads each member of Math once', () => {
+    // (The server render draws the globe since #3216, with the functions of globe.ts that do not draw with WebGL.)
     const code = readFileSync('dist/server.js', 'utf8'), reads = code.match(/\bMath\.\w+/g) ?? [];
-    assert.ok(!JSON.parse(readFileSync('dist/server.js.map', 'utf8')).sources.some((s: string) => s.endsWith('/src/geo/globe.ts')));
+    const sources = JSON.parse(readFileSync('dist/server.js.map', 'utf8')).sources as string[];
+    assert.ok(sources.some(s => s.endsWith('/src/geo/globe.ts')));
+    assert.ok(!sources.some(s => s.endsWith('/src/engine/gl.ts')));
+    for (const glsl of ['32766.5', 'u_globe', 'drawElements']) assert.ok(!code.includes(glsl), `server.js has ${glsl}`);
     assert.equal(reads.length, new Set(reads).size, reads.join(' '));
 });
