@@ -264,6 +264,33 @@ try {
     check('browser: with initialView.bounds, the dot is at the same place in the first view and in the map', !!drawn && Math.hypot(drawn[0] - live[0], drawn[1] - live[1]) <= 2 && !page.errors.length, JSON.stringify({drawn, live, errors: page.errors}));
     await page.close();
 
+    // With padding, the first view draws the center in the middle of the part that the padding leaves free, as the map does,
+    // so the dot at the center does not move when the map takes over (#3184). (Without it, the first view draws the dot 150 pixels further left.)
+    // With `maxBounds` too, the map keeps its first camera inside the box as if it had no padding, and the first view does the same.
+    // (Without that, the first view draws the dot 150 pixels further right: at 382 and not at 232.)
+    const padCases = {
+        pad: [{initialView: {center: [-74.0065, 40.7085], zoom: 14}, padding: {left: 300}}, 450],
+        'pad-bounds': [{initialView: {center: [-74.03, 40.7085], zoom: 14}, padding: {left: 300}, maxBounds: [[-74.01, 40.69], [-73.98, 40.73]]}, 232],
+    };
+    for (const [name, [fields, x]] of Object.entries(padCases)) {
+        pages['/' + name] = await renderElement({style: origin + '/blank.json', ...fields, layers: dot, data: {dot: point}, attribution: false},
+            {width: 600, height: 400, attributes: {style: 'width:600px;height:400px'}}) + `<script type="module">
+  const a = document.querySelector('map-jr');
+  a.addEventListener('map-idle', () => { window.idle = true; });
+  Object.assign(a, ${JSON.stringify(fields)}); a.layers = ${JSON.stringify(dot)}; a.data = {dot: ${JSON.stringify(point)}};
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`;
+        page = await open('/' + name, {javaScriptEnabled: false});
+        const drawn = await page.evaluate(() => { const r = document.querySelector('map-jr [data-map-jr-ssr] svg [fill="#123456"]')?.getBoundingClientRect(); return r && [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; });
+        await page.close();
+        page = await open('/' + name);
+        await page.waitForFunction(() => window.idle && !document.querySelector('map-jr [data-map-jr-ssr]'), null, {timeout: 60000});
+        const live = await page.evaluate(() => { const a = document.querySelector('map-jr'), p = a.map.project([-74.0065, 40.7085]), r = a.getBoundingClientRect(); return [Math.round(r.x + p.x), Math.round(r.y + p.y)]; });
+        check(`browser: with ${JSON.stringify(fields).slice(0, 200)}, the dot is at the same place in the first view and in the map`, !!drawn && Math.hypot(drawn[0] - live[0], drawn[1] - live[1]) <= 2 && Math.abs(live[0] - x) <= 2 && !page.errors.length, JSON.stringify({drawn, live, errors: page.errors}));
+        await page.close();
+    }
+
     // With a pitch, the first view draws the view as the map does, so that nothing moves when the map takes over (#395): the pixels of a
     // square on the ground and of a dot in a screenshot of the first view (without scripts) and of the map after its first frames.
     const tiltData = {square: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-74.009, 40.707], [-74.004, 40.707], [-74.004, 40.71], [-74.009, 40.71], [-74.009, 40.707]]]}}, dot: point};
