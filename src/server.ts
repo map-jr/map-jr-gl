@@ -4,7 +4,7 @@ import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite,
 import {TileBuilder} from './tiles/tiles.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
-import {DEFAULT_FONT, EstimateShaper} from './labels/text.ts';
+import {DEFAULT_FONT, EstimateShaper, loadColumns} from './labels/text.ts';
 import {dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, svgParts, joinSVG, cleanCredits} from './server/svg.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
@@ -423,7 +423,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // `coalesce` with images gives several names (see `pickImage`). The SVG gets the name of the image that is drawn.
     const picked = new Map<string, string>();
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
+    // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
     const shaper = new EstimateShaper();
+    if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
     const labels = placeLabels(tr, all, layers, shaper, grid, name => {
         const one = pickImage(name, find);

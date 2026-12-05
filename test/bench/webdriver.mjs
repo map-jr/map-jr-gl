@@ -5,7 +5,11 @@
 // needs no package. The workflow "Browsers" runs it; test/bench/browsers.mjs is the same for Playwright's browsers.
 //
 // Variables:
-//   WD_URL       the WebDriver server (the default is http://localhost:4444)
+//   WD_URL       the WebDriver server (the default is http://localhost:4444). A device farm takes the user name and the
+//                access key in it (https://user:key@hub.example.com/wd/hub), or in the two variables below
+//   WD_USER, WD_KEY   the user name and the access key of a device farm. They are sent as basic authentication, they win
+//                over the user part of WD_URL, and they are not printed or written (they are cut from error messages,
+//                from the capabilities in the result files and from `driver`)
 //   WD_CAPS      the capabilities as JSON (the default is {"browserName":"safari"})
 //   WD_NAME      the name of the result files (the default is the browser name that the server reports)
 //   BENCH_BASE   where the demo server is (the default is http://localhost:8080). With BENCH_URL, the benchmark page
@@ -18,8 +22,19 @@ import os from 'node:os';
 import path from 'node:path';
 
 const out = process.argv[2] ?? '.cache/bench';
-const server = (process.env.WD_URL ?? 'http://localhost:4444').replace(/\/$/, '');
+const hub = new URL(process.env.WD_URL ?? 'http://localhost:4444');
+// (`fetch` refuses an address with credentials, so they are taken out of it and sent as an Authorization header.)
+const user = process.env.WD_USER ?? decodeURIComponent(hub.username), key = process.env.WD_KEY ?? decodeURIComponent(hub.password);
+hub.username = hub.password = '';
+const server = hub.href.replace(/\/$/, '');
+const authorization = user || key ? 'Basic ' + Buffer.from(`${user}:${key}`).toString('base64') : null;
 const caps = JSON.parse(process.env.WD_CAPS ?? '{"browserName":"safari"}');
+// (The access key can also be a value of the capabilities, as `accessKey` in `bstack:options`: it is cut out there too.)
+const inCaps = (v, k = '') => typeof v === 'string' ? (/key|pass|secret|token/i.test(k) ? [v] : []) : v && typeof v === 'object' ? Object.entries(v).flatMap(([n, x]) => inCaps(x, n)) : [];
+const secrets = [...new Set([key, ...inCaps(caps)].flatMap(x => [x, encodeURIComponent(x)]).concat(authorization ? [authorization.slice(6)] : []).filter(x => x && x.length > 2))];
+/** Cuts the access key out of a text (an error message, a URL) or out of every string of a value (the capabilities). */
+const scrub = v => typeof v === 'string' ? secrets.reduce((t, x) => t.split(x).join('***'), v)
+    : Array.isArray(v) ? v.map(scrub) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)])) : v;
 const base = process.env.BENCH_BASE ?? 'http://localhost:8080';
 const seconds = process.env.BENCH_SECONDS ?? 4, more = process.env.BENCH_QUERY ? '&' + process.env.BENCH_QUERY : '';
 const benchURL = (process.env.BENCH_URL ?? `${base}/bench`) + `?auto&seconds=${seconds}&runs=1${more}`;
@@ -37,21 +52,28 @@ if (phone && target.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]']
 
 /** One command of the protocol. A failure of the browser is an error with the message of the server. */
 async function wd(method, url, body) {
-    const res = await fetch(server + url, {method, headers: {'content-type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+    const res = await fetch(server + url, {method, headers: {'content-type': 'application/json', ...(authorization && {authorization})}, body: body === undefined ? undefined : JSON.stringify(body)})
+        .catch(e => { throw new Error(scrub(`${method} ${url.replace(/\/session\/[^/]+/, '')}: ${e.message}${e.cause?.message ? ' (' + e.cause.message + ')' : ''}`)); });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok || json.value?.error) throw new Error(`${method} ${url.replace(/\/session\/[^/]+/, '')}: ${json.value?.message || json.value?.error || 'HTTP ' + res.status}`.split('\n')[0]);
+    if (!res.ok || json.value?.error) throw new Error(scrub(`${method} ${url.replace(/\/session\/[^/]+/, '')}: ${json.value?.message || json.value?.error || 'HTTP ' + res.status}`.split('\n')[0]));
     return json.value;
 }
 
 const session = await wd('POST', '/session', {capabilities: {alwaysMatch: caps}}).catch(e => {
     // (The browser did not start: that is a result too, with the reason of the driver.)
     const n = process.env.WD_NAME ?? 'webdriver';
-    writeFileSync(path.join(out, `${n}.md`), `### ${n}\n\nThe browser did not start: ${e.message}\n\nCapabilities: \`${JSON.stringify(caps)}\`\n`);
+    writeFileSync(path.join(out, `${n}.md`), `### ${n}\n\nThe browser did not start: ${e.message}\n\nCapabilities: \`${JSON.stringify(scrub(caps))}\`\n`);
     console.error(e.message);
     process.exit(1);
 });
 const id = session.sessionId, got = session.capabilities ?? {};
 const name = process.env.WD_NAME ?? `${os.platform()}-${got.browserName ?? caps.browserName}`.toLowerCase().replace(/\s+/g, '-');
+// Every way out deletes the session, so that the next run does not find Safari "already paired" with this one (#2220):
+// the end of the script, an error that nothing catches, and a signal (a step that times out sends SIGTERM).
+let closed = false;
+const close = async () => { if (!closed) { closed = true; await Promise.race([wd('DELETE', `/session/${id}`).catch(() => {}), sleep(10000)]); } };
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, async () => { console.error(`[bench] ${sig}: the session is deleted`); await close(); process.exit(1); });
+for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, async e => { console.error(`[bench] ${ev}: ${e?.stack || e}`); await close(); process.exit(1); });
 const run = (script, args = []) => wd('POST', `/session/${id}/execute/sync`, {script, args});
 /** Waits until a script of the page gives a value that is not empty. */
 async function until(script, ms, step = 1000) {
@@ -60,7 +82,7 @@ async function until(script, ms, step = 1000) {
 }
 
 const result = {name, os: `${got.platformName ?? ''} ${got['safari:platformVersion'] ?? got.platformVersion ?? ''}`.trim() || `${os.platform()} ${os.release()}`, cpu: os.cpus()[0]?.model, browser: got.browserName ?? caps.browserName,
-    version: got.browserVersion ?? '', device: got['safari:deviceName'] ?? got.deviceName ?? '', driver: caps, date: new Date().toISOString(), commit: process.env.GITHUB_SHA ?? '', checks: [], bench: [], errors: []};
+    version: got.browserVersion ?? '', device: got['safari:deviceName'] ?? got.deviceName ?? '', driver: scrub(caps), date: new Date().toISOString(), commit: process.env.GITHUB_SHA ?? '', checks: [], bench: [], errors: []};
 
 // What the browser can do, asked on the page and in a worker. (Safari does not say which GPU it has, and some of its
 // versions have no OffscreenCanvas, or only its 2D context, in a worker. The library chooses its renderer by this.)
@@ -157,7 +179,7 @@ try {
     result.runs = lists.length; result.minutes = +((Date.now() - t0) / 60000).toFixed(1);
     console.log(`bench: ${lists.length} runs of the page in ${result.minutes} min`);
 } catch (e) { result.errors.push(e.message); }
-await wd('DELETE', `/session/${id}`).catch(() => {});
+await close();
 
 writeFileSync(path.join(out, `${name}.json`), JSON.stringify(result, null, 1));
 const table = result.table ?? [], rows = table.filter(r => r.length > 1), failedRows = table.filter(r => r.length === 1 && r[0]), p = result.probe ?? {}, yes = v => v === true ? 'yes' : v === false ? 'no' : String(v ?? 'unknown');

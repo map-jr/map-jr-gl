@@ -425,7 +425,12 @@ export default async function globe({page, mode}) {
         // the compiler of the map, and that map draws Mercator.
         {
             const own = await browser.newPage({viewport: {width: 1000, height: 700}}), said = [];
-            own.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') said.push(m.text()); });
+            // (Playwright's Firefox gives `m.text()` of a logged Error as only "Error", while the console of Firefox shows the message: read the Error of each argument, #3013.)
+            own.on('console', async m => {
+                if (m.type() !== 'error' && m.type() !== 'warning') return;
+                const parts = await Promise.all(m.args().map(a => a.evaluate(v => v instanceof Error ? v.message : String(v)).catch(() => '')));
+                said.push(parts.join(' ') || m.text());
+            });
             await own.goto(`${origin}/?renderer=${mode}`);
             const fixture = await import('../fixtures/mollweide.mjs'), handler = fixture.mollweideHandler();
             const mollweide = readFileSync(new URL('../fixtures/mollweide.mjs', import.meta.url), 'utf8').replace('export const MOLLWEIDE =', 'window.MOLLWEIDE =').replace(/export const mollweideHandler[\s\S]*$/, '');
