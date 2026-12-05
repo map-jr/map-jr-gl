@@ -1,7 +1,7 @@
 // The checks of getProjection and setProjection, addProjection, getFontFaces, getLight, ScaleControl,
 // setTransformCameraUpdate. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
-import {browser, check} from './setup.mjs';
+import {browser, check, skip} from './setup.mjs';
 
 export default async function compatProjection({page, mode}) {
     // The projection in the API of MapLibre GL JS (#463): getProjection() gives what the style has, setProjection()
@@ -395,5 +395,51 @@ export default async function compatProjection({page, mode}) {
         const close = r => r.drawn && Math.hypot(...r.drawn) < 1;
         check('[main] maplibre-compat: a drag ends at the camera that the function of setTransformCameraUpdate returns, no move event has a latitude past its limit, and the function runs as often as in MapLibre GL JS (#3154)',
             limit.maxLat <= 1e-9 && limit.dragend <= 1e-9 && limit.lat <= 1e-9 && close(limit) && close(turn) && Math.abs(turn.callsAtEnd - ml.callsAtEnd) <= 2, JSON.stringify({limit, turn, ml}));
+    }
+    // With the worker renderer, a function that turns the map on each call turns it once at the end of a jump and once at
+    // the end of a drag: the jump to its camera fired a `moveend` that called it again, without end, and the page hung
+    // (#3253). The check has a page of its own, which it closes when the page does not answer.
+    if (mode === 'worker') {
+        const pg = await browser.newPage();
+        const answer = (f, arg) => Promise.race([pg.evaluate(f, arg), new Promise(r => setTimeout(() => r({error: 'the page did not answer in 10 s'}), 10000))]);
+        let out;
+        try {
+            await pg.goto(page.url());
+            out = await answer(async () => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+                const m = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('load', r));
+                const warn = console.warn;
+                console.warn = () => {};
+                m.setTransformCameraUpdate(tr => ({bearing: tr.bearing + 1}));
+                const t0 = performance.now();
+                m.jumpTo({center: [1, 1]});
+                await new Promise(r => setTimeout(r, 0));
+                const out = {renderer: m.renderer, answered: performance.now() - t0};
+                await new Promise(r => setTimeout(r, 300));
+                out.jumped = m.getBearing();
+                window.__turn = {m, warn, out, end: new Promise(r => m.once('dragend', () => setTimeout(r, 500)))};
+                return out;
+            });
+            if (!out.error) {
+                await pg.mouse.move(150, 50); await pg.mouse.down();
+                await pg.mouse.move(150, 100, {steps: 4}); await pg.mouse.move(150, 150, {steps: 4});
+                await pg.waitForTimeout(300); await pg.mouse.up();
+                out = await answer(async () => {
+                    const {m, warn, out, end} = window.__turn;
+                    await Promise.race([end, new Promise(r => setTimeout(r, 3000))]);
+                    const t0 = performance.now();
+                    await new Promise(r => setTimeout(r, 0));
+                    out.answeredAfterDrag = performance.now() - t0; out.dragged = m.getBearing(); out.lat = m.getCenter().lat;
+                    console.warn = warn; m.remove();
+                    return out;
+                });
+            }
+        } catch (e) { out = {error: String(e)}; }
+        await pg.close();
+        if (out.renderer && out.renderer !== 'worker') skip('[worker] maplibre-compat: a function of setTransformCameraUpdate that turns the map on each call turns it once at the end of a jump and of a drag, and the page answers (#3253)', 'the map draws on the main thread');
+        else check('[worker] maplibre-compat: a function of setTransformCameraUpdate that turns the map on each call turns it once at the end of a jump and of a drag, and the page answers (#3253)',
+            out.answered < 1000 && out.answeredAfterDrag < 1000 && Math.abs(out.jumped - 1) < 1e-9 && Math.abs(out.dragged - 2) < 1e-9 && out.lat > 1, JSON.stringify(out));
     }
 }

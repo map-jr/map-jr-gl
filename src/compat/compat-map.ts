@@ -391,6 +391,7 @@ export class Map extends CoreMap {
      */
     setTransformCameraUpdate(fn?: ((tr: CameraLike) => CameraChanges | undefined) | null) {
         this.cameraUpdate = typeof fn == 'function' ? fn : undefined;
+        this.ended = undefined;
         if (this.mainThread) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
         // (The function also runs before each move event, as in MapLibre GL JS, where it runs before the camera of a
         // move event is set: react-map-gl reads the camera of the event from what its function was given last.)
@@ -421,18 +422,30 @@ export class Map extends CoreMap {
     /**
      * With the worker renderer, the map goes to the camera that the function returns when a movement ends (#1962): a
      * controlled react-map-gl map whose `onMove` changed the camera calls `jumpTo` only while the map does not move.
+     * As in MapLibre GL JS, the map calls the function only when the camera changed: the `moveend` of that jump, and other
+     * `moveend` events at the same camera, do not call it again. A function that changes the camera on each call would
+     * otherwise jump without end (#3253).
      */
     private endCameraUpdate() {
-        const fn = this.cameraUpdate;
-        if (!fn || this.mainThread) return;
-        const c = this.getCenter(), t = {zoom: this.getZoom(), bearing: this.getBearing(), pitch: this.getPitch()};
+        const fn = this.cameraUpdate, cam = () => { const c = this.getCenter(); return [c.lng, c.lat, this.getZoom(), this.getBearing(), this.getPitch()]; };
+        if (!fn || this.mainThread || this.ending) return;
+        const now = cam(), [lng0, lat0, zoom, bearing, pitch] = now;
+        if (this.ended?.every((v, i) => v === now[i])) return;
+        this.ended = now;
         let r: CameraChanges | undefined;
-        try { r = fn({center: c, ...t, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}); } catch { return; }
+        try { r = fn({center: new LngLat(lng0, lat0), zoom, bearing, pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}); } catch { return; }
         if (!r || typeof r != 'object') return;
-        const [lng, lat] = r.center ? toLngLat(r.center as LngLatLike) : [c.lng, c.lat], far = (a: number | undefined, b: number) => typeof a == 'number' && Math.abs(a - b) > 1e-9;
-        if (far(lng, c.lng) || far(lat, c.lat) || far(r.zoom, t.zoom) || far(r.bearing, t.bearing) || far(r.pitch, t.pitch))
-            this.jumpTo({center: [lng, lat], zoom: r.zoom, bearing: r.bearing, pitch: r.pitch});
+        const [lng, lat] = r.center ? toLngLat(r.center as LngLatLike) : [lng0, lat0], far = (a: number | undefined, b: number) => typeof a == 'number' && Math.abs(a - b) > 1e-9;
+        if (!(far(lng, lng0) || far(lat, lat0) || far(r.zoom, zoom) || far(r.bearing, bearing) || far(r.pitch, pitch))) return;
+        // (The events of the jump fire during the call, or after it when a listener of other camera events calls this.)
+        this.ending = true;
+        try { this.jumpTo({center: [lng, lat], zoom: r.zoom, bearing: r.bearing, pitch: r.pitch}); } finally { this.ending = false; }
+        this.ended = cam();
     }
+    /** The camera at which `endCameraUpdate` last called the function, or the camera that it then went to. */
+    declare private ended?: number[];
+    /** True during the jump of `endCameraUpdate`. */
+    declare private ending?: boolean;
     /** The camera that the last frame drew after the function of `setTransformCameraUpdate` changed it. */
     declare private drawn?: number[];
     declare private cameraUpdate?: (tr: CameraLike) => CameraChanges | undefined;
