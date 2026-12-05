@@ -391,6 +391,9 @@ export class Map extends CoreMap {
      */
     setTransformCameraUpdate(fn?: ((tr: CameraLike) => CameraChanges | undefined) | null) {
         this.cameraUpdate = typeof fn == 'function' ? fn : undefined;
+        // (`target` stays: it belongs to the pending jump, and a page that sets the function again during that jump,
+        // in the function or in a listener of its events, would otherwise jump without end; #3253.)
+        this.called = undefined;
         if (this.mainThread) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
         // (The function also runs before each move event, as in MapLibre GL JS, where it runs before the camera of a
         // move event is set: react-map-gl reads the camera of the event from what its function was given last.)
@@ -401,12 +404,29 @@ export class Map extends CoreMap {
         }
         return this;
     }
+    /**
+     * The camera that the function of `setTransformCameraUpdate` returns, or undefined, with one warning per map, when
+     * the function throws or returns a camera with a field that is not a finite number: that camera never reaches the map.
+     */
+    private cameraResult(call: () => CameraChanges | undefined): CameraChanges | undefined {
+        let r: CameraChanges | undefined, bad = '';
+        try { r = call(); } catch (e) { bad = `threw ${e}`; }
+        if (!bad && r && typeof r == 'object') {
+            const c = r.center as {lng?: number; lat?: number; 0?: number; 1?: number} | undefined;
+            const [lng, lat] = c ? Array.isArray(c) ? [c[0], c[1]] : [c.lng, c.lat] : [0, 0];
+            const o = r as Record<string, unknown>;
+            if (!Number.isFinite(lng) || !Number.isFinite(lat) || ['zoom', 'bearing', 'pitch', 'roll'].some(k => o[k] !== undefined && !Number.isFinite(o[k]))) bad = 'returned a camera with a value that is not a finite number';
+        }
+        if (!bad) return r && typeof r == 'object' ? r : undefined;
+        if (!this.warned.has('camera-update-invalid')) { this.warned.add('camera-update-invalid'); console.warn(`[map-jr-gl] E3261 setTransformCameraUpdate: the function ${bad}. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.`); }
+        return undefined;
+    }
     /** The function that the engine calls before each frame: it applies the camera that the function of `setTransformCameraUpdate` returns. */
     private cameraFrame() {
         const fn = this.cameraUpdate;
         return fn ? (t: typeof this.tr) => {
-            const r = fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: this.getPadding(), elevation: t.elevation});
-            if (!r || typeof r != 'object') return;
+            const r = this.cameraResult(() => fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: this.getPadding(), elevation: t.elevation}));
+            if (!r) return;
             const c = r.center as LngLatLike | undefined;
             t.set(c ? toLngLat(c) : undefined, r.zoom, r.bearing, r.pitch, r.roll);
             this.drawn = [t.lng, t.lat, t.zoom, t.bearing, t.pitch];
@@ -421,18 +441,39 @@ export class Map extends CoreMap {
     /**
      * With the worker renderer, the map goes to the camera that the function returns when a movement ends (#1962): a
      * controlled react-map-gl map whose `onMove` changed the camera calls `jumpTo` only while the map does not move.
+     * The `moveend` of that jump does not call the function again: a function that changes the camera on each call
+     * would otherwise jump without end (#3253). Every other `moveend` applies the function, as MapLibre GL JS applies it
+     * at each change of the camera. The `moveend` takes what the function returned at the last `move` when the camera
+     * is the same, so that one `jumpTo` calls the function once before the map goes to the camera that it returns.
      */
     private endCameraUpdate() {
-        const fn = this.cameraUpdate;
-        if (!fn || this.mainThread) return;
-        const c = this.getCenter(), t = {zoom: this.getZoom(), bearing: this.getBearing(), pitch: this.getPitch()};
+        const fn = this.cameraUpdate, cam = () => { const c = this.getCenter(); return [c.lng, c.lat, this.getZoom(), this.getBearing(), this.getPitch()]; };
+        const now = cam(), same = (k?: unknown[] | null) => k && now.every((v, i) => v === k[i]), {target, called} = this;
+        // (A `moveend` during the jump at another camera than the one before it is the `moveend` of the jump.)
+        if (this.ending !== undefined) return void (same(this.ending) || (this.ending = null));
+        this.target = this.called = undefined;
+        if (!fn || this.mainThread || same(target)) return;
+        const [lng0, lat0, zoom, bearing, pitch] = now;
         let r: CameraChanges | undefined;
-        try { r = fn({center: c, ...t, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}); } catch { return; }
+        if (same(called)) r = called![5] as CameraChanges | undefined;
+        else r = this.cameraResult(() => fn({center: new LngLat(lng0, lat0), zoom, bearing, pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}));
         if (!r || typeof r != 'object') return;
-        const [lng, lat] = r.center ? toLngLat(r.center as LngLatLike) : [c.lng, c.lat], far = (a: number | undefined, b: number) => typeof a == 'number' && Math.abs(a - b) > 1e-9;
-        if (far(lng, c.lng) || far(lat, c.lat) || far(r.zoom, t.zoom) || far(r.bearing, t.bearing) || far(r.pitch, t.pitch))
-            this.jumpTo({center: [lng, lat], zoom: r.zoom, bearing: r.bearing, pitch: r.pitch});
+        const [lng, lat] = r.center ? toLngLat(r.center as LngLatLike) : [lng0, lat0], far = (a: number | undefined, b: number) => typeof a == 'number' && Math.abs(a - b) > 1e-9;
+        if (!(far(lng, lng0) || far(lat, lat0) || far(r.zoom, zoom) || far(r.bearing, bearing) || far(r.pitch, pitch))) return;
+        // (The events of the jump fire during the call, or after it when this runs in a listener of the events of a
+        // jump: then the next `moveend` at the camera of the jump is the one of the jump.)
+        this.ending = now;
+        try { this.jumpTo({center: [lng, lat], zoom: r.zoom, bearing: r.bearing, pitch: r.pitch}); } finally {
+            if (this.ending) this.target = cam();
+            this.ending = undefined;
+        }
     }
+    /** The camera of the jump of `endCameraUpdate` while its `moveend` has not fired yet. */
+    declare private target?: number[];
+    /** During the jump of `endCameraUpdate`, the camera before it, or null once the `moveend` of the jump fired. */
+    declare private ending?: number[] | null;
+    /** The camera of the last call of the function at a `move` event, and what the function returned. */
+    declare private called?: unknown[];
     /** The camera that the last frame drew after the function of `setTransformCameraUpdate` changed it. */
     declare private drawn?: number[];
     declare private cameraUpdate?: (tr: CameraLike) => CameraChanges | undefined;
@@ -446,8 +487,8 @@ export class Map extends CoreMap {
         // with the changed camera would replace that camera in react-map-gl.)
         if (this.mainThread && this.drawn?.every((v, i) => v === [now.lng, now.lat, now.zoom, now.bearing, now.pitch][i])) return;
         recent.unshift(now); recent.length = Math.min(recent.length, 8);
-        let r: CameraChanges | undefined;
-        try { r = fn({center, zoom: now.zoom, bearing: now.bearing, pitch: now.pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}); } catch { return; }
+        const r = this.cameraResult(() => fn({center, zoom: now.zoom, bearing: now.bearing, pitch: now.pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}));
+        if (!this.mainThread) this.called = [now.lng, now.lat, now.zoom, now.bearing, now.pitch, r];
         if (!__DEV__ || this.mainThread || !r || typeof r != 'object' || this.warned.has('setTransformCameraUpdate')) return;
         const c = r.center as {lng?: number; lat?: number} | number[] | undefined, lng = Array.isArray(c) ? c[0] : c?.lng, lat = Array.isArray(c) ? c[1] : c?.lat;
         const same = (a: number | undefined, b: number) => typeof a != 'number' || Math.abs(a - b) < 1e-9;

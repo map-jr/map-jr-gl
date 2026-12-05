@@ -2087,12 +2087,28 @@ The server render reads `viewPadding`, `renderWorldCopies`, `maxBounds` and `cen
 server render: <option> is <wrongValue>, which cannot be used. The view is drawn without it. Pass <expected>.
 ```
 
+## E3194
+
+`Warning` `Server renderer`
+
+```text
+server render: the server render draws a fill-extrusion layer as its flat footprint, without walls and a roof, and the map draws them in the browser. This warning is written once. Give the layer a "fill-extrusion-height" of 0 or hide it to write no warning.
+```
+
 ## E3203
 
 `Warning` `Server renderer`
 
 ```text
 server render: the image source "<source>" is not drawn, because the request for <url> found no image (HTTP 404 or 204). Check the "url" of the source.
+```
+
+## E3208
+
+`Warning` `Server renderer`
+
+```text
+server render: the server render draws 3D terrain as a flat map, and the map draws the terrain in the browser. This warning is written once. Without terrain (terrain: null), the render writes no warning.
 ```
 
 ## E3227
@@ -2119,6 +2135,22 @@ server render: the image "<image>" is drawn without <parts> of its SVG, because 
 
 ```text
 server render: the view needs more than the "maxTiles" of <maxTiles> tiles from the source "<source>". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).
+```
+
+## E3261
+
+`Warning` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E3261 https://map-jr.org/e/3261 bad=…
+```
+
+`Development build`
+
+```text
+setTransformCameraUpdate: the function <bad>. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.
 ```
 
 ## E10017
@@ -2703,6 +2735,18 @@ The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribu
 
 ```text
 <where>: ["get", "<property>"] has no value here. "<property>" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.
+```
+
+## E13208
+
+`Warning` `Server renderer`
+
+```text
+server render: the server render draws the projection "<known>" as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.
+```
+
+```text
+server render: the server render draws a projection of addProjection as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.
 ```
 
 ## E20017

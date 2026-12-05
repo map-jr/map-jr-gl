@@ -316,10 +316,12 @@ everything when it takes over in the browser.
 |---|---|
 | `hillshade`, `color-relief` and `heatmap` layers | Nothing for that layer. |
 | Lines with a `line-gap-width` above 0 | Nothing for that layer. |
-| 3D terrain | The layers on flat ground. |
+| 3D terrain (`terrain` of the style or of the options) | The layers on flat ground. |
+| The projections `globe`, `vertical-perspective`, `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
 | `raster` layers on a PMTiles archive (`url: "pmtiles://…"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
+| `fill-extrusion` layers with a height above 0 | The flat footprint, without walls and a roof. The first render with such a layer writes one warning (`E3194`) for the process. |
 | Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`) | Nothing for that layer. |
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
@@ -328,6 +330,20 @@ Each render writes one warning (`E2434`) for each layer that it leaves out becau
 when the layer is visible at the zoom of the render. The warning names the id of the layer. To leave such a layer
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
+
+The first render with 3D terrain writes one warning (`E3208`), and the first render in one of these projections
+writes one warning (`E13208`). Each warning is written once for the process. The map draws the terrain and the
+projection in the browser. The render writes no warning when it has no terrain (`terrain: null`) or the projection
+`{type: 'mercator'}`, which ask for the flat Mercator picture:
+
+| Function | What to write for the flat picture |
+|---|---|
+| `renderToSVG`, `renderToImage` | The option `terrain: null`, or a style with `projection: {type: 'mercator'}`. |
+| `renderFirstView` | The same, or the option `projection: {type: 'mercator'}`, which takes the place of the projection of the style. |
+| `renderElement` | Nothing: the description is that of the map. The warning is written once. |
+
+In `renderFirstView` with the `terrain` and `globe` controls, these options also change the state that the buttons show,
+so the buttons change when the map takes over.
 
 ### Lines with `line-gradient`
 
@@ -414,7 +430,7 @@ The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 | `locale` | `Record<string, string>` | | The texts of the controls, as `locale` of the description. It has an effect with `controls`. |
 | `nonce` | `string` | | The nonce of a Content Security Policy with `style-src 'nonce-…'`. The position and size of the first view are rules of a style sheet that has it, not `style` attributes. |
 | `minZoom`, `maxZoom` | `number` | `-2`, `22` | The limits of the zoom of the description. At a limit, the zoom button is disabled with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. |
-| `projection` | `{type?: string}` | | The projection of the description. With `{type: 'globe'}`, the globe control is on. It has an effect with `controls`. |
+| `projection` | `{type?: string}` | | The projection of the description. With `{type: 'globe'}`, the globe control is on. It has an effect with `controls` and on the warning `E13208`. The render is in Mercator. |
 | `attributionOptions` | `{compact?: boolean; customAttribution?: string \| string[]}` | | The options of the attribution, as `attribution` of the description. It has an effect with `controls`. |
 | `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the picture, the attribution and the controls follow it. |
 
