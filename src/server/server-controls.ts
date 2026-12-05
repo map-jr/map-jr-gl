@@ -74,17 +74,27 @@ export function darkScope(selector: string): {attr: string; at: string; out: str
 // `map-jr-dark` gets a copy for the class `map-jr-auto` inside `@media (prefers-color-scheme:dark)`, because a style sheet
 // cannot set a class from the media query as the map in the browser does. With `darkModeSelector`, the copy selects the layer
 // inside an element that matches the selector (`at` of `darkScope`), and it is made for each call, because it holds the selector.
-let sheet: string | undefined, autoSheet: string | undefined;
+// The sheet has three layers, declared in this order by each first view: the light rules of the controls, their dark rules (all of
+// zero specificity, so only their order decides) and the glass rules, which select the dark scheme by nesting. A later first view
+// repeats the sheet, and without layers its light rules come after the dark rules of an earlier one and win over them (#3231).
+let sheet: string[] | undefined, autoSheet: string[] | undefined;
+const DARK_LINE = /^(@media \(hover:hover\)\{)?:where\(\.map-jr-dark\)/;
+const LAYERS = '@layer map-jr-ssr-light,map-jr-ssr-dark,map-jr-ssr-glass;';
 function sheets(auto: boolean, at?: string): string {
-    sheet ??= (CONTROL_CSS + GLASS_CSS + LAST_CSS).replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map(l => l.trim()).filter(Boolean).join('\n');
-    if (!auto) return sheet;
+    if (!sheet) {
+        const lines = (CONTROL_CSS + GLASS_CSS + LAST_CSS).replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map(l => l.trim()).filter(Boolean);
+        const first = lines.findIndex(l => DARK_LINE.test(l)), end = lines.findLastIndex(l => DARK_LINE.test(l)) + 1;
+        sheet = [lines.slice(0, first).join('\n'), lines.slice(first, end).join('\n'), lines.slice(end).join('\n')];
+    }
+    const wrap = (parts: string[]) => `${LAYERS}\n${['light', 'dark', 'glass'].map((n, i) => `@layer map-jr-ssr-${n}{\n${parts[i]}\n}`).join('\n')}`;
+    if (!auto) return wrap(sheet);
     // (The replacement is a function: a selector such as `[class$='dark']` has a `$` that a replacement string reads as a pattern.)
     // (A nested rule `&.map-jr-dark` becomes `:is(<selector>) &[data-map-jr-dark="…"]`: the `&` goes before the last `[`, which is
     // the attribute, since the selector can have a ` [` of its own.)
     const copy = (rule: string, from: string, to?: string) => to ? rule.replaceAll(from, () => to) : `@media (prefers-color-scheme:dark){${rule.replaceAll('.map-jr-dark', '.map-jr-auto')}}`;
-    const make = () => sheet!.split('\n').map(line => /^(@media \(hover:hover\)\{)?:where\(\.map-jr-dark\)/.test(line) ? `${line}\n${copy(line, '.map-jr-dark', at)}`
-        : line.replace(/&\.map-jr-dark\{[^}]*\}/, m => m + copy(m, '&.map-jr-dark', at && at.replace(/ \[(?=[^[]*$)/, ' &[')))).join('\n');
-    return at ? make() : autoSheet ??= make();
+    const make = () => wrap(sheet!.map(part => part.split('\n').map(line => DARK_LINE.test(line) ? `${line}\n${copy(line, '.map-jr-dark', at)}`
+        : line.replace(/&\.map-jr-dark\{[^}]*\}/, m => m + copy(m, '&.map-jr-dark', at && at.replace(/ \[(?=[^[]*$)/, ' &[')))).join('\n')));
+    return at ? make() : (autoSheet ??= [make()])[0];
 }
 
 /** The style sheet and the layer of controls for the first view: both carry `data-map-jr-ssr`, so the map removes them when it takes over. */

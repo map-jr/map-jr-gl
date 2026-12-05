@@ -398,6 +398,32 @@ try {
             JSON.stringify(seen.light) === JSON.stringify(want('lll')) && JSON.stringify(seen.dark) === JSON.stringify(want('ddd')), JSON.stringify(seen));
     }
 
+    // A later first view with controls repeats the style sheet of the controls, and its light rules must not win over the dark rules of an
+    // earlier one: each first view keeps its own scheme, in the order dark then light and selector then another selector (#3231).
+    {
+        const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f0f0f0'}}]};
+        const view = async options => (await renderFirstView({style, center: [0, 0], zoom: 2, width: 300, height: 120, attribution: false, controls: [navigation()], ...options})).html;
+        const dark = await view({colorScheme: 'dark'}), light = await view({colorScheme: 'light'}), auto = await view({colorScheme: 'auto'});
+        const a = await view({colorScheme: 'auto', darkModeSelector: '.a'}), b = await view({colorScheme: 'auto', darkModeSelector: '.b'});
+        // (Each entry is the class of the wrapper, the first view in it and the scheme that it must show.)
+        const boxes = [['', dark, 'd'], ['', light, 'l'], ['', light, 'l'], ['', dark, 'd'], ['', auto, 'AUTO'], ['', light, 'l'], ['a', a, 'd'], ['a', b, 'l'], ['b', a, 'l'], ['b', b, 'd'], ['', a, 'l'], ['', b, 'l']];
+        const seen = {};
+        for (const scheme of ['light', 'dark']) {
+            const p = await browser.newPage({viewport: {width: 400, height: 1700}, colorScheme: scheme, javaScriptEnabled: false});
+            await p.setContent(`<body style="margin:0">${boxes.map(([c, v]) => `<div class="${c}"><div style="position:relative;width:300px;height:120px;margin-bottom:10px">${v}</div></div>`).join('')}</body>`);
+            // `d` for light text on a dark group of buttons, `l` for dark text on a light one, `x` for a mix.
+            seen[scheme] = await p.evaluate(() => [...document.body.children].map(el => {
+                const lum = css => { const m = css.match(/[\d.]+/g).map(Number); return (m[0] + m[1] + m[2]) / 3; };
+                const text = lum(getComputedStyle(el.querySelector('.map-jr-ctrl')).color) > 128, back = lum(getComputedStyle(el.querySelector('.map-jr-ctrl-group')).backgroundColor) < 128;
+                return text === back ? (text ? 'd' : 'l') : 'x';
+            }));
+            await p.close();
+        }
+        const want = browserTone => boxes.map(([, , w]) => w === 'AUTO' ? browserTone : w);
+        check('browser: a first view with controls keeps its own scheme after an earlier first view with another scheme or another darkModeSelector on the page (dark then light, selector then selector)',
+            JSON.stringify(seen.light) === JSON.stringify(want('l')) && JSON.stringify(seen.dark) === JSON.stringify(want('d')), JSON.stringify(seen));
+    }
+
     // The first view of 200 by 200 in elements of another shape and size: drawn at 1:1 and centered, cropped by a smaller
     // element, and scaled up as little as covers a larger one, with no band of the page and no overflow (#1427).
     // With `bounds` the map fits them to the element, so the first view is scaled as the fit is: the bounds of 40 by 20 degrees
