@@ -390,11 +390,14 @@ export class Map extends CoreMap {
      * not apply what the function returns during a movement, goes to that camera when the movement ends, and warns once when the function changes the camera.
      */
     setTransformCameraUpdate(fn?: ((tr: CameraLike) => CameraChanges | undefined) | null) {
+        const had = !!this.cameraUpdate;
         this.cameraUpdate = typeof fn == 'function' ? fn : undefined;
         // (`target` stays: it belongs to the pending jump, and a page that sets the function again during that jump,
         // in the function or in a listener of its events, would otherwise jump without end; #3253.)
         this.called = undefined;
-        if (this.mainThread) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
+        // (The engine calls a function that reads the current one, and a new function is posted only when the map gains or loses its
+        // function: a post would draw the map again, and a page that sets the function in a `moveend` listener would move without end; #3263.)
+        if (this.mainThread && had !== !!this.cameraUpdate) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
         // (The function also runs before each move event, as in MapLibre GL JS, where it runs before the camera of a
         // move event is set: react-map-gl reads the camera of the event from what its function was given last.)
         if (this.cameraUpdate && !this.recent) {
@@ -423,8 +426,9 @@ export class Map extends CoreMap {
     }
     /** The function that the engine calls before each frame: it applies the camera that the function of `setTransformCameraUpdate` returns. */
     private cameraFrame() {
-        const fn = this.cameraUpdate;
-        return fn ? (t: typeof this.tr) => {
+        return this.cameraUpdate ? (t: typeof this.tr) => {
+            const fn = this.cameraUpdate;
+            if (!fn) return;
             const r = this.cameraResult(() => fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: this.getPadding(), elevation: t.elevation}));
             if (!r) return;
             const c = r.center as LngLatLike | undefined;
