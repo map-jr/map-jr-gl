@@ -22,10 +22,11 @@ export interface Debug {
 // Lines and rings in pixels of the screen, in premultiplied colors. A vertex of a ring has its offset from the center
 // of the circle and the radius (`a_ring`): the fragment is drawn where its distance from the center is near the radius,
 // as in the program `collisionCircle` of MapLibre GL JS. A vertex of a line has a radius of 0, and all of it is drawn.
-SHADERS.debug = [`L(0) vec2 a_pos; L(1) vec4 a_color; L(2) vec3 a_ring; uniform vec2 u_view; out vec4 v_color; out vec3 v_ring;
+/** Adds the program `debug` to `SHADERS` (see `part()`; #3284). */
+export const registerShaders = () => { SHADERS.debug = [`L(0) vec2 a_pos; L(1) vec4 a_color; L(2) vec3 a_ring; uniform vec2 u_view; out vec4 v_color; out vec3 v_ring;
 void main() { v_color = a_color; v_ring = a_ring; gl_Position = vec4(a_pos / u_view * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0); }`,
 `in vec4 v_color; in vec3 v_ring; out vec4 o;
-void main() { o = v_color * smoothstep(-0.9, 0.0, -abs(length(v_ring.xy) - v_ring.z)); }`];
+void main() { o = v_color * smoothstep(-0.9, 0.0, -abs(length(v_ring.xy) - v_ring.z)); }`]; };
 
 /**
  * The fragment shader `fs` for the overdraw view: each fragment that it draws is white, which the blend of `begin` adds
