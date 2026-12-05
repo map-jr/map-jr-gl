@@ -21,34 +21,44 @@ const linecap = (cap: string | undefined, dash: unknown) => cap === 'round' || c
  * Path data for one feature, or '' when nothing of it would be visible. `box` is the viewport in path units;
  * `minSize` and `tol` (path units) drop features and vertices too small to see at this scale. Without `P`, a path unit
  * is `Q` tile units; `P` puts the points of a ring (tile units) on the screen of a tilted view instead (see `cut`).
+ * `G` gets the points of each ring that is visible (tile units, after `line-offset`).
  */
-function pathData(b: Batch, f: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, off = 0, P?: (pts: number[], close: boolean) => number[][]): string {
+function pathData(b: Batch, f: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, off = 0, P?: (pts: number[], close: boolean) => number[][], G?: (pts: number[]) => void): string {
     const {ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1;
     let d = '';
     for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) {
         const start = r ? ringEnds[r - 1] : 0, end = ringEnds[r], src = off ? offsetLine(b.geom.coords, start, end, k, off) : b.geom.coords, pts: number[] = [];
         for (let i = start; i < end; i++) pts.push(src[i * 2] * k, src[i * 2 + 1] * k);
-        for (const q of P ? P(pts, close) : [pts.map(v => v / Q)]) {
-            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-            for (let i = 0; i < q.length; i += 2) {
-                const x = q[i], y = q[i + 1];
-                if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-            }
-            if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) continue;
-            let px = 0, py = 0, ring = '', n = 0, len = 0, sx = 0, sy = 0, ax = 0, ay = 0, bx = 0, by = 0;
-            for (let i = 0; i < q.length; i += 2) {
-                const x = Math.round(q[i]), y = Math.round(q[i + 1]);
-                if (!i) { ring = `M${x} ${y}`; n = 1; } else if (i === q.length - 2 ? (x !== px || y !== py) : Math.abs(x - px) + Math.abs(y - py) > tol) {
-                    const dx = x - px, dy = y - py;
-                    ring += dy === 0 ? `h${dx}` : dx === 0 ? `v${dy}` : `l${dx} ${dy}`;
-                    if (n++ === 1) { sx = px; sy = py; ax = x; ay = y; }
-                    len += Math.hypot(dx, dy); bx = px; by = py;
-                } else continue;
-                px = x; py = y;
-            }
-            if (n >= (close ? 3 : 2)) d += close ? ring + 'z' : ring;
-            if (cap && n >= 2 && !close) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
+        const s = ringPath(pts, close, box, minSize, tol, cap, P);
+        d += s;
+        if (s) G?.(pts);
+    }
+    return d;
+}
+
+/** The path data of one ring (tile units), as `pathData` describes it. */
+function ringPath(pts: number[], close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, P?: (pts: number[], close: boolean) => number[][]): string {
+    let d = '';
+    for (const q of P ? P(pts, close) : [pts.map(v => v / Q)]) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let i = 0; i < q.length; i += 2) {
+            const x = q[i], y = q[i + 1];
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
         }
+        if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) continue;
+        let px = 0, py = 0, ring = '', n = 0, len = 0, sx = 0, sy = 0, ax = 0, ay = 0, bx = 0, by = 0;
+        for (let i = 0; i < q.length; i += 2) {
+            const x = Math.round(q[i]), y = Math.round(q[i + 1]);
+            if (!i) { ring = `M${x} ${y}`; n = 1; } else if (i === q.length - 2 ? (x !== px || y !== py) : Math.abs(x - px) + Math.abs(y - py) > tol) {
+                const dx = x - px, dy = y - py;
+                ring += dy === 0 ? `h${dx}` : dx === 0 ? `v${dy}` : `l${dx} ${dy}`;
+                if (n++ === 1) { sx = px; sy = py; ax = x; ay = y; }
+                len += Math.hypot(dx, dy); bx = px; by = py;
+            } else continue;
+            px = x; py = y;
+        }
+        if (n >= (close ? 3 : 2)) d += close ? ring + 'z' : ring;
+        if (cap && n >= 2 && !close) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
     }
     return d;
 }
@@ -99,8 +109,11 @@ function offsetLine(coords: ArrayLike<number>, start: number, end: number, k: nu
     return out;
 }
 
-/** The extra length of a square cap (path units), the dash pattern in pixels, pixels for each path unit, and the extension paths. */
-interface Cap {half: number; pat: number[]; px: number; e: string}
+/**
+ * The extra length of a square cap (path units), the dash pattern in pixels, pixels for each path unit, and the extension
+ * paths. `x` leaves out the start (1) or the end (2), and `o` is the dash offset in pixels.
+ */
+interface Cap {half: number; pat: number[]; px: number; e: string; x?: number; o?: number}
 
 /**
  * MapLibre GL JS extends the two ends of a line with a square cap by half the width, and draws the dashes with butt
@@ -113,9 +126,9 @@ function capEnds(c: Cap, sx: number, sy: number, ax: number, ay: number, bx: num
         return `M${+(x + (x - tx) * c.half / l).toFixed(2)} ${+(y + (y - ty) * c.half / l).toFixed(2)}L${x} ${y}`;
     };
     const pat = c.pat.length % 2 ? [...c.pat, ...c.pat] : c.pat, period = pat.reduce((t, v) => t + v, 0);
-    let at = period > 0 ? len * c.px % period : 0, i = 0;
+    let at = period > 0 ? (len * c.px + (c.o || 0)) % period : 0, i = 0;
     while (i < pat.length - 1 && at >= pat[i]) at -= pat[i++];
-    return seg(sx, sy, ax, ay) + (i % 2 ? '' : seg(ex, ey, bx, by));
+    return (c.x! & 1 ? '' : seg(sx, sy, ax, ay)) + (c.x! & 2 || i % 2 ? '' : seg(ex, ey, bx, by));
 }
 
 export interface SVGScene {
@@ -150,6 +163,22 @@ const padOf = (m: number[]) => +(1 / (Math.hypot(m[0], m[1]) * Q || 1)).toFixed(
 
 /** An SVG document in parts: the open tag of the root, each definition of `<defs>` (its open tag has the `id`), and the markup after `<defs>`. */
 export interface SVGParts {open: string; defs: string[]; body: string}
+
+/**
+ * `svg` with `prefix` before each id that its tags define (`id="…"`) and each one that they or a `<style>` element refer to
+ * (`url(#…)`, `href="#…"`, `xlink:href="#…"`), so that the ids of two images, or of two maps on one page, do not
+ * collide (#3188). The text of other elements and comments stay as they are. It only inserts the prefix, which has no
+ * quote, so no id or reference leaves its attribute, and no comment ends sooner (`<!-- id=->`). Its time is linear in the
+ * length (a `<` without `>` is one token to the end).
+ */
+export function scopeIds(svg: string, prefix: string): string {
+    let css = false;
+    return svg.replace(/<!--[\s\S]*?(?:-->|$)|<[^>]*>?|[^<]+/g, t => {
+        if (t.startsWith('<!--')) return t;
+        if (/^<\/?style\b/i.test(t)) css = t[1] !== '/' && !t.endsWith('/>');
+        return t[0] === '<' || css ? t.replace(/\sid\s*=\s*["']?|url\(\s*(?:["']|&quot;|&#3[49];)?#|\s(?:xlink:)?href\s*=\s*["']?#/g, m => m + prefix) : t;
+    });
+}
 
 /** The document of the parts. */
 export const joinSVG = (p: SVGParts) => `${p.open}<defs>${p.defs.join('')}</defs>${p.body}</svg>`;
@@ -186,7 +215,8 @@ export function svgParts(s: SVGScene): SVGParts {
         : a ? ` transform="rotate(${num(a * 180 / Math.PI)} ${num(x)} ${num(y)})"` : '';
     // An icon is the image of `images` as a vector symbol, or its part of a sheet of the sprite.
     const ids = new Map<string, string>(), sheets = new Set<number>();
-    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string) => {
+    // (`fx`: the attributes of the look of the icon, `filter` and `opacity`.)
+    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '') => {
         const img = s.images?.get(name), sp = s.sprite;
         const at = `x="${num(x - w / 2)}" y="${num(y - h / 2)}" width="${num(w)}" height="${num(h)}"`;
         if (img && !sprite) {
@@ -197,19 +227,50 @@ export function svgParts(s: SVGScene): SVGParts {
                 // E3227: An image of `images` or of the style can come from another party, and the server render goes into a page,
                 // so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
                 if (left.size) console.warn(`[map-jr-gl] E3227 server render: the image "${image}" is drawn without ${parts} of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.`);
-                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${drawn}</symbol>`);
+                // (Then the ids that `cleanSVG` keeps, and their references, start with the id of the symbol, `i0-`, as `mergeSchemes` expects (#3188).
+                // `cleanSVG` goes first: it decides which ids and references stay, and writes them in one form, so a reference to an id that
+                // it left out gets the prefix too and reaches no other image.)
+                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${scopeIds(drawn, id + '-')}</symbol>`);
             }
-            body.push(`<use href="#${id}" ${at}${rot}/>`);
+            body.push(`<use href="#${id}" ${at}${rot}${fx}/>`);
         } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {
             // (One image for each sheet that an icon uses: `sprite`, and `sprite-1` and so on for the other sheets.)
             const n = sp.icons[name]?.sheet ?? 0, id = n ? 'sprite-' + n : 'sprite';
             if (!sheets.has(n)) { sheets.add(n); const sheet = sp.sheets?.[n] ?? sp; defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}" width="${sheet.width}" height="${sheet.height}"/>`); }
-            body.push(`<svg ${at} viewBox="${rect.join(' ')}" preserveAspectRatio="none"${rot}><use href="#${id}"/></svg>`);
+            body.push(`<svg ${at} viewBox="${rect.join(' ')}" preserveAspectRatio="none"${rot}><use href="#${id}"${fx}/></svg>`);
         }
     };
     // The icons and then the text of the labels of one symbol layer, as MapLibre GL JS draws a symbol layer.
-    const symbols = (labels: Placed[]) => {
-        for (const {icon: i} of labels) if (i && (i.custom ? s.images?.has(i.name) : s.sprite)) put(i.name, !i.custom, i.custom ? undefined : i.rect, i.x, i.y, i.w, i.h, turn(i.x, i.y, i.angle, i.frame));
+    // A distance-field icon goes through a filter that cuts the field at its edge in the icon color, over its halo, which
+    // is the field cut further out, as the map draws it (see the shader `sprite`). One filter for each look.
+    const filters = new Map<string, string>();
+    const symbols = (labels: Placed[], L?: CompiledLayer) => {
+        // (A paint value that is the same for the whole layer is in the layer; a value for each feature is in the label.)
+        const at = <T>(q: CompiledLayer['p'][string] | undefined, v: T) => (q && !q.dd ? q.eval(zoom) : v) as T;
+        for (const {icon: i, src} of labels) {
+            const o = i ? i.opacity * at(L?.p.iconOpacity, 1) : 0;
+            if (!i || !(o > 0) || !(i.custom ? s.images?.has(i.name) : s.sprite)) continue;
+            let fx = alpha('opacity', o);
+            if (i.color) {
+                // (`edge` is a level of the field, and `g` is half the ramp of the edge, about one device pixel: one pixel of
+                // the image is an eighth of the field, and the @2x sheet of `highDensity` is for two device pixels to a CSS
+                // pixel. A color with alpha is the cut field times the alpha.)
+                const ic = src.icon!, color = at(L?.p.iconColor, i.color), hc = at(L?.p.iconHalo, ic.halo), hw = at(L?.p.iconHaloWidth, ic.haloWidth), g = Math.max(0.0875 / i.k / (s.sprite?.icons[i.name]?.pixelRatio ?? 1), 0.01);
+                const pass = (c: number[], edge: number, g: number, src: string, out: string) => {
+                    const k = 0.5 / g, a = c[3] < 1;
+                    return `<feColorMatrix${src}${a ? '' : out} values="0 0 0 0 ${num(c[0])} 0 0 0 0 ${num(c[1])} 0 0 0 0 ${num(c[2])} 0 0 0 ${num(k)} ${num(0.5 - edge * k)}"/>` +
+                        (a ? `<feComponentTransfer${out}><feFuncA type="linear" slope="${num(c[3])}"/></feComponentTransfer>` : '');
+                };
+                const look = hw > 0 && hc[3] > 0
+                    ? pass(hc, 0.75 - Math.min(0.7, hw / i.k / 8), g + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / i.k / 8), '', ' result="h"') +
+                        pass(color, 0.75, g, ' in="SourceGraphic"', '') + '<feMerge><feMergeNode in="h"/><feMergeNode/></feMerge>'
+                    : pass(color, 0.75, g, '', '');
+                let id = filters.get(look);
+                if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB">${look}</filter>`); }
+                fx += ` filter="url(#${id})"`;
+            }
+            put(i.name, !i.custom, i.custom ? undefined : i.rect, i.x, i.y, i.w, i.h, turn(i.x, i.y, i.angle, i.frame), fx);
+        }
 
         if (labels.some(l => l.shaped)) {
             body.push(`<g font-family="${escapeXML(s.fontFamily)}" text-anchor="middle" paint-order="stroke" stroke-linejoin="round">`);
@@ -272,7 +333,7 @@ export function svgParts(s: SVGScene): SVGParts {
     const hollow = new Set<string>();
     for (const L of s.layers) {
         marks.push([L.id, body.length]);
-        if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? []); byLayer.delete(L.id); continue; }
+        if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
         if (L.type === 'hillshade' || L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
         const p = L.p, opacity = p.opacity.dd ? 1 : p.opacity.eval(zoom);
@@ -285,7 +346,7 @@ export function svgParts(s: SVGScene): SVGParts {
             continue;
         }
         // A layer that draws nothing at this zoom writes nothing (a data-driven value is checked per feature below).
-        if (opacity <= 0 && L.type !== 'circle' || L.type === 'line' && (!p.width.dd && p.width.eval(zoom) <= 0 || uniform && uniform[3] <= 0)) continue;
+        if (opacity <= 0 && L.type !== 'circle' || L.type === 'line' && (!p.width.dd && p.width.eval(zoom) <= 0 || uniform && uniform[3] <= 0 && !L.ramp)) continue;
         if (L.type === 'fill' && uniform && uniform[3] <= 0 && !p.outline?.dd && !((p.outline?.eval(zoom) as RGBA | undefined)?.[3]! > 0)) continue;
         const pixelated = L.type === 'raster' && (p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
         const pic = s.pictures?.get(L.source!);
@@ -375,23 +436,76 @@ export function svgParts(s: SVGScene): SVGParts {
                 const box = [Math.min(...corners.map(p => p[0])) - pad, Math.min(...corners.map(p => p[1])) - pad,
                     Math.max(...corners.map(p => p[0])) + pad, Math.max(...corners.map(p => p[1])) + pad];
                 const minSize = (L.ssr?.minSize ?? 0.8) * unitsPerPx, tol = (L.ssr?.simplify ?? 0.6) * unitsPerPx;
+                const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close) : undefined;
+                // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
+                // paths of each line are written (`gp`) before the next line, so that a line is drawn over the lines before it,
+                // as in the map.
+                const gm = new Map<string, [number, string]>(), gp: string[] = [];
+                const flush = () => {
+                    for (const [attrs, [, d]] of [...gm].sort((x, y) => x[1][0] - y[1][0])) gp.push(`<path ${attrs} vector-effect="non-scaling-stroke" d="${d}"/>`);
+                    gm.clear();
+                };
                 for (let f = 0; f < n; f++) {
                     const [col, a] = styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
-                    if (fill ? a <= 0 && !outline : a <= 0 || w <= 0) continue;
+                    if (fill ? a <= 0 && !outline : a <= 0 && !L.ramp || w <= 0) continue;
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
-                    const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap;
+                    const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
+                    const pat = dash ? dash.map(d => d * Math.max(w, 0.5)) : [], da = dash ? ` stroke-dasharray="${pat.map(num).join(' ')}"` : '';
+                    const sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}`;
+                    if (b.progress && L.ramp) {
+                        // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
+                        // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces
+                        // are drawn in the order of the gradient. A piece of a smooth gradient after the first starts a line width
+                        // (at least 4 pixels, at most half the piece before) before its cut, so that it draws the join and no seam
+                        // shows; a piece of a `step` gradient starts at its stop, and the piece before it runs on 1 pixel under it.
+                        // The pieces of one color of a line share a path. The opacity of the layer is on the group of the tile, so
+                        // that the line is not darker where pieces overlap. The pieces have butt ends, the cap of the layer is a path
+                        // of its own at the two ends of the line (as `capEnds` writes it), and the dashes run on from piece to piece.
+                        const {ramp, steps} = L, from = b.progress[f * 2], span = b.progress[f * 2 + 1] - from, sc = it.scale;
+                        const minLen = Math.max(4, 2 / unitsPerPx) / sc, lead = Math.max(w, 4, 2 / unitsPerPx) / sc;
+                        // The number of stops at or before `t` (a binary search).
+                        const idx = (t: number) => { let lo = 0, hi = steps!.length; while (lo < hi) { const c = lo + hi >> 1; if (steps![c] <= t) lo = c + 1; else hi = c; } return lo; };
+                        pathData(b, f, false, box, minSize, tol, undefined, off, P, pts => {
+                            const m = pts.length / 2, cum = [0];
+                            for (let i = 1; i < m; i++) cum.push(cum[i - 1] + Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]));
+                            const total = cum[m - 1], gap = Math.max(minLen, total / 64 / span), prog = (d: number) => from + span * d / total;
+                            // The points of the ring from the distance `s` to `e` along it.
+                            const part = (s: number, e: number) => {
+                                const o: number[] = [];
+                                for (let i = 0; i < m - 1; i++) if (cum[i + 1] >= s && cum[i] <= e) {
+                                    for (const d of o.length ? [Math.min(e, cum[i + 1])] : [Math.max(s, cum[i]), Math.min(e, cum[i + 1])]) {
+                                        const u = (d - cum[i]) / (cum[i + 1] - cum[i] || 1);
+                                        o.push(pts[i * 2] + (pts[i * 2 + 2] - pts[i * 2]) * u, pts[i * 2 + 1] + (pts[i * 2 + 3] - pts[i * 2 + 1]) * u);
+                                    }
+                                }
+                                return o;
+                            };
+                            for (let d = 0, e = 0, c = 0; d < total; c = d, d = e) {
+                                e = d + gap;
+                                if (steps) { const t = steps[idx(prog(e))]; e = t === undefined ? total : (t - from) / span * total; }
+                                if (!(total - e >= minLen)) e = total;
+                                const s = steps ? d : d && d - Math.min(lead, (d - c) / 2), t = prog((d + e) / 2), i = steps ? idx(t) - 1 : Math.round(t * 255), ra = ramp![i * 4 + 3];
+                                const cp = fc! > 'r' && (!d || e >= total) ? {half: fc! < 's' ? 0.01 : w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', x: (d ? 1 : 0) + (e < total ? 2 : 0), o: s * sc} : undefined;
+                                const q = ringPath(part(s, steps && e < total ? e + 1 / sc : e), false, box, 0, tol, cp, P), k0 = sk(hex([0, 1, 2].map(k => ramp![i * 4 + k] / ra)), ra / 255);
+                                const add = (key: string, d: string) => d && ra && gm.set(key, [gm.get(key)?.[0] ?? t, (gm.get(key)?.[1] ?? '') + d]);
+                                add(k0 + (da ? da + ` stroke-dashoffset="${num(s * sc)}"` : ''), q);
+                                add(k0 + (fc! < 's' ? ' stroke-linecap="round"' : ''), cp?.e ?? '');
+                            }
+                        });
+                        flush();
+                        continue;
+                    }
                     const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}`
-                        : `stroke="${col}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}` +
-                            (dash ? ` stroke-dasharray="${dash.map(d => num(d * Math.max(w, 0.5))).join(' ')}"` : '') + (b.caps && !dash ? linecap(fc, dash) : '');
-                    const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat: dash.map(d => d * Math.max(w, 0.5)), px: 1 / unitsPerPx, e: ''} : undefined;
-                    const d = pathData(b, f, fill, box, minSize, tol, cap, fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale, tilt ? (pts, close) => cut(tr, it.id, pts, close) : undefined);
+                        : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
+                    const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
+                    const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
-                    if (cap?.e) { const k2 = `stroke="${col}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}`; groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
+                    if (cap?.e) { const k2 = sk(col, a); groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
                 }
-                if (!groups.size) continue;
+                if (!groups.size && !gp.length) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
-                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}>`);
+                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
                 else if (d) body.push(`<path ${attrs}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');

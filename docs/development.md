@@ -154,7 +154,11 @@ A test can script the map: `metadata.test.operations` of its style is a list of 
 the name of a method of the map with its arguments, or one of the words in the table below. The run applies them
 after the first `idle` event, in the order and with the arguments of the test harness of MapLibre GL JS
 (`applyOperations` in `test/integration/render/render.test.ts` of the checkout in `.cache/maplibre-gl-js`). It then
-lets the map draw two frames and takes the image.
+lets the map draw two frames, draws one more frame, and reads the pixels of that frame with `gl.readPixels` in its
+`render` event (#3130). MapLibre's harness also reads with `gl.readPixels`, but it reads once after the operations,
+from a canvas with `preserveDrawingBuffer`. This library does not take that option, and the browser can clear the
+drawing buffer once a frame is shown, so the run reads in the `render` event, which comes in the same task as the
+frame.
 
 | Operation | What the run does |
 |---|---|
@@ -168,7 +172,21 @@ lets the map draw two frames and takes the image.
 
 A test with `metadata.test.pixelRatio` runs in a page that has this device pixel ratio, and the map gets the option
 `pixelRatio`. The run compares at the size of the expected image, which is the size of the test times the pixel
-ratio.
+ratio. A test with `metadata.test.antialias` gets that value in `canvasContextAttributes.antialias`.
+
+The run measures the pixels in two ways (`test/conformance/render-compare.mjs`):
+
+| Measure | How it counts |
+|---|---|
+| The status | The image and the expected image lie on white, and each pixel whose color differs noticeably counts (the color distance of pixelmatch at 0.1285). The share of those pixels gives `match`, `near` or `differ`. |
+| MapLibre's criterion | pixelmatch 8 compares the colors with their alpha at the test's `threshold` (0.1285 by default) and does not count anti-aliased pixels. The test passes when the share of pixels that it counts is at most the test's `allowed` (0.00025 by default), as in MapLibre's harness. |
+
+The run prints the count of the tests that pass by MapLibre's criterion in a line that starts with
+`By MapLibre's criterion`. With `--list`, each line also has the share by MapLibre's criterion. A run with
+`--maplibre` draws the same tests with MapLibre GL JS (the version in `node_modules`, 6.20) in the same harness. The
+tests come from the same checkout (MapLibre GL JS 6.17.0, the commit `a5b3ed02` of `maplibre-checkout.mjs`). It runs with the
+map options of MapLibre's harness and the glyph files of the tests, and prints its count by the same criterion. That
+run does not compare with `render-tests.json` and does not write it.
 
 The run prints the count of the skipped tests for each reason in a line that starts with `Skipped, by reason:`.
 
@@ -193,6 +211,7 @@ line from `near` to `differ` that moves by at most 0.5 points, is in "Branches, 
 | File | Content |
 |---|---|
 | `render-tests.json` | The status of each test, sorted by id and without percentages, one line for each test. Its diff shows the tests that changed. `pnpm status` computes the totals from it and from the labels: the row "the same" of the table in the README is the count of `match`, the row "the same or near" counts `match` and `near`, and the total is the count of the tests that ran. `docs/status.json` has the other counts (`renderTests`). |
+| `render-pass.json` | Whether each test passes by MapLibre's criterion (`pass`, `fail`, `error` or `skipped`), in the column `map-jr-gl` for this library and `maplibre-gl` for MapLibre GL JS. Only a full run with `--write` on the Chromium that Playwright pins writes it, and it writes the column of the library that ran. No check reads it, and `pnpm status` does not count it. |
 
 Each run also prints a line that starts with `CHANGED:` for a test whose status is not the status in
 `render-tests.json`. Before it counts, the run runs each such test again alone when at most 50 tests changed, because four

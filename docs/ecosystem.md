@@ -43,7 +43,7 @@ it reads the private `map.transform` of MapLibre GL JS, which the compat map has
 These plugins were run with this library in a browser by `node test/conformance/plugins.mjs --write`. Each one has a
 short scenario in `test/conformance/plugins/`. The plugin imports `maplibre-gl` and gets this library.
 
-**26 of 29 scenarios pass.**
+**27 of 29 scenarios pass.**
 
 | Scenario | Plugin | Result |
 |---:|---|---|
@@ -56,7 +56,7 @@ short scenario in `test/conformance/plugins/`. The plugin imports `maplibre-gl` 
 | 7 | @maplibre/maplibre-gl-inspect 1.9.0 | Pass |
 | 8 | @watergis/maplibre-gl-export 6.1.0 | Pass |
 | 9 | @vis.gl/react-maplibre 8.1.3, react 19.3.1, react-dom 19.3.1 | Pass |
-| 10 | @vis.gl/react-maplibre 8.1.3, react 19.3.1, react-dom 19.3.1 | Fail |
+| 10 | @vis.gl/react-maplibre 8.1.3, react 19.3.1, react-dom 19.3.1 | Pass |
 | 11 | @indoorequal/vue-maplibre-gl 9.0.1, vue 3.5.47 | Pass |
 | 12 | @deck.gl/mapbox 9.4.2, @deck.gl/layers 9.4.2, @deck.gl/core 9.4.2 | Pass |
 | 13 | @maplibre/maplibre-gl-geocoder 1.10.0 | Pass |
@@ -88,7 +88,7 @@ What each scenario found:
 7. the inspect view is on; the style has 49 layers
 8. the control is in the page (an export of an image is not tested)
 9. events: move, load; layer from <Layer>: true; marker: true; control: true; popup: true; zoom after jumpTo: 13.00
-10. default renderer: drag followed by the state: true; state change from outside: true; onMove that limits the latitude: false (after the drag: map 40.73301, limit 40.72000; during the drag the map went 0.01301° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it. renderer 'main': drag followed by the state: false; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.00000° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it
+10. default renderer: drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.01676° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it. renderer 'main': drag followed by the state: true; state change from outside: true; onMove that limits the latitude: true (after the drag: map 40.72000, limit 40.72000; during the drag the map went 0.00000° past the limit); warnings about setTransformCameraUpdate: 0 before the limit, 0 after it
 11. events: load; layer from <MglCircleLayer>: true; marker: true; control: true
 12. deck.gl canvas: true; frames drawn: 2 then 4; the point at the map center was picked there: true
 13. the control is in the page: true; result: Eiffel Tower; the map went to the place: true; marker: true

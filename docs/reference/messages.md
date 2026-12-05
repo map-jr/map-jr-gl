@@ -2077,6 +2077,24 @@ The text of every label that the map places at one time must fit in one glyph at
 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so some labels are not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.
 ```
 
+## E3184
+
+`Warning` `Server renderer`
+
+The server render reads `viewPadding`, `renderWorldCopies`, `maxBounds` and `centerElevation` (the fields `padding`, `renderWorldCopies`, `maxBounds` and `centerElevation` of the description, which `firstViewOptions` and `renderElement` pass) only when they have the type and the range that the message names. A height of the center outside -11000 to 100000 meters can make the render draw so much of the ground that the process runs out of memory. The render goes on without the option, and the message is shown once for each option while the process runs.
+
+```text
+server render: <option> is <wrongValue>, which cannot be used. The view is drawn without it. Pass <expected>.
+```
+
+## E3203
+
+`Warning` `Server renderer`
+
+```text
+server render: the image source "<source>" is not drawn, because the request for <url> found no image (HTTP 404 or 204). Check the "url" of the source.
+```
+
 ## E3208
 
 `Warning` `Server renderer`

@@ -345,4 +345,55 @@ export default async function compatProjection({page, mode}) {
         else check(`[${mode}] maplibre-compat: setTransformCameraUpdate warns once when its function changes the camera, not when it returns an earlier camera, and the map goes to the camera that it returns when a movement ends (#1962)`,
             hook.lagging?.calls > 0 && hook.lagging.warnings === 0 && hook.warnings === 1 && hook.zoomed === 1 && Math.abs(hook.limited - 30) < 1e-6, JSON.stringify(hook));
     }
+    // On the main thread a drag also ends at the camera that the engine drew after the function changed it: the release
+    // put the camera of the page where the drag asked, and its `move` and `dragend` had a latitude past the limit of a
+    // controlled react-map-gl map (#3154). A function that turns the map on each call (as in the section
+    // `setTransformCameraUpdate` of maplibre-differences.md) runs as often during the drag as in MapLibre GL JS (the
+    // frames of a loaded runner can differ by one or two), and a point from
+    // `unproject` is drawn where `project` says.
+    if (mode === 'main') {
+        const drag = async (lib, fn) => {
+            await page.evaluate(async ({lib, fn}) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.dev.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+                const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, canvasContextAttributes: {preserveDrawingBuffer: true},
+                    style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+                await new Promise(r => m.once('load', r));
+                const out = {maxLat: -90, calls: 0}, f = fn === 'limit' ? tr => ({center: {lng: tr.center.lng, lat: Math.min(tr.center.lat, 0)}}) : tr => ({bearing: tr.bearing + 1});
+                m.setTransformCameraUpdate(tr => { out.calls++; return f(tr); });
+                m.on('move', () => { out.maxLat = Math.max(out.maxLat, m.getCenter().lat); });
+                m.on('dragend', () => { out.dragend = m.getCenter().lat; out.callsAtEnd = out.calls; });
+                window.__drop = {m, el, out, end: new Promise(r => m.once('moveend', () => setTimeout(r, 100)))};
+            }, {lib, fn});
+            // (A drag downwards moves the map north, past the limit; it pauses before the release, so that no inertia follows.)
+            await page.mouse.move(150, 50); await page.mouse.down();
+            await page.mouse.move(150, 100, {steps: 4}); await page.mouse.move(150, 150, {steps: 4});
+            await page.waitForTimeout(300); await page.mouse.up();
+            return page.evaluate(async () => {
+                const {m, el, out, end} = window.__drop;
+                await Promise.race([end, new Promise(r => setTimeout(r, 3000))]);
+                out.lat = m.getCenter().lat; out.bearing = m.getBearing(); out.calls -= out.callsAtEnd;
+                // A black circle at the position under (250, 40), away from the center: where is it drawn?
+                const p = m.unproject([250, 40]);
+                m.setTransformCameraUpdate(null);
+                m.addSource('p', {type: 'geojson', data: {type: 'Point', coordinates: [p.lng, p.lat]}});
+                m.addLayer({id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 5, 'circle-color': '#000'}});
+                await new Promise(r => m.once('idle', r));
+                const shown = m.getCanvas(), c = Object.assign(document.createElement('canvas'), {width: shown.width, height: shown.height}), g = c.getContext('2d');
+                g.drawImage(shown, 0, 0);
+                const d = g.getImageData(0, 0, c.width, c.height).data, k = c.width / 300;
+                let sx = 0, sy = 0, n = 0;
+                for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4] < 80) { sx += x; sy += y; n++; }
+                const at = m.project(p);
+                out.drawn = n ? [+(sx / n / k - at.x).toFixed(2), +(sy / n / k - at.y).toFixed(2)] : null;
+                m.remove(); el.remove(); delete window.__drop;
+                return out;
+            }).catch(e => ({error: String(e)}));
+        };
+        const limit = await drag('ours', 'limit'), turn = await drag('ours', 'turn'), ml = await drag('ml', 'turn');
+        const close = r => r.drawn && Math.hypot(...r.drawn) < 1;
+        check('[main] maplibre-compat: a drag ends at the camera that the function of setTransformCameraUpdate returns, no move event has a latitude past its limit, and the function runs as often as in MapLibre GL JS (#3154)',
+            limit.maxLat <= 1e-9 && limit.dragend <= 1e-9 && limit.lat <= 1e-9 && close(limit) && close(turn) && Math.abs(turn.callsAtEnd - ml.callsAtEnd) <= 2, JSON.stringify({limit, turn, ml}));
+    }
 }

@@ -1540,6 +1540,8 @@ export class Map {
     protected reportTiles() { if (!this.wantsTiles) { this.wantsTiles = true; this.post({type: 'tileLoads', on: true}); } }
     /** Called when the style has changed, before it is resolved (for a class that extends this one). */
     protected styleChanged() {}
+    /** True when the engine changes the camera of each frame (`setTransformCameraUpdate` of the compat entry): the release of a drag then keeps the camera that the engine drew, #3154. */
+    protected adjusted() { return false; }
     /** The buffer of a GeoJSON source that gives none, in pixels; `undefined` keeps the default of the tiles (16). */
     protected geojsonBuffer(): number | undefined { return undefined; }
     /** The `raster-fade-duration` of a raster layer that gives none, in ms: 0 here, so that a tile shows at once. */
@@ -2761,7 +2763,7 @@ export class Map {
             // older reports of the engine do not move it back: the inertia then starts from there (#2151).
             // (Before the first report of the engine, the point under the pointer is the one where the drag began.)
             const h = this.held, at = pointers.get(e.pointerId), grab = h?.at ?? h?.start;
-            if (grab && at && !this.tr.heightAt && !this.tr.globeness) {
+            if (grab && at && !this.tr.heightAt && !this.tr.globeness && !this.adjusted()) {
                 this.tr.setLocationAt(grab[0], grab[1], at.x, at.y);
                 this.jumped = this.seq;
                 for (const place of this.overlays) place();

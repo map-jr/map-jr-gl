@@ -32,6 +32,14 @@ The SVG links to raster tiles and to the sprite. Set [`inlineImages: true`](../r
 embed them as data instead, for an SVG that is opened as a file or shown with an `<img>` element.
 [`renderToImage`](#create-an-image) always embeds them and has no `inlineImages`.
 
+A browser cannot load a `pmtiles://` URL, so the SVG cannot link to the raster tiles of a PMTiles archive.
+`renderToSVG` and `renderToImage` always embed them. `renderFirstView` and `renderElement` leave a raster layer of an
+archive out with the warning `E2434`, and the map draws the layer when it takes over.
+
+With `inlineImages: true`, `renderFirstView` and `renderElement` embed the tiles of the archive too, as base64 text that
+gzip does not make smaller. At 1280 by 800 pixels, the HTML of a first view with 30 embedded PNG tiles was 313,323
+bytes after gzip, against 818 bytes for the same view with links to the tiles.
+
 ## Show the first view before the script runs
 
 [`renderFirstView`](../reference/server.md#renderfirstview) returns an object. Its `html` is HTML for the element of the
@@ -178,7 +186,8 @@ Two things go wrong most often:
 - The server and the map have different styles or views. The page then shows one map and replaces it with
   another. Pass the server the same `style`, `sources`, `layers`, `data`, `images`, `colorScheme` and `globalState` as the map. Pass
   `center`, `zoom` and `bearing` of `initialView` as options of the same names, and its `bounds`, `fitPadding` and
-  `fitMaxZoom` as `bounds`, `padding` and `fitMaxZoom`. The Vue component
+  `fitMaxZoom` as `bounds`, `padding` and `fitMaxZoom`. Pass `padding`, `renderWorldCopies`, `maxBounds` and
+  `centerElevation` of the description as `viewPadding`, `renderWorldCopies`, `maxBounds` and `centerElevation`. The Vue component
   and `renderElement` pass all of them themselves, and `firstViewOptions(description)` does the same for a page that
   calls `renderFirstView` (see [Show the first view before the script runs](#show-the-first-view-before-the-script-runs)).
 - The element of the map has no `position`. The first view is positioned at `inset: 0`, so the element needs
@@ -303,8 +312,9 @@ the controls of a map of that entry.
 ## Load the tiles while the script loads
 
 The `tiles` of the result of `renderFirstView` and of `renderToSVG` are the vector tile URLs that the live map requests
-for the same view. Write a preload link for each one into the head of the page, and the browser loads the tiles at the
-same time as the script:
+for the same view. They leave out the tiles of a PMTiles archive, which the map reads with range requests of the
+archive. Write a preload link for each one into the head of the page, and the browser loads the tiles at the same time
+as the script:
 
 ```js
 import {renderFirstView} from '@map-jr/map-jr-gl/server';
@@ -327,9 +337,10 @@ them itself.
 ## Handle a render that fails
 
 `renderToSVG`, `renderFirstView` and `renderToImage` reject when the style, a TileJSON file, a tile or the sprite
-cannot be loaded. A tile with the status 404 or 204 is an empty tile, and the render continues. The renderer never
-returns a part of a map. Catch the error and send the page without the first view: the map then draws in the browser
-as it does without a server.
+cannot be loaded. A tile with the status 404 or 204 is an empty tile, and the render continues. With
+`inlineImages`, an `image` source whose image has the status 404 or 204 is left out with the warning E3203. In other
+cases the renderer returns no part of a map. Catch the error and send the page without the first view: the map then
+draws in the browser as it does without a server.
 
 The Vue component and `renderElement` do this themselves. They write the error to the console of the server, and
 the Vue component also emits it as `error` when it has a listener for `error`.

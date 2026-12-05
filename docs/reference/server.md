@@ -34,8 +34,10 @@ and the sprite.
 **Errors.** The promise rejects in these cases:
 
 - The style, a TileJSON file, a tile or the sprite cannot be loaded, or its HTTP status is not successful. A tile
-  with the status 404 or 204 is an empty tile, and the render continues. With `inlineImages`, the render also loads
-  the image of each `image` source that it draws, and any status that is not successful, 404 included, rejects it.
+  with the status 404 or 204 is an empty tile, and the render continues.
+- With `inlineImages`, the image of an `image` source that the render draws cannot be loaded, or its HTTP status is
+  not successful. For an image with the status 404 or 204, the render leaves the source out with the warning E3203
+  and continues.
 - A [limit for requests](#limits-for-requests) is reached, or the value of a limit is not valid.
 - A key of `data` is the id of a source that is not a GeoJSON source.
 - `tileZoomOffset` is not a whole number.
@@ -43,6 +45,10 @@ and the sprite.
   The message names the option.
 - The options have no `bounds` and lack `center`, `zoom` or both. This happens in JavaScript, or when TypeScript does
   not check the options.
+
+Without `inlineImages`, the render does not load raster tiles or the images of `image` sources, except the raster
+tiles of a PMTiles archive. The SVG links to them, and the browser of the visitor draws nothing for a link that
+fails. The library gives no warning for such a link.
 
 ## `RenderOptions`
 
@@ -67,9 +73,13 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `pitch` | `number` | `0` | The pitch of the view in degrees, from 0 to `maxPitch`. |
 | `maxPitch` | `number \| null` | `60` | The largest pitch in degrees, as `maxPitch` of the description. |
 | `roll` | `number` | `0` | The roll of the view in degrees: the turn of the camera about its line of sight. |
-| [`bounds`](#bounds-and-padding) | `LngLatBoundsInput` | | A box `[west, south, east, north]` to fit into the view. |
-| [`padding`](#bounds-and-padding) | `PaddingInput` | `0` | Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`. |
+| [`bounds`](#bounds-padding-and-viewpadding) | `LngLatBoundsInput` | | A box `[west, south, east, north]` to fit into the view. |
+| [`padding`](#bounds-padding-and-viewpadding) | `PaddingInput` | `0` | Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`. |
 | `fitMaxZoom` | `number \| null` | `maxZoom` of `renderFirstView`, else 22 | The highest zoom of the fit to `bounds`, as `initialView.fitMaxZoom` of the description. |
+| [`viewPadding`](#bounds-padding-and-viewpadding) | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the view that the map keeps free, as `padding` of the description: one number, or `{top, right, bottom, left}`. |
+| `renderWorldCopies` | `boolean \| null` | `true` | Whether copies of the world are drawn beside it, as `renderWorldCopies` of the description. |
+| `maxBounds` | `LngLatBoundsInput \| null` | | A box that the view cannot leave, as `maxBounds` of the description: `[[west, south], [east, north]]` or `[west, south, east, north]`. |
+| `centerElevation` | `number \| null` | `0` | The height of the center of the view in meters above sea level, as `centerElevation` of the description, from -11000 to 100000. |
 | `width` **required** | `number` | | The width of the render in CSS pixels. |
 | `height` **required** | `number` | | The height of the render in CSS pixels. |
 | [`images`](#images) | `Record<string, string \| {image: string; width?: number; height?: number}>` | | Images for the style layers, by name: an SVG document as a string, or `{image, width, height}` with the size in CSS pixels. |
@@ -106,12 +116,20 @@ The server cannot read the color scheme of the browser. With `colorScheme: 'auto
 select `light`, and `renderFirstView` and `renderElement` render both schemes
 (see [`colorScheme: 'auto'`](#colorscheme-auto)).
 
-### `bounds` and `padding`
+### `bounds`, `padding` and `viewPadding`
 
 With `bounds`, the renderer fits the box into the view and uses neither `center` nor `zoom`, so the options can leave
 them out. `padding` is the space in CSS pixels that the box keeps from each side. The fit zooms in up to `fitMaxZoom`,
 else up to `maxZoom` of `renderFirstView`, else up to 22, as the map fits `initialView.bounds` up to `fitMaxZoom` or
 else `maxZoom` of the description. Pass the same values as the description, so that the first view and the map agree.
+
+The option `padding` of the render is `initialView.fitPadding` of the description, and it applies only to the fit. The
+field `padding` of the description is the option `viewPadding`: it moves the center of the view, and the box fits into
+the part that it leaves free.
+
+A value of `viewPadding`, `renderWorldCopies`, `maxBounds` or `centerElevation` that has the wrong type or range gives
+the warning [E3184](messages.md#e3184), and the render leaves that option out. `viewPadding` takes numbers of 0 or more,
+and `centerElevation` takes -11000 to 100000 meters.
 
 ```js
 import {renderToSVG} from '@map-jr/map-jr-gl/server';
@@ -170,6 +188,11 @@ the server leaves out, such as an animation (its first frame) or a `foreignObjec
 server leaves out a part, each render writes the warning `E3227` with up to five of those parts. Parts that only an
 editor or an assistive technology reads (`title`, `desc`, `metadata`, `role`, `data-*`, `aria-*` and the attributes
 of Inkscape) are left out without the warning.
+
+Each id that the server keeps in an SVG image then starts with the id of the image in the output, such as `i0-`, and so
+does each reference to it (`url(#…)` and `href`). So two images that use the same id each keep their own gradient,
+clip path or filter, and a reference to an id that the server left out finds no element, not an element of another
+image.
 
 ### `overrides`
 
@@ -260,7 +283,7 @@ names the option.
 | Name | Type | Description |
 |---|---|---|
 | `svg` | `string` | The SVG document of the render. |
-| `tiles` | `string[]` | The URLs of the tiles of the view. |
+| `tiles` | `string[]` | The URLs of the tiles of the view, except the tiles of a PMTiles archive. |
 | `attribution` | `string[]` | The credits of the sources that a visible layer uses at the zoom of the view, as HTML. |
 <!-- ref:RenderResult:end -->
 
@@ -273,9 +296,13 @@ the order of the style, so that an editor such as Illustrator or Inkscape can te
 symbol layer has its icons and then its text, so a layer that comes after it in the style is drawn over its labels, as
 in the map.
 
+The SVG draws each icon with its `icon-opacity`. It draws an SDF icon of the sprite through an SVG filter, in its
+`icon-color` and with the halo of `icon-halo-color`, `icon-halo-width` and `icon-halo-blur`.
+
 The layer id is in `data-layer` and not in
-`id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0` and `sprite` as ids, and two SVGs on
-one page share one set of ids.
+`id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0`, `f0` and `sprite` as ids, and two SVGs on
+one page share one set of ids. To show two maps on one page, use `renderFirstView`, whose ids differ between maps, or
+show each SVG of `renderToSVG` in an `<img>` or as a file of its own.
 
 ## What the server renderer does not draw
 
@@ -291,6 +318,7 @@ everything when it takes over in the browser.
 | The projections `globe`, `vertical-perspective`, `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
+| `raster` layers on a PMTiles archive (`url: "pmtiles://…"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
 | Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`) | Nothing for that layer. |
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
@@ -313,6 +341,32 @@ projection in the browser. The render writes no warning when it has no terrain (
 
 In `renderFirstView` with the `terrain` and `globe` controls, these options also change the state that the buttons show,
 so the buttons change when the map takes over.
+
+### Lines with `line-gradient`
+
+A line with `line-gradient` has the colors of the gradient, and its `line-color` has no effect. The render draws the
+line in bands of one color: at most 64 bands over the whole line, and each band at least 4 pixels long, so that a line
+shorter than 8 pixels has one color. The `line-cap` of the layer is at the two ends of the line, and the lines of a
+layer are drawn in the order of their features, as in the map.
+
+A band of a `step` gradient ends at a stop. Where the stops are closer together than a 64th of the line or than 4
+pixels, a band covers several stops and has the color at its middle.
+
+These parts of a line with `line-gradient` differ from the map:
+
+| Part | What the render shows |
+|---|---|
+| `line-dasharray` | The dashes have the lengths of a line without a gradient. The map measures them along the whole line. The paragraph after the table has an example. |
+| Dashes with `line-cap: round` | The dashes have butt ends, except at the two ends of the line. |
+| Dashes in a view with `pitch` | A dash can break where one band meets the next. |
+| `line-offset` | The line has notches near the inner corners of a zigzag. |
+| Colors of the gradient that are partly transparent | The faint parts show stripes where two bands overlap. |
+| Two lines of one layer that cross, with `line-opacity` below 1 | The crossing has the opacity of one line. The map draws the crossing darker. |
+
+The render makes each dash of a gradient line `line-width` times its value of `line-dasharray` long, in pixels, as on a
+line without a gradient. The map measures the dashes of a gradient line along the whole line when the source has
+`lineMetrics`. At a `line-width` of 6 with `line-dasharray: [2, 1]`, the render repeats the pattern every 18 pixels,
+and the map every 4.5 pixels.
 
 ## A view with pitch
 
@@ -346,6 +400,14 @@ The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and b
   live map then shows a larger area at the render's zoom.
 - With `bounds`, the SVG is scaled to cover the element. It shows the area that the map shows when the map fits the
   bounds to an element of the shape of the render.
+
+Each id of the SVG starts with `m` and two characters that are made from its content, such as `m2v` in `m2vc0`, so
+that two maps on one page do not use each other's definitions.
+
+The name has 1,296 values, so two different first views on one page have the same name with a chance of about 1 in
+1,296. Then a reference of the second map reaches the definition with the same id in the first map (a clip path, a
+shared path, an icon or a filter), so parts of the second map are cut off, missing or drawn with the shapes of the
+first one until the live map replaces the first view.
 
 The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 
@@ -471,7 +533,8 @@ Turns a description (`MapDescription`) into the options of [`renderFirstView`](#
 passes its description once: `renderFirstView(firstViewOptions(description))`. The function reads the same fields as
 [`renderElement`](#renderelement) and the Vue component do:
 
-- the view: `initialView` and `view`, with the `bounds` of `initialView` when `view` is not set;
+- the view: `initialView` and `view`, with the `bounds` of `initialView` when `view` is not set, and `padding`,
+  `renderWorldCopies`, `maxBounds` and `centerElevation`;
 - the content: `style`, `images`, `sources`, `layers`, `terrain`, `sprite`, `data`, `fontFamily`, `colorScheme` and
   `globalState`;
 - the first view: `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution`.
@@ -512,12 +575,13 @@ Returns the markup of the element `<map-jr>` of `@map-jr/map-jr-gl/element`, wit
 The element has an attribute for each field of the description that has one. The page sets each other field, such
 as `layers`, `data` or a style object, as a property of the element, with the same value. The render uses `style`,
 the view of `view` or `initialView`, `sources`, `layers`, `terrain`, `sprite`, `data`, `images`, `fontFamily`,
-`colorScheme`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution` of the description,
-so the first view has its controls (see [`renderFirstView`](#renderfirstview)).
+`colorScheme`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection`, `attribution`, `padding`,
+`renderWorldCopies`, `maxBounds` and `centerElevation` of the description. The controls of the description are drawn in
+the first view (see [`renderFirstView`](#renderfirstview)).
 
 The element has no attribute for `bounds`. When `initialView` has `bounds` and the description has no `view`, the
-element gets the attributes `center` and `zoom` of the view that fits `bounds` and `fitPadding` into `width` by
-`height`, up to `fitMaxZoom` or else `maxZoom`, so the map starts at the view of the first view. A property `initialView` that the page sets on the element
+element gets the attributes `center` and `zoom` of the view that fits `bounds` and `fitPadding` into the part of `width` by
+`height` that `padding` leaves free, up to `fitMaxZoom` or else `maxZoom`, so the map starts at the view of the first view. A property `initialView` that the page sets on the element
 overrides these attributes (see [the element](element.md#mapjrelement)).
 
 **Returns** a promise of the markup as a string. When the render fails, the promise resolves to the element without
@@ -637,7 +701,8 @@ The prop `:attribution="false"` overrides `attribution` and shows none.
 
 The render uses the props `map-style`, `initial-view`, `view`, `sources`, `layers`, `terrain`, `sprite`, `data`,
 `images`, `font-family`, `color-scheme`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`, `max-pitch`,
-`projection` and `attribution`, including `fitPadding` and `fitMaxZoom` of `initial-view`.
+`projection`, `attribution`, `padding`, `render-world-copies`, `max-bounds` and `center-elevation`, including `fitPadding` and
+`fitMaxZoom` of `initial-view`.
 
 The React component of `@map-jr/map-jr-gl/react` has the prop `firstView`: `html` of the result of `renderFirstView`. The
 component reads it in its first render only.
