@@ -605,10 +605,11 @@ export function svgParts(s: SVGScene): SVGParts {
                         flush();
                         continue;
                     }
-                    // A translucent feature of a fill whose box overlaps another keeps a path of its own, so that it darkens
-                    // where they overlap, as the map blends each feature (#3311); `\n` and the feature end the key and are cut off below.
-                    if (fill && a < 1) lap ??= overlaps(b);
-                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}${a < 1 && lap![f] ? '\n' + f : ''}`
+                    // A translucent feature of a fill layer whose box overlaps another keeps a path of its own, so that it darkens
+                    // where they overlap, as the map blends each feature (#3311). A fill-extrusion layer keeps one path: the map draws
+                    // each pixel of its layer once (stencil). `\n` and the feature end the key and are cut off below.
+                    const own = fill && a < 1 && L.type === 'fill' && (lap ??= overlaps(b))[f];
+                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}${own ? '\n' + f : ''}`
                         : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
                     const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);

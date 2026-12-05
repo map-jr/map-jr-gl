@@ -25,6 +25,13 @@ test('svg: translucent fill polygons that do not overlap share one path, and onl
     assert.equal(svg.match(/<path fill="#0000ff"/g)?.length, 3, 'one shared path and two of their own: ' + svg.slice(0, 2000));
 });
 
+test('svg: overlapping translucent fill extrusions share one path, as the map draws each pixel of the layer once', async () => {
+    const svg = (await renderToSVG({center: [0, 0], zoom: 0, width: 200, height: 200, style: {version: 8,
+        sources: {g: {type: 'geojson', data: {type: 'GeometryCollection', geometries: [square(20), square(25)]}}},
+        layers: [{id: 'e', type: 'fill-extrusion', source: 'g', paint: {'fill-extrusion-color': 'blue', 'fill-extrusion-opacity': 0.5}}]}} as any)).svg;
+    assert.equal(svg.match(/<path fill="#0000ff"/g)?.length, 1, svg);
+});
+
 test('svg: opaque polygons of a fill still share one path', async () => {
     assert.equal((await svgOf(1)).match(/<path fill="#0000ff"/g)?.length, 1);
 });
