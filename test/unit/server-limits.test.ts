@@ -109,13 +109,17 @@ test('server limits: a data: URL passes allowHosts and counts for maxBytes, a bl
     const blobURL = URL.createObjectURL(new Blob([png], {type: 'image/png'}));
     requested.length = 0;
     await assert.rejects(render(fetch, {allowHosts: ['tiles.test'], inlineImages: true}, picture(blobURL)),
-        new RegExp(`^Error: \\[map-jr-gl\\] E3204 server render: "allowHosts" refuses ${blobURL.replace(/[.:-]/g, '\\$&')}, because the URL has no host name`));
+        new RegExp(`^Error: \\[map-jr-gl\\] E3204 server render: "allowHosts" refuses ${blobURL.replace(/[.:-]/g, '\\$&')}, because only an http: or https: URL`));
     assert.ok(!requested.includes(blobURL), 'the blob: URL is not requested');
     assert.ok((await render(fetch, {inlineImages: true}, picture(blobURL))).svg.includes(`href="${dataURL}"`));
     URL.revokeObjectURL(blobURL);
     requested.length = 0;
     await assert.rejects(render(fetch, {allowHosts: ['tiles.test']}, style('file:///etc/{z}/{x}/{y}.pbf')),
-        /^Error: \[map-jr-gl\] E3204 server render: "allowHosts" refuses file:\/\/\/etc\/14\/4823\/6160\.pbf, because the URL has no host name, and only a data: URL passes without one\. Write an http: or https: URL/);
+        /^Error: \[map-jr-gl\] E3204 server render: "allowHosts" refuses file:\/\/\/etc\/14\/4823\/6160\.pbf, because only an http: or https: URL of a listed host, or a data: URL, passes\. Write an http: or https: URL/);
+    assert.deepEqual(requested, []);
+    // A scheme with a host is refused too, although its host is in the list (#3221).
+    for (const url of ['file://tiles.test/etc/hosts', 'ftp://tiles.test/tile.pbf'])
+        await assert.rejects(render(fetch, {allowHosts: ['tiles.test']}, style(url)), /E3204 server render: "allowHosts" refuses (file|ftp):\/\/tiles\.test\//);
     assert.deepEqual(requested, []);
 });
 
@@ -135,8 +139,9 @@ test('server limits: a redirect is followed only to a host in allowHosts', async
     assert.equal(tiles.length, 1);
     // A redirect to a file: URL has no host (#3204); a redirect to a data: URL reaches no host and passes.
     requested.length = 0;
-    await assert.rejects(render(to('file:///etc/passwd'), {allowHosts: ['tiles.test']}), /E3204 server render: "allowHosts" refuses file:\/\/\/etc\/passwd, because the URL has no host name/);
+    await assert.rejects(render(to('file:///etc/passwd'), {allowHosts: ['tiles.test']}), /E3204 server render: "allowHosts" refuses file:\/\/\/etc\/passwd, because only an http: or https: URL/);
     assert.deepEqual(requested, ['https://tiles.test/14/4823/6160.pbf']);
+    await assert.rejects(render(to('ftp://tiles.test/tile.pbf'), {allowHosts: ['tiles.test']}), /E3204 server render: "allowHosts" refuses ftp:\/\/tiles\.test\/tile\.pbf/);
     const tile = 'data:application/x-protobuf;base64,' + Buffer.from(bytes).toString('base64');
     const viaData = await render(async (url, init) => url.startsWith('data:') ? globalThis.fetch(url, init) : to(tile)(url, init), {allowHosts: ['tiles.test']});
     assert.match(viaData.svg, /<path fill="#00aaff"/);
