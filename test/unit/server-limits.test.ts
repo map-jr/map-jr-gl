@@ -95,6 +95,30 @@ test('server limits: each render of one style object fetches its GeoJSON again, 
     assert.deepEqual(requested, ['https://data.test/points.geojson', 'https://data.test/points.geojson', 'https://data.test/points.geojson']);
 });
 
+test('server limits: a data: URL passes allowHosts and counts for maxBytes, a blob: or file: URL gets a message (#3204)', async () => {
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+    const dataURL = 'data:image/png;base64,' + btoa(String.fromCharCode(...png));
+    const requested: string[] = [];
+    const fetch = (url: string, init?: RequestInit) => { requested.push(url); return /^(data|blob):/.test(url) ? globalThis.fetch(url, init) : Promise.resolve(new Response(bytes)); };
+    const picture = (url: string) => ({...style(), sources: {...style().sources, i: {type: 'image', url, coordinates: [[center[0] - 0.001, center[1] + 0.001], [center[0] + 0.001, center[1] + 0.001], [center[0] + 0.001, center[1] - 0.001], [center[0] - 0.001, center[1] - 0.001]]}},
+        layers: [...style().layers, {id: 'i', type: 'raster', source: 'i'}]});
+    const {svg} = await render(fetch, {allowHosts: ['tiles.test'], inlineImages: true}, picture(dataURL));
+    assert.ok(svg.includes(`href="${dataURL}"`), 'the image of the data: URL is embedded');
+    await assert.rejects(render(fetch, {allowHosts: ['tiles.test'], inlineImages: true, maxBytes: png.length - 1}, picture(dataURL)), /is larger than "maxBytes"/);
+    // A blob that the process of the server made is not read by a style under allowHosts, and without allowHosts it is.
+    const blobURL = URL.createObjectURL(new Blob([png], {type: 'image/png'}));
+    requested.length = 0;
+    await assert.rejects(render(fetch, {allowHosts: ['tiles.test'], inlineImages: true}, picture(blobURL)),
+        new RegExp(`^Error: \\[map-jr-gl\\] E3204 server render: "allowHosts" refuses ${blobURL.replace(/[.:-]/g, '\\$&')}, because the URL has no host name`));
+    assert.ok(!requested.includes(blobURL), 'the blob: URL is not requested');
+    assert.ok((await render(fetch, {inlineImages: true}, picture(blobURL))).svg.includes(`href="${dataURL}"`));
+    URL.revokeObjectURL(blobURL);
+    requested.length = 0;
+    await assert.rejects(render(fetch, {allowHosts: ['tiles.test']}, style('file:///etc/{z}/{x}/{y}.pbf')),
+        /^Error: \[map-jr-gl\] E3204 server render: "allowHosts" refuses file:\/\/\/etc\/14\/4823\/6160\.pbf, because the URL has no host name, and only a data: URL passes without one\. Write an http: or https: URL/);
+    assert.deepEqual(requested, []);
+});
+
 test('server limits: a redirect is followed only to a host in allowHosts', async () => {
     const requested: string[] = [], modes: unknown[] = [];
     const to = (location: string) => async (url: string, init?: RequestInit) => {
@@ -109,6 +133,13 @@ test('server limits: a redirect is followed only to a host in allowHosts', async
     const {tiles} = await render(to('//mirror.test/tile.pbf'), {allowHosts: ['tiles.test', 'mirror.test']});
     assert.deepEqual(requested, ['https://tiles.test/14/4823/6160.pbf', 'https://mirror.test/tile.pbf']);
     assert.equal(tiles.length, 1);
+    // A redirect to a file: URL has no host (#3204); a redirect to a data: URL reaches no host and passes.
+    requested.length = 0;
+    await assert.rejects(render(to('file:///etc/passwd'), {allowHosts: ['tiles.test']}), /E3204 server render: "allowHosts" refuses file:\/\/\/etc\/passwd, because the URL has no host name/);
+    assert.deepEqual(requested, ['https://tiles.test/14/4823/6160.pbf']);
+    const tile = 'data:application/x-protobuf;base64,' + Buffer.from(bytes).toString('base64');
+    const viaData = await render(async (url, init) => url.startsWith('data:') ? globalThis.fetch(url, init) : to(tile)(url, init), {allowHosts: ['tiles.test']});
+    assert.match(viaData.svg, /<path fill="#00aaff"/);
     // A redirect that does not end.
     await assert.rejects(render(async () => new Response(null, {status: 302, headers: {location: '/again'}}), {allowHosts: ['tiles.test']}), /was redirected more than 5 times/);
     // A fetch that follows the redirect itself: the response says where it came from.

@@ -2103,6 +2103,14 @@ server render: the server render draws a fill-extrusion layer as its flat footpr
 server render: the image source "<source>" is not drawn, because the request for <url> found no image (HTTP 404 or 204). Check the "url" of the source.
 ```
 
+## E3204
+
+`Error` `Server renderer`
+
+```text
+server render: "allowHosts" refuses <url>, because the URL has no host name, and only a data: URL passes without one. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
+```
+
 ## E3208
 
 `Warning` `Server renderer`
@@ -2802,7 +2810,7 @@ The map cannot be shown: <message>.
 `Error` `Server renderer`
 
 ```text
-server render: the host of <url> is not in "allowHosts". Add "<host>" to "allowHosts" if the render can request it.
+server render: the host of <url> is not in "allowHosts". Add "<hostname>" to "allowHosts" if the render can request it.
 ```
 
 ## E20044

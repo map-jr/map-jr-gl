@@ -196,7 +196,8 @@ export interface RenderOptionsBase {
     maxTiles?: number;
     /**
      * The host names that the render can request, for example `['tiles.openfreemap.org']`, compared with the host of the
-     * URL without the port. The render rejects for a request or a redirect to another host. Without it, all hosts are allowed.
+     * URL without the port. The render rejects for a request or a redirect to another host, and for a URL with no host
+     * name, such as a `file:` or `blob:` URL. A `data:` URL reaches no host and passes. Without it, all hosts are allowed.
      */
     allowHosts?: string[];
     /**
@@ -236,9 +237,13 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
     if (!total && !each && !max && !hosts) return fetchFn;
     const end = total ? Date.now() + total : Infinity;
     const check = (url: string) => {
-        let host: string | undefined;
-        try { host = new URL(url).hostname; } catch { /* not a complete URL: no host */ }
-        if (hosts && (host === undefined || !hosts.includes(host))) throw new Error(`[map-jr-gl] E20025 server render: the host of ${url} is not in "allowHosts". Add "${host ?? ''}" to "allowHosts" if the render can request it.`);
+        let u: URL | undefined;
+        try { u = new URL(url); } catch { /* not a complete URL: no host */ }
+        // A `data:` URL reaches no host, so it passes; "maxBytes" still counts its body (#3204). A `blob:` URL does not pass:
+        // it reads a blob that the process of the server made, which a style must not reach.
+        if (!hosts || u?.protocol === 'data:') return;
+        if (!u?.hostname) throw new Error(`[map-jr-gl] E3204 server render: "allowHosts" refuses ${url}, because the URL has no host name, and only a data: URL passes without one. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
+        if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${url} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
     };
     return async (input, init) => {
         let url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
