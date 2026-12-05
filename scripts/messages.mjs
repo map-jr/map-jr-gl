@@ -378,7 +378,7 @@ for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
 const entryOf = (code, file) => file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
     : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : file === 'nuxt.ts' ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries';
 const plain = text => text.replace(/\n/g, ' ').replace(/^\[map-jr-gl\] E\d+ /, '').replace(/^\[map-jr-gl\] (<method>\(\): )E\d+ /, '$1').replace(/^\[map-jr-gl\] (\w+\(\): )/, '$1');
-/** The line of tags under a heading: the kind, the entry, and "Development build only". The site shows the inline code of this line as tags (website/build/markdown.ts). */
+/** The line of tags under a heading: the kind, the entry, and "Development build only". The site shows the inline code of this line as tags (website/build/messages.ts). */
 const tags = (code, x) => {
     const entry = entryOf(code, x.file), dev = / \(development build only\)$/.test(entry);
     const name = entry.replace(/ \(development build only\)$/, '').replace(/^the /, '');
@@ -398,6 +398,12 @@ const production = (code, x) => /development build only|server renderer/.test(en
 const paragraphs = readParagraphs(files.map(f => [f, readSrc(f)]));
 problems.push(...paragraphProblems(paragraphs, code => byCode.has(code)));
 const paragraphOf = code => { const x = paragraphs.get(code)?.[0]; return x ? paragraphText(x) + '\n\n' : ''; };
+// The order of the sections on the page (#3257): by the last two digits of the code, and by the code where those are equal. A new
+// code takes the number of its issue, so the new codes of one batch are the highest numbers; in the order of the numbers each
+// new section would go between the same two sections, and two pull requests that each add a code would conflict in git. In
+// this order two new codes meet only when their numbers end in the same two digits. The docs site shows the sections in the
+// order of the numbers (website/build/messages.ts).
+const pageOrder = (a, b) => a % 100 - b % 100 || a - b;
 const sections = new Map();
 for (const [code, x] of byCode) sections.set(code, `## E${code}\n\n${tags(code, x)}\n\n` + paragraphOf(code) + production(code, x) + (production(code, x) ? '`Development build`\n\n' : '') + x.texts.map(t => '```text\n' + plain(t) + '\n```').join('\n\n'));
 for (const [code, section] of before) if (!byCode.has(code)) sections.set(code, isRemoved(section) ? section : section.replace(/\n\n/, `\n\nRemoved after ${pkg.version}.\n\n`));
@@ -427,8 +433,9 @@ has no \`code\`. Test the field and not the text, because the text differs betwe
 A code stays the same in later versions. When a message is removed, its section stays here with the version after which
 it was removed, and the code is not used again.
 
+<!-- scripts/messages.mjs writes this page. The sections are in the order of the last two digits of the code, so that two pull requests that each add a code do not conflict (#3257); the docs site shows them in the order of the codes. -->
 ${START}
-${[...sections].sort((a, b) => a[0] - b[0]).map(x => x[1]).join('\n\n')}
+${[...sections].sort((a, b) => pageOrder(a[0], b[0])).map(x => x[1]).join('\n\n')}
 ${END}
 `;
 const json = JSON.stringify(Object.fromEntries([...byCode].sort((a, b) => a[0] - b[0]).map(([code, x]) => ['E' + code, {kind: x.kind.toLowerCase(), text: x.texts.map(plain)}])), null, 1) + '\n';
