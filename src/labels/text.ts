@@ -380,7 +380,7 @@ abstract class BaseShaper implements Shaper {
 
 /**
  * The advances of the characters from " " to "~" at 24 px (EM), each as its char code minus 60: the widths of Open Sans
- * and Noto Sans at weight 400 (DEFAULT_FONT and the font of most styles), as Chromium measures them (#3339).
+ * at weight 400 (the font of most styles), as Chromium measures them (#3339).
  */
 const ADVANCES = 'BBFLJPMACCIJBDBEJJJJJJJJJJBBJJJFRKLKMIHMNCBKIRNOJOKIINJRJIJDEDJGCIKHKIDIKBBIBRKJKKFGEKHOIHGEIEJ';
 

@@ -217,7 +217,7 @@ The estimate counts these widths for each character:
 
 | Characters | Width in the estimate |
 |---|---|
-| Letters, digits and signs of ASCII, and accented Latin letters | The width of the character in Open Sans and Noto Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
+| Letters, digits and signs of ASCII, and accented Latin letters | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
 | Ideographs | 1 em |
 | Other scripts | 0.54 em |
 
