@@ -581,7 +581,9 @@ export function svgParts(s: SVGScene): SVGParts {
                         flush();
                         continue;
                     }
-                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}`
+                    // Translucent features of a fill keep a path each, so that they darken where they overlap, as the map
+                    // blends each feature (#3311); `\n` and the feature end the key and are cut off below.
+                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}${a < 1 ? '\n' + f : ''}`
                         : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
                     const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
@@ -595,7 +597,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
-                else if (d) body.push(`<path ${attrs}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
+                else if (d) body.push(`<path ${attrs.split('\n')[0]}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');
             }
         }
