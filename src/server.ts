@@ -8,7 +8,7 @@ import {DEFAULT_FONT, EstimateShaper, loadColumns} from './labels/text.ts';
 import {dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, type SVGScene, svgParts, joinSVG, cleanCredits} from './server/svg.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
-import {controlsParts} from './server/server-controls.ts';
+import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
 import type {AttributionOptions, ColorScheme, ControlSpec, MapDescription, SpriteInput} from './page/host.ts';
 import {unset, type Given} from './page/unset.ts';
@@ -299,7 +299,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The same check and text as the map (E654, as E539 of the map); without it a style with no list "layers" fails with a TypeError.
     if (!Array.isArray((given as any)?.layers)) throw new Error('[map-jr-gl] E654 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
     const full: any = withData(adds ? extended(given, o) : given, o.data, true, (id, type) => { throw dataTypeError(id, type); });
-    const style = await resolveStyle(full, fetchFn, base);
+    // A cache of its own: the data of a GeoJSON source is fetched again for each render, within the limits of that render (#3219).
+    const style = await resolveStyle(full, fetchFn, base, undefined, undefined, undefined, new WeakMap());
     // A custom encoding with a factor that is not finite is read as `mapbox`, as in the map (E590 there), with one warning for each source.
     for (const [source, src] of Object.entries(style.sources)) {
         const bad = (e?: string | number[]) => typeof e == 'object' && !e.every(Number.isFinite);
@@ -485,7 +486,7 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
     /**
      * A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'` for
      * `<html class="dark">`. With `colorScheme: 'auto'`, the first view then shows its dark scheme inside such an element,
-     * and no longer follows the media query `prefers-color-scheme`. It changes the picture of the map only.
+     * and no longer follows the media query `prefers-color-scheme`. The picture, the attribution and the controls follow it.
      */
     darkModeSelector?: string | null;
 }
@@ -549,10 +550,9 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         made.tiles = [...new Set([...made.tiles, ...dark.tiles])];
         made.attribution = [...new Set([...made.attribution, ...dark.attribution])];
         if (merged.dark) {
-            // The rule is named by its content, as the rules of the sheet are: two maps on one page with other colors do not share it.
-            let h = 0x811c9dc5;
-            for (let i = 0; i < merged.dark.length; i++) h = Math.imul(h ^ merged.dark.charCodeAt(i), 0x01000193);
-            const at = `[data-map-jr-scheme="${(h >>> 0).toString(36)}"]`;
+            // The rule is named by its content and its selector, as the rules of the sheet are: two maps on one page with other colors
+            // or another `darkModeSelector` do not share it.
+            const at = `[data-map-jr-scheme="${textKey(merged.dark + (selector?.trim() ?? ''))}"]`;
             scope = ` ${at.slice(1, -1)}`;
             rule = selector ? `:is(${selector.trim()}) ${at}{${merged.dark}}` : `@media (prefers-color-scheme:dark){${at}{${merged.dark}}}`;
         }
@@ -567,14 +567,18 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     const {tiles} = made;
     if (o.controls) {
         const parts = controlsParts({controls: o.controls, ...made.view, width: o.width, colorScheme: o.colorScheme ?? 'light', locale: o.locale, nonce: o.nonce, minZoom: o.minZoom, maxZoom: o.maxZoom,
-            projection: o.projection, terrain: !!o.terrain, credits: raw, attribution: o.attributionOptions});
+            projection: o.projection, terrain: !!o.terrain, credits: raw, attribution: o.attributionOptions, darkModeSelector: selector});
         return result(made.svg + parts.markup, parts.css);
     }
     const credits = raw === false ? [] : raw.map(cleanCredits).filter(Boolean);
     const light = 'background:rgba(255,255,255,.75);color:#333', dark = 'background:rgba(30,30,30,.75);color:#ccc';
-    const colors = o.colorScheme === 'dark' ? dark : o.colorScheme === 'auto' ? light + ';color-scheme:light dark;background:light-dark(rgba(255,255,255,.75),rgba(30,30,30,.75));color:light-dark(#333,#ccc)' : light;
-    const box = credits.length ? `<div data-map-jr-ssr="" ${st(o.colorScheme === 'dark' ? 'cdark' : o.colorScheme === 'auto' ? 'cauto' : 'clight', `position:absolute;right:0;bottom:0;${colors};font:11px/1.4 sans-serif;padding:2px 6px`)}>${credits.join(' ')}</div>` : '';
-    return result(made.svg + box);
+    // With 'auto' the box has `light-dark()`, which follows the scheme of the browser. With `darkModeSelector` the colors are two rules,
+    // inside and outside an element that matches the selector, and the `style` attribute has none, because it would win over a rule.
+    // (WebKit resolves `light-dark()` by the scheme of the browser even under `color-scheme: light`, so a rule of `color-scheme` does not do.)
+    const page = auto && selector ? darkScope(selector) : undefined;
+    const colors = o.colorScheme === 'dark' ? dark : page ? '' : auto ? light + ';color-scheme:light dark;background:light-dark(rgba(255,255,255,.75),rgba(30,30,30,.75));color:light-dark(#333,#ccc)' : light;
+    const box = credits.length ? `<div data-map-jr-ssr=""${page?.attr ?? ''} ${st(o.colorScheme === 'dark' ? 'cdark' : page ? 'csel' : auto ? 'cauto' : 'clight', `position:absolute;right:0;bottom:0;${colors && colors + ';'}font:11px/1.4 sans-serif;padding:2px 6px`)}>${credits.join(' ')}</div>` : '';
+    return result(made.svg + box, box && page ? `${page.out}{${light}}${page.at}{${dark}}` : '');
 }
 
 /** The options of `renderElement`: those of `renderToSVG` that the description does not give, and the attributes of the element. */
