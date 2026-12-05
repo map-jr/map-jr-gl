@@ -1337,11 +1337,13 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         const relabel = differ(next.locale, before?.locale);
         if (relabel && before) { map.fire('_locale'); nameCanvas(next.locale); }
         if (next.controls !== before?.controls || relabel) {
+            // (An item with no string "key" is not from a function such as navigation(): the map leaves it out, as the first view of the server does; E3241.)
+            const items = (next.controls ?? []).filter(c => typeof c?.key === 'string' || (console.warn('[map-jr-gl] E3280 controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().'), false));
             // (A control whose `position` changed is added again in its new corner; #1237. Of two items with one key, the
             // first wins, as below: the list is reversed so that the first sets the position; #1662.)
-            const wanted = new globalThis.Map(relabel ? [] : (next.controls ?? []).map(c => [c.key, c.position] as const).reverse());
+            const wanted = new globalThis.Map(relabel ? [] : items.map(c => [c.key, c.position] as const).reverse());
             for (const [key, c] of controls) if (!wanted.has(key) || wanted.get(key) !== placed.get(key)) { map.removeControl(c as any); controls.delete(key); placed.delete(key); }
-            for (const c of next.controls ?? []) if (controls.has(c.key)) (controls.get(c.key) as any).update?.(c.options); else { const made = c.create(() => host); controls.set(c.key, made); placed.set(c.key, c.position); map.addControl(made, c.position); }
+            for (const c of items) if (controls.has(c.key)) (controls.get(c.key) as any).update?.(c.options); else { const made = c.create(() => host); controls.set(c.key, made); placed.set(c.key, c.position); map.addControl(made, c.position); }
         }
         transformLast = next.transformRequest;
         if (before && !next.transformRequest !== !before.transformRequest) map.setTransformRequest(next.transformRequest ? transform : null);

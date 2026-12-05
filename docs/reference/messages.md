@@ -2108,7 +2108,7 @@ server render: the image source "<source>" is not drawn, because the request for
 `Error` `Server renderer`
 
 ```text
-server render: "allowHosts" refuses <url>, because the URL has no host name, and only a data: URL passes without one. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
+server render: "allowHosts" refuses <url>, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
 ```
 
 ## E3208
@@ -2195,6 +2195,22 @@ server render: the view needs more than the "maxTiles" of <maxTiles> tiles from 
 
 ```text
 setTransformCameraUpdate: the function <bad>. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.
+```
+
+## E3280
+
+`Warning` `Main API`
+
+`Production build`
+
+```text
+[map-jr-gl] E3280 https://map-jr.org/e/3280
+```
+
+`Development build`
+
+```text
+controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().
 ```
 
 ## E10017

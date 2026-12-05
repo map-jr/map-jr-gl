@@ -126,6 +126,9 @@ test('the raster cells on 3D terrain are triangles that meet without a gap', asy
     // (Of the 3 edges of each triangle, all but those at the border of the view are shared: 1.5 shared edges for each triangle, less the border.)
     assert.ok(shared > tris.length * 1.3, `${shared} shared edges of ${edges.size} for ${tris.length} triangles`);
     assert.ok([...edges.values()].every(n => n <= 2));
+    // The color matrix of the raster properties (#3183) is on the triangles too.
+    const gray = {...imagery, layers: [{id: 'r', type: 'raster', source: 'r', paint: {'raster-saturation': -1}}]};
+    assert.match((await renderToSVG({...view, style: gray, fetch: demFetch})).svg, /<g filter="url\(#f\d+\)"><g transform="matrix\([^)]*\)" clip-path="url\(#t[01]\)">/);
 });
 
 test('the raster cells on 3D terrain are drawn from the farthest, so that near ground covers far ground', async () => {
