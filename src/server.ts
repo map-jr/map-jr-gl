@@ -17,6 +17,7 @@ import {NAMED} from './style/color-names.ts';
 import {styleImages, STYLE_IMAGES} from './style/style-images.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import {httpError} from './tiles/requests.ts';
+import {PM_PREFIX, fetchTile} from './tiles/tile-fetch.ts';
 import {decodeImage, decodePNG, decodeWebPLossless} from './server/webp.ts';
 export {decodePNG, decodeWebPLossless, type ImageDecoder};
 // The server has no canvas to ask for the value of a color name: it takes the table (#72).
@@ -112,7 +113,9 @@ export interface RenderOptionsBase {
     layerFilter?: (layerId: string) => boolean;
     /**
      * Whether raster tiles, the images of `image` sources and the icon sheet are embedded as data URIs instead of linked.
-     * A rasterized SVG needs it.
+     * A rasterized SVG needs it. `renderToSVG` always embeds the raster tiles of a PMTiles archive, because a browser cannot load a
+     * `pmtiles://` URL. `renderFirstView` and `renderElement` leave a raster layer of an archive out with the warning E2434 unless
+     * `inlineImages` is set, and the map draws it when it takes over.
      * `renderToImage` always embeds them and does not take this option.
      * @default false
      */
@@ -188,7 +191,7 @@ export interface RenderOptionsBase {
 export interface RenderResult {
     /** The SVG document of the render. */
     svg: string;
-    /** The URLs of the tiles of the view. Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. */
+    /** The URLs of the tiles of the view, except the tiles of a PMTiles archive. Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. */
     tiles: string[];
     /** The credits of the sources that a visible layer uses at the zoom of the view, as HTML. Show them with the render. */
     attribution: string[];
@@ -271,11 +274,21 @@ function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined,
     return fitBox(b.length > 2 ? b as number[] : [...toLngLat(b[0] as LngLatLike), ...toLngLat(b[1] as LngLatLike)], width, height, p, p, maxZoom);
 }
 
+/** The bytes as a `data:` URL of the type `type`. */
+function base64(bytes: Uint8Array, type: string) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:${type};base64,${btoa(bin)}`;
+}
+
+/** The type of an image by its first bytes: JPEG, WebP, AVIF, or else PNG (the types of the raster tiles of a PMTiles archive). */
+const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x52 ? 'image/webp' : b[4] === 0x66 ? 'image/avif' : 'image/png';
+
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
 let warnedPitch = false;
 
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
-async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared): Promise<RenderResult & {parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
+async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
     if (!o.bounds && (o.center == null || o.zoom == null)) throw new Error(`[map-jr-gl] ${o.center == null && o.zoom == null ? 'E1640 server render: the options have no "center" and no "zoom"' : o.center == null ? 'E11640 server render: the options have "zoom" but no "center"' : 'E21640 server render: the options have "center" but no "zoom"'}, and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".`);
@@ -347,10 +360,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const dataURI = async (url: string) => {
         const res = await fetchFn(url);
         if (!res.ok) throw httpError('image', url, res.status);
-        const bytes = new Uint8Array(await res.arrayBuffer());
-        let bin = '';
-        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        return `data:${res.headers.get('content-type') ?? 'image/png'};base64,${btoa(bin)}`;
+        return base64(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') ?? 'image/png');
     };
     let req = 0, sprite: Sprite | null = null;
     const pictures: SVGScene['pictures'] = new Map();
@@ -370,14 +380,24 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             pictures.set(name, src.type !== 'image' ? src.type + ' sources' : ms.includes(null) ? 'image sources that are not a parallelogram on the screen, as in a view with pitch' : {href: o.inlineImages && ms.length ? await dataURI(src.url!) : src.url!, m: ms as number[][]});
             return;
         }
+        // A first view leaves out a raster layer of a PMTiles archive with the warning E2434, and requests nothing of the archive for it,
+        // unless `inlineImages` embeds its tiles: the embedded tiles make the HTML hundreds of times larger, and the map draws the layer.
+        if (firstView && !o.inlineImages && src.type === 'raster' && src.tiles[0]?.startsWith(PM_PREFIX)) return void pictures.set(name, 'the raster tiles of a PMTiles archive in a first view, unless "inlineImages" is set to embed them');
         // (`tileZoomOffset` of vector sources: a positive value lowers the zoom through `maxzoom`, a negative one raises it through a smaller tile size.)
         const v = src.type === 'vector', maxzoom = v ? Math.max(src.minzoom, Math.min(src.maxzoom, Math.floor(tr.zoom) - dz)) : src.maxzoom;
         const ideal = tr.tileCover(src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : src.tileSize, src.type === 'raster'), loaded = new Map<string, TileIR | TileImage>();
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
-        if (v) for (const id of dz ? tr.tileCover(src.minzoom, src.maxzoom, src.tileSize) : ideal) urls.push(tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1));
+        // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
+        if (v) for (const id of dz ? tr.tileCover(src.minzoom, src.maxzoom, src.tileSize) : ideal) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
         await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i).map(async id => {
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
-            if (src.type === 'raster') { loaded.set(id.key, {href: o.inlineImages ? await dataURI(url) : url}); return; }
+            // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
+            // `pmtiles://` URL. A tile that the archive does not have, or that is empty, gets no image.
+            if (src.type === 'raster') {
+                const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, fetchFn);
+                if (pm === false || pm?.length) loaded.set(id.key, {href: pm ? base64(pm, imageType(pm)) : o.inlineImages ? await dataURI(url) : url});
+                return;
+            }
             loaded.set(id.key, await builder.loadIR({id: req++, source: name, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
@@ -541,11 +561,11 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     const told = new Set<string>(), warn = (message: string) => { if (!told.has(message)) { told.add(message); console.warn(message); } };
     const shared: Shared | undefined = auto ? new Map() : undefined;
     const rootAttrs = `data-map-jr-ssr="" preserveAspectRatio="xMidYMid slice" ${st(o.bounds ? 'p' : 'p' + wh, `position:absolute;${o.bounds ? 'inset:0;width:100%;height:100%' : `left:50%;top:50%;width:max(100%,${o.width}px);height:max(100%,${o.height}px);transform:translate(-50%,-50%)`};max-width:none;max-height:none`)}`;
-    const made = await renderView(o, rootAttrs, warn, shared);
+    const made = await renderView(o, rootAttrs, warn, shared, true);
     let scope = '', rule = '';
     // (A global state `color-scheme` of the options sets both schemes of one style, so the second render would be the first.)
     if (auto && (o.globalState?.['color-scheme'] == null || isStylePair(o.style))) {
-        const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn, shared), merged = mergeSchemes(made.parts, dark.parts);
+        const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn, shared, true), merged = mergeSchemes(made.parts, dark.parts);
         made.svg = merged.svg;
         made.tiles = [...new Set([...made.tiles, ...dark.tiles])];
         made.attribution = [...new Set([...made.attribution, ...dark.attribution])];
