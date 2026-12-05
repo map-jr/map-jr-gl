@@ -2,6 +2,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {callouts} from './build/callouts';
 import {formatFences, liveExamples, transformPage, repositoryUrl} from './build/markdown';
+import {sortMessageSections} from './build/messages';
 import {libraryFolder} from './build/library';
 import {navFile, readNav, routeOf, sourceDirOf} from './build/nav';
 import {styleShields, writeStylePages} from './build/styles';
@@ -148,9 +149,10 @@ export default defineNuxtConfig({
         },
     },
     hooks: {
-        // The desktop and the phone form of the code (build/format.mjs), and the blocks of the examples.
+        // The desktop and the phone form of the code (build/format.mjs), the blocks of the examples, and the order of the
+        // sections of the page of the messages.
         async 'content:file:beforeParse'(ctx) {
-            if (ctx.file.extension === '.md' && typeof ctx.file.body === 'string') ctx.file.body = callouts(liveExamples(await formatFences(ctx.file.body)));
+            if (ctx.file.extension === '.md' && typeof ctx.file.body === 'string') ctx.file.body = callouts(liveExamples(await formatFences(sortMessageSections(ctx.file.body))));
         },
         'content:file:afterParse'(ctx) {
             transformPage(ctx as any, nav);
