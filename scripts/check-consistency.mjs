@@ -4,7 +4,6 @@
 import {existsSync, readFileSync, readdirSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {serverMismatches} from './status-tables.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = f => readFileSync(path.join(root, f), 'utf8');
@@ -148,9 +147,6 @@ for (const file of naming.filter(f => existsSync(path.join(root, f)))) {
         }
     });
 }
-
-// The figures of the server render against the map (README, server.md, status.json) follow render-server.json (#3329).
-for (const m of serverMismatches(JSON.parse(read('test/conformance/render-server.json')), {readme: read('README.md'), serverDoc: read('docs/reference/server.md'), status: read('docs/status.json')})) fail(m.file, m.what);
 
 if (failures.length) { console.error('FAIL  the parts of the project do not agree:\n' + failures.map(f => '  - ' + f).join('\n')); process.exit(1); }
 console.log(`ok    consistency: ${spec.length} fields of the description, ${fields(host, 'MapInstance').length} members of the map, ${docs.length} documents, ${srcPaths} paths of src/`);

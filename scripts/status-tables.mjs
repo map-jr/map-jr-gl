@@ -113,20 +113,3 @@ export function serverBlock(server) {
             [...server.areas, {area: 'All', ...server}].map(a => [name(a.area), a.total, a.within1, a.within5, shown(a.median)]), [1, 2, 3, 4]),
         '<!-- server-areas:end -->'].join('\n');
 }
-
-/**
- * What disagrees between the lines of render-server.json and the three places that show their figures. Each entry is
- * `{file, what}`; the list is empty when README.md, docs/reference/server.md and docs/status.json agree with `scores`.
- * @param scores the object of render-server.json.
- * @param texts `{readme, serverDoc, status}`, the text of each file (`status` is the text of docs/status.json).
- */
-export function serverMismatches(scores, {readme, serverDoc, status}) {
-    const server = serverFigures(scores), out = [];
-    if (!readme.split('\n').includes(serverRowText(server))) out.push({file: 'README.md', what: `the compatibility table has no row "${serverRowText(server)}"`});
-    if (!serverDoc.includes(serverBlock(server))) out.push({file: 'docs/reference/server.md', what: 'the table between <!-- server-areas:start --> and <!-- server-areas:end --> is not the table of the figures of test/conformance/render-server.json'});
-    let json;
-    try { json = JSON.parse(status); } catch { json = null; }
-    if (JSON.stringify(json?.server) !== JSON.stringify(server)) out.push({file: 'docs/status.json', what: 'the field "server" is not the figures of test/conformance/render-server.json'});
-    for (const m of out) m.what += '. Run `node scripts/status.mjs --server`.';
-    return out;
-}

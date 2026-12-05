@@ -15,7 +15,6 @@ test('a field of the description that is a prop of MapOverlay only is reported a
         for (const entry of readdirSync(root)) if (entry !== 'src' && entry !== 'scripts') symlinkSync(path.join(root, entry), path.join(dir, entry));
         mkdirSync(path.join(dir, 'scripts'));
         copyFileSync(path.join(root, 'scripts/check-consistency.mjs'), path.join(dir, 'scripts/check-consistency.mjs'));
-        copyFileSync(path.join(root, 'scripts/status-tables.mjs'), path.join(dir, 'scripts/status-tables.mjs'));
         mkdirSync(path.join(dir, 'src'));
         for (const entry of readdirSync(path.join(root, 'src'))) if (entry !== 'vue.ts') symlinkSync(path.join(root, 'src', entry), path.join(dir, 'src', entry));
         let vue = readFileSync(path.join(root, 'src/vue.ts'), 'utf8');
