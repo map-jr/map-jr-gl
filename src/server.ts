@@ -1,7 +1,8 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, Transform, projectionOf, type TileID, fitBox, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, Transform, projectionOf, type TileID, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder} from './tiles/tiles.ts';
+import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
 import {DEFAULT_FONT, EstimateShaper, loadColumns} from './labels/text.ts';
@@ -418,8 +419,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     tr.width = o.width; tr.height = o.height;
     tr.maxPitch = Math.min(MAX_PITCH, o.maxPitch ?? 60);
     if (o.maxTiles !== 0) tr.maxTiles = o.maxTiles ?? 1000;
-    // The projection `identity` is drawn as the map draws it, and the tile workers cut the GeoJSON for it (#3195). The others are Mercator (E13208).
+    // The projection `identity` is drawn as the map draws it, and the tile workers cut the GeoJSON for it (#3195). The globe
+    // (`globe`, `vertical-perspective` and an `interpolate` of them with `mercator`) goes through the globe of the map, which
+    // turns into Mercator at the zoom of its stops (#3216). The flat projections are Mercator (E13208).
+    // A projection of the options (`renderFirstView`) takes the place of that of the style, as in the map.
     tr.proj = projectionOf(full.projection?.type === 'identity' ? 'identity' : undefined);
+    const type = (o as FirstViewOptionsBase).projection?.type ?? full.projection?.type, text = JSON.stringify(type) ?? '';
+    // (Only the parts of globe.ts that the view, the tiles and the placement call: the rest draws with WebGL.)
+    if (!flatName(type) && (tr.globeStops = globeStops(type))) tr.globe = {covering, fit: globeFit, frame, hidden, side, sphere, toLngLat: globeLngLat, toMerc, toScreen} as unknown as Transform['globe'];
     // A pitch that is not a number would leave the view with a pitch of NaN and draw nothing.
     let pitch = o.pitch;
     if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }
@@ -428,17 +435,20 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     tr.worldCopies = f.copies ?? true;
     if (f.maxBounds) tr.maxBounds = box(f.maxBounds) as Transform['maxBounds'];
     tr.elevation = f.elevation ?? 0;
-    if (o.bounds) { const fit = fitBounds(o.bounds, o.padding, o.width, o.height, o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, f.padding, o.bearing ?? 0); tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
+    if (o.bounds) {
+        const max = o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, fit = fitBounds(o.bounds, o.padding, o.width, o.height, max, f.padding, o.bearing ?? 0);
+        tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0);
+        // On the globe the fit goes on there, as `cameraForBounds` of the map does (`fit` of globe.ts).
+        if (tr.globe) { const g = tr.globe.fit(tr, box(o.bounds), fit, [], sides(o.padding).map((v, i) => v + sides(f.padding ?? 0)[i]), max, o.bearing ?? 0); tr.set(g.center, g.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
+    }
     else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch, o.roll ?? 0);
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
     // comes later (MapLibre GL JS does the same with a padding that `jumpTo` sets after the start).
     if (f.padding) { tr.padding = sides(f.padding) as Transform['padding']; tr.constrain(); }
-    // The server render draws the globe and the flat projections in Mercator (#3208): it warns once per process, as E395 does.
-    // A projection of the options (`renderFirstView`) takes the place of that of the style, as in the map.
-    const type = (o as FirstViewOptionsBase).projection?.type ?? full.projection?.type, text = JSON.stringify(type) ?? '';
+    // The server render draws the flat projections in Mercator (#3208): it warns once per process, as E395 does.
     // (The name in the warning is one of these, never text of the style. Another name is a projection of `addProjection`, flat as `equal-earth` is.)
-    const known = ['globe', 'vertical-perspective', 'equal-earth', 'equirectangular'].find(n => text.includes(`"${n}"`));
-    if (!warnedProjection && globenessAt(typeof type == 'string' && !known && type !== 'mercator' && type !== 'identity' ? [4, 1, 8, 0] : globeStops(type), tr.zoom) > 0) {
+    const known = ['equal-earth', 'equirectangular'].find(n => text.includes(`"${n}"`));
+    if (!warnedProjection && !tr.globe && globenessAt(typeof type == 'string' && !known && type !== 'mercator' && type !== 'identity' ? [4, 1, 8, 0] : globeStops(type), tr.zoom) > 0) {
         warnedProjection = true;
         const projectionName = known ? `the projection "${known}"` : 'a projection of addProjection';
         warn(`[map-jr-gl] E13208 server render: the server render draws ${projectionName} as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.`);
@@ -616,7 +626,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     });
     for (const l of labels) if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
     const parts = svgParts({
-        tr, layers, items, pictures, labels, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
+        tr, layers, items, pictures, labels, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label, sky: style.sky, light: style.light,
         rootAttrs,
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
@@ -645,7 +655,7 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
     /** The limits of the zoom of the description, which disable a zoom button with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. */
     minZoom?: number | null;
     maxZoom?: number | null;
-    /** The projection of the description, which sets the state of the globe control. It has an effect with `controls`, and the warning about the globe (E13208) reads it in place of the projection of the style. The render is in Mercator. */
+    /** The projection of the description, which takes the place of the projection of the style. With `{type: 'globe'}`, the render draws the globe and the globe control is on. */
     projection?: {type?: unknown} | null;
     /** The options of the attribution, as `attribution` of the description. They have an effect with `controls`. */
     attributionOptions?: AttributionOptions | null;
