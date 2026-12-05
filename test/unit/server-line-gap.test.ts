@@ -19,13 +19,14 @@ const render = async (gap: unknown) => {
 };
 // (The view is four tiles, so a value is written once for each tile that has the line.)
 const uniq = (a: number[]) => [...new Set(a)].sort((x, y) => x - y);
+// (The width of a mask is in path units: the group scales them by 0.25 at this zoom, so a gap of 6 pixels is 24.)
 const masks = (svg: string) => [...svg.matchAll(/<mask id="(m\d+)"[^>]*>.*?stroke-width="([^"]+)"/g)].map(m => [m[1], +m[2]] as const);
 const strokes = (svg: string) => [...svg.matchAll(/stroke="#0000ff" stroke-width="([^"]+)"[^>]*mask="url\(#(m\d+)\)"/g)].map(m => [+m[1], m[2]] as const);
 
 test('a line with a constant line-gap-width is a wide stroke with a mask of the gap, and has no warning', async () => {
     const {svg, seen} = await render(6);
     assert.deepEqual(seen, []);
-    assert.deepEqual(uniq(masks(svg).map(m => m[1])), [6]);
+    assert.deepEqual(uniq(masks(svg).map(m => m[1])), [24]);
     assert.deepEqual(uniq(strokes(svg).map(s => s[0])), [10]);
     assert.equal(strokes(svg)[0][1], masks(svg)[0][0]);
 });
@@ -33,7 +34,7 @@ test('a line with a constant line-gap-width is a wide stroke with a mask of the 
 test('a line-gap-width of each feature gives each gap its own mask', async () => {
     const {svg, seen} = await render(['get', 'w']);
     assert.deepEqual(seen, []);
-    assert.deepEqual(uniq(masks(svg).map(m => m[1])), [2, 8]);
+    assert.deepEqual(uniq(masks(svg).map(m => m[1])), [8, 32]);
     assert.deepEqual(uniq(strokes(svg).map(s => s[0])), [6, 12]);
 });
 
