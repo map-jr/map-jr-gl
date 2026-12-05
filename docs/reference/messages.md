@@ -2129,12 +2129,32 @@ server render: the image source "<source>" is not drawn, because the request for
 server render: "allowHosts" refuses <url>, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
 ```
 
+## E3206
+
+`Warning` `Server renderer`
+
+```text
+server render: the font URLs <urls> has no @font-face in the first view. Give an absolute http:, https: or data: URL whose host is in "allowHosts", and at most 64 fonts. The labels use the fallback font until the map loads it.
+```
+
 ## E3208
+
+Removed after 0.12.0.
 
 `Warning` `Server renderer`
 
 ```text
 server render: the server render draws 3D terrain as a flat map, and the map draws the terrain in the browser. This warning is written once. Without terrain (terrain: null), the render writes no warning.
+```
+
+## E3212
+
+`Warning` `Server renderer`
+
+An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the render, an image that does not decode). The render goes on and draws the ground of that tile at sea level, as the map does where it has no heights. The message is shown once for each render and names the first tile.
+
+```text
+server render: the elevation tile <url> of the source "<source>" was not loaded, so the render draws its ground at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: <reason>
 ```
 
 ## E3227
