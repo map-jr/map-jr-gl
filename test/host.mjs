@@ -5763,6 +5763,63 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
     await page.close();
 }
 
+// A fill with fill-opacity 0.5 across the edges of tiles, in a server render without pitch (bearing 0 and 17) and with pitch 50:
+// each pixel has the color of the fill on the background, with no lighter line along the edges of the tiles (#3321; 999, 913 and
+// 963 lighter pixels before the fix) and no darker band where two tiles overlap.
+{
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        const style = {version: 8, sources: {g: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-60, -60], [-60, 60], [60, 60], [60, -60], [-60, -60]]]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#0000ff', 'fill-opacity': 0.5}}]};
+        const {renderToSVG} = await import('../dist/server.js'), off = {};
+        for (const [pitch, bearing] of [[0, 0], [0, 17], [50, 17]]) {
+            const {svg} = await renderToSVG({style, center: [0.3, 0.2], zoom: 4.3, bearing, pitch, width: 600, height: 400});
+            await page.setContent(`<body style="margin:0">${svg}</body>`);
+            // (Pixels lighter or darker than the most common color, which is the fill on the background.)
+            off[`pitch ${pitch} bearing ${bearing}`] = await page.evaluate(async png => {
+                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, count = new Map(), out = {lighter: 0, darker: 0};
+                for (let i = 0; i < d.length; i += 4) count.set(d[i] + d[i + 1], (count.get(d[i] + d[i + 1]) ?? 0) + 1);
+                const base = [...count].sort((a, b) => b[1] - a[1])[0][0];
+                for (let i = 0; i < d.length; i += 4) { const s = d[i] + d[i + 1] - base; if (s > 6) out.lighter++; else if (s < -6) out.darker++; }
+                return out;
+            }, (await page.screenshot()).toString('base64'));
+        }
+        check('first view: a translucent fill across the edges of tiles at pitch 0 and 50 has no lighter line and no darker band at the edges (#3321)',
+            Object.values(off).every(o => o.lighter + o.darker <= 20), JSON.stringify(off));
+    } catch (e) { check('first view: a translucent fill across the edges of tiles: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
+// 40 large opaque fills with fill-layer-opacity 0.3 at pitch 60, whose layer groups with opacity draw over the wide clips of the tiles
+// (#3321): the picture is the same as a reference with the opacity on each tile group. Without the empty rectangle at the start
+// of each group, Chromium without a GPU drew blocks of 256 pixels in wrong colors (16.85 % of the pixels differed).
+{
+    const page = await browser.newPage({viewport: {width: 1200, height: 800}});
+    try {
+        const sources = {}, layers = [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}];
+        for (let i = 0; i < 40; i++) {
+            const x = -10 + (i % 8) * 2, y = -8 + Math.floor(i / 8) * 3, r = 50;
+            sources['s' + i] = {type: 'geojson', data: {type: 'Polygon', coordinates: [[[x - r, y - r], [x - r, y + r], [x + r, y + r], [x + r, y - r], [x - r, y - r]]]}};
+            layers.push({id: 'l' + i, type: 'fill', source: 's' + i, paint: {'fill-color': `hsl(${i * 9},70%,50%)`, 'fill-layer-opacity': 0.3}});
+        }
+        const {svg} = await (await import('../dist/server.js')).renderToSVG({style: {version: 8, sources, layers}, center: [0.3, 0.2], zoom: 4.3, pitch: 60, bearing: 17, width: 1200, height: 800});
+        const ref = svg.replace(/<rect width="1200" height="800" fill="none"\/>/g, '').replace(/(<g data-layer="l\d+") opacity="([\d.]+)">(.*?)(?=<g data-layer|<\/svg>)/g,
+            (_, open, o, inner) => open + '>' + inner.replace(/clip-path="url\(#w(\d+)\)"/g, `clip-path="url(#c$1)" opacity="${o}"`));
+        const shot = async s => { await page.setContent(`<body style="margin:0">${s}</body>`); return (await page.screenshot()).toString('base64'); };
+        const share = await page.evaluate(async ([a, b]) => {
+            const data = async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d'); c.drawImage(bmp, 0, 0); return c.getImageData(0, 0, bmp.width, bmp.height).data; };
+            const x = await data(a), y = await data(b);
+            let n = 0; for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]) > 40) n++;
+            return n / (x.length / 4);
+        }, [await shot(svg), await shot(ref)]);
+        check('first view: 40 opaque fills with fill-layer-opacity at pitch 60 draw as with the opacity on each tile, with no block in a wrong color (#3321)',
+            svg.includes('<rect width="1200" height="800" fill="none"/>') && share < 0.01, `${(share * 100).toFixed(2)} % differ`);
+    } catch (e) { check('first view: 40 opaque fills with fill-layer-opacity at pitch 60: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // The SVG of the server render shows an icon of a linked sprite sheet at its size, although the PNG is larger than the area
 // that the icons reach and the `<image>` of the sheet has no width and height, so that the browser takes the size of the
 // PNG (#3338). (`box` is a blue square of 8 pixels in a sheet of 32 by 24; with icon-size 4 it covers 32 pixels.)
