@@ -246,6 +246,9 @@ export interface SVGScene {
  * add up to less than full coverage and a lighter line shows between them (#388). Each tile reaches half a pixel (in image units)
  * past its right and bottom edge, under the neighbor that is drawn later.
  */
+/** How far (px) a point of a raster tile of a tilted view may be from its place on the screen before its cell is halved. */
+const FIT = 4;
+
 const padOf = (m: number[]) => +(1 / (Math.hypot(m[0], m[1]) * Q || 1)).toFixed(3);
 
 /**
@@ -303,6 +306,7 @@ export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
 export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
     const defs: string[] = [], body: string[] = [];
+    let usesTri = false;
     // The sky above the horizon line (#3207): the horizon is `horizon()` pixels above the center along the up of the camera, and the
     // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
     let above = '', horizonPoly = '';
@@ -647,37 +651,73 @@ export function svgParts(s: SVGScene): SVGParts {
                     const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
                     const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                     if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
-                    // A tilted view has no affine map for a whole tile: the tile is drawn in 4 by 4 cells (8 by 8 with 3D terrain,
-                    // so that the image follows the ground), each with the map of three of its corners and clipped by a nested
-                    // <svg>, which uses the image in <defs>. A cell that reaches past the near plane is left out.
+                    // A tilted view has no affine map for a whole tile: the tile is drawn in cells, each as two triangles with the
+                    // map of their corners (see 3D terrain below), which use the image in <defs>. A rasterizer decodes the whole
+                    // image again for each triangle (resvg and Takumi take about 3 ms for a tile of 512 px, whatever part of it
+                    // shows), so a tile has as few cells as the view allows (#3347): a cell is halved, across the side whose halves
+                    // fit better, until each point of a grid of 8 by 8 steps in it is within `FIT` px of its place. The halving
+                    // stops at a quarter of the tile on each side, so a cell of that size can be farther off (up to 15 px at pitch 60,
+                    // measured; the cells of 4 by 4 were up to 26 px). A cell off the screen is left out, and so is a cell of that smallest size
+                    // that reaches past the near plane. With 3D terrain a tile has 8 by 8 cells, so that the image follows the ground.
                     // On the globe a tile is drawn in triangles as on 3D terrain, in cells of at most 1/16 of the world, and a
                     // corner that the horizon hides goes to the nearest point of the horizon (#3216).
-                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z) : tr.heightAt ? 8 : 4, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N, size = EXTENT / Q + padOf(it.matrix);
+                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z) : 8, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N, size = EXTENT / Q + padOf(it.matrix);
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
                     defs.push(tri ? img.replace(/ width="[^"]*" height="[^"]*"/, ` width="${num(size * Q / w)}" height="${num(size * Q / h)}"`) : img);
                     const zooms = tr.heightAt && !H ? sideZooms(s.items.get(L.source!)!, it.id) : [];
                     let cells = '';
-                    for (let i = 0; i < N * N; i++) {
+                    if (!tri) {
+                        // The screen points of a grid of 8 by 8 steps on the tile.
+                        const at = Array.from({length: 81}, (_, k) => tr.projectTile(it.id, x0 + k % 9 * (x1 - x0) / 8, y0 + Math.floor(k / 9) * (y1 - y0) / 8));
+                        const p = (k: number, l: number) => at[l * 9 + k], near = tr.cameraDistance / 10;
+                        // The farthest that a point of the grid in the cell is from where the two triangles of the cell put it
+                        // (Infinity when a point is behind the near plane).
+                        const miss = (i: number, j: number, nx: number, ny: number) => {
+                            const [a, b, c, d] = [p(i, j), p(i + nx, j), p(i, j + ny), p(i + nx, j + ny)];
+                            let most = 0;
+                            for (let l = 0; l <= ny; l++) for (let k = 0; k <= nx; k++) {
+                                const e = p(i + k, j + l), s = k / nx, t = l / ny, [o, x, y, f, g] = s + t <= 1 ? [a, b, c, s, t] : [d, c, b, 1 - s, 1 - t];
+                                if (e[2] < near) return Infinity;
+                                most = Math.max(most, Math.hypot(o[0] + (x[0] - o[0]) * f + (y[0] - o[0]) * g - e[0], o[1] + (x[1] - o[1]) * f + (y[1] - o[1]) * g - e[1]));
+                            }
+                            return most;
+                        };
+                        const draw = (i: number, j: number, nx: number, ny: number): void => {
+                            const [a, b, c, d] = [p(i, j), p(i + nx, j), p(i, j + ny), p(i + nx, j + ny)];
+                            if ([a, b, c, d].every(e => e[0] < -2) || [a, b, c, d].every(e => e[0] > tr.width + 2) || [a, b, c, d].every(e => e[1] < -2) || [a, b, c, d].every(e => e[1] > tr.height + 2)) return;
+                            const err = miss(i, j, nx, ny);
+                            if (nx === 2 && ny === 2) { if (err === Infinity) return; }
+                            else if (err > FIT) {
+                                // The cell is halved across the side whose halves fit better.
+                                const across = nx > 2 && (ny === 2 || Math.max(miss(i, j, nx / 2, ny), miss(i + nx / 2, j, nx / 2, ny)) <= Math.max(miss(i, j, nx, ny / 2), miss(i, j + ny / 2, nx, ny / 2)));
+                                if (across) { draw(i, j, nx / 2, ny); draw(i + nx / 2, j, nx / 2, ny); } else { draw(i, j, nx, ny / 2); draw(i, j + ny / 2, nx, ny / 2); }
+                                return;
+                            }
+                            const u = x0 + i * (x1 - x0) / 8, v = y0 + j * (y1 - y0) / 8, cw = nx * (x1 - x0) / 8, ch = ny * (y1 - y0) / 8;
+                            const put = `<use href="#${id}" transform="matrix(${+(Q / cw).toFixed(7)} 0 0 ${+(Q / ch).toFixed(7)} ${+(-u / cw).toFixed(5)} ${+(-v / ch).toFixed(5)})"/>`;
+                            for (const [k, o, x, y] of [[0, a, b, c], [1, d, c, b]] as const) {
+                                const t = [x[0] - o[0], x[1] - o[1], y[0] - o[0], y[1] - o[1], o[0], o[1]];
+                                if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
+                                cells += `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`;
+                            }
+                            usesTri = true;
+                        };
+                        draw(0, 0, 8, 8);
+                    } else for (let i = 0; i < N * N; i++) {
                         const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
                         if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) continue;
-                        if (tri) {
-                            // On 3D terrain the four corners of a cell are not a parallelogram on the screen, so one affine map leaves a
-                            // gap. The cell is drawn as two triangles, each with the map of its three corners (#3212): the image of the
-                            // cell is put on the unit square, which the map of the triangle puts on the screen, and the clip `t0` or `t1`
-                            // (in <defs>, a little larger than the triangle, so that no hairline of the background shows) keeps the triangle.
-                            const put = `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`;
-                            for (const [k, o, p, q] of [[0, a, b, c], [1, d, c, b]] as const) {
-                                if (o[3] && p[3] && q[3]) continue;
-                                const t = [p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], o[0], o[1]];
-                                // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
-                                if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
-                                ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`]);
-                            }
-                            continue;
+                        // On 3D terrain the four corners of a cell are not a parallelogram on the screen, so one affine map leaves a
+                        // gap. The cell is drawn as two triangles, each with the map of its three corners (#3212): the image of the
+                        // cell is put on the unit square, which the map of the triangle puts on the screen, and the clip `t0` or `t1`
+                        // (in <defs>, a little larger than the triangle, so that no hairline of the background shows) keeps the triangle.
+                        const put = `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`;
+                        for (const [k, o, p, q] of [[0, a, b, c], [1, d, c, b]] as const) {
+                            if (o[3] && p[3] && q[3]) continue;
+                            const t = [p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], o[0], o[1]];
+                            // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
+                            if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
+                            ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`]);
                         }
-                        const m = [(b[0] - a[0]) / w, (b[1] - a[1]) / w, (c[0] - a[0]) / h, (c[1] - a[1]) / h], pad = padOf(m), x = u / Q, y = v / Q, cw = w / Q + pad, ch = h / Q + pad;
-                        m.push(a[0] - m[0] * u - m[2] * v, a[1] - m[1] * u - m[3] * v);
-                        cells += `<g transform="matrix(${m.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2)).join(' ')})"><svg viewBox="${x} ${y} ${cw} ${ch}" x="${x}" y="${y}" width="${cw}" height="${ch}"><use href="#${id}"/></svg></g>`;
                     }
                     if (cells) body.push(`<g${alpha('opacity', opacity)}>${cells}</g>`);
                 }
@@ -884,7 +924,7 @@ export function svgParts(s: SVGScene): SVGParts {
         if (tintAt >= 0) { if (body.length > tintAt) body.push('</g>'); else body.pop(); }
     }
     // The clips of the two triangles of a cell on 3D terrain (see above), 0.03 of the cell larger on their long side.
-    if (tr.heightAt || H) defs.push('<clipPath id="t0"><path d="M-.03-.03H1.06L-.03 1.06z"/></clipPath>', '<clipPath id="t1"><path d="M1.03 1.03H-.06L1.03-.06z"/></clipPath>');
+    if (tr.heightAt || H || usesTri) defs.push('<clipPath id="t0"><path d="M-.03-.03H1.06L-.03 1.06z"/></clipPath>', '<clipPath id="t1"><path d="M1.03 1.03H-.06L1.03-.06z"/></clipPath>');
 
     const pathIds = new Map<string, string>();
     for (const [i, attrs, d] of lines) {
