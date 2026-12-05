@@ -1581,4 +1581,4 @@ To show groups in place of single markers, see [Group points into clusters](data
 - [Elements of the page on the map](../reference/map.md#overlay) for every option of `overlay`.
 - [An image that is a template](../reference/description.md#an-image-that-is-a-template) for slots that an expression fills.
 - [Query what is at a position](../recipes/query.md) to find features that are not markers.
-- [Server rendering](server-rendering.md) for markers in an image that a server renders.
+- [Server rendering](server-rendering.md#markers-in-the-render) for markers in an image that a server renders.

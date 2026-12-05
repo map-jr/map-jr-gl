@@ -520,6 +520,66 @@ document.querySelector('#export').addEventListener('click', async () => {
 The style, the tiles and the sprite must allow requests from the page (CORS), as for the live map. To export the view
 that a map shows, pass its `center`, `zoom` and `bearing`.
 
+## Markers in the render
+
+The server renderer draws the markers that a symbol layer draws. A marker of that kind is a point of `data` that a
+layer with `icon-image` shows, with an SVG in [`images`](../reference/description.md#images). The server renderer
+accepts `images`, `data` and `layers` with the same values as the map, and it fills the slots of an image that is a
+template from the properties of each point. Every render function draws these markers, `renderToImage` included.
+This example belongs to `@map-jr/map-jr-gl/server`.
+
+```js
+import {renderToSVG} from '@map-jr/map-jr-gl/server';
+
+const pin =
+  '<svg viewBox="0 0 24 31"><path fill="{{color}}" stroke="#fff" d="M12 30C12 30 2 17 2 11a10 10 0 0 1 20 0c0 6-10 19-10 19z"/></svg>';
+const point = (color, lng, lat) => ({
+  type: 'Feature',
+  properties: {color},
+  geometry: {type: 'Point', coordinates: [lng, lat]},
+});
+
+const {svg} = await renderToSVG({
+  style: {version: 8, sources: {}, layers: []},
+  center: [-74, 40.7],
+  zoom: 11,
+  width: 400,
+  height: 300,
+  images: {pin},
+  data: {
+    places: {
+      type: 'FeatureCollection',
+      features: [point('#d6453d', -74.006, 40.7128), point('#2f7fd1', -73.9857, 40.7484)],
+    },
+  },
+  layers: [
+    {
+      id: 'places',
+      type: 'symbol',
+      source: 'places',
+      layout: {'icon-image': 'pin', 'icon-anchor': 'bottom'},
+    },
+  ],
+});
+console.log(svg.includes('#d6453d'), svg.includes('#2f7fd1'));
+```
+
+The render applies the collision rules of the layer. Without `icon-allow-overlap: true`, a marker that overlaps one
+that is already placed is left out, so two points that are a few pixels apart give one marker. In a test of two such
+points, the SVG had one icon without `icon-allow-overlap` and two with it.
+
+The server renderer does not draw these, because they are elements of the page and not layers:
+
+- The elements that [`map.overlay`](../reference/map.md#overlay) places, and the `Marker` and `Popup` of
+  `@map-jr/map-jr-gl/maplibre-compat`. The renderer has no option for them.
+- Anything else that the page script adds to the page, because the render has only what the style, `layers` and
+  `data` describe.
+
+The first view of the page shows the markers of the symbol layers. When the map takes over, it removes the first view
+once it has loaded the tiles of its first view, and its own layers draw the same markers. The map adds the elements of
+`overlay`, `Marker` and `Popup` when the code that creates them runs, so they appear after the first view and not with
+it. To have a marker in the first view, draw it with a symbol layer.
+
 ## What the server renderer does not draw
 
 The server renderer leaves out hillshade, color relief, heatmap layers, hollow lines, image patterns, video and
