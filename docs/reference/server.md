@@ -356,7 +356,7 @@ everything when it takes over in the browser.
 | Not drawn | What the render shows |
 |---|---|
 | `hillshade`, `color-relief` and `heatmap` layers | Nothing for that layer. |
-| Lines with a `line-gap-width` above 0 | Nothing for that layer. |
+| `circle-blur` above 0 | The circles with hard edges. The render writes one warning (`E3192`) for each layer that has it. |
 | The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
@@ -380,7 +380,7 @@ of a `raster` layer as one `<feColorMatrix>` filter, composed in the order of th
 (some image converters) draws the tiles without the adjustment. The render does not apply `raster-fade-duration`, because an SVG
 is one still frame in which every tile has arrived.
 
-Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source, its image pattern or its `line-gap-width`,
+Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source or its image pattern,
 when the layer is visible at the zoom of the render. The warning names the id of the layer. To leave such a layer
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
