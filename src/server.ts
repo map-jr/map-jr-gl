@@ -308,9 +308,9 @@ function box(bounds: LngLatBoundsInput) {
  * `own` is the padding of the view (`padding` of the description), which moves the center already: the box fits into the part that
  * it leaves free, as `cameraForBounds` of the map does.
  */
-function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined, width: number, height: number, maxZoom = 22, own?: PaddingInput | null) {
+function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined, width: number, height: number, maxZoom = 22, own?: PaddingInput | null, bearing = 0) {
     const p = sides(padding), o = sides(own ?? 0);
-    return fitBox(box(bounds), width, height, p.map((v, i) => v + o[i]), p, maxZoom);
+    return fitBox(box(bounds), width, height, p.map((v, i) => v + o[i]), p, maxZoom, bearing);
 }
 
 /** The bytes as a `data:` URL of the type `type`. */
@@ -420,7 +420,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     tr.worldCopies = f.copies ?? true;
     if (f.maxBounds) tr.maxBounds = box(f.maxBounds) as Transform['maxBounds'];
     tr.elevation = f.elevation ?? 0;
-    if (o.bounds) { const fit = fitBounds(o.bounds, o.padding, o.width, o.height, o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, f.padding); tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
+    if (o.bounds) { const fit = fitBounds(o.bounds, o.padding, o.width, o.height, o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, f.padding, o.bearing ?? 0); tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
     else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch, o.roll ?? 0);
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
     // comes later (MapLibre GL JS does the same with a padding that `jumpTo` sets after the start).
@@ -783,7 +783,7 @@ export async function renderElement(description: MapDescription, options: Elemen
     // The element has no attribute for `bounds`: it gets the center and the zoom of the fit, and the first view shows them (#1669).
     // (The map fits up to `fitMaxZoom`, else up to `maxZoom`. Bounds that cannot be read go to the render, which reports them.)
     let fit: unknown = !d.view && d.initialView?.bounds;
-    if (fit) try { const {center, zoom} = fitBounds(fit as LngLatBoundsInput, d.initialView?.fitPadding, width, height, d.initialView?.fitMaxZoom ?? d.maxZoom ?? 22, viewFields({viewPadding: d.padding} as RenderOptions).padding); Object.assign(view, {center: [center.lng, center.lat], zoom}); fit = undefined; } catch { /* see above */ }
+    if (fit) try { const {center, zoom} = fitBounds(fit as LngLatBoundsInput, d.initialView?.fitPadding, width, height, d.initialView?.fitMaxZoom ?? d.maxZoom ?? 22, viewFields({viewPadding: d.padding} as RenderOptions).padding, Number(view.bearing) || 0); Object.assign(view, {center: [center.lng, center.lat], zoom}); fit = undefined; } catch { /* see above */ }
     // (A wrong `darkModeSelector` of any type, which the first view reports and draws light, becomes a selector that matches
     // nothing, so that the map is light too: #3232.)
     for (const [field, kind] of Object.entries(ATTRIBUTES)) {

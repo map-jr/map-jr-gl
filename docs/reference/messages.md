@@ -2863,6 +2863,22 @@ on("<type>"): the listener after the layer id is not a function.
 on("<type>"): the second argument is neither a layer id, an array of layer ids nor a listener.
 ```
 
+## E3280
+
+`Warning` `Main API`
+
+`Production build`
+
+```text
+[map-jr-gl] E3280 https://map-jr.org/e/3280
+```
+
+`Development build`
+
+```text
+controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().
+```
+
 ## E1582
 
 `Warning` `Server renderer`

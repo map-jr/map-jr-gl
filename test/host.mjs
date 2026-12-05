@@ -2977,6 +2977,22 @@ for (const renderer of renderers) {
         });
         check(`[${renderer}] controls follow the description`, controls.two === 2 && controls.still === 2 && controls.one === 1 && controls.none === 0, JSON.stringify(controls));
 
+        // An item of "controls" with no "key" is left out with a warning, and the other items stay (#3280).
+        const keyless = await page.evaluate(async () => {
+            const t = window.t, {navigation} = await import('/dist/controls.js');
+            const warned = [], warn = console.warn;
+            console.warn = (...a) => warned.push(String(a[0]));
+            let error = null;
+            try {
+                try { t.host.update(t.spec = {...t.spec, controls: [{}, null, navigation()]}); } catch (e) { error = String(e); }
+                await new Promise(r => setTimeout(r, 300));
+            } finally { console.warn = warn; }
+            const n = document.querySelectorAll('#host .map-jr-ctrl-compass').length;
+            t.host.update(t.spec = {...t.spec, controls: undefined});
+            return {error, n, warned: warned.filter(w => w.includes('E3280'))};
+        });
+        check(`[${renderer}] a controls item without a key is left out with E3280`, !keyless.error && keyless.n === 1 && keyless.warned.length === 2, JSON.stringify(keyless));
+
         // A control that the list has twice is shown once, and the development build warns once for it (#1195).
         const duplicate = await page.evaluate(async () => {
             const t = window.t, {navigation, scale, custom} = await import('/dist/controls.js');
