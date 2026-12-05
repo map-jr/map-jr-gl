@@ -118,14 +118,14 @@ const server = http.createServer((req, res) => {
   window.ready = true;
 </script>`, 'text/html');
         if (url.pathname === '/scheme.json') return send(JSON.stringify(schemeStyle), 'application/json');
-        // (A page that is dark by the class of its root, whatever the scheme of the browser is. Each frame of the map records the color of the center of the canvas, read in the event of the frame.)
+        // (A page that is dark by the class of its root, whatever the scheme of the browser is. Each frame of the map records the color of the center of the canvas, read in the event of the frame: the frames while the first view is shown too, because the map removes it after its first frame and an idle map draws no more.)
         if (url.pathname === '/ssrdark') return send(`<!doctype html><html class="dark"><meta charset="utf-8"><body style="margin:0">${darkPage}<script type="module">
   const a = document.querySelector('map-jr');
   window.frames = [];
   const c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}), g = c.getContext('2d', {willReadFrequently: true});
   a.addEventListener('map-render', () => {
     const canvas = a.querySelector(':scope > canvas');
-    if (!canvas || a.querySelector('[data-map-jr-ssr]')) return;
+    if (!canvas) return;
     g.clearRect(0, 0, 1, 1);
     g.drawImage(canvas, canvas.width / 2, canvas.height / 2, 1, 1, 0, 0, 1, 1);
     const p = g.getImageData(0, 0, 1, 1).data;
