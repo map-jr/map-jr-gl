@@ -31,7 +31,10 @@ function pathData(b: Batch, f: number, close: boolean, box: number[], minSize: n
     const {ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1;
     let d = '';
     for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) {
-        const start = r ? ringEnds[r - 1] : 0, end = ringEnds[r], src = off ? offsetLine(b.geom.coords, start, end, k, off) : b.geom.coords, pts: number[] = [];
+        const start = r ? ringEnds[r - 1] : 0, end = ringEnds[r];
+        // A flat ring without an offset is read from the tile: k and Q are powers of two, so the path is the same as from a copy.
+        if (!off && !P && !G) { d += ringData(b.geom.coords, start * 2, end * 2, k / Q, close, box, minSize, tol, cap); continue; }
+        const src = off ? offsetLine(b.geom.coords, start, end, k, off) : b.geom.coords, pts: number[] = [];
         for (let i = start; i < end; i++) pts.push(src[i * 2] * k, src[i * 2 + 1] * k);
         const s = ringPath(pts, close, box, minSize, tol, cap, P);
         d += s;
@@ -42,29 +45,35 @@ function pathData(b: Batch, f: number, close: boolean, box: number[], minSize: n
 
 /** The path data of one ring (tile units), as `pathData` describes it. */
 function ringPath(pts: number[], close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, P?: (pts: number[], close: boolean) => number[][]): string {
+    if (!P) return ringData(pts, 0, pts.length, 1 / Q, close, box, minSize, tol, cap);
     let d = '';
-    for (const q of P ? P(pts, close) : [pts.map(v => v / Q)]) {
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (let i = 0; i < q.length; i += 2) {
-            const x = q[i], y = q[i + 1];
-            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-        }
-        if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) continue;
-        let px = 0, py = 0, ring = '', n = 0, len = 0, sx = 0, sy = 0, ax = 0, ay = 0, bx = 0, by = 0;
-        for (let i = 0; i < q.length; i += 2) {
-            const x = Math.round(q[i]), y = Math.round(q[i + 1]);
-            if (!i) { ring = `M${x} ${y}`; n = 1; } else if (i === q.length - 2 ? (x !== px || y !== py) : Math.abs(x - px) + Math.abs(y - py) > tol) {
-                const dx = x - px, dy = y - py;
-                ring += dy === 0 ? `h${dx}` : dx === 0 ? `v${dy}` : `l${dx} ${dy}`;
-                if (n++ === 1) { sx = px; sy = py; ax = x; ay = y; }
-                len += Math.hypot(dx, dy); bx = px; by = py;
-            } else continue;
-            px = x; py = y;
-        }
-        if (n >= (close ? 3 : 2)) d += close ? ring + 'z' : ring;
-        if (cap && n >= 2 && !close) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
-    }
+    for (const q of P(pts, close)) d += ringData(q, 0, q.length, 1, close, box, minSize, tol, cap);
     return d;
+}
+
+/** The path data of the points `q[from..to)` (`x, y` pairs) times `scale`, in path units, as `pathData` describes it. */
+function ringData(q: ArrayLike<number>, from: number, to: number, scale: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap): string {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = from; i < to; i += 2) {
+        const x = q[i] * scale, y = q[i + 1] * scale;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) return '';
+    let px = 0, py = 0, ring = '', n = 0, len = 0, sx = 0, sy = 0, ax = 0, ay = 0, bx = 0, by = 0;
+    for (let i = from; i < to; i += 2) {
+        const x = Math.round(q[i] * scale), y = Math.round(q[i + 1] * scale);
+        if (i === from) { ring = `M${x} ${y}`; n = 1; } else if (i === to - 2 ? (x !== px || y !== py) : Math.abs(x - px) + Math.abs(y - py) > tol) {
+            const dx = x - px, dy = y - py;
+            ring += dy === 0 ? `h${dx}` : dx === 0 ? `v${dy}` : `l${dx} ${dy}`;
+            if (n++ === 1) { sx = px; sy = py; ax = x; ay = y; }
+            // (The length is for the caps only: `Math.hypot` allocates in V8, and most rings have no cap.)
+            if (cap) len += Math.hypot(dx, dy);
+            bx = px; by = py;
+        } else continue;
+        px = x; py = y;
+    }
+    if (cap && n >= 2 && !close) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
+    return n >= (close ? 3 : 2) ? (close ? ring + 'z' : ring) : '';
 }
 
 /**
