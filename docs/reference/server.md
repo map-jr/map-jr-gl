@@ -451,7 +451,7 @@ labels of the first view are where the map draws them when it takes over. These 
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
 | Lines | Each line has its `line-width` and its dashes in pixels over its whole length. The map draws a line thinner where it is farther from the camera. |
-| Raster tiles | Each tile is drawn in 4 by 4 cells, each with one affine transform. Near the camera, a line of the image can bend at a cell edge, and the background can show between cells. For 3D terrain, see below. |
+| Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch. For 3D terrain, see below. |
 | Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
 
