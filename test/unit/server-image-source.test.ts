@@ -49,9 +49,19 @@ test('an image source is drawn in each copy of the world that the view shows, as
     assert.deepEqual(matrices(wide.svg).map(m => Math.round(m[4])), [224, 736, 1248]);
 });
 
-test('with inlineImages, a failed request for the image of an image source rejects the render, as for a raster tile', async () => {
-    const fetch = async () => new Response('', {status: 404});
-    await assert.rejects(render({...base, fetch, inlineImages: true, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})}), /E1163 .*https:\/\/example\.com\/photo\.png failed: HTTP 404/);
+test('with inlineImages, an image source whose image answers 404 or 204 is left out with the warning E3203, and the render continues (#3203)', async () => {
+    for (const status of [404, 204]) {
+        const fetch = async () => new Response(null, {status});
+        const {svg, warnings} = await render({...base, fetch, inlineImages: true, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
+        assert.deepEqual(warnings, ['[map-jr-gl] E3203 server render: the image source "pic" is not drawn, because the request for https://example.com/photo.png found no image (HTTP 404 or 204). Check the "url" of the source.']);
+        assert.match(svg, /fill="#123456"/);
+        assert.doesNotMatch(svg, /<image/);
+    }
+});
+
+test('with inlineImages, an image source whose image answers another error status rejects the render, as a tile does', async () => {
+    const fetch = async () => new Response('', {status: 500});
+    await assert.rejects(render({...base, fetch, inlineImages: true, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})}), /E1163 .*https:\/\/example\.com\/photo\.png failed: HTTP 500/);
 });
 
 test('with inlineImages, the image of an image source is a data URI', async () => {

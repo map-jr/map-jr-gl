@@ -2087,6 +2087,14 @@ The server render reads `viewPadding`, `renderWorldCopies`, `maxBounds` and `cen
 server render: <option> is <wrongValue>, which cannot be used. The view is drawn without it. Pass <expected>.
 ```
 
+## E3203
+
+`Warning` `Server renderer`
+
+```text
+server render: the image source "<source>" is not drawn, because the request for <url> found no image (HTTP 404 or 204). Check the "url" of the source.
+```
+
 ## E3227
 
 `Warning` `Both entries`

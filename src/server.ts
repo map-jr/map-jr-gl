@@ -425,15 +425,18 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     builder.setContours(Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.contour).map(([name, s]) => [name, s.contour!])), promoteIds(style), mltSources(style), geometrySeeds(style));
     for (const [name, src] of Object.entries(style.sources)) if (src.type === 'geojson') builder.setGeoJSON(name, src.data, src.options, src.maxzoom);
     const items = new Map<string, RenderItem<TileIR | TileImage>[]>(), all: RenderItem<TileIR>[] = [], urls: string[] = [];
-    const dataURI = async (url: string) => {
+    // With `missing`, an image that the server does not have (404) or that is empty (204) gives '', as a vector tile of 404 or
+    // 204 is an empty tile: a raster tile draws nothing, and an image source is left out with a warning (#3203).
+    const dataURI = async (url: string, missing?: boolean) => {
         const res = await fetchFn(url);
+        if (missing && (res.status === 404 || res.status === 204)) return '';
         if (!res.ok) throw httpError('image', url, res.status);
         return base64(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') ?? 'image/png');
     };
     let req = 0, sprite: Sprite | null = null;
     const pictures: SVGScene['pictures'] = new Map();
-    const jobs = Object.entries(style.sources).map(async ([name, src]) => {
-        if (!layers.some(l => l.source === name && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) return;
+    const jobs = Object.entries(style.sources).map(async ([source, src]) => {
+        if (!layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) return;
         if (src.type === 'raster-dem') return; // hillshading is drawn by the client only
         if (src.coordinates) {
             // An image source is drawn with the map of its first, second and fourth corners ([top left, top right, bottom right, bottom
@@ -445,12 +448,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 const [a, b, c, d] = src.coordinates!.map(([lng, lat]) => tr.projectTile({z: 0, x: 0, y: 0, w: w + k} as TileID, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT));
                 return Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) > 1 ? null : [b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]];
             });
-            pictures.set(name, src.type !== 'image' ? src.type + ' sources' : ms.includes(null) ? 'image sources that are not a parallelogram on the screen, as in a view with pitch' : {href: o.inlineImages && ms.length ? await dataURI(src.url!) : src.url!, m: ms as number[][]});
+            const href = src.type !== 'image' || ms.includes(null) || !o.inlineImages || !ms.length ? src.url! : await dataURI(src.url!, true);
+            if (href === '') return warn(`[map-jr-gl] E3203 server render: the image source "${source}" is not drawn, because the request for ${src.url} found no image (HTTP 404 or 204). Check the "url" of the source.`);
+            pictures.set(source, src.type !== 'image' ? src.type + ' sources' : ms.includes(null) ? 'image sources that are not a parallelogram on the screen, as in a view with pitch' : {href, m: ms as number[][]});
             return;
         }
         // A first view leaves out a raster layer of a PMTiles archive with the warning E2434, and requests nothing of the archive for it,
         // unless `inlineImages` embeds its tiles: the embedded tiles make the HTML hundreds of times larger, and the map draws the layer.
-        if (firstView && !o.inlineImages && src.type === 'raster' && src.tiles[0]?.startsWith(PM_PREFIX)) return void pictures.set(name, 'the raster tiles of a PMTiles archive in a first view, unless "inlineImages" is set to embed them');
+        if (firstView && !o.inlineImages && src.type === 'raster' && src.tiles[0]?.startsWith(PM_PREFIX)) return void pictures.set(source, 'the raster tiles of a PMTiles archive in a first view, unless "inlineImages" is set to embed them');
         // (`tileZoomOffset` of vector sources: a positive value lowers the zoom through `maxzoom`, a negative one raises it through a smaller tile size.)
         const v = src.type === 'vector', maxzoom = v ? Math.max(src.minzoom, Math.min(src.maxzoom, Math.floor(tr.zoom) - dz)) : src.maxzoom;
         const ideal = tr.tileCover(src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : src.tileSize, src.type === 'raster'), loaded = new Map<string, TileIR | TileImage>();
@@ -460,16 +465,17 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i).map(async id => {
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
-            // `pmtiles://` URL. A tile that the archive does not have, or that is empty, gets no image.
+            // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.
             if (src.type === 'raster') {
                 const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, fetchFn);
-                if (pm === false || pm?.length) loaded.set(id.key, {href: pm ? base64(pm, imageType(pm)) : o.inlineImages ? await dataURI(url) : url});
+                const href = pm === false ? o.inlineImages ? await dataURI(url, true) : url : pm?.length && base64(pm, imageType(pm));
+                if (href) loaded.set(id.key, {href});
                 return;
             }
-            loaded.set(id.key, await builder.loadIR({id: req++, source: name, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
+            loaded.set(id.key, await builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
-        items.set(name, list);
+        items.set(source, list);
         if (src.type !== 'raster') all.push(...list as RenderItem<TileIR>[]);
     });
     if (style.sprite && layers.some(l => l.type === 'symbol')) {
