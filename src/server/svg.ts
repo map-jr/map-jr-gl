@@ -424,8 +424,8 @@ export function svgParts(s: SVGScene): SVGParts {
                 const mix = (x: number, y: number | undefined, t: number) => y === undefined ? x : x + (y - x) * t;
                 const styleOf = (f: number) => {
                     const o = f * 4, c = b.color, c1 = b.color1 ?? c;
-                    const col = c ? hex([0, 1, 2].map(k => mix(c[o + k], c1![o + k], tc)), 1) : hex(uniform!);
-                    const a = (c ? mix(c[o + 3], c1![o + 3], ta) / 255 : uniform![3]) * opacity;
+                    const own = c && (p.color.dd || !uniform), col = own ? hex([0, 1, 2].map(k => mix(c![o + k], c1![o + k], tc)), 1) : hex(uniform!);
+                    const a = (c ? mix(c[o + 3], c1![o + 3], ta) / 255 * (own ? 1 : uniform![3]) : uniform![3]) * opacity;
                     return [col, a] as const;
                 };
                 if (b.type === 'circle') {
