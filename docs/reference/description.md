@@ -475,6 +475,10 @@ file has no `width` and `height`.
 An SVG document with slots (`{{name}}`) is a template: each feature fills the slots. See
 [An image that is a template](#an-image-that-is-a-template).
 
+The map draws an SVG document as an image (`<img>`), so no script, event handler or link of the SVG runs in the page.
+The server render (`@map-jr/map-jr-gl/server`) puts the SVG into the page, so it keeps only the drawing elements and
+attributes of the image: see [`images` of the server](server.md#images).
+
 To replace a bitmap or a canvas, pass a new object. The map reports an image that does not load to `onError`, with
 the name of the image, and draws the layer without it.
 
