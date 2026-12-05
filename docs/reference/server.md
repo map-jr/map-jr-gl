@@ -349,7 +349,7 @@ The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 | `minZoom`, `maxZoom` | `number` | `-2`, `22` | The limits of the zoom of the description. At a limit, the zoom button is disabled with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. |
 | `projection` | `{type?: string}` | | The projection of the description. With `{type: 'globe'}`, the globe control is on. It has an effect with `controls`. |
 | `attributionOptions` | `{compact?: boolean; customAttribution?: string \| string[]}` | | The options of the attribution, as `attribution` of the description. It has an effect with `controls`. |
-| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the picture, the attribution and the controls follow it. A value that is not a selector warns and matches nothing, so the first view is light, as the map is. |
+| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the picture, the attribution and the controls follow it. |
 
 The HTML keeps only the text and the links to `http` and `https` URLs of the attribution.
 
@@ -358,6 +358,8 @@ browser without `light-dark()` shows the light colors. With `darkModeSelector`, 
 inside and outside an element that matches the selector. With `controls`, the style sheet has a copy of the dark
 rules inside `@media (prefers-color-scheme: dark)`, or with `darkModeSelector` a copy that selects the controls inside
 an element that matches the selector.
+
+A `darkModeSelector` that is not a selector warns (E1425) and matches nothing, so the first view is light, as the map is.
 
 ### `colorScheme: 'auto'`
 
