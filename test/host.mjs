@@ -5820,6 +5820,31 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
     await page.close();
 }
 
+// The SVG of the server render shows an icon of a linked sprite sheet at its size, although the PNG is larger than the area
+// that the icons reach and the `<image>` of the sheet has no width and height, so that the browser takes the size of the
+// PNG (#3338). (`box` is a blue square of 8 pixels in a sheet of 32 by 24; with icon-size 4 it covers 32 pixels.)
+{
+    const page = await browser.newPage({viewport: {width: 300, height: 100}});
+    try {
+        const sheet = sdfSheetPNG();
+        await page.route('https://example.test/sprite.png', route => route.fulfill({status: 200, contentType: 'image/png', body: Buffer.from(sheet)}));
+        const fetch = async url => String(url).endsWith('.json') ? new Response(JSON.stringify({box: {x: 24, y: 0, width: 8, height: 8, pixelRatio: 1}})) : new Response(sheet, {headers: {'content-type': 'image/png'}});
+        const style = {version: 8, sprite: 'https://example.test/sprite', sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'box', type: 'symbol', source: 'p', layout: {'icon-image': 'box', 'icon-size': 4}}]};
+        const {svg} = await (await import('../dist/server.js')).renderToSVG({style, center: [0, 0], zoom: 0, width: 300, height: 100, fetch});
+        await page.setContent(`<body style="margin:0">${svg}</body>`);
+        await page.waitForTimeout(800);
+        const shot = await page.screenshot();
+        const at = (x, y) => page.evaluate(async ([png, x, y]) => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, x, y, 1, 1, 0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); }, [shot.toString('base64'), x, y]);
+        // (The icon covers x 134 to 166 and y 34 to 66.)
+        const pixels = {top: await at(150, 38), bottom: await at(150, 62), corner: await at(137, 63), outside: await at(150, 70)};
+        const near = (got, want) => got.every((v, i) => Math.abs(v - want[i]) <= 16);
+        check('first view: an icon of a linked sprite sheet that is larger than its icons is drawn at its size (#3338)',
+            near(pixels.top, [0, 0, 255]) && near(pixels.bottom, [0, 0, 255]) && near(pixels.corner, [0, 0, 255]) && near(pixels.outside, [255, 255, 255]), JSON.stringify(pixels));
+    } catch (e) { check('first view: an icon of a linked sprite sheet: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // Images of `images` whose SVG defines the same id each draw with their own gradient in a first view (#3188): two maps on
 // one page (each with a red and a blue icon), and below them a first view of colorScheme 'auto' whose dark style draws
 // blue icons where the light one draws red ones, in a dark page.
