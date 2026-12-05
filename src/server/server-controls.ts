@@ -121,6 +121,7 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
     rule(`.map-jr-ssr-r${name(view)}{transform:rotateX(0deg) rotate(${-view || 0}deg)}`);
     for (const spec of o.controls) {
         // (The key of a control is its function name and its options as JSON: see control-specs.ts. A control from `custom()` has no static markup.)
+        if (typeof spec?.key !== 'string') { console.warn('[map-jr-gl] E3241 first view: an item of "controls" has no "key", so the first view leaves it out. Build each item with a function such as navigation() or custom().'); continue; }
         const m = /^([a-zA-Z]+)(.*)$/s.exec(spec.key);
         if (!m || spec.key.startsWith('custom:')) continue;
         let options: Record<string, any> = {};
