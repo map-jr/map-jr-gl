@@ -336,6 +336,7 @@ everything when it takes over in the browser.
 |---|---|
 | `hillshade`, `color-relief` and `heatmap` layers | Nothing for that layer. |
 | Lines with a `line-gap-width` above 0 | Nothing for that layer. |
+| `circle-blur` above 0 | The circles with hard edges. The render writes one warning (`E3192`) for each layer that has it. |
 | 3D terrain (`terrain` of the style or of the options) | The layers on flat ground. |
 | The projections `globe`, `vertical-perspective`, `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |

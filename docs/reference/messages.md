@@ -2087,6 +2087,40 @@ The server render reads `viewPadding`, `renderWorldCopies`, `maxBounds` and `cen
 server render: <option> is <wrongValue>, which cannot be used. The view is drawn without it. Pass <expected>.
 ```
 
+## E3192
+
+`Warning` `Both entries`
+
+The SVG has no small equivalent of `circle-blur` that every viewer draws the same way, so it leaves the blur out.
+
+`Production build`
+
+```text
+[map-jr-gl] E3192 https://map-jr.org/e/3192 id=…
+```
+
+`Development build`
+
+```text
+server render: the layer "<id>" has circle-blur, which the SVG does not draw, so its circles have hard edges. The map draws the blur in the browser. To draw the same in both, leave out circle-blur.
+```
+
+## E3193
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E3193 https://map-jr.org/e/3193 id=…
+```
+
+`Development build`
+
+```text
+server render: the layer "<id>" has a line-blur that differs between features, and the SVG draws every line of a tile with the blur of its first feature. The map draws each feature with its own blur. To draw the same in both, use a blur that depends on the zoom only.
+```
+
 ## E3194
 
 `Warning` `Server renderer`
