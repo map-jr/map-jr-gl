@@ -2,7 +2,7 @@
  * Reads tiles straight out of a PMTiles (v3) archive with HTTP range requests, so a whole tileset can sit on plain
  * static hosting. A source points at one with `url: "pmtiles://https://example.com/tiles.pmtiles"`.
  */
-import type {PMCache} from './tile-fetch.ts';
+import {newPMCache, type PMCache} from './tile-fetch.ts';
 
 type Fetch = typeof fetch;
 interface Entry { id: number; offset: number; length: number; run: number }
@@ -151,7 +151,7 @@ export class PMTiles {
 }
 
 /** The reader of an archive, from the cache of one map (without a cache, a new reader that nothing else shares). */
-export function archive(url: string, fetchFn?: Fetch, cache: PMCache = {archives: new Map(), heads: new Map()}): PMTiles {
+export function archive(url: string, fetchFn?: Fetch, cache: PMCache = newPMCache()): PMTiles {
     let a = cache.archives.get(url) as PMTiles | undefined;
     if (!a) cache.archives.set(url, a = new PMTiles(url, fetchFn, cache.heads));
     return a;
