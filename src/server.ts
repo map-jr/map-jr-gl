@@ -235,6 +235,13 @@ export interface RenderResult {
  * and the allowed hosts. (The style, its sources and its tiles can come from another party.) It reads each body
  * itself, so that a body that does not end, or that is too large, stops the request.
  */
+/** Shortens a URL for a message: a `data:` URL shows its media type and length, any URL is cut at 200 characters, and control characters are escaped (#3220). */
+function show(url: string): string {
+    const esc = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+    if (/^data:/i.test(url)) return esc(`${url.slice(0, Math.min(url.search(/[,;]/) < 0 ? 5 : url.search(/[,;]/), 60))}…`) + ` (${url.length} characters)`;
+    return url.length > 200 ? `${esc(url.slice(0, 200))}… (${url.length} characters)` : esc(url);
+}
+
 function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch {
     const total = o.timeout ?? 30000, each = o.requestTimeout ?? 10000, max = o.maxBytes ?? 0;
     for (const [name, v] of [['timeout', total], ['requestTimeout', each], ['maxBytes', max]] as const)
@@ -250,8 +257,8 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
         // A `data:` URL reaches no host, so it passes; "maxBytes" still counts its body (#3204). A `blob:` URL does not pass:
         // it reads a blob that the process of the server made, which a style must not reach.
         if (!hosts || u?.protocol === 'data:') return;
-        if (u?.protocol !== 'http:' && u?.protocol !== 'https:') throw new Error(`[map-jr-gl] E3204 server render: "allowHosts" refuses ${url}, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
-        if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${url} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
+        if (u?.protocol !== 'http:' && u?.protocol !== 'https:') throw new Error(`[map-jr-gl] E3204 server render: "allowHosts" refuses ${show(url)}, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
+        if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${show(url)} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
     };
     return async (input, init) => {
         let url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -261,8 +268,8 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
             if (!whole && !each) return;
             timer = setTimeout(() => {
                 reject(new Error(whole
-                    ? `[map-jr-gl] E30025 server render: the requests took longer than the "timeout" of ${total} ms; the request to ${first} was not complete. Pass a larger "timeout", or 0 for no limit.`
-                    : `[map-jr-gl] E40025 server render: the request to ${first} took longer than the "requestTimeout" of ${each} ms. Pass a larger "requestTimeout", or 0 for no limit.`));
+                    ? `[map-jr-gl] E30025 server render: the requests took longer than the "timeout" of ${total} ms; the request to ${show(first)} was not complete. Pass a larger "timeout", or 0 for no limit.`
+                    : `[map-jr-gl] E40025 server render: the request to ${show(first)} took longer than the "requestTimeout" of ${each} ms. Pass a larger "requestTimeout", or 0 for no limit.`));
                 ac.abort();
             }, Math.max(0, whole ? left : each));
         });
@@ -276,12 +283,12 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
                 if (res.url) check(res.url);
                 const to = hosts && res.status > 300 && res.status < 400 && res.headers.get('location');
                 if (!to) break;
-                if (hop > 4) throw new Error(`[map-jr-gl] E50025 server render: the request to ${first} was redirected more than 5 times.`);
+                if (hop > 4) throw new Error(`[map-jr-gl] E50025 server render: the request to ${show(first)} was redirected more than 5 times.`);
                 void res.body?.cancel();
                 url = new URL(to, url).href;
             }
             if (!res.body) return res;
-            const large = () => new Error(`[map-jr-gl] E60025 server render: the response of ${first} is larger than "maxBytes" (${max} bytes). Pass a larger "maxBytes", or leave the source out of the style.`);
+            const large = () => new Error(`[map-jr-gl] E60025 server render: the response of ${show(first)} is larger than "maxBytes" (${max} bytes). Pass a larger "maxBytes", or leave the source out of the style.`);
             if (max && +(res.headers.get('content-length') ?? 0) > max) { void res.body.cancel(); throw large(); }
             const reader = res.body.getReader(), parts: Uint8Array[] = [];
             for (let size = 0; ;) {
@@ -537,7 +544,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                     // E3212: An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the
                     // render, an image that does not decode). The render goes on and draws the ground of that tile at sea level,
                     // as the map does where it has no heights. The message is shown once for each render and names the first tile.
-                    if (!failed) { failed = true; const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E3212 server render: the elevation tile ${url} of the source "${terrain.source}" was not loaded, so the render draws its ground at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: ${reason}`); }
+                    if (!failed) { failed = true; const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E3212 server render: the elevation tile ${show(url)} of the source "${terrain.source}" was not loaded, so the render draws its ground at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: ${reason}`); }
                 }
             }));
             heightsChanged(grids);
@@ -560,7 +567,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 return Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) > 1 ? null : [b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]];
             });
             const href = src.type !== 'image' || ms.includes(null) || !o.inlineImages || !ms.length ? src.url! : await dataURI(src.url!, true);
-            if (href === '') return warn(`[map-jr-gl] E3203 server render: the image source "${source}" is not drawn, because the request for ${src.url} found no image (HTTP 404 or 204). Check the "url" of the source.`);
+            if (href === '') return warn(`[map-jr-gl] E3203 server render: the image source "${source}" is not drawn, because the request for ${show(src.url!)} found no image (HTTP 404 or 204). Check the "url" of the source.`);
             pictures.set(source, src.type !== 'image' ? src.type + ' sources' : ms.includes(null) ? 'image sources that are not a parallelogram on the screen, as in a view with pitch' : {href, m: ms as number[][]});
             return;
         }
