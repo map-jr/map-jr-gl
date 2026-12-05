@@ -2087,6 +2087,14 @@ The server render reads `viewPadding`, `renderWorldCopies`, `maxBounds` and `cen
 server render: <option> is <wrongValue>, which cannot be used. The view is drawn without it. Pass <expected>.
 ```
 
+## E3194
+
+`Warning` `Server renderer`
+
+```text
+server render: the server render draws a fill-extrusion layer as its flat footprint, without walls and a roof, and the map draws them in the browser. This warning is written once. Give the layer a "fill-extrusion-height" of 0 or hide it to write no warning.
+```
+
 ## E3203
 
 `Warning` `Server renderer`

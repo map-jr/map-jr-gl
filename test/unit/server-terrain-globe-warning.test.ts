@@ -34,3 +34,12 @@ test('a projection that the server draws in Mercator warns once per process with
     assert.match(told[0], /^\[map-jr-gl\] E13208 server render: the server render draws the projection "equal-earth" as a flat Mercator map, .* This warning is written once\./);
     assert.deepEqual(await warnings(() => renderToSVG({...view, style: style({projection: {type: 'globe'}})})), []);
 });
+
+test('a visible fill-extrusion layer with a height warns once per process with E3194', async () => {
+    const ext = (paint: object, more: object = {}) => style({layers: [{id: 'x', type: 'fill-extrusion', source: 'g', paint, ...more}], sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}});
+    for (const s of [ext({}), ext({'fill-extrusion-height': 0}), ext({'fill-extrusion-height': 30}, {layout: {visibility: 'none'}})]) assert.deepEqual(await warnings(() => renderToSVG({...view, style: s})), []);
+    const told = await warnings(() => renderToSVG({...view, style: ext({'fill-extrusion-height': 30})}));
+    assert.equal(told.length, 1, told.join('\n'));
+    assert.match(told[0], /^\[map-jr-gl\] E3194 server render: .*fill-extrusion layer as its flat footprint/);
+    assert.deepEqual(await warnings(() => renderToSVG({...view, style: ext({'fill-extrusion-height': 30})})), []);
+});
