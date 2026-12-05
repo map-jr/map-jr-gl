@@ -140,6 +140,36 @@ name, as in the map. The server draws it as follows:
 - Any other image is not drawn, and the sprite image of its name is not drawn either. For a URL that fails, the server
   writes a warning.
 
+An image can come from another party, as a style can, and the SVG of the render goes into a page. So the server
+writes only the parts of an SVG image that draw, and nothing of it can run script or load a document in the page:
+
+- It keeps the drawing elements: `g`, `svg`, `defs`, `symbol`, `use`, the shapes (`path`, `rect`, `circle`,
+  `ellipse`, `line`, `polyline`, `polygon`), `text`, `tspan`, `textPath`, the gradients, `stop`, `clipPath`, `mask`,
+  `pattern`, `marker`, `image`, `filter` and the filter primitives other than `feImage`.
+- It leaves out every other element with its content: `script`, `style`, `foreignObject`, `a`, `title`, `desc`, the
+  animations (`animate`, `set` and the others), `iframe`, `embed`, `object`, any HTML element, and a name that has a
+  prefix (`svg:script`) or another case (`SCRIPT`).
+- A `style` element in a page styles the whole page, so the server does not write it. It writes each rule of a
+  class (`.st0 { fill: #e30613 }`, as Adobe Illustrator exports it) into the `style` attribute of each element of
+  that class. It leaves out the other rules (`path { … }`, `@media`), with the warning.
+- It keeps the geometry and presentation attributes, `id`, `class` and `style`. It leaves out the event handlers
+  (`onload` and the others), `xmlns` and every attribute that it does not know.
+- It leaves out an attribute whose value has a `url()` that does not refer to an `#id` of the image, a CSS function
+  that loads an image by a string (`image-set()`, `image()`, `src()` and `cross-fade()`), or a CSS escape.
+- `href` and `xlink:href` (written as `href`) refer to an `#id`. In `image`, they can also refer to an image by an
+  `http:`, `https:`, `data:image/` or relative URL, which the browser of the visitor requests. Any other `href` is left
+  out.
+- It leaves out comments, CDATA, declarations (`<!DOCTYPE …>` with the entities that it declares) and processing
+  instructions. A reference to an entity other than `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and a character
+  number stays as text. Markup that is not well-formed ends the image at that point, and an element that is not
+  closed is closed at the end.
+
+The map in the browser draws an SVG image as an image (`<img>`), where no script runs, so it draws the parts that
+the server leaves out, such as an animation (its first frame) or a `foreignObject`. For each image of which the
+server leaves out a part, each render writes the warning `E3227` with up to five of those parts. Parts that only an
+editor or an assistive technology reads (`title`, `desc`, `metadata`, `role`, `data-*`, `aria-*` and the attributes
+of Inkscape) are left out without the warning.
+
 ### `overrides`
 
 A style sets changes for the server render in the `metadata` of a layer, under the key `map-jr:ssr`. MapLibre GL JS
@@ -217,7 +247,8 @@ When a time limit ends, the renderer aborts the request. A time of `0` sets no l
 Each name of `allowHosts` is compared with the complete host name of the URL, without the port and the scheme.
 `example.com` does not allow `tiles.example.com`. `allowHosts` compares names only, and not the IP address of a
 name. Without `inlineImages`, the SVG links to raster tiles and to the sprite, which the browser of the visitor
-loads, and `allowHosts` does not check these links.
+loads, and `allowHosts` does not check these links. The URL of an `<image>` inside an SVG image stays a link with
+`inlineImages` too, and `allowHosts` does not check it either.
 
 A negative number, or a host name with a scheme, a port, a path, an `@` or an IPv6 address in brackets, makes the render reject with a message that
 names the option.
@@ -325,12 +356,15 @@ The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 | `minZoom`, `maxZoom` | `number` | `-2`, `22` | The limits of the zoom of the description. At a limit, the zoom button is disabled with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. |
 | `projection` | `{type?: string}` | | The projection of the description. With `{type: 'globe'}`, the globe control is on. It has an effect with `controls`. |
 | `attributionOptions` | `{compact?: boolean; customAttribution?: string \| string[]}` | | The options of the attribution, as `attribution` of the description. It has an effect with `controls`. |
-| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. It has an effect with `colorScheme: 'auto'`, and it changes the picture only. |
+| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the picture, the attribution and the controls follow it. |
 
-The HTML keeps only the text and the links to `http` and `https` URLs of the attribution. Without `controls`, and with
-`'auto'`, the box of the credits follows the color scheme of the browser with the CSS function `light-dark()`. A
-browser without `light-dark()` shows the light colors. With `controls`, the style
-sheet has a copy of the dark rules inside `@media (prefers-color-scheme: dark)`.
+The HTML keeps only the text and the links to `http` and `https` URLs of the attribution.
+
+Without `controls`, and with `'auto'`, the box of the credits follows the color scheme of the browser with the CSS function `light-dark()`, and a
+browser without `light-dark()` shows the light colors. With `darkModeSelector`, two rules give the colors of the box
+inside and outside an element that matches the selector. With `controls`, the style sheet has a copy of the dark
+rules inside `@media (prefers-color-scheme: dark)`, or with `darkModeSelector` a copy that selects the controls inside
+an element that matches the selector.
 
 ### `colorScheme: 'auto'`
 
@@ -352,8 +386,11 @@ with a dark color scheme shows the dark scheme from its first paint, and no scri
 - With `darkModeSelector`, the rule has that selector in front in place of the media query. For example
   `darkModeSelector: '.dark'` shows the dark scheme inside an element with the class `dark`, whatever the scheme of the
   browser is. A list such as `'.dark, [data-theme="dark"]'` matches any of its selectors. The attribution and the
-  controls still follow the browser. The promise rejects for a selector that is empty, that has `<`, `>`, `{`, `}`,
+  controls follow the same selector. The promise rejects for a selector that is empty, that has `<`, `>`, `{`, `}`,
   `;`, `@`, `\` or `/*`, or that leaves a quote or a bracket open.
+- The value of `data-map-jr-scheme` is also made from `darkModeSelector`, and the controls and the attribution carry
+  an attribute `data-map-jr-dark` made from it, so that two maps with other selectors on one page do not take each
+  other's rules.
 - The rule is also in `css` of the result, for a page that writes its styles into the head or into a style sheet
   and uses `markup` in place of `html`.
 - When the two schemes do not differ, the picture is the one of `colorScheme: 'light'`, and there is no rule. This is
