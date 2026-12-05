@@ -315,7 +315,7 @@ const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x5
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
 let warnedPitch = false;
 // The warnings about 3D terrain and a projection that the server render does not draw are shown once per process (#3208).
-let warnedTerrain = false, warnedProjection = false;
+let warnedTerrain = false, warnedProjection = false, warnedExtrusion = false;
 // The options that warned E3184, each once per process (no state of a map).
 const warnedOptions = new Set<string>();
 const meters = (v: unknown) => typeof v == 'number' && v >= 0 && v < Infinity;
@@ -421,6 +421,12 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         warnedProjection = true;
         const projectionName = known ? `the projection "${known}"` : 'a projection of addProjection';
         warn(`[map-jr-gl] E13208 server render: the server render draws ${projectionName} as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.`);
+    }
+
+    // The server render draws a `fill-extrusion` layer as its flat footprint (#3194). A visible layer at this zoom with a height other than 0 warns once per process.
+    if (!warnedExtrusion && style.layers.some(l => l.type === 'fill-extrusion' && l.layout?.visibility !== 'none' && tr.zoom >= (l.minzoom ?? 0) && tr.zoom < (l.maxzoom ?? 24) && (l.paint as any)?.['fill-extrusion-height'] !== undefined && (l.paint as any)['fill-extrusion-height'] !== 0)) {
+        warnedExtrusion = true;
+        warn('[map-jr-gl] E3194 server render: the server render draws a fill-extrusion layer as its flat footprint, without walls and a roof, and the map draws them in the browser. This warning is written once. Give the layer a "fill-extrusion-height" of 0 or hide it to write no warning.');
     }
 
     const builder = new TileBuilder(fetchFn);
