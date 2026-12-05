@@ -18,7 +18,7 @@ test('each built-in control has its markup in its corner, with the classes of th
     // The label says what a click does, with the texts of MapLibre GL JS (#1234).
     assert.match(html, /title="Disable terrain"/);
     assert.match(controlsMarkup(base({controls: [terrain({source: 'dem'})]})), /title="Enable terrain"/);
-    assert.match(html, /^<style data-map-jr-ssr="">.*<\/style><div data-map-jr-ssr="" class="map-jr-map map-jr-glass map-jr-ssr-layer">/s);
+    assert.match(html, /^<style data-map-jr-ssr="">.*<\/style><div data-map-jr-ssr="" class="map-jr-map map-jr-glass map-jr-k\w+ map-jr-ssr-layer">/s);
 });
 
 test('the scale has the value of the first view', () => {
@@ -65,10 +65,10 @@ test('text from the description is escaped, the nonce goes on the style, and a c
 });
 
 test('the color scheme sets the class of the layer, and auto gets rules for the browser scheme and both icons', () => {
-    assert.match(controlsMarkup(base({controls: [colorScheme()], colorScheme: 'dark'})), /map-jr-glass map-jr-dark map-jr-ssr-layer.*Use light colors/s);
+    assert.match(controlsMarkup(base({controls: [colorScheme()], colorScheme: 'dark'})), /map-jr-glass map-jr-dark map-jr-k\w+ map-jr-ssr-layer.*Use light colors/s);
     const auto = controlsMarkup(base({controls: [colorScheme()], colorScheme: 'auto'}));
-    assert.match(auto, /map-jr-glass map-jr-auto map-jr-ssr-layer/);
-    assert.match(auto, /@media \(prefers-color-scheme:dark\)\{:where\(\.map-jr-auto\) :where\(\.map-jr-ctrl\)\{/);
+    assert.match(auto, /map-jr-glass map-jr-auto map-jr-k\w+ map-jr-ssr-layer/);
+    assert.match(auto, /@media \(prefers-color-scheme:dark\)\{:where\(\.map-jr-auto\.map-jr-k\w+\) :where\(\.map-jr-ctrl\)\{/);
     assert.match(auto, /@media \(prefers-color-scheme:dark\)\{&\.map-jr-auto\{--map-jr-o:\.45/);
     assert.ok(auto.includes('map-jr-ssr-sun') && auto.includes('map-jr-ssr-moon'));
     const style = auto.match(/<style[^>]*>(.*?)<\/style>/s)![1];
@@ -80,10 +80,10 @@ test('the color scheme sets the class of the layer, and auto gets rules for the 
 test('with darkModeSelector, the dark rules of the controls select the layer inside the selector, and each selector has its own rules (#3205)', () => {
     const one = controlsParts(base({controls: [colorScheme()], colorScheme: 'auto', darkModeSelector: ' .dark '}));
     const other = controlsParts(base({controls: [colorScheme()], colorScheme: 'auto', darkModeSelector: "[class$='night']"}));
-    const key = one.markup.match(/data-map-jr-dark="(\w+)"/)![1];
-    assert.match(one.markup, /class="map-jr-map map-jr-glass map-jr-ssr-layer"/, 'no class map-jr-auto, which the media rules of another first view select');
+    const key = one.markup.match(/data-map-jr-dark="(\w+)"/)![1], ck = one.markup.match(/map-jr-k(\w+)/)![1];
+    assert.match(one.markup, /class="map-jr-map map-jr-glass map-jr-k\w+ map-jr-ssr-layer"/, 'no class map-jr-auto, which the media rules of another first view select');
     assert.doesNotMatch(one.css, /prefers-color-scheme/);
-    assert.ok(one.css.includes(`:where(:is(.dark) [data-map-jr-dark="${key}"]) :where(.map-jr-ctrl){`));
+    assert.ok(one.css.includes(`:where(:is(.dark) [data-map-jr-dark="${key}"].map-jr-k${ck}) :where(.map-jr-ctrl){`));
     assert.ok(one.css.includes(`:is(.dark) &[data-map-jr-dark="${key}"]{--map-jr-o:.45`));
     assert.ok(one.css.includes(`:is(.dark) [data-map-jr-dark="${key}"] .map-jr-ssr-sun,[data-map-jr-dark="${key}"]:not(:is(.dark) *) .map-jr-ssr-moon{display:none}`));
     // (The `$'` of the selector stays as it is: it is not a pattern of a replacement string.)
