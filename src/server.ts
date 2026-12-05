@@ -6,7 +6,7 @@ import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
 import {DEFAULT_FONT, EstimateShaper, loadColumns} from './labels/text.ts';
 import {dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
-import {type SVGParts, type SVGScene, svgParts, joinSVG, cleanCredits} from './server/svg.ts';
+import {type SVGParts, type SVGScene, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
@@ -645,6 +645,9 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
             rule = selector ? `:is(${selector.trim()}) ${at}{${merged.dark}}` : `@media (prefers-color-scheme:dark){${at}{${merged.dark}}}`;
         }
     }
+    // The ids of the SVG start with `m` and two characters made from its content (1,296 values), so that two maps on one page do not
+    // refer to each other's definitions (#3188). A longer name adds a few kilobytes to a large SVG (the decision in #3188).
+    made.svg = scopeIds(made.svg, 'm' + (1296 + parseInt(textKey(made.svg), 36) % 1296).toString(36).slice(1));
     made.svg = `<div data-map-jr-ssr=""${scope} ${st('w', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
     // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
     const result = (markup: string, more = ''): FirstViewResult => {

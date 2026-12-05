@@ -183,6 +183,11 @@ server leaves out a part, each render writes the warning `E3227` with up to five
 editor or an assistive technology reads (`title`, `desc`, `metadata`, `role`, `data-*`, `aria-*` and the attributes
 of Inkscape) are left out without the warning.
 
+Each id that the server keeps in an SVG image then starts with the id of the image in the output, such as `i0-`, and so
+does each reference to it (`url(#…)` and `href`). So two images that use the same id each keep their own gradient,
+clip path or filter, and a reference to an id that the server left out finds no element, not an element of another
+image.
+
 ### `overrides`
 
 A style sets changes for the server render in the `metadata` of a layer, under the key `map-jr:ssr`. MapLibre GL JS
@@ -290,7 +295,8 @@ The SVG draws each icon with its `icon-opacity`. It draws an SDF icon of the spr
 
 The layer id is in `data-layer` and not in
 `id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0`, `f0` and `sprite` as ids, and two SVGs on
-one page share one set of ids.
+one page share one set of ids. To show two maps on one page, use `renderFirstView`, whose ids differ between maps, or
+show each SVG of `renderToSVG` in an `<img>` or as a file of its own.
 
 ## What the server renderer does not draw
 
@@ -347,6 +353,14 @@ The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and b
   live map then shows a larger area at the render's zoom.
 - With `bounds`, the SVG is scaled to cover the element. It shows the area that the map shows when the map fits the
   bounds to an element of the shape of the render.
+
+Each id of the SVG starts with `m` and two characters that are made from its content, such as `m2v` in `m2vc0`, so
+that two maps on one page do not use each other's definitions.
+
+The name has 1,296 values, so two different first views on one page have the same name with a chance of about 1 in
+1,296. Then a reference of the second map reaches the definition with the same id in the first map (a clip path, a
+shared path, an icon or a filter), so parts of the second map are cut off, missing or drawn with the shapes of the
+first one until the live map replaces the first view.
 
 The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 

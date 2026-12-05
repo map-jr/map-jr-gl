@@ -5666,6 +5666,31 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
     await page.close();
 }
 
+// Images of `images` whose SVG defines the same id each draw with their own gradient in a first view (#3188): two maps on
+// one page (each with a red and a blue icon), and below them a first view of colorScheme 'auto' whose dark style draws
+// blue icons where the light one draws red ones, in a dark page.
+{
+    const page = await browser.newPage({viewport: {width: 300, height: 300}});
+    try {
+        await page.emulateMedia({colorScheme: 'dark'});
+        const icon = color => `<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color}"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>`;
+        const point = x => ({type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [x, 0]}}});
+        const layer = (id, image) => ({id, type: 'symbol', source: id, layout: {'icon-image': image, 'icon-size': 3}});
+        const style = (a, b) => ({version: 8, sources: {a: point(-45), b: point(45)}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, layer('a', a), layer('b', b)]});
+        const {renderFirstView} = await import('../dist/server.js'), one = {center: [0, 0], zoom: 0, width: 300, height: 100, attribution: false, images: {red: icon('#ff0000'), blue: icon('#0000ff')}};
+        const views = [await renderFirstView({...one, style: style('red', 'blue')}), await renderFirstView({...one, style: style('blue', 'red')}),
+            await renderFirstView({...one, style: {light: style('red', 'red'), dark: style('blue', 'blue')}, colorScheme: 'auto'})];
+        await page.setContent(`<body style="margin:0">${views.map(v => `<div style="position:relative;width:300px;height:100px">${v.html}</div>`).join('')}</body>`);
+        const at = async (x, y) => page.evaluate(async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, 0, 0); return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)]; }, (await page.screenshot({clip: {x, y, width: 1, height: 1}})).toString('base64'));
+        const name = p => p[0] > 200 && p[1] < 60 && p[2] < 60 ? 'red' : p[2] > 200 && p[0] < 60 && p[1] < 60 ? 'blue' : p.join(',');
+        const got = [];
+        for (const y of [50, 150, 250]) for (const x of [150 - 64, 150 + 64]) got.push(name(await at(x, y)));
+        check('first view: two images whose SVG defines the same id each draw with their own gradient, in two maps on one page and in both schemes of colorScheme "auto" (#3188)',
+            got.join() === 'red,blue,blue,red,blue,blue', got.join());
+    } catch (e) { check('first view: inner ids of images: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // The page file and the worker file of two versions (a CDN or a cache can serve them so): two maps give one warning,
 // which names both versions, and the maps load. With the files of one version there is no warning.
 for (const other of [true, false]) {

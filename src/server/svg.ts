@@ -151,6 +151,22 @@ const padOf = (m: number[]) => +(1 / (Math.hypot(m[0], m[1]) * Q || 1)).toFixed(
 /** An SVG document in parts: the open tag of the root, each definition of `<defs>` (its open tag has the `id`), and the markup after `<defs>`. */
 export interface SVGParts {open: string; defs: string[]; body: string}
 
+/**
+ * `svg` with `prefix` before each id that its tags define (`id="…"`) and each one that they or a `<style>` element refer to
+ * (`url(#…)`, `href="#…"`, `xlink:href="#…"`), so that the ids of two images, or of two maps on one page, do not
+ * collide (#3188). The text of other elements and comments stay as they are. It only inserts the prefix, which has no
+ * quote, so no id or reference leaves its attribute, and no comment ends sooner (`<!-- id=->`). Its time is linear in the
+ * length (a `<` without `>` is one token to the end).
+ */
+export function scopeIds(svg: string, prefix: string): string {
+    let css = false;
+    return svg.replace(/<!--[\s\S]*?(?:-->|$)|<[^>]*>?|[^<]+/g, t => {
+        if (t.startsWith('<!--')) return t;
+        if (/^<\/?style\b/i.test(t)) css = t[1] !== '/' && !t.endsWith('/>');
+        return t[0] === '<' || css ? t.replace(/\sid\s*=\s*["']?|url\(\s*(?:["']|&quot;|&#3[49];)?#|\s(?:xlink:)?href\s*=\s*["']?#/g, m => m + prefix) : t;
+    });
+}
+
 /** The document of the parts. */
 export const joinSVG = (p: SVGParts) => `${p.open}<defs>${p.defs.join('')}</defs>${p.body}</svg>`;
 
@@ -198,7 +214,10 @@ export function svgParts(s: SVGScene): SVGParts {
                 // E3227: An image of `images` or of the style can come from another party, and the server render goes into a page,
                 // so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
                 if (left.size) console.warn(`[map-jr-gl] E3227 server render: the image "${image}" is drawn without ${parts} of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.`);
-                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${drawn}</symbol>`);
+                // (Then the ids that `cleanSVG` keeps, and their references, start with the id of the symbol, `i0-`, as `mergeSchemes` expects (#3188).
+                // `cleanSVG` goes first: it decides which ids and references stay, and writes them in one form, so a reference to an id that
+                // it left out gets the prefix too and reaches no other image.)
+                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${scopeIds(drawn, id + '-')}</symbol>`);
             }
             body.push(`<use href="#${id}" ${at}${rot}${fx}/>`);
         } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {
