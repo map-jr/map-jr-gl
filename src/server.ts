@@ -1,5 +1,5 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, Transform, type TileID, fitBox, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, Transform, type TileID, fitBox, globeStops, globenessAt, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder} from './tiles/tiles.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
@@ -314,6 +314,8 @@ const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x5
 
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
 let warnedPitch = false;
+// The warnings about 3D terrain and a projection that the server render does not draw are shown once per process (#3208).
+let warnedTerrain = false, warnedProjection = false;
 // The options that warned E3184, each once per process (no state of a map).
 const warnedOptions = new Set<string>();
 const meters = (v: unknown) => typeof v == 'number' && v >= 0 && v < Infinity;
@@ -409,6 +411,17 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
     // comes later (MapLibre GL JS does the same with a padding that `jumpTo` sets after the start).
     if (f.padding) { tr.padding = sides(f.padding) as Transform['padding']; tr.constrain(); }
+    // The server render draws 3D terrain as a flat map, and the globe and the flat projections in Mercator (#3208): each warns once
+    // per process, as E395 does. A projection of the options (`renderFirstView`) takes the place of that of the style, as in the map.
+    if (full.terrain && !warnedTerrain) { warnedTerrain = true; warn('[map-jr-gl] E3208 server render: the server render draws 3D terrain as a flat map, and the map draws the terrain in the browser. This warning is written once. Without terrain (terrain: null), the render writes no warning.'); }
+    const type = (o as FirstViewOptionsBase).projection?.type ?? full.projection?.type, text = JSON.stringify(type) ?? '';
+    // (The name in the warning is one of these, never text of the style. Another name is a projection of `addProjection`, flat as `equal-earth` is.)
+    const known = ['globe', 'vertical-perspective', 'equal-earth', 'equirectangular'].find(n => text.includes(`"${n}"`));
+    if (!warnedProjection && globenessAt(typeof type == 'string' && !known && type !== 'mercator' && type !== 'identity' ? [4, 1, 8, 0] : globeStops(type), tr.zoom) > 0) {
+        warnedProjection = true;
+        const projectionName = known ? `the projection "${known}"` : 'a projection of addProjection';
+        warn(`[map-jr-gl] E13208 server render: the server render draws ${projectionName} as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.`);
+    }
 
     const builder = new TileBuilder(fetchFn);
     builder.setStyle(style.layers, state);
@@ -573,7 +586,7 @@ export interface FirstViewOptionsBase extends RenderOptionsBase {
     /** The limits of the zoom of the description, which disable a zoom button with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. */
     minZoom?: number | null;
     maxZoom?: number | null;
-    /** The projection of the description, which sets the state of the globe control. It has an effect with `controls`. */
+    /** The projection of the description, which sets the state of the globe control. It has an effect with `controls`, and the warning about the globe (E13208) reads it in place of the projection of the style. The render is in Mercator. */
     projection?: {type?: unknown} | null;
     /** The options of the attribution, as `attribution` of the description. They have an effect with `controls`. */
     attributionOptions?: AttributionOptions | null;
