@@ -33,13 +33,13 @@ async function warnings(o: any): Promise<string[]> {
 test('each layer that the server render leaves out gets one warning in each render, with its id', async () => {
     for (let run = 0; run < 2; run++) {
         const seen = await warnings(options);
-        assert.deepEqual(seen.map(w => /the layer "([^"]+)"/.exec(w)?.[1]), ['paper', 'hatched', 'blocks', 'dotted', 'heat', 'hills', 'relief']);
-        assert.match(seen[0], /^\[map-jr-gl\] E2434 server render: the layer "paper" is not drawn, because the server render does not draw image patterns\. The map draws it in the browser\. .*overrides: \{"paper": \{hidden: true\}\}/);
-        assert.match(seen[5], /does not draw hillshade layers\./);
+        assert.deepEqual(seen.map(w => /the layer "([^"]+)"/.exec(w)?.[1]), ['dotted', 'heat', 'hills', 'relief']);
+        assert.match(seen[0], /^\[map-jr-gl\] E2434 server render: the layer "dotted" is not drawn, because the server render does not draw line-pattern\. The map draws it in the browser\. .*overrides: \{"dotted": \{hidden: true\}\}/);
+        assert.match(seen[2], /does not draw hillshade layers\./);
     }
 });
 
 test('a layer that is hidden for the server render, or left out by layerFilter, gets no warning', async () => {
-    const hidden = Object.fromEntries(['paper', 'hatched', 'blocks', 'dotted', 'heat', 'hills'].map(id => [id, {hidden: true}]));
+    const hidden = Object.fromEntries(['dotted', 'heat', 'hills'].map(id => [id, {hidden: true}]));
     assert.deepEqual(await warnings({...options, overrides: hidden, layerFilter: (id: string) => id !== 'relief'}), []);
 });
