@@ -51,6 +51,23 @@ WD_NAME=pixel-8 WD_CAPS='{"browserName":"chrome","platformName":"android","appiu
 node test/bench/webdriver.mjs out
 ```
 
+`test/bench/farm.mjs` runs `webdriver.mjs` on each device of a list and writes one table of the key measures of all
+of them (`farm.md` in the output folder). Each cell of the table gives MapLibre GL JS, the main renderer and the
+worker renderer, and a device that gave no result has a line with its error. `test/bench/farm-devices.json` is the
+list of eight phones and tablets on BrowserStack that ran on 2026-12-04 (#3169). Set `WD_USER` and `WD_KEY` in your
+shell first, as above:
+
+```sh
+WD_URL=https://hub-cloud.browserstack.com/wd/hub BENCH_URL=https://map-jr.org/bench BENCH_BUDGET_MIN=10 \
+node test/bench/farm.mjs test/bench/farm-devices.json .cache/farm
+```
+
+The script runs at most `FARM_PARALLEL` devices at once (5) and
+stops a device after `FARM_TIMEOUT_MIN` minutes (40). The run of the eight devices takes about 25 minutes and uses
+about 50 device minutes of the account. `node test/bench/farm.mjs --table .cache/farm` writes the table again from the
+result files. The script prints only the name of each device and how it ended; the output of `webdriver.mjs` goes
+into `<name>.log` in the output folder.
+
 ### The development build
 
 `build.mjs` builds the page entries twice. The production build is `dist/<entry>.js`. The development build is

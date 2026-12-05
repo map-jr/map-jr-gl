@@ -149,7 +149,12 @@ const told = new WeakSet<object>();
 // Contour sources that were warned about for a missing `thresholds`, one time for each source object (#1229).
 const noThresholds = new WeakSet<object>();
 const noMissing = new WeakSet<object>();
-const fetched = new WeakMap<object, {url: string; p: Promise<any>; v?: any; err?: any; told?: WeakSet<object>; late?: () => void}>();
+/**
+ * The network data of the sources of the maps of the page, by source object, for as long as that object lives (a
+ * WeakMap). A render of the server passes a map of its own to `resolveStyle`, so that its limits hold (#3219).
+ */
+export type Fetched = WeakMap<object, {url: string; p: Promise<any>; v?: any; err?: any; told?: WeakSet<object>; late?: () => void}>;
+const fetched: Fetched = new WeakMap();
 /** Puts data that the map fetched itself (`setData` with a URL) in the place of the kept result of a source. */
 export function keep(raw: object, url: string, v: unknown) { fetched.set(raw, {url, p: Promise.resolve(v), v}); }
 /** The kept result of a source for this URL, or undefined when the map has none (yet) or has it for another URL. */
@@ -161,7 +166,7 @@ const SKIP = Symbol();
  * The network data of a source, fetched one time for the source object and its URL. A change of the style then
  * resolves without a request. With `partial`, a source that is still on its way gives SKIP.
  */
-function once(raw: object, url: string, load: () => Promise<any>, partial?: Partial, fail?: (error: unknown) => void): any {
+function once(fetched: Fetched, raw: object, url: string, load: () => Promise<any>, partial?: Partial, fail?: (error: unknown) => void): any {
     let m = fetched.get(raw);
     if (m?.url !== url) {
         const made: NonNullable<typeof m> = m = {url, p: load()};
@@ -182,13 +187,13 @@ function once(raw: object, url: string, load: () => Promise<any>, partial?: Part
  * With `fail`, a source that cannot be used (its request failed, or it has no tiles) is reported to that function and
  * left out: the other sources and their layers are drawn. Without it, such a source makes the whole style fail.
  */
-export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) => fetch(...a), base?: string, partial?: Partial, fail = partial?.fail, geojsonBuffer?: number): Promise<ResolvedStyle> {
+export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) => fetch(...a), base?: string, partial?: Partial, fail = partial?.fail, geojsonBuffer?: number, cache = fetched): Promise<ResolvedStyle> {
     const bad = (error: unknown): typeof SKIP => { if (!fail) throw error; fail(error); return SKIP; };
     // A source that cannot be used: each map (its `fail`) hears of it one time for the source object.
     const badOnce = (raw: object, error: () => Error) => {
         if (!fail) throw error();
-        let m = fetched.get(raw);
-        if (m?.url !== '') fetched.set(raw, m = {url: '', p: Promise.resolve(), err: 1});
+        let m = cache.get(raw);
+        if (m?.url !== '') cache.set(raw, m = {url: '', p: Promise.resolve(), err: 1});
         const t = m.told ??= new WeakSet();
         if (!t.has(fail)) { t.add(fail); fail(error()); }
     };
@@ -196,7 +201,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     // (A failure names its source in `sourceId`: the map gives it to the `error` event, as MapLibre GL JS does.)
     const get = (raw: object, url: string, load: () => Promise<any>, sourceId: string) => {
         const named = () => load().catch(e => { throw e instanceof Error ? Object.assign(e, {sourceId}) : e; });
-        return partial || fail ? once(raw, url, named, partial, fail) : once(raw, url, named);
+        return partial || fail ? once(cache, raw, url, named, partial, fail) : once(cache, raw, url, named);
     };
     if (typeof style === 'string') {
         const url = absolute(style, base);
@@ -322,7 +327,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
     // (A relative URL: joined by hand, because `{fontstack}` must stay as it is.)
     const g = style.glyphs, glyphs = typeof g !== 'string' ? undefined : /^[a-z][a-z0-9+.-]*:/i.test(g) || !base ? g : g.startsWith('//') ? new URL(base).protocol + g : g[0] === '/' ? new URL(base).origin + g : base.replace(/[?#].*$/, '').replace(/[^/]*$/, '') + g;
     const given = (style as any).metadata?.['map-jr:images'], own = given && typeof given === 'object' && !Array.isArray(given) ? Object.keys(given).slice(0, 500) : undefined;
-    return {layers, sources, unsupported: [...unsupported], sprite, own, glyphs, fonts, terrain, state, light: (style as any).light, sky: (style as any).sky, transition: (style as any).transition, projection: (style as any).projection, waiting: partial && Object.keys(style.sources ?? {}).some(id => !sources[id] && fetched.get(style.sources[id]) && !fetched.get(style.sources[id])!.err)};
+    return {layers, sources, unsupported: [...unsupported], sprite, own, glyphs, fonts, terrain, state, light: (style as any).light, sky: (style as any).sky, transition: (style as any).transition, projection: (style as any).projection, waiting: partial && Object.keys(style.sources ?? {}).some(id => !sources[id] && cache.get(style.sources[id]) && !cache.get(style.sources[id])!.err)};
 }
 
 /** The URL of a tile. `grid` is the tile grid of a projection of `addProjection`, in which `{bbox}` is given. */

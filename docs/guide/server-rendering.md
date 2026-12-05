@@ -249,8 +249,8 @@ The server renders the view twice. The second render uses the responses of the f
 these four pairs on one laptop.
 
 - A page that sets its scheme with a class, and not from the browser, passes the selector of its dark state:
-  `darkModeSelector: '.dark'` shows the dark scheme inside an element with the class `dark`. The attribution and the
-  controls of the first view still follow the browser.
+  `darkModeSelector: '.dark'` shows the dark scheme of the picture, the attribution and the controls inside an element
+  with the class `dark`.
 - A page that writes its styles into the head or into a style sheet uses `css` and `markup` of the result in place of
   `html` (see [`css` and `markup`](../reference/server.md#css-and-markup)). The rules belong to this render: they
   change when the style or the view changes.
@@ -292,9 +292,11 @@ Without the helper, pass these fields to `renderFirstView` by hand.
 - The server cannot know the width of the element, so it folds the attribution to a button when `width` is 640 or
   less, as the map does for an element of that size. When the element has another width, the map replaces the
   attribution at the take-over.
-- With `colorScheme: 'auto'`, the style sheet follows the color scheme of the browser, and the control `colorScheme()`
-  has both icons, of which the browser shows one. The picture has both schemes
-  (see [Follow the color scheme of the browser](#follow-the-color-scheme-of-the-browser)).
+- With `colorScheme: 'auto'`, the style sheet follows the color scheme of the browser, or `darkModeSelector` when the
+  options have it, and the control `colorScheme()` has both icons, of which the browser shows one. The picture has
+  both schemes (see [Follow the color scheme of the browser](#follow-the-color-scheme-of-the-browser)). The map in the
+  browser follows the color scheme of the browser for `'auto'`, so on a page whose class and browser differ, the
+  controls change their colors when the map takes over.
 - With a [Content Security Policy](loading.md#content-security-policy), pass the `nonce` of the description. The
   position and size of the picture and of the credits are rules of a style sheet that has the nonce. Without a `nonce`,
   they are `style` attributes, which a policy with `style-src` and no `'unsafe-inline'` blocks. The element
