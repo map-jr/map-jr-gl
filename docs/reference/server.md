@@ -208,7 +208,7 @@ estimate of the widths. The fonts come from `font-faces` of the style and from `
 | `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
 
 A relative URL in `fonts` is left out: write an absolute URL. The first view keeps `http:`, `https:` and `data:` URLs only, and an `http:` or `https:` URL only when its host is in `allowHosts`
-(the server does not load the font). It leaves out the others, up to 64 fonts, and warns once (E3206).
+(the server does not load the font). It writes at most 64 rules, leaves out the other fonts and warns once (E3206).
 
 ### `overrides`
 
