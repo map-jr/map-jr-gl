@@ -24,3 +24,9 @@ test('the server estimates the width of Latin text within 5 % of the width that 
         });
     }
 });
+
+test('a combining accent of Latin has no width, and a vowel sign of another script keeps its width (#3339, font-faces/complex-scripts)', () => {
+    const width = (s: string) => new EstimateShaper().shape(s, '400|Open Sans', 100, 0, 1.2, 24).width;
+    assert.equal(width('é'), width('e'), 'e and a combining acute accent are as wide as e');
+    assert.ok(width('का') > width('क'), 'the vowel sign aa of Devanagari (U+093E, a spacing mark) adds width');
+});

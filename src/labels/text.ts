@@ -397,9 +397,10 @@ export class EstimateShaper extends BaseShaper {
             const style = this.styleOf(ch);
             if (style) { scale = style.scale; own = style; continue; }
             n++;
-            // An accented letter takes the advance of its base letter, a combining mark none, and a character of another script 0.54 em.
+            // An accented letter takes the advance of its base letter, a combining accent of Latin (U+0300 to U+036F) none (a mark of another script,
+            // such as a vowel sign of Devanagari, keeps its width: font-faces/complex-scripts), and a character of another script 0.54 em.
             const c = ch.normalize('NFD').charCodeAt(0) - 32;
-            const image = this.imageGlyph(ch), a = scale * (image?.advance ?? (IDEOGRAPH.test(ch) ? EM : /^\p{M}/u.test(ch) ? 0 : c >= 0 && c < 95 ? (ADVANCES.charCodeAt(c) - 60) * EM / 24 : EM * 0.54));
+            const image = this.imageGlyph(ch), a = scale * (image?.advance ?? (IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f]/.test(ch) ? 0 : c >= 0 && c < 95 ? (ADVANCES.charCodeAt(c) - 60) * EM / 24 : EM * 0.54));
             const wide = a && !image ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
             glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font});
