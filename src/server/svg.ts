@@ -282,7 +282,9 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB">${look}</filter>`); }
                 fx += ` filter="url(#${id})"`;
             }
-            put(i.name, !i.custom, i.custom ? undefined : i.rect, i.x, i.y, i.w, i.h, turn(i.x, i.y, i.angle, i.frame), fx);
+            // (An upright icon has its corner on a whole pixel, as the map puts it: `up` in gl.ts for an image, the `a == 0.0` line of the shader `icon` for a distance field: #3224.)
+            const up = i.angle === 0, x = up ? Math.round(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? Math.round(i.y - i.h / 2) + i.h / 2 : i.y;
+            put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, turn(x, y, i.angle, i.frame), fx);
         }
 
         if (labels.some(l => l.shaped)) {
