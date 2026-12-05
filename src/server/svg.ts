@@ -7,7 +7,7 @@ import {lineMiddle, BASELINE, EM} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
 import {cssFamilies, splitFontKey} from '../style/resolve.ts';
-import {type RGBA, colorT, paintT} from '../style/expr.ts';
+import {type RGBA, colorT, paintT, compileProp} from '../style/expr.ts';
 
 /** Tile coordinates are written at half resolution: sub-pixel accuracy at native zoom for roughly a third less markup. */
 const Q = 2;
@@ -152,6 +152,8 @@ export interface SVGScene {
      */
     pictures?: Map<string, {href: string; m: number[][]} | string>;
     labels: Placed[];
+    /** The `sky` of the style: the gradient above the horizon of a view with pitch (not the fog on the ground). */
+    sky?: Record<string, unknown>;
     /** Sprite sheet for icons; `image` may be a URL or a data URI. */
     sprite?: Sprite | null;
     /** Icons supplied as SVG by name (e.g. generated highway shields); emitted as vector symbols. */
@@ -207,6 +209,22 @@ export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
 export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt;
     const defs: string[] = [], body: string[] = [];
+    // The sky above the horizon line (#3207): the horizon is `horizon()` pixels above the center along the up of the camera, and the
+    // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
+    let above = '', horizonPoly = '';
+    if (s.sky && tr.pitch > 0) {
+        const at = (k: string, kind: 'number' | 'color', def: unknown) => compileProp(s.sky![k], kind, def).eval(zoom) as any;
+        const r = tr.roll * Math.PI / 180, nx = -Math.sin(r), ny = Math.cos(r), hz = tr.horizon(), px = tr.cx + hz * nx, py = tr.cy - hz * ny;
+        const b = (x: number, y: number) => (x - tr.cx) * nx - (y - tr.cy) * ny - hz;
+        const band = Math.max(at('sky-horizon-blend', 'number', 0.8), 1e-6) * tr.height / 2, sky = at('sky-color', 'color', '#88c6fc') as RGBA, hor = at('horizon-color', 'color', '#ffffff') as RGBA;
+        if ([[0, 0], [tr.width, 0], [tr.width, tr.height], [0, tr.height]].some(([x, y]) => b(x, y) > 0)) {
+            const L = 2 * (tr.width + tr.height), pt = (a: number, d: number) => `${num(px + a * ny * L + d * nx * L)} ${num(py + a * nx * L - d * ny * L)}`;
+            const stop = (t: number) => { const c = [0, 1, 2, 3].map(i => sky[i] + (hor[i] - sky[i]) * (1 - t) ** 2); return `<stop offset="${t}" stop-color="${hex(c)}"${alpha('stop-opacity', c[3])}/>`; };
+            defs.push(`<linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="${num(px)}" y1="${num(py)}" x2="${num(px + band * nx)}" y2="${num(py - band * ny)}">${[0, 0.25, 0.5, 0.75, 1].map(stop).join('')}</linearGradient>`);
+            horizonPoly = `${pt(-1, 0)}L${pt(1, 0)}L${pt(1, -1)}L${pt(-1, -1)}`;
+            above = `<path d="M${pt(-1, 0)}L${pt(1, 0)}L${pt(1, 1)}L${pt(-1, 1)}z" fill="url(#sky)"/>`;
+        }
+    }
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
     const lines: [number, string, string][] = [], seen = new Map<string, number>();
     const clipIds = new Map<RenderItem<TileIR | TileImage>, string>();
@@ -282,7 +300,9 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB">${look}</filter>`); }
                 fx += ` filter="url(#${id})"`;
             }
-            put(i.name, !i.custom, i.custom ? undefined : i.rect, i.x, i.y, i.w, i.h, turn(i.x, i.y, i.angle, i.frame), fx);
+            // (An upright icon has its corner on a whole pixel, as the map puts it: `up` in gl.ts for an image, the `a == 0.0` line of the shader `icon` for a distance field: #3224.)
+            const up = i.angle === 0, x = up ? Math.round(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? Math.round(i.y - i.h / 2) + i.h / 2 : i.y;
+            put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, turn(x, y, i.angle, i.frame), fx);
         }
 
         if (labels.some(l => l.shaped)) {
@@ -355,6 +375,7 @@ export function svgParts(s: SVGScene): SVGParts {
     const byLayer = new Map<string, Placed[]>();
     for (const l of s.labels) { let list = byLayer.get(l.layer); if (!list) byLayer.set(l.layer, list = []); list.push(l); }
 
+    body.push(above);
     const marks: [string, number, string?][] = [];
     const hollow = new Set<string>();
     for (const L of s.layers) {
@@ -367,7 +388,8 @@ export function svgParts(s: SVGScene): SVGParts {
         if (L.type === 'background' ? L.p.pattern.eval(zoom) != null : (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion') && L.p.pattern.eval(zoom)) { s.skipped?.(L.id, 'image patterns'); continue; } // image patterns are not drawn in SVG output
         if (L.type === 'background') {
             // A world that does not repeat (`identity`) has its background on the world square only, as in MapLibre GL JS and the map.
-            const square = tr.proj.wraps ? '<rect width="100%" height="100%"' : `<path d="M${[[0, 0], [EXTENT, 0], [EXTENT, EXTENT], [0, EXTENT]].map(([x, y]) => tr.projectTile({z: 0, x: 0, y: 0, w: 0} as TileID, x, y).slice(0, 2).map(v => +v.toFixed(2)).join(' ')).join('L')}z"`;
+            // (With a sky, the background is the ground only, below the horizon line.)
+            const square = above ? `<path d="M${horizonPoly}z"` : tr.proj.wraps ? '<rect width="100%" height="100%"' : `<path d="M${[[0, 0], [EXTENT, 0], [EXTENT, EXTENT], [0, EXTENT]].map(([x, y]) => tr.projectTile({z: 0, x: 0, y: 0, w: 0} as TileID, x, y).slice(0, 2).map(v => +v.toFixed(2)).join(' ')).join('L')}z"`;
             if (opacity > 0 && uniform![3] > 0) body.push(`${square} fill="${hex(uniform!)}"${alpha('fill-opacity', uniform![3] * opacity)}/>`);
             continue;
         }
