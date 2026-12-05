@@ -678,7 +678,7 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 Properties:
 
-- `line-gap-width` that is different for each feature in the server renderer. Its SVG draws such a line as one solid stroke without a gap, and nothing warns. (A line with a constant gap is left out of the SVG.)
+- Dashes and round or square caps of a line with `line-gap-width` in the server renderer. Its SVG draws such a line as one stroke of the gap and two widths, with a mask of the gap that cuts out the middle. The mask is solid and has butt ends, so the gap stays closed along a dash and at the end of a round or square cap.
 - Circle stroke and blur in the server renderer. Its SVG (`renderToSVG`) draws the stroke of each circle from `circle-stroke-color`, `circle-stroke-width` and `circle-stroke-opacity`, and a data expression gives each feature its own value. As MapLibre GL JS does, the SVG does not apply `circle-opacity` to the stroke. It does not apply `circle-blur`, because SVG has no small equivalent that every viewer draws the same way, and nothing warns.
 - `line-round-limit` in the server renderer. Its SVG does not apply the property, because SVG has no equivalent, so a round join rounds every corner.
 - `line-offset` in the server renderer. Its SVG moves each corner of the line along its miter, and uses the normal of the first segment where the miter would be longer than about 2.8 times the offset. The ends of a closed ring are not joined. The offset is in pixels of the image, so it does not follow the pitch of a tilted map.
