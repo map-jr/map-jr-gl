@@ -330,11 +330,24 @@ function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined,
     return fitBox(box(bounds), width, height, p.map((v, i) => v + o[i]), p, maxZoom, bearing);
 }
 
-/** The bytes as a `data:` URL of the type `type`. */
+const BASE64 = new TextEncoder().encode('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/');
+/**
+ * The bytes as a `data:` URL of the type `type`. The URL is written as bytes and made a string once: `btoa` of a binary string took
+ * 17 times as long and left three copies of each tile for the garbage collector (#3354).
+ */
 function base64(bytes: Uint8Array, type: string) {
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return `data:${type};base64,${btoa(bin)}`;
+    const head = new TextEncoder().encode(`data:${type};base64,`), n = bytes.length, out = new Uint8Array(head.length + Math.ceil(n / 3) * 4);
+    out.set(head);
+    let j = head.length, i = 0;
+    for (; i + 2 < n; i += 3) {
+        const v = bytes[i] << 16 | bytes[i + 1] << 8 | bytes[i + 2];
+        out[j++] = BASE64[v >> 18]; out[j++] = BASE64[v >> 12 & 63]; out[j++] = BASE64[v >> 6 & 63]; out[j++] = BASE64[v & 63];
+    }
+    if (i < n) {
+        const v = bytes[i] << 16 | (i + 1 < n ? bytes[i + 1] << 8 : 0);
+        out[j++] = BASE64[v >> 18]; out[j++] = BASE64[v >> 12 & 63]; out[j++] = i + 1 < n ? BASE64[v >> 6 & 63] : 61; out[j] = 61;
+    }
+    return new TextDecoder().decode(out);
 }
 
 /** The width and height in the header of a PNG (the first 24 bytes), or `undefined` for bytes that are not a PNG header. */
@@ -1014,6 +1027,8 @@ export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
     checkedOptions.add(inner);
     const {svg, tiles} = await renderToSVG(inner);
     const format = o.format ?? 'jpeg', ratio = o.pixelRatio ?? 1;
+    // (Takumi 2.20 cannot take the images of an inline SVG by key: its option `images` serves `<img>` elements only, so the raster
+    // tiles stay `data:` URLs (#3354).)
     const plain = svg.replace(/ data-map-jr-ssr="" style="[^"]*"/, '');
     const image = await o.rasteriser.render(`<div style="display:flex;width:${o.width}px;height:${o.height}px">${plain}</div>`, {
         width: o.width * ratio, height: o.height * ratio, format, devicePixelRatio: ratio, // output size is in device pixels
