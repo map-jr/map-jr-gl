@@ -51,7 +51,7 @@ const {PNG} = createRequire(import.meta.url)('pngjs');
 const ids = listTests().map(t => t.split(path.sep).join('/'));
 const left = {}, drawn = [];
 for (const id of ids) {
-    const why = leaveOut(JSON.parse(readFileSync(path.join(testsDir, id, 'style.json'), 'utf8')));
+    const why = leaveOut(JSON.parse(readFileSync(path.join(testsDir, id, 'style.json'), 'utf8')), id);
     if (why) (left[why] ??= []).push(id); else drawn.push(id);
 }
 const selected = drawn.filter(id => !filter || filter.test(id));

@@ -308,7 +308,8 @@ export function svgParts(s: SVGScene): SVGParts {
     // An icon is the image of `images` as a vector symbol, or its part of a sheet of the sprite.
     const ids = new Map<string, string>(), sheets = new Set<number>();
     // (`fx`: the attributes of the look of the icon, `filter` and `opacity`.)
-    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '') => {
+    // (`gx`, `gy`: the cuts of an icon that `icon-text-fit` stretches, pairs of a pixel of the image and a pixel of the screen; see `PlacedIcon`.)
+    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '', gx?: number[], gy?: number[]) => {
         const img = s.images?.get(name), sp = s.sprite;
         const at = `x="${num(x - w / 2)}" y="${num(y - h / 2)}" width="${num(w)}" height="${num(h)}"`;
         if (img && !sprite) {
@@ -330,7 +331,14 @@ export function svgParts(s: SVGScene): SVGParts {
             const n = sp.icons[name]?.sheet ?? 0, id = n ? 'sprite-' + n : 'sprite';
             if (!sheets.has(n)) { sheets.add(n); const sheet = sp.sheets?.[n] ?? sp; defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}" width="${sheet.width}" height="${sheet.height}"/>`); }
             // (The turn is on a group around the nested <svg>: WebKit does not apply a transform on a nested <svg> (#3251).)
-            const icon = `<svg ${at} viewBox="${rect.join(' ')}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
+            // A stretched icon is a grid of parts, as the map draws it: each part shows its part of the image, so that the
+            // parts outside the stretch zones keep their size (#3196).
+            const [sx, sy, sw, sh] = rect, cx = gx ?? [0, 0, sw, w], cy = gy ?? [0, 0, sh, h];
+            let icon = '';
+            for (let a = 0; a + 3 < cx.length; a += 2) for (let b = 0; b + 3 < cy.length; b += 2) {
+                const u = cx[a + 2] - cx[a], v = cy[b + 2] - cy[b], pw = cx[a + 3] - cx[a + 1], ph = cy[b + 3] - cy[b + 1];
+                if (u > 0 && v > 0 && pw > 0 && ph > 0) icon += `<svg x="${num(x - w / 2 + cx[a + 1])}" y="${num(y - h / 2 + cy[b + 1])}" width="${num(pw)}" height="${num(ph)}" viewBox="${num(sx + cx[a])} ${num(sy + cy[b])} ${num(u)} ${num(v)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
+            }
             body.push(rot ? `<g${rot}>${icon}</g>` : icon);
         }
     };
@@ -367,7 +375,7 @@ export function svgParts(s: SVGScene): SVGParts {
             // gl.ts), and a distance field only when the map draws it from the buffers of the tile, whose shader `icon` snaps
             // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327.)
             const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up ? Math.round(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? Math.round(i.y - i.h / 2) + i.h / 2 : i.y;
-            put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, turn(x, y, i.angle, i.frame), fx);
+            put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, turn(x, y, i.angle, i.frame), fx, i.gx, i.gy);
         }
 
         if (labels.some(l => l.shaped)) {

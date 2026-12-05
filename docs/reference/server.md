@@ -512,6 +512,34 @@ These parts differ from the map:
 `node test/conformance/server-globe.mjs` compares the first view of a globe at zoom 1 and at zoom 5 with the map in
 Chromium.
 
+## Server render compared with the map
+
+The recorded figures below compare the server render with the map. Each fixture of the render tests of MapLibre GL JS is drawn by the server renderer and compared with the same style drawn by a map of `@map-jr/map-jr-gl/maplibre-compat` in a browser with software GL. The numbers are the percent of pixels that differ.
+
+The comparison leaves out the fixtures that the server renderer does not draw (see [the table above](#what-the-server-renderer-does-not-draw)) and the fixtures that are not a plain first view, such as those with operations. The figures are the lines of `test/conformance/render-server.json`, which `pnpm test:render-server` checks, and `pnpm status` writes this table from them.
+
+A fixture is within 1 % or within 5 % when at most that percent of its pixels differ. The median is the median of the percents of the fixtures of the area. An area is the part of the fixture name before the first `-` or `/`, and areas with fewer than 10 fixtures are in "Other".
+
+<!-- server-areas:start -->
+| Area | Fixtures | Within 1 % | Within 5 % | Median |
+|---|---:|---:|---:|---:|
+| `background` | 10 | 9 | 10 | 0.0% |
+| `circle` | 62 | 11 | 48 | 3.4% |
+| `combinations` | 83 | 37 | 82 | 1.4% |
+| `fill` | 52 | 16 | 48 | 2.8% |
+| `geojson` | 24 | 18 | 24 | 0.0% |
+| `icon` | 133 | 81 | 92 | 0.0% |
+| `line` | 129 | 44 | 98 | 1.6% |
+| `raster` | 36 | 11 | 12 | 11.7% |
+| `regressions` | 60 | 27 | 54 | 1.2% |
+| `symbol` | 30 | 25 | 29 | 0.3% |
+| `terrain` | 22 | 3 | 12 | 4.5% |
+| `text` | 257 | 41 | 143 | 4.4% |
+| `visibility` | 17 | 11 | 15 | 0.0% |
+| Other | 70 | 27 | 59 | 1.6% |
+| All | 985 | 361 | 726 | 2.1% |
+<!-- server-areas:end -->
+
 ## `renderFirstView`
 
 ```ts
