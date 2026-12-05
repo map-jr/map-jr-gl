@@ -2095,6 +2095,14 @@ server render: <option> is <wrongValue>, which cannot be used. The view is drawn
 server render: the image source "<source>" is not drawn, because the request for <url> found no image (HTTP 404 or 204). Check the "url" of the source.
 ```
 
+## E3208
+
+`Warning` `Server renderer`
+
+```text
+server render: the server render draws 3D terrain as a flat map, and the map draws the terrain in the browser. This warning is written once. Without terrain (terrain: null), the render writes no warning.
+```
+
 ## E3227
 
 `Warning` `Both entries`
@@ -2695,6 +2703,18 @@ The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribu
 
 ```text
 <where>: ["get", "<property>"] has no value here. "<property>" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.
+```
+
+## E13208
+
+`Warning` `Server renderer`
+
+```text
+server render: the server render draws the projection "<known>" as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.
+```
+
+```text
+server render: the server render draws a projection of addProjection as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.
 ```
 
 ## E20017
