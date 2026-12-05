@@ -5,10 +5,28 @@
 import {execSync} from 'node:child_process';
 import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {gzipSync} from 'node:zlib';
-import {sizesBlock, speedBlock, statusBlock} from './status-tables.mjs';
+import {serverBlock, serverFigures, serverRow, sizesBlock, speedBlock, statusBlock} from './status-tables.mjs';
 import {trackedSummary} from '../test/conformance/render-summary.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
+// The figures of the server render compared with the map, from the lines of test/conformance/render-server.json (a run is not needed).
+const server = serverFigures(JSON.parse(readFileSync(root + 'test/conformance/render-server.json', 'utf8')));
+const withServer = f => ({...f, compatibility: [...f.compatibility.filter(c => c.area !== serverRow(server).area), serverRow(server)], server});
+/** Writes the section of docs/reference/server.md. */
+const writeServerDoc = () => {
+    const doc = root + 'docs/reference/server.md', text = readFileSync(doc, 'utf8');
+    if (!/<!-- server-areas:start -->[\s\S]*<!-- server-areas:end -->/.test(text)) { console.error('docs/reference/server.md has no server-areas markers'); process.exit(1); }
+    writeFileSync(doc, text.replace(/<!-- server-areas:start -->[\s\S]*<!-- server-areas:end -->/, () => serverBlock(server)));
+};
+// `node scripts/status.mjs --server` rewrites only the parts of the server figures (the README row, the table of server.md and docs/status.json), from the other figures of docs/status.json.
+if (process.argv.includes('--server')) {
+    const old = JSON.parse(readFileSync(root + 'docs/status.json', 'utf8')), figures = withServer(old);
+    writeFileSync(root + 'docs/status.json', JSON.stringify(figures, null, 2) + '\n');
+    const readme = root + 'README.md';
+    writeFileSync(readme, readFileSync(readme, 'utf8').replace(/<!-- status:start -->[\s\S]*<!-- status:end -->/, () => statusBlock(figures)));
+    writeServerDoc();
+    process.exit(0);
+}
 const run = cmd => { try { return execSync(cmd, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}); } catch (e) { return String(e.stdout ?? '') + String(e.stderr ?? ''); } };
 const num = (text, re) => +(re.exec(text)?.[1] ?? NaN);
 
@@ -60,7 +78,7 @@ const speed = (() => {
     return rows.length ? {date, commit, ...maplibre ? {maplibre} : {}, rows} : null;
 })();
 const jsonFile = root + 'docs/status.json', before = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8')) : {};
-const figures = {
+const figures = withServer({
     maplibre: ml,
     unitTests: {pass: num(unit, /# pass (\d+)/), fail: num(unit, /# fail (\d+)/)},
     // In bytes (gzip).
@@ -94,7 +112,7 @@ const figures = {
     ...(render ? {renderTests: {differ: render.differ, differWontfix: render.differWontfix, differLater: render.differLater, skipped: render.skipped}} : {}),
     // Without a network, the speed of the run before stays.
     ...(speed ?? before.speed ? {speed: speed ?? before.speed} : {}),
-};
+});
 writeFileSync(jsonFile, JSON.stringify(figures, null, 2) + '\n');
 const file = root + 'README.md', block = statusBlock(figures);
 let doc = readFileSync(file, 'utf8');
@@ -108,4 +126,5 @@ if (existsSync(guide)) {
     if (figures.speed) text = text.replace(/<!-- speed:start -->[\s\S]*<!-- speed:end -->/, () => speedBlock(figures.speed, ml, {page: true}));
     writeFileSync(guide, text);
 }
+writeServerDoc();
 console.log(block.split('\n').slice(3, -1).join('\n'));

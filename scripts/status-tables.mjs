@@ -3,6 +3,10 @@
 // of a column (#1113). This file runs nothing, so that test/unit/status-tables.test.ts can test it.
 import {share, table} from '../test/conformance/report.mjs';
 
+/** The area of a fixture of render-server.json that the row below it groups by, and the least number of fixtures that an area needs to have a row. */
+export const serverAreaMinimum = 10;
+export const serverArea = {text: 'Server render compared with the map', href: 'docs/reference/server.md#server-render-compared-with-the-map'};
+
 const kb = bytes => bytes === null || bytes === undefined ? '' : (bytes / 1024).toFixed(1);
 
 /** The measures of the speed tables: the field of a row and the sentence above its table. */
@@ -74,4 +78,55 @@ export function speedBlock(speed, installed, {page = false} = {}) {
         ...speedMeasures.flatMap(m => ['', m.title, '',
             ...table(['System, browser', 'MapLibre GL JS', 'Map Jr. GL', 'Ratio'], speed.rows.filter(r => r[m.key]).map(r => [`${r.system}, ${r.browser}`, number(r[m.key].maplibre), number(r[m.key].mapJr), number(r[m.key].mapJr / r[m.key].maplibre, 2)]), [1, 2, 3])]),
         '<!-- speed:end -->'].join('\n');
+}
+
+const median = values => { const v = [...values].sort((a, b) => a - b), h = v.length >> 1; return v.length ? (v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2) : 0; };
+const shown = n => n.toFixed(1) + '%';
+
+/**
+ * The figures of the server render compared with the map, from the lines of test/conformance/render-server.json (the
+ * percent of pixels that differ for each fixture). An area is the part of the fixture name before the first `-` or `/`.
+ * An area with fewer than `serverAreaMinimum` fixtures is part of "Other".
+ * @param scores the object of render-server.json.
+ * @returns `{total, within1, within5, median, areas}`, where `areas` has rows of the same figures with `area`.
+ */
+export function serverFigures(scores) {
+    const figures = list => ({total: list.length, within1: list.filter(v => v <= 1).length, within5: list.filter(v => v <= 5).length, median: Math.round(median(list) * 10) / 10});
+    const by = {};
+    for (const id in scores) (by[id.split(/[-/]/)[0]] ??= []).push(scores[id]);
+    const other = [];
+    const areas = Object.keys(by).sort().flatMap(a => by[a].length >= serverAreaMinimum ? [{area: a, ...figures(by[a])}] : (other.push(...by[a]), []));
+    return {...figures(Object.values(scores)), areas: [...areas, ...other.length ? [{area: 'Other', ...figures(other)}] : []]};
+}
+
+/** The row of the compatibility table of the README for the server figures (the same cells as `compatibilityRow`). */
+export const serverRow = server => ({area: 'Server render compared with the map', passing: server.within5, total: server.total, details: serverArea});
+
+/** The row of the README table as the README has it, for the check of scripts/check-consistency.mjs. */
+export const serverRowText = server => `| ${compatibilityRow(serverRow(server)).join(' | ')} |`;
+
+/** The table by area of docs/reference/server.md, between its markers. `server` is the result of `serverFigures`. */
+export function serverBlock(server) {
+    const name = a => a === 'Other' || a === 'All' ? a : '`' + a + '`';
+    return ['<!-- server-areas:start -->',
+        ...table(['Area', 'Fixtures', 'Within 1 %', 'Within 5 %', 'Median'],
+            [...server.areas, {area: 'All', ...server}].map(a => [name(a.area), a.total, a.within1, a.within5, shown(a.median)]), [1, 2, 3, 4]),
+        '<!-- server-areas:end -->'].join('\n');
+}
+
+/**
+ * What disagrees between the lines of render-server.json and the three places that show their figures. Each entry is
+ * `{file, what}`; the list is empty when README.md, docs/reference/server.md and docs/status.json agree with `scores`.
+ * @param scores the object of render-server.json.
+ * @param texts `{readme, serverDoc, status}`, the text of each file (`status` is the text of docs/status.json).
+ */
+export function serverMismatches(scores, {readme, serverDoc, status}) {
+    const server = serverFigures(scores), out = [];
+    if (!readme.split('\n').includes(serverRowText(server))) out.push({file: 'README.md', what: `the compatibility table has no row "${serverRowText(server)}"`});
+    if (!serverDoc.includes(serverBlock(server))) out.push({file: 'docs/reference/server.md', what: 'the table between <!-- server-areas:start --> and <!-- server-areas:end --> is not the table of the figures of test/conformance/render-server.json'});
+    let json;
+    try { json = JSON.parse(status); } catch { json = null; }
+    if (JSON.stringify(json?.server) !== JSON.stringify(server)) out.push({file: 'docs/status.json', what: 'the field "server" is not the figures of test/conformance/render-server.json'});
+    for (const m of out) m.what += '. Run `node scripts/status.mjs --server`.';
+    return out;
 }
