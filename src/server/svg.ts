@@ -71,6 +71,15 @@ function ringPath(pts: number[], close: boolean, box: number[], minSize: number,
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
  */
 function cut(tr: Transform, id: TileID, pts: number[], close: boolean): number[][] {
+    // With 3D terrain an edge follows the ground: it gets a point every 256 tile units (#3212).
+    if (tr.heightAt) {
+        const d: number[] = [], m = pts.length / 2;
+        for (let i = 0; i < m; i++) {
+            const j = i + 1 < m ? i + 1 : close ? 0 : i, x = pts[i * 2], y = pts[i * 2 + 1], dx = pts[j * 2] - x, dy = pts[j * 2 + 1] - y, k = Math.ceil(Math.hypot(dx, dy) / 256) || 1;
+            for (let s = 0; s < k; s++) d.push(x + dx * s / k, y + dy * s / k);
+        }
+        pts = d;
+    }
     const out: number[][] = [], near = tr.cameraDistance / 10, n = pts.length / 2;
     let piece: number[] = [];
     const put = (x: number, y: number) => { const p = tr.projectTile(id, x, y); piece.push(p[0] * Q, p[1] * Q); };
@@ -196,7 +205,7 @@ export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
  * @internal
  */
 export function svgParts(s: SVGScene): SVGParts {
-    const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0;
+    const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt;
     const defs: string[] = [], body: string[] = [];
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
     const lines: [number, string, string][] = [], seen = new Map<string, number>();
@@ -389,26 +398,43 @@ export function svgParts(s: SVGScene): SVGParts {
         const pic = s.pictures?.get(L.source!);
         if (typeof pic === 'string') s.skipped?.(L.id, pic);
         else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}${tint}/>`);
+        // With 3D terrain: the triangles of the raster tiles of the layer with their distance from the camera, drawn after the tiles from the farthest.
+        const ground: [number, string][] = [];
         for (const it of s.items.get(L.source!) ?? []) {
             if ('href' in it.tile) {
                 if (L.type === 'raster') {
                     const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
                     const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                     if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}${tint}>${img}</g>`); continue; }
-                    defs.push(img);
-                    // A tilted view has no affine map for a whole tile: the tile is drawn in 4 by 4 cells, each with the map of
-                    // three of its corners and clipped by a nested <svg>, which uses the image in <defs>. A cell that reaches past the
-                    // near plane is left out.
-                    const [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / 4, h = (y1 - y0) / 4;
+                    // A tilted view has no affine map for a whole tile: the tile is drawn in 4 by 4 cells (8 by 8 with 3D terrain,
+                    // so that the image follows the ground), each with the map of three of its corners and clipped by a nested
+                    // <svg>, which uses the image in <defs>. A cell that reaches past the near plane is left out.
+                    const N = tr.heightAt ? 8 : 4, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N, size = EXTENT / Q + padOf(it.matrix);
+                    // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
+                    defs.push(tr.heightAt ? img.replace(/ width="[^"]*" height="[^"]*"/, ` width="${num(size * Q / w)}" height="${num(size * Q / h)}"`) : img);
                     let cells = '';
-                    for (let i = 0; i < 16; i++) {
-                        const u = x0 + i % 4 * w, v = y0 + (i >> 2) * h, [a, b, c] = [[u, v], [u + w, v], [u, v + h]].map(([x, y]) => tr.projectTile(it.id, x, y));
-                        if (Math.min(a[2], b[2], c[2]) < tr.cameraDistance / 10) continue;
+                    for (let i = 0; i < N * N; i++) {
+                        const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => tr.projectTile(it.id, x, y));
+                        if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) continue;
+                        if (tr.heightAt) {
+                            // On 3D terrain the four corners of a cell are not a parallelogram on the screen, so one affine map leaves a
+                            // gap. The cell is drawn as two triangles, each with the map of its three corners (#3212): the image of the
+                            // cell is put on the unit square, which the map of the triangle puts on the screen, and the clip `t0` or `t1`
+                            // (in <defs>, a little larger than the triangle, so that no hairline of the background shows) keeps the triangle.
+                            const put = `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`;
+                            for (const [k, o, p, q] of [[0, a, b, c], [1, d, c, b]] as const) {
+                                const t = [p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], o[0], o[1]];
+                                // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
+                                if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
+                                ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`]);
+                            }
+                            continue;
+                        }
                         const m = [(b[0] - a[0]) / w, (b[1] - a[1]) / w, (c[0] - a[0]) / h, (c[1] - a[1]) / h], pad = padOf(m), x = u / Q, y = v / Q, cw = w / Q + pad, ch = h / Q + pad;
                         m.push(a[0] - m[0] * u - m[2] * v, a[1] - m[1] * u - m[3] * v);
                         cells += `<g transform="matrix(${m.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2)).join(' ')})"><svg viewBox="${x} ${y} ${cw} ${ch}" x="${x}" y="${y}" width="${cw}" height="${ch}"><use href="#${id}"/></svg></g>`;
                     }
-                    body.push(`<g${alpha('opacity', opacity)}${tint}>${cells}</g>`);
+                    if (cells) body.push(`<g${alpha('opacity', opacity)}${tint}>${cells}</g>`);
                 }
                 continue;
             }
@@ -551,7 +577,11 @@ export function svgParts(s: SVGScene): SVGParts {
                 body.push('</g>');
             }
         }
+        // (From the farthest, so that a ridge near the camera hides the ground behind it, as the depth buffer of the map does.)
+        if (ground.length) body.push(`<g${alpha('opacity', opacity)}${tint}>${ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join('')}</g>`);
     }
+    // The clips of the two triangles of a cell on 3D terrain (see above), 0.03 of the cell larger on their long side.
+    if (tr.heightAt) defs.push('<clipPath id="t0"><path d="M-.03-.03H1.06L-.03 1.06z"/></clipPath>', '<clipPath id="t1"><path d="M1.03 1.03H-.06L1.03-.06z"/></clipPath>');
 
     const pathIds = new Map<string, string>();
     for (const [i, attrs, d] of lines) {

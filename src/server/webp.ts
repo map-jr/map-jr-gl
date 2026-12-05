@@ -150,6 +150,7 @@ export function decodeWebPLossless(bytes: Uint8Array): Pixels {
     if (o >= bytes.length || bytes[o + 8] !== 0x2f) throw new Error('Only lossless WebP can be decoded here; pass a decodeImage function for lossy WebP');
     const b = new Bits(bytes.subarray(o + 9));
     const width = b.read(14) + 1, height = b.read(14) + 1;
+    checkSize(width, height);
     b.read(4); // alpha hint and version
 
     type Step = {type: number; bits: number; data: Uint32Array};
@@ -202,6 +203,15 @@ export function decodeWebPLossless(bytes: Uint8Array): Pixels {
     return {width, height, data};
 }
 
+/**
+ * The largest image that the server decodes: 8192 pixels a side and 16 777 216 pixels (64 MB of RGBA) in total. An elevation
+ * tile has 512 pixels a side or fewer, and a sheet of a sprite at @2x stays well under 8192. The size comes from the header of
+ * the image, which another party writes, so a larger size is refused before the memory is taken (#3212).
+ */
+function checkSize(width: number, height: number) {
+    if (!(width > 0 && height > 0 && width <= 8192 && height <= 8192 && width * height <= 1 << 24)) throw new Error(`The image is ${width} x ${height} pixels; the server decodes images of up to 8192 pixels a side and 16777216 pixels in all`);
+}
+
 /** Decodes an 8-bit RGB or RGBA PNG without a browser (enough for elevation tiles). */
 export async function decodePNG(bytes: Uint8Array): Promise<Pixels> {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -218,7 +228,19 @@ export async function decodePNG(bytes: Uint8Array): Promise<Pixels> {
         } else if (type === 'IDAT') parts.push(bytes.subarray(o + 8, o + 8 + len));
         o += len + 12;
     }
-    const raw = new Uint8Array(await new Response(new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+    checkSize(width, height);
+    // The rows of the image are read up to the length that the header needs: the data must not be shorter, and more
+    // data (a body that inflates to gigabytes) is not read.
+    const need = height * (width * channels + 1), raw = new Uint8Array(need), reader = new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+    let got = 0;
+    while (got < need) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        raw.set(value.subarray(0, need - got), got);
+        got += value.length;
+    }
+    reader.cancel().catch(() => {});
+    if (got < need) throw new Error(`The PNG image has ${got} bytes of pixel data where its header of ${width} x ${height} pixels needs ${need}`);
     const stride = width * channels, data = new Uint8Array(width * height * 4), prev = new Uint8Array(stride), row = new Uint8Array(stride);
     for (let y = 0; y < height; y++) {
         const filter = raw[y * (stride + 1)], src = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));

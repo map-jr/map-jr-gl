@@ -1,5 +1,5 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, Transform, projectionOf, type TileID, fitBox, globeStops, globenessAt, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, Transform, projectionOf, type TileID, fitBox, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder} from './tiles/tiles.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
@@ -333,8 +333,8 @@ const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x5
 
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
 let warnedPitch = false;
-// The warnings about 3D terrain and a projection that the server render does not draw are shown once per process (#3208).
-let warnedTerrain = false, warnedProjection = false, warnedExtrusion = false;
+// The warnings about a projection and a layer that the server render does not draw are shown once per process (#3208).
+let warnedProjection = false, warnedExtrusion = false;
 // The options that warned E3184, each once per process (no state of a map).
 const warnedOptions = new Set<string>();
 const meters = (v: unknown) => typeof v == 'number' && v >= 0 && v < Infinity;
@@ -433,9 +433,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
     // comes later (MapLibre GL JS does the same with a padding that `jumpTo` sets after the start).
     if (f.padding) { tr.padding = sides(f.padding) as Transform['padding']; tr.constrain(); }
-    // The server render draws 3D terrain as a flat map, and the globe and the flat projections in Mercator (#3208): each warns once
-    // per process, as E395 does. A projection of the options (`renderFirstView`) takes the place of that of the style, as in the map.
-    if (full.terrain && !warnedTerrain) { warnedTerrain = true; warn('[map-jr-gl] E3208 server render: the server render draws 3D terrain as a flat map, and the map draws the terrain in the browser. This warning is written once. Without terrain (terrain: null), the render writes no warning.'); }
+    // The server render draws the globe and the flat projections in Mercator (#3208): it warns once per process, as E395 does.
+    // A projection of the options (`renderFirstView`) takes the place of that of the style, as in the map.
     const type = (o as FirstViewOptionsBase).projection?.type ?? full.projection?.type, text = JSON.stringify(type) ?? '';
     // (The name in the warning is one of these, never text of the style. Another name is a projection of `addProjection`, flat as `equal-earth` is.)
     const known = ['globe', 'vertical-perspective', 'equal-earth', 'equirectangular'].find(n => text.includes(`"${n}"`));
@@ -476,6 +475,38 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     };
     let req = 0, sprite: Sprite | null = null;
     const pictures: SVGScene['pictures'] = new Map();
+    const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
+    const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
+    // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those of
+    // the map (one level less detailed than the map, see `viewCover` of the engine), and the center is on the ground unless
+    // `centerElevation` gives it a height. The tiles are chosen again once the center has its height, as the map does in
+    // its next frame. The tiles of both passes count against one "maxTiles". A tile that fails draws its ground at sea
+    // level, as in the map, with one warning for each render.
+    const terrain = style.terrain, dem = terrain && terrain.exaggeration > 0 && style.sources[terrain.source];
+    if (dem) {
+        const grids = new Map<string, Float32Array>(), k = terrain.exaggeration, tried = new Set<string>();
+        let lo = Infinity, hi = -Infinity, failed = false;
+        for (let pass = 0; pass < 2; pass++) {
+            const fresh = cover(terrain.source, dem.minzoom, dem.maxzoom, dem.tileSize * 2).filter(id => !tried.has(id.key) && tried.add(id.key));
+            if (tried.size > tr.maxTiles) throw tooMany(terrain.source);
+            await Promise.all(fresh.map(async id => {
+                const url = tileURL(dem, id.z, id.x, id.y, 1);
+                try {
+                    const t = await builder.loadElevation({id: req++, url, encoding: dem.encoding!});
+                    if (t) { grids.set(id.key, t.grid); lo = Math.min(lo, t.lo); hi = Math.max(hi, t.hi); }
+                } catch (e) {
+                    // E3212: An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the
+                    // render, an image that does not decode). The render goes on and draws the ground of that tile at sea level,
+                    // as the map does where it has no heights. The message is shown once for each render and names the first tile.
+                    if (!failed) { failed = true; const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E3212 server render: the elevation tile ${url} of the source "${terrain.source}" was not loaded, so the render draws its ground at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: ${reason}`); }
+                }
+            }));
+            heightsChanged(grids);
+            tr.heightAt = (mx, my) => groundHeight(grids, mx, my, dem.maxzoom, dem.minzoom) * k;
+            tr.elevation = f.elevation ?? tr.heightAt(tr.mx - Math.floor(tr.mx), tr.my);
+            tr.groundRange = [Math.min(lo * k, tr.elevation), Math.max(hi * k, tr.elevation)];
+        }
+    }
     const jobs = Object.entries(style.sources).map(async ([source, src]) => {
         if (!layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) return;
         if (src.type === 'raster-dem') return; // hillshading is drawn by the client only
@@ -499,11 +530,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (firstView && !o.inlineImages && src.type === 'raster' && src.tiles[0]?.startsWith(PM_PREFIX)) return void pictures.set(source, 'the raster tiles of a PMTiles archive in a first view, unless "inlineImages" is set to embed them');
         // (`tileZoomOffset` of vector sources: a positive value lowers the zoom through `maxzoom`, a negative one raises it through a smaller tile size.)
         const v = src.type === 'vector', maxzoom = v ? Math.max(src.minzoom, Math.min(src.maxzoom, Math.floor(tr.zoom) - dz)) : src.maxzoom;
-        const cover = (minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`); throw e; } };
-        const ideal = cover(src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : src.tileSize, src.type === 'raster'), loaded = new Map<string, TileIR | TileImage>();
+        const ideal = cover(source, src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : src.tileSize, src.type === 'raster'), loaded = new Map<string, TileIR | TileImage>();
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
-        if (v) for (const id of dz ? cover(src.minzoom, src.maxzoom, src.tileSize) : ideal) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
+        if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
         await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i).map(async id => {
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
