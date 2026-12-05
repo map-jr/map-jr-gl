@@ -102,7 +102,7 @@ export interface RenderOptionsBase {
     /** A box that the view cannot leave, as `maxBounds` of the description: `[[west, south], [east, north]]` or `[west, south, east, north]`. */
     maxBounds?: LngLatBoundsInput | null;
     /**
-     * The height of the center of the view in meters above sea level, as `centerElevation` of the description. The camera keeps its distance and its pitch from that point.
+     * The height of the center of the view in meters above sea level, as `centerElevation` of the description, from -11000 to 100000. The camera keeps its distance and its pitch from that point.
      * @default 0
      */
     centerElevation?: number | null;
@@ -300,6 +300,38 @@ function fitBounds(bounds: LngLatBoundsInput, padding: PaddingInput | undefined,
 
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
 let warnedPitch = false;
+// The options that warned E3184, each once per process (no state of a map).
+const warnedOptions = new Set<string>();
+const meters = (v: unknown) => typeof v == 'number' && v >= 0 && v < Infinity;
+
+/** A short text for a value in a message: the type that was given, and the value when it is short. */
+function given(v: unknown) {
+    const t = typeof v;
+    return t == 'string' ? `the string ${JSON.stringify((v as string).slice(0, 20))}${(v as string).length > 20 ? '…' : ''}` : t == 'number' || t == 'boolean' ? String(v)
+        : Array.isArray(v) ? `an array of ${v.length} values` : t == 'object' ? 'an object' : 'a ' + t;
+}
+
+/** `v` when `ok(v)` is true, else undefined: the render leaves the option out and warns once, with what was given and what to write. */
+function usable<T>(v: T, option: string, ok: (v: NonNullable<T>) => unknown, expected: string, warn: (message: string) => void) {
+    try { if (v == null || ok(v!)) return v ?? undefined; } catch { /* not of the type */ }
+    // E3184: The server render reads `viewPadding`, `renderWorldCopies`, `maxBounds` and `centerElevation` (the fields `padding`,
+    // `renderWorldCopies`, `maxBounds` and `centerElevation` of the description, which `firstViewOptions` and `renderElement`
+    // pass) only when they have the type and the range that the message names. A height of the center outside -11000 to
+    // 100000 meters can make the render draw so much of the ground that the process runs out of memory. The render goes on without the option, and the
+    // message is shown once for each option while the process runs.
+    if (!warnedOptions.has(option)) { warnedOptions.add(option); const wrongValue = given(v); warn(`[map-jr-gl] E3184 server render: ${option} is ${wrongValue}, which cannot be used. The view is drawn without it. Pass ${expected}.`); }
+}
+
+/** The padding, the copies of the world, the box of `maxBounds` and the height of the center that the render can use, from `o`. */
+function viewFields(o: RenderOptions, warn: (message: string) => void = message => console.warn(message)) {
+    return {
+        padding: usable(o.viewPadding, '"viewPadding" ("padding" of the description)', p => meters(p) || typeof p == 'object' && !Array.isArray(p) && (['top', 'right', 'bottom', 'left'] as const).every(k => p[k] === undefined || meters(p[k])),
+            'a number of CSS pixels of 0 or more, or an object such as {top: 0, right: 0, bottom: 0, left: 300}', warn),
+        copies: usable(o.renderWorldCopies, '"renderWorldCopies"', v => typeof v == 'boolean', 'true or false', warn),
+        maxBounds: usable(o.maxBounds, '"maxBounds"', b => box(b).length == 4 && box(b).every(Number.isFinite), '[[west, south], [east, north]] in degrees, for example [[-10, -10], [10, 10]]', warn),
+        elevation: usable(o.centerElevation, '"centerElevation"', v => typeof v == 'number' && v >= -11000 && v <= 1e5, 'a number of meters from -11000 to 100000, for example 2000', warn),
+    };
+}
 
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
 async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared): Promise<RenderResult & {parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
@@ -352,15 +384,16 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // A pitch that is not a number would leave the view with a pitch of NaN and draw nothing.
     let pitch = o.pitch;
     if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }
-    // The padding, the copies of the world, the box of `maxBounds` and the height of the center of the description, as the map has them at its first frame (#3184).
-    tr.padding = sides(o.viewPadding ?? 0) as Transform['padding'];
-    tr.worldCopies = o.renderWorldCopies ?? true;
-    if (o.maxBounds) tr.maxBounds = box(o.maxBounds) as Transform['maxBounds'];
-    const ce = o.centerElevation;
-    if (ce != null && !Number.isFinite(ce)) warn(`[map-jr-gl] E3184 server render: "centerElevation" is ${ce}, which is not a number. The center is drawn at sea level. Pass a number of meters, or leave it out.`);
-    else tr.elevation = ce ?? 0;
-    if (o.bounds) { const fit = fitBounds(o.bounds, o.padding, o.width, o.height, o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, o.viewPadding); tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
+    // The copies of the world, the box of `maxBounds` and the height of the center of the description, as the map has them at its first frame (#3184).
+    const f = viewFields(o, warn);
+    tr.worldCopies = f.copies ?? true;
+    if (f.maxBounds) tr.maxBounds = box(f.maxBounds) as Transform['maxBounds'];
+    tr.elevation = f.elevation ?? 0;
+    if (o.bounds) { const fit = fitBounds(o.bounds, o.padding, o.width, o.height, o.fitMaxZoom ?? (o as FirstViewOptionsBase).maxZoom ?? 22, f.padding); tr.set(fit.center, fit.zoom, o.bearing ?? 0, pitch, o.roll ?? 0); }
     else tr.set(o.center!, o.zoom!, o.bearing ?? 0, pitch, o.roll ?? 0);
+    // The map keeps its first camera inside `maxBounds` as if it had no padding, and then again with the padding, which
+    // comes later (MapLibre GL JS does the same with a padding that `jumpTo` sets after the start).
+    if (f.padding) { tr.padding = sides(f.padding) as Transform['padding']; tr.constrain(); }
 
     const builder = new TileBuilder(fetchFn);
     builder.setStyle(style.layers, state);
@@ -664,7 +697,7 @@ export async function renderElement(description: MapDescription, options: Elemen
     // The element has no attribute for `bounds`: it gets the center and the zoom of the fit, and the first view shows them (#1669).
     // (The map fits up to `fitMaxZoom`, else up to `maxZoom`. Bounds that cannot be read go to the render, which reports them.)
     let fit: unknown = !d.view && d.initialView?.bounds;
-    if (fit) try { const {center, zoom} = fitBounds(fit as LngLatBoundsInput, d.initialView?.fitPadding, width, height, d.initialView?.fitMaxZoom ?? d.maxZoom ?? 22, d.padding); Object.assign(view, {center: [center.lng, center.lat], zoom}); fit = undefined; } catch { /* see above */ }
+    if (fit) try { const {center, zoom} = fitBounds(fit as LngLatBoundsInput, d.initialView?.fitPadding, width, height, d.initialView?.fitMaxZoom ?? d.maxZoom ?? 22, viewFields({viewPadding: d.padding} as RenderOptions).padding); Object.assign(view, {center: [center.lng, center.lat], zoom}); fit = undefined; } catch { /* see above */ }
     for (const [field, kind] of Object.entries(ATTRIBUTES)) {
         const v = VIEW_FIELDS.includes(field) ? view[field] : field === 'projection' ? (d.projection as {type?: string} | null)?.type
             : field === 'attributionCompact' ? (d.attribution as {compact?: boolean} | undefined)?.compact : d[field];

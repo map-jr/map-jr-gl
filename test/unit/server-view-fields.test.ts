@@ -63,17 +63,41 @@ test('the view stays inside maxBounds (#3184)', async () => {
     assert.ok(at[0] > 300 && at[0] < 400, `the view moves west: ${at}`);
 });
 
-test('centerElevation lifts the center of the view, and a value that is not a number warns (#3184)', async () => {
+test('with padding, the view stays inside maxBounds as the map keeps it: first without the padding, then with it (#3184)', async () => {
+    const view = {center: [20, 0] as [number, number], zoom: 5, width: 800, height: 400};
+    const {svg} = await renderToSVG({style: styleOf([0, 0]), ...view, maxBounds: [[-10, -10], [10, 10]], viewPadding: {left: 300}, fetch});
+    const at = drawnBy(tr => { tr.maxBounds = [-10, -10, 10, 10]; }, view, [0, 0]);
+    // (The map draws the same center 150 pixels further right, in the middle of the part that the padding leaves free.
+    // A view that is kept inside the box with the padding would draw the point at 345.)
+    near(circles(svg)[0], [at[0] + 150, at[1]], 'the point');
+});
+
+test('centerElevation lifts the center of the view (#3184)', async () => {
     const view = {center: [0, 0] as [number, number], zoom: 14, pitch: 60, width: 800, height: 400}, point: [number, number] = [0, 0.005];
     const {svg} = await renderToSVG({style: styleOf(point), ...view, centerElevation: 2000, fetch});
     const at = drawnBy(tr => { tr.elevation = 2000; }, view, point), flat = drawnBy(() => {}, view, point);
     near(circles(svg)[0], at, 'the point');
     assert.ok(Math.hypot(at[0] - flat[0], at[1] - flat[1]) > 10, `the height moves the point: ${at} and ${flat}`);
+});
+
+test('a value of a wrong type warns once for each option, and the view is drawn without it (#3184)', async () => {
+    const view = {center: [20, 0] as [number, number], zoom: 3, width: 800, height: 400};
+    const plain = circles((await renderToSVG({style: styleOf([0, 0]), ...view, fetch})).svg)[0];
     const warnings: string[] = [], warn = console.warn;
     console.warn = (m: string) => { warnings.push(m); };
     try {
-        const {svg: bad} = await renderToSVG({style: styleOf(point), ...view, centerElevation: NaN, fetch});
-        near(circles(bad)[0], flat, 'a height that is not a number: the point');
+        for (const wrong of [{viewPadding: 'abc'}, {viewPadding: {left: NaN}}, {renderWorldCopies: 'false'}, {maxBounds: {}}, {centerElevation: {}}, {centerElevation: -1e7}]) {
+            const {svg} = await renderToSVG({style: styleOf([0, 0]), ...view, ...wrong as object, fetch});
+            near(circles(svg)[0], plain, JSON.stringify(wrong));
+        }
+        // (A wrong maxBounds of the description gave a TypeError, and renderElement then gave no first view.)
+        const html = await renderElement({style: styleOf([0, 0]), initialView: {center: [0, 0], zoom: 2}, maxBounds: 'x', attribution: false} as any, {width: 800, height: 400});
+        assert.equal(circles(html).length, 1, 'renderElement draws the first view');
     } finally { console.warn = warn; }
-    assert.deepEqual(warnings, ['[map-jr-gl] E3184 server render: "centerElevation" is NaN, which is not a number. The center is drawn at sea level. Pass a number of meters, or leave it out.']);
+    assert.deepEqual(warnings, [
+        '[map-jr-gl] E3184 server render: "viewPadding" ("padding" of the description) is the string "abc", which cannot be used. The view is drawn without it. Pass a number of CSS pixels of 0 or more, or an object such as {top: 0, right: 0, bottom: 0, left: 300}.',
+        '[map-jr-gl] E3184 server render: "renderWorldCopies" is the string "false", which cannot be used. The view is drawn without it. Pass true or false.',
+        '[map-jr-gl] E3184 server render: "maxBounds" is an object, which cannot be used. The view is drawn without it. Pass [[west, south], [east, north]] in degrees, for example [[-10, -10], [10, 10]].',
+        '[map-jr-gl] E3184 server render: "centerElevation" is an object, which cannot be used. The view is drawn without it. Pass a number of meters from -11000 to 100000, for example 2000.',
+    ]);
 });

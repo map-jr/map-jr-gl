@@ -66,13 +66,13 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `pitch` | `number` | `0` | The pitch of the view in degrees, from 0 to `maxPitch`. |
 | `maxPitch` | `number \| null` | `60` | The largest pitch in degrees, as `maxPitch` of the description. |
 | `roll` | `number` | `0` | The roll of the view in degrees: the turn of the camera about its line of sight. |
-| [`bounds`](#bounds-and-padding) | `LngLatBoundsInput` | | A box `[west, south, east, north]` to fit into the view. |
-| [`padding`](#bounds-and-padding) | `PaddingInput` | `0` | Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`. |
+| [`bounds`](#bounds-padding-and-viewpadding) | `LngLatBoundsInput` | | A box `[west, south, east, north]` to fit into the view. |
+| [`padding`](#bounds-padding-and-viewpadding) | `PaddingInput` | `0` | Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`. |
 | `fitMaxZoom` | `number \| null` | `maxZoom` of `renderFirstView`, else 22 | The highest zoom of the fit to `bounds`, as `initialView.fitMaxZoom` of the description. |
-| `viewPadding` | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the view that the map keeps free, as `padding` of the description: one number, or `{top, right, bottom, left}`. |
+| [`viewPadding`](#bounds-padding-and-viewpadding) | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the view that the map keeps free, as `padding` of the description: one number, or `{top, right, bottom, left}`. |
 | `renderWorldCopies` | `boolean \| null` | `true` | Whether copies of the world are drawn beside it, as `renderWorldCopies` of the description. |
 | `maxBounds` | `LngLatBoundsInput \| null` | | A box that the view cannot leave, as `maxBounds` of the description: `[[west, south], [east, north]]` or `[west, south, east, north]`. |
-| `centerElevation` | `number \| null` | `0` | The height of the center of the view in meters above sea level, as `centerElevation` of the description. |
+| `centerElevation` | `number \| null` | `0` | The height of the center of the view in meters above sea level, as `centerElevation` of the description, from -11000 to 100000. |
 | `width` **required** | `number` | | The width of the render in CSS pixels. |
 | `height` **required** | `number` | | The height of the render in CSS pixels. |
 | [`images`](#images) | `Record<string, string \| {image: string; width?: number; height?: number}>` | | Images for the style layers, by name: an SVG document as a string, or `{image, width, height}` with the size in CSS pixels. |
@@ -109,15 +109,20 @@ The server cannot read the color scheme of the browser. With `colorScheme: 'auto
 select `light`, and `renderFirstView` and `renderElement` render both schemes
 (see [`colorScheme: 'auto'`](#colorscheme-auto)).
 
-### `bounds` and `padding`
+### `bounds`, `padding` and `viewPadding`
 
 With `bounds`, the renderer fits the box into the view and uses neither `center` nor `zoom`, so the options can leave
 them out. `padding` is the space in CSS pixels that the box keeps from each side. The fit zooms in up to `fitMaxZoom`,
 else up to `maxZoom` of `renderFirstView`, else up to 22, as the map fits `initialView.bounds` up to `fitMaxZoom` or
 else `maxZoom` of the description. Pass the same values as the description, so that the first view and the map agree.
 
-`padding` here is `initialView.fitPadding` of the description. The option for `padding` of the description is
-`viewPadding`: it moves the center of the view, and the box fits into the part that it leaves free.
+The option `padding` of the render is `initialView.fitPadding` of the description, and it applies only to the fit. The
+field `padding` of the description is the option `viewPadding`: it moves the center of the view, and the box fits into
+the part that it leaves free.
+
+A value of `viewPadding`, `renderWorldCopies`, `maxBounds` or `centerElevation` that has the wrong type or range gives
+the warning [E3184](messages.md#e3184), and the render leaves that option out. `viewPadding` takes numbers of 0 or more,
+and `centerElevation` takes -11000 to 100000 meters.
 
 ```js
 import {renderToSVG} from '@map-jr/map-jr-gl/server';
@@ -465,8 +470,8 @@ The element has an attribute for each field of the description that has one. The
 as `layers`, `data` or a style object, as a property of the element, with the same value. The render uses `style`,
 the view of `view` or `initialView`, `sources`, `layers`, `terrain`, `sprite`, `data`, `images`, `fontFamily`,
 `colorScheme`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection`, `attribution`, `padding`,
-`renderWorldCopies`, `maxBounds` and `centerElevation` of the description,
-so the first view has its controls (see [`renderFirstView`](#renderfirstview)).
+`renderWorldCopies`, `maxBounds` and `centerElevation` of the description. The controls of the description are drawn in
+the first view (see [`renderFirstView`](#renderfirstview)).
 
 The element has no attribute for `bounds`. When `initialView` has `bounds` and the description has no `view`, the
 element gets the attributes `center` and `zoom` of the view that fits `bounds` and `fitPadding` into the part of `width` by
