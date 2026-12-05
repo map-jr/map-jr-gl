@@ -214,7 +214,9 @@ export function svgParts(s: SVGScene): SVGParts {
                 // E3227: An image of `images` or of the style can come from another party, and the server render goes into a page,
                 // so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
                 if (left.size) console.warn(`[map-jr-gl] E3227 server render: the image "${image}" is drawn without ${parts} of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.`);
-                // (Then the ids that are left start with the id of the symbol, `i0-`, as `mergeSchemes` expects: #3188.)
+                // (Then the ids that `cleanSVG` keeps, and their references, start with the id of the symbol, `i0-`, as `mergeSchemes` expects (#3188).
+                // `cleanSVG` goes first: it decides which ids and references stay, and writes them in one form, so a reference to an id that
+                // it left out gets the prefix too and reaches no other image.)
                 defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${scopeIds(drawn, id + '-')}</symbol>`);
             }
             body.push(`<use href="#${id}" ${at}${rot}${fx}/>`);
