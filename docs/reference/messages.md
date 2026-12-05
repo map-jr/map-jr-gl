@@ -2121,6 +2121,22 @@ An image of `images` or of the style can come from another party, and the server
 server render: the image "<image>" is drawn without <parts> of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.
 ```
 
+## E3261
+
+`Warning` `Compat entry`
+
+`Production build`
+
+```text
+[map-jr-gl] E3261 https://map-jr.org/e/3261 bad=…
+```
+
+`Development build`
+
+```text
+setTransformCameraUpdate: the function <bad>. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.
+```
+
 ## E10017
 
 `Warning` `Both entries`
