@@ -175,11 +175,100 @@ export function svgParts(s: SVGScene): SVGParts {
         }
     }
 
+    // A symbol on the ground of a tilted map (`Placed.frame`) is drawn with its frame about its center, and others turn by their angle.
+    const turn = (x: number, y: number, a: number, f?: number[]) => f
+        ? ` transform="matrix(${f.slice(0, 4).map(v => Math.round(v * 1e3) / 1e3).join(' ')} ${num(x - f[0] * x - f[2] * y)} ${num(y - f[1] * x - f[3] * y)})"`
+        : a ? ` transform="rotate(${num(a * 180 / Math.PI)} ${num(x)} ${num(y)})"` : '';
+    // An icon is the image of `images` as a vector symbol, or its part of a sheet of the sprite.
+    const ids = new Map<string, string>(), sheets = new Set<number>();
+    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string) => {
+        const img = s.images?.get(name), sp = s.sprite;
+        const at = `x="${num(x - w / 2)}" y="${num(y - h / 2)}" width="${num(w)}" height="${num(h)}"`;
+        if (img && !sprite) {
+            let id = ids.get(name);
+            if (!id) {
+                ids.set(name, id = 'i' + ids.size);
+                const {viewBox, inner} = parseSVG(img.svg), left = new Set<string>(), drawn = cleanSVG(inner, left), parts = [...left].join(', '), image = name;
+                // E3227: An image of `images` or of the style can come from another party, and the server render goes into a page,
+                // so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
+                if (left.size) console.warn(`[map-jr-gl] E3227 server render: the image "${image}" is drawn without ${parts} of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.`);
+                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${drawn}</symbol>`);
+            }
+            body.push(`<use href="#${id}" ${at}${rot}/>`);
+        } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {
+            // (One image for each sheet that an icon uses: `sprite`, and `sprite-1` and so on for the other sheets.)
+            const n = sp.icons[name]?.sheet ?? 0, id = n ? 'sprite-' + n : 'sprite';
+            if (!sheets.has(n)) { sheets.add(n); const sheet = sp.sheets?.[n] ?? sp; defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}" width="${sheet.width}" height="${sheet.height}"/>`); }
+            body.push(`<svg ${at} viewBox="${rect.join(' ')}" preserveAspectRatio="none"${rot}><use href="#${id}"/></svg>`);
+        }
+    };
+    // The icons and then the text of the labels of one symbol layer, as MapLibre GL JS draws a symbol layer.
+    const symbols = (labels: Placed[]) => {
+        for (const {icon: i} of labels) if (i && (i.custom ? s.images?.has(i.name) : s.sprite)) put(i.name, !i.custom, i.custom ? undefined : i.rect, i.x, i.y, i.w, i.h, turn(i.x, i.y, i.angle, i.frame));
+
+        if (labels.some(l => l.shaped)) {
+            body.push(`<g font-family="${escapeXML(s.fontFamily)}" text-anchor="middle" paint-order="stroke" stroke-linejoin="round">`);
+            for (const l of labels) {
+                const shaped = l.shaped;
+                if (!shaped) continue;
+                const src = l.src, k = l.size / EM, [variant, family, stack] = splitFontKey(src.font), list = cssFamilies(stack ?? family);
+                const [style, weight] = variant.includes(' ') ? variant.split(' ') : ['', variant];
+                const halo = src.haloWidth > 0 && src.halo[3] > 0
+                    ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
+                const common = `font-size="${num(l.size)}"${list ? ` font-family="${escapeXML(`${list}, ${s.fontFamily}`)}"` : ''}${weight !== '400' ? ` font-weight="${weight}"` : ''}${style ? ` font-style="${style}"` : ''}` +
+                    `${src.spacing ? ` letter-spacing="${num(src.spacing * l.size)}"` : ''} fill="${hex(src.color)}"${alpha('fill-opacity', src.color[3] * (l.alpha ?? 1))}${halo}`;
+                if (l.curve) {
+                    // Text along a line: one position and rotation per character, which SVG text supports directly.
+                    const c = l.curve, g = l.ground, chars = shaped.lines[0].chars, at = (k: number) => chars.map((_, i) => num(c[i * 3 + k] + (k ? l.y : l.x))).join(' ');
+                    // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
+                    if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})">${escapeXML(ch)}</text>`).join('')}</g>`);
+                    else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}" rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${escapeXML(chars.join(''))}</text>`);
+                    continue;
+                }
+                const rot = turn(l.x, l.y, l.angle, l.frame);
+                // Vertical text (`text-writing-mode`): each line is a column, from the right (see `Shaped.columns`).
+                if (shaped.columns) shaped.lines.forEach((line, i) => {
+                    const col = shaped.columns![i], top = l.y - shaped.height / 2 * k, cx = l.x + (shaped.width / 2 - col.mid) * k;
+                    // An image of the column is drawn at its place, and the text between images is a run of its own, as in the browser.
+                    let run = '', from = 0;
+                    const flush = () => { if (run) body.push(`<text x="${num(l.x + (shaped.width / 2 - (i + 0.5) * shaped.lineHeight) * k)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${escapeXML(run)}</text>`); run = ''; };
+                    line.chars.forEach((ch, j) => {
+                        const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
+                        if (name === undefined || ch.length !== 1) { if (!run) from = j; run += ch; return; }
+                        flush();
+                        const w = line.advances[j] * k, h = d ? w * d.height / d.width : r ? w * r.height / r.width : w;
+                        if (d || r) put(name, !d, undefined, cx, top + col.at[j] * k + h / 2, w, h, rot);
+                    });
+                    flush();
+                });
+                else shaped.lines.forEach((line, i) => {
+                    const y = l.y + (lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1)) * k;
+                    const x = l.x + (l.justify ?? src.justify) * (line.width - shaped.width) / 2 * k;
+                    // Images inside the text sit on the line where a glyph would, at their own size, as in the browser (see `iconQuads`).
+                    let pen = x - line.width / 2 * k;
+                    if (shaped.images) line.chars.forEach((ch, j) => {
+                        const name = shaped.images![ch.charCodeAt(0) - 0xE100] ?? '', a = line.advances[j] * k, d = s.images?.get(name), r = s.sprite?.icons[name];
+                        if (d || r) put(name, !d, undefined, pen + a / 2, l.y + lineMiddle(shaped, i) * k, a, d ? a * d.height / d.width : a * r!.height / r!.width, rot);
+                        pen += a + src.spacing * l.size;
+                    });
+                    // Rich text: a line is drawn in the size of its largest section (sizes inside a line are not drawn).
+                    const own = line.scale && line.scale !== 1 ? common.replace(/^font-size="[^"]*"/, `font-size="${num(l.size * line.scale)}"`) : common;
+                    body.push(`<text x="${num(x)}" y="${num(y)}"${rot} ${own}>${escapeXML(line.text.replace(/[\uE000-\uF8FF]/g, ''))}</text>`);
+                });
+            }
+            body.push('</g>');
+        }
+    };
+    // The labels by their symbol layer, each drawn at the place of its layer in the style (#3180).
+    const byLayer = new Map<string, Placed[]>();
+    for (const l of s.labels) { let list = byLayer.get(l.layer); if (!list) byLayer.set(l.layer, list = []); list.push(l); }
+
     const marks: [string, number][] = [];
     const hollow = new Set<string>();
     for (const L of s.layers) {
         marks.push([L.id, body.length]);
-        if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom || L.type === 'symbol') continue;
+        if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? []); byLayer.delete(L.id); continue; }
+        if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
         if (L.type === 'hillshade' || L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
         const p = L.p, opacity = p.opacity.dd ? 1 : p.opacity.eval(zoom);
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
@@ -311,94 +400,14 @@ export function svgParts(s: SVGScene): SVGParts {
     // Each style layer that drew something is a group with its id in `data-layer`. It is not an `id`: the ids of one
     // document must be unique, and the clip, path and icon ids above or a second SVG on the same page could repeat it.
     marks.push(['', body.length]);
+    // (Labels of a layer that `layers` does not have are drawn above all layers.)
+    for (const list of byLayer.values()) symbols(list);
     marks.forEach(([layer, at], k) => {
         const end = marks[k + 1]?.[1];
         if (end === undefined || end === at) return;
         body[at] = `<g data-layer="${escapeXML(layer)}">${body[at]}`;
         body[end - 1] += '</g>';
     });
-
-    // A symbol on the ground of a tilted map (`Placed.frame`) is drawn with its frame about its center, and others turn by their angle.
-    const turn = (x: number, y: number, a: number, f?: number[]) => f
-        ? ` transform="matrix(${f.slice(0, 4).map(v => Math.round(v * 1e3) / 1e3).join(' ')} ${num(x - f[0] * x - f[2] * y)} ${num(y - f[1] * x - f[3] * y)})"`
-        : a ? ` transform="rotate(${num(a * 180 / Math.PI)} ${num(x)} ${num(y)})"` : '';
-    // An icon is the image of `images` as a vector symbol, or its part of a sheet of the sprite.
-    const ids = new Map<string, string>(), sheets = new Set<number>();
-    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string) => {
-        const img = s.images?.get(name), sp = s.sprite;
-        const at = `x="${num(x - w / 2)}" y="${num(y - h / 2)}" width="${num(w)}" height="${num(h)}"`;
-        if (img && !sprite) {
-            let id = ids.get(name);
-            if (!id) {
-                ids.set(name, id = 'i' + ids.size);
-                const {viewBox, inner} = parseSVG(img.svg), left = new Set<string>(), drawn = cleanSVG(inner, left), parts = [...left].join(', '), image = name;
-                // E3227: An image of `images` or of the style can come from another party, and the server render goes into a page,
-                // so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
-                if (left.size) console.warn(`[map-jr-gl] E3227 server render: the image "${image}" is drawn without ${parts} of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.`);
-                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${drawn}</symbol>`);
-            }
-            body.push(`<use href="#${id}" ${at}${rot}/>`);
-        } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {
-            // (One image for each sheet that an icon uses: `sprite`, and `sprite-1` and so on for the other sheets.)
-            const n = sp.icons[name]?.sheet ?? 0, id = n ? 'sprite-' + n : 'sprite';
-            if (!sheets.has(n)) { sheets.add(n); const sheet = sp.sheets?.[n] ?? sp; defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}" width="${sheet.width}" height="${sheet.height}"/>`); }
-            body.push(`<svg ${at} viewBox="${rect.join(' ')}" preserveAspectRatio="none"${rot}><use href="#${id}"/></svg>`);
-        }
-    };
-    for (const {icon: i} of s.labels) if (i && (i.custom ? s.images?.has(i.name) : s.sprite)) put(i.name, !i.custom, i.custom ? undefined : i.rect, i.x, i.y, i.w, i.h, turn(i.x, i.y, i.angle, i.frame));
-
-    if (s.labels.some(l => l.shaped)) {
-        body.push(`<g font-family="${escapeXML(s.fontFamily)}" text-anchor="middle" paint-order="stroke" stroke-linejoin="round">`);
-        for (const l of s.labels) {
-            const shaped = l.shaped;
-            if (!shaped) continue;
-            const src = l.src, k = l.size / EM, [variant, family, stack] = splitFontKey(src.font), list = cssFamilies(stack ?? family);
-            const [style, weight] = variant.includes(' ') ? variant.split(' ') : ['', variant];
-            const halo = src.haloWidth > 0 && src.halo[3] > 0
-                ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
-            const common = `font-size="${num(l.size)}"${list ? ` font-family="${escapeXML(`${list}, ${s.fontFamily}`)}"` : ''}${weight !== '400' ? ` font-weight="${weight}"` : ''}${style ? ` font-style="${style}"` : ''}` +
-                `${src.spacing ? ` letter-spacing="${num(src.spacing * l.size)}"` : ''} fill="${hex(src.color)}"${alpha('fill-opacity', src.color[3] * (l.alpha ?? 1))}${halo}`;
-            if (l.curve) {
-                // Text along a line: one position and rotation per character, which SVG text supports directly.
-                const c = l.curve, g = l.ground, chars = shaped.lines[0].chars, at = (k: number) => chars.map((_, i) => num(c[i * 3 + k] + (k ? l.y : l.x))).join(' ');
-                // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
-                if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})">${escapeXML(ch)}</text>`).join('')}</g>`);
-                else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}" rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${escapeXML(chars.join(''))}</text>`);
-                continue;
-            }
-            const rot = turn(l.x, l.y, l.angle, l.frame);
-            // Vertical text (`text-writing-mode`): each line is a column, from the right (see `Shaped.columns`).
-            if (shaped.columns) shaped.lines.forEach((line, i) => {
-                const col = shaped.columns![i], top = l.y - shaped.height / 2 * k, cx = l.x + (shaped.width / 2 - col.mid) * k;
-                // An image of the column is drawn at its place, and the text between images is a run of its own, as in the browser.
-                let run = '', from = 0;
-                const flush = () => { if (run) body.push(`<text x="${num(l.x + (shaped.width / 2 - (i + 0.5) * shaped.lineHeight) * k)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${escapeXML(run)}</text>`); run = ''; };
-                line.chars.forEach((ch, j) => {
-                    const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
-                    if (name === undefined || ch.length !== 1) { if (!run) from = j; run += ch; return; }
-                    flush();
-                    const w = line.advances[j] * k, h = d ? w * d.height / d.width : r ? w * r.height / r.width : w;
-                    if (d || r) put(name, !d, undefined, cx, top + col.at[j] * k + h / 2, w, h, rot);
-                });
-                flush();
-            });
-            else shaped.lines.forEach((line, i) => {
-                const y = l.y + (lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1)) * k;
-                const x = l.x + (l.justify ?? src.justify) * (line.width - shaped.width) / 2 * k;
-                // Images inside the text sit on the line where a glyph would, at their own size, as in the browser (see `iconQuads`).
-                let pen = x - line.width / 2 * k;
-                if (shaped.images) line.chars.forEach((ch, j) => {
-                    const name = shaped.images![ch.charCodeAt(0) - 0xE100] ?? '', a = line.advances[j] * k, d = s.images?.get(name), r = s.sprite?.icons[name];
-                    if (d || r) put(name, !d, undefined, pen + a / 2, l.y + lineMiddle(shaped, i) * k, a, d ? a * d.height / d.width : a * r!.height / r!.width, rot);
-                    pen += a + src.spacing * l.size;
-                });
-                // Rich text: a line is drawn in the size of its largest section (sizes inside a line are not drawn).
-                const own = line.scale && line.scale !== 1 ? common.replace(/^font-size="[^"]*"/, `font-size="${num(l.size * line.scale)}"`) : common;
-                body.push(`<text x="${num(x)}" y="${num(y)}"${rot} ${own}>${escapeXML(line.text.replace(/[\uE000-\uF8FF]/g, ''))}</text>`);
-            });
-        }
-        body.push('</g>');
-    }
 
     return {open: `<svg xmlns="http://www.w3.org/2000/svg" width="${tr.width}" height="${tr.height}" viewBox="0 0 ${tr.width} ${tr.height}" role="img" aria-label="${escapeXML(s.label ?? 'Map')}"${s.rootAttrs ? ' ' + s.rootAttrs : ''}>`, defs, body: body.join('')};
 }

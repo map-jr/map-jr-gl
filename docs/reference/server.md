@@ -268,8 +268,9 @@ height: 100%`. A map of `@map-jr/map-jr-gl` or of `@map-jr/map-jr-gl/maplibre-co
 `data-map-jr-ssr` from its container when it has loaded the tiles of its first view.
 
 The SVG groups the output of each style layer that draws something in the view as `<g data-layer="<layer id>">`, in
-the order of the style, so that an editor such as Illustrator or Inkscape can tell the layers apart. The text and the
-icons of symbol layers are drawn after these groups and are not in them.
+the order of the style, so that an editor such as Illustrator or Inkscape can tell the layers apart. The group of a
+symbol layer has its icons and then its text, so a layer that comes after it in the style is drawn over its labels, as
+in the map.
 
 The layer id is in `data-layer` and not in
 `id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0` and `sprite` as ids, and two SVGs on
