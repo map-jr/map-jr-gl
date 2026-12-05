@@ -21,6 +21,7 @@ export const notDrawn = [
     {row: '`raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram)', test: s => (s.layers ?? []).some(l => l.type === 'raster' && typeOf(s, l) === 'image' && ((s.pitch ?? 0) > 0 || !parallelogram(s.sources[l.source].coordinates, s.zoom ?? 0)))},
     {row: '`fill-extrusion` layers with a height above 0', test: s => (s.layers ?? []).some(l => l.type === 'fill-extrusion' && aboveZero(l.paint?.['fill-extrusion-height']))},
     {row: 'Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`)', test: s => (s.layers ?? []).some(l => Object.keys(l.paint ?? {}).some(k => k.endsWith('-pattern')))},
+    {row: '`circle-blur` above 0', test: s => (s.layers ?? []).some(l => l.type === 'circle' && aboveZero(l.paint?.['circle-blur']))},
 ];
 
 /** Whether the third corner of an image is within a pixel of where the map of the other three puts it, at `zoom` without pitch. */
