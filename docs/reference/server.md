@@ -34,10 +34,10 @@ and the sprite.
 **Errors.** The promise rejects in these cases:
 
 - The style, a TileJSON file, a tile or the sprite cannot be loaded, or its HTTP status is not successful. A tile
-  with the status 404 or 204 is an empty tile, and the render continues. This holds for vector tiles, and with
-  `inlineImages` for raster tiles too. With `inlineImages`, the render also loads the image of each `image` source
-  that it draws, and the same rule holds: an image with the status 404 or 204 leaves the source out with the warning
-  E3203, and any other failure rejects the render.
+  with the status 404 or 204 is an empty tile, and the render continues.
+- With `inlineImages`, the image of an `image` source that the render draws cannot be loaded, or its HTTP status is
+  not successful. For an image with the status 404 or 204, the render leaves the source out with the warning E3203
+  and continues.
 - A [limit for requests](#limits-for-requests) is reached, or the value of a limit is not valid.
 - A key of `data` is the id of a source that is not a GeoJSON source.
 - `tileZoomOffset` is not a whole number.
@@ -45,6 +45,10 @@ and the sprite.
   The message names the option.
 - The options have no `bounds` and lack `center`, `zoom` or both. This happens in JavaScript, or when TypeScript does
   not check the options.
+
+Without `inlineImages`, the render does not load raster tiles or the images of `image` sources, except the raster
+tiles of a PMTiles archive. The SVG links to them, and the browser of the visitor draws nothing for a link that
+fails. The library gives no warning for such a link.
 
 ## `RenderOptions`
 

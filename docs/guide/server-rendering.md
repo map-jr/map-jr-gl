@@ -336,9 +336,10 @@ them itself.
 ## Handle a render that fails
 
 `renderToSVG`, `renderFirstView` and `renderToImage` reject when the style, a TileJSON file, a tile or the sprite
-cannot be loaded. A tile with the status 404 or 204 is an empty tile, and the render continues. The renderer never
-returns a part of a map. Catch the error and send the page without the first view: the map then draws in the browser
-as it does without a server.
+cannot be loaded. A tile with the status 404 or 204 is an empty tile, and the render continues. With
+`inlineImages`, an `image` source whose image has the status 404 or 204 is left out with the warning E3203. In other
+cases the renderer returns no part of a map. Catch the error and send the page without the first view: the map then
+draws in the browser as it does without a server.
 
 The Vue component and `renderElement` do this themselves. They write the error to the console of the server, and
 the Vue component also emits it as `error` when it has a listener for `error`.
