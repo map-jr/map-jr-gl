@@ -298,7 +298,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The same check and text as the map (E654, as E539 of the map); without it a style with no list "layers" fails with a TypeError.
     if (!Array.isArray((given as any)?.layers)) throw new Error('[map-jr-gl] E654 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
     const full: any = withData(adds ? extended(given, o) : given, o.data, true, (id, type) => { throw dataTypeError(id, type); });
-    const style = await resolveStyle(full, fetchFn, base);
+    // A cache of its own: the data of a GeoJSON source is fetched again for each render, within the limits of that render (#3219).
+    const style = await resolveStyle(full, fetchFn, base, undefined, undefined, undefined, new WeakMap());
     // A custom encoding with a factor that is not finite is read as `mapbox`, as in the map (E590 there), with one warning for each source.
     for (const [source, src] of Object.entries(style.sources)) {
         const bad = (e?: string | number[]) => typeof e == 'object' && !e.every(Number.isFinite);
