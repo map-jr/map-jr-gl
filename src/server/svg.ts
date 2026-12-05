@@ -338,7 +338,8 @@ export function svgParts(s: SVGScene): SVGParts {
         } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {
             // (One image for each sheet that an icon uses: `sprite`, and `sprite-1` and so on for the other sheets.)
             const n = sp.icons[name]?.sheet ?? 0, id = n ? 'sprite-' + n : 'sprite';
-            if (!sheets.has(n)) { sheets.add(n); const sheet = sp.sheets?.[n] ?? sp; defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}" width="${sheet.width}" height="${sheet.height}"/>`); }
+            // (A sheet that the server did not fetch has no size: the browser takes the size of the PNG, which the icons of the JSON file need, #3338.)
+            if (!sheets.has(n)) { sheets.add(n); const sheet = sp.sheets?.[n] ?? sp; defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}"${sheet.image.startsWith('data:') ? ` width="${sheet.width}" height="${sheet.height}"` : ''}/>`); }
             // (The turn is on a group around the nested <svg>: WebKit does not apply a transform on a nested <svg> (#3251).)
             // A stretched icon is a grid of parts, as the map draws it: each part shows its part of the image, so that the
             // parts outside the stretch zones keep their size (#3196).
