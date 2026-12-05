@@ -34,6 +34,10 @@ let maplibre;
 try { maplibre = ['maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl-worker.mjs', 'maplibre-gl.css'].reduce((sum, f) => sum + gzipSync(readFileSync(ml + f)).length, 0) / 1024; }
 catch { console.error(`The size check needs the files of MapLibre GL JS in ${ml}. Run \`pnpm install\`.`); process.exit(1); }
 const worker = gz(['map-jr-gl-worker.js']), target = maplibre / 3, line = maplibre * 0.4;
+// The compat entry has its own target (the owner, 2026-12-04, #3166): the target of the main entry plus 9.5 KB, the
+// compat-only page script as #3171 measured it (9,500 bytes gzip, rounded up to the next 0.5 KB). #3171 found no part
+// of it that can load on demand without breaking a synchronous API of MapLibre GL JS.
+const COMPAT_ALLOWANCE = 9.5, compatTarget = target + COMPAT_ALLOWANCE;
 const row = (name, kb) => console.log(`info  ${name}: ${Math.round(kb * 1024)} bytes gzip, ${kb.toFixed(1)} KB`);
 row('page script, up front (' + [...page].length + ' files)', gz(page));
 row('page script of maplibre-compat, up front (' + [...compat].length + ' files)', gz(compat));
@@ -73,16 +77,17 @@ const sizes = [
     // The server renderer (`@map-jr/map-jr-gl/server`), with the files that it imports when it loads. It contains every
     // part that it uses, the decoder of MapLibre Tiles included (#1436). The ceiling is 100 KB since the owner's decision
     // of 2026-12-02 in #1047, which placed labels whose box reaches into the view from outside it.
-    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 100],
+    // It is 108 KB since the owner's decision of 2026-12-04 in #3187, for the gaps of the server render that #3187 lists.
+    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 108],
 ];
 let ok = true;
 for (const [name, kb, budget] of sizes) {
     if (kb > budget) ok = false;
     console.log(`${kb > budget ? 'OVER ' : 'ok   '} ${name}: ${Math.round(kb * 1024)} bytes gzip, ${kb.toFixed(1)} KB (limit ${budget.toFixed(1)} KB)`);
 }
-for (const [name, kb] of sizes.slice(0, 2)) {
-    const d = Math.round((kb - target) * 1024);
-    console.log(`${d > 0 ? 'TARGET' : 'info '} ${name}: ${Math.abs(d)} bytes ${d > 0 ? 'over' : 'under'} the target of a third of MapLibre GL JS (${Math.round(target * 1024)} bytes; #2596)`);
+for (const [[name, kb], goal, what] of [[sizes[0], target, 'a third of MapLibre GL JS'], [sizes[1], compatTarget, `a third of MapLibre GL JS plus ${COMPAT_ALLOWANCE} KB for the compat-only page script`]]) {
+    const d = Math.round((kb - goal) * 1024);
+    console.log(`${d > 0 ? 'TARGET' : 'info '} ${name}: ${Math.abs(d)} bytes ${d > 0 ? 'over' : 'under'} the target of ${what} (${Math.round(goal * 1024)} bytes; ${goal === target ? '#2596' : '#3166'})`);
 }
 console.log(`info  MapLibre GL JS downloads ${maplibre.toFixed(1)} KB gzip (page script, worker and CSS). A map of this library downloads ${(maplibre / (gz(page) + worker)).toFixed(2)} times less, and ${(maplibre / (gz(compat) + worker)).toFixed(2)} times less with maplibre-compat.`);
 // The limits are for the production build. The development build (`dist/*.dev.js`) has no limit: it is the same code

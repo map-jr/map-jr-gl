@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {EstimateShaper} from '../../src/labels/text.ts';
+import {loadColumns, EstimateShaper} from '../../src/labels/text.ts';
+
+// (The code of vertical text is a part that loads on demand, #3122.)
+await loadColumns();
 
 const chars = (s: {lines: {text: string}[]} | null) => s!.lines.map(l => l.text).join('');
 

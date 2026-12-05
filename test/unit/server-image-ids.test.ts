@@ -5,6 +5,7 @@ import {renderFirstView, renderToSVG} from '../../src/server.ts';
 import {scopeIds} from '../../src/server/svg.ts';
 
 // Two images whose SVG defines the same id `g`, each a gradient of its own color, referred to in each way that SVG has.
+// (`cleanSVG` writes the rule of the class `a` into the `style` attribute of the last `use`, #3227.)
 const icon = (color: string, use = 'fill="url(#g)"') => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color}"/></linearGradient><rect id='r' width="10" height="10"/></defs><style>.a{fill:url("#g")}</style><rect width="10" height="10" ${use}/><use xlink:href="#r" style="fill:url(&quot;#g&quot;)"/><use href="#r" class="a"/></svg>`;
 const images = {red: icon('#ff0000'), blue: icon('#0000ff')};
 const point = (x: number) => ({type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [x, 0]}}});
@@ -19,7 +20,7 @@ function resolve(text: string) {
     assert.equal(new Set(ids).size, ids.length, `an id is defined twice: ${ids.join(' ')}`);
     const colors: string[][] = [];
     for (const [, inner] of text.matchAll(/<symbol [^>]*>([\s\S]*?)<\/symbol>/g)) {
-        const refs = [...inner.matchAll(/url\((?:"|&quot;)?#([^)"&]+)|href="#([^"]+)"/g)].map(m => m[1] ?? m[2]);
+        const refs = [...inner.matchAll(/url\((?:"|&quot;|&#3[49];)?#([^)"&]+)|href="#([^"]+)"/g)].map(m => m[1] ?? m[2]);
         assert.equal(refs.length, 5);
         colors.push(refs.map(id => {
             const def = new RegExp(`<(\\w+) id=["']${id}["'][^>]*>(?:<stop [^>]*stop-color="([^"]*)")?`).exec(text);
@@ -32,16 +33,26 @@ function resolve(text: string) {
 
 test('two images whose SVG defines the same id each refer to their own definitions in one render (#3188)', async () => {
     const {svg} = await renderToSVG({...view, style: style('red', 'blue')});
-    assert.deepEqual(resolve(svg).sort(), ['#0000ff #0000ff rect #0000ff rect', '#ff0000 #ff0000 rect #ff0000 rect']);
+    assert.deepEqual(resolve(svg).sort(), ['#0000ff rect #0000ff rect #0000ff', '#ff0000 rect #ff0000 rect #ff0000']);
 });
 
 test('with colorScheme "auto", an image of the light and another of the dark scheme keep their own definitions (#3188)', async () => {
     const pair = {light: style('red', 'red'), dark: style('blue', 'blue')};
     const {html} = await renderFirstView({...view, style: pair, colorScheme: 'auto'});
-    assert.deepEqual(resolve(html).sort(), ['#0000ff #0000ff rect #0000ff rect', '#ff0000 #ff0000 rect #ff0000 rect']);
+    assert.deepEqual(resolve(html).sort(), ['#0000ff rect #0000ff rect #0000ff', '#ff0000 rect #ff0000 rect #ff0000']);
     // An image that both schemes draw is one symbol, though its symbol has another id in each render.
     const both = await renderFirstView({...view, style: {light: style('red', 'blue'), dark: style('blue', 'blue')}, colorScheme: 'auto'});
-    assert.deepEqual(resolve(both.html).sort(), ['#0000ff #0000ff rect #0000ff rect', '#ff0000 #ff0000 rect #ff0000 rect']);
+    assert.deepEqual(resolve(both.html).sort(), ['#0000ff rect #0000ff rect #0000ff', '#ff0000 rect #ff0000 rect #ff0000']);
+});
+
+test('a reference to an id that the server leaves out of an image does not reach the same id of another image (#3188)', async () => {
+    // (`cleanSVG` leaves out `title` with its id, #3227; the other image defines `g` as a blue gradient.)
+    const lone = '<svg viewBox="0 0 10 10"><title id="g">x</title><rect width="10" height="10" fill="url(#g)"/></svg>';
+    const {svg} = await renderToSVG({...view, images: {lone, blue: images.blue}, style: style('lone', 'blue')});
+    const ref = /<symbol id="(i\d)"[^>]*><rect [^>]*fill="url\(#([^)]*)\)"/.exec(svg);
+    assert.ok(ref, svg);
+    assert.equal(ref[2], ref[1] + '-g');
+    assert.ok(!svg.includes(`id="${ref[2]}"`), 'the id that the reference names is defined nowhere');
 });
 
 test('two first views of other maps have no id in common, and one map gives the same ids each time (#3188)', async () => {

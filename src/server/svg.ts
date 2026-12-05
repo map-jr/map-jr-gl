@@ -5,6 +5,7 @@ import type {Sprite} from '../style/style.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
 import {lineMiddle, BASELINE, EM} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
+import {cleanSVG} from './clean-svg.ts';
 import {cssFamilies, splitFontKey} from '../style/resolve.ts';
 import {type RGBA, colorT, paintT} from '../style/expr.ts';
 
@@ -121,6 +122,11 @@ export interface SVGScene {
     tr: Transform;
     layers: CompiledLayer[];
     items: Map<string, RenderItem<TileIR | TileImage>[]>;
+    /**
+     * The image, video and canvas sources by id: the image with a map from the unit square to the screen for each copy of
+     * the world that shows it, or what the SVG does not draw (for the warning of `skipped`).
+     */
+    pictures?: Map<string, {href: string; m: number[][]} | string>;
     labels: Placed[];
     /** Sprite sheet for icons; `image` may be a URL or a data URI. */
     sprite?: Sprite | null;
@@ -157,7 +163,7 @@ export function scopeIds(svg: string, prefix: string): string {
     return svg.replace(/<!--[\s\S]*?(?:-->|$)|<[^>]*>?|[^<]+/g, t => {
         if (t.startsWith('<!--')) return t;
         if (/^<\/?style\b/i.test(t)) css = t[1] !== '/' && !t.endsWith('/>');
-        return t[0] === '<' || css ? t.replace(/\sid\s*=\s*["']?|url\(\s*(?:["']|&quot;)?#|\s(?:xlink:)?href\s*=\s*["']?#/g, m => m + prefix) : t;
+        return t[0] === '<' || css ? t.replace(/\sid\s*=\s*["']?|url\(\s*(?:["']|&quot;|&#3[49];)?#|\s(?:xlink:)?href\s*=\s*["']?#/g, m => m + prefix) : t;
     });
 }
 
@@ -204,9 +210,12 @@ export function svgParts(s: SVGScene): SVGParts {
             let id = ids.get(name);
             if (!id) {
                 ids.set(name, id = 'i' + ids.size);
-                const {viewBox, inner} = parseSVG(img.svg);
-                // (The ids inside the image start with the id of its symbol, `i0-`, as `mergeSchemes` expects.)
-                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${scopeIds(inner, id + '-')}</symbol>`);
+                const {viewBox, inner} = parseSVG(img.svg), left = new Set<string>(), drawn = cleanSVG(inner, left), parts = [...left].join(', '), image = name;
+                // E3227: An image of `images` or of the style can come from another party, and the server render goes into a page,
+                // so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
+                if (left.size) console.warn(`[map-jr-gl] E3227 server render: the image "${image}" is drawn without ${parts} of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.`);
+                // (Then the ids that are left start with the id of the symbol, `i0-`, as `mergeSchemes` expects: #3188.)
+                defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${scopeIds(drawn, id + '-')}</symbol>`);
             }
             body.push(`<use href="#${id}" ${at}${rot}${fx}/>`);
         } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {
@@ -324,10 +333,14 @@ export function svgParts(s: SVGScene): SVGParts {
         // A layer that draws nothing at this zoom writes nothing (a data-driven value is checked per feature below).
         if (opacity <= 0 && L.type !== 'circle' || L.type === 'line' && (!p.width.dd && p.width.eval(zoom) <= 0 || uniform && uniform[3] <= 0)) continue;
         if (L.type === 'fill' && uniform && uniform[3] <= 0 && !p.outline?.dd && !((p.outline?.eval(zoom) as RGBA | undefined)?.[3]! > 0)) continue;
+        const pixelated = L.type === 'raster' && (p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
+        const pic = s.pictures?.get(L.source!);
+        if (typeof pic === 'string') s.skipped?.(L.id, pic);
+        else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
         for (const it of s.items.get(L.source!) ?? []) {
             if ('href' in it.tile) {
                 if (L.type === 'raster') {
-                    const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${(p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : ''}/>`;
+                    const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
                     const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                     if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
                     defs.push(img);
