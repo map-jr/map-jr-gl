@@ -450,7 +450,7 @@ export function svgParts(s: SVGScene): SVGParts {
 
     body.push(above);
     const marks: [string, number, string?][] = [];
-    const hollow = new Set<string>();
+    let masks = 0;
     for (const L of s.layers) {
         marks.push([L.id, body.length]);
         if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
@@ -578,7 +578,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     continue;
                 }
                 const fill = b.type === 'fill';
-                const gap = fill ? 0 : p.gap.eval(zoom), dash = fill ? null : b.dash ? (b.dash.length ? b.dash : null) : p.dash.eval(zoom) as number[] | null;
+                const gap = fill || p.gap.dd ? 0 : p.gap.eval(zoom), dash = fill ? null : b.dash ? (b.dash.length ? b.dash : null) : p.dash.eval(zoom) as number[] | null;
                 const oc = fill && p.outline ? p.outline.eval(zoom) as RGBA : null;
                 // The outline of a feature: its own color and opacity in `Batch.edge` when either depends on the feature (as the map draws it).
                 const outlineOf = (f: number) => {
@@ -586,7 +586,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     const [c, a] = e ? [hex([0, 1, 2].map(k => mix(e[o + k], e1![o + k], et)), 1), mix(e[o + 3], e1![o + 3], ea) / 255] : oc ? [hex(oc), oc[3]] : ['', 0];
                     return a > 0 ? ` stroke="${c}" stroke-width="1"${alpha('stroke-opacity', a * opacity)}` : '';
                 };
-                if (gap > 0) { if (!hollow.has(L.id)) { hollow.add(L.id); s.skipped?.(L.id, 'hollow lines (line-gap-width)'); } continue; } // a hollow stroke has no simple SVG equivalent; rare enough to leave to the client
+                // `line-gap-width` for each feature (#3190): `Batch.feat` has it after the blur, and its change to the next zoom after the offset and blur.
+                const fm = b.featMask ?? 0, fk = [1, 2, 4, 8, 16].filter(k => fm & k).length, gi = fm & 2 ? fm & 1 : -1, gd = fm & 16 ? [1, 2, 4, 8].filter(k => fm & k).length : -1, tg = gd >= 0 ? paintT(p.gap, tz, zoom) : 0;
+                const gapOf = (f: number) => gap + (gi >= 0 ? Math.max(0, b.feat![f * fk + gi] + (gd >= 0 ? b.feat![f * fk + gd] * tg : 0)) : 0);
                 // The viewport in path units (plus a margin for stroke widths), to skip what is off screen. In a tilted view a path unit is
                 // 1 / Q pixel on the screen, and otherwise Q units of this tile.
                 const [a, bb, c, dd, e, ff] = it.matrix, det = a * dd - bb * c, unitsPerPx = tilt ? Q : 1 / (it.scale * Q), pad = 24 * unitsPerPx;
@@ -611,7 +613,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
                     const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
                     const pat = dash ? dash.map(d => d * Math.max(w, 0.5)) : [], da = dash ? ` stroke-dasharray="${pat.map(num).join(' ')}"` : '';
-                    const sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}`;
+                    // A line with a gap is one stroke of the gap and two widths, and a mask of the gap, made below, cuts the middle out (#3190).
+                    const gp0 = fill ? 0 : gapOf(f), sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(gp0 > 0 ? gp0 + 2 * w : w)}"${alpha('stroke-opacity', a * Math.min(1, w))}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
                     if (b.progress && L.ramp) {
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
                         // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces
@@ -672,7 +675,13 @@ export function svgParts(s: SVGScene): SVGParts {
                 const mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
-                for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
+                for (let [attrs, d] of groups) if (d && !fill) {
+                    attrs = attrs.replace(/ data-gap="([^"]*)"/, (_, g) => { // (A mask does not honor non-scaling-stroke in Chromium, so its width is in path units.)
+                        const id = 'm' + masks++, x = box[0], y = box[1], mw = box[2] - x, mh = box[3] - y;
+                        defs.push(`<mask id="${id}" maskUnits="userSpaceOnUse" x="${num(x)}" y="${num(y)}" width="${num(mw)}" height="${num(mh)}"><rect x="${num(x)}" y="${num(y)}" width="${num(mw)}" height="${num(mh)}" fill="#fff"/><path d="${d}" fill="none" stroke="#000" stroke-width="${num(+g / Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])))}"${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ''}/></mask>`);
+                        return ` mask="url(#${id})"`;
+                    });
+                    lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
                 else if (d) body.push(`<path ${attrs.split('\n')[0]}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');
             }
