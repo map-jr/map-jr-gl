@@ -8,6 +8,8 @@ import {DEFAULT_FONT, EstimateShaper, loadColumns} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, type SVGScene, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
+import {fontFaceRules} from './server/font-face.ts';
+import {fontFaces, type FontFaces, type FontSource} from './style/resolve.ts';
 import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
 import type {AttributionOptions, ColorScheme, ControlSpec, MapDescription, SpriteInput} from './page/host.ts';
@@ -121,6 +123,12 @@ export interface RenderOptionsBase {
      * @default the `@default` of {@link MapSetup.fontFamily} in the main API
      */
     fontFamily?: string;
+    /**
+     * Web fonts for labels, by `text-font` name, as `fonts` of the description and `font-faces` of the style. `renderFirstView`
+     * writes an `@font-face` rule for each font of these and of the style, so that the first view shows the labels in them. The
+     * server does not load a font. An URL that is not `http:`, `https:` or `data:`, or whose host is not in `allowHosts`, is left out with a warning.
+     */
+    fonts?: FontFaces;
     /**
      * The `aria-label` of the SVG, which has `role="img"`. Say what the map shows, for example "Map of the hotels in Bern".
      * The image of `renderToImage` has no label.
@@ -361,7 +369,7 @@ function viewFields(o: RenderOptions, warn: (message: string) => void = message 
 }
 
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
-async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
+async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
     if (!o.bounds && (o.center == null || o.zoom == null)) throw new Error(`[map-jr-gl] ${o.center == null && o.zoom == null ? 'E1640 server render: the options have no "center" and no "zoom"' : o.center == null ? 'E11640 server render: the options have "zoom" but no "center"' : 'E21640 server render: the options have "center" but no "zoom"'}, and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".`);
@@ -584,7 +592,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
     });
     // (The credits are those of `getAttributions` of the map: only the sources that a visible layer uses at this zoom, so that they do not change when the map takes over.)
-    return {svg: joinSVG(parts), parts, tiles: urls, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing}};
+    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing}};
 }
 
 /** The options of `renderFirstView`: those of `renderToSVG`, and the credits and the controls of the first view. */
@@ -700,6 +708,13 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         const css = sheet.join('') + rule + more;
         return {tiles, css, markup, html: (css ? `<style data-map-jr-ssr=""${o.nonce ? ` nonce="${escapeXML(o.nonce)}"` : ''}>${css}</style>` : '') + markup};
     };
+    // The fonts of the style and of the options, as `@font-face` rules: the labels name their family, and the page loads the file.
+    const faces = fontFaceRules(made.fonts, o.allowHosts?.map(h => h.toLowerCase()));
+    sheet.push(...faces.rules);
+    if (faces.left.length) {
+        const urls = faces.left.slice(0, 3).map(u => JSON.stringify(u.slice(0, 80))).join(', ');
+        warn(`[map-jr-gl] E3206 server render: the font URLs ${urls} has no @font-face in the first view. Give an absolute http:, https: or data: URL whose host is in "allowHosts", and at most 64 fonts. The labels use the fallback font until the map loads it.`);
+    }
     const raw = o.attribution === false ? false : [o.attribution ?? made.attribution].flat();
     const {tiles} = made;
     if (o.controls) {
@@ -719,7 +734,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
 }
 
 /** The options of `renderElement`: those of `renderToSVG` that the description does not give, and the attributes of the element. */
-export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll' | 'bounds' | 'padding' | 'fitMaxZoom' | 'viewPadding' | 'renderWorldCopies' | 'maxBounds' | 'centerElevation' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'data'> {
+export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 'colorScheme' | 'globalState' | 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll' | 'bounds' | 'padding' | 'fitMaxZoom' | 'viewPadding' | 'renderWorldCopies' | 'maxBounds' | 'centerElevation' | 'width' | 'height' | 'images' | 'fontFamily' | 'sources' | 'layers' | 'sprite' | 'terrain' | 'data' | 'fonts'> {
     /**
      * The width in CSS pixels that the element has on most screens.
      * @default 800
@@ -760,7 +775,7 @@ export function firstViewOptions(description: MapDescription, options: Descripti
     const fit = !d.view && d.initialView?.bounds;
     return {...rest, style: d.style as FirstViewOptions['style'], center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bearing: view.bearing as number, pitch: view.pitch as number, roll: view.roll as number,
         bounds: fit ? fit as LngLatBoundsInput : undefined, padding: d.initialView?.fitPadding, fitMaxZoom: d.initialView?.fitMaxZoom, width, height,
-        images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: d.terrain, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily,
+        images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: d.terrain, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily, fonts: d.fonts as FontFaces | undefined,
         attribution: d.attribution === false ? false : attribution, colorScheme: d.colorScheme ?? 'light', darkModeSelector: d.darkModeSelector, globalState: d.globalState as Record<string, unknown> | null | undefined,
         controls: (d.controls ?? []) as ControlSpec[], locale: d.locale, label: rest.label ?? d.locale?.['Map.Title'], nonce: d.nonce, minZoom: d.minZoom, maxZoom: d.maxZoom, maxPitch: d.maxPitch, projection: d.projection as {type?: unknown} | null | undefined,
         viewPadding: d.padding, renderWorldCopies: d.renderWorldCopies, maxBounds: d.maxBounds as LngLatBoundsInput | undefined, centerElevation: d.centerElevation,

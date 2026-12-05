@@ -26,7 +26,9 @@ void main() { vec2 u = unpole(a_pos); v_uv = clamp(u / ${EXTENT}.0, 0.0, 1.0); v
 void main() { v_uv = a_pos; v_tile = a_pos * ${EXTENT}.0; gl_Position = toClip(v_tile); }
 #endif`;
 
-Object.assign(SHADERS, {
+/** Adds the programs of this part to `SHADERS`. `part()` calls it once the module has loaded, so that no order of evaluation matters (#3284). */
+export function registerShaders() {
+    Object.assign(SHADERS, {
     // Heatmap, step one: every point adds a soft bump (a Gaussian, scaled by its weight) to a density picture.
     heat: [`${VS_COMMON}${TERRAIN_GLSL}
 layout(location=0) in vec2 a_corner; layout(location=2) in vec2 a_pos; layout(location=3) in float a_weight; layout(location=5) in float a_weight1; layout(location=6) in vec2 a_radius;
@@ -110,6 +112,7 @@ void main() {
   o = mix(texelFetch(u_ramp, ivec2(l, 0), 0), texelFetch(u_ramp, ivec2(r, 0), 0), d > 0.0 ? clamp((e - stop(l)) / d, 0.0, 1.0) : 0.0) * u_opacity;
 }`]
 });
+}
 
 /**
  * The lights of a `hillshade` layer at a zoom, as the `hillshade` program takes them. `method` is 0 for `standard`,

@@ -221,6 +221,14 @@ layers: the layer "<layer id>" uses the source "<source id>", which the style do
 The source "<source>":
 ```
 
+## E3206
+
+`Warning` `Server renderer`
+
+```text
+server render: the font URLs <urls> has no @font-face in the first view. Give an absolute http:, https: or data: URL whose host is in "allowHosts", and at most 64 fonts. The labels use the fallback font until the map loads it.
+```
+
 ## E10206
 
 `Warning` `Compat entry` `Development build only`

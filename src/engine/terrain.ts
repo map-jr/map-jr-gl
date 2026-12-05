@@ -32,7 +32,8 @@ void main() {
   o = pow(mix(pow(o, vec4(2.2)), pow(vec4(c, 1.0), vec4(2.2)), k), vec4(1.0 / 2.2));
 }`];
 
-SHADERS.terrain = TERRAIN_SHADERS;
+/** Adds the program `terrain` to `SHADERS` (see `part()`; #3284). */
+export const registerShaders = () => { SHADERS.terrain = TERRAIN_SHADERS; };
 
 /** True if elevation data that touches a ground tile arrived after `version`. */
 export function groundChanged(this: any, id: TileID, version: number) {
