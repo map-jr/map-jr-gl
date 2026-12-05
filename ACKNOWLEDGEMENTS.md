@@ -157,8 +157,13 @@ BSD-3-Clause.
 - The tests of MapLibre GL JS and of the MapLibre style specification measure the compatibility of this library.
   The tests are not part of this repository. The test commands download them. `test/conformance/render.mjs` applies
   the operations of a render test in the order and with the arguments of `applyOperations` in
-  `test/integration/render/render.test.ts` of MapLibre GL JS (BSD-3-Clause). The code is new, and it is not part of
-  the built files.
+  `test/integration/render/render.test.ts` of MapLibre GL JS (BSD-3-Clause). It reads and compares the pixels as
+  `getImageFromStyle` and `compareRenderResults` in that file do (`test/conformance/render-compare.mjs`): it reads the
+  drawing buffer with `gl.readPixels`, divides each color by its alpha, and counts the differing pixels with
+  [pixelmatch](https://github.com/mapbox/pixelmatch) (ISC, Mapbox), a development dependency, at the test's
+  `threshold` and `allowed`. Two functions of `render-compare.mjs` are close translations of that file: `flipRows`
+  (the flip of the rows in `getImageFromStyle`) and `unpremultiply` (the division by alpha in `compareRenderResults`),
+  and `THIRD-PARTY-LICENSES.md` has the notice. The other code is new, and none of it is part of the built files.
 
 MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause, Mapbox).
 
