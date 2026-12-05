@@ -244,6 +244,14 @@ jobs:
         shell: bash
       - run: (head -2 render.txt; grep -E '^(WORSE|BETTER|FAIL):' render.txt || true) >> "$GITHUB_STEP_SUMMARY"
         if: always()
+      # The server render against the map, fixture by fixture (#3301): about 3.5 minutes for 982 fixtures. It runs also when
+      # the render tests fail, and `--list` puts the score of each fixture in the log, from which render-server.json can
+      # be taken.
+      - run: pnpm test:render-server --list | tee render-server.txt
+        if: success() || failure()
+        shell: bash
+      - run: (head -1 render-server.txt; grep -E '^(WORSE|BETTER|FAIL|ERROR):' render-server.txt || true) >> "$GITHUB_STEP_SUMMARY"
+        if: always()
 
   # A Nuxt application with the module `@map-jr/map-jr-gl/nuxt` (#700): test/nuxt.mjs installs the packed package and
   # Nuxt from npm, builds test/nuxt-fixture/, renders its page on the server and loads the map in Chromium.

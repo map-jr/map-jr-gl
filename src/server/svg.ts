@@ -66,6 +66,35 @@ function ringPath(pts: number[], close: boolean, box: number[], minSize: number,
 }
 
 /**
+ * With 3D terrain: the zoom level of the coarsest raster tile of `items` that meets each side of the tile `id` (left, right, top, bottom),
+ * or the zoom of `id` where no coarser tile meets that side.
+ */
+function sideZooms(items: {id: TileID}[], id: TileID): number[] {
+    return [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([dx, dy]) => {
+        let z = id.z;
+        for (const o of items) {
+            const f = 2 ** (id.z - o.id.z);
+            if (o.id.z < z && o.id.w === id.w && o.id.x === Math.floor((id.x + dx) / f) && o.id.y === Math.floor((id.y + dy) / f)) z = o.id.z;
+        }
+        return z;
+    });
+}
+
+/**
+ * With 3D terrain: the height in meters at a point of a raster tile cell, or `undefined` inside the tile. A point on a side of the tile
+ * that meets a coarser tile (`zooms` from `sideZooms`) takes its height on the straight line between the points of the 8 by 8 grid of
+ * the coarser tile, as the coarser tile is drawn, so that the two tiles meet on one line and leave no gap (#3305).
+ */
+function edgeHeight(tr: Transform, id: TileID, zooms: number[], x: number, y: number): number | undefined {
+    const side = x <= 0 ? 0 : x >= EXTENT ? 1 : y <= 0 ? 2 : y >= EXTENT ? 3 : -1;
+    if (side < 0 || zooms[side] >= id.z) return undefined;
+    const n = 2 ** id.z, step = 2 ** (id.z - zooms[side]) / 8, vertical = side < 2, fix = side & 1;
+    const at = (r: number) => tr.heightAt!((id.x + (vertical ? fix : r)) / n, (id.y + (vertical ? r : fix)) / n);
+    const t = (vertical ? y : x) / EXTENT, k = Math.min(Math.floor(t / step), Math.round(1 / step) - 1), h0 = at(k * step), h1 = at((k + 1) * step);
+    return h0 + (h1 - h0) * (t / step - k);
+}
+
+/**
  * The points of a ring of the tile `id` (tile units, `x, y` pairs) on the screen of a tilted view, in path units (`Q`
  * for each pixel). The ring is cut where it comes nearer to the camera than a tenth of the camera distance (the near
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
@@ -92,6 +121,30 @@ function cut(tr: Transform, id: TileID, pts: number[], close: boolean): number[]
         else if (!close && piece.length) { out.push(piece); piece = []; }
     }
     if (piece.length) out.push(piece);
+    return out;
+}
+
+/**
+ * For each feature of a batch, whether its bounding box overlaps the box of another feature (#3311). A sweep over the
+ * boxes sorted by their left edge, so that thousands of features apart from each other cost about a sort.
+ */
+function overlaps(b: Batch): Uint8Array {
+    const {coords, ringEnds, featEnds} = b.geom, n = featEnds.length, bx = new Float64Array(n * 4), out = new Uint8Array(n);
+    for (let f = 0, r = 0; f < n; f++) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (; r < featEnds[f]; r++) for (let i = r ? ringEnds[r - 1] : 0; i < ringEnds[r]; i++) {
+            const x = coords[i * 2], y = coords[i * 2 + 1];
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+        bx.set([x0, y0, x1, y1], f * 4);
+    }
+    const order = Array.from({length: n}, (_, i) => i).sort((p, q) => bx[p * 4] - bx[q * 4]);
+    let active: number[] = [];
+    for (const f of order) {
+        active = active.filter(g => bx[g * 4 + 2] > bx[f * 4]);
+        for (const g of active) if (bx[g * 4 + 1] < bx[f * 4 + 3] && bx[f * 4 + 1] < bx[g * 4 + 3]) out[f] = out[g] = 1;
+        active.push(f);
+    }
     return out;
 }
 
@@ -440,7 +493,7 @@ export function svgParts(s: SVGScene): SVGParts {
         else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}${tint}/>`);
         // With 3D terrain: the triangles of the raster tiles of the layer with their distance from the camera, drawn after the tiles from the farthest.
         const ground: [number, string][] = [];
-        for (const it of s.items.get(L.source!) ?? []) {
+                for (const it of s.items.get(L.source!) ?? []) {
             if ('href' in it.tile) {
                 if (L.type === 'raster') {
                     const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
@@ -452,9 +505,10 @@ export function svgParts(s: SVGScene): SVGParts {
                     const N = tr.heightAt ? 8 : 4, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N, size = EXTENT / Q + padOf(it.matrix);
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
                     defs.push(tr.heightAt ? img.replace(/ width="[^"]*" height="[^"]*"/, ` width="${num(size * Q / w)}" height="${num(size * Q / h)}"`) : img);
+                    const zooms = tr.heightAt ? sideZooms(s.items.get(L.source!)!, it.id) : [];
                     let cells = '';
                     for (let i = 0; i < N * N; i++) {
-                        const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => tr.projectTile(it.id, x, y));
+                        const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
                         if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) continue;
                         if (tr.heightAt) {
                             // On 3D terrain the four corners of a cell are not a parallelogram on the screen, so one affine map leaves a
@@ -483,7 +537,7 @@ export function svgParts(s: SVGScene): SVGParts {
             for (let k = 0, b: Batch; (b = it.tile.layers[k ? L.id + '\0' + k : L.id]); k++) {
                 const n = b.geom.featEnds.length;
                 // Features that end up looking identical share one <path>.
-                const groups = new Map<string, string>();
+                const groups = new Map<string, string>(); let lap: Uint8Array | undefined;
                 // A value for each feature moves toward its value at the next zoom (`color1`, `width1`, `radius1`) as the map blends it (#2920).
                 const moves = b.color1 || b.width1 || b.radius1 || b.edge1 || b.stroke1 || b.featMask, tz = moves ? it.tile.z ?? it.id.z : zoom;
                 const [tc, ta] = moves ? colorT(p.color, p.opacity, tz, zoom) : [0, 0], tw = moves ? paintT(p.width ?? p.radius ?? p.color, tz, zoom) : 0;
@@ -608,7 +662,11 @@ export function svgParts(s: SVGScene): SVGParts {
                         flush();
                         continue;
                     }
-                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}`
+                    // A translucent feature of a fill layer whose box overlaps another keeps a path of its own, so that it darkens
+                    // where they overlap, as the map blends each feature (#3311). A fill-extrusion layer keeps one path: the map draws
+                    // each pixel of its layer once (stencil). `\n` and the feature end the key and are cut off below.
+                    const own = fill && a < 1 && L.type === 'fill' && (lap ??= overlaps(b))[f];
+                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}${own ? '\n' + f : ''}`
                         : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
                     const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
@@ -629,7 +687,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 }
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
-                else if (d) body.push(`<path ${attrs}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
+                else if (d) body.push(`<path ${attrs.split('\n')[0]}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');
                 if (blurId) body.push('</g>');
             }

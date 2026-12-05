@@ -61,7 +61,7 @@ function onWhite(d) {
 }
 
 /** The share of pixels of two opaque images whose perceptual (YIQ) color distance is above `threshold`, as pixelmatch measures it, counting every pixel. */
-function shareDifferent(a, b, threshold) {
+export function shareDifferent(a, b, threshold) {
     let bad = 0;
     for (let i = 0; i < a.length; i += 4) {
         const dr = a[i] - b[i], dg = a[i + 1] - b[i + 1], db = a[i + 2] - b[i + 2];
