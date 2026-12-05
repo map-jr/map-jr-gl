@@ -61,3 +61,16 @@ test('svg: a line of one look has its opacity on the layer group, and lines of t
     assert.match(two, /^<g data-layer="f">/);
     assert.match(two, /stroke-opacity="0.5"/);
 });
+
+test('svg: a line with line-gap-width keeps the mask of its gap when its opacity moves to the layer group, and a blurred line keeps its opacity', async () => {
+    const line = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-10, -60], [-10, 60]]}};
+    const svg = await svgOf([line], {type: 'line', paint: {'line-color': '#ff0000', 'line-width': 4, 'line-gap-width': 6, 'line-opacity': 0.5}}), gap = layerOf(svg);
+    assert.match(gap, /^<g data-layer="f" opacity="0.5">/);
+    assert.doesNotMatch(gap, /stroke-opacity/);
+    const id = /<path [^>]*mask="url\(#(m\d+)\)"/.exec(gap)?.[1];
+    assert.ok(id && new RegExp(`<mask id="${id}"[^>]*>.*?stroke="#000"`).test(svg), gap);
+    const blur = layerOf(await svgOf([line], {type: 'line', paint: {'line-color': '#ff0000', 'line-width': 4, 'line-blur': 2, 'line-opacity': 0.5}}));
+    assert.match(blur, /^<g data-layer="f"><g filter="url\(#f\d+\)">/);
+    assert.match(blur, /stroke-opacity="0.5"/);
+    assert.match(blur, /url\(#c\d+\)/);
+});
