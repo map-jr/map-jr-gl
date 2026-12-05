@@ -3422,12 +3422,18 @@ for (const renderer of renderers) {
                 outer.appendChild(Object.assign(document.createElement('div'), {className: 'dark'})).appendChild(a.el);
                 c.classList.remove('dark');
                 out.back = await seen(a, 'dark');
+                // A container at the top of a shadow root (where the chain of parents ends) and then moved out of it.
+                outer.appendChild(document.createElement('div')).attachShadow({mode: 'open'}).appendChild(a.el);
+                out.shadow = await seen(a, 'light');
+                outer.appendChild(Object.assign(document.createElement('div'), {className: 'dark'})).appendChild(a.el);
+                out.shadowOut = await seen(a, 'dark');
                 const fixed = map('dark', {colorScheme: 'light'});
                 out.fixed = await seen(fixed, 'light');
-                // A selector that the browser cannot read, or that is empty, matches nothing: light, as the first view of the server is.
-                const odd = map('dark', {darkModeSelector: '..dark'}), empty = map('dark', {darkModeSelector: ''});
-                out.unreadable = [await seen(odd, 'light'), await seen(empty, 'light')];
-                odd.host.destroy(); empty.host.destroy();
+                // A selector that the browser cannot read, that is empty or that is longer than 200 characters matches nothing:
+                // light, as the first view of the server is.
+                const odd = map('dark', {darkModeSelector: '..dark'}), empty = map('dark', {darkModeSelector: ''}), long = map('dark', {darkModeSelector: '.dark' + ':not(.x)'.repeat(25)});
+                out.unreadable = [await seen(odd, 'light'), await seen(empty, 'light'), await seen(long, 'light')];
+                odd.host.destroy(); empty.host.destroy(); long.host.destroy();
                 for (let i = 0; i < 100 && !(warned.some(w => w.includes('E13232')) && warned.some(w => w.includes('E3232 '))); i++) await wait(50);
                 out.warned = [...new Set(warned.filter(w => w.includes('3232')).map(w => w.slice(0, 18)))].sort();
                 fixed.host.destroy();
@@ -3438,9 +3444,9 @@ for (const renderer of renderers) {
             return out;
         }, renderer).catch(e => ({error: String(e)}));
         await page.emulateMedia({colorScheme: null});
-        check(`[${renderer}] darkModeSelector: with 'auto' the class of an ancestor sets the scheme of two maps (class, state, global state, style of a pair) in a dark browser, a toggle of the class moves each map, also after a move to another parent, 'light' keeps light and warns, an unreadable selector is light and warns, and a removed map stops following`,
+        check(`[${renderer}] darkModeSelector: with 'auto' the class of an ancestor sets the scheme of two maps (class, state, global state, style of a pair) in a dark browser, a toggle of the class moves each map, also after a move to another parent and out of a shadow root, 'light' keeps light and warns, an unreadable or too long selector is light and warns, and a removed map stops following`,
             JSON.stringify(selected) === JSON.stringify({start: ['class dark dark dark', '- light light light'], toggled: ['- light light light', 'class dark dark dark'], root: 'class dark dark dark', rootOff: '- light light light',
-                moved: '- light light light', movedOn: 'class dark dark dark', back: 'class dark dark dark', fixed: '- light light light', unreadable: ['- light light light', '- light light light'], warned: ['[map-jr-gl] E13232', '[map-jr-gl] E3232 '], removed: false}), JSON.stringify(selected));
+                moved: '- light light light', movedOn: 'class dark dark dark', back: 'class dark dark dark', shadow: '- light light light', shadowOut: 'class dark dark dark', fixed: '- light light light', unreadable: ['- light light light', '- light light light', '- light light light'], warned:['[map-jr-gl] E13232', '[map-jr-gl] E3232 '], removed: false}), JSON.stringify(selected));
         // The look of the main API (#541): the class map-jr-glass gives the controls a blur. A rule of the page still wins
         // (the CSS of MapLibre GL JS on /bench sets the radius of a group to 4px), and a map of the compat entry has neither.
         const glass = await page.evaluate(async () => {

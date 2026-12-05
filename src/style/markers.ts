@@ -80,10 +80,11 @@ export const styleFor = (s: unknown, dark: boolean): unknown => isStylePair(s) ?
 // script, the controls and the server share, so that the two functions do not become a file of their own that the page loads.)
 const open = (text: string, a: string, b: string) => text.split(a).length !== text.split(b).length;
 /**
- * Whether `selector` is not a selector that a style sheet can carry: it is not a string, it is empty, or it has a character
- * that ends a rule or the element, a comment, or a quote or a bracket that is not closed.
+ * Whether `selector` is not a selector that a style sheet can carry: it is not a string, it is empty or longer than 200
+ * characters (the first view of the server writes it many times), or it has a character that ends a rule or the element, a
+ * comment, or a quote or a bracket that is not closed.
  */
-export const badSelector = (selector: unknown): boolean => typeof selector !== 'string' || !selector.trim() || /[<>{}\\;@]|\/\*/.test(selector)
+export const badSelector = (selector: unknown): boolean => typeof selector !== 'string' || !selector.trim() || selector.length > 200 || /[<>{}\\;@]|\/\*/.test(selector)
     || selector.split('"').length % 2 === 0 || selector.split("'").length % 2 === 0 || open(selector, '(', ')') || open(selector, '[', ']');
 /**
  * Whether `colorScheme: 'auto'` is dark for the element `el`: with a selector, the element or an ancestor of it matches the

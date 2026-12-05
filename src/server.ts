@@ -553,11 +553,12 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         return `class="map-jr-ssr-${key}"`;
     };
     const wh = `${o.width}x${o.height}`.replace(/\W/g, '_');
-    // (The selector is written into a style sheet: it has no character that ends a rule or the element, no comment, and its quotes
-    // and brackets are closed. Another value becomes a selector that matches nothing, as the map in the browser reads it, so the
-    // first view is light, and the control colorScheme() still shows 'auto': #3232.)
+    // (The selector is written into a style sheet many times: it has at most 200 characters, no character that ends a rule or the
+    // element, no comment, and its quotes and brackets are closed. Another value becomes a selector that matches nothing, as the
+    // map in the browser reads it, so the first view is light, and the control colorScheme() still shows 'auto': #3232.)
     if (o.darkModeSelector != null && badSelector(o.darkModeSelector)) {
-        console.warn(`[map-jr-gl] E1425 server render: "darkModeSelector" is ${JSON.stringify(o.darkModeSelector)}, which is not a CSS selector that the first view and the map can read, so it matches nothing and the first view is light. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".`);
+        const selector = String(JSON.stringify(o.darkModeSelector)).slice(0, 80);
+        console.warn(`[map-jr-gl] E1425 server render: "darkModeSelector" is ${selector}, which is not a CSS selector of at most 200 characters without <, >, {, }, ;, @, \\ or a comment, so it matches nothing and the first view is light, as the map is. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".`);
         o = {...o, darkModeSelector: ':not(*)'};
     }
     const auto = o.colorScheme === 'auto', selector = o.darkModeSelector;
@@ -671,9 +672,12 @@ export async function renderElement(description: MapDescription, options: Elemen
     // (The map fits up to `fitMaxZoom`, else up to `maxZoom`. Bounds that cannot be read go to the render, which reports them.)
     let fit: unknown = !d.view && d.initialView?.bounds;
     if (fit) try { const {center, zoom} = fitBounds(fit as LngLatBoundsInput, d.initialView?.fitPadding, width, height, d.initialView?.fitMaxZoom ?? d.maxZoom ?? 22); Object.assign(view, {center: [center.lng, center.lat], zoom}); fit = undefined; } catch { /* see above */ }
+    // (A wrong `darkModeSelector` of any type, which the first view reports and draws light, becomes a selector that matches
+    // nothing, so that the map is light too: #3232.)
     for (const [field, kind] of Object.entries(ATTRIBUTES)) {
         const v = VIEW_FIELDS.includes(field) ? view[field] : field === 'projection' ? (d.projection as {type?: string} | null)?.type
-            : field === 'attributionCompact' ? (d.attribution as {compact?: boolean} | undefined)?.compact : d[field];
+            : field === 'attributionCompact' ? (d.attribution as {compact?: boolean} | undefined)?.compact
+            : field === 'darkModeSelector' && d[field] != null && badSelector(d[field]) ? ':not(*)' : d[field];
         const text = kind === 'o' ? (v === false ? '' : undefined) : v === undefined || v === null || v === false || typeof v === 'object' && !Array.isArray(v) ? undefined
             : kind === 'b' || v === true ? '' : Array.isArray(v) ? v.join(kind === 'l' ? ' ' : ',') : String(v);
         if (text !== undefined && readAttribute(kind, text) !== undefined) attrs.push(text ? `${attributeOf(field)}="${quote(text)}"` : attributeOf(field));

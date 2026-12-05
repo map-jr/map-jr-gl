@@ -1376,7 +1376,7 @@ the server render draws no image "<imageName>", because <cause>. The map loads i
 `Warning` `Server renderer`
 
 ```text
-server render: "darkModeSelector" is <darkModeSelector>, which is not a CSS selector that the first view and the map can read, so it matches nothing and the first view is light. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".
+server render: "darkModeSelector" is <selector>, which is not a CSS selector of at most 200 characters without <, >, {, }, ;, @, \ or a comment, so it matches nothing and the first view is light, as the map is. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".
 ```
 
 ## E1436
@@ -2100,7 +2100,7 @@ server render: the image "<image>" is drawn without <parts> of its SVG, because 
 `Warning` `Main API` `Development build only`
 
 ```text
-darkModeSelector: <selector> is not a CSS selector that the map and the first view of the server can read, so it matches nothing and colorScheme 'auto' is light. Write a selector without <, >, {, }, ;, @, \ or a comment, for example ".dark".
+darkModeSelector: <selector> is not a CSS selector that the map and the first view of the server can read, so it matches nothing and colorScheme 'auto' is light. Write a selector of at most 200 characters without <, >, {, }, ;, @, \ or a comment, for example ".dark".
 ```
 
 ## E10017

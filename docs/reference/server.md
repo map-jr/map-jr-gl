@@ -366,7 +366,12 @@ inside and outside an element that matches the selector. With `controls`, the st
 rules inside `@media (prefers-color-scheme: dark)`, or with `darkModeSelector` a copy that selects the controls inside
 an element that matches the selector.
 
-A `darkModeSelector` that is not a selector warns (E1425) and matches nothing, so the first view is light, as the map is.
+A `darkModeSelector` that is not a string, that is longer than 200 characters, or that has `<`, `>`, `{`, `}`, `;`, `@`,
+`\`, a comment, or a quote or a bracket that is not closed warns (E1425) and matches nothing, so the first view is light, as the map is. `renderElement` then
+gives the element the selector `:not(*)`.
+
+A selector that only the browser cannot read, such as `'..dark'`, gives no
+warning on the server, and it matches nothing in the first view and on the map, whose development build warns (E3232).
 
 ### `colorScheme: 'auto'`
 

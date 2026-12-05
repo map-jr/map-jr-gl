@@ -892,13 +892,17 @@ createMap('map', {
 - With `colorScheme: 'auto'`, the map is dark while the selector matches the container or one of its ancestors, and
   light otherwise. `darkModeSelector` overrides `prefers-color-scheme` of the browser.
 - The map follows a change of an attribute of the container or of an ancestor while the page is open, such as the class
-  that the dark mode toggle of a site adds to `<html>`. It also follows a move of the container to another parent. An
-  element that is not the container or one of its ancestors does not count, and the selector does not reach outside of
-  a shadow root.
+  that the dark mode toggle of a site adds to `<html>`. It also follows a move of the container to another parent, into
+  or out of a shadow root, or out of the page and back. An element that is not the container or one of its ancestors
+  does not count, and the selector does not reach outside of a shadow root.
 - With `'light'` or `'dark'`, `darkModeSelector` has no effect.
-- The selector cannot have `<`, `>`, `{`, `}`, `;`, `@`, `\` or a comment. A value that is not such a string, or a
-  selector that the browser cannot read (such as `'..dark'`), matches nothing, so `'auto'` is light on the map and in
-  the first view of the server. The server warns with the value, and the map warns in its development build.
+- The selector has at most 200 characters, and it cannot have `<`, `>`, `{`, `}`, `;`, `@`, `\`, a comment, or a quote
+  or a bracket that is not closed. A value
+  that is not such a string, or a selector that the browser cannot read (such as `'..dark'`), matches nothing, so
+  `'auto'` is light on the map and in the first view of the server.
+- The map warns for each of these values in its development build (E3232). The server warns (E1425) for a value that
+  is not a string, that is longer than 200 characters or that breaks one of the other rules, and it gives no warning for
+  a selector that only the browser cannot read, such as `'..dark'`.
 - The [first view of the server](../guide/server-rendering.md) reads the same field, so the page shows the same scheme
   before and after the map takes over.
 

@@ -66,7 +66,7 @@ texts[2867] = (where, key) => `styles(): "${key}" is not an option of ${where ==
 texts[685] = problem => `locale: ${problem}. Pass an object of strings by the keys of MapLibre GL JS, such as {"NavigationControl.ZoomIn": "Zoom avant"}.`;
 texts[2272] = (name, near) => `new Map(): "${name}" is not an option of the map, so it has no effect. Did you mean "${near}"? Check the spelling against the options of MapLibre GL JS, or remove "${name}".`;
 texts[40] = scheme => `colorScheme: ${scheme} is not a color scheme, so the map uses the light colors. Write 'auto', 'light' or 'dark'.`;
-texts[3232] = selector => `darkModeSelector: ${selector} is not a CSS selector that the map and the first view of the server can read, so it matches nothing and colorScheme 'auto' is light. Write a selector without <, >, {, }, ;, @, \\ or a comment, for example ".dark".`;
+texts[3232] = selector => `darkModeSelector: ${selector} is not a CSS selector that the map and the first view of the server can read, so it matches nothing and colorScheme 'auto' is light. Write a selector of at most 200 characters without <, >, {, }, ;, @, \\ or a comment, for example ".dark".`;
 texts[13232] = scheme => `darkModeSelector has an effect only with colorScheme: 'auto', and colorScheme is ${scheme}, so the map ignores the selector. Write colorScheme: 'auto', or remove darkModeSelector.`;
 texts[45] = () => 'style: the object is not a style, because it has no "version" and "layers", and it is not a pair {light, dark}. Give a style object, the URL of a style, or {light: style, dark: style}.';
 texts[46] = (missing, used) => `style: the pair has no "${missing}", so the map uses "${used}" in both color schemes. Give both "light" and "dark".`;
@@ -541,7 +541,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         if (selector != null && selector !== before?.darkModeSelector) {
             let bad = badSelector(selector);
             if (!bad) try { map.getContainer().closest(selector); } catch { bad = true; }
-            if (bad) warn(3232, JSON.stringify(selector)); else if (next.colorScheme !== 'auto') warn(13232, JSON.stringify(next.colorScheme ?? 'light'));
+            if (bad) warn(3232, String(JSON.stringify(selector)).slice(0, 80)); else if (next.colorScheme !== 'auto') warn(13232, JSON.stringify(next.colorScheme ?? 'light'));
         }
         const st = next.style as Record<string, unknown> | undefined;
         if (st && typeof st === 'object' && differ(st, before?.style)) {

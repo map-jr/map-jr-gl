@@ -382,6 +382,7 @@ export interface MapDescription extends MapSetup {
      * `'.dark'` for `<html class="dark">`. With `colorScheme: 'auto'`, the map is dark while the selector matches and light
      * otherwise, in place of `prefers-color-scheme`, and it follows a change of an attribute (such as `class`) of the
      * container and its ancestors. It has no effect with `'light'` or `'dark'`. The first view of the server reads it too.
+     * A selector of more than 200 characters matches nothing.
      */
     darkModeSelector?: string | null;
     /**
@@ -1057,6 +1058,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         watcher ??= new MutationObserver(records => { if (records.some(r => r.type === 'childList')) watchPage(); paint(); });
         watcher.disconnect();
         for (let e: Element | null = box; e; e = e.parentElement) watcher.observe(e, {attributes: true, childList: e !== box});
+        // (The chain of parents stops at a shadow root or a fragment, whose children are watched too.)
+        const root = box.getRootNode();
+        if (root.nodeType === 11) watcher.observe(root, {childList: true});
         if (!box.isConnected) watcher.observe(box.ownerDocument, {childList: true, subtree: true});
     };
     const scheme = (d: Given) => {
@@ -1067,7 +1071,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
             dark?.addEventListener('change', paint);
             // (A class or an attribute of the page changes the scheme: the observer sees the attributes of the container and of its
             // ancestors, and the children of the ancestors, so that a move of the container to another parent observes the new
-            // ancestors. A container out of the page waits for its return through the document.)
+            // ancestors, and those of a shadow root. A container out of the page waits for its return through the document.)
             if (d.darkModeSelector != null) watchPage();
         }
         paint();
