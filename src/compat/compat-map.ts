@@ -413,6 +413,12 @@ export class Map extends CoreMap {
         } : null;
     }
     /**
+     * With the main renderer, the camera at the release of a drag is the one that the engine drew after the function
+     * changed it, as in MapLibre GL JS: the release does not put the camera of the page under the pointer, and the next
+     * report of the engine gives the moves of the last frame (#3154).
+     */
+    protected override adjusted() { return this.mainThread && !!this.cameraUpdate; }
+    /**
      * With the worker renderer, the map goes to the camera that the function returns when a movement ends (#1962): a
      * controlled react-map-gl map whose `onMove` changed the camera calls `jumpTo` only while the map does not move.
      */

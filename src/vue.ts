@@ -532,7 +532,8 @@ const MapJrComponent = defineComponent({
             first.value = (await server.renderFirstView(server.firstViewOptions(unwrapped({
                 style: props.mapStyle, initialView: props.initialView, view: props.view, images: props.images, sources: props.sources, layers: props.layers, terrain: props.terrain, sprite: props.sprite, data: props.data,
                 fontFamily: props.fontFamily, attribution: props.attribution, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, globalState: props.globalState, controls: controls.value ?? [], locale: props.locale, nonce: props.nonce,
-                minZoom: props.minZoom, maxZoom: props.maxZoom, projection: props.projection,
+                minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, projection: props.projection,
+                padding: props.padding, renderWorldCopies: props.renderWorldCopies, maxBounds: props.maxBounds, centerElevation: props.centerElevation,
             } as MapDescription), o as import('./server.ts').DescriptionRenderOptions))).html;
             } catch (cause) {
                 const error = new Error(`[map-jr-gl] E706 <MapJr>: the server render failed, and the page has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`, {cause});

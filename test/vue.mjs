@@ -64,6 +64,24 @@ const stateStyle = {version: 8, state: {tone: {default: '#111111'}}, sources: {w
     layers: [{id: 'bg', type: 'background', paint: {'background-color': ['global-state', 'tone']}}, {id: 'low', type: 'fill', source: 'wide', maxzoom: 6, paint: {'fill-color': '#abcdef'}}]};
 const stated = await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: stateStyle, globalState: {tone: '#fedcba'}, initialView: {bounds: [7.43, 46.94, 7.45, 46.96], fitMaxZoom: 5}, ssr: {width: 400, height: 300}, attribution: false})}));
 check('server: the ssr prop passes globalState and initialView.fitMaxZoom to the server renderer', stated.includes('#fedcba') && !stated.includes('#111111') && stated.includes('#abcdef'), JSON.stringify({globalState: stated.includes('#fedcba'), fitMaxZoom: stated.includes('#abcdef')}));
+// The component passes maxPitch, padding, renderWorldCopies, maxBounds and centerElevation to the server render: each one
+// moves the dots as it does in the render of renderToSVG (#3184). (Pitch 80 with maxPitch 40 is drawn at pitch 40.)
+const dotStyle = {version: 8, sources: {d: {type: 'geojson', data: {type: 'FeatureCollection', features: [[0, 0], [0, 0.005], [170, 0]].map(coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates}}))}}},
+    layers: [{id: 'd', type: 'circle', source: 'd', paint: {'circle-radius': 5, 'circle-color': '#f00'}}]};
+const dotsOf = html => [...html.matchAll(/<circle cx="([^"]*)" cy="([^"]*)"/g)].map(m => `${(+m[1]).toFixed(1)},${(+m[2]).toFixed(1)}`).sort().join(' ');
+const viewFields = {
+    maxPitch: [{center: [0, 0], zoom: 14, pitch: 80}, 40], padding: [{center: [0, 0], zoom: 3}, {left: 300}], renderWorldCopies: [{center: [170, 0], zoom: 1}, false],
+    maxBounds: [{center: [20, 0], zoom: 5}, [[-10, -10], [10, 10]]], centerElevation: [{center: [0, 0], zoom: 14, pitch: 60}, 2000],
+};
+const {renderToSVG, firstViewOptions} = await import('../dist/server.js');
+const unpassed = [];
+for (const [field, [initialView, value]] of Object.entries(viewFields)) {
+    const vue = dotsOf(await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: dotStyle, initialView, [field]: value, ssr: {width: 800, height: 400}, attribution: false})})));
+    const svg = async d => dotsOf((await renderToSVG(firstViewOptions({style: dotStyle, initialView, ...d}, {width: 800, height: 400}))).svg);
+    const server = await svg({[field]: value}), without = await svg({});
+    if (vue !== server || server === without) unpassed.push(`${field}: ${vue} | ${server} | without ${without}`);
+}
+check('server: the ssr prop passes maxPitch, padding, renderWorldCopies, maxBounds and centerElevation to the server renderer', !unpassed.length, unpassed.join(' || '));
 // A render that fails: the page has no first view, the console has one message, and a listener of `error` gets the error.
 const failing = async (props) => {
     const logged = [], emitted = [], thrown = [], error = console.error;

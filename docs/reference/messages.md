@@ -2077,6 +2077,32 @@ The text of every label that the map places at one time must fit in one glyph at
 The text of the labels in this view needs more glyphs than the glyph atlas holds (2048 × 2048 pixels), so some labels are not shown. Show fewer labels at this zoom, with "minzoom" or a "filter" on the symbol layers, or zoom in.
 ```
 
+## E3184
+
+`Warning` `Server renderer`
+
+The server render reads `viewPadding`, `renderWorldCopies`, `maxBounds` and `centerElevation` (the fields `padding`, `renderWorldCopies`, `maxBounds` and `centerElevation` of the description, which `firstViewOptions` and `renderElement` pass) only when they have the type and the range that the message names. A height of the center outside -11000 to 100000 meters can make the render draw so much of the ground that the process runs out of memory. The render goes on without the option, and the message is shown once for each option while the process runs.
+
+```text
+server render: <option> is <wrongValue>, which cannot be used. The view is drawn without it. Pass <expected>.
+```
+
+## E3203
+
+`Warning` `Server renderer`
+
+```text
+server render: the image source "<source>" is not drawn, because the request for <url> found no image (HTTP 404 or 204). Check the "url" of the source.
+```
+
+## E3208
+
+`Warning` `Server renderer`
+
+```text
+server render: the server render draws 3D terrain as a flat map, and the map draws the terrain in the browser. This warning is written once. Without terrain (terrain: null), the render writes no warning.
+```
+
 ## E3227
 
 `Warning` `Both entries`
@@ -2685,6 +2711,18 @@ The Trusted Types policy of the page (setTrustedTypesPolicy) refused the attribu
 
 ```text
 <where>: ["get", "<property>"] has no value here. "<property>" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.
+```
+
+## E13208
+
+`Warning` `Server renderer`
+
+```text
+server render: the server render draws the projection "<known>" as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.
+```
+
+```text
+server render: the server render draws a projection of addProjection as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.
 ```
 
 ## E13232
