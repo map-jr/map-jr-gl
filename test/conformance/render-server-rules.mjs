@@ -20,6 +20,7 @@ export const notDrawn = [
     {row: '`raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram)', test: s => (s.layers ?? []).some(l => l.type === 'raster' && typeOf(s, l) === 'image' && ((s.pitch ?? 0) > 0 || !parallelogram(s.sources[l.source].coordinates, s.zoom ?? 0)))},
     {row: '`fill-extrusion` layers with a height above 0', test: s => (s.layers ?? []).some(l => l.type === 'fill-extrusion' && aboveZero(l.paint?.['fill-extrusion-height']))},
     {row: 'Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`)', test: s => (s.layers ?? []).some(l => Object.keys(l.paint ?? {}).some(k => k.endsWith('-pattern')))},
+    {row: '`circle-blur` above 0', test: s => (s.layers ?? []).some(l => l.type === 'circle' && aboveZero(l.paint?.['circle-blur']))},
 ];
 
 /** Whether the third corner of an image is within a pixel of where the map of the other three puts it, at `zoom` without pitch. */
@@ -38,8 +39,21 @@ export const notFirstView = [
     {reason: 'a part of the canvas only (reportWidth, reportHeight)', test: m => m.reportWidth !== undefined || m.reportHeight !== undefined},
 ];
 
+/**
+ * Fixtures whose map picture differs from run to run, so that their score cannot hold a line. Each has the reason and
+ * the issue. (Run the fixture ten times to check a new entry: the two scores must differ by more than 0.5 points.)
+ */
+export const unsteady = {
+    // Ten runs gave 11.8 % six times and 13.8 % four times. The server picture is the same in every run. In the map, the label
+    // "Jakobikirchstra\u00dfe" at the left edge is drawn in some runs and left out in others, also when the harness waits 1.5 s
+    // after `idle`, so the final placement depends on the order in which the tiles arrived (the anchor of the previous
+    // placement is tried first, as in MapLibre GL JS).
+    'icon-text-fit/text-variable-anchor': 'a map whose placement of a label at the edge differs from run to run (#3336; remove this entry when it is fixed)',
+};
+
 /** Why the run leaves out the fixture with this style, or null when it draws it. */
-export function leaveOut(style) {
+export function leaveOut(style, id) {
+    if (id && unsteady[id]) return unsteady[id];
     const meta = style.metadata?.test ?? {};
     return notFirstView.find(r => r.test(meta))?.reason ?? notDrawn.find(r => r.test(style))?.row ?? null;
 }
