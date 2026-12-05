@@ -235,6 +235,13 @@ export interface RenderResult {
  * and the allowed hosts. (The style, its sources and its tiles can come from another party.) It reads each body
  * itself, so that a body that does not end, or that is too large, stops the request.
  */
+/** Shortens a URL for a message: a `data:` URL shows its media type and length, any URL is cut at 200 characters, and control characters are escaped (#3220). */
+function show(url: string): string {
+    const esc = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+    if (/^data:/i.test(url)) return esc(`${url.slice(0, Math.min(url.search(/[,;]/) < 0 ? 5 : url.search(/[,;]/), 60))}…`) + ` (${url.length} characters)`;
+    return url.length > 200 ? `${esc(url.slice(0, 200))}… (${url.length} characters)` : esc(url);
+}
+
 function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch {
     const total = o.timeout ?? 30000, each = o.requestTimeout ?? 10000, max = o.maxBytes ?? 0;
     for (const [name, v] of [['timeout', total], ['requestTimeout', each], ['maxBytes', max]] as const)
@@ -250,8 +257,8 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
         // A `data:` URL reaches no host, so it passes; "maxBytes" still counts its body (#3204). A `blob:` URL does not pass:
         // it reads a blob that the process of the server made, which a style must not reach.
         if (!hosts || u?.protocol === 'data:') return;
-        if (u?.protocol !== 'http:' && u?.protocol !== 'https:') throw new Error(`[map-jr-gl] E3204 server render: "allowHosts" refuses ${url}, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
-        if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${url} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
+        if (u?.protocol !== 'http:' && u?.protocol !== 'https:') throw new Error(`[map-jr-gl] E3204 server render: "allowHosts" refuses ${show(url)}, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
+        if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${show(url)} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
     };
     return async (input, init) => {
         let url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -261,8 +268,8 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
             if (!whole && !each) return;
             timer = setTimeout(() => {
                 reject(new Error(whole
-                    ? `[map-jr-gl] E30025 server render: the requests took longer than the "timeout" of ${total} ms; the request to ${first} was not complete. Pass a larger "timeout", or 0 for no limit.`
-                    : `[map-jr-gl] E40025 server render: the request to ${first} took longer than the "requestTimeout" of ${each} ms. Pass a larger "requestTimeout", or 0 for no limit.`));
+                    ? `[map-jr-gl] E30025 server render: the requests took longer than the "timeout" of ${total} ms; the request to ${show(first)} was not complete. Pass a larger "timeout", or 0 for no limit.`
+                    : `[map-jr-gl] E40025 server render: the request to ${show(first)} took longer than the "requestTimeout" of ${each} ms. Pass a larger "requestTimeout", or 0 for no limit.`));
                 ac.abort();
             }, Math.max(0, whole ? left : each));
         });
@@ -276,12 +283,12 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
                 if (res.url) check(res.url);
                 const to = hosts && res.status > 300 && res.status < 400 && res.headers.get('location');
                 if (!to) break;
-                if (hop > 4) throw new Error(`[map-jr-gl] E50025 server render: the request to ${first} was redirected more than 5 times.`);
+                if (hop > 4) throw new Error(`[map-jr-gl] E50025 server render: the request to ${show(first)} was redirected more than 5 times.`);
                 void res.body?.cancel();
                 url = new URL(to, url).href;
             }
             if (!res.body) return res;
-            const large = () => new Error(`[map-jr-gl] E60025 server render: the response of ${first} is larger than "maxBytes" (${max} bytes). Pass a larger "maxBytes", or leave the source out of the style.`);
+            const large = () => new Error(`[map-jr-gl] E60025 server render: the response of ${show(first)} is larger than "maxBytes" (${max} bytes). Pass a larger "maxBytes", or leave the source out of the style.`);
             if (max && +(res.headers.get('content-length') ?? 0) > max) { void res.body.cancel(); throw large(); }
             const reader = res.body.getReader(), parts: Uint8Array[] = [];
             for (let size = 0; ;) {
@@ -301,6 +308,7 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
  * @returns A promise of the SVG, the URLs of the tiles and the credits. It rejects when the style or a limit of the options fails.
  */
 export async function renderToSVG(o: RenderOptions): Promise<RenderResult> {
+    checkOptions('renderToSVG', o, RENDER_OPTIONS);
     const {view: _view, parts: _parts, ...result} = await renderView(o);
     return result;
 }
@@ -337,6 +345,44 @@ let warnedPitch = false;
 let warnedProjection = false, warnedExtrusion = false;
 // The options that warned E3184, each once per process (no state of a map).
 const warnedOptions = new Set<string>();
+
+// The options that each render function reads (#3303). Each list is kept equal to the members of its interface by
+// the unit test "server-unknown-options": add a member to both.
+const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
+    'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'sources', 'layers', 'sprite', 'terrain', 'data', 'fetch', 'timeout', 'requestTimeout',
+    'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset'];
+const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
+// ("inlineImages" is not an option of `renderToImage`, but it has its own warning, E1582.)
+const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio'];
+const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset',
+    'width', 'height', 'attribution', 'attributes'];
+// Objects that a render function made from options that were already checked, so that the inner call does not warn again.
+const checkedOptions = new WeakSet<object>();
+
+/** The number of single-character edits that turn `a` into `b`. */
+function editDistance(a: string, b: string) {
+    let row = Array.from({length: b.length + 1}, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+        const next = [i];
+        for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        row = next;
+    }
+    return row[b.length];
+}
+
+/** Warns once for each field of `o` that `fn` does not read: it names the documented option for a near miss, and says where a browser-only feature goes. */
+function checkOptions(fn: string, o: unknown, known: string[]) {
+    if (!o || typeof o !== 'object' || checkedOptions.has(o)) return;
+    checkedOptions.add(o);
+    for (const field of Object.keys(o)) {
+        if (known.includes(field)) continue;
+        const near = known.find(k => k.toLowerCase() === field.toLowerCase()) ?? known.map(k => [k, editDistance(field, k)] as const).filter(([, d]) => d <= 2).sort((a, b) => a[1] - b[1])[0]?.[0];
+        const browser = /^(overlays?|markers?|popups?|controls?|cursor|interactive|hash|events?)$/i.test(field);
+        if (browser) { console.warn(`[map-jr-gl] E13303 ${fn}(): the server render has no option "${field}", so it has no effect. The map adds overlays, markers, popups and controls in the browser, after the first view. Remove "${field}" from the options.`); continue; }
+        const hint = near ? ` Did you mean "${near}"?` : '';
+        console.warn(`[map-jr-gl] E3303 ${fn}(): the option "${field}" is not known and has no effect.${hint} Remove it or write one of the documented options.`);
+    }
+}
 const meters = (v: unknown) => typeof v == 'number' && v >= 0 && v < Infinity;
 
 /** A short text for a value in a message: the type that was given, and the value when it is short. */
@@ -498,7 +544,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                     // E3212: An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the
                     // render, an image that does not decode). The render goes on and draws the ground of that tile at sea level,
                     // as the map does where it has no heights. The message is shown once for each render and names the first tile.
-                    if (!failed) { failed = true; const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E3212 server render: the elevation tile ${url} of the source "${terrain.source}" was not loaded, so the render draws its ground at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: ${reason}`); }
+                    if (!failed) { failed = true; const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E3212 server render: the elevation tile ${show(url)} of the source "${terrain.source}" was not loaded, so the render draws its ground at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: ${reason}`); }
                 }
             }));
             heightsChanged(grids);
@@ -521,7 +567,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 return Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) > 1 ? null : [b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]];
             });
             const href = src.type !== 'image' || ms.includes(null) || !o.inlineImages || !ms.length ? src.url! : await dataURI(src.url!, true);
-            if (href === '') return warn(`[map-jr-gl] E3203 server render: the image source "${source}" is not drawn, because the request for ${src.url} found no image (HTTP 404 or 204). Check the "url" of the source.`);
+            if (href === '') return warn(`[map-jr-gl] E3203 server render: the image source "${source}" is not drawn, because the request for ${show(src.url!)} found no image (HTTP 404 or 204). Check the "url" of the source.`);
             pictures.set(source, src.type !== 'image' ? src.type + ' sources' : ms.includes(null) ? 'image sources that are not a parallelogram on the screen, as in a view with pitch' : {href, m: ms as number[][]});
             return;
         }
@@ -616,7 +662,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     });
     for (const l of labels) if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
     const parts = svgParts({
-        tr, layers, items, pictures, labels, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
+        tr, layers, items, pictures, labels, sky: style.sky as Record<string, unknown> | undefined, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
         rootAttrs,
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
@@ -685,6 +731,7 @@ export interface FirstViewResult {
  * @returns A promise of the HTML and the URLs of the tiles. It rejects as `renderToSVG` does.
  */
 export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewResult> {
+    checkOptions('renderFirstView', o, FIRST_VIEW_OPTIONS);
     // The map keeps the center and the zoom at any size of the element, so the picture is drawn at 1:1, centered and cropped
     // by a box of the element's size. An element that is wider or higher than the render is covered: the picture is scaled
     // up as little as covers it, and is not letterboxed (#1427). With `bounds` the map fits them to the element, so the
@@ -822,6 +869,7 @@ export type DescriptionRenderOptions = Omit<ElementRenderOptions, 'attributes'>;
  * @returns A promise of the HTML. When the render fails, the element has no first view and the error is written to the console.
  */
 export async function renderElement(description: MapDescription, options: ElementRenderOptions = {}): Promise<string> {
+    checkOptions('renderElement', options, ELEMENT_OPTIONS);
     const d = unset(description) as Given & Record<string, unknown>, quote = (t: string) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
     const view: Record<string, unknown> = {...d.initialView, ...d.view}, attrs: string[] = [];
     const {attributes = {}, width = 800, height = 500, attribution, ...rest} = options;
@@ -853,7 +901,9 @@ export async function renderElement(description: MapDescription, options: Elemen
     let first = '';
     try {
         // (The options come from the description; the center, the zoom and the bounds are those that this function worked out above.)
-        first = (await renderFirstView({...firstViewOptions(d, {...rest, width, height, attribution}), center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bounds: fit ? fit as LngLatBoundsInput : undefined})).html;
+        const inner = {...firstViewOptions(d, {...rest, width, height, attribution}), center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bounds: fit ? fit as LngLatBoundsInput : undefined};
+        checkedOptions.add(inner);
+        first = (await renderFirstView(inner)).html;
     } catch (cause) {
         console.error(`[map-jr-gl] E40826 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`);
     }
@@ -911,11 +961,14 @@ let warnedInline = false;
  * @returns A promise of the image. It rejects as `renderToSVG` does.
  */
 export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
+    checkOptions('renderToImage', o, [...IMAGE_OPTIONS, 'inlineImages']);
     if ('inlineImages' in o && !warnedInline) {
         warnedInline = true;
         console.warn('[map-jr-gl] E1582 renderToImage(): "inlineImages" has no effect, because the image always embeds raster tiles and icons. Remove "inlineImages".');
     }
-    const {svg, tiles} = await renderToSVG({highDensity: (o.pixelRatio ?? 1) > 1, ...o, inlineImages: true});
+    const inner = {highDensity: (o.pixelRatio ?? 1) > 1, ...o, inlineImages: true};
+    checkedOptions.add(inner);
+    const {svg, tiles} = await renderToSVG(inner);
     const format = o.format ?? 'jpeg', ratio = o.pixelRatio ?? 1;
     const plain = svg.replace(/ data-map-jr-ssr="" style="[^"]*"/, '');
     const image = await o.rasteriser.render(`<div style="display:flex;width:${o.width}px;height:${o.height}px">${plain}</div>`, {

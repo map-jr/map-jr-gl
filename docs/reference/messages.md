@@ -89,6 +89,26 @@ queryFeatures(): the style has no layer "<layer id>". In "layers" of the query, 
 server render: the image source "<source>" is not drawn, because the request for <url> found no image (HTTP 404 or 204). Check the "url" of the source.
 ```
 
+## E3303
+
+`Warning` `Server renderer`
+
+```text
+<fn>(): the option "<field>" is not known and has no effect. Did you mean "<near>"? Remove it or write one of the documented options.
+```
+
+```text
+<fn>(): the option "<field>" is not known and has no effect. Remove it or write one of the documented options.
+```
+
+## E13303
+
+`Warning` `Server renderer`
+
+```text
+<fn>(): the server render has no option "<field>", so it has no effect. The map adds overlays, markers, popups and controls in the browser, after the first view. Remove "<field>" from the options.
+```
+
 ## E4
 
 `Warning` `Main API` `Development build only`
