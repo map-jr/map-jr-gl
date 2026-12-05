@@ -15,6 +15,16 @@ test('svg: translucent overlapping polygons of a fill have a path each', async (
     assert.doesNotMatch(svg, /\n\d/, 'the key suffix stays out of the SVG');
 });
 
+test('svg: translucent fill polygons that do not overlap share one path, and only the overlapping ones have their own', async () => {
+    const box = (x: number, y: number, r: number) => ({type: 'Polygon', coordinates: [[[x - r, y - r], [x - r, y + r], [x + r, y + r], [x + r, y - r], [x - r, y - r]]]});
+    const apart = [];
+    for (let i = 0; i < 10; i++) for (let j = 0; j < 10; j++) apart.push(box(-90 + i * 6, -50 + j * 6, 2));
+    const svg = (await renderToSVG({center: [0, 0], zoom: 0, width: 400, height: 400, style: {version: 8,
+        sources: {g: {type: 'geojson', data: {type: 'GeometryCollection', geometries: [...apart, box(60, 0, 10), box(65, 5, 10)]}}},
+        layers: [{id: 'f', type: 'fill', source: 'g', paint: {'fill-color': 'blue', 'fill-opacity': 0.5}}]}} as any)).svg;
+    assert.equal(svg.match(/<path fill="#0000ff"/g)?.length, 3, 'one shared path and two of their own: ' + svg.slice(0, 2000));
+});
+
 test('svg: opaque polygons of a fill still share one path', async () => {
     assert.equal((await svgOf(1)).match(/<path fill="#0000ff"/g)?.length, 1);
 });
