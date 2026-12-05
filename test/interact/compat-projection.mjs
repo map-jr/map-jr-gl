@@ -281,6 +281,34 @@ export default async function compatProjection({page, mode}) {
         check('[main] maplibre-compat: the ScaleControl bar has the width of MapLibre GL JS under identity and on the globe (#2751)',
             ml.length === 4 && ours.every((o, i) => o[2] === ml[i][2] && Math.abs(o[1] - ml[i][1]) < 0.5), JSON.stringify({ours, ml}));
     }
+    // A function of setTransformCameraUpdate that returns NaN or throws never puts a wrong camera on the map, and gets
+    // one warning that names the method (#3261).
+    {
+        const bad = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const res = {};
+            const fns = {nan: () => ({bearing: NaN}), center: () => ({center: [NaN, NaN]}), throws: () => { throw new Error('boom'); }};
+            for (const [name, fn] of Object.entries(fns)) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new mod.Map({container: el, renderer, center: [3, 4], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                const warnings = [], warn = console.warn;
+                console.warn = (...a) => warnings.push(String(a[0]));
+                try {
+                    await new Promise(r => m.once('load', r));
+                    const moved = () => new Promise(r => m.once('moveend', () => setTimeout(r, 100)));
+                    m.setTransformCameraUpdate(fn);
+                    let done = moved(); m.jumpTo({center: [10, 5], zoom: 3}); await done;
+                    done = moved(); m.easeTo({bearing: 20, duration: 100}); await done;
+                    const c = m.getCenter();
+                    res[name] = {finite: [c.lng, c.lat, m.getZoom(), m.getBearing(), m.getPitch()].every(Number.isFinite), lng: c.lng,
+                        warnings: warnings.filter(w => w.startsWith('[map-jr-gl] E3261 setTransformCameraUpdate')).length};
+                } finally { console.warn = warn; m.remove(); el.remove(); }
+            }
+            return res;
+        }, mode).catch(e => ({error: String(e)}));
+        check(`[${mode}] maplibre-compat: a function of setTransformCameraUpdate that returns NaN or throws leaves a finite camera and gets one warning (#3261)`,
+            ['nan', 'center', 'throws'].every(k => bad[k]?.finite && Math.abs(bad[k].lng - 10) < 1e-6 && bad[k].warnings === 1), JSON.stringify(bad));
+    }
     // react-map-gl 8 gives every map a function with setTransformCameraUpdate (#210). With the worker renderer the map
     // warns only when the function changes the camera, and goes to the camera that it returns when a movement ends (#1962); on the main thread it draws the camera that the function returns,
     // as MapLibre GL JS does (#1711): no move event, and so no frame, has a latitude past the limit.
