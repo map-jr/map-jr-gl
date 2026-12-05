@@ -286,14 +286,17 @@ server.close();
 for (const r of results) r.id = r.id.split(path.sep).join('/');
 const dir = path.join(root, 'test/conformance'), allIds = tests.map(t => t.split(path.sep).join('/'));
 const summary = summarize(results, loadExpectations(pathToFileURL(dir + '/')), allIds);
-const lines = report(summary);
-console.log(lines[0]);
+// (A run with --maplibre prints only the counts of its statuses: the labels, their advice and the totals of
+// render-expectations/ are about this library.)
+const lines = engine === 'maplibre-gl' ? [] : report(summary);
+const count = s => results.filter(r => r.status === s).length;
+console.log(lines[0] ?? `MapLibre GL JS in this harness: ${count('match')} match, ${count('near')} near, ${count('differ')} differ, ${count('error')} errored, ${count('skipped')} skipped.`);
 const groups = {};
 for (const r of results) { const g = groups[r.id.split('/')[0]] ??= {match: 0, near: 0, differ: 0, error: 0, skipped: 0}; g[r.status]++; }
 console.log('By group (match/run): ' + Object.entries(groups).filter(([, g]) => g.match + g.near + g.differ + g.error).map(([name, g]) => `${name} ${g.match}/${g.match + g.near + g.differ + g.error}`).join(', '));
 const reasons = {};
 for (const r of results) if (r.status === 'skipped') reasons[r.why] = (reasons[r.why] ?? 0) + 1;
-if (summary.totals.skipped) console.log('Skipped, by reason: ' + Object.entries(reasons).map(([why, n]) => `${why} ${n}`).join(', '));
+if (count('skipped')) console.log('Skipped, by reason: ' + Object.entries(reasons).map(([why, n]) => `${why} ${n}`).join(', '));
 for (const line of lines.slice(1)) console.log(line);
 // MapLibre's criterion: a test passes when pixelmatch counts at most its `allowed` share of pixels (#3130).
 const ran = results.filter(r => r.status !== 'skipped'), passed = ran.filter(r => r.pass).length;

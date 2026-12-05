@@ -161,7 +161,9 @@ BSD-3-Clause.
   `getImageFromStyle` and `compareRenderResults` in that file do (`test/conformance/render-compare.mjs`): it reads the
   drawing buffer with `gl.readPixels`, divides each color by its alpha, and counts the differing pixels with
   [pixelmatch](https://github.com/mapbox/pixelmatch) (ISC, Mapbox), a development dependency, at the test's
-  `threshold` and `allowed`. The code is new, and it is not part of the built files.
+  `threshold` and `allowed`. Two functions of `render-compare.mjs` are close translations of that file: `flipRows`
+  (the flip of the rows in `getImageFromStyle`) and `unpremultiply` (the division by alpha in `compareRenderResults`),
+  and `THIRD-PARTY-LICENSES.md` has the notice. The other code is new, and none of it is part of the built files.
 
 MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause, Mapbox).
 

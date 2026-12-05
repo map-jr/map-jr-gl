@@ -155,7 +155,10 @@ the name of a method of the map with its arguments, or one of the words in the t
 after the first `idle` event, in the order and with the arguments of the test harness of MapLibre GL JS
 (`applyOperations` in `test/integration/render/render.test.ts` of the checkout in `.cache/maplibre-gl-js`). It then
 lets the map draw two frames, draws one more frame, and reads the pixels of that frame with `gl.readPixels` in its
-`render` event, as MapLibre's harness reads them (#3130).
+`render` event (#3130). MapLibre's harness also reads with `gl.readPixels`, but it reads once after the operations,
+from a canvas with `preserveDrawingBuffer`. This library does not take that option, and the browser can clear the
+drawing buffer once a frame is shown, so the run reads in the `render` event, which comes in the same task as the
+frame.
 
 | Operation | What the run does |
 |---|---|
@@ -180,7 +183,8 @@ The run measures the pixels in two ways (`test/conformance/render-compare.mjs`):
 
 The run prints the count of the tests that pass by MapLibre's criterion in a line that starts with
 `By MapLibre's criterion`. With `--list`, each line also has the share by MapLibre's criterion. A run with
-`--maplibre` draws the same tests with MapLibre GL JS (the version in `node_modules`) in the same harness, with the
+`--maplibre` draws the same tests with MapLibre GL JS (the version in `node_modules`, 6.20) in the same harness. The
+tests come from the same checkout (MapLibre GL JS 6.17.0, the commit `a5b3ed02` of `maplibre-checkout.mjs`). It runs with the
 map options of MapLibre's harness and the glyph files of the tests, and prints its count by the same criterion. That
 run does not compare with `render-tests.json` and does not write it.
 

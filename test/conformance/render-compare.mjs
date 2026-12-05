@@ -12,6 +12,9 @@ import {PNG} from 'pngjs';
 /** The defaults of MapLibre GL JS's harness for `metadata.test.allowed` and `metadata.test.threshold`. */
 export const ALLOWED = 0.00025, THRESHOLD = 0.1285;
 
+// flipRows and unpremultiply are close translations of getImageFromStyle and compareRenderResults in
+// test/integration/render/render.test.ts of MapLibre GL JS 6.17 (BSD-3-Clause; the notice is in THIRD-PARTY-LICENSES.md).
+
 /** Flips the rows of RGBA pixels that `gl.readPixels` gives (bottom row first) in place, so that the top row comes first. */
 export function flipRows(data, width, height) {
     const stride = width * 4, row = new Uint8Array(stride);
