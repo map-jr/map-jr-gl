@@ -2239,6 +2239,18 @@ setTransformCameraUpdate: the function <bad>. The map ignores that result. Retur
 controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().
 ```
 
+## E3303
+
+`Warning` `Server renderer`
+
+```text
+<fn>(): the option "<field>" is not known and has no effect. Did you mean "<near>"? Remove it or write one of the documented options.
+```
+
+```text
+<fn>(): the option "<field>" is not known and has no effect. Remove it or write one of the documented options.
+```
+
 ## E3306
 
 `Warning` `Both entries`
@@ -2857,6 +2869,14 @@ server render: the server render draws a projection of addProjection as a flat M
 
 ```text
 darkModeSelector has an effect only with colorScheme: 'auto', and colorScheme is <scheme>, so the map ignores the selector. Write colorScheme: 'auto', or remove darkModeSelector.
+```
+
+## E13303
+
+`Warning` `Server renderer`
+
+```text
+<fn>(): the server render has no option "<field>", so it has no effect. The map adds overlays, markers, popups and controls in the browser, after the first view. Remove "<field>" from the options.
 ```
 
 ## E20017
