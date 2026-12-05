@@ -285,12 +285,24 @@ export function svgParts(s: SVGScene): SVGParts {
                     ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
                 const common = `font-size="${num(l.size)}"${list ? ` font-family="${escapeXML(`${list}, ${s.fontFamily}`)}"` : ''}${weight !== '400' ? ` font-weight="${weight}"` : ''}${style ? ` font-style="${style}"` : ''}` +
                     `${src.spacing ? ` letter-spacing="${num(src.spacing * l.size)}"` : ''} fill="${hex(src.color)}"${alpha('fill-opacity', src.color[3] * (l.alpha ?? 1))}${halo}`;
+                // A blurred halo (`text-halo-blur`) is a blurred copy of the text in the halo color under the text, as the map draws it.
+                const blur = halo ? at(L?.p.haloBlur, src.haloBlur) : 0, start = body.length, tail = common.slice(common.indexOf('"', 11) + 1);
+                const soften = () => {
+                    if (!(blur > 0)) return;
+                    const out = body.splice(start), plain = tail.replace(halo, ''), a = alpha('fill-opacity', src.halo[3] * (l.alpha ?? 1));
+                    const look = `<feGaussianBlur stdDeviation="${num(blur / 2)}"/>`;
+                    let id = filters.get(look);
+                    if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" x="-20%" y="-50%" width="140%" height="200%">${look}</filter>`); }
+                    const ring = out.filter(e => e.includes(tail)).map(e => e.split(tail).join(tail.replace(/ fill="[^"]*"( fill-opacity="[^"]*")?/, ` fill="${hex(src.halo)}"${a}`)));
+                    body.push(`<g filter="url(#${id})">${ring.join('')}</g>`, ...out.map(e => e.split(tail).join(plain)));
+                };
                 if (l.curve) {
                     // Text along a line: one position and rotation per character, which SVG text supports directly.
                     const c = l.curve, g = l.ground, chars = shaped.lines[0].chars, at = (k: number) => chars.map((_, i) => num(c[i * 3 + k] + (k ? l.y : l.x))).join(' ');
                     // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
                     if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})">${escapeXML(ch)}</text>`).join('')}</g>`);
                     else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}" rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${escapeXML(chars.join(''))}</text>`);
+                    soften();
                     continue;
                 }
                 const rot = turn(l.x, l.y, l.angle, l.frame);
@@ -323,6 +335,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     const own = line.scale && line.scale !== 1 ? common.replace(/^font-size="[^"]*"/, `font-size="${num(l.size * line.scale)}"`) : common;
                     body.push(`<text x="${num(x)}" y="${num(y)}"${rot} ${own}>${escapeXML(line.text.replace(/[\uE000-\uF8FF]/g, ''))}</text>`);
                 });
+                soften();
             }
             body.push('</g>');
         }
