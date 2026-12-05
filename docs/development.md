@@ -20,6 +20,7 @@ pnpm install
 | `pnpm test:loading` | Checks each method of loading the library. Start `pnpm demo` first. |
 | `pnpm test:cloudflare` | Runs the server renderer in the Cloudflare runtime. Start `pnpm demo` first. |
 | `pnpm test:render` | Runs the MapLibre render tests. This takes about 10 minutes. |
+| `pnpm test:render-server` | Compares the server render with the map for each render-test fixture that is a first view. This takes about 3 minutes. See [The server render against the map](#the-server-render-against-the-map). |
 | `pnpm test:size` | Prints the bytes (gzip) of each built file, and how far the page script and the worker file together are from their target, a third of what MapLibre GL JS downloads (#2596). The target of `@map-jr/map-jr-gl/maplibre-compat` is that third plus 9.5 KB for the page script that only the compat entry loads (#3166). Fails if they are more than 40% of it, or if another built file is larger than its ceiling in `scripts/size-check.mjs`. Run `pnpm build` first. |
 | `pnpm test:package` | Packs the tarball with `pnpm pack` into `.cache/package` and runs `publint` and `arethetypeswrong` (profile `esm-only`) on it. Then it unpacks the tarball into `node_modules` of a copy of the application in `test/consumer`, which imports `@map-jr/map-jr-gl`, `@map-jr/map-jr-gl/controls` and `@map-jr/map-jr-gl/maplibre-compat`, and builds that application with Vite in production mode. This step needs no network. Fails if the build of the application fails, if a file that `package.json` names is not in the tarball, if a source map points at the wrong lines of `src/`, if an image is in the tarball, or if `README.md` shows an image by a relative path (npm shows the README without the images of the repository, so the README uses `https://raw.githubusercontent.com/map-jr/map-jr-gl/main/docs/images/...`). Run `pnpm build` first. |
 | `node test/conformance/ecosystem.mjs --write` | Reads the plugins and frameworks for MapLibre GL JS of the catalog of Make with MapLibre, and the packages of `EXTRA` in the script, from npm and writes which parts of the MapLibre API they use that the entry `@map-jr/map-jr-gl/maplibre-compat` does not have, or accepts with no effect (`docs/ecosystem.md`). It reads that entry with `test/conformance/compat-surface.mjs`. |
@@ -250,6 +251,49 @@ differ, and the first line says how many of the tests that differ are `wontfix` 
 prints a line that starts with `STALE:` for a test that has a `wontfix` label and matches: remove that test from its file. It
 prints a line that starts with `UNUSED:` for a label that fits no test. A label does not change the status of a
 test.
+
+### The server render against the map
+
+`pnpm test:render-server` (`test/conformance/render-server.mjs`) checks that the first view of the server render looks
+like the map that replaces it (#3301). It draws each fixture of the render tests twice in Chromium, at the size, the
+camera and the pixel ratio of the fixture:
+
+- the SVG of `renderToSVG` of `dist/server.js`, which runs in Node and loads the style, the tiles and the sprite from
+  the server of the render tests (`test/conformance/render-fixtures.mjs`, which `render.mjs` uses too);
+- the map of the entry `@map-jr/map-jr-gl` (`createMap` of `dist/map-jr-gl.js`) with the same style, until `idle`.
+
+Both get the fonts of the render tests. The score of a fixture is the percent of pixels whose color differs noticeably
+between the two screenshots, by the measure of the status of the render tests (`shareDifferent` of
+`render-compare.mjs`). It does not compare with the expected images of MapLibre GL JS. A fixture whose server render or
+map fails has the score `error`. The run needs `pnpm build` and the checkout of the render tests, which the first run of
+either script downloads. It takes about 3 minutes for the 954 fixtures that it draws.
+
+The run leaves out two kinds of fixtures, and prints the count for each reason in a line that starts with
+`Left out, by reason:`. `test/conformance/render-server-rules.mjs` has both lists:
+
+| List | What it leaves out |
+|---|---|
+| `notDrawn` | A fixture with a feature of the table "What the server renderer does not draw" of `docs/reference/server.md`. Each rule has the text of the first cell of its row. The run and a unit test stop when a rule names a row that the table does not have, or when a row has no rule and is not in `unruled`. |
+| `notFirstView` | A fixture with operations, a debug view (`debug`, `collisionDebug`, `showOverdrawInspector`, `showPadding`), a canvas of the harness (`addFakeCanvas`) or `reportWidth`. |
+
+`test/conformance/render-server.json` has one score for each fixture, sorted by id. The run prints a line that starts
+with `WORSE:` and fails when a score is more than 0.5 points above its line, or when a fixture that has a number
+errors. It prints `BETTER:` for a score that is more than 0.5 points below its line, `NEW:` for a fixture that the file
+does not have, and `ERROR:` for each fixture that errors. Two full runs on one machine gave the same score for 953 of
+954 fixtures, and 0.3 points apart for the other.
+
+| Option | What it does |
+|---|---|
+| `--filter=<regex>` | Draws only the fixtures whose id matches. |
+| `--list` | Prints the score of each fixture of the run, the worst first, with the first error of the map. |
+| `--save=<dir>` | Writes `server.png` and `map.png` of each fixture into `<dir>/<id>/`. |
+| `--write` | Writes the scores of the run into `render-server.json`, only on the Chromium that Playwright pins. With `--filter` it writes the lines of those fixtures and keeps the others; without it, it also removes the lines of fixtures that the run does not draw. |
+| `--lower=<id,id>` | Lets `--write` write a score that is worse than its line. A pull request that does so lowers the floor and needs the owner. |
+
+To update the floor after a change that brings the server render closer to the map, run the fixtures that the change
+moves with `--filter=<regex> --write` and commit `render-server.json`. The job `render` of CI runs the suite after the
+render tests with `--list`, so the score of each fixture on CI is in its log. A score that differs between this machine
+and CI by more than 0.5 points takes its line from the log of CI.
 
 ## The docs site
 
