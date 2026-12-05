@@ -74,17 +74,31 @@ export function darkScope(selector: string): {attr: string; at: string; out: str
 // `map-jr-dark` gets a copy for the class `map-jr-auto` inside `@media (prefers-color-scheme:dark)`, because a style sheet
 // cannot set a class from the media query as the map in the browser does. With `darkModeSelector`, the copy selects the layer
 // inside an element that matches the selector (`at` of `darkScope`), and it is made for each call, because it holds the selector.
-let sheet: string | undefined, autoSheet: string | undefined;
-function sheets(auto: boolean, at?: string): string {
-    sheet ??= (CONTROL_CSS + GLASS_CSS + LAST_CSS).replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map(l => l.trim()).filter(Boolean).join('\n');
-    if (!auto) return sheet;
+// Each first view repeats the sheet, and the rules of the controls have no specificity (`:where()`), so the light rules of a later first
+// view would win over the dark rules of an earlier one by their order. Every rule is therefore scoped to the layer of its own first
+// view by a class `map-jr-k<key>`, whose key is made from the scheme and the selector: two sheets with other rules never match the same
+// element, and the specificity of the rules stays as it was (#3231).
+const DARK_LINE = /^(@media \(hover:hover\)\{)?:where\(\.map-jr-dark[.)]/;
+let base: string[] | undefined;
+function sheets(auto: boolean, key: string, at?: string): string {
+    base ??= (CONTROL_CSS + GLASS_CSS + LAST_CSS).replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map(l => l.trim()).filter(Boolean);
+    const k = `.map-jr-k${key}`;
+    let glass = false;
+    const lines = base.map(line => {
+        // (The glass rule spans lines, from its `@supports` to `}}`: its nested rules are inside the layer already, so only its root gets the class.)
+        if (line.startsWith('@supports (backdrop-filter')) glass = true;
+        if (glass) { if (line === '}}') glass = false; return line.replace(':where(.map-jr-glass)', () => `:where(.map-jr-glass${k})`); }
+        // (The rule of `.map-jr-map` is for the layer itself, which a rule nested in its class would not match.)
+        if (line.startsWith(':where(.map-jr-map){')) return line.replace('.map-jr-map', () => `.map-jr-map${k}`);
+        return DARK_LINE.test(line) ? line.replaceAll(':where(.map-jr-dark)', () => `:where(.map-jr-dark${k})`) : `:where(${k}){${line}}`;
+    });
+    if (!auto) return lines.join('\n');
     // (The replacement is a function: a selector such as `[class$='dark']` has a `$` that a replacement string reads as a pattern.)
     // (A nested rule `&.map-jr-dark` becomes `:is(<selector>) &[data-map-jr-dark="…"]`: the `&` goes before the last `[`, which is
     // the attribute, since the selector can have a ` [` of its own.)
     const copy = (rule: string, from: string, to?: string) => to ? rule.replaceAll(from, () => to) : `@media (prefers-color-scheme:dark){${rule.replaceAll('.map-jr-dark', '.map-jr-auto')}}`;
-    const make = () => sheet!.split('\n').map(line => /^(@media \(hover:hover\)\{)?:where\(\.map-jr-dark\)/.test(line) ? `${line}\n${copy(line, '.map-jr-dark', at)}`
+    return lines.map(line => DARK_LINE.test(line) ? `${line}\n${copy(line, '.map-jr-dark', at)}`
         : line.replace(/&\.map-jr-dark\{[^}]*\}/, m => m + copy(m, '&.map-jr-dark', at && at.replace(/ \[(?=[^[]*$)/, ' &[')))).join('\n');
-    return at ? make() : autoSheet ??= make();
 }
 
 /** The style sheet and the layer of controls for the first view: both carry `data-map-jr-ssr`, so the map removes them when it takes over. */
@@ -160,7 +174,8 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
         '[data-map-jr-ssr]~:is(.map-jr-ctrl-top-left,.map-jr-ctrl-top-right,.map-jr-ctrl-bottom-left,.map-jr-ctrl-bottom-right){visibility:hidden}',
         ...!auto ? [] : scope ? [`${scope.at} .map-jr-ssr-sun,${scope.out} .map-jr-ssr-moon{display:none}`] : ['@media (prefers-color-scheme:dark){.map-jr-auto .map-jr-ssr-sun{display:none}}', '@media (prefers-color-scheme:light){.map-jr-auto .map-jr-ssr-moon{display:none}}'], ...rules];
     // (With a selector the layer has no class `map-jr-auto`, which the rules of the media query of another first view on the page select.)
+    const key = textKey(`${o.colorScheme}${scope?.at ?? ''}`);
     const scheme = o.colorScheme === 'dark' ? ' map-jr-dark' : auto && !scope ? ' map-jr-auto' : '';
     const layer = CORNERS.filter(c => corners[c]).map(c => `<div class="${cls('ctrl-' + c)}">${corners[c].join('')}</div>`).join('');
-    return {css: `${sheets(auto, scope?.at)}\n${own.join('\n')}`, markup: `<div data-map-jr-ssr=""${scope?.attr ?? ''} class="map-jr-map map-jr-glass${scheme} map-jr-ssr-layer">${layer}</div>`};
+    return {css: `${sheets(auto, key, scope?.at)}\n${own.join('\n')}`, markup: `<div data-map-jr-ssr=""${scope?.attr ?? ''} class="map-jr-map map-jr-glass${scheme} map-jr-k${key} map-jr-ssr-layer">${layer}</div>`};
 }

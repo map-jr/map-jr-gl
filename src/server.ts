@@ -1,5 +1,5 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, Transform, type TileID, fitBox, globeStops, globenessAt, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, Transform, projectionOf, type TileID, fitBox, globeStops, globenessAt, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder} from './tiles/tiles.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
@@ -315,7 +315,7 @@ const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x5
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
 let warnedPitch = false;
 // The warnings about 3D terrain and a projection that the server render does not draw are shown once per process (#3208).
-let warnedTerrain = false, warnedProjection = false;
+let warnedTerrain = false, warnedProjection = false, warnedExtrusion = false;
 // The options that warned E3184, each once per process (no state of a map).
 const warnedOptions = new Set<string>();
 const meters = (v: unknown) => typeof v == 'number' && v >= 0 && v < Infinity;
@@ -398,6 +398,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const tr = new Transform();
     tr.width = o.width; tr.height = o.height;
     tr.maxPitch = Math.min(MAX_PITCH, o.maxPitch ?? 60);
+    // The projection `identity` is drawn as the map draws it, and the tile workers cut the GeoJSON for it (#3195). The others are Mercator (E13208).
+    tr.proj = projectionOf(full.projection?.type === 'identity' ? 'identity' : undefined);
     // A pitch that is not a number would leave the view with a pitch of NaN and draw nothing.
     let pitch = o.pitch;
     if (pitch != null && Number.isNaN(+pitch)) { pitch = 0; if (!warnedPitch) { warnedPitch = true; warn(`[map-jr-gl] E395 server render: "pitch" is ${String(o.pitch)}, which is not a number. The view is drawn with a pitch of 0. Pass a number in degrees, for example pitch: 45.`); } }
@@ -421,6 +423,12 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         warnedProjection = true;
         const projectionName = known ? `the projection "${known}"` : 'a projection of addProjection';
         warn(`[map-jr-gl] E13208 server render: the server render draws ${projectionName} as a flat Mercator map, and the map draws it in the browser. This warning is written once. With the projection {type: "mercator"}, the render writes no warning.`);
+    }
+
+    // The server render draws a `fill-extrusion` layer as its flat footprint (#3194). A visible layer at this zoom with a height other than 0 warns once per process.
+    if (!warnedExtrusion && style.layers.some(l => l.type === 'fill-extrusion' && l.layout?.visibility !== 'none' && tr.zoom >= (l.minzoom ?? 0) && tr.zoom < (l.maxzoom ?? 24) && (l.paint as any)?.['fill-extrusion-height'] !== undefined && (l.paint as any)['fill-extrusion-height'] !== 0)) {
+        warnedExtrusion = true;
+        warn('[map-jr-gl] E3194 server render: the server render draws a fill-extrusion layer as its flat footprint, without walls and a roof, and the map draws them in the browser. This warning is written once. Give the layer a "fill-extrusion-height" of 0 or hide it to write no warning.');
     }
 
     const builder = new TileBuilder(fetchFn);
