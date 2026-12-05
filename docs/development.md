@@ -271,7 +271,7 @@ converts the WOFF file of the package to TrueType. On macOS and Windows the conf
 between the two screenshots, by the measure of the status of the render tests (`shareDifferent` of
 `render-compare.mjs`). It does not compare with the expected images of MapLibre GL JS. A fixture whose server render or
 map fails has the score `error`. The run needs `pnpm build` and the checkout of the render tests, which the first run of
-either script downloads. It takes about 3 minutes for the 954 fixtures that it draws.
+either script downloads. It takes about 3.5 minutes for the 982 fixtures that it draws.
 
 The run leaves out two kinds of fixtures, and prints the count for each reason in a line that starts with
 `Left out, by reason:`. `test/conformance/render-server-rules.mjs` has both lists:
@@ -284,8 +284,8 @@ The run leaves out two kinds of fixtures, and prints the count for each reason i
 `test/conformance/render-server.json` has one score for each fixture, sorted by id. The run prints a line that starts
 with `WORSE:` and fails when a score is more than 0.5 points above its line, or when a fixture that has a number
 errors. It prints `BETTER:` for a score that is more than 0.5 points below its line, `NEW:` for a fixture that the file
-does not have, and `ERROR:` for each fixture that errors. Two full runs on one machine gave the same score for 953 of
-954 fixtures, and 0.3 points apart for the other.
+does not have, and `ERROR:` for each fixture that errors. In pairs of full runs on one machine, a score moved by at most 0.3 points, in at most one
+fixture of a run.
 
 | Option | What it does |
 |---|---|

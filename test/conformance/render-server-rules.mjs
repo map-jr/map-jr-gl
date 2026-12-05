@@ -15,7 +15,6 @@ const typeOf = (style, layer) => style.sources?.[layer.source]?.type;
 export const notDrawn = [
     {row: '`hillshade`, `color-relief` and `heatmap` layers', test: s => (s.layers ?? []).some(l => ['hillshade', 'color-relief', 'heatmap'].includes(l.type))},
     {row: 'Lines with a `line-gap-width` above 0', test: s => (s.layers ?? []).some(l => l.type === 'line' && aboveZero(l.paint?.['line-gap-width']))},
-    {row: '3D terrain (`terrain` of the style or of the options)', test: s => !!s.terrain},
     // (Every projection other than Mercator and identity, also at a zoom where the map draws it as Mercator.)
     {row: 'The projections `globe`, `vertical-perspective`, `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator', test: s => !!s.projection && !['mercator', 'identity'].includes(s.projection.type)},
     {row: '`raster` layers on `video` and `canvas` sources', test: s => (s.layers ?? []).some(l => l.type === 'raster' && ['video', 'canvas'].includes(typeOf(s, l)))},
@@ -63,7 +62,7 @@ export const unruled = ['`raster` layers on a PMTiles archive', 'Images that a p
 
 /**
  * How many points of percent a score can rise above its line before the run counts it as worse. Text and the edges of
- * shapes differ a little from run to run with the load of the machine (measured: two full runs on one machine gave the same score for 953 of 954 fixtures, and 0.3 points apart for the other).
+ * shapes differ a little from run to run with the load of the machine (measured: in pairs of full runs on one machine, a score moved by at most 0.3 points, in at most one fixture of a run).
  */
 export const TOLERANCE = 0.5;
 
