@@ -327,6 +327,9 @@ everything when it takes over in the browser.
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
 
+The render applies `fill-translate`, `line-translate` and `circle-translate`, with their `-anchor` (`map` turns the offset with the
+bearing, `viewport` does not), as a move in pixels of the screen. A `fill` or `line` tile moves with its clip, so the tiles stay joined.
+
 The render applies `fill-layer-opacity` and `line-layer-opacity` of `fill` and `line` layers as `opacity`, and the `fill-layer-blend`,
 `line-layer-blend` and `raster-layer-blend` of their layers as `mix-blend-mode`, on the `<g data-layer>` group of the layer. Overlapping
 features form one surface, as in the map. A value of the blend that the style specification does not list is left out. A viewer that does
