@@ -284,10 +284,17 @@ export function svgParts(s: SVGScene): SVGParts {
     for (const list of s.items.values()) {
         for (const it of list) {
             const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, pad = 'href' in it.tile ? padOf(it.matrix) : 0;
-            clipIds.set(it, id);
-            // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units.)
-            const q = tilt ? cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true)[0] ?? [] : [];
-            defs.push(`<clipPath id="${id}">${tilt ? `<path d="M${q.map(Math.round).join(' ')}z"/>` : `<rect x="${x0 / Q}" y="${y0 / Q}" width="${(x1 - x0) / Q + pad}" height="${(y1 - y0) / Q + pad}"/>`}</clipPath>`);
+            clipIds.set(it, tilt ? `mask="url(#${id})"` : `clip-path="url(#${id})"`);
+            if (!tilt) { defs.push(`<clipPath id="${id}"><rect x="${x0 / Q}" y="${y0 / Q}" width="${(x1 - x0) / Q + pad}" height="${(y1 - y0) / Q + pad}"/></clipPath>`); continue; }
+            // In a tilted view the tile is the part of it in front of the near plane, on the screen in path units. The edges of two
+            // tiles there are not on whole pixels, and a browser smooths the edge of each clip path, so a lighter line showed along
+            // them (#3321). A mask with sharp edges gives each pixel to one tile: a browser draws a clip path with smooth edges
+            // whatever its shape-rendering, but the shapes of a mask with theirs.
+            const q = (cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true)[0] ?? []).map(Math.round), xs = q.filter((_, i) => !(i & 1)), ys = q.filter((_, i) => i & 1);
+            // (The region of the mask is the box of the tile within the image, in path units.)
+            const mx = Math.max(Math.min(...xs, 1e9) - 1, -1), my = Math.max(Math.min(...ys, 1e9) - 1, -1);
+            const w = Math.max(Math.min(Math.max(...xs, 0) + 1, tr.width * Q + 1) - mx, 0), h = Math.max(Math.min(Math.max(...ys, 0) + 1, tr.height * Q + 1) - my, 0);
+            defs.push(`<mask id="${id}" mask-type="alpha" maskUnits="userSpaceOnUse" x="${mx}" y="${my}" width="${w}" height="${h}"><path shape-rendering="crispEdges" d="M${q.join(' ')}z"/></mask>`);
         }
     }
 
@@ -498,7 +505,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (L.type === 'raster') {
                     const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
                     const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
-                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}${tint}>${img}</g>`); continue; }
+                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" ${clipIds.get(it)}${alpha('opacity', opacity)}${tint}>${img}</g>`); continue; }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in 4 by 4 cells (8 by 8 with 3D terrain,
                     // so that the image follows the ground), each with the map of three of its corners and clipped by a nested
                     // <svg>, which uses the image in <defs>. A cell that reaches past the near plane is left out.
@@ -669,7 +676,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 // fill-translate and line-translate move the group (and its clip) by pixels of the screen.
                 const mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
-                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
+                body.push(`<g transform="matrix(${m.join(' ')})" ${clipIds.get(it)}${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
                 else if (d) body.push(`<path ${attrs.split('\n')[0]}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');

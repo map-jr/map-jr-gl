@@ -72,7 +72,7 @@ export function mergeSchemes(light: SVGParts, dark: SVGParts): {svg: string; dar
         }
         const nodes = parse(parts.body);
         const rename = (n: Node) => {
-            if (n.tag) n.open = n.open.replace(/( (?:clip-path|filter)="url\(#| href="#)([\w-]+)/g, (_, pre: string, id: string) => pre + (map.get(id) ?? id));
+            if (n.tag) n.open = n.open.replace(/( (?:clip-path|filter|mask)="url\(#| href="#)([\w-]+)/g, (_, pre: string, id: string) => pre + (map.get(id) ?? id));
             n.kids?.forEach(rename);
         };
         nodes.forEach(rename);

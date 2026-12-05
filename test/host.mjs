@@ -5763,6 +5763,28 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
     await page.close();
 }
 
+// A fill with fill-opacity 0.5 across the edges of tiles, in a server render with pitch 50: each pixel has the color of the fill on the
+// background, with no lighter line along the edges of the tiles (#3321; 963 lighter pixels before the fix) and no darker band where two tiles overlap.
+{
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        const style = {version: 8, sources: {g: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-60, -60], [-60, 60], [60, 60], [60, -60], [-60, -60]]]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#0000ff', 'fill-opacity': 0.5}}]};
+        const {svg} = await (await import('../dist/server.js')).renderToSVG({style, center: [0.3, 0.2], zoom: 4.3, bearing: 17, pitch: 50, width: 600, height: 400});
+        await page.setContent(`<body style="margin:0">${svg}</body>`);
+        const off = await page.evaluate(async png => {
+            const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            c.drawImage(bmp, 0, 0);
+            const d = c.getImageData(0, 0, bmp.width, bmp.height).data, out = {lighter: 0, darker: 0};
+            for (let i = 0; i < d.length; i += 4) { const s = d[i] + d[i + 1] - 254; if (s > 6) out.lighter++; else if (s < -6) out.darker++; }
+            return out;
+        }, (await page.screenshot()).toString('base64'));
+        check('first view: a translucent fill across the edges of tiles at pitch 50 has no lighter line and no darker band at the edges (#3321)',
+            off.lighter + off.darker <= 20, JSON.stringify(off));
+    } catch (e) { check('first view: a translucent fill across the edges of tiles at pitch 50: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // Images of `images` whose SVG defines the same id each draw with their own gradient in a first view (#3188): two maps on
 // one page (each with a red and a blue icon), and below them a first view of colorScheme 'auto' whose dark style draws
 // blue icons where the light one draws red ones, in a dark page.

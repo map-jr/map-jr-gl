@@ -166,6 +166,14 @@ test('mergeSchemes: definitions with one content share an id, and a definition o
     assert.equal(mergeSchemes(text('Bern', '#000000'), text('Berne', '#000000')).svg, '<svg><defs></defs><g font-family="a"><text x="1" y="2" fill="#000000" display="var(--map-jr-L,inline)">Bern</text><text x="1" y="2" fill="#000000" display="var(--map-jr-D,none)">Berne</text></g></svg>');
 });
 
+test('mergeSchemes: a mask of the dark scheme with the content of another id of the light scheme is referred to by that id (#3321)', () => {
+    // (A tilted view clips each tile with a mask. Here the dark scheme has one tile less, so its ids are one lower.)
+    const mask = (id: string, x: number) => `<mask id="${id}" mask-type="alpha"><path shape-rendering="crispEdges" d="M${x} 0 8 0 8 8z"/></mask>`;
+    const light = {open: '<svg>', defs: [mask('c0', 0), mask('c1', 4)], body: '<g mask="url(#c0)"><path d="M0 0h1" fill="#111111"/></g><g mask="url(#c1)"><path d="M0 0h2" fill="#111111"/></g>'};
+    const dark = {open: '<svg>', defs: [mask('c0', 4)], body: '<g mask="url(#c0)"><path d="M0 0h2" fill="#eeeeee"/></g>'};
+    assert.match(mergeSchemes(light, dark).svg, /<g mask="url\(#c1\)"><path d="M0 0h2" fill="var\(--map-jr-a,#111111\)"\/><\/g><\/svg>$/);
+});
+
 test('mergeSchemes: two long lists that differ in one place are compared, and a reference is renamed only in its attribute', () => {
     // 2500 labels are more than the lists that are compared in full: the equal start and end are pairs as they are.
     const labels = (fill: string, odd: string) => ({open: '<svg>', defs: [], body: `<g font-family="a">${Array.from({length: 2500}, (_, i) => `<text x="${i}" y="2" fill="${fill}">${i === 1200 ? odd : 'n' + i}</text>`).join('')}</g>`});
