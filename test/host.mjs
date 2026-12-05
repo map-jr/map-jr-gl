@@ -5763,6 +5763,35 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
     await page.close();
 }
 
+// A fill with fill-opacity 0.5 across the edges of tiles, in a server render without pitch (bearing 0 and 17) and with pitch 50:
+// each pixel has the color of the fill on the background, with no lighter line along the edges of the tiles (#3321; 999, 913 and
+// 963 lighter pixels before the fix) and no darker band where two tiles overlap.
+{
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        const style = {version: 8, sources: {g: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-60, -60], [-60, 60], [60, 60], [60, -60], [-60, -60]]]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#0000ff', 'fill-opacity': 0.5}}]};
+        const {renderToSVG} = await import('../dist/server.js'), off = {};
+        for (const [pitch, bearing] of [[0, 0], [0, 17], [50, 17]]) {
+            const {svg} = await renderToSVG({style, center: [0.3, 0.2], zoom: 4.3, bearing, pitch, width: 600, height: 400});
+            await page.setContent(`<body style="margin:0">${svg}</body>`);
+            // (Pixels lighter or darker than the most common color, which is the fill on the background.)
+            off[`pitch ${pitch} bearing ${bearing}`] = await page.evaluate(async png => {
+                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, count = new Map(), out = {lighter: 0, darker: 0};
+                for (let i = 0; i < d.length; i += 4) count.set(d[i] + d[i + 1], (count.get(d[i] + d[i + 1]) ?? 0) + 1);
+                const base = [...count].sort((a, b) => b[1] - a[1])[0][0];
+                for (let i = 0; i < d.length; i += 4) { const s = d[i] + d[i + 1] - base; if (s > 6) out.lighter++; else if (s < -6) out.darker++; }
+                return out;
+            }, (await page.screenshot()).toString('base64'));
+        }
+        check('first view: a translucent fill across the edges of tiles at pitch 0 and 50 has no lighter line and no darker band at the edges (#3321)',
+            Object.values(off).every(o => o.lighter + o.darker <= 20), JSON.stringify(off));
+    } catch (e) { check('first view: a translucent fill across the edges of tiles: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // Images of `images` whose SVG defines the same id each draw with their own gradient in a first view (#3188): two maps on
 // one page (each with a red and a blue icon), and below them a first view of colorScheme 'auto' whose dark style draws
 // blue icons where the light one draws red ones, in a dark page.

@@ -128,7 +128,7 @@ test('the two renders request each URL once and write a warning once', async () 
     try { html = (await renderFirstView({...view, style, colorScheme: 'auto', fetch: fetchOnce})).html; } finally { console.warn = warn; }
     assert.deepEqual(urls, ['https://example.com/square.geojson']);
     assert.equal(seen.filter(w => w.includes('E2434')).length, 1, seen.join('\n'));
-    assert.match(html, /<g data-layer="land">/);
+    assert.match(html, /<g data-layer="land"[ >]/);
 });
 
 test('renderElement and renderToSVG: the element has both schemes, and renderToSVG keeps the light one', async () => {

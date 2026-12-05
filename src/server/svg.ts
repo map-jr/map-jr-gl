@@ -227,6 +227,26 @@ export interface SVGScene {
  */
 const padOf = (m: number[]) => +(1 / (Math.hypot(m[0], m[1]) * Q || 1)).toFixed(3);
 
+/**
+ * A convex ring (`x, y` pairs) with each edge moved out by `d`. A corner moves along its miter, which is shortened to the
+ * normal of one edge where it would grow longer than four times `d`.
+ */
+function grow(q: number[], d: number): number[] {
+    const m = q.length / 2, out: number[] = [];
+    let area = 0;
+    for (let i = 0; i < m; i++) { const j = (i + 1) % m; area += q[i * 2] * q[j * 2 + 1] - q[j * 2] * q[i * 2 + 1]; }
+    const s = area > 0 ? 1 : -1, n = (i: number) => {
+        const j = (i + 1) % m, dx = q[j * 2] - q[i * 2], dy = q[j * 2 + 1] - q[i * 2 + 1], l = Math.hypot(dx, dy) || 1;
+        return [s * dy / l, -s * dx / l];
+    };
+    for (let i = 0; i < m; i++) {
+        const [ax, ay] = n((i + m - 1) % m), [bx, by] = n(i), k = 1 + ax * bx + ay * by;
+        const [ox, oy] = k > 0.125 ? [(ax + bx) / k, (ay + by) / k] : [bx, by];
+        out.push(q[i * 2] + ox * d, q[i * 2 + 1] + oy * d);
+    }
+    return out;
+}
+
 /** An SVG document in parts: the open tag of the root, each definition of `<defs>` (its open tag has the `id`), and the markup after `<defs>`. */
 export interface SVGParts {open: string; defs: string[]; body: string}
 
@@ -290,6 +310,17 @@ export function svgParts(s: SVGScene): SVGParts {
             defs.push(`<clipPath id="${id}">${tilt ? `<path d="M${q.map(Math.round).join(' ')}z"/>` : `<rect x="${x0 / Q}" y="${y0 / Q}" width="${(x1 - x0) / Q + pad}" height="${(y1 - y0) / Q + pad}"/>`}</clipPath>`);
         }
     }
+    // The clip of a tile that reaches one pixel past the tile, for a layer whose paths are opaque in a group with the
+    // opacity of the layer (see `wide` below): past its right and bottom edge, or in a tilted view past each edge.
+    const wideIds = new Map<RenderItem<TileIR | TileImage>, string>();
+    const wideClip = (it: RenderItem<TileIR | TileImage>) => {
+        let id = wideIds.get(it);
+        if (id) return id;
+        wideIds.set(it, id = 'w' + clipIds.get(it)!.slice(1));
+        const [x0, y0, x1, y1] = it.clip, pad = padOf(it.matrix);
+        defs.push(`<clipPath id="${id}">${tilt ? `<path d="M${grow(cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true)[0] ?? [], 2 * Q).map(Math.round).join(' ')}z"/>` : `<rect x="${x0 / Q}" y="${y0 / Q}" width="${(x1 - x0) / Q + pad}" height="${(y1 - y0) / Q + pad}"/>`}</clipPath>`);
+        return id;
+    };
 
     // A symbol on the ground of a tilted map (`Placed.frame`) is drawn with its frame about its center, and others turn by their angle.
     const turn = (x: number, y: number, a: number, f?: number[]) => f
@@ -493,6 +524,13 @@ export function svgParts(s: SVGScene): SVGParts {
         else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}${tint}/>`);
         // With 3D terrain: the triangles of the raster tiles of the layer with their distance from the camera, drawn after the tiles from the farthest.
         const ground: [number, string][] = [];
+        // A fill or line layer whose paths all have one opacity, and whose features do not blend with each other, draws its
+        // paths opaque in the group of the layer, which has the opacity, and each tile reaches one pixel under its
+        // neighbors (`wideClip`). The clips of two tiles then cover their shared edge, with no lighter line along it (#3321), and
+        // what two tiles draw twice there is not darker. `wide` is the opacity text of the paths, or null when one differs.
+        let wide: string | null | undefined;
+        const wideAt = body.length, wideLines = lines.length, tiles: [number, RenderItem<TileIR | TileImage>][] = [], lineKeys = new Set<string>();
+        const one = (a: string) => { wide = wide === undefined || wide === a ? a : null; };
                 for (const it of s.items.get(L.source!) ?? []) {
             if ('href' in it.tile) {
                 if (L.type === 'raster') {
@@ -611,6 +649,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     const pat = dash ? dash.map(d => d * Math.max(w, 0.5)) : [], da = dash ? ` stroke-dasharray="${pat.map(num).join(' ')}"` : '';
                     const sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(w)}"${alpha('stroke-opacity', a * Math.min(1, w))}`;
                     if (b.progress && L.ramp) {
+                        wide = null;
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
                         // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces
                         // are drawn in the order of the gradient. A piece of a smooth gradient after the first starts a line width
@@ -657,18 +696,23 @@ export function svgParts(s: SVGScene): SVGParts {
                     // where they overlap, as the map blends each feature (#3311). A fill-extrusion layer keeps one path: the map draws
                     // each pixel of its layer once (stencil). `\n` and the feature end the key and are cut off below.
                     const own = fill && a < 1 && L.type === 'fill' && (lap ??= overlaps(b))[f];
+                    if (own || outline) wide = null;
+                    one(num(fill ? a : a * Math.min(1, w)));
                     const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}${own ? '\n' + f : ''}`
                         : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
                     const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
                     if (cap?.e) { const k2 = sk(col, a); groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
+                    // (Lines of two looks can cross, and the map blends them there.)
+                    if (!fill) { lineKeys.add(key); if (cap?.e) lineKeys.add('cap'); }
                 }
                 if (!groups.size && !gp.length) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                 // fill-translate and line-translate move the group (and its clip) by pixels of the screen.
                 const mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
+                tiles.push([body.length, it]);
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
                 else if (d) body.push(`<path ${attrs.split('\n')[0]}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
@@ -677,6 +721,18 @@ export function svgParts(s: SVGScene): SVGParts {
         }
         // (From the farthest, so that a ridge near the camera hides the ground behind it, as the depth buffer of the map does.)
         if (ground.length) body.push(`<g${alpha('opacity', opacity)}${tint}>${ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join('')}</g>`);
+        if (wide != null && lineKeys.size < 2 && (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion')) {
+            const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide), mark = marks[marks.length - 1];
+            for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipIds.get(it)})`, `url(#${wideClip(it)})`);
+            if (at) {
+                for (let i = wideAt; i < body.length; i++) body[i] = body[i].replace(at, '');
+                for (let i = wideLines; i < lines.length; i++) lines[i][1] = lines[i][1].replace(at, '');
+                mark[2] = alpha('opacity', +wide * +(/^ opacity="([^"]*)"/.exec(mark[2] ?? '')?.[1] ?? 1)) + (mark[2] ?? '').replace(/^ opacity="[^"]*"/, '');
+                // (In a tilted view Chromium without a GPU took about 8 times as long to draw a group with opacity whose paths reach far
+                // past the image, unless the group starts with an empty rectangle of the image: measured in #3321.)
+                if (tilt) body[wideAt] = `<rect width="${tr.width}" height="${tr.height}" fill="none"/>` + body[wideAt];
+            }
+        }
     }
     // The clips of the two triangles of a cell on 3D terrain (see above), 0.03 of the cell larger on their long side.
     if (tr.heightAt) defs.push('<clipPath id="t0"><path d="M-.03-.03H1.06L-.03 1.06z"/></clipPath>', '<clipPath id="t1"><path d="M1.03 1.03H-.06L1.03-.06z"/></clipPath>');
