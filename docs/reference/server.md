@@ -500,7 +500,7 @@ These parts differ from the map:
 |---|---|
 | The atmosphere | One radial gradient, with the colors of the map averaged around the globe. The map draws it lighter on the side of the sun. |
 | The atmosphere in a view with pitch where the horizon passes behind the camera (from about zoom 6 at a pitch of 60) | Not drawn. |
-| The sky | Not drawn: on the globe the render draws the atmosphere and no sky. The map draws the sky there from the edge of the sphere, where a ray passes through the atmosphere, with the opacity 1 - `atmosphere-blend`. |
+| The sky | Not drawn, because the render draws the atmosphere instead. The map draws the sky from the edge of the sphere with the opacity 1 - `atmosphere-blend`. |
 | Raster tiles | They end at 85.05° north and south, and the background shows past that. The map draws the edge of a tile on to the pole. |
 | A fill with `fill-outline-color` | The outline is also drawn along the horizon, where the render closes the fill. |
 | A line with a round or square `line-cap`, at the horizon | The cap reaches past the edge of the globe. |

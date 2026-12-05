@@ -200,3 +200,12 @@ test('the atmosphere of the dark scheme of a first view with colorScheme auto re
     assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^}]*url\(#/);
     assert.ok(refs.length >= 2 && refs.every(r => ids.has(r)), `references ${refs.join(', ')}; ids ${[...ids].join(', ')}`);
 });
+
+test('on the globe the render draws the atmosphere and no sky, and in Mercator with pitch the sky', async () => {
+    const sky = (projection: string) => ({...style(projection), sky: {'sky-color': '#00f', 'atmosphere-blend': 1}});
+    const view = {center: [0, 20] as [number, number], zoom: 1, pitch: 80, maxPitch: 85, width: W, height: H};
+    const globe = (await renderToSVG({...view, style: sky('globe')})).svg, flat = (await renderToSVG({...view, zoom: 5, style: sky('mercator')})).svg;
+    assert.doesNotMatch(globe, /id="sky"/);
+    assert.match(globe, /<radialGradient id="atmosphere">/);
+    assert.match(flat, /<linearGradient id="sky"/);
+});
