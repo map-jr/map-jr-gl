@@ -31,7 +31,7 @@ export const variantName = (name: string, templates: Record<string, string[]> | 
 };
 
 export function parseSVG(svg: string): {viewBox: string | null; inner: string} {
-    const m = /^\s*(?:<\?xml[^>]*>\s*)?<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg);
+    const m = /^\s*(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^[>]*(?:\[[\s\S]*?\])?\s*>)\s*)*<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg);
     if (!m) throw new Error('Marker template must be a single <svg> element');
     return {viewBox: /viewBox\s*=\s*["']([^"']+)["']/.exec(m[1])?.[1] ?? null, inner: m[2]};
 }
@@ -41,7 +41,7 @@ export function parseSVG(svg: string): {viewBox: string | null; inner: string} {
  * attributes, each 24 when it is missing, is not a positive number of pixels (no unit or `px`), or is a percentage.
  */
 export function svgSize(svg: string): [number, number] {
-    const root = /<svg\b[^>]*>/i.exec(svg)?.[0] ?? '', box = /\sviewBox\s*=\s*["']\s*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(root);
+    const root = /<svg\b[^>]*>/i.exec(svg.replace(/<!--[\s\S]*?-->/g, ''))?.[0] ?? '', box = /\sviewBox\s*=\s*["']\s*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(root);
     const length = (k: string) => +(new RegExp(`\\s${k}\\s*=\\s*["']?\\s*([\\d.]+)(?:px)?\\s*(?=["'\\s/>])`).exec(root)?.[1] ?? 0) || 24;
     return box ? [+box[1], +box[2]] : [length('width'), length('height')];
 }
