@@ -1376,5 +1376,9 @@ test('parseSVG skips a long prolog in linear time (#3234)', () => {
     time(500);
     const small = Math.max(time(2000), 1), big = time(16000);
     assert.ok(big < small * 8 * 4, `16000 comments took ${big} ms, 2000 took ${small} ms`);
+    const open = (n: number) => { const t = performance.now(); svgSize('<!--'.repeat(n)); return performance.now() - t; };
+    open(500);
+    const so = Math.max(open(2000), 1), bo = open(16000);
+    assert.ok(bo < so * 8 * 4, `16000 unclosed comments took ${bo} ms, 2000 took ${so} ms`);
     assert.match(sizedSVG('<!--a-->'.repeat(5000) + '<svg width="9" height="9"></svg>', 2, 2), /width="2"/);
 });

@@ -56,8 +56,21 @@ export function parseSVG(svg: string): {viewBox: string | null; inner: string} {
  * The display size of an SVG document in CSS pixels: the size of its `viewBox`, or else its `width` and `height`
  * attributes, each 24 when it is missing, is not a positive number of pixels (no unit or `px`), or is a percentage.
  */
+/** The text without its comments, in linear time. A comment that does not end drops the rest of the text. */
+const withoutComments = (svg: string) => {
+    let out = '', i = 0;
+    for (;;) {
+        const a = svg.indexOf('<!--', i);
+        if (a < 0) return out + svg.slice(i);
+        out += svg.slice(i, a);
+        const b = svg.indexOf('-->', a + 4);
+        if (b < 0) return out;
+        i = b + 3;
+    }
+};
+
 export function svgSize(svg: string): [number, number] {
-    const root = /<svg\b[^>]*>/i.exec(svg.replace(/<!--[\s\S]*?-->/g, ''))?.[0] ?? '', box = /\sviewBox\s*=\s*["']\s*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(root);
+    const root = /<svg\b[^>]*>/i.exec(withoutComments(svg))?.[0] ?? '', box = /\sviewBox\s*=\s*["']\s*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(root);
     const length = (k: string) => +(new RegExp(`\\s${k}\\s*=\\s*["']?\\s*([\\d.]+)(?:px)?\\s*(?=["'\\s/>])`).exec(root)?.[1] ?? 0) || 24;
     return box ? [+box[1], +box[2]] : [length('width'), length('height')];
 }
