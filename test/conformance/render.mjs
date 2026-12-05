@@ -19,15 +19,11 @@
 // The tests come from a checkout of maplibre/maplibre-gl-js at .cache/maplibre-gl-js (cloned on first use, not vendored).
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
-import {execSync} from 'node:child_process';
-import {existsSync, readFileSync, readdirSync, statSync, mkdirSync, writeFileSync} from 'node:fs';
-import http from 'node:http';
+import {existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {chromiumOptions, isPinnedBuild, pinnedRevision} from '../launch.mjs';
-import {ensureCheckout} from './maplibre-checkout.mjs';
+import {root, fixtureSet, listTests, serveFixtures, ensureFonts} from './render-fixtures.mjs';
 import {summarize, loadExpectations, report, changes, skipReason, compareWithTracked, linesToWrite} from './render-summary.mjs';
-import {ensureFixtures} from './mvt-fixtures.mjs';
-import {ensureFontsource} from './fontsource.mjs';
 import {compareImages, encodePng, flipRows, passLines} from './render-compare.mjs';
 
 // An option that this script does not know, or --list without --filter, stops here instead of starting the full run of
@@ -40,42 +36,15 @@ if (unknown.length || (process.argv.includes('--list') && !process.argv.some(a =
     console.error(usage);
     process.exit(process.argv.includes('--help') && unknown.length === 1 ? 0 : 2);
 }
-const root = path.resolve(import.meta.dirname, '../..'), repo = ensureCheckout();
+const {repo, testsDir, assets, fixtures} = fixtureSet();
 const arg = name => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const filter = arg('filter') ? new RegExp(arg('filter')) : null, limit = +(arg('limit') ?? Infinity), saveDir = arg('save');
-const testsDir = path.join(repo, 'test/integration/render/tests'), assets = path.join(repo, 'test/integration/assets');
-// The tiles of the real-world tests, which MapLibre's harness serves on port 2901 (#665); null when they could not be fetched.
-const fixtures = ensureFixtures();
 // The library that draws: this library's compat entry, or MapLibre GL JS with --maplibre (#3130).
 const engine = process.argv.includes('--maplibre') ? 'maplibre-gl' : 'map-jr-gl';
 const maplibreDist = path.join(root, 'node_modules/maplibre-gl/dist');
-
-// Serves this library's build, the tests' assets (what their styles call local://) and the expected images.
-const types = {'.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.pbf': 'application/x-protobuf', '.mvt': 'application/x-protobuf', '.geojson': 'application/json', '.html': 'text/html'};
-const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://x'), p = decodeURIComponent(url.pathname);
-    const file = p.startsWith('/dist/') ? path.join(root, p) : p.startsWith('/maplibre-gl/') ? path.join(maplibreDist, p.slice(13)) : p.startsWith('/fonts/') ? path.join(fontDir, p.slice(7)) : p.startsWith('/tests/') ? path.join(testsDir, p.slice(7)) : p.startsWith('/mvt-fixtures/') && fixtures ? path.join(fixtures, p.slice(14)) : p === '/' ? null : path.join(assets, p);
-    if (!file) { res.writeHead(200, {'content-type': 'text/html'}); return res.end('<body style="margin:0;background:#fff"><div id="map"></div>'); }
-    // A style or a TileJSON file of the assets names MapLibre's test servers (local://, port 2900, and port 2901 for the
-    // tiles of @mapbox/mvt-fixtures): they get this server.
-    try { let body = readFileSync(file); if (file.startsWith(assets) && file.endsWith('.json')) body = body.toString().replaceAll('local://', origin + '/').replaceAll('http://localhost:2900', origin).replaceAll('http://localhost:2901', origin + '/mvt-fixtures'); res.writeHead(200, {'content-type': types[path.extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*'}); res.end(body); } catch { res.writeHead(p.includes('/sparse204/') ? 204 : 404, {'access-control-allow-origin': '*'}); res.end(); } // (204 for those tiles, as the test server of MapLibre answers)
-}).listen(0);
-const origin = `http://localhost:${server.address().port}`;
-
-// MapLibre's tests draw text from glyph files for Open Sans and Noto Sans. This renderer uses web fonts, so the same
-// typefaces are fetched once and handed to each test's style; otherwise every test with a label would differ by font.
-const fontDir = path.join(root, '.cache/fonts');
-const fontFiles = {'open-sans.woff2': 'https://fonts.gstatic.com/s/opensans/v44/memvYaGs126MiZpBA-UvWbX2vVnXBbObj2OVTS-muw.woff2', 'noto-sans.woff2': 'https://fonts.gstatic.com/s/notosans/v42/o-0mIpQlx3QUlC5A4PNB6Ryti20_6n1iPHjcz6L1SoM-jCpoiyD9A-9a6VI.woff2'};
-mkdirSync(fontDir, {recursive: true});
-// The packages of @fontsource that the font-faces tests name with local://fonts/<package>/files/<file> (#2701).
-ensureFontsource();
-for (const [name, url] of Object.entries(fontFiles)) {
-    if (existsSync(path.join(fontDir, name))) continue;
-    try { execSync(`curl -sfL -o "${path.join(fontDir, name)}" "${url}"`); } catch { console.warn(`Could not fetch ${name}; text will be drawn in a fallback font`); }
-}
-const fontFaces = {};
-if (existsSync(path.join(fontDir, 'open-sans.woff2'))) for (const n of ['Open Sans Semibold', 'Open Sans Bold', 'Open Sans Regular']) fontFaces[n] = `${origin}/fonts/open-sans.woff2`;
-if (existsSync(path.join(fontDir, 'noto-sans.woff2'))) for (const n of ['Noto Sans Regular', 'Noto Sans Latin']) fontFaces[n] = `${origin}/fonts/noto-sans.woff2`;
+// The fixtures, their server and the fonts are in render-fixtures.mjs, which render-server.mjs shares (#3301).
+const {server, origin} = serveFixtures();
+const fontFaces = ensureFonts(origin);
 
 // The custom layers of the operation addCustomLayer are classes of MapLibre's harness (customLayerImplementations in
 // render.test.ts). They are read from the checkout and made JavaScript here, so that this repository has no copy (#666).
@@ -85,15 +54,7 @@ if (layerStart < 0 || layerEnd < 2) throw new Error('[map-jr-gl] render.mjs: ren
 const {transformSync} = createRequire(import.meta.url)('esbuild');
 const customLayers = transformSync(harness.slice(layerStart, layerEnd) + '\nwindow.customLayerImplementations = customLayerImplementations;', {loader: 'ts'}).code;
 
-const tests = [];
-const walk = dir => {
-    for (const name of readdirSync(dir).sort()) {
-        const p = path.join(dir, name);
-        if (!statSync(p).isDirectory()) continue;
-        if (existsSync(path.join(p, 'style.json'))) tests.push(path.relative(testsDir, p)); else walk(p);
-    }
-};
-walk(testsDir);
+const tests = listTests();
 const selected = tests.filter(t => !filter || filter.test(t)).slice(0, limit);
 
 const {chromium} = createRequire(import.meta.url)('playwright');
