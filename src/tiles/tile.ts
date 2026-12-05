@@ -820,11 +820,6 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
     return tessellateLine(b, groups);
 }
 
-/**
- * Coordinates in halves of a tile unit, rounded and clamped to int16: 4 bytes a point, as whole units. A line needs no
- * more: MapLibre GL JS rounds every vertex of a GeoJSON tile, where a line is clipped too, to whole units of a tile 8192
- * wide.
- */
 /** Whether a number of `c` is not whole (`c.some(t => t % 1)`, in a loop: it runs for each fill layer of each tile). */
 function fractional(c: number[]): boolean {
     for (let i = 0; i < c.length; i++) if (c[i] % 1) return true;
@@ -838,6 +833,11 @@ function rounded(c: number[]): Int16Array {
     return out;
 }
 
+/**
+ * Coordinates in halves of a tile unit, rounded and clamped to int16: 4 bytes a point, as whole units. A line needs no
+ * more: MapLibre GL JS rounds every vertex of a GeoJSON tile, where a line is clipped too, to whole units of a tile 8192
+ * wide.
+ */
 function halves(c: number[]): Int16Array {
     const out = new Int16Array(c.length);
     for (let i = 0; i < c.length; i++) { const t = Math.round(c[i] * 2); out[i] = t < -32768 ? -32768 : t > 32767 ? 32767 : t; }
