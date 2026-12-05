@@ -142,3 +142,14 @@ test('renderElement labels the first view with Map.Title of the locale of the de
     assert.match(await renderElement(d, {width: 300, height: 200}), /aria-label="Karte"/);
     assert.match(await renderElement(d, {width: 300, height: 200, label: 'Hotels'}), /aria-label="Hotels"/);
 });
+
+test('a controls item without a key is left out with a warning (#3241)', () => {
+    const warn = console.warn, seen: string[] = [];
+    console.warn = (m: string) => { seen.push(m); };
+    try {
+        const html = controlsMarkup(base({controls: [{position: 'top-right'} as any, navigation()]}));
+        assert.match(html, /map-jr-ctrl-zoom-in/);
+    } finally { console.warn = warn; }
+    assert.equal(seen.length, 1);
+    assert.match(seen[0], /^\[map-jr-gl\] E3241 first view: an item of "controls" has no "key"/);
+});
