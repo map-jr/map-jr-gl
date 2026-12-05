@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error (a plain module of the agent tools, without types)
-import {headState} from '../../scripts/agents/prs.mjs';
+import {headState, outOfQueue} from '../../scripts/agents/prs.mjs';
 
 type Job = {name: string, status: string, conclusion: string | null};
 const done = (name: string, conclusion = 'success'): Job => ({name, status: 'completed', conclusion});
@@ -41,4 +41,14 @@ test('prs: a failed or cancelled job, or a finished run without a gating job, is
     assert.equal(headState('abc', api([{id: 1, status: 'completed'}], [done('changes'), done('checks', 'failure'), done('render'), ...parts.map(p => done(p, p.endsWith('worker') ? 'cancelled' : 'success'))])).text,
         'failed: checks, browser-interact-worker, browser-host-worker');
     assert.equal(headState('abc', api([{id: 1, status: 'completed'}], [])).text, 'failed: checks, browser-*, render');
+});
+
+test('prs: a green pull request with auto-merge on that stays out of the queue for 30 minutes is reported (#3287)', () => {
+    const now = Date.parse('2026-12-05T18:00:00Z'), at = (t: string, event: string) => ({event, created_at: `2026-12-05T${t}:00Z`});
+    // The fault: #3287 was green with auto-merge on and never entered the queue for 7 hours.
+    assert.equal(outOfQueue([at('10:00', 'auto_merge_enabled')], '2026-12-05T11:00:00Z', now), 420);
+    assert.equal(outOfQueue([at('10:00', 'auto_merge_enabled'), at('11:05', 'added_to_merge_queue')], '2026-12-05T11:00:00Z', now), 0, 'in the queue');
+    assert.equal(outOfQueue([at('10:00', 'auto_merge_enabled')], '2026-12-05T17:40:00Z', now), 0, 'green for 20 minutes');
+    assert.equal(outOfQueue([at('10:00', 'added_to_merge_queue'), at('17:45', 'removed_from_merge_queue')], '2026-12-05T11:00:00Z', now), 0, 'dropped 15 minutes ago');
+    assert.equal(outOfQueue([at('10:00', 'added_to_merge_queue'), at('17:20', 'removed_from_merge_queue'), at('17:21', 'commented')], '2026-12-05T11:00:00Z', now), 40, 'other events do not count');
 });
