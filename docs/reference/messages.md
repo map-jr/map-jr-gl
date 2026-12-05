@@ -2103,6 +2103,14 @@ server render: the server render draws a fill-extrusion layer as its flat footpr
 server render: the image source "<source>" is not drawn, because the request for <url> found no image (HTTP 404 or 204). Check the "url" of the source.
 ```
 
+## E3206
+
+`Warning` `Server renderer`
+
+```text
+server render: the font URLs <urls> has no @font-face in the first view. Give an absolute http:, https: or data: URL whose host is in "allowHosts", and at most 64 fonts. The labels use the fallback font until the map loads it.
+```
+
 ## E3208
 
 `Warning` `Server renderer`
