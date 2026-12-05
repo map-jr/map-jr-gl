@@ -525,7 +525,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const k in next) if (k !== 'glyphs' && !descriptionFields.has(k)) k === 'extend' ? warn(10524) : warn(524, k);
         if (next.controls !== before?.controls) {
             const keys = new Set<string>();
-            for (const {key} of next.controls ?? []) { if (keys.has(key)) key.startsWith('custom:') ? warn(1195, key.slice(7), 'c') : warn(1195, key.slice(0, key.indexOf('{'))); keys.add(key); }
+            for (const {key} of (next.controls ?? []).filter(c => typeof c?.key === 'string')) { if (keys.has(key)) key.startsWith('custom:') ? warn(1195, key.slice(7), 'c') : warn(1195, key.slice(0, key.indexOf('{'))); keys.add(key); }
         }
         if (next.sprite !== before?.sprite && next.sprite != null && !(Array.isArray(next.sprite) && next.sprite.every(s => typeof s?.id === 'string' && typeof s.url === 'string'))) warn(55, JSON.stringify(next.sprite));
         if (next.interactive && typeof next.interactive === 'object' && next.interactive !== before?.interactive) for (const k in next.interactive) { const v = (next.interactive as Record<string, unknown>)[k]; if (!gestureNames.includes(k)) warn(2412, k); else if (typeof v !== 'boolean') warn(2412, k, 'v'); }
