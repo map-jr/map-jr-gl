@@ -433,7 +433,6 @@ has no \`code\`. Test the field and not the text, because the text differs betwe
 A code stays the same in later versions. When a message is removed, its section stays here with the version after which
 it was removed, and the code is not used again.
 
-<!-- scripts/messages.mjs writes this page. The sections are in the order of the last two digits of the code, so that two pull requests that each add a code do not conflict (#3257); the docs site shows them in the order of the codes. -->
 ${START}
 ${[...sections].sort((a, b) => pageOrder(a[0], b[0])).map(x => x[1]).join('\n\n')}
 ${END}
