@@ -768,10 +768,11 @@ export function svgParts(s: SVGScene): SVGParts {
                 for (let i = wideAt; i < body.length; i++) body[i] = body[i].replace(at, '');
                 for (let i = wideLines; i < lines.length; i++) lines[i][1] = lines[i][1].replace(at, '');
                 mark[2] = alpha('opacity', +wide * +(/^ opacity="([^"]*)"/.exec(mark[2] ?? '')?.[1] ?? 1)) + (mark[2] ?? '').replace(/^ opacity="[^"]*"/, '');
-                // (In a tilted view Chromium without a GPU took about 8 times as long to draw a group with opacity whose paths reach far
-                // past the image, unless the group starts with an empty rectangle of the image: measured in #3321.)
-                if (tilt) body[wideAt] = `<rect width="${tr.width}" height="${tr.height}" fill="none"/>` + body[wideAt];
             }
+            // In a tilted view Chromium without a GPU drew a group with opacity over the wide clips, whose paths reach far past the
+            // image, with blocks of 256 pixels in wrong colors, and took about 8 times as long, unless the group starts with an empty
+            // rectangle of the image (measured in #3321 and its review). (`body.length > wideAt`: the layer drew something.)
+            if (tilt && mark[2] && body.length > wideAt) body[wideAt] = `<rect width="${tr.width}" height="${tr.height}" fill="none"/>` + body[wideAt];
         }
     }
     // The clips of the two triangles of a cell on 3D terrain (see above), 0.03 of the cell larger on their long side.

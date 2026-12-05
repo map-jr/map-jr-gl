@@ -35,6 +35,25 @@ test('svg: a tilted view grows the clip of each tile by its edges, and keeps the
     assert.ok(area(w) > area(c), `${w} is larger than ${c}`);
 });
 
+test('svg: in a tilted view a layer group of wide clips with an opacity starts with an empty rectangle of the image, also when its paths are opaque', async () => {
+    // (Without it, Chromium without a GPU drew blocks of 256 pixels in wrong colors; #3321.)
+    for (const paint of [{'fill-opacity': 0.5}, {'fill-opacity': 1, 'fill-layer-opacity': 0.3}]) {
+        const svg = await svgOf([box(0, 0, 60)], {type: 'fill', paint: {'fill-color': '#0000ff', ...paint}}, {pitch: 50, bearing: 17}), g = layerOf(svg);
+        assert.match(g, /^<g data-layer="f" opacity="[\d.]+"><rect width="300" height="200" fill="none"\/><g [^>]*clip-path="url\(#w0\)"/, JSON.stringify(paint) + ': ' + g.slice(0, 200));
+    }
+    const opaque = layerOf(await svgOf([box(0, 0, 60)], {type: 'fill', paint: {'fill-color': '#0000ff'}}, {pitch: 50, bearing: 17}));
+    assert.match(opaque, /^<g data-layer="f"><g /);
+});
+
+test('svg: a tilted layer whose features in the tiles of the view are all off the image writes no "undefined"', async () => {
+    for (let lon = -40; lon <= 40; lon += 2) for (let lat = -30; lat <= 30; lat += 4) {
+        const r = 0.3, ring = [[lon - r, lat - r], [lon - r, lat + r], [lon + r, lat + r], [lon + r, lat - r], [lon - r, lat - r]];
+        const {svg} = await renderToSVG({center: [0.3, 0.2], zoom: 4.3, pitch: 60, bearing: 17, width: 600, height: 400, style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'Polygon', coordinates: [ring]}}},
+            layers: [{id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#00f', 'fill-opacity': 0.5}}]}} as any);
+        assert.doesNotMatch(svg, /undefined/, `${lon} ${lat}`);
+    }
+});
+
 test('svg: a fill whose features have their own opacity keeps a translucent path for each and the clip of the tile', async () => {
     const g = layerOf(await svgOf([box(-20, 0, 10, 0.3), box(20, 0, 10, 0.6)], {type: 'fill', paint: {'fill-color': '#0000ff', 'fill-opacity': ['get', 'o']}}));
     assert.match(g, /^<g data-layer="f">/);
