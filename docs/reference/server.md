@@ -431,6 +431,9 @@ labels of the first view are where the map draws them when it takes over. These 
 | Lines | Each line has its `line-width` and its dashes in pixels over its whole length. The map draws a line thinner where it is farther from the camera. |
 | Raster tiles | Each tile is drawn in 4 by 4 cells, and each cell has one affine transform. Near the camera, a line of the image can bend at the edge of a cell, and a gap of the background can show between cells. |
 | Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
+| The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
+
+A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`) or the atmosphere.
 
 ## `renderFirstView`
 
