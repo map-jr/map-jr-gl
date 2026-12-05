@@ -1364,3 +1364,21 @@ test('transform: a drag through a pitch of 90 has no frame in which the ground i
     t.elevation = 10000; t.set(undefined, undefined, undefined, 90);
     assert.ok(spread() > 1e-5, 'pitch 90 with a center above the ground');
 });
+
+test('sizedSVG accepts a comment, an XML declaration and a DOCTYPE before the svg element (#3234)', () => {
+    for (const head of ['<!-- a -->', '<?xml version="1.0"?>\n<!-- a -->\n', '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">', '<!-- <svg width="1"> -->']) {
+        assert.match(sizedSVG(head + '<svg width="9" height="9"><rect/></svg>', 18, 18), /width="18" height="18" viewBox="0 0 9 9"><rect\/><\/svg>$/);
+    }
+});
+
+test('parseSVG skips a long prolog in linear time (#3234)', () => {
+    const time = (n: number) => { const t = performance.now(); assert.throws(() => sizedSVG('<!--a-->'.repeat(n) + 'x', 1, 1)); return performance.now() - t; };
+    time(500);
+    const small = Math.max(time(2000), 1), big = time(16000);
+    assert.ok(big < small * 8 * 4, `16000 comments took ${big} ms, 2000 took ${small} ms`);
+    const open = (n: number) => { const t = performance.now(); svgSize('<!--'.repeat(n)); return performance.now() - t; };
+    open(500);
+    const so = Math.max(open(2000), 1), bo = open(16000);
+    assert.ok(bo < so * 8 * 4, `16000 unclosed comments took ${bo} ms, 2000 took ${so} ms`);
+    assert.match(sizedSVG('<!--a-->'.repeat(5000) + '<svg width="9" height="9"></svg>', 2, 2), /width="2"/);
+});

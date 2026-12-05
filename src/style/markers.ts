@@ -30,8 +30,24 @@ export const variantName = (name: string, templates: Record<string, string[]> | 
     return slots ? [image, ...slots.map(s => given.find(g => g.startsWith(s + '='))?.slice(s.length + 1) ?? String(properties[s] ?? '').replaceAll(VARIANT, ''))].join(VARIANT) : image;
 };
 
+/** The index after a DOCTYPE that starts at `i` (with its internal subset in brackets), or 0 when it does not end. */
+const doctypeEnd = (svg: string, i: number) => {
+    const gt = svg.indexOf('>', i), open = svg.indexOf('[', i), subset = open >= 0 && open < gt;
+    const close = subset ? svg.indexOf(']', open) : -1, end = subset ? (close >= 0 ? svg.indexOf('>', close) : -1) : gt;
+    return end + 1;
+};
+
 export function parseSVG(svg: string): {viewBox: string | null; inner: string} {
-    const m = /^\s*(?:<\?xml[^>]*>\s*)?<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg);
+    // Skip the prolog (processing instructions, comments, a DOCTYPE) with `indexOf`, so that the time stays linear on untrusted input.
+    let i = 0;
+    for (;;) {
+        while (i < svg.length && svg.charCodeAt(i) <= 32) i++;
+        const end = svg.startsWith('<?', i) ? svg.indexOf('?>', i + 2) + 2 : svg.startsWith('<!--', i) ? svg.indexOf('-->', i + 4) + 3 : svg.startsWith('<!DOCTYPE', i) ? doctypeEnd(svg, i) : -1;
+        if (end === -1) break;
+        if (end < 3) throw new Error('Marker template must be a single <svg> element');
+        i = end;
+    }
+    const m = /^<svg\b([^>]*)>([\s\S]*)<\/svg>\s*$/.exec(svg.slice(i));
     if (!m) throw new Error('Marker template must be a single <svg> element');
     return {viewBox: /viewBox\s*=\s*["']([^"']+)["']/.exec(m[1])?.[1] ?? null, inner: m[2]};
 }
@@ -40,8 +56,21 @@ export function parseSVG(svg: string): {viewBox: string | null; inner: string} {
  * The display size of an SVG document in CSS pixels: the size of its `viewBox`, or else its `width` and `height`
  * attributes, each 24 when it is missing, is not a positive number of pixels (no unit or `px`), or is a percentage.
  */
+/** The text without its comments, in linear time. A comment that does not end drops the rest of the text. */
+const withoutComments = (svg: string) => {
+    let out = '', i = 0;
+    for (;;) {
+        const a = svg.indexOf('<!--', i);
+        if (a < 0) return out + svg.slice(i);
+        out += svg.slice(i, a);
+        const b = svg.indexOf('-->', a + 4);
+        if (b < 0) return out;
+        i = b + 3;
+    }
+};
+
 export function svgSize(svg: string): [number, number] {
-    const root = /<svg\b[^>]*>/i.exec(svg)?.[0] ?? '', box = /\sviewBox\s*=\s*["']\s*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(root);
+    const root = /<svg\b[^>]*>/i.exec(withoutComments(svg))?.[0] ?? '', box = /\sviewBox\s*=\s*["']\s*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(root);
     const length = (k: string) => +(new RegExp(`\\s${k}\\s*=\\s*["']?\\s*([\\d.]+)(?:px)?\\s*(?=["'\\s/>])`).exec(root)?.[1] ?? 0) || 24;
     return box ? [+box[1], +box[2]] : [length('width'), length('height')];
 }
