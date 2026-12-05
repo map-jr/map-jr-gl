@@ -2203,6 +2203,22 @@ server render: the view needs more than the "maxTiles" of <maxTiles> tiles from 
 setTransformCameraUpdate: the function <bad>. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.
 ```
 
+## E3280
+
+`Warning` `Main API`
+
+`Production build`
+
+```text
+[map-jr-gl] E3280 https://map-jr.org/e/3280
+```
+
+`Development build`
+
+```text
+controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().
+```
+
 ## E3306
 
 `Warning` `Both entries`
