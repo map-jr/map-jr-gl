@@ -410,7 +410,8 @@ try {
         const seen = {};
         for (const scheme of ['light', 'dark']) {
             const p = await browser.newPage({viewport: {width: 400, height: 1700}, colorScheme: scheme, javaScriptEnabled: false});
-            await p.setContent(`<body style="margin:0">${boxes.map(([c, v]) => `<div class="${c}"><div style="position:relative;width:300px;height:120px;margin-bottom:10px">${v}</div></div>`).join('')}</body>`);
+            // (The page has an unlayered reset, as Tailwind preflight and normalize.css have: it must not change which scheme a control shows.)
+            await p.setContent(`<style>button{background-color:transparent;background-image:none}*,::before,::after{border:0 solid}</style><body style="margin:0">${boxes.map(([c, v]) => `<div class="${c}"><div style="position:relative;width:300px;height:120px;margin-bottom:10px">${v}</div></div>`).join('')}</body>`);
             // `d` for light text on a dark group of buttons, `l` for dark text on a light one, `x` for a mix.
             seen[scheme] = await p.evaluate(() => [...document.body.children].map(el => {
                 const lum = css => { const m = css.match(/[\d.]+/g).map(Number); return (m[0] + m[1] + m[2]) / 3; };
