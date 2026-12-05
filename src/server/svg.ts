@@ -122,6 +122,11 @@ export interface SVGScene {
     tr: Transform;
     layers: CompiledLayer[];
     items: Map<string, RenderItem<TileIR | TileImage>[]>;
+    /**
+     * The image, video and canvas sources by id: the image with a map from the unit square to the screen for each copy of
+     * the world that shows it, or what the SVG does not draw (for the warning of `skipped`).
+     */
+    pictures?: Map<string, {href: string; m: number[][]} | string>;
     labels: Placed[];
     /** Sprite sheet for icons; `image` may be a URL or a data URI. */
     sprite?: Sprite | null;
@@ -181,7 +186,8 @@ export function svgParts(s: SVGScene): SVGParts {
         : a ? ` transform="rotate(${num(a * 180 / Math.PI)} ${num(x)} ${num(y)})"` : '';
     // An icon is the image of `images` as a vector symbol, or its part of a sheet of the sprite.
     const ids = new Map<string, string>(), sheets = new Set<number>();
-    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string) => {
+    // (`fx`: the attributes of the look of the icon, `filter` and `opacity`.)
+    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '') => {
         const img = s.images?.get(name), sp = s.sprite;
         const at = `x="${num(x - w / 2)}" y="${num(y - h / 2)}" width="${num(w)}" height="${num(h)}"`;
         if (img && !sprite) {
@@ -194,17 +200,45 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (left.size) console.warn(`[map-jr-gl] E3227 server render: the image "${image}" is drawn without ${parts} of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.`);
                 defs.push(`<symbol id="${id}" viewBox="${viewBox ?? '0 0 ' + svgSize(img.svg).join(' ')}" preserveAspectRatio="none">${drawn}</symbol>`);
             }
-            body.push(`<use href="#${id}" ${at}${rot}/>`);
+            body.push(`<use href="#${id}" ${at}${rot}${fx}/>`);
         } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {
             // (One image for each sheet that an icon uses: `sprite`, and `sprite-1` and so on for the other sheets.)
             const n = sp.icons[name]?.sheet ?? 0, id = n ? 'sprite-' + n : 'sprite';
             if (!sheets.has(n)) { sheets.add(n); const sheet = sp.sheets?.[n] ?? sp; defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}" width="${sheet.width}" height="${sheet.height}"/>`); }
-            body.push(`<svg ${at} viewBox="${rect.join(' ')}" preserveAspectRatio="none"${rot}><use href="#${id}"/></svg>`);
+            body.push(`<svg ${at} viewBox="${rect.join(' ')}" preserveAspectRatio="none"${rot}><use href="#${id}"${fx}/></svg>`);
         }
     };
     // The icons and then the text of the labels of one symbol layer, as MapLibre GL JS draws a symbol layer.
-    const symbols = (labels: Placed[]) => {
-        for (const {icon: i} of labels) if (i && (i.custom ? s.images?.has(i.name) : s.sprite)) put(i.name, !i.custom, i.custom ? undefined : i.rect, i.x, i.y, i.w, i.h, turn(i.x, i.y, i.angle, i.frame));
+    // A distance-field icon goes through a filter that cuts the field at its edge in the icon color, over its halo, which
+    // is the field cut further out, as the map draws it (see the shader `sprite`). One filter for each look.
+    const filters = new Map<string, string>();
+    const symbols = (labels: Placed[], L?: CompiledLayer) => {
+        // (A paint value that is the same for the whole layer is in the layer; a value for each feature is in the label.)
+        const at = <T>(q: CompiledLayer['p'][string] | undefined, v: T) => (q && !q.dd ? q.eval(zoom) : v) as T;
+        for (const {icon: i, src} of labels) {
+            const o = i ? i.opacity * at(L?.p.iconOpacity, 1) : 0;
+            if (!i || !(o > 0) || !(i.custom ? s.images?.has(i.name) : s.sprite)) continue;
+            let fx = alpha('opacity', o);
+            if (i.color) {
+                // (`edge` is a level of the field, and `g` is half the ramp of the edge, about one device pixel: one pixel of
+                // the image is an eighth of the field, and the @2x sheet of `highDensity` is for two device pixels to a CSS
+                // pixel. A color with alpha is the cut field times the alpha.)
+                const ic = src.icon!, color = at(L?.p.iconColor, i.color), hc = at(L?.p.iconHalo, ic.halo), hw = at(L?.p.iconHaloWidth, ic.haloWidth), g = Math.max(0.0875 / i.k / (s.sprite?.icons[i.name]?.pixelRatio ?? 1), 0.01);
+                const pass = (c: number[], edge: number, g: number, src: string, out: string) => {
+                    const k = 0.5 / g, a = c[3] < 1;
+                    return `<feColorMatrix${src}${a ? '' : out} values="0 0 0 0 ${num(c[0])} 0 0 0 0 ${num(c[1])} 0 0 0 0 ${num(c[2])} 0 0 0 ${num(k)} ${num(0.5 - edge * k)}"/>` +
+                        (a ? `<feComponentTransfer${out}><feFuncA type="linear" slope="${num(c[3])}"/></feComponentTransfer>` : '');
+                };
+                const look = hw > 0 && hc[3] > 0
+                    ? pass(hc, 0.75 - Math.min(0.7, hw / i.k / 8), g + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / i.k / 8), '', ' result="h"') +
+                        pass(color, 0.75, g, ' in="SourceGraphic"', '') + '<feMerge><feMergeNode in="h"/><feMergeNode/></feMerge>'
+                    : pass(color, 0.75, g, '', '');
+                let id = filters.get(look);
+                if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB">${look}</filter>`); }
+                fx += ` filter="url(#${id})"`;
+            }
+            put(i.name, !i.custom, i.custom ? undefined : i.rect, i.x, i.y, i.w, i.h, turn(i.x, i.y, i.angle, i.frame), fx);
+        }
 
         if (labels.some(l => l.shaped)) {
             body.push(`<g font-family="${escapeXML(s.fontFamily)}" text-anchor="middle" paint-order="stroke" stroke-linejoin="round">`);
@@ -267,7 +301,7 @@ export function svgParts(s: SVGScene): SVGParts {
     const hollow = new Set<string>();
     for (const L of s.layers) {
         marks.push([L.id, body.length]);
-        if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? []); byLayer.delete(L.id); continue; }
+        if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
         if (L.type === 'hillshade' || L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
         const p = L.p, opacity = p.opacity.dd ? 1 : p.opacity.eval(zoom);
@@ -282,10 +316,14 @@ export function svgParts(s: SVGScene): SVGParts {
         // A layer that draws nothing at this zoom writes nothing (a data-driven value is checked per feature below).
         if (opacity <= 0 && L.type !== 'circle' || L.type === 'line' && (!p.width.dd && p.width.eval(zoom) <= 0 || uniform && uniform[3] <= 0)) continue;
         if (L.type === 'fill' && uniform && uniform[3] <= 0 && !p.outline?.dd && !((p.outline?.eval(zoom) as RGBA | undefined)?.[3]! > 0)) continue;
+        const pixelated = L.type === 'raster' && (p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
+        const pic = s.pictures?.get(L.source!);
+        if (typeof pic === 'string') s.skipped?.(L.id, pic);
+        else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
         for (const it of s.items.get(L.source!) ?? []) {
             if ('href' in it.tile) {
                 if (L.type === 'raster') {
-                    const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${(p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : ''}/>`;
+                    const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
                     const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                     if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
                     defs.push(img);
