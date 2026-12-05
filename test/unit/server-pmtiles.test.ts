@@ -87,3 +87,13 @@ test('the first view embeds the raster tiles of a PMTiles archive with inlineIma
     assert.match(html, /<image[^>]*href="data:image\/png;base64,iVBORw0KGgo/);
     assert.deepEqual(warnings, []);
 });
+
+test('two server renders of one archive URL each make their own requests (#3214)', async () => {
+    const style = {version: 8, sources: {r: {type: 'raster', url: 'pmtiles://https://tiles.test/shared.pmtiles', tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]};
+    const a = server(archive(png, 2)), b = server(archive(png, 2));
+    await renderToSVG({...view, style, fetch: a.fetch});
+    await renderToSVG({...view, style, fetch: b.fetch});
+    // The second render reads the header (the first 16 KB) with its own fetch.
+    assert.ok(a.ranges.includes('bytes=0-16383'));
+    assert.ok(b.ranges.includes('bytes=0-16383'), 'the second render used the archive that the first render opened');
+});

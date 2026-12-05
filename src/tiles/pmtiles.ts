@@ -2,7 +2,7 @@
  * Reads tiles straight out of a PMTiles (v3) archive with HTTP range requests, so a whole tileset can sit on plain
  * static hosting. A source points at one with `url: "pmtiles://https://example.com/tiles.pmtiles"`.
  */
-import {heads} from './tile-fetch.ts';
+import {newPMCache, type PMCache} from './tile-fetch.ts';
 
 type Fetch = typeof fetch;
 interface Entry { id: number; offset: number; length: number; run: number }
@@ -65,7 +65,7 @@ export class PMTiles {
     private fetchFn: Fetch;
     /** The whole file, when the server answered a range request with 200. */
     private whole?: Uint8Array;
-    constructor(readonly url: string, fetchFn: Fetch = fetch) {
+    constructor(readonly url: string, fetchFn: Fetch = fetch, private heads = new Map<string, Uint8Array>()) {
         // Always called as a plain function: browsers and Workers reject a global `fetch` invoked as a method of another object.
         this.fetchFn = (...a) => fetchFn(...a);
     }
@@ -101,7 +101,7 @@ export class PMTiles {
     private open(fetchFn?: Fetch) {
         return this.header ??= (async () => {
             // The header and (almost always) the whole root directory fit in the first 16 KB.
-            const first = heads.get(this.url) ?? await this.range(0, 16384, undefined, fetchFn), v = new DataView(first.buffer, first.byteOffset, first.byteLength);
+            const first = this.heads.get(this.url) ?? await this.range(0, 16384, undefined, fetchFn), v = new DataView(first.buffer, first.byteOffset, first.byteLength);
             if (String.fromCharCode(...first.subarray(0, 7)) !== 'PMTiles' || first[7] !== 3) throw new Error(`${this.url} is not a PMTiles v3 archive`);
             const u64 = (o: number) => v.getUint32(o, true) + v.getUint32(o + 4, true) * 2 ** 32;
             const h: PMHeader = {
@@ -150,9 +150,9 @@ export class PMTiles {
     }
 }
 
-const archives = new Map<string, PMTiles>();
-export function archive(url: string, fetchFn?: Fetch): PMTiles {
-    let a = archives.get(url);
-    if (!a) archives.set(url, a = new PMTiles(url, fetchFn));
+/** The reader of an archive, from the cache of one map (without a cache, a new reader that nothing else shares). */
+export function archive(url: string, fetchFn?: Fetch, cache: PMCache = newPMCache()): PMTiles {
+    let a = cache.archives.get(url) as PMTiles | undefined;
+    if (!a) cache.archives.set(url, a = new PMTiles(url, fetchFn, cache.heads));
     return a;
 }

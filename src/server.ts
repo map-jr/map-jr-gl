@@ -488,7 +488,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
             // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.
             if (src.type === 'raster') {
-                const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, fetchFn);
+                const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, fetchFn, undefined, undefined, undefined, undefined, builder.pm);
                 const href = pm === false ? o.inlineImages ? await dataURI(url, true) : url : pm?.length && base64(pm, imageType(pm));
                 if (href) loaded.set(id.key, {href});
                 return;

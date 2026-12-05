@@ -5,7 +5,7 @@ import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
 import {heightGridSize} from '../geo/geo.ts';
 import {fetchWith, requestError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from './requests.ts';
-import {fetchTile, heads, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
+import {fetchTile, newPMCache, PM_PREFIX, type TileFetchState} from './tile-fetch.ts';
 import {GEOJSON_LAYER, GEOJSON_PREFIX, type GeoJSONOptions, type PreparedSource} from './geojson.ts';
 import {decodeVectorTile} from './mvt.ts';
 import type {ContourConfig, DEM} from './contour.ts';
@@ -77,7 +77,7 @@ export class TileBuilder {
     private loadDEM = (url: string, encoding: DemEncoding, c: Parts['dem'], seen: (expires?: number) => void): Promise<DEM | null> => {
         let e = this.dems.get(url);
         if (!e || e.expires! <= Date.now()) {
-            const st: TileFetchState = {}, entry: {dem: Promise<DEM | null>; expires?: number} = {dem: fetchTile(url, this.fetchFn, undefined, st, true).then(bytes => (entry.expires = st.expires, bytes ? c.decodeDEM(bytes, encoding, this.decodeImage) : null))};
+            const st: TileFetchState = {}, entry: {dem: Promise<DEM | null>; expires?: number} = {dem: fetchTile(url, this.fetchFn, undefined, st, true, undefined, this.pm).then(bytes => (entry.expires = st.expires, bytes ? c.decodeDEM(bytes, encoding, this.decodeImage) : null))};
             e = entry;
             this.dems.delete(url);
             this.dems.set(url, e);
@@ -105,7 +105,7 @@ export class TileBuilder {
         const ac = new AbortController();
         this.aborts.set(req.id, ac);
         try {
-            const st: TileFetchState = {}, bytes = await fetchTile(req.url, this.fetchFn, ac.signal, st, true);
+            const st: TileFetchState = {}, bytes = await fetchTile(req.url, this.fetchFn, ac.signal, st, true, undefined, this.pm);
             if (!bytes) return null;
             // An image that cannot be decoded would fail again, so it is final, as for a raster tile (#2109).
             // (The error of a page without the means to decode stays as it is.)
@@ -167,7 +167,7 @@ export class TileBuilder {
         this.aborts.set(req.id, ac);
         try {
             this.images++;
-            const st: TileFetchState = {}, got = await fetchTile(req.url, this.fetchFn, ac.signal, st, true);
+            const st: TileFetchState = {}, got = await fetchTile(req.url, this.fetchFn, ac.signal, st, true, undefined, this.pm);
             const decode = got && 'length' in got ? createImageBitmap(new Blob([got as BlobPart])) : undefined;
             if (decode) { const d = decode.then(() => {}, () => {}); this.decodes.add(d); d.then(() => this.decodes.delete(d)); }
             // An image that cannot be decoded would fail again, so it is final: it is not requested again, as in MapLibre GL JS (#2099).
@@ -201,6 +201,8 @@ export class TileBuilder {
         return g.sliceGeoJSON(this.geojson.get(m[1]) ?? [], +m[2], +m[3], +m[4], metrics);
     }
     private fetchFn: typeof fetch;
+    /** The PMTiles archives of this builder, which belongs to one map or one render. */
+    readonly pm = newPMCache();
     constructor(fetchFn: typeof fetch = fetch) { this.fetchFn = withTimeout((...a) => fetchFn(...a)); }
     /** Replaces how this builder makes its requests (see requests.ts). Every request has the timeout of `withTimeout`. */
     setFetch(fetchFn: typeof fetch) { this.fetchFn = withTimeout(fetchFn); }
@@ -258,7 +260,7 @@ export class TileBuilder {
             let bytes = req.again && this.recent.get(key) || null;
             const st: TileFetchState = {};
             if (!bytes) {
-                const p = fetchTile(req.url, this.fetchFn, ac.signal, st, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined);
+                const p = fetchTile(req.url, this.fetchFn, ac.signal, st, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined, this.pm);
                 this.loading.set(key, p);
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
             }
@@ -320,7 +322,7 @@ export class TileBuilder {
         let bytes = this.recent.get(key);
         if (!bytes) {
             // A load that is canceled or fails does not answer the query: the query then fetches the tile itself.
-            const shared = this.loading.get(key), fetched = shared && await shared.catch(() => undefined) || await fetchTile(url, this.fetchFn);
+            const shared = this.loading.get(key), fetched = shared && await shared.catch(() => undefined) || await fetchTile(url, this.fetchFn, undefined, undefined, undefined, undefined, this.pm);
             if (!fetched) return [];
             bytes = fetched;
             if (bytes.length) await this.imagesFirst();
@@ -411,7 +413,7 @@ export class LocalBackend implements TileBackend {
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { this.builder.setFeatureState(source, states, replace); }
     setTemplates(templates: Record<string, string[]>) { this.builder.setTemplates(templates); }
     setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.builder.setContours(sources, ids, mlt, seeds); }
-    setHead(url: string, bytes: Uint8Array) { heads.set(url, bytes); }
+    setHead(url: string, bytes: Uint8Array) { this.builder.pm.heads.set(url, bytes); }
     need(names: PartName[]) { this.builder.need(names); }
     async load(req: TileRequest) { return (await finish(await this.builder.loadIR(req), req)).tile; }
     cancel(id: number) { this.builder.cancel(id); }
@@ -505,7 +507,7 @@ export function serveTiles(port: Port) {
         else if (m.type === 'featureState') builder.setFeatureState(m.source, m.states, m.replace);
         else if (m.type === 'templates') builder.setTemplates(m.templates);
         else if (m.type === 'contours') builder.setContours(m.sources, m.ids, m.mlt, m.seeds);
-        else if (m.type === 'head') heads.set(m.url, m.bytes);
+        else if (m.type === 'head') builder.pm.heads.set(m.url, m.bytes);
         else if (m.type === 'cancel') builder.cancel(m.id);
         else if (m.type === 'forget') builder.forget(m.source);
         else if (m.type === 'close') { port.onmessage = null; (port as any).close?.(); }
