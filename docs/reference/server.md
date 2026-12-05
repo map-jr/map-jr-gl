@@ -420,13 +420,20 @@ the layers on the ground, as the map draws them at rest:
   the ground times `exaggeration`. An edge of a fill or a line gets a point every 256 tile units, so that it follows the ground.
 - The center of the view is on the ground, or at `centerElevation` when it is given, as in the map.
 
-The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests), and
-`maxTiles` limits their number as for the other sources. The render loads them before the tiles of the other sources,
-because the view with the heights decides which of those tiles it needs.
+The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests). The
+render loads them before the tiles of the other sources, because the view with the heights decides which of those
+tiles it needs. It chooses them twice, before and after the center has its height, and the tiles of both choices count
+against one `maxTiles`. When the view needs more, the render rejects with `E3243`, as for the other sources.
 
-An elevation tile that the server does not have (HTTP 404 or 204) is at sea level, as in the map. A request for an
-elevation tile that fails, or that a limit refuses, does not stop the render. The ground of that tile is at sea level,
-and the render writes one warning (`E3212`) that names the first such tile.
+An elevation tile that the server does not have (HTTP 404 or 204) is at sea level, as in the map. The ground of an
+elevation tile is also at sea level, and the render goes on, in these cases:
+
+- its request fails, or `allowHosts`, `maxBytes` or `requestTimeout` refuses it;
+- its image does not decode, or has more than 8192 pixels a side or 16 777 216 pixels in all.
+
+The render then writes one warning (`E3212`) that names the first such tile. When an elevation tile reaches `timeout`,
+the render goes on as well, but each request that the render makes after it reaches the same `timeout`, so the tiles
+of a vector source then reject the render.
 
 These parts differ from the map:
 
@@ -735,6 +742,10 @@ type ImageDecoder = (bytes: Uint8Array) => Pixels | Promise<Pixels>;
 The decoders that `decodeImage` uses by default. `data` has the RGBA bytes of the image, and `bytes` is the file of
 an elevation tile. Each returns the pixels of an image as RGBA bytes. Call one of them
 from your own `decodeImage` to keep these formats and add another one.
+
+Each decoder fails on an image whose header gives more than 8192 pixels a side or 16 777 216 pixels in all, because
+another party writes the header. `decodePNG` also fails on an image whose data is shorter than its header needs, and it
+reads no more of the data than that.
 
 ## The `ssr` prop of `<MapJr>`
 

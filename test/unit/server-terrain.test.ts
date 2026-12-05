@@ -82,3 +82,23 @@ test('a failed or refused elevation tile draws its ground at sea level and warns
         assert.equal(circleY(result.svg), circleY(flat.svg));
     }
 });
+
+test('the elevation tiles of both choices count against one "maxTiles"', async () => {
+    // The tile under the center is 6000 m high and the others are at sea level, so the second choice, with the center on
+    // the ground, reaches further than the first: 22 tiles in all at this view.
+    const tile = (e: number) => png(8, 8, () => [Math.floor((e + 32768) / 256), (e + 32768) % 256, 0]), high = tile(6000), low = tile(0);
+    const mx = mercX(center[0]), my = mercY(center[1]);
+    const one = {...style, sources: {dem: style.sources.dem}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+    for (const maxTiles of [1000, 18, 20, 21]) {
+        const urls = new Set<string>();
+        const fetchDEM = (async (input: RequestInfo | URL) => {
+            urls.add(String(input));
+            const [z, x, y] = /(\d+)\/(\d+)\/(\d+)\.png$/.exec(String(input))!.slice(1).map(Number);
+            return new Response((x === Math.floor(mx * 2 ** z) && y === Math.floor(my * 2 ** z) ? high : low) as BodyInit);
+        }) as typeof fetch;
+        const render = renderToSVG({style: one, center, zoom: 12, pitch: 60, width: 800, height: 600, maxTiles, fetch: fetchDEM});
+        if (maxTiles === 1000) { await render; assert.equal(urls.size, 22); continue; }
+        await assert.rejects(render, /E3243 server render: the view needs more than the "maxTiles" of \d+ tiles from the source "dem"/);
+        assert.ok(urls.size <= maxTiles, `${urls.size} elevation tiles with maxTiles ${maxTiles}`);
+    }
+});

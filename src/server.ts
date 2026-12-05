@@ -467,19 +467,21 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     };
     let req = 0, sprite: Sprite | null = null;
     const pictures: SVGScene['pictures'] = new Map();
-    const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`); throw e; } };
+    const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
+    const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
     // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those of
     // the map (one level less detailed than the map, see `viewCover` of the engine), and the center is on the ground unless
     // `centerElevation` gives it a height. The tiles are chosen again once the center has its height, as the map does in
-    // its next frame. A tile that fails draws its ground at sea level, as in the map, with one warning for each render.
+    // its next frame. The tiles of both passes count against one "maxTiles". A tile that fails draws its ground at sea
+    // level, as in the map, with one warning for each render.
     const terrain = style.terrain, dem = terrain && terrain.exaggeration > 0 && style.sources[terrain.source];
     if (dem) {
         const grids = new Map<string, Float32Array>(), k = terrain.exaggeration, tried = new Set<string>();
         let lo = Infinity, hi = -Infinity, failed = false;
         for (let pass = 0; pass < 2; pass++) {
-            await Promise.all(cover(terrain.source, dem.minzoom, dem.maxzoom, dem.tileSize * 2).map(async id => {
-                if (tried.has(id.key)) return;
-                tried.add(id.key);
+            const fresh = cover(terrain.source, dem.minzoom, dem.maxzoom, dem.tileSize * 2).filter(id => !tried.has(id.key) && tried.add(id.key));
+            if (tried.size > tr.maxTiles) throw tooMany(terrain.source);
+            await Promise.all(fresh.map(async id => {
                 const url = tileURL(dem, id.z, id.x, id.y, 1);
                 try {
                     const t = await builder.loadElevation({id: req++, url, encoding: dem.encoding!});
