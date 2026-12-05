@@ -391,7 +391,9 @@ export class Map extends CoreMap {
      */
     setTransformCameraUpdate(fn?: ((tr: CameraLike) => CameraChanges | undefined) | null) {
         this.cameraUpdate = typeof fn == 'function' ? fn : undefined;
-        this.target = this.called = undefined;
+        // (`target` stays: it belongs to the pending jump, and a page that sets the function again during that jump,
+        // in the function or in a listener of its events, would otherwise jump without end; #3253.)
+        this.called = undefined;
         if (this.mainThread) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
         // (The function also runs before each move event, as in MapLibre GL JS, where it runs before the camera of a
         // move event is set: react-map-gl reads the camera of the event from what its function was given last.)

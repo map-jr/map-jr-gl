@@ -445,6 +445,37 @@ export default async function compatProjection({page, mode}) {
                     return out;
                 });
             }
+            // A page that sets the function again during the jump to its camera: in the function, in a `move` listener
+            // or in a `moveend` listener, as a watcher of a framework can. MapLibre GL JS ends at bearing 1 with 1 call.
+            // The page stops setting it after 50 calls, so that the check ends without the fix too. Then `null` during
+            // that jump, and a new function afterwards that turns the map at the next jump.
+            if (!out.error) Object.assign(out, await answer(async () => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js'), warn = console.warn, again = {};
+                console.warn = () => {};
+                for (const where of ['body', 'move', 'moveend', 'null']) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                    const m = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                    await new Promise(r => m.once('load', r));
+                    let calls = 0;
+                    const set = () => { if (calls < 50) m.setTransformCameraUpdate(f); };
+                    const f = tr => { calls++; if (where === 'body') set(); return {bearing: tr.bearing + 1}; };
+                    m.setTransformCameraUpdate(f);
+                    if (where === 'move' || where === 'moveend') m.on(where, set);
+                    if (where === 'null') m.on('move', function clear() { if (m.getBearing() !== 0) m.off('move', clear).setTransformCameraUpdate(null); });
+                    m.jumpTo({center: [1, 1]});
+                    await new Promise(r => setTimeout(r, 300));
+                    again[where] = [m.getBearing(), calls];
+                    if (where === 'null') {
+                        m.setTransformCameraUpdate(tr => ({bearing: tr.bearing + 1}));
+                        m.jumpTo({center: [2, 2]});
+                        await new Promise(r => setTimeout(r, 300));
+                        again[where].push(m.getBearing());
+                    }
+                    m.remove(); el.remove();
+                }
+                console.warn = warn;
+                return {again};
+            }));
         } catch (e) { out = {error: String(e)}; }
         await Promise.race([pg.close(), new Promise(r => setTimeout(r, 5000))]);
         out.errors = errs.slice(0, 3);
@@ -453,5 +484,8 @@ export default async function compatProjection({page, mode}) {
         else check('[worker] maplibre-compat: a function of setTransformCameraUpdate that turns the map on each call turns it once at the end of each movement, also of a movement to the same camera, and the page answers (#3253)',
             out.answered < 1000 && out.answeredAfterDrag < 1000 && out.jumpCalls <= 2 && near(out.jumped, 1) && near(out.dragged, 2) && out.lat > 1 && near(out.same, 3) && near(out.padded, 4) && near(out.rolled, 5) &&
             near(out.limited?.[0], 5) && near(out.limited[1], 0) && errs.length === 0, JSON.stringify(out));
+        const again = out.again ?? {};
+        if (!out.renderer || out.renderer === 'worker') check('[worker] maplibre-compat: a page that sets the function of setTransformCameraUpdate again during the jump to its camera (in the function, at move, at moveend) gets one turn, and a new function after null turns the map at the next jump (#3253)',
+            ['body', 'move', 'moveend'].every(k => near(again[k]?.[0], 1) && again[k][1] <= 3) && near(again.null?.[0], 1) && near(again.null[2], 2), JSON.stringify(again));
     }
 }
