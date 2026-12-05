@@ -13,7 +13,7 @@ import {decodeElevation, type DemEncoding} from '../tiles/elevation.ts';
 import type {QuerySet} from '../tiles/query.ts';
 import type {ElevationTile, FeatureStates, TileBackend, TileRequest} from '../tiles/tiles.ts';
 import {globeBuild, overlaps, type TileGL} from '../tiles/tile.ts';
-import {heads} from '../tiles/tile-fetch.ts';
+import {newPMCache} from '../tiles/tile-fetch.ts';
 import {isPartFailure, oncePerPart, part, type PartName} from './parts.ts';
 import {RARE_LAYERS} from './gl-names.ts';
 
@@ -402,6 +402,8 @@ export class Engine {
     private asked = new Map<number, (a: RequestAnswer) => void>();
     private nextAsk = 0;
     private ask: Ask = (url, kind) => new Promise(done => { this.asked.set(++this.nextAsk, done); this.emit({type: 'resource', id: this.nextAsk, url, kind}); });
+    /** The PMTiles archives of this map (for the queries of the page; the tile threads have their own). */
+    readonly pm = newPMCache();
     private fetchAs = (kind: string) => fetchWith(() => this.rules, this.ask, kind);
     /** When the camera last changed. A short time after that still counts as movement, so that a pause in a gesture does not start costly work. */
     private cameraMovedAt = -1e9;
@@ -916,7 +918,7 @@ export class Engine {
             // Only the GeoJSON sources whose data or options changed are indexed again (#8).
             for (const name in data) { const src = style.sources[name]; if (src?.type === 'geojson') { const packed = packGeoJSON(data[name]); Promise.resolve(this.backends[this.geoHome(name)].setGeoJSON(name, data[name], src.options, src.maxzoom, packed)).catch(err => this.emit({type: 'error', message: String(err.message), source: name})); } }
             // The page has read the first bytes of each PMTiles archive: the readers of the tiles do not fetch them again.
-            for (const {head} of Object.values(style.sources)) if (head && !heads.has(head.url)) { heads.set(head.url, head.bytes); for (const b of this.backends) b.setHead(head.url, head.bytes); }
+            for (const {head} of Object.values(style.sources)) if (head && !this.pm.heads.has(head.url)) { this.pm.heads.set(head.url, head.bytes); for (const b of this.backends) b.setHead(head.url, head.bytes); }
             const contours = Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.contour).map(([name, s]) => [name, s.contour!])), ids = promoteIds(style), mlt = mltSources(style), seeds = geometrySeeds(style), text = JSON.stringify([contours, ids, mlt, seeds]);
             if (text !== this.sentContours) { this.sentContours = text; for (const b of this.backends) b.setContours(contours, ids, mlt, seeds); }
             // Only tiles whose contents the change can affect are touched. A changed source starts over; changed

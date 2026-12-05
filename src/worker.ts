@@ -17,7 +17,7 @@ export {compileExpr, compileFilter, compileProp, paintT, parseColor, pickImage, 
 export {SPEC, LIGHT_PROPS, isGeometrySource, screenTranslate, tileURL} from './style/style.ts';
 export {decodeElevation, sampleElevation} from './tiles/elevation.ts';
 export {decodePixels, imagePixels} from './tiles/exact-pixels.ts';
-export {fetchTile, heads} from './tiles/tile-fetch.ts';
+export {fetchTile} from './tiles/tile-fetch.ts';
 export {withTimeout} from './tiles/requests.ts';
 export {earcut, eachPolygon, overlaps} from './tiles/tile.ts';
 export {decodeVectorTile} from './tiles/mvt.ts';
