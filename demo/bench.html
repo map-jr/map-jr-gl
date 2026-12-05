@@ -46,6 +46,29 @@
   <div id="timeline"></div>
   <div id="notes"></div>
 </main>
+<script>
+// A browser that cannot load or run demo/bench.mjs (an old Safari that fails on its syntax, a blocked file) never reaches
+// the code that sets the status, so this script records the first error in window.benchError and shows it. A runner
+// (test/bench/webdriver.mjs, test/bench/browsers.mjs) reads benchError and stops waiting for benchResults. The module
+// sets window.benchStarted when it runs, and from then on the page reports its own errors, so only errors before that count here. Without benchStarted after 15 s, the page script did not run.
+(function () {
+  function fail(text) {
+    if (window.benchError || window.benchStarted) return;
+    window.benchError = text;
+    var s = document.getElementById('status');
+    if (s) s.textContent = 'Error: ' + text;
+  }
+  addEventListener('error', function (e) {
+    var t = e.target;
+    fail(t && t !== window && t.src ? 'the script ' + t.src + ' did not load' : (e.message || 'a script error') + (e.filename ? ' (' + e.filename + ':' + e.lineno + ')' : ''));
+  }, true);
+  addEventListener('unhandledrejection', function (e) {
+    var r = e.reason;
+    fail('unhandled rejection: ' + (r && r.message ? r.message : String(r)));
+  });
+  setTimeout(function () { if (!window.benchStarted) fail('the page script did not run within 15 s. This browser may not support it.'); }, 15000);
+})();
+</script>
 <script type="module" src="demo/bench.mjs"></script>
 </body>
 </html>

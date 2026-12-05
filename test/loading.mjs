@@ -354,5 +354,20 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
         await page.close();
     }
 }
+// The benchmark page reports a page script that does not run (#3175): with demo/bench.mjs blocked, broken or silent,
+// the page sets window.benchError and says so in its status. (The silent case waits for the 15 s timer of the page.)
+for (const [name, handle, expected] of [
+    ['a blocked script', r => r.abort(), /did not load/],
+    ['a syntax error', r => r.fulfill({contentType: 'text/javascript', body: 'import {'}), /\S/],
+    ['a script that never starts', r => r.fulfill({contentType: 'text/javascript', body: ''}), /did not run/],
+]) {
+    const page = await browser.newPage();
+    await page.route('**/demo/bench.mjs', handle);
+    await page.goto(`http://localhost:${port}/bench`);
+    const got = await page.waitForFunction(() => window.benchError, null, {timeout: 20000}).then(h => h.jsonValue(), () => null);
+    const status = await page.textContent('#status');
+    check(`bench page: ${name} sets benchError and the status`, !!got && expected.test(got) && status.startsWith('Error: '), `(${got}; status ${status})`);
+    await page.close();
+}
 await browser.close();
 process.exit(failed ? 1 : 0);

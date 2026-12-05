@@ -13,6 +13,7 @@ import {cssFamilies, fontKey, splitFontKey} from '../style/resolve.ts';
 import {Pbf} from '../tiles/mvt.ts';
 import {pickImage, warnOnce} from '../style/expr.ts';
 import {finalFailure, httpError} from '../tiles/requests.ts';
+import {part} from '../engine/parts.ts';
 
 /** How many times a glyph file whose request failed is requested again (#2951). */
 const GLYPH_RETRIES = 12;
@@ -82,34 +83,14 @@ export function graphemes(s: string): string[] {
 // Vertical writing (`text-writing-mode`), as in MapLibre GL JS. UPRIGHT has the characters that stand upright in a
 // column (ideographs, kana, Hangul, fullwidth forms: `codePointHasUprightVerticalOrientation`), and NEUTRAL those
 // that take the orientation of their neighbors (`codePointHasNeutralVerticalOrientation`).
-const UPRIGHT = /[\u02EA\u02EB\u1100-\u11FF\u1401-\u167F\u18B0-\u18FF\u2E80-\u3007\u3012\u3013\u3020-\u302F\u3031-\u30FB\u30FD-\uA4CF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE10-\uFE1F\uFE30-\uFE48\uFE50-\uFE57\uFE5F-\uFE62\uFE67-\uFE6F\uFF00-\uFF07\uFF0A-\uFF0C\uFF0E-\uFF19\uFF1F-\uFF3A\uFF3C\uFF3E\uFF40-\uFF5A\uFFE0-\uFFE2\uFFE4-\uFFE7\uFFF0-\uFFF8]|[\uD83C\uD83D\uD840-\uD87E][\uDC00-\uDFFF]/;
-const NEUTRAL = /[\xA7\xA9\xAE\xB1\xBC-\xBE\xD7\xF7\u2016\u2020\u2021\u2030\u2031\u203B\u203C\u2042\u2047-\u2049\u2051\u2100-\u218F\u221E\u2234\u2235\u2300-\u2307\u230C-\u231F\u2324-\u2328\u232B\u237D-\u239A\u23BE-\u23CD\u23CF\u23D1-\u23DB\u23E2-\u2422\u2424-\u24FF\u25A0-\u2619\u2620-\u2767\u2776-\u2793\u2B12-\u2B2F\u2B50-\u2B59\u2BB8-\u2BEB\u3000-\u303F\u30A0-\u30FF\uE000-\uF8FF\uFE30-\uFE6F\uFF00-\uFFEF\uFFFC\uFFFD]/;
-// The punctuation that has a vertical form, and that form at the same place of the second string (`verticalizedCharacterMap`).
-const PUNCT = '!#$%&()*+,-./:;<=>?@[\\]^_`{|}~¢£¥¦¬¯–—‘’“”…⋯‧₩、。〈〉《》「」『』【】〔〕〖〗！（），－．：；＜＞？［］＿｛｜｝｟｠｡｢｣';
-const PUNCT_V = '︕＃＄％＆︵︶＊＋︐︲・／︓︔︿＝﹀︖＠﹇＼﹈＾︳｀︷―︸～￠￡￥￤￢￣︲︱﹃﹄﹁﹂︙︙・￦︑︒︿﹀︽︾﹁﹂﹃﹄︻︼︹︺︗︘︕︵︶︐︲・︓︔︿﹀︖﹇﹈︳︷―︸︵︶︒﹁﹂';
+export const UPRIGHT = /[\u02EA\u02EB\u1100-\u11FF\u1401-\u167F\u18B0-\u18FF\u2E80-\u3007\u3012\u3013\u3020-\u302F\u3031-\u30FB\u30FD-\uA4CF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE10-\uFE1F\uFE30-\uFE48\uFE50-\uFE57\uFE5F-\uFE62\uFE67-\uFE6F\uFF00-\uFF07\uFF0A-\uFF0C\uFF0E-\uFF19\uFF1F-\uFF3A\uFF3C\uFF3E\uFF40-\uFF5A\uFFE0-\uFFE2\uFFE4-\uFFE7\uFFF0-\uFFF8]|[\uD83C\uD83D\uD840-\uD87E][\uDC00-\uDFFF]/;
 /** Whether text can be written vertically: it has a character that stands upright in a column (`allowsVerticalWritingMode`). */
 export const verticalText = (text: string) => UPRIGHT.test(text);
-/** Arabic: in a column, as in MapLibre GL JS, it lies on its side like whitespace. */
-const SIDEWAYS = /[\s\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
-const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RLM = '\u200F', PS = '\u2029', MIXED = /[^\s\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RUNS = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+)*|\s+)/;
-/**
- * The parts of a line of vertical text that has a script the browser shapes: each run of right-to-left text is one part,
- * which lies on its side in the column, and each other character is a part of its own. When the text starts with a
- * right-to-left letter, the runs go in the reverse order, as the bidirectional algorithm of MapLibre GL JS puts them.
- */
-function runs(text: string, rtl: boolean): string[] {
-    const segments = text.split(RUNS).filter(p => p);
-    return (rtl ? segments.reverse() : segments).flatMap(p => RTL.test(p) ? [p] : graphemes(p));
-}
-/**
- * Punctuation in the vertical form where its neighbors are not letters that lie on their side, as MapLibre GL JS does
- * (`verticalizePunctuation`): "（" becomes "︵".
- */
-function verticalize(text: string): string {
-    const cs = Array.from(text), sideways = (c?: string) => c !== undefined && !PUNCT.includes(c) && !UPRIGHT.test(c) && !NEUTRAL.test(c);
-    return cs.map((c, i) => { const k = PUNCT.indexOf(c); return k >= 0 && !sideways(cs[i - 1]) && !sideways(cs[i + 1]) ? PUNCT_V[k] : c; }).join('');
-}
-
+/** The code of vertical text (vertical.ts, the part `vertical`), once it has loaded on this thread. */
+let columnsCode: typeof import('./vertical.ts') | undefined;
+/** Loads the part of vertical text. `part` keeps it once it has loaded, and asks again after a failure (#2950). */
+export const loadColumns = () => part('vertical').then(m => { columnsCode = m; });
+export const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RLM = '\u200F', PS = '\u2029', MIXED = /[^\s\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/, RUNS = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]+)*|\s+)/;
 // Where a line can break, as in MapLibre: after a space, a hyphen or a dash, "/", "&", "+", ")", a soft hyphen, a middle
 // dot, a zero-width space, an image in the text or an ideograph (the set of MapLibre, without Hangul); before "("; and between two
 // words of a script that is written without spaces (Thai, Lao, Khmer, Burmese, ...), where the browser finds the words.
@@ -319,34 +300,30 @@ abstract class BaseShaper implements Shaper {
     vertical(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm = 1.2, sizePx = 16): Shaped | null {
         text = capText(text);
         if (!verticalText(text)) return null;
-        // As in MapLibre GL JS, the lines break where they break in horizontal text. In a column an upright glyph takes one
-        // em (times its "font-scale"), an image its height, and a glyph on its side its advance (`shapeImageSection`).
-        // (A line in a script that the browser shapes is cut into its runs: see `runs`.)
-        this.upright = true; this.rtl = RTL.test(text.match(/\p{L}/u)?.[0] ?? '');
-        const h = this.shape(verticalize(text), font, maxWidthEm, spacingEm, lineHeightEm, sizePx), spacing = spacingEm * EM;
-        this.upright = false;
-        let v = this.columns.get(h);
-        if (h.wait || v) return v ?? h;
-        let height = 0, width = 0;
-        const columns = h.lines.map(line => {
-            let pen = 0;
-            // (The shaper of the server has no glyphs: its images come from their characters.)
-            const gs = line.glyphs ?? line.chars.map(c => this.imageGlyph(c) ?? undefined), up = line.chars.map(c => !SIDEWAYS.test(c));
-            const at = up.map((u, i) => { const p = pen, g = gs[i]; pen += (g?.image ? g.imageHeight! : u ? EM * (g?.scale ?? 1) : line.advances[i]) + spacing; return p; });
-            height = Math.max(height, pen - spacing);
-            // As in MapLibre GL JS (`shapeLines`), a column is as wide as the line height times its largest "font-scale",
-            // and an image wider than one em at that scale widens it by the difference. The glyphs and the images of a
-            // column are centered on one axis, which an image or a larger scale moves away from the middle.
-            const k = line.scale ?? 1, wide = Math.max(0, ...gs.map(g => g?.image ? g.advance - EM * k : 0)), cw = h.lineHeight * k + wide;
-            const mid = width + EM * k + wide - Math.max(wide, EM * (k - 1)) / 2 - 7;
-            width += cw;
-            return {at, up, mid};
-        });
-        // When every column is as wide as the line height, each axis is in the middle of its column.
-        if (width === h.lines.length * h.lineHeight) columns.forEach((c, i) => c.mid = (i + 0.5) * h.lineHeight);
-        this.columns.set(h, v = {...h, width, height, columns});
-        return v;
+        // (The code of the columns is a part that loads on demand, the first time that a label needs it. Until it is
+        // there the label waits, as for a glyph file; when it fails, the text is horizontal.)
+        if (!columnsCode) return this.noColumns ? null : (this.loadColumns(), {lines: [], width: 0, height: 0, lineHeight: 0, wait: true});
+        return columnsCode.vertical.call(this, text, font, maxWidthEm, spacingEm, lineHeightEm, sizePx);
     }
+    /**
+     * Loads the part of vertical text for this shaper once, and calls `onGlyphs` when it is there or has failed. After a
+     * failure this shaper (its map) writes vertical text horizontally and reports the failure once (`onPartError`); another
+     * map asks for the part again.
+     */
+    private loadColumns() {
+        if (this.columnsWait) return;
+        this.loading++;
+        this.columnsWait = loadColumns().catch((err: Error) => { this.noColumns = true; this.onPartError?.(err); }).finally(() => { this.loading--; this.generation++; this.onGlyphs?.(); });
+    }
+    /** The part of vertical text did not load for this shaper: vertical text is horizontal. */
+    noColumns = false;
+    /** Called once when the part of vertical text fails to load. */
+    onPartError?: (err: Error) => void;
+    private columnsWait?: Promise<unknown>;
+    /** Called when a glyph file or the code of vertical text has arrived (or failed): text that waited for it can be shaped now. */
+    onGlyphs?: () => void;
+    /** Glyph files and parts on their way: the map is not idle while a label waits for one. */
+    loading = 0;
     /** Puts a style character before each character of the styled sections, so that a part of the text keeps its styles. */
     private markStyles(text: string): string {
         let out = '', mark = '', last = '';
@@ -493,7 +470,7 @@ export class GlyphAtlas extends BaseShaper {
         // (Text that the browser shapes as a whole line has one style. A line of a right-to-left paragraph that has a
         // character of another direction starts with RLM, which the canvas draws from right to left; see `glyph`.)
         const whole = text.replace(STYLE_CHARS, ''), mixed = rtl && MIXED.test(whole);
-        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? runs(text, this.rtl) : [mixed ? RLM + whole : whole];
+        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? columnsCode!.runs(text, this.rtl) : [mixed ? RLM + whole : whole];
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;
@@ -563,12 +540,8 @@ export class GlyphAtlas extends BaseShaper {
     /** Gives the atlas another URL for the glyph files: the files of the URL before are forgotten. */
     setGlyphs(url?: string) { this.glyphsURL = url; this.ranges = new Map(); this.clear(); }
     fetchGlyphs?: (url: string) => Promise<Response>;
-    /** Called when a glyph file has arrived: text that waited for it can be shaped now. */
-    onGlyphs?: () => void;
     /** Called when the request of a glyph file fails: once for each file, at its first failure. */
     onGlyphsError?: (err: Error) => void;
-    /** How many glyph files are on their way. */
-    loading = 0;
     /** By font stack and range: the glyphs of a file by character, 0 while it is on its way, null when there is none. */
     private ranges = new Map<string, Map<number, {bitmap?: Uint8Array; [field: number]: number}> | 0 | null>();
     /** The glyph file of a font stack and range: requested when it is not known yet (0 while it is on its way). */
