@@ -122,6 +122,11 @@ export interface SVGScene {
     tr: Transform;
     layers: CompiledLayer[];
     items: Map<string, RenderItem<TileIR | TileImage>[]>;
+    /**
+     * The image, video and canvas sources by id: the image with a map from the unit square to the screen for each copy of
+     * the world that shows it, or what the SVG does not draw (for the warning of `skipped`).
+     */
+    pictures?: Map<string, {href: string; m: number[][]} | string>;
     labels: Placed[];
     /** Sprite sheet for icons; `image` may be a URL or a data URI. */
     sprite?: Sprite | null;
@@ -311,10 +316,14 @@ export function svgParts(s: SVGScene): SVGParts {
         // A layer that draws nothing at this zoom writes nothing (a data-driven value is checked per feature below).
         if (opacity <= 0 && L.type !== 'circle' || L.type === 'line' && (!p.width.dd && p.width.eval(zoom) <= 0 || uniform && uniform[3] <= 0)) continue;
         if (L.type === 'fill' && uniform && uniform[3] <= 0 && !p.outline?.dd && !((p.outline?.eval(zoom) as RGBA | undefined)?.[3]! > 0)) continue;
+        const pixelated = L.type === 'raster' && (p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
+        const pic = s.pictures?.get(L.source!);
+        if (typeof pic === 'string') s.skipped?.(L.id, pic);
+        else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
         for (const it of s.items.get(L.source!) ?? []) {
             if ('href' in it.tile) {
                 if (L.type === 'raster') {
-                    const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${(p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : ''}/>`;
+                    const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
                     const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                     if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
                     defs.push(img);
