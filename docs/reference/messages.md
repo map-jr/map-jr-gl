@@ -2105,22 +2105,6 @@ The SVG has no small equivalent of `circle-blur` that every viewer draws the sam
 server render: the layer "<id>" has circle-blur, which the SVG does not draw, so its circles have hard edges. The map draws the blur in the browser. To draw the same in both, leave out circle-blur.
 ```
 
-## E3193
-
-`Warning` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E3193 https://map-jr.org/e/3193 id=…
-```
-
-`Development build`
-
-```text
-server render: the layer "<id>" has a line-blur that differs between features, and the SVG draws every line of a tile with the blur of its first feature. The map draws each feature with its own blur. To draw the same in both, use a blur that depends on the zoom only.
-```
-
 ## E3194
 
 `Warning` `Server renderer`
@@ -2217,6 +2201,22 @@ server render: the view needs more than the "maxTiles" of <maxTiles> tiles from 
 
 ```text
 setTransformCameraUpdate: the function <bad>. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.
+```
+
+## E3306
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E3306 https://map-jr.org/e/3306 id=…
+```
+
+`Development build`
+
+```text
+server render: the layer "<id>" has a line-blur that differs between features, and the SVG draws every line of a tile with the blur of its first feature. The map draws each feature with its own blur. To draw the same in both, use a blur that depends on the zoom only.
 ```
 
 ## E10017

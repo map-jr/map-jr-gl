@@ -489,7 +489,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (!fill && p.blur.dd && b.featMask! & 1) {
                     const fk = [1, 2, 4, 8, 16].filter(v => b.featMask! & v).length, vals = Array.from({length: n}, (_, f) => b.feat![f * fk]);
                     blur = vals[0];
-                    if (vals.some(v => v !== blur) && !blurred.has(L.id)) { blurred.add(L.id); console.warn(`[map-jr-gl] E3193 server render: the layer "${L.id}" has a line-blur that differs between features, and the SVG draws every line of a tile with the blur of its first feature. The map draws each feature with its own blur. To draw the same in both, use a blur that depends on the zoom only.`); }
+                    if (vals.some(v => v !== blur) && !blurred.has(L.id)) { blurred.add(L.id); console.warn(`[map-jr-gl] E3306 server render: the layer "${L.id}" has a line-blur that differs between features, and the SVG draws every line of a tile with the blur of its first feature. The map draws each feature with its own blur. To draw the same in both, use a blur that depends on the zoom only.`); }
                 }
                 for (let f = 0; f < n; f++) {
                     const [col, a] = styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';

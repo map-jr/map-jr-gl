@@ -28,7 +28,7 @@ test('line-blur gives the lines a blur filter, from a constant and from a zoom e
 test('a line-blur that differs between features warns once for each render and uses the first feature', async () => {
     let out = '';
     const w = await warnings(async () => { out = await render([line(['get', 'b'])]); });
-    assert.equal(w.filter(m => m.includes('E3193') && m.includes('"l"')).length, 1, w.join('\n'));
+    assert.equal(w.filter(m => m.includes('E3306') && m.includes('"l"')).length, 1, w.join('\n'));
     assert.ok(!out.includes('<filter'));
 });
 
