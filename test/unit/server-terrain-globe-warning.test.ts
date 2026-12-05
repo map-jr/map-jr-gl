@@ -1,5 +1,6 @@
-// The server render draws 3D terrain as a flat map and the globe and the flat projections in Mercator, and says so
-// once per process (#3208). The test runner runs this file in a process of its own, so the order of the checks matters.
+// The server render draws the globe and the flat projections in Mercator, and says so once per process (#3208). It draws
+// 3D terrain (#3212, test/unit/server-terrain.test.ts). The test runner runs this file in a process of its own, so the
+// order of the checks matters.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {renderFirstView, renderToSVG} from '../../src/server.ts';
@@ -14,15 +15,6 @@ async function warnings(render: () => Promise<unknown>) {
     try { await render(); } finally { console.warn = warn; }
     return told;
 }
-
-test('terrain warns once per process with E3208, and terrain: null does not warn', async () => {
-    assert.deepEqual(await warnings(() => renderToSVG({...view, style: style()})), []);
-    assert.deepEqual(await warnings(() => renderToSVG({...view, style: style({terrain: {source: 'dem'}}), terrain: null})), []);
-    const told = await warnings(() => renderFirstView({...view, style: style({terrain: {source: 'dem'}}), colorScheme: 'auto'}));
-    assert.equal(told.length, 1, told.join('\n'));
-    assert.match(told[0], /^\[map-jr-gl\] E3208 server render: the server render draws 3D terrain as a flat map, .* This warning is written once\. Without terrain \(terrain: null\)/);
-    assert.deepEqual(await warnings(() => renderToSVG({...view, style: style(), terrain: {source: 'dem'}})), []);
-});
 
 test('a projection that the server draws in Mercator warns once per process with E13208 and its name', async () => {
     for (const run of [() => renderToSVG({...view, style: style({projection: {type: 'globe'}}), zoom: 12}),
