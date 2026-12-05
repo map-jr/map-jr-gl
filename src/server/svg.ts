@@ -66,6 +66,35 @@ function ringPath(pts: number[], close: boolean, box: number[], minSize: number,
 }
 
 /**
+ * With 3D terrain: the zoom level of the coarsest raster tile of `items` that meets each side of the tile `id` (left, right, top, bottom),
+ * or the zoom of `id` where no coarser tile meets that side.
+ */
+function sideZooms(items: {id: TileID}[], id: TileID): number[] {
+    return [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([dx, dy]) => {
+        let z = id.z;
+        for (const o of items) {
+            const f = 2 ** (id.z - o.id.z);
+            if (o.id.z < z && o.id.w === id.w && o.id.x === Math.floor((id.x + dx) / f) && o.id.y === Math.floor((id.y + dy) / f)) z = o.id.z;
+        }
+        return z;
+    });
+}
+
+/**
+ * With 3D terrain: the height in meters at a point of a raster tile cell, or `undefined` inside the tile. A point on a side of the tile
+ * that meets a coarser tile (`zooms` from `sideZooms`) takes its height on the straight line between the points of the 8 by 8 grid of
+ * the coarser tile, as the coarser tile is drawn, so that the two tiles meet on one line and leave no gap (#3305).
+ */
+function edgeHeight(tr: Transform, id: TileID, zooms: number[], x: number, y: number): number | undefined {
+    const side = x <= 0 ? 0 : x >= EXTENT ? 1 : y <= 0 ? 2 : y >= EXTENT ? 3 : -1;
+    if (side < 0 || zooms[side] >= id.z) return undefined;
+    const n = 2 ** id.z, step = 2 ** (id.z - zooms[side]) / 8, vertical = side < 2, fix = side & 1;
+    const at = (r: number) => tr.heightAt!((id.x + (vertical ? fix : r)) / n, (id.y + (vertical ? r : fix)) / n);
+    const t = (vertical ? y : x) / EXTENT, k = Math.min(Math.floor(t / step), Math.round(1 / step) - 1), h0 = at(k * step), h1 = at((k + 1) * step);
+    return h0 + (h1 - h0) * (t / step - k);
+}
+
+/**
  * The points of a ring of the tile `id` (tile units, `x, y` pairs) on the screen of a tilted view, in path units (`Q`
  * for each pixel). The ring is cut where it comes nearer to the camera than a tenth of the camera distance (the near
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
@@ -422,7 +451,7 @@ export function svgParts(s: SVGScene): SVGParts {
         else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}${tint}/>`);
         // With 3D terrain: the triangles of the raster tiles of the layer with their distance from the camera, drawn after the tiles from the farthest.
         const ground: [number, string][] = [];
-        for (const it of s.items.get(L.source!) ?? []) {
+                for (const it of s.items.get(L.source!) ?? []) {
             if ('href' in it.tile) {
                 if (L.type === 'raster') {
                     const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
@@ -434,9 +463,10 @@ export function svgParts(s: SVGScene): SVGParts {
                     const N = tr.heightAt ? 8 : 4, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N, size = EXTENT / Q + padOf(it.matrix);
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
                     defs.push(tr.heightAt ? img.replace(/ width="[^"]*" height="[^"]*"/, ` width="${num(size * Q / w)}" height="${num(size * Q / h)}"`) : img);
+                    const zooms = tr.heightAt ? sideZooms(s.items.get(L.source!)!, it.id) : [];
                     let cells = '';
                     for (let i = 0; i < N * N; i++) {
-                        const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => tr.projectTile(it.id, x, y));
+                        const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
                         if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) continue;
                         if (tr.heightAt) {
                             // On 3D terrain the four corners of a cell are not a parallelogram on the screen, so one affine map leaves a
