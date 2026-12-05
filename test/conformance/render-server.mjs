@@ -20,6 +20,7 @@ import {createRequire} from 'node:module';
 import {existsSync, readFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {inflateSync} from 'node:zlib';
 import {chromiumOptions, isPinnedBuild, pinnedRevision} from '../launch.mjs';
 import {root, fixtureSet, listTests, serveFixtures, ensureFonts} from './render-fixtures.mjs';
 import {shareDifferent} from './render-compare.mjs';
@@ -58,8 +59,51 @@ const selected = drawn.filter(id => !filter || filter.test(id));
 // The page has the two fonts of the run as web fonts, for the text of the SVG; the map gets them as `fonts`.
 const fontCss = [...new Set(Object.entries(fontFaces).map(([name, url]) => `@font-face{font-family:"${name.replace(/ (Regular|Semibold|Bold|Latin)$/, '')}";src:url(${url});font-weight:100 900}`))].join('');
 
+/**
+ * The sfnt (TrueType) file of a WOFF 1 file: each table inflated, in a new table directory (the format of WOFF 1.0,
+ * https://www.w3.org/TR/WOFF/).
+ */
+function woffToSfnt(woff) {
+    const n = woff.readUInt16BE(12), tables = [];
+    for (let i = 0; i < n; i++) {
+        const at = 44 + i * 20, offset = woff.readUInt32BE(at + 4), compLength = woff.readUInt32BE(at + 8), origLength = woff.readUInt32BE(at + 12);
+        const raw = woff.subarray(offset, offset + compLength);
+        tables.push({tag: woff.subarray(at, at + 4), checksum: woff.readUInt32BE(at + 16), data: compLength < origLength ? inflateSync(raw) : raw});
+    }
+    const head = Buffer.alloc(12 + 16 * n), power = 2 ** Math.floor(Math.log2(n));
+    head.writeUInt32BE(woff.readUInt32BE(4), 0);
+    head.writeUInt16BE(n, 4); head.writeUInt16BE(power * 16, 6); head.writeUInt16BE(Math.log2(power), 8); head.writeUInt16BE(n * 16 - power * 16, 10);
+    const parts = [head];
+    let offset = head.length;
+    tables.forEach((t, i) => {
+        t.tag.copy(head, 12 + i * 16);
+        head.writeUInt32BE(t.checksum, 16 + i * 16); head.writeUInt32BE(offset, 20 + i * 16); head.writeUInt32BE(t.data.length, 24 + i * 16);
+        const padded = Buffer.alloc(Math.ceil(t.data.length / 4) * 4);
+        t.data.copy(padded);
+        parts.push(padded);
+        offset += padded.length;
+    });
+    return Buffer.concat(parts);
+}
+
+// The browser sees one system font, the same on every machine (#3301). The text of the SVG, and of the map, falls back
+// to the system fonts for a character that the web fonts of the run do not have, and those differ between machines:
+// the scores of text moved by up to 5.6 points between this machine and the runner of CI. Chromium on Linux reads the
+// system fonts through fontconfig, so the run gives it a configuration of its own (FONTCONFIG_FILE) whose only folder
+// has the Latin part of Noto Sans Devanagari, from the @fontsource package of the render tests, as TrueType (Chromium
+// loads no web font when fontconfig has no TrueType or OpenType font). A character outside the web fonts and that
+// font, such as CJK or Arabic, is drawn as the missing glyph on every machine. On macOS and Windows the variable has
+// no effect, and the scores can differ from those of CI.
+function fontConfig() {
+    const dir = path.join(root, '.cache/render-server-fonts'), fonts = path.join(dir, 'fonts'), file = path.join(dir, 'fonts.conf');
+    mkdirSync(fonts, {recursive: true});
+    writeFileSync(path.join(fonts, 'noto-sans-devanagari-latin-400.ttf'), woffToSfnt(readFileSync(path.join(root, '.cache/fonts/noto-sans-devanagari/files/noto-sans-devanagari-latin-400-normal.woff'))));
+    writeFileSync(file, `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig>\n  <dir>${fonts}</dir>\n  <cachedir>${path.join(dir, 'cache')}</cachedir>\n</fontconfig>\n`);
+    return file;
+}
+
 const {chromium} = createRequire(import.meta.url)('playwright');
-const browser = await chromium.launch({...chromiumOptions(chromium), args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']});
+const browser = await chromium.launch({...chromiumOptions(chromium), env: {...process.env, FONTCONFIG_FILE: fontConfig()}, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']});
 const scores = {}, notes = {};
 const started = Date.now();
 async function worker(queue) {

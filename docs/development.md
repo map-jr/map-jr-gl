@@ -262,7 +262,12 @@ camera and the pixel ratio of the fixture:
   the server of the render tests (`test/conformance/render-fixtures.mjs`, which `render.mjs` uses too);
 - the map of the entry `@map-jr/map-jr-gl` (`createMap` of `dist/map-jr-gl.js`) with the same style, until `idle`.
 
-Both get the fonts of the render tests. The score of a fixture is the percent of pixels whose color differs noticeably
+Both get the fonts of the render tests. Chromium gets a fontconfig configuration of its own (`FONTCONFIG_FILE`, written
+into `.cache/render-server-fonts`) whose only system font is the Latin part of Noto Sans Devanagari from the
+`@fontsource` package of the render tests, so that text does not fall back to the fonts of the machine and the scores
+are the same on each Linux machine. A character that the web fonts and that font do not have, such as CJK or Arabic,
+is drawn as the missing glyph. Chromium loads no web font when fontconfig has no TrueType or OpenType font, so the run
+converts the WOFF file of the package to TrueType. On macOS and Windows the configuration has no effect. The score of a fixture is the percent of pixels whose color differs noticeably
 between the two screenshots, by the measure of the status of the render tests (`shareDifferent` of
 `render-compare.mjs`). It does not compare with the expected images of MapLibre GL JS. A fixture whose server render or
 map fails has the score `error`. The run needs `pnpm build` and the checkout of the render tests, which the first run of
