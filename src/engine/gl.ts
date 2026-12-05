@@ -1,6 +1,6 @@
 import {EXTENT, MERCATOR, clamp, tileOrder, type Proj, type TileID, type Transform} from '../geo/geo.ts';
 import {withFilter, mapTranslate, type CompiledLayer, type Light} from '../style/style.ts';
-import {compileProp, colorT as colorFactors, paintT, sizeT, type Prop} from '../style/expr.ts';
+import {compileProp, colorT as colorFactors, IMAGE_OR, paintT, sizeT, type Prop} from '../style/expr.ts';
 import type {Sky} from '../style/resolve.ts';
 import {LOSE_CONTEXT} from './gl-names.ts';
 import {CELL, CELL_HEAD, LINE_VERTEX, WALL_OTHER, WALL_TOP, patternKey, type GLBatch, type IconBatch, type LabelSrc, type TileGL} from '../tiles/tile.ts';
@@ -1042,7 +1042,8 @@ export class GLRenderer {
     private fillIcons(b: IconBuffers) {
         const gl = this.gl, {names, name, pos} = b.src, n = name.length, images = names.map(nm => this.iconOf?.(nm));
         const v = new Float32Array(n * 4 * ICON_VERTEX), group = b.group = new Uint8Array(n);
-        b.waits = images.includes(undefined);
+        // (A `coalesce` of images also waits: it draws a later name while an earlier one loads, and must change when that one is added; #3109.)
+        b.waits = images.includes(undefined) || names.some(nm => nm.includes(IMAGE_OR));
         for (let i = 0; i < n; i++) {
             const m = images[name[i]];
             if (!m) continue;
