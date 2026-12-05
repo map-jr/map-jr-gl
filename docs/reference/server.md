@@ -291,6 +291,25 @@ name. Without `inlineImages`, the SVG links to raster tiles and to the sprite, w
 loads, and `allowHosts` does not check these links. The URL of an `<image>` inside an SVG image stays a link with
 `inlineImages` too, and `allowHosts` does not check it either.
 
+`allowHosts` treats each scheme of URL as this table says, for a request and for the target of a redirect. The URL can
+be in any place where the style or the options name one: the style, a source, the tiles, the sprite, `images`, an
+image source or a PMTiles archive.
+
+A request that goes out goes to `fetch`. Without a `fetch` option, that is the `fetch` of the runtime. The `fetch` of
+Node loads `http:`, `https:`, `data:` and `blob:` URLs, and for a URL of another
+scheme the render rejects with the `TypeError` `fetch failed`.
+
+| Scheme | With `allowHosts` | Without `allowHosts` |
+|---|---|---|
+| `http:`, `https:` | The request goes out when the host is in the list. | The request goes out. |
+| `data:` | The request goes out, because the URL reaches no host. `maxBytes` and the time limits still apply. | The request goes out. |
+| `blob:` | The render rejects with a message that names the URL, because a `blob:` URL reads a blob that the process of the server made. | The request goes out. |
+| `file:` without a host, such as `file:///data/style.json` | The render rejects with a message that names the URL. | The request goes out, and the `fetch` of Node rejects it. |
+| `file:` with a host, and other schemes with a host, such as `ftp:` | The request goes out when the host is in the list, and the `fetch` of Node rejects it. | The request goes out, and the `fetch` of Node rejects it. |
+
+A `fetch` that the options pass decides itself which schemes it loads. `allowHosts` compares only the host of the URL,
+so it does not stop a `file:` URL with a host, such as `file://127.0.0.1/…`, when that host is in the list.
+
 A negative number, or a host name with a scheme, a port, a path, an `@` or an IPv6 address in brackets, makes the render reject with a message that
 names the option.
 
@@ -341,6 +360,9 @@ everything when it takes over in the browser.
 | Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`) | Nothing for that layer. |
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
+
+The render applies `fill-translate`, `line-translate` and `circle-translate`, with their `-anchor` (`map` turns the offset with the
+bearing, `viewport` does not), as a move in pixels of the screen. A `fill` or `line` tile moves with its clip, so the tiles stay joined.
 
 The render applies `fill-layer-opacity` and `line-layer-opacity` of `fill` and `line` layers as `opacity`, and the `fill-layer-blend`,
 `line-layer-blend` and `raster-layer-blend` of their layers as `mix-blend-mode`, on the `<g data-layer>` group of the layer. Overlapping
