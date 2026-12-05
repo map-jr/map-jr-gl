@@ -125,6 +125,30 @@ function cut(tr: Transform, id: TileID, pts: number[], close: boolean): number[]
 }
 
 /**
+ * For each feature of a batch, whether its bounding box overlaps the box of another feature (#3311). A sweep over the
+ * boxes sorted by their left edge, so that thousands of features apart from each other cost about a sort.
+ */
+function overlaps(b: Batch): Uint8Array {
+    const {coords, ringEnds, featEnds} = b.geom, n = featEnds.length, bx = new Float64Array(n * 4), out = new Uint8Array(n);
+    for (let f = 0, r = 0; f < n; f++) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (; r < featEnds[f]; r++) for (let i = r ? ringEnds[r - 1] : 0; i < ringEnds[r]; i++) {
+            const x = coords[i * 2], y = coords[i * 2 + 1];
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+        bx.set([x0, y0, x1, y1], f * 4);
+    }
+    const order = Array.from({length: n}, (_, i) => i).sort((p, q) => bx[p * 4] - bx[q * 4]);
+    let active: number[] = [];
+    for (const f of order) {
+        active = active.filter(g => bx[g * 4 + 2] > bx[f * 4]);
+        for (const g of active) if (bx[g * 4 + 1] < bx[f * 4 + 3] && bx[f * 4 + 1] < bx[g * 4 + 3]) out[f] = out[g] = 1;
+        active.push(f);
+    }
+    return out;
+}
+
+/**
  * `line-offset`: the points of a line moved by `off` (tile units after `k`; positive is to the right of the direction of
  * the line). A corner moves along its miter, which is shortened to the normal of the first segment where it would grow too long.
  * The result is indexed like `coords` (only from `start` to `end` is set).
@@ -513,7 +537,7 @@ export function svgParts(s: SVGScene): SVGParts {
             for (let k = 0, b: Batch; (b = it.tile.layers[k ? L.id + '\0' + k : L.id]); k++) {
                 const n = b.geom.featEnds.length;
                 // Features that end up looking identical share one <path>.
-                const groups = new Map<string, string>();
+                const groups = new Map<string, string>(); let lap: Uint8Array | undefined;
                 // A value for each feature moves toward its value at the next zoom (`color1`, `width1`, `radius1`) as the map blends it (#2920).
                 const moves = b.color1 || b.width1 || b.radius1 || b.edge1 || b.stroke1 || b.featMask, tz = moves ? it.tile.z ?? it.id.z : zoom;
                 const [tc, ta] = moves ? colorT(p.color, p.opacity, tz, zoom) : [0, 0], tw = moves ? paintT(p.width ?? p.radius ?? p.color, tz, zoom) : 0;
@@ -629,7 +653,11 @@ export function svgParts(s: SVGScene): SVGParts {
                         flush();
                         continue;
                     }
-                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}`
+                    // A translucent feature of a fill layer whose box overlaps another keeps a path of its own, so that it darkens
+                    // where they overlap, as the map blends each feature (#3311). A fill-extrusion layer keeps one path: the map draws
+                    // each pixel of its layer once (stencil). `\n` and the feature end the key and are cut off below.
+                    const own = fill && a < 1 && L.type === 'fill' && (lap ??= overlaps(b))[f];
+                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}${own ? '\n' + f : ''}`
                         : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
                     const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
@@ -643,7 +671,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (const [attrs, d] of groups) if (d && !fill) { lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
-                else if (d) body.push(`<path ${attrs}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
+                else if (d) body.push(`<path ${attrs.split('\n')[0]}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');
             }
         }
