@@ -29,7 +29,7 @@ export interface Glyph {
     /** An image in the text rather than a character: its name and height (in the same units as `advance`, which is its width). */
     image?: string; imageHeight?: number;
     /** Rich text: the size of this glyph relative to the text size, and its own color. */
-    scale?: number; color?: number[];
+    scale?: number; color?: number[]; font?: string;
     /** Rich text: "vertical-align" as in MapLibre (top 0, center 0.5, bottom 1), and the shift down that it gives in the line. */
     align?: number; dy?: number;
     /** The glyph comes from a glyph file of the style, not from a local font. */
@@ -360,7 +360,7 @@ abstract class BaseShaper implements Shaper {
             if (st) { style = st; continue; }
             if (p.charCodeAt(0) >= STYLE_CHAR && p.charCodeAt(0) < 0xF000 && p.length === 1) continue; // a style that is not known
             const g = glyph(p, style?.font);
-            glyphs.push(style ? {...g, advance: g.advance * style.scale, imageHeight: g.imageHeight, scale: style.scale, color: style.color, align: style.align} : g);
+            glyphs.push(style ? {...g, advance: g.advance * style.scale, imageHeight: g.imageHeight, scale: style.scale, color: style.color, font: style.font, align: style.align} : g);
             chars.push(p);
             style = undefined;
         }
@@ -383,15 +383,15 @@ export class EstimateShaper extends BaseShaper {
     protected line(text: string, font: string, spacing: number): ShapedLine {
         let w = 0, n = 0;
         const bold = /[6-9]00/.test(font) ? 1.06 : 1, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
-        let scale = 1, largest = 0;
+        let scale = 1, largest = 0, own: TextStyle | undefined;
         for (const ch of text) {
             const style = this.styleOf(ch);
-            if (style) { scale = style.scale; continue; }
+            if (style) { scale = style.scale; own = style; continue; }
             n++;
             const a = scale * (this.imageGlyph(ch)?.advance ?? (IDEOGRAPH.test(ch) ? EM : /[iljtfr.,:;'|! ]/.test(ch) ? EM * 0.3 : /[mwMW@]/.test(ch) ? EM * 0.85 : /[A-Z0-9]/.test(ch) ? EM * 0.66 : EM * 0.54));
             // A column of vertical text reads the scale of each glyph (`vertical`).
-            glyphs.push(this.imageGlyph(ch) ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale});
-            largest = Math.max(largest, scale); scale = 1;
+            glyphs.push(this.imageGlyph(ch) ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font});
+            largest = Math.max(largest, scale); scale = 1; own = undefined;
             w += a; chars.push(ch); advances.push(a * bold);
         }
         return {text, width: w * bold + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined};
