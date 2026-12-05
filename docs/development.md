@@ -287,7 +287,7 @@ does not have, and `ERROR:` for each fixture that errors. Two full runs on one m
 | `--filter=<regex>` | Draws only the fixtures whose id matches. |
 | `--list` | Prints the score of each fixture of the run, the worst first, with the first error of the map. |
 | `--save=<dir>` | Writes `server.png` and `map.png` of each fixture into `<dir>/<id>/`. |
-| `--write` | Writes the scores of the run into `render-server.json`, only on the Chromium that Playwright pins. With `--filter` it writes the lines of those fixtures and keeps the others; without it, it also removes the lines of fixtures that the run does not draw. |
+| `--write` | Writes the scores of the run into `render-server.json`, only on the Chromium that Playwright pins. A score within 0.5 points of its line keeps the line. With `--filter` it writes the lines of those fixtures and keeps the others; without it, it also removes the lines of fixtures that the run does not draw. |
 | `--lower=<id,id>` | Lets `--write` write a score that is worse than its line. A pull request that does so lowers the floor and needs the owner. |
 
 To update the floor after a change that brings the server render closer to the map, run the fixtures that the change

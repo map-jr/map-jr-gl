@@ -44,7 +44,7 @@ test('a score above its line by more than the tolerance, or an error, is worse; 
     assert.match(scoreLines(before, {'a/2': 11}, verdict).error, /a\/2, a\/4 are worse/);
     const lowered = scoreLines(before, {'a/2': 11, 'a/4': 'error'}, verdict, ['a/2', 'a/4']);
     assert.equal(lowered.text, '{\n"a/1": 2,\n"a/2": 11,\n"a/3": "error",\n"a/4": "error"\n}\n');
-    // A run without --filter writes only the fixtures that it drew.
-    const ok = compareScores(before, {'a/1': 1});
-    assert.equal(scoreLines(before, {'a/1': 1}, ok, [], true).text, '{\n"a/1": 1\n}\n');
+    // A run without --filter writes only the fixtures that it drew, and a score within the tolerance keeps its line.
+    const ok = compareScores(before, {'a/1': 1, 'a/2': 10 - TOLERANCE});
+    assert.equal(scoreLines(before, {'a/1': 1, 'a/2': 10 - TOLERANCE}, ok, [], true).text, '{\n"a/1": 1,\n"a/2": 10\n}\n');
 });

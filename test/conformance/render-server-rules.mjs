@@ -90,13 +90,15 @@ const show = s => s === 'error' ? 'error' : `${s.toFixed(1)}%`;
 
 /**
  * The new text of render-server.json for a run with --write, or the reason not to write it. A score that is worse than
- * its line is written only when `lower` names its fixture. The lines of fixtures that the run did not draw stay, except
+ * its line is written only when `lower` names its fixture, and a score within `TOLERANCE` of its line is not written. The lines of fixtures that the run did not draw stay, except
  * in a run of all fixtures (`full`), which also removes the lines of fixtures that it leaves out.
  */
 export function scoreLines(before, scores, verdict, lower = [], full = false) {
     const refused = verdict.worse.filter(t => !lower.includes(t.id)).map(t => t.id);
     if (refused.length) return {error: `[render-server] Not writing render-server.json: ${refused.join(', ')} ${refused.length === 1 ? 'is' : 'are'} worse than ${refused.length === 1 ? 'its line' : 'their lines'}. Fix the cause, or name ${refused.length === 1 ? 'it' : 'them'} in --lower=<id,id> and leave the pull request open for the owner.`};
-    const out = full ? {...scores} : {...before, ...scores};
+    // (A score within the tolerance of its line keeps the line, so that a pull request changes only the lines that moved.)
+    const kept = Object.fromEntries(Object.entries(scores).map(([id, now]) => [id, typeof now === 'number' && typeof before[id] === 'number' && Math.abs(now - before[id]) <= TOLERANCE ? before[id] : now]));
+    const out = full ? kept : {...before, ...kept};
     const ids = Object.keys(out).sort((x, y) => x < y ? -1 : x > y ? 1 : 0);
     return {text: '{\n' + ids.map(id => `${JSON.stringify(id)}: ${JSON.stringify(out[id])}`).join(',\n') + '\n}\n'};
 }
