@@ -2111,6 +2111,14 @@ server render: the image source "<source>" is not drawn, because the request for
 server render: "allowHosts" refuses <url>, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
 ```
 
+## E3206
+
+`Warning` `Server renderer`
+
+```text
+server render: the font URLs <urls> has no @font-face in the first view. Give an absolute http:, https: or data: URL whose host is in "allowHosts", and at most 64 fonts. The labels use the fallback font until the map loads it.
+```
+
 ## E3208
 
 `Warning` `Server renderer`

@@ -84,6 +84,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `height` **required** | `number` | | The height of the render in CSS pixels. |
 | [`images`](#images) | `Record<string, string \| {image: string; width?: number; height?: number}>` | | Images for the style layers, by name: an SVG document as a string, or `{image, width, height}` with the size in CSS pixels. |
 | `fontFamily` | `string` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font family of labels. |
+| `fonts` | `FontFaces` | | Web fonts for labels, by `text-font` name, as `fonts` of the description and `font-faces` of the style. |
 | `label` | `string` | `'Map'` | The `aria-label` of the SVG, which has `role="img"`. |
 | `layerFilter` | `(layerId: string) => boolean` | | A function that returns `false` for the ids of style layers to leave out of the render, for example dense building footprints. |
 | `inlineImages` | `boolean` | `false` | Whether raster tiles, the images of `image` sources and the icon sheet are embedded as data URIs instead of linked. |
@@ -194,6 +195,20 @@ Each id that the server keeps in an SVG image then starts with the id of the ima
 does each reference to it (`url(#…)` and `href`). So two images that use the same id each keep their own gradient,
 clip path or filter, and a reference to an id that the server left out finds no element, not an element of another
 image.
+
+### Web fonts
+
+The labels name their font family in the SVG (`font-family`). The server loads no font file, and it measures labels with an
+estimate of the widths. The fonts come from `font-faces` of the style and from `fonts` of the options, as in the map.
+
+| Entry | What it does with a web font |
+|---|---|
+| `renderFirstView`, `renderElement` and the `ssr` prop | Writes an `@font-face` rule for each font into the `<style>` element of the first view, so that the browser loads the file before the map takes over. |
+| `renderToSVG` | Writes no `@font-face`. A standalone SVG shows the labels in the fonts of the page that shows it, or in the fallback font of `fontFamily`. |
+| `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
+
+A relative URL in `fonts` is left out: write an absolute URL. The first view keeps `http:`, `https:` and `data:` URLs only, and an `http:` or `https:` URL only when its host is in `allowHosts`
+(the server does not load the font). It writes at most 64 rules, leaves out the other fonts and warns once (E3206).
 
 ### `overrides`
 
@@ -579,7 +594,7 @@ passes its description once: `renderFirstView(firstViewOptions(description))`. T
 
 - the view: `initialView` and `view`, with the `bounds` of `initialView` when `view` is not set, and `padding`,
   `renderWorldCopies`, `maxBounds` and `centerElevation`;
-- the content: `style`, `images`, `sources`, `layers`, `terrain`, `sprite`, `data`, `fontFamily`, `colorScheme`, `darkModeSelector` and
+- the content: `style`, `images`, `sources`, `layers`, `terrain`, `sprite`, `data`, `fontFamily`, `fonts`, `colorScheme`, `darkModeSelector` and
   `globalState`;
 - the first view: `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection` and `attribution`.
 
@@ -618,7 +633,7 @@ Returns the markup of the element `<map-jr>` of `@map-jr/map-jr-gl/element`, wit
 
 The element has an attribute for each field of the description that has one. The page sets each other field, such
 as `layers`, `data` or a style object, as a property of the element, with the same value. The render uses `style`,
-the view of `view` or `initialView`, `sources`, `layers`, `terrain`, `sprite`, `data`, `images`, `fontFamily`,
+the view of `view` or `initialView`, `sources`, `layers`, `terrain`, `sprite`, `data`, `images`, `fontFamily`, `fonts`,
 `colorScheme`, `darkModeSelector`, `globalState`, `controls`, `locale`, `nonce`, `minZoom`, `maxZoom`, `maxPitch`, `projection`, `attribution`, `padding`,
 `renderWorldCopies`, `maxBounds` and `centerElevation` of the description. The controls of the description are drawn in
 the first view (see [`renderFirstView`](#renderfirstview)).
