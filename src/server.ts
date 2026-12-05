@@ -301,6 +301,7 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
  * @returns A promise of the SVG, the URLs of the tiles and the credits. It rejects when the style or a limit of the options fails.
  */
 export async function renderToSVG(o: RenderOptions): Promise<RenderResult> {
+    checkOptions('renderToSVG', o, RENDER_OPTIONS);
     const {view: _view, parts: _parts, ...result} = await renderView(o);
     return result;
 }
@@ -337,6 +338,44 @@ let warnedPitch = false;
 let warnedTerrain = false, warnedProjection = false, warnedExtrusion = false;
 // The options that warned E3184, each once per process (no state of a map).
 const warnedOptions = new Set<string>();
+
+// The options that each render function reads (#3303). Each list is kept equal to the members of its interface by
+// the unit test "server-unknown-options": add a member to both.
+const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
+    'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'sources', 'layers', 'sprite', 'terrain', 'data', 'fetch', 'timeout', 'requestTimeout',
+    'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset'];
+const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
+// ("inlineImages" is not an option of `renderToImage`, but it has its own warning, E1582.)
+const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio'];
+const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset',
+    'width', 'height', 'attribution', 'attributes'];
+// Objects that a render function made from options that were already checked, so that the inner call does not warn again.
+const checkedOptions = new WeakSet<object>();
+
+/** The number of single-character edits that turn `a` into `b`. */
+function editDistance(a: string, b: string) {
+    let row = Array.from({length: b.length + 1}, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+        const next = [i];
+        for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        row = next;
+    }
+    return row[b.length];
+}
+
+/** Warns once for each field of `o` that `fn` does not read: it names the documented option for a near miss, and says where a browser-only feature goes. */
+function checkOptions(fn: string, o: unknown, known: string[]) {
+    if (!o || typeof o !== 'object' || checkedOptions.has(o)) return;
+    checkedOptions.add(o);
+    for (const field of Object.keys(o)) {
+        if (known.includes(field)) continue;
+        const near = known.find(k => k.toLowerCase() === field.toLowerCase()) ?? known.map(k => [k, editDistance(field, k)] as const).filter(([, d]) => d <= 2).sort((a, b) => a[1] - b[1])[0]?.[0];
+        const browser = /^(overlays?|markers?|popups?|controls?|cursor|interactive|hash|events?)$/i.test(field);
+        if (browser) { console.warn(`[map-jr-gl] E13303 ${fn}(): the server render has no option "${field}", so it has no effect. The map adds overlays, markers, popups and controls in the browser, after the first view. Remove "${field}" from the options.`); continue; }
+        const hint = near ? ` Did you mean "${near}"?` : '';
+        console.warn(`[map-jr-gl] E3303 ${fn}(): the option "${field}" is not known and has no effect.${hint} Remove it or write one of the documented options.`);
+    }
+}
 const meters = (v: unknown) => typeof v == 'number' && v >= 0 && v < Infinity;
 
 /** A short text for a value in a message: the type that was given, and the value when it is short. */
@@ -655,6 +694,7 @@ export interface FirstViewResult {
  * @returns A promise of the HTML and the URLs of the tiles. It rejects as `renderToSVG` does.
  */
 export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewResult> {
+    checkOptions('renderFirstView', o, FIRST_VIEW_OPTIONS);
     // The map keeps the center and the zoom at any size of the element, so the picture is drawn at 1:1, centered and cropped
     // by a box of the element's size. An element that is wider or higher than the render is covered: the picture is scaled
     // up as little as covers it, and is not letterboxed (#1427). With `bounds` the map fits them to the element, so the
@@ -792,6 +832,7 @@ export type DescriptionRenderOptions = Omit<ElementRenderOptions, 'attributes'>;
  * @returns A promise of the HTML. When the render fails, the element has no first view and the error is written to the console.
  */
 export async function renderElement(description: MapDescription, options: ElementRenderOptions = {}): Promise<string> {
+    checkOptions('renderElement', options, ELEMENT_OPTIONS);
     const d = unset(description) as Given & Record<string, unknown>, quote = (t: string) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
     const view: Record<string, unknown> = {...d.initialView, ...d.view}, attrs: string[] = [];
     const {attributes = {}, width = 800, height = 500, attribution, ...rest} = options;
@@ -823,7 +864,9 @@ export async function renderElement(description: MapDescription, options: Elemen
     let first = '';
     try {
         // (The options come from the description; the center, the zoom and the bounds are those that this function worked out above.)
-        first = (await renderFirstView({...firstViewOptions(d, {...rest, width, height, attribution}), center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bounds: fit ? fit as LngLatBoundsInput : undefined})).html;
+        const inner = {...firstViewOptions(d, {...rest, width, height, attribution}), center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bounds: fit ? fit as LngLatBoundsInput : undefined};
+        checkedOptions.add(inner);
+        first = (await renderFirstView(inner)).html;
     } catch (cause) {
         console.error(`[map-jr-gl] E40826 renderElement(): the server render failed, and the element has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`);
     }
@@ -881,11 +924,14 @@ let warnedInline = false;
  * @returns A promise of the image. It rejects as `renderToSVG` does.
  */
 export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
+    checkOptions('renderToImage', o, [...IMAGE_OPTIONS, 'inlineImages']);
     if ('inlineImages' in o && !warnedInline) {
         warnedInline = true;
         console.warn('[map-jr-gl] E1582 renderToImage(): "inlineImages" has no effect, because the image always embeds raster tiles and icons. Remove "inlineImages".');
     }
-    const {svg, tiles} = await renderToSVG({highDensity: (o.pixelRatio ?? 1) > 1, ...o, inlineImages: true});
+    const inner = {highDensity: (o.pixelRatio ?? 1) > 1, ...o, inlineImages: true};
+    checkedOptions.add(inner);
+    const {svg, tiles} = await renderToSVG(inner);
     const format = o.format ?? 'jpeg', ratio = o.pixelRatio ?? 1;
     const plain = svg.replace(/ data-map-jr-ssr="" style="[^"]*"/, '');
     const image = await o.rasteriser.render(`<div style="display:flex;width:${o.width}px;height:${o.height}px">${plain}</div>`, {
