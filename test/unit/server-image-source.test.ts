@@ -1,0 +1,77 @@
+// Unit tests for raster layers on image, video and canvas sources in the server render (#3179).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {renderToSVG} from '../../src/server.ts';
+
+const corners = [[-10, 10], [10, 10], [10, -10], [-10, -10]];
+const styleWith = (source: object) => ({
+    version: 8,
+    sources: {pic: source},
+    layers: [
+        {id: 'paper', type: 'background', paint: {'background-color': '#123456'}},
+        {id: 'photo', type: 'raster', source: 'pic', paint: {'raster-opacity': 0.5}},
+    ],
+});
+const base = {center: [0, 0] as [number, number], zoom: 2, width: 400, height: 300, fetch: async (url: any): Promise<Response> => { throw new Error(`no request expected: ${url}`); }};
+
+async function render(o: any): Promise<{svg: string; warnings: string[]}> {
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (...a: unknown[]) => { warnings.push(a.join(' ')); };
+    try { return {svg: (await renderToSVG(o)).svg, warnings}; } finally { console.warn = warn; }
+}
+
+test('a raster layer on an image source draws the image at its coordinates, and the other layers', async () => {
+    const {svg, warnings} = await render({...base, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
+    assert.deepEqual(warnings, []);
+    assert.match(svg, /fill="#123456"/);
+    const m = /<image href="https:\/\/example\.com\/photo\.png" width="1" height="1" preserveAspectRatio="none" transform="matrix\(([^)]*)\)" opacity="0\.5"\/>/.exec(svg);
+    assert.ok(m, svg);
+    // At zoom 2 the world is 2048 px wide: 20 degrees of longitude are 113.78 px, centered on the middle of the 400 by 300 view.
+    const [a, b, c, d, e, f] = m[1].split(' ').map(Number);
+    assert.ok(Math.abs(a - 113.78) < 0.02 && b === 0 && c === 0 && d > 113 && d < 116, m[1]);
+    assert.ok(Math.abs(e - (200 - 56.89)) < 0.02 && Math.abs(f + d / 2 - 150) < 0.02, m[1]);
+});
+
+test('an image source across the antimeridian is drawn at the copy of the world nearest the center', async () => {
+    const {svg} = await render({...base, center: [179, 0], style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners.map(([x, y]) => [x - 180, y])})});
+    // The first corner (190 W, the same as 170 E) is 9 degrees west of the center: 51.2 px left of the middle.
+    const e = Number(/transform="matrix\(\S+ \S+ \S+ \S+ (\S+)/.exec(svg)?.[1]);
+    assert.ok(Math.abs(e - (200 - 51.2)) < 0.02, String(e));
+});
+
+test('an image source is drawn in each copy of the world that the view shows, as the map draws it', async () => {
+    const matrices = (svg: string) => [...svg.matchAll(/<image href="https:\/\/example\.com\/photo\.png"[^>]*matrix\(([^)]*)\)/g)].map(m => m[1].split(' ').map(Number));
+    // An image of the whole world, at a center of 0: at zoom 1 the world is 1024 px wide, from -312 to 712 px in a view 400 px wide.
+    const world = await render({...base, zoom: 1, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: [[-180, 80], [180, 80], [180, -80], [-180, -80]]})});
+    assert.deepEqual(matrices(world.svg).map(([a, , , , e]) => [a, e]), [[1024, -312]]);
+    // At zoom 0 the world is 512 px wide, and a view 1500 px wide shows three copies of it.
+    const wide = await render({...base, zoom: 0, width: 1500, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
+    assert.deepEqual(matrices(wide.svg).map(m => Math.round(m[4])), [224, 736, 1248]);
+});
+
+test('with inlineImages, a failed request for the image of an image source rejects the render, as for a raster tile', async () => {
+    const fetch = async () => new Response('', {status: 404});
+    await assert.rejects(render({...base, fetch, inlineImages: true, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})}), /E1163 .*https:\/\/example\.com\/photo\.png failed: HTTP 404/);
+});
+
+test('with inlineImages, the image of an image source is a data URI', async () => {
+    const fetch = async () => new Response(new Uint8Array([1, 2, 3]), {headers: {'content-type': 'image/png'}});
+    const {svg} = await render({...base, fetch, inlineImages: true, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
+    assert.match(svg, /<image href="data:image\/png;base64,AQID"/);
+});
+
+test('a video source, a canvas source and an image source in a tilted view are left out with the warning E2434', async () => {
+    const cases: [object, object, RegExp][] = [
+        [{type: 'video', urls: ['https://example.com/clip.mp4'], coordinates: corners}, {}, /does not draw video sources\./],
+        [{type: 'canvas', canvas: 'c', coordinates: corners}, {}, /does not draw canvas sources\./],
+        [{type: 'image', url: 'https://example.com/photo.png', coordinates: corners}, {pitch: 50}, /does not draw image sources that are not a parallelogram on the screen/],
+    ];
+    for (const [source, view, kind] of cases) {
+        const {svg, warnings} = await render({...base, ...view, style: styleWith(source)});
+        assert.equal(warnings.length, 1, warnings.join('\n'));
+        assert.match(warnings[0], /^\[map-jr-gl\] E2434 server render: the layer "photo" is not drawn/);
+        assert.match(warnings[0], kind);
+        assert.match(svg, /fill="#123456"/);
+        assert.doesNotMatch(svg, /example\.com/);
+    }
+});

@@ -22,6 +22,8 @@ export interface FirstViewControls {
     /** The credits as HTML, from the sources or from the options. `false` leaves out the attribution. */
     credits: string[] | false;
     attribution?: AttributionOptions | null;
+    /** `darkModeSelector` of the options of the first view: with `colorScheme: 'auto'`, it takes the place of the media query in the rules of the dark scheme. */
+    darkModeSelector?: string | null;
 }
 
 const esc = (t: unknown) => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -50,14 +52,39 @@ function compass(bearing: number): string {
     return `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><g class="map-jr-ssr-g map-jr-ssr-r${name(bearing)}"><path d="${light}" stroke-width="1.1" opacity=".45"/><path d="${ticks}" stroke-width="1.2"/><path d="M12 .9l1.9 4.3h-3.8z" stroke="none"/></g><text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-size="10" font-weight="600" font-family="system-ui,sans-serif" stroke="none">${'NESW'[Math.round((bearing + 360) / 90) % 4]}</text></svg>`;
 }
 
+/** A name made from a text (FNV-1a in base 36): two maps on one page share an attribute named this way only when their texts are equal. */
+export function textKey(text: string): string {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+    return (h >>> 0).toString(36);
+}
+
+/**
+ * With `darkModeSelector`, the controls and the credits of the first view carry the attribute `data-map-jr-dark`, whose value is made
+ * from the selector, and the rules of their dark scheme select `:is(<selector>) [data-map-jr-dark="…"]`, so that two maps with other
+ * selectors on one page do not take each other's rules (#3205). `attr` goes into the markup, `at` selects the element inside an
+ * element that matches the selector, and `out` selects it outside one.
+ */
+export function darkScope(selector: string): {attr: string; at: string; out: string} {
+    const s = selector.trim(), key = textKey(s);
+    return {attr: ` data-map-jr-dark="${key}"`, at: `:is(${s}) [data-map-jr-dark="${key}"]`, out: `[data-map-jr-dark="${key}"]:not(:is(${s}) *)`};
+}
+
 // The style sheet of the controls without comments and empty lines. For `colorScheme: 'auto'`, each rule of the class
 // `map-jr-dark` gets a copy for the class `map-jr-auto` inside `@media (prefers-color-scheme:dark)`, because a style sheet
-// cannot set a class from the media query as the map in the browser does.
+// cannot set a class from the media query as the map in the browser does. With `darkModeSelector`, the copy selects the layer
+// inside an element that matches the selector (`at` of `darkScope`), and it is made for each call, because it holds the selector.
 let sheet: string | undefined, autoSheet: string | undefined;
-function sheets(auto: boolean): string {
+function sheets(auto: boolean, at?: string): string {
     sheet ??= (CONTROL_CSS + GLASS_CSS + LAST_CSS).replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map(l => l.trim()).filter(Boolean).join('\n');
-    return auto ? autoSheet ??= sheet.split('\n').map(line => /^(@media \(hover:hover\)\{)?:where\(\.map-jr-dark\)/.test(line) ? `${line}\n@media (prefers-color-scheme:dark){${line.replaceAll('.map-jr-dark', '.map-jr-auto')}}`
-        : line.replace(/&\.map-jr-dark\{[^}]*\}/, m => `${m}@media (prefers-color-scheme:dark){${m.replace('.map-jr-dark', '.map-jr-auto')}}`)).join('\n') : sheet;
+    if (!auto) return sheet;
+    // (The replacement is a function: a selector such as `[class$='dark']` has a `$` that a replacement string reads as a pattern.)
+    // (A nested rule `&.map-jr-dark` becomes `:is(<selector>) &[data-map-jr-dark="…"]`: the `&` goes before the last `[`, which is
+    // the attribute, since the selector can have a ` [` of its own.)
+    const copy = (rule: string, from: string, to?: string) => to ? rule.replaceAll(from, () => to) : `@media (prefers-color-scheme:dark){${rule.replaceAll('.map-jr-dark', '.map-jr-auto')}}`;
+    const make = () => sheet!.split('\n').map(line => /^(@media \(hover:hover\)\{)?:where\(\.map-jr-dark\)/.test(line) ? `${line}\n${copy(line, '.map-jr-dark', at)}`
+        : line.replace(/&\.map-jr-dark\{[^}]*\}/, m => m + copy(m, '&.map-jr-dark', at && at.replace(/ \[(?=[^[]*$)/, ' &[')))).join('\n');
+    return at ? make() : autoSheet ??= make();
 }
 
 /** The style sheet and the layer of controls for the first view: both carry `data-map-jr-ssr`, so the map removes them when it takes over. */
@@ -68,6 +95,7 @@ export function controlsMarkup(o: FirstViewControls): string {
 
 /** The rules of the style sheet of the controls, and the layer of controls, for a first view that returns its CSS apart from its markup. */
 export function controlsParts(o: FirstViewControls): {css: string; markup: string} {
+    const auto = o.colorScheme === 'auto', scope = auto && o.darkModeSelector ? darkScope(o.darkModeSelector) : undefined;
     const ui = (key: string, text: string) => esc(typeof o.locale?.[key] === 'string' ? o.locale[key] : text);
     const group = (inner: string) => `<div class="${cls('ctrl', 'ctrl-group')}">${inner}</div>`;
     const button = (kind: string, label: string, body: string, attrs = '', klass = cls('ctrl-' + kind)) => `<button class="${klass}" type="button" title="${label}" aria-label="${label}"${attrs}><span class="${cls('ctrl-icon')}">${body}</span></button>`;
@@ -110,7 +138,7 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
         } else if (m[1] === 'geolocate') {
             html = group(button('geolocate', ui('GeolocateControl.FindMyLocation', 'Find my location'), ICONS.geolocate, options.trackUserLocation ? ' aria-pressed="false"' : ''));
         } else if (m[1] === 'colorScheme') {
-            // `'auto'` has both icons: the style sheet shows the one that the scheme of the browser selects.
+            // `'auto'` has both icons: the style sheet shows the one that the scheme of the browser, or `darkModeSelector`, selects.
             const dark = o.colorScheme === 'dark', both = o.colorScheme === 'auto';
             html = group(button('color-scheme', ui(dark ? 'ColorSchemeControl.Light' : 'ColorSchemeControl.Dark', dark ? 'Use light colors' : 'Use dark colors'),
                 both ? SUN.replace('<svg ', '<svg class="map-jr-ssr-sun" ') + MOON.replace('<svg ', '<svg class="map-jr-ssr-moon" ') : dark ? MOON : SUN));
@@ -130,8 +158,9 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
     const own = ['.map-jr-ssr-layer{position:absolute;inset:0;pointer-events:none}', '.map-jr-ssr-nav{display:flex;flex-direction:column;gap:10px;align-items:center}', '.map-jr-ssr-g{transform-origin:12px 12px}',
         // The controls of the map are in the same places, under the first view, from the start of the map: they stay out of sight until the map removes the first view.
         '[data-map-jr-ssr]~:is(.map-jr-ctrl-top-left,.map-jr-ctrl-top-right,.map-jr-ctrl-bottom-left,.map-jr-ctrl-bottom-right){visibility:hidden}',
-        ...o.colorScheme === 'auto' ? ['@media (prefers-color-scheme:dark){.map-jr-ssr-sun{display:none}}', '@media (prefers-color-scheme:light){.map-jr-ssr-moon{display:none}}'] : [], ...rules];
-    const scheme = o.colorScheme === 'dark' ? ' map-jr-dark' : o.colorScheme === 'auto' ? ' map-jr-auto' : '';
+        ...!auto ? [] : scope ? [`${scope.at} .map-jr-ssr-sun,${scope.out} .map-jr-ssr-moon{display:none}`] : ['@media (prefers-color-scheme:dark){.map-jr-auto .map-jr-ssr-sun{display:none}}', '@media (prefers-color-scheme:light){.map-jr-auto .map-jr-ssr-moon{display:none}}'], ...rules];
+    // (With a selector the layer has no class `map-jr-auto`, which the rules of the media query of another first view on the page select.)
+    const scheme = o.colorScheme === 'dark' ? ' map-jr-dark' : auto && !scope ? ' map-jr-auto' : '';
     const layer = CORNERS.filter(c => corners[c]).map(c => `<div class="${cls('ctrl-' + c)}">${corners[c].join('')}</div>`).join('');
-    return {css: `${sheets(o.colorScheme === 'auto')}\n${own.join('\n')}`, markup: `<div data-map-jr-ssr="" class="map-jr-map map-jr-glass${scheme} map-jr-ssr-layer">${layer}</div>`};
+    return {css: `${sheets(auto, scope?.at)}\n${own.join('\n')}`, markup: `<div data-map-jr-ssr=""${scope?.attr ?? ''} class="map-jr-map map-jr-glass${scheme} map-jr-ssr-layer">${layer}</div>`};
 }

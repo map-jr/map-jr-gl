@@ -34,7 +34,8 @@ and the sprite.
 **Errors.** The promise rejects in these cases:
 
 - The style, a TileJSON file, a tile or the sprite cannot be loaded, or its HTTP status is not successful. A tile
-  with the status 404 or 204 is an empty tile, and the render continues.
+  with the status 404 or 204 is an empty tile, and the render continues. With `inlineImages`, the render also loads
+  the image of each `image` source that it draws, and any status that is not successful, 404 included, rejects it.
 - A [limit for requests](#limits-for-requests) is reached, or the value of a limit is not valid.
 - A key of `data` is the id of a source that is not a GeoJSON source.
 - `tileZoomOffset` is not a whole number.
@@ -75,7 +76,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `fontFamily` | `string` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font family of labels. |
 | `label` | `string` | `'Map'` | The `aria-label` of the SVG, which has `role="img"`. |
 | `layerFilter` | `(layerId: string) => boolean` | | A function that returns `false` for the ids of style layers to leave out of the render, for example dense building footprints. |
-| `inlineImages` | `boolean` | `false` | Whether raster tiles and the icon sheet are embedded as data URIs instead of linked. |
+| `inlineImages` | `boolean` | `false` | Whether raster tiles, the images of `image` sources and the icon sheet are embedded as data URIs instead of linked. |
 | `highDensity` | `boolean` | false in `renderToSVG`; in `renderToImage`, true when `pixelRatio` is above 1 | Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x. |
 | `resolveImage` | `(name: string) => {svg: string; width: number; height: number} \| undefined` | | A function that returns an SVG icon for an image name that the sprite does not have, or `undefined` for a name that it does not handle. |
 | [`overrides`](#overrides) | `false \| Record<string, `[`SSROverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer: the same values as `map-jr:ssr` in the metadata of a layer, for example `{building: {hidden: true}, 'road-minor': {minzoom: 15}}`. |
@@ -139,6 +140,36 @@ name, as in the map. The server draws it as follows:
   it (PNG, or lossless WebP, unless `decodeImage` is given). The SVG links to the URL, or embeds it with `inlineImages`.
 - Any other image is not drawn, and the sprite image of its name is not drawn either. For a URL that fails, the server
   writes a warning.
+
+An image can come from another party, as a style can, and the SVG of the render goes into a page. So the server
+writes only the parts of an SVG image that draw, and nothing of it can run script or load a document in the page:
+
+- It keeps the drawing elements: `g`, `svg`, `defs`, `symbol`, `use`, the shapes (`path`, `rect`, `circle`,
+  `ellipse`, `line`, `polyline`, `polygon`), `text`, `tspan`, `textPath`, the gradients, `stop`, `clipPath`, `mask`,
+  `pattern`, `marker`, `image`, `filter` and the filter primitives other than `feImage`.
+- It leaves out every other element with its content: `script`, `style`, `foreignObject`, `a`, `title`, `desc`, the
+  animations (`animate`, `set` and the others), `iframe`, `embed`, `object`, any HTML element, and a name that has a
+  prefix (`svg:script`) or another case (`SCRIPT`).
+- A `style` element in a page styles the whole page, so the server does not write it. It writes each rule of a
+  class (`.st0 { fill: #e30613 }`, as Adobe Illustrator exports it) into the `style` attribute of each element of
+  that class. It leaves out the other rules (`path { … }`, `@media`), with the warning.
+- It keeps the geometry and presentation attributes, `id`, `class` and `style`. It leaves out the event handlers
+  (`onload` and the others), `xmlns` and every attribute that it does not know.
+- It leaves out an attribute whose value has a `url()` that does not refer to an `#id` of the image, a CSS function
+  that loads an image by a string (`image-set()`, `image()`, `src()` and `cross-fade()`), or a CSS escape.
+- `href` and `xlink:href` (written as `href`) refer to an `#id`. In `image`, they can also refer to an image by an
+  `http:`, `https:`, `data:image/` or relative URL, which the browser of the visitor requests. Any other `href` is left
+  out.
+- It leaves out comments, CDATA, declarations (`<!DOCTYPE …>` with the entities that it declares) and processing
+  instructions. A reference to an entity other than `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and a character
+  number stays as text. Markup that is not well-formed ends the image at that point, and an element that is not
+  closed is closed at the end.
+
+The map in the browser draws an SVG image as an image (`<img>`), where no script runs, so it draws the parts that
+the server leaves out, such as an animation (its first frame) or a `foreignObject`. For each image of which the
+server leaves out a part, each render writes the warning `E3227` with up to five of those parts. Parts that only an
+editor or an assistive technology reads (`title`, `desc`, `metadata`, `role`, `data-*`, `aria-*` and the attributes
+of Inkscape) are left out without the warning.
 
 ### `overrides`
 
@@ -217,7 +248,8 @@ When a time limit ends, the renderer aborts the request. A time of `0` sets no l
 Each name of `allowHosts` is compared with the complete host name of the URL, without the port and the scheme.
 `example.com` does not allow `tiles.example.com`. `allowHosts` compares names only, and not the IP address of a
 name. Without `inlineImages`, the SVG links to raster tiles and to the sprite, which the browser of the visitor
-loads, and `allowHosts` does not check these links.
+loads, and `allowHosts` does not check these links. The URL of an `<image>` inside an SVG image stays a link with
+`inlineImages` too, and `allowHosts` does not check it either.
 
 A negative number, or a host name with a scheme, a port, a path, an `@` or an IPv6 address in brackets, makes the render reject with a message that
 names the option.
@@ -237,8 +269,9 @@ height: 100%`. A map of `@map-jr/map-jr-gl` or of `@map-jr/map-jr-gl/maplibre-co
 `data-map-jr-ssr` from its container when it has loaded the tiles of its first view.
 
 The SVG groups the output of each style layer that draws something in the view as `<g data-layer="<layer id>">`, in
-the order of the style, so that an editor such as Illustrator or Inkscape can tell the layers apart. The text and the
-icons of symbol layers are drawn after these groups and are not in them.
+the order of the style, so that an editor such as Illustrator or Inkscape can tell the layers apart. The group of a
+symbol layer has its icons and then its text, so a layer that comes after it in the style is drawn over its labels, as
+in the map.
 
 The layer id is in `data-layer` and not in
 `id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0` and `sprite` as ids, and two SVGs on
@@ -256,11 +289,13 @@ everything when it takes over in the browser.
 | Lines with a `line-gap-width` above 0 | Nothing for that layer. |
 | 3D terrain (`terrain` of the style or of the options) | The layers on flat ground. |
 | The projections `globe`, `vertical-perspective`, `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. |
+| `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
+| `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
 | Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`) | Nothing for that layer. |
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
 
-Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its image pattern or its `line-gap-width`,
+Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source, its image pattern or its `line-gap-width`,
 when the layer is visible at the zoom of the render. The warning names the id of the layer. To leave such a layer
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
@@ -332,12 +367,15 @@ The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 | `minZoom`, `maxZoom` | `number` | `-2`, `22` | The limits of the zoom of the description. At a limit, the zoom button is disabled with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. |
 | `projection` | `{type?: string}` | | The projection of the description. With `{type: 'globe'}`, the globe control is on. It has an effect with `controls` and on the warning `E13208`. The render is in Mercator. |
 | `attributionOptions` | `{compact?: boolean; customAttribution?: string \| string[]}` | | The options of the attribution, as `attribution` of the description. It has an effect with `controls`. |
-| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. It has an effect with `colorScheme: 'auto'`, and it changes the picture only. |
+| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the picture, the attribution and the controls follow it. |
 
-The HTML keeps only the text and the links to `http` and `https` URLs of the attribution. Without `controls`, and with
-`'auto'`, the box of the credits follows the color scheme of the browser with the CSS function `light-dark()`. A
-browser without `light-dark()` shows the light colors. With `controls`, the style
-sheet has a copy of the dark rules inside `@media (prefers-color-scheme: dark)`.
+The HTML keeps only the text and the links to `http` and `https` URLs of the attribution.
+
+Without `controls`, and with `'auto'`, the box of the credits follows the color scheme of the browser with the CSS function `light-dark()`, and a
+browser without `light-dark()` shows the light colors. With `darkModeSelector`, two rules give the colors of the box
+inside and outside an element that matches the selector. With `controls`, the style sheet has a copy of the dark
+rules inside `@media (prefers-color-scheme: dark)`, or with `darkModeSelector` a copy that selects the controls inside
+an element that matches the selector.
 
 ### `colorScheme: 'auto'`
 
@@ -359,8 +397,11 @@ with a dark color scheme shows the dark scheme from its first paint, and no scri
 - With `darkModeSelector`, the rule has that selector in front in place of the media query. For example
   `darkModeSelector: '.dark'` shows the dark scheme inside an element with the class `dark`, whatever the scheme of the
   browser is. A list such as `'.dark, [data-theme="dark"]'` matches any of its selectors. The attribution and the
-  controls still follow the browser. The promise rejects for a selector that is empty, that has `<`, `>`, `{`, `}`,
+  controls follow the same selector. The promise rejects for a selector that is empty, that has `<`, `>`, `{`, `}`,
   `;`, `@`, `\` or `/*`, or that leaves a quote or a bracket open.
+- The value of `data-map-jr-scheme` is also made from `darkModeSelector`, and the controls and the attribution carry
+  an attribute `data-map-jr-dark` made from it, so that two maps with other selectors on one page do not take each
+  other's rules.
 - The rule is also in `css` of the result, for a page that writes its styles into the head or into a style sheet
   and uses `markup` in place of `html`.
 - When the two schemes do not differ, the picture is the one of `colorScheme: 'light'`, and there is no rule. This is

@@ -2085,6 +2085,24 @@ The text of the labels in this view needs more glyphs than the glyph atlas holds
 server render: the server render draws 3D terrain as a flat map, and the map draws the terrain in the browser. This warning is written once. Without terrain (terrain: null), the render writes no warning.
 ```
 
+## E3227
+
+`Warning` `Both entries`
+
+An image of `images` or of the style can come from another party, and the server render goes into a page, so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
+
+`Production build`
+
+```text
+[map-jr-gl] E3227 https://map-jr.org/e/3227 image=… parts=…
+```
+
+`Development build`
+
+```text
+server render: the image "<image>" is drawn without <parts> of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.
+```
+
 ## E10017
 
 `Warning` `Both entries`
