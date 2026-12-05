@@ -66,12 +66,12 @@ test('anchors along a line start at an offset and repeat every symbol-spacing, a
         const labels = buildTile(sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry} as any), z, tx, ty), z, [layer], false).labels.r;
         return lineLabels(labels, new EstimateShaper()).map(l => Math.round(l.x - x0 * 4096));
     };
-    // The text is 124 pixels at 24 pixels an em, so the label is 662 tile units long at a text-size of 16 (8 tile units a
-    // pixel). The first anchor is half of that and two ems in (587), and the next ones follow every symbol-spacing while
-    // the whole label fits on the line (3686 tile units).
-    assert.deepEqual(anchorsX(250, 0.05, 0.95), [587, 2587]);
-    // A spacing (800) that leaves less than a quarter of itself free beside the label becomes the label and a quarter: 862.
-    assert.deepEqual(anchorsX(100, 0.05, 0.95), [587, 1449, 2311, 3172]);
+    // The text is 129 pixels at 24 pixels an em (#3339), so the label is 688 tile units long at a text-size of 16 (8 tile
+    // units a pixel). The first anchor is half of that and two ems in (600), and the next ones follow every symbol-spacing
+    // while the whole label fits on the line (3686 tile units).
+    assert.deepEqual(anchorsX(250, 0.05, 0.95), [600, 2600]);
+    // A spacing (800) that leaves less than a quarter of itself free beside the label becomes the label and a quarter: 888.
+    assert.deepEqual(anchorsX(100, 0.05, 0.95), [600, 1488, 2376, 3264]);
     // A line shorter than its label has no anchor.
     assert.deepEqual(anchorsX(250, 0.4, 0.5), []);
 });

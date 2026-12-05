@@ -378,23 +378,35 @@ abstract class BaseShaper implements Shaper {
     reset() { this.cache.clear(); this.generation++; }
 }
 
+/**
+ * The advances of the characters from " " to "~" at 24 px (EM), each as its char code minus 60: the widths of Open Sans
+ * and Noto Sans at weight 400 (DEFAULT_FONT and the font of most styles), as Chromium measures them (#3339).
+ */
+const ADVANCES = 'BBFLJPMACCIJBDBEJJJJJJJJJJBBJJJFRKLKMIHMNCBKIRNOJOKIINJRJIJDEDJGCIKHKIDIKBBIBRKJKKFGEKHOIHGEIEJ';
+
 /** Server-side shaper: no font access, so widths are estimated. Good enough for collision; the browser draws the actual text. */
 export class EstimateShaper extends BaseShaper {
     protected line(text: string, font: string, spacing: number): ShapedLine {
         let w = 0, n = 0;
-        const bold = /[6-9]00/.test(font) ? 1.06 : 1, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
+        // Each glyph of Open Sans is about 1 px (at 24 px) wider in bold than in regular. Semibold keeps the widths of regular:
+        // the glyph files of "Open Sans Semibold" that the render tests of MapLibre GL JS use have them, and the map draws
+        // with those files (#3339).
+        const bold = /[7-9]00/.test(font) ? EM / 24 : 0, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
         let scale = 1, largest = 0, own: TextStyle | undefined;
         for (const ch of text) {
             const style = this.styleOf(ch);
             if (style) { scale = style.scale; own = style; continue; }
             n++;
-            const a = scale * (this.imageGlyph(ch)?.advance ?? (IDEOGRAPH.test(ch) ? EM : /[iljtfr.,:;'|! ]/.test(ch) ? EM * 0.3 : /[mwMW@]/.test(ch) ? EM * 0.85 : /[A-Z0-9]/.test(ch) ? EM * 0.66 : EM * 0.54));
+            // An accented letter takes the advance of its base letter, a combining mark none, and a character of another script 0.54 em.
+            const c = ch.normalize('NFD').charCodeAt(0) - 32;
+            const image = this.imageGlyph(ch), a = scale * (image?.advance ?? (IDEOGRAPH.test(ch) ? EM : /^\p{M}/u.test(ch) ? 0 : c >= 0 && c < 95 ? (ADVANCES.charCodeAt(c) - 60) * EM / 24 : EM * 0.54));
+            const wide = a && !image ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
-            glyphs.push(this.imageGlyph(ch) ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font});
+            glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font});
             largest = Math.max(largest, scale); scale = 1; own = undefined;
-            w += a; chars.push(ch); advances.push(a * bold);
+            w += wide; chars.push(ch); advances.push(wide);
         }
-        return {text, width: w * bold + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined};
+        return {text, width: w + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined};
     }
 }
 
