@@ -128,3 +128,15 @@ test('server limits: a wrong value of an option gets a message', async () => {
     await assert.rejects(render(fetch, {allowHosts: ['https://tiles.test']}), /"allowHosts" is \["https:\/\/tiles\.test"\]\. Pass a list of host names without a scheme/);
     await assert.rejects(render(fetch, {allowHosts: 'tiles.test'}), /"allowHosts" is "tiles\.test"/);
 });
+
+test('server limits: a view that needs more than maxTiles tiles rejects fast, by size, by pitch and by maxTiles', async () => {
+    const never = async () => new Response(null, {status: 204});
+    for (const more of [{width: 200000, height: 200000}, {width: 100000, height: 100000, pitch: 60}, {zoom: 14, width: 3000, height: 3000, maxTiles: 10}]) {
+        const start = Date.now();
+        await assert.rejects(render(never, more), /^Error: \[map-jr-gl\] E3243 server render: the view needs more than the "maxTiles" of \d+ tiles from the source "s"\. /);
+        assert.ok(Date.now() - start < 1000);
+    }
+    // A high pitch at a low zoom stays within the default.
+    const {tiles} = await render(async () => new Response(null, {status: 204}), {zoom: 2, pitch: 85, maxPitch: 85, width: 800, height: 600});
+    assert.ok(tiles.length > 0 && tiles.length < 1000);
+});

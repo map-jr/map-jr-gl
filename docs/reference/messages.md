@@ -2145,6 +2145,14 @@ server render: the image "<image>" is drawn without <parts> of its SVG, because 
 first view: an item of "controls" has no "key", so the first view leaves it out. Build each item with a function such as navigation() or custom().
 ```
 
+## E3243
+
+`Error` `Server renderer`
+
+```text
+server render: the view needs more than the "maxTiles" of <maxTiles> tiles from the source "<source>". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).
+```
+
 ## E3261
 
 `Warning` `Compat entry`
