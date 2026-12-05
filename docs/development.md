@@ -721,6 +721,12 @@ comments, so a paragraph adds no bytes. Write complete sentences, and say only w
 `node scripts/messages.mjs --write` puts the paragraph in the page, and `--check` fails on a paragraph for a code that
 no message has, and on two paragraphs for one code.
 
+The page has its sections in the order of the last two digits of the code, and in the order of the code where those
+are equal. A new code is the number of its issue, so in the order of the numbers every new section would go between
+the same two sections, and two pull requests that each add a code would conflict in git (#3257). In this order two
+new codes meet only when their numbers end in the same two digits. The docs site shows the sections in the order of
+the codes (`website/build/messages.ts`), and the anchors and the links `https://map-jr.org/e/<number>` do not change.
+
 ## Where a document goes
 
 A document that is not a page of the user docs has one place, by its kind. `pnpm test:consistency` runs

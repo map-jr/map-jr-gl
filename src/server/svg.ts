@@ -3,7 +3,7 @@ import {screenTranslate, type CompiledLayer} from '../style/style.ts';
 import {type Batch, type TileImage, type TileIR, LINE_CAPS} from '../tiles/tile.ts';
 import type {Sprite} from '../style/style.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
-import {lineMiddle, BASELINE, EM} from '../labels/text.ts';
+import {lineMiddle, BASELINE, EM, type ShapedLine} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
 import {cssFamilies, splitFontKey} from '../style/resolve.ts';
@@ -312,6 +312,24 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (!shaped) continue;
                 const src = l.src, k = l.size / EM, [variant, family, stack] = splitFontKey(src.font), list = cssFamilies(stack ?? family);
                 const [style, weight] = variant.includes(' ') ? variant.split(' ') : ['', variant];
+                // The text of a line, with a <tspan> for each run of glyphs that share a section style (a section of `format` with its own scale, color or font).
+                const sections = (line: ShapedLine) => {
+                    const gs = line.glyphs, plain = line.text.replace(/[\uE000-\uF8FF]/g, '');
+                    if (!gs || gs.length !== line.chars.length || !gs.some(g => g.color || g.font || (g.scale ?? 1) !== 1)) return escapeXML(plain);
+                    let out = '', run = '', cur = '', open = '';
+                    const end = () => { if (run) out += open ? `${open}${escapeXML(run)}</tspan>` : escapeXML(run); run = ''; };
+                    line.chars.forEach((ch, j) => {
+                        const g = gs[j];
+                        if (g.image || /[\uE000-\uF8FF]/.test(ch)) return;
+                        const [v, f, st] = g.font ? splitFontKey(g.font) : [], fam = g.font ? cssFamilies(st ?? f!) : '', [fs, fw] = v?.includes(' ') ? v.split(' ') : ['', v];
+                        const at = ` font-size="${num(l.size * (g.scale ?? 1))}"` + (fam ? ` font-family="${escapeXML(`${fam}, ${s.fontFamily}`)}"` : '') + (fw ? ` font-weight="${fw}"` : '') + (fs ? ` font-style="${fs}"` : '') +
+                            (g.color ? ` fill="${hex(g.color)}"${alpha('fill-opacity', g.color[3] * (l.alpha ?? 1))}` : '');
+                        if (at !== cur) { end(); cur = at; open = `<tspan${at}>`; }
+                        run += ch;
+                    });
+                    end();
+                    return out;
+                };
                 const halo = src.haloWidth > 0 && src.halo[3] > 0
                     ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
                 const common = `font-size="${num(l.size)}"${list ? ` font-family="${escapeXML(`${list}, ${s.fontFamily}`)}"` : ''}${weight !== '400' ? ` font-weight="${weight}"` : ''}${style ? ` font-style="${style}"` : ''}` +
@@ -324,7 +342,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     const look = `<feGaussianBlur stdDeviation="${num(blur / 2)}"/>`;
                     let id = filters.get(look);
                     if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" x="-20%" y="-50%" width="140%" height="200%">${look}</filter>`); }
-                    const ring = out.filter(e => e.includes(tail)).map(e => e.split(tail).join(tail.replace(/ fill="[^"]*"( fill-opacity="[^"]*")?/, ` fill="${hex(src.halo)}"${a}`)));
+                    const ring = out.filter(e => e.includes(tail)).map(e => e.replace(/(<tspan[^>]*?) fill="[^"]*"( fill-opacity="[^"]*")?/g, '$1').split(tail).join(tail.replace(/ fill="[^"]*"( fill-opacity="[^"]*")?/, ` fill="${hex(src.halo)}"${a}`)));
                     body.push(`<g filter="url(#${id})">${ring.join('')}</g>`, ...out.map(e => e.split(tail).join(plain)));
                 };
                 if (l.curve) {
@@ -362,9 +380,9 @@ export function svgParts(s: SVGScene): SVGParts {
                         if (d || r) put(name, !d, undefined, pen + a / 2, l.y + lineMiddle(shaped, i) * k, a, d ? a * d.height / d.width : a * r!.height / r!.width, rot);
                         pen += a + src.spacing * l.size;
                     });
-                    // Rich text: a line is drawn in the size of its largest section (sizes inside a line are not drawn).
+                    // Rich text: the line takes the size of its largest section, and each section is a <tspan> with its own size, color and font.
                     const own = line.scale && line.scale !== 1 ? common.replace(/^font-size="[^"]*"/, `font-size="${num(l.size * line.scale)}"`) : common;
-                    body.push(`<text x="${num(x)}" y="${num(y)}"${rot} ${own}>${escapeXML(line.text.replace(/[\uE000-\uF8FF]/g, ''))}</text>`);
+                    body.push(`<text x="${num(x)}" y="${num(y)}"${rot} ${own}>${sections(line)}</text>`);
                 });
                 soften();
             }
