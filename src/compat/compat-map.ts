@@ -418,7 +418,7 @@ export class Map extends CoreMap {
             if (!Number.isFinite(lng) || !Number.isFinite(lat) || ['zoom', 'bearing', 'pitch', 'roll'].some(k => o[k] !== undefined && !Number.isFinite(o[k]))) bad = 'returned a camera with a value that is not a finite number';
         }
         if (!bad) return r && typeof r == 'object' ? r : undefined;
-        if (__DEV__ && !this.warned.has('camera-update-invalid')) { this.warned.add('camera-update-invalid'); console.warn(`[map-jr-gl] E3261 setTransformCameraUpdate: the function ${bad}. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.`); }
+        if (!this.warned.has('camera-update-invalid')) { this.warned.add('camera-update-invalid'); console.warn(`[map-jr-gl] E3261 setTransformCameraUpdate: the function ${bad}. The map ignores that result. Return only finite numbers for center, zoom, bearing, pitch and roll.`); }
         return undefined;
     }
     /** The function that the engine calls before each frame: it applies the camera that the function of `setTransformCameraUpdate` returns. */
