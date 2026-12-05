@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {Transform, bezier, mercX, mercY} from '../../src/geo/geo.ts';
+import {Transform, bezier, mercX, mercY, tileProjector} from '../../src/geo/geo.ts';
 import {compileExpr, compileFilter, compileProp, parseColor, pickImage} from '../../src/style/expr.ts';
 import {applySSROverrides, compileLayer} from '../../src/style/style.ts';
 import {LINE_VERTEX, buildTile, tessellate, type Batch} from '../../src/tiles/tile.ts';
@@ -40,6 +40,14 @@ test('transform: the GPU matrix agrees with projectTile, including height', () =
         const sx = ((m[0] * x + m[4] * y + m[8] * h + m[12]) / w + 1) / 2 * t.width, sy = (1 - (m[1] * x + m[5] * y + m[9] * h + m[13]) / w) / 2 * t.height;
         const [px, py] = t.projectTile(id, x, y, h);
         close(sx, px, 1e-2); close(sy, py, 1e-2);
+    }
+});
+
+test('transform: tileProjector gives the numbers of projectTile to the last bit on flat ground, with a roll and a raised center (#3348)', () => {
+    const id = {z: 14, x: 4823, y: 6160, w: 1, key: '14/4823/6160'}, o: [number, number, number] = [0, 0, 0];
+    for (const t of [camera(50, 25), Object.assign(camera(70, -120), {roll: 10, elevation: 300}), camera(0, 0)]) {
+        const at = tileProjector(t, id);
+        for (const [x, y] of [[0, 0], [4096, 4096], [2000.25, -1000.5], [8000, 3]]) assert.deepEqual(at(x, y, o), t.projectTile(id, x, y), `${x},${y}`);
     }
 });
 

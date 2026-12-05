@@ -1,4 +1,4 @@
-import {type Transform, type TileID, EXTENT, apply} from '../geo/geo.ts';
+import {type Transform, type TileID, EXTENT, apply, tileProjector} from '../geo/geo.ts';
 import {screenTranslate, type CompiledLayer} from '../style/style.ts';
 import {type Batch, type TileImage, type TileIR, LINE_CAPS, batchedLayer, batchedIcon} from '../tiles/tile.ts';
 import type {Light, Sprite} from '../style/style.ts';
@@ -123,15 +123,20 @@ function cut(tr: Transform, id: TileID, pts: number[], close: boolean): number[]
         pts = d;
     }
     if (tr.globeness) return cutGlobe(tr, id, pts, close, Q);
-    const out: number[][] = [], near = tr.cameraDistance / 10, n = pts.length / 2;
+    const out: number[][] = [], near = tr.cameraDistance / 10, n = pts.length / 2, at = tileProjector(tr, id), p: [number, number, number] = [0, 0, 0];
+    // Each point is projected once (#3348): its screen point in `sp` and its depth in `dp`.
+    const sp = new Float64Array(n * 2), dp = new Float64Array(n);
+    for (let i = 0; i < n; i++) { at(pts[i * 2], pts[i * 2 + 1], p); sp[i * 2] = p[0] * Q; sp[i * 2 + 1] = p[1] * Q; dp[i] = p[2]; }
     let piece: number[] = [];
-    const put = (x: number, y: number) => { const p = tr.projectTile(id, x, y); piece.push(p[0] * Q, p[1] * Q); };
-    const depth = (i: number) => tr.projectTile(id, pts[i * 2], pts[i * 2 + 1])[2];
     for (let i = 0; i < n; i++) {
-        const j = close ? (i || n) - 1 : i - 1, a = depth(i), b = j < 0 ? a : depth(j);
+        const j = close ? (i || n) - 1 : i - 1, a = dp[i], b = j < 0 ? a : dp[j];
         // (The depth is linear on the ground, so the point where an edge meets the near plane is found on the ground.)
-        if (a < near !== b < near) { const t = (near - b) / (a - b); put(pts[j * 2] + (pts[i * 2] - pts[j * 2]) * t, pts[j * 2 + 1] + (pts[i * 2 + 1] - pts[j * 2 + 1]) * t); }
-        if (a >= near) put(pts[i * 2], pts[i * 2 + 1]);
+        if (a < near !== b < near) {
+            const t = (near - b) / (a - b);
+            at(pts[j * 2] + (pts[i * 2] - pts[j * 2]) * t, pts[j * 2 + 1] + (pts[i * 2 + 1] - pts[j * 2 + 1]) * t, p);
+            piece.push(p[0] * Q, p[1] * Q);
+        }
+        if (a >= near) piece.push(sp[i * 2], sp[i * 2 + 1]);
         else if (!close && piece.length) { out.push(piece); piece = []; }
     }
     if (piece.length) out.push(piece);

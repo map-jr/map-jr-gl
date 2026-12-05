@@ -445,6 +445,7 @@ export class Transform {
      * The camera model, shared by every projection below. A point (dx, dy) pixels from the center on the map plane
      * (and z pixels above the height of the ground at the center) is rotated by the bearing, tilted by the pitch, seen in perspective from
      * `cameraDistance` away, then turned by the roll about the map center on the screen. With no pitch this reduces to the plain 2D rotation.
+     * `tileProjector` repeats these steps for many points: change both together.
      */
     private view(dx: number, dy: number, z = 0, out?: [number, number, number]): [number, number, number] {
         const a = this.angle, cos = Math.cos(a), sin = Math.sin(a), p = this.pitch * Math.PI / 180, d = this.cameraDistance;
@@ -876,6 +877,29 @@ export class Transform {
         const dist = (t: TileID) => { const n = 2 ** t.z; return ((t.x + 0.5) / n + t.w - cx) ** 2 + ((t.y + 0.5) / n - cy) ** 2; };
         return out.sort((a, b) => dist(a) - dist(b));
     }
+}
+
+/**
+ * `projectTile` of the ground for many points of the tile `id`: it writes into `out` and returns it. On flat ground (no 3D
+ * terrain, no globe) the constants of the view are worked out once, and each point gives the same numbers as
+ * `projectTile` (#3348); otherwise each point calls `projectTile`. (A function and not a method, so that only the server
+ * render, which uses it, contains it.)
+ */
+export function tileProjector(tr: Transform, id: TileID): (x: number, y: number, out: [number, number, number]) => [number, number, number] {
+    if (tr.heightAt || tr.globeness) return (x, y, out) => tr.projectTile(id, x, y, undefined, out);
+    const ws = tr.worldSize, n = 2 ** id.z, s = ws / n / EXTENT, ox = (id.x + id.w * n) * ws / n - tr.mx * ws, oy = id.y * ws / n - tr.my * ws;
+    // The same steps as `view`, in the same order, so that the result is the same to the last bit.
+    const a = -tr.bearing * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), p = tr.pitch * Math.PI / 180, sp = Math.sin(p), cp = Math.cos(p), d = tr.cameraDistance;
+    const z = (0 - tr.elevation) * tr.pixelsPerMetre, zc = z * Math.cos(p), zs = z * Math.sin(p), cx = tr.cx, cy = tr.cy;
+    const r = tr.roll * Math.PI / 180, rc = Math.cos(r), rs = Math.sin(r), roll = !!tr.roll;
+    return (x, y, o) => {
+        const dx = ox + x * s, dy = oy + y * s, rx = cos * dx - sin * dy, ry = sin * dx + cos * dy;
+        const depth = d - ry * sp - zc, k = d / depth;
+        let X = rx * k, Y = (ry * cp - zs) * k;
+        if (roll) { const t = rc * X + rs * Y; Y = rc * Y - rs * X; X = t; }
+        o[0] = X + cx; o[1] = Y + cy; o[2] = depth;
+        return o;
+    };
 }
 
 /**
