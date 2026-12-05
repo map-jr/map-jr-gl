@@ -134,6 +134,10 @@ that the new canvas keeps:
   `setTransformConstrain`, the values of `setSourceTileLodParams` and the custom layers, whose `onAdd` runs again
   with the new context.
 
+A map at rest fires no `movestart` and no `moveend` for the restart. An `easeTo` or `flyTo` that runs at the loss goes
+on in the new engine for the time that is left and fires one `moveend` at its end. When that time has run out before
+the restart, the camera goes to the target at once.
+
 A map with the worker renderer starts again on the main thread in these cases, and with `renderer: 'worker'` it writes
 a warning:
 

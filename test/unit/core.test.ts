@@ -556,7 +556,7 @@ test('server: renders a tile to SVG offline, with generated icons and overrides'
     const fetch = async (url: any) => { requested.push(String(url)); return String(url).includes('/14/4823/6160.pbf') ? new Response(bytes) : new Response(null, {status: 404}); };
     const n = 2 ** 14, center: [number, number] = [(TILE.x + 0.5) / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (TILE.y + 0.5) / n))) * 180 / Math.PI];
     close(mercX(center[0]) * n, TILE.x + 0.5, 1e-6); close(mercY(center[1]) * n, TILE.y + 0.5, 1e-6);
-    const opts = {style, center, zoom: 14.5, width: 400, height: 300, fetch: fetch as any, resolveImage: (name: string) => ({svg: `<svg viewBox="0 0 20 12"><rect width="20" height="12" data-name="${name}"/></svg>`, width: 20, height: 12})};
+    const opts = {style, center, zoom: 14.5, width: 400, height: 300, fetch: fetch as any, resolveImage: (name: string) => ({svg: `<svg viewBox="0 0 20 12"><rect width="20" height="12" class="${name}"/></svg>`, width: 20, height: 12})};
     const {svg, tiles} = await renderToSVG(opts);
     assert.ok(tiles.includes('https://tiles.test/14/4823/6160.pbf'));
     assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="400" height="300"/);
@@ -564,7 +564,7 @@ test('server: renders a tile to SVG offline, with generated icons and overrides'
     assert.match(svg, /^<svg [^>]* role="img" aria-label="Map"/);
     assert.match((await renderToSVG({...opts, label: 'Hotels & "bars" <b>'})).svg, /^<svg [^>]* role="img" aria-label="Hotels &#38; &#34;bars&#34; &#60;b&#62;"/);
     assert.match(svg, /fill="#00aaff"/); assert.match(svg, /stroke-dasharray="4 2"/); assert.match(svg, /<text /);
-    assert.match(svg, /<symbol id="i0"[^>]*><rect width="20" height="12" data-name="ref-/, 'generated icons are embedded as vector symbols');
+    assert.match(svg, /<symbol id="i0"[^>]*><rect width="20" height="12" class="ref-/, 'generated icons are embedded as vector symbols');
     assert.ok(!svg.includes('#123456'), 'a layer hidden for server output is left out');
     // Changes for the server can also be given for a style that is not your own, by the id of a layer; and the result has the credits.
     const credited = {...style, sources: {s: {...style.sources.s, attribution: '<a href="https://example.com">Example</a>'}}};

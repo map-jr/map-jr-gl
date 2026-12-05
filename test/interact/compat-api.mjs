@@ -178,6 +178,26 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         check(`maplibre-compat (${mode}): an easeTo() with a custom easing that starts in a frame callback has a finite zoom in each frame (#2606)`,
             r.notFinite === 0 && r.moves > 0 && r.end === 4, JSON.stringify(r));
     }
+    // A triggerRepaint() in each frame of the page draws a frame in each. With the worker renderer, WebKit drew about 5 of 6
+    // (0.81 to 0.86 on an M4), because the animation frame that the engine asked for to send `idle` ran before the message
+    // of the page (#3172). (The map is on the screen: a browser may not run the frames of a canvas outside the view.)
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:10'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}});
+            await new Promise(res => m.once('load', res)); await new Promise(res => { m.once('idle', res); setTimeout(res, 5000); });
+            let frames = 0, renders = 0;
+            m.on('render', () => renders++);
+            await new Promise(res => { const t0 = performance.now(); const loop = () => { if (performance.now() - t0 > 2000) return res(); frames++; m.triggerRepaint(); requestAnimationFrame(loop); }; requestAnimationFrame(loop); });
+            await new Promise(res => setTimeout(res, 100));
+            const out = {frames, renders};
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`maplibre-compat (${mode}): a triggerRepaint() in each frame of the page renders a frame in each (#3172)`,
+            r.frames > 30 && r.renders >= 0.93 * r.frames, JSON.stringify(r));
+    }
     // #43: flyTo zooms out and back in on the way (van Wijk and Nuij, as MapLibre GL JS), and without `duration` it takes
     // the time that follows from the distance and `speed`. `maxDuration` makes a long flight a jump.
     {

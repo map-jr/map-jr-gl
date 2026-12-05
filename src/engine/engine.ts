@@ -9,13 +9,12 @@ import {GLRenderer, SPRITE_ATLAS, type DemRef, type GLTile, type TerrainTile} fr
 import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, type Placed, type RenderItem} from '../labels/placement.ts';
 import {BASELINE, EM, GlyphAtlas, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
-import {decodeElevation, sampleElevation, type DemEncoding} from '../tiles/elevation.ts';
+import {decodeElevation, type DemEncoding} from '../tiles/elevation.ts';
 import type {QuerySet} from '../tiles/query.ts';
 import type {ElevationTile, FeatureStates, TileBackend, TileRequest} from '../tiles/tiles.ts';
 import {globeBuild, overlaps, type TileGL} from '../tiles/tile.ts';
-import {fetchTile, heads} from '../tiles/tile-fetch.ts';
+import {heads} from '../tiles/tile-fetch.ts';
 import {isPartFailure, oncePerPart, part, type PartName} from './parts.ts';
-import {imagePixels} from '../tiles/exact-pixels.ts';
 import {RARE_LAYERS} from './gl-names.ts';
 
 export interface CameraOptions {
@@ -469,6 +468,7 @@ export class Engine {
         this.atlas.flush = () => this.renderer.glyphs(this.atlas);
         this.atlas.fetchGlyphs = withTimeout(this.fetchAs('Glyphs'));
         this.atlas.onGlyphs = () => this.glyphsArrived();
+        this.atlas.onPartError = err => this.emit({type: 'error', message: String(err.message)});
         // (A glyph file that failed is reported once, and the atlas requests it again (#2951).)
         this.atlas.onGlyphsError = err => this.emit({type: 'error', message: String(err.message), glyphs: true, ...failed(err)});
         this.tr.width = o.width;
@@ -1304,7 +1304,8 @@ export class Engine {
                     .then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return; // (no frame: a question on `idle` must not make the map idle again)
             case 'elevation':
-                this.queryElevation(c).then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
+                // (The code is in the part of the queries, which the tile workers do not need for it.)
+                part('query').then(m => m.queryElevation.call(this, c)).then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return;
             case 'repaint': break;
             case 'destroy':
@@ -1398,37 +1399,6 @@ export class Engine {
 
     // ---- queries: answered from tile data, independent of what is drawn ----
 
-    private tileAt(lng: number, lat: number, z: number) {
-        const n = 2 ** z, mx = ((this.tr.proj.x(lng, lat) % 1) + 1) % 1 * n, my = clamp(this.tr.proj.y(lng, lat), 0, 1 - 1e-9) * n;
-        return {x: Math.floor(mx), y: Math.floor(my), u: mx - Math.floor(mx), v: my - Math.floor(my)};
-    }
-
-
-    private async queryElevation(c: Extract<Command, {type: 'elevation'}>): Promise<number | null> {
-        const entry = Object.entries(this.style.sources).find(([name, src]) => src.type === 'raster-dem' && (!c.source || c.source === name));
-        if (!entry) throw new Error(c.source
-            ? `[map-jr-gl] E1214 queryElevation(): the style has no "raster-dem" source "${c.source}". Name a source of type "raster-dem".`
-            : '[map-jr-gl] E11214 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.');
-        const src = entry[1], z = clamp(Math.floor(c.zoom ?? src.maxzoom), src.minzoom, src.maxzoom), t = this.tileAt(c.lng, c.lat, z);
-        const url = tileURL(src, z, t.x, t.y, this.dpr, this.tr?.proj.c?.tileMatrixSet);
-        let pixels = this.dem.get(url);
-        if (!pixels) {
-            pixels = (async () => {
-                const bytes = await fetchTile(url, withTimeout(this.fetchAs('Tile')), undefined, undefined, true);
-                if (!bytes) return null;
-                const image = 'length' in bytes ? await createImageBitmap(new Blob([bytes as BlobPart]), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'}) : bytes;
-                const {width, height} = image, data = imagePixels(image, width, height);
-                image.close();
-                return {width, height, data};
-            })();
-            this.dem.set(url, pixels);
-            pixels.catch(() => this.dem.delete(url));
-            if (this.dem.size > 16) this.dem.delete(this.dem.keys().next().value!);
-        }
-        const p = await pixels;
-        return p ? sampleElevation(p.data, p.width, p.height, t.u, t.v, src.encoding ?? 'mapbox') : null;
-    }
-
     // ---- frame loop ----
 
     /**
@@ -1452,8 +1422,10 @@ export class Engine {
         this.scheduled = true;
         // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
         // that was asked for before it would draw the same picture a second time.)
-        raf(t => { this.scheduled = false; if (this.wants !== this.served) this.frame(t); });
+        raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) this.frame(t); });
     }
+    /** The `idle` of the last frame, waiting for the next animation frame of the worker (see `frame`). */
+    private idleSend?: () => void;
 
     /** Advances camera animations; returns true while any is still running. */
     private animate(now: number): boolean {
@@ -2460,14 +2432,17 @@ export class Engine {
         }
         // In a worker, the frame of the `OffscreenCanvas` reaches the page after this task, and on a loaded machine one
         // frame of the page later still (#555). The next animation frame of the worker starts once this frame has gone
-        // to the page, so `idle` goes then; a hidden page runs no frames, so a timer sends it too.
+        // to the page, so `idle` goes then: from the next frame that the engine has asked for, or else from an animation
+        // frame that is asked for 34 ms later; a hidden page runs no frames, so a timer sends it too.
+        // (The animation frame is not asked for at once: in WebKit, a worker with an animation frame waiting runs it
+        // before the message of the page that came in the same frame, and a `triggerRepaint()` of each frame of the page
+        // then draws in the frame after, so that about one frame in six is lost; #3172. 34 ms is two frames at 60 Hz.)
         if (idle && !this.wasIdle) {
             if (typeof document !== 'undefined' && !this.inResize) this.emit({type: 'idle', seq: this.seq});
             else {
                 const seq = this.seq;
-                let sent = false;
-                const send = () => { if (!sent) { sent = true; if (this.wasIdle && seq === this.seq) this.emit({type: 'idle', seq}); } };
-                raf(send); setTimeout(send, 100);
+                const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) this.emit({type: 'idle', seq}); } };
+                setTimeout(() => { if (this.idleSend === send && this.wasIdle) raf(send); }, 34); setTimeout(send, 100);
             }
         }
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
