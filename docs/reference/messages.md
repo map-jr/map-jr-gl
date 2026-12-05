@@ -2193,10 +2193,6 @@ setTransformCameraUpdate: the function <bad>. The map ignores that result. Retur
 controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().
 ```
 
-```text
-https://map-jr.org/e/3280
-```
-
 ## E10017
 
 `Warning` `Both entries`

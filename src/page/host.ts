@@ -1338,7 +1338,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (relabel && before) { map.fire('_locale'); nameCanvas(next.locale); }
         if (next.controls !== before?.controls || relabel) {
             // (An item with no string "key" is not from a function such as navigation(): the map leaves it out, as the first view of the server does; E3241.)
-            const items = (next.controls ?? []).filter(c => typeof c?.key === 'string' || (console.warn(__DEV__ ? '[map-jr-gl] E3280 controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().' : '[map-jr-gl] E3280 https://map-jr.org/e/3280'), false));
+            const items = (next.controls ?? []).filter(c => typeof c?.key === 'string' || (console.warn('[map-jr-gl] E3280 controls: an item has no "key", so the map leaves it out. Build each item with a function such as navigation() or custom().'), false));
             // (A control whose `position` changed is added again in its new corner; #1237. Of two items with one key, the
             // first wins, as below: the list is reversed so that the first sets the position; #1662.)
             const wanted = new globalThis.Map(relabel ? [] : items.map(c => [c.key, c.position] as const).reverse());
