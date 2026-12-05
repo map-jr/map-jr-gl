@@ -13,6 +13,8 @@ import {type RGBA, colorT, paintT} from '../style/expr.ts';
 const Q = 2;
 const hex = (c: ArrayLike<number>, scale = 255) => '#' + [0, 1, 2].map(i => Math.round(c[i] * scale).toString(16).padStart(2, '0')).join('');
 const num = (v: number) => String(Math.round(v * 100) / 100);
+// The values of `*-layer-blend` of the style specification (other than `normal`); any other text is not written into the SVG.
+const BLENDS = new Set('multiply color luminosity plus-lighter screen overlay difference exclusion soft-light hard-light darken lighten color-dodge color-burn hue saturation'.split(' '));
 const alpha = (name: string, a: number) => a < 0.999 ? ` ${name}="${num(a)}"` : '';
 /** The `stroke-linecap` of a line-cap. SVG puts the cap on every dash: as in MapLibre GL JS, the dashes of a line with a square cap are butt dashes (#2175). */
 const linecap = (cap: string | undefined, dash: unknown) => cap === 'round' || cap === 'square' && !dash ? ` stroke-linecap="${cap}"` : '';
@@ -354,7 +356,7 @@ export function svgParts(s: SVGScene): SVGParts {
         if (L.type === 'fill' || L.type === 'line' || L.type === 'raster') {
             const lo = L.p.layerOpacity?.eval(zoom) ?? 1, lb = (L.p.layerBlend?.eval(zoom) ?? 'normal') as string;
             if (lo <= 0) continue;
-            marks[marks.length - 1][2] = alpha('opacity', lo) + (lb !== 'normal' ? ` style="mix-blend-mode:${lb}"` : '');
+            marks[marks.length - 1][2] = alpha('opacity', lo) + (BLENDS.has(lb) ? ` style="mix-blend-mode:${lb}"` : '');
         }
         const pixelated = L.type === 'raster' && (p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
         const pic = s.pictures?.get(L.source!);

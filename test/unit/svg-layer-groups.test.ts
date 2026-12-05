@@ -40,4 +40,5 @@ test('layer-opacity and layer-blend are on the group of the layer (#3198)', () =
     assert.match(a, /<g data-layer="f" opacity="0.2" style="mix-blend-mode:multiply">/);
     assert.match(svg({}), /<g data-layer="f">/);
     assert.doesNotMatch(svg({'fill-layer-opacity': 0}), /data-layer/);
+    assert.doesNotMatch(svg({'fill-layer-blend': 'x"><script>'}), /mix-blend-mode|<script/);
 });

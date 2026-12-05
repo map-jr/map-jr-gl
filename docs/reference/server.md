@@ -324,10 +324,10 @@ everything when it takes over in the browser.
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
 
-The render applies `fill-layer-opacity`, `line-layer-opacity` and the `*-layer-blend` properties of `fill`, `line` and `raster` layers
-as `opacity` and `mix-blend-mode` on the `<g data-layer>` group of the layer, so overlapping features form one surface as in the map.
-A viewer that does not support `mix-blend-mode` in SVG (some image converters) draws the layer without the blend. The map ignores
-`fill-extrusion-layer-opacity`, and so does the render.
+The render applies `fill-layer-opacity` and `line-layer-opacity` of `fill` and `line` layers as `opacity`, and the `fill-layer-blend`,
+`line-layer-blend` and `raster-layer-blend` of their layers as `mix-blend-mode`, on the `<g data-layer>` group of the layer. Overlapping
+features form one surface, as in the map. A value of the blend that the style specification does not list is left out. A viewer that does
+not support `mix-blend-mode` in SVG (some image converters) draws the layer without the blend.
 
 Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source, its image pattern or its `line-gap-width`,
 when the layer is visible at the zoom of the render. The warning names the id of the layer. To leave such a layer
