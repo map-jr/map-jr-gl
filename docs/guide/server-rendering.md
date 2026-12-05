@@ -490,7 +490,7 @@ which is larger than its JPEG. One render takes a few hundred milliseconds of CP
 An SVG is sharp at each size, but its size grows with the detail of the map. An image has a size that changes little
 with the detail, and its sharpness is set by `pixelRatio`.
 
-## Memory of the server
+## Memory
 
 The numbers in this section come from one setup: Linux with glibc 2.39 (Ubuntu), 4 vCPUs, Node.js 22.23 and Takumi
 2.20. The view is Paris at zoom 12 with the Liberty style of OpenFreeMap, 1280 × 800 pixels, with the tiles read from a
@@ -510,8 +510,8 @@ renders that start together, is in this table:
 After each render, the JavaScript heap returns to 9 to 11 MB once the garbage collector has run. It did not grow over
 60 renders of four different views in a row, so a render does not keep its tiles, its style or its result.
 
-The resident memory of the process does not return to its value before the render. It grows over the first renders
-and then levels off. This table gives the highest resident memory of a process after 60 renders:
+The resident memory of the process does not return to its value before the render, and it grows with the number of
+renders. This table gives the highest resident memory of a process after 60 renders:
 
 | Renders                            | Default       | `MALLOC_ARENA_MAX=2` | `MALLOC_ARENA_MAX=1` |
 | ---------------------------------- | ------------- | -------------------- | -------------------- |
@@ -531,9 +531,14 @@ time the renders with the setting, so check the time of your renders when you us
 MALLOC_ARENA_MAX=2 node server.js
 ```
 
-The option `cacheMaxBytes: 0` of Takumi did not change the resident memory in this setup. To plan the memory of a
-server, add the peak of one render for each render that runs at once to the base of 55 MB, and limit the number of
-renders that run at once.
+With 150 `renderToImage` renders in a row, one at a time, over four views, the resident memory was 369 MB after 30
+renders and 387 MB after 150 by default. With `MALLOC_ARENA_MAX=2` it was 294 MB after 30 renders and 319 MB after 150.
+The option `cacheMaxBytes: 0` of Takumi did not lower the resident memory of 60 image renders: the peak was 420 MB, and
+415 MB without the option. A run with other views, other sizes or more renders can reach other values.
+
+Each render that runs at once adds to the memory. In these runs, each additional image render added about 60 MB, and
+each additional SVG render about 40 MB. A server that renders images reaches about 400 MB after many renders in a row,
+and more with parallel renders, so limit the number of renders that run at once.
 
 ## Export an SVG in the browser
 
