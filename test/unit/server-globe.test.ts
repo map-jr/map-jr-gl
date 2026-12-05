@@ -209,3 +209,18 @@ test('on the globe the render draws the atmosphere and no sky, and in Mercator w
     assert.match(globe, /<radialGradient id="atmosphere">/);
     assert.match(flat, /<linearGradient id="sky"/);
 });
+
+test('translucent fill features that overlap have a path each on the globe, and each path is cut at the horizon', async () => {
+    const s = style('globe', [{type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: box(-150, -50, 150, 50)}}]);
+    const view = {center: [0, 20] as [number, number], zoom: 1, width: W, height: H};
+    const opaque = (await renderToSVG({...view, style: s})).svg.match(/<path fill="#99cc99"/g)!.length;
+    s.layers[1].paint['fill-opacity'] = 0.5;
+    const {svg} = await renderToSVG({...view, style: s});
+    // (One path for each tile when opaque, and one for each polygon of each tile when translucent.)
+    assert.equal(svg.match(/<path fill="#99cc99"/g)?.length, opaque * 2, 'a path for each of the two polygons');
+    const pairs = /data-layer="background"><path d="M([^"z]*)z"/.exec(svg)![1].trim().split(' ').map(Number), rim = pairs.filter((_, i) => !(i & 1)).map((x, i) => [x, pairs[i * 2 + 1]]);
+    const cx = rim.reduce((a, p) => a + p[0], 0) / rim.length, cy = rim.reduce((a, p) => a + p[1], 0) / rim.length, r = Math.max(...rim.map(p => Math.hypot(p[0] - cx, p[1] - cy)));
+    const pts = points(svg, 'land');
+    assert.ok(pts.length > 40, `${pts.length} points`);
+    assert.deepEqual(pts.filter(p => Math.hypot(p[0] - cx, p[1] - cy) > r + 1), [], 'points outside the horizon');
+});
