@@ -2108,7 +2108,7 @@ server render: the image source "<source>" is not drawn, because the request for
 `Error` `Server renderer`
 
 ```text
-server render: "allowHosts" refuses <url>, because the URL has no host name, and only a data: URL passes without one. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
+server render: "allowHosts" refuses <url>, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.
 ```
 
 ## E3208
