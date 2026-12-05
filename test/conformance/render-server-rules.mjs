@@ -47,7 +47,7 @@ export const unsteady = {
     // "Jakobikirchstra\u00dfe" at the left edge is drawn in some runs and left out in others, also when the harness waits 1.5 s
     // after `idle`, so the final placement depends on the order in which the tiles arrived (the anchor of the previous
     // placement is tried first, as in MapLibre GL JS).
-    'icon-text-fit/text-variable-anchor': 'a map whose placement of a label at the edge differs from run to run (#3332)',
+    'icon-text-fit/text-variable-anchor': 'a map whose placement of a label at the edge differs from run to run (#3336; remove this entry when it is fixed)',
 };
 
 /** Why the run leaves out the fixture with this style, or null when it draws it. */
