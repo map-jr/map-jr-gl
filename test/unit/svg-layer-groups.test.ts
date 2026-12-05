@@ -29,3 +29,15 @@ test('a layer id never becomes an id attribute, so ids stay unique', () => {
     assert.equal(new Set(ids).size, ids.length);
     assert.equal((svg.match(/data-layer="c0"/g) ?? []).length, 2);
 });
+
+test('layer-opacity and layer-blend are on the group of the layer (#3198)', () => {
+    const tr = new Transform(); tr.width = 64; tr.height = 64; tr.set([0, 0], 12, 0, 0);
+    const mk = (paint: object) => compileLayer({id: 'f', type: 'fill', source: 's', 'source-layer': 'x', paint: {'fill-color': '#f00', ...paint}} as any)!;
+    const geom = {coords: new Int16Array([0, 0, EXTENT, 0, EXTENT, EXTENT, 0, 0]), ringEnds: [4], featEnds: [1]};
+    const item = {tile: {layers: {f: {type: 'fill', geom}}}, clip: [0, 0, EXTENT, EXTENT], matrix: [0.01, 0, 0, 0.01, 0, 0], scale: 0.01};
+    const svg = (paint: object) => renderSVG({tr, layers: [mk(paint)], items: new Map([['s', [item as any]]]), labels: [], fontFamily: 'sans-serif'});
+    const a = svg({'fill-layer-opacity': 0.2, 'fill-layer-blend': 'multiply'});
+    assert.match(a, /<g data-layer="f" opacity="0.2" style="mix-blend-mode:multiply">/);
+    assert.match(svg({}), /<g data-layer="f">/);
+    assert.doesNotMatch(svg({'fill-layer-opacity': 0}), /data-layer/);
+});

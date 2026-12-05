@@ -331,7 +331,7 @@ export function svgParts(s: SVGScene): SVGParts {
     const byLayer = new Map<string, Placed[]>();
     for (const l of s.labels) { let list = byLayer.get(l.layer); if (!list) byLayer.set(l.layer, list = []); list.push(l); }
 
-    const marks: [string, number][] = [];
+    const marks: [string, number, string?][] = [];
     const hollow = new Set<string>();
     for (const L of s.layers) {
         marks.push([L.id, body.length]);
@@ -350,6 +350,12 @@ export function svgParts(s: SVGScene): SVGParts {
         // A layer that draws nothing at this zoom writes nothing (a data-driven value is checked per feature below).
         if (opacity <= 0 && L.type !== 'circle' || L.type === 'line' && (!p.width.dd && p.width.eval(zoom) <= 0 || uniform && uniform[3] <= 0 && !L.ramp)) continue;
         if (L.type === 'fill' && uniform && uniform[3] <= 0 && !p.outline?.dd && !((p.outline?.eval(zoom) as RGBA | undefined)?.[3]! > 0)) continue;
+        // The layer-wide opacity and blend of the map (`*-layer-opacity`, `*-layer-blend`) are on the group of the layer.
+        if (L.type === 'fill' || L.type === 'line' || L.type === 'raster') {
+            const lo = L.p.layerOpacity?.eval(zoom) ?? 1, lb = (L.p.layerBlend?.eval(zoom) ?? 'normal') as string;
+            if (lo <= 0) continue;
+            marks[marks.length - 1][2] = alpha('opacity', lo) + (lb !== 'normal' ? ` style="mix-blend-mode:${lb}"` : '');
+        }
         const pixelated = L.type === 'raster' && (p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
         const pic = s.pictures?.get(L.source!);
         if (typeof pic === 'string') s.skipped?.(L.id, pic);
@@ -527,10 +533,10 @@ export function svgParts(s: SVGScene): SVGParts {
     marks.push(['', body.length]);
     // (Labels of a layer that `layers` does not have are drawn above all layers.)
     for (const list of byLayer.values()) symbols(list);
-    marks.forEach(([layer, at], k) => {
+    marks.forEach(([layer, at, extra], k) => {
         const end = marks[k + 1]?.[1];
         if (end === undefined || end === at) return;
-        body[at] = `<g data-layer="${escapeXML(layer)}">${body[at]}`;
+        body[at] = `<g data-layer="${escapeXML(layer)}"${extra ?? ''}>${body[at]}`;
         body[end - 1] += '</g>';
     });
 
