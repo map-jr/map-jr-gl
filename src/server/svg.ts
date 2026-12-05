@@ -674,9 +674,9 @@ export function svgParts(s: SVGScene): SVGParts {
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (let [attrs, d] of groups) if (d && !fill) {
-                    attrs = attrs.replace(/ data-gap="([^"]*)"/, (_, g) => {
+                    attrs = attrs.replace(/ data-gap="([^"]*)"/, (_, g) => { // (A mask does not honor non-scaling-stroke in Chromium, so its width is in path units.)
                         const id = 'm' + masks++, x = box[0], y = box[1], mw = box[2] - x, mh = box[3] - y;
-                        defs.push(`<mask id="${id}" maskUnits="userSpaceOnUse" x="${num(x)}" y="${num(y)}" width="${num(mw)}" height="${num(mh)}"><rect x="${num(x)}" y="${num(y)}" width="${num(mw)}" height="${num(mh)}" fill="#fff"/><path d="${d}" fill="none" stroke="#000" stroke-width="${g}" vector-effect="non-scaling-stroke"${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ''}/></mask>`);
+                        defs.push(`<mask id="${id}" maskUnits="userSpaceOnUse" x="${num(x)}" y="${num(y)}" width="${num(mw)}" height="${num(mh)}"><rect x="${num(x)}" y="${num(y)}" width="${num(mw)}" height="${num(mh)}" fill="#fff"/><path d="${d}" fill="none" stroke="#000" stroke-width="${num(+g / Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])))}"${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ''}/></mask>`);
                         return ` mask="url(#${id})"`;
                     });
                     lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }

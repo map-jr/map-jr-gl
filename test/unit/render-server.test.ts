@@ -21,17 +21,17 @@ test('a fixture is left out for an operation, a debug view or a feature that the
     assert.equal(leaveOut({...base, metadata: {test: {collisionDebug: true}}, layers: []}), 'a debug view (tile boundaries, collision boxes, overdraw or padding)');
     assert.equal(leaveOut({...base, layers: [{id: 'h', type: 'heatmap', source: 's'}]}), notDrawn[0].row);
     assert.equal(leaveOut({...base, layers: [{id: 'l', type: 'line', source: 's', paint: {'line-gap-width': 0}}]}), null);
-    assert.equal(leaveOut({...base, layers: [{id: 'l', type: 'line', source: 's', paint: {'line-gap-width': ['get', 'gap']}}]}), notDrawn[1].row);
+    assert.equal(leaveOut({...base, layers: [{id: 'l', type: 'line', source: 's', paint: {'line-gap-width': ['get', 'gap']}}]}), null);
     assert.equal(leaveOut({...base, projection: {type: 'mercator'}, layers: []}), null);
-    assert.equal(leaveOut({...base, projection: {type: 'globe'}, layers: []}), notDrawn[2].row);
+    assert.equal(leaveOut({...base, projection: {type: 'globe'}, layers: []}), notDrawn[1].row);
     assert.equal(leaveOut({...base, layers: [{id: 'f', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-height': 0}}]}), null);
-    assert.equal(leaveOut({...base, layers: [{id: 'f', type: 'fill', source: 's', paint: {'fill-pattern': 'dot'}}]}), notDrawn[6].row);
+    assert.equal(leaveOut({...base, layers: [{id: 'f', type: 'fill', source: 's', paint: {'fill-pattern': 'dot'}}]}), notDrawn[5].row);
     // An image source is drawn when its corners are a parallelogram on the screen, and left out with pitch.
     const image = (coordinates: number[][], pitch = 0) => ({...base, zoom: 2, pitch, sources: {i: {type: 'image', url: 'x.png', coordinates}}, layers: [{id: 'r', type: 'raster', source: 'i'}]});
     const box = [[-10, 10], [10, 10], [10, -10], [-10, -10]];
     assert.equal(leaveOut(image(box)), null);
-    assert.equal(leaveOut(image(box, 30)), notDrawn[4].row);
-    assert.equal(leaveOut(image([[-10, 10], [10, 10], [20, -10], [-10, -10]])), notDrawn[4].row);
+    assert.equal(leaveOut(image(box, 30)), notDrawn[3].row);
+    assert.equal(leaveOut(image([[-10, 10], [10, 10], [20, -10], [-10, -10]])), notDrawn[3].row);
 });
 
 test('a score above its line by more than the tolerance, or an error, is worse; --write refuses it unless --lower names it', () => {
