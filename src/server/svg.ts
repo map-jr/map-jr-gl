@@ -298,7 +298,8 @@ export function svgParts(s: SVGScene): SVGParts {
     // An icon is the image of `images` as a vector symbol, or its part of a sheet of the sprite.
     const ids = new Map<string, string>(), sheets = new Set<number>();
     // (`fx`: the attributes of the look of the icon, `filter` and `opacity`.)
-    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '') => {
+    // (`gx`, `gy`: the cuts of an icon that `icon-text-fit` stretches, pairs of a pixel of the image and a pixel of the screen; see `PlacedIcon`.)
+    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '', gx?: number[], gy?: number[]) => {
         const img = s.images?.get(name), sp = s.sprite;
         const at = `x="${num(x - w / 2)}" y="${num(y - h / 2)}" width="${num(w)}" height="${num(h)}"`;
         if (img && !sprite) {
@@ -321,7 +322,14 @@ export function svgParts(s: SVGScene): SVGParts {
             // (A sheet that the server did not fetch has no size: the browser takes the size of the PNG, which the icons of the JSON file need, #3338.)
             if (!sheets.has(n)) { sheets.add(n); const sheet = sp.sheets?.[n] ?? sp; defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}"${sheet.image.startsWith('data:') ? ` width="${sheet.width}" height="${sheet.height}"` : ''}/>`); }
             // (The turn is on a group around the nested <svg>: WebKit does not apply a transform on a nested <svg> (#3251).)
-            const icon = `<svg ${at} viewBox="${rect.join(' ')}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
+            // A stretched icon is a grid of parts, as the map draws it: each part shows its part of the image, so that the
+            // parts outside the stretch zones keep their size (#3196).
+            const [sx, sy, sw, sh] = rect, cx = gx ?? [0, 0, sw, w], cy = gy ?? [0, 0, sh, h];
+            let icon = '';
+            for (let a = 0; a + 3 < cx.length; a += 2) for (let b = 0; b + 3 < cy.length; b += 2) {
+                const u = cx[a + 2] - cx[a], v = cy[b + 2] - cy[b], pw = cx[a + 3] - cx[a + 1], ph = cy[b + 3] - cy[b + 1];
+                if (u > 0 && v > 0 && pw > 0 && ph > 0) icon += `<svg x="${num(x - w / 2 + cx[a + 1])}" y="${num(y - h / 2 + cy[b + 1])}" width="${num(pw)}" height="${num(ph)}" viewBox="${num(sx + cx[a])} ${num(sy + cy[b])} ${num(u)} ${num(v)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
+            }
             body.push(rot ? `<g${rot}>${icon}</g>` : icon);
         }
     };
@@ -358,7 +366,7 @@ export function svgParts(s: SVGScene): SVGParts {
             // gl.ts), and a distance field only when the map draws it from the buffers of the tile, whose shader `icon` snaps
             // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327.)
             const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up ? Math.round(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? Math.round(i.y - i.h / 2) + i.h / 2 : i.y;
-            put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, turn(x, y, i.angle, i.frame), fx);
+            put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, turn(x, y, i.angle, i.frame), fx, i.gx, i.gy);
         }
 
         if (labels.some(l => l.shaped)) {
@@ -451,6 +459,7 @@ export function svgParts(s: SVGScene): SVGParts {
 
     body.push(above);
     const marks: [string, number, string?][] = [];
+    const blurred = new Set<string>();
     let masks = 0;
     for (const L of s.layers) {
         marks.push([L.id, body.length]);
@@ -552,6 +561,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     return [col, a] as const;
                 };
                 if (b.type === 'circle') {
+                    // E3192: The SVG has no small equivalent of `circle-blur` that every viewer draws the same way, so it leaves the blur out.
+                    if ((p.blur.dd || p.blur.eval(zoom) > 0) && !blurred.has(L.id)) { blurred.add(L.id); console.warn(`[map-jr-gl] E3192 server render: the layer "${L.id}" has circle-blur, which the SVG does not draw, so its circles have hard edges. The map draws the blur in the browser. To draw the same in both, leave out circle-blur.`); }
                     // A stroke for each feature (`stroke`, `sb`, `feat`) combines with the values of the layer as the circle shader combines
                     // them, and moves toward the next zoom by the factors of `u_zt` (`stroke1`, and the change of the width in `feat`).
                     const lc = p.strokeColor.dd ? [1, 1, 1, 1] : p.strokeColor.eval(zoom) as number[], la = lc[3] * (p.strokeOpacity.dd ? 1 : p.strokeOpacity.eval(zoom));
@@ -607,6 +618,13 @@ export function svgParts(s: SVGScene): SVGParts {
                     for (const [attrs, [, d]] of [...gm].sort((x, y) => x[1][0] - y[1][0])) gp.push(`<path ${attrs} vector-effect="non-scaling-stroke" d="${d}"/>`);
                     gm.clear();
                 };
+                // `line-blur` (pixels) softens the whole layer of the tile with one blur. A value for each feature takes the value of the first feature.
+                let blur = fill ? 0 : p.blur.dd ? 0 : p.blur.eval(zoom);
+                if (!fill && p.blur.dd && b.featMask! & 1) {
+                    const fk = [1, 2, 4, 8, 16].filter(v => b.featMask! & v).length, vals = Array.from({length: n}, (_, f) => b.feat![f * fk]);
+                    blur = vals[0];
+                    if (vals.some(v => v !== blur) && !blurred.has(L.id)) { blurred.add(L.id); console.warn(`[map-jr-gl] E3306 server render: the layer "${L.id}" has a line-blur that differs between features, and the SVG draws every line of a tile with the blur of its first feature. The map draws each feature with its own blur. To draw the same in both, use a blur that depends on the zoom only.`); }
+                }
                 for (let f = 0; f < n; f++) {
                     const [col, a] = styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
                     if (fill ? a <= 0 && !outline : a <= 0 && !L.ramp || w <= 0) continue;
@@ -615,7 +633,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
                     const pat = dash ? dash.map(d => d * Math.max(w, 0.5)) : [], da = dash ? ` stroke-dasharray="${pat.map(num).join(' ')}"` : '';
                     // A line with a gap is one stroke of the gap and two widths, and a mask of the gap, made below, cuts the middle out (#3190).
-                    const gp0 = fill ? 0 : gapOf(f), sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(gp0 > 0 ? gp0 + 2 * w : w)}"${alpha('stroke-opacity', a * Math.min(1, w))}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
+                    // A blurred line is narrower by the blur, and the filter fades it out to the full width (#3192).
+                    const gp0 = fill ? 0 : gapOf(f), sw = gp0 > 0 ? gp0 + 2 * w : w, sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a * Math.min(1, w))}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
                     if (b.progress && L.ramp) {
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
                         // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces
@@ -675,6 +694,13 @@ export function svgParts(s: SVGScene): SVGParts {
                 // fill-translate and line-translate move the group (and its clip) by pixels of the screen.
                 const mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
+                // The filter is on a group outside the transformed one, so that its deviation is in pixels of the image.
+                let blurId = '';
+                if (blur > 0) {
+                    const look = `<feGaussianBlur stdDeviation="${num(blur / 2.5)}"/>`;
+                    if (!(blurId = filters.get(look) ?? '')) { filters.set(look, blurId = 'f' + filters.size); defs.push(`<filter id="${blurId}" filterUnits="userSpaceOnUse" x="-20" y="-20" width="${tr.width + 40}" height="${tr.height + 40}">${look}</filter>`); }
+                    body.push(`<g filter="url(#${blurId})">`);
+                }
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (let [attrs, d] of groups) if (d && !fill) {
                     attrs = attrs.replace(/ data-gap="([^"]*)"/, (_, g) => { // (A mask does not honor non-scaling-stroke in Chromium, so its width is in path units.)
@@ -685,6 +711,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     lines.push([body.length, attrs, d]); seen.set(d, (seen.get(d) ?? 0) + 1); body.push(''); }
                 else if (d) body.push(`<path ${attrs.split('\n')[0]}${fill && !attrs.includes(' stroke=') ? '' : ' vector-effect="non-scaling-stroke"'} d="${d}"/>`);
                 body.push('</g>');
+                if (blurId) body.push('</g>');
             }
         }
         // (From the farthest, so that a ridge near the camera hides the ground behind it, as the depth buffer of the map does.)
