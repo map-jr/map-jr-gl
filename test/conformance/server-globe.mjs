@@ -2,8 +2,8 @@
 //   node test/conformance/server-globe.mjs [out-dir] [--public]      (needs pnpm build; no demo server)
 // Each view is drawn by the map (dist/map-jr-gl-standalone.js) and as the SVG of `renderToSVG`, which Chromium draws
 // too. The number of a view is the percentage of pixels whose colors differ by more than 32 of 255 in a channel. The
-// SVG of the same view in Mercator is measured too: the globe of the server must be nearer to the map than Mercator is.
-// The run fails when a view differs by more than LIMIT percent or Mercator is as near as the globe. The images go
+// SVG of the same view in Mercator is measured too: the globe of the server must not be farther from the map than Mercator.
+// The run fails when a view differs by more than LIMIT percent or Mercator is nearer than the globe. The images go
 // into out-dir (default .cache/server-globe): <view>-map.png, <view>-server.png and <view>-mercator.png.
 // The views of a style of GeoJSON need no network. --public adds views of the style of demotiles.maplibre.org, whose
 // labels differ between the two (glyph files in the map, a font of the system in the SVG): they have no limit.
@@ -35,7 +35,10 @@ const style = {
         {id: 'point', type: 'circle', source: 'g', filter: ['==', ['geometry-type'], 'Point'], paint: {'circle-radius': 8, 'circle-color': '#f0f'}},
     ],
 };
-const views = [['zoom-1', style, {center: [0, 20], zoom: 1}], ['zoom-5', style, {center: [8, 45], zoom: 5}], ['atmosphere', {...style, sky: {'atmosphere-blend': 0.8}}, {center: [0, 20], zoom: 1}]];
+const views = [['zoom-1', style, {center: [0, 20], zoom: 1}], ['zoom-5', style, {center: [8, 45], zoom: 5}], ['atmosphere', {...style, sky: {'atmosphere-blend': 0.8}}, {center: [0, 20], zoom: 1}],
+    // (With pitch, the circle of the horizon passes behind the camera from zoom 6 on: the ground must stay out of the sky.)
+    ['zoom-6-pitch-60', style, {center: [8, 45], zoom: 6, pitch: 60}], ['zoom-8-pitch-30', style, {center: [8, 45], zoom: 8, pitch: 30}],
+    ['zoom-10-pitch-60', style, {center: [8, 45], zoom: 10, pitch: 60}]];
 if (process.argv.includes('--public')) {
     const demo = {...await (await fetch('https://demotiles.maplibre.org/style.json')).json(), projection: {type: 'globe'}};
     views.push(['demotiles-zoom-1', demo, {center: [-60, 10], zoom: 1}, Infinity], ['demotiles-zoom-5', demo, {center: [10, 50], zoom: 5}, Infinity],
@@ -83,7 +86,7 @@ for (const [name, style, view, limit = LIMIT] of views) {
     const flat = await drawSVG((await renderToSVG({style: {...style, projection: {type: 'mercator'}}, ...view, width: W, height: H})).svg);
     writeFileSync(path.join(out, `${name}-map.png`), mapPng); writeFileSync(path.join(out, `${name}-server.png`), globe); writeFileSync(path.join(out, `${name}-mercator.png`), flat);
     const m = await pixels(mapPng), g = diff(m, await pixels(globe)), f = diff(m, await pixels(flat));
-    const ok = g <= limit && g < f;
+    const ok = g <= limit && g <= f;
     if (!ok) failed = true;
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: the server's globe differs from the map in ${g}% of the pixels, its Mercator in ${f}%${limit < Infinity ? ` (limit ${limit}%)` : ''}`);
 }

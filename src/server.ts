@@ -369,6 +369,9 @@ function viewFields(o: RenderOptions, warn: (message: string) => void = message 
     };
 }
 
+/** The prefix of the ids of the SVG of a first view: `m` and two characters made from its content (see `renderFirstView`). */
+const idPrefix = (svg: string) => 'm' + (1296 + parseInt(textKey(svg), 36) % 1296).toString(36).slice(1);
+
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
 async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
@@ -732,6 +735,8 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         made.tiles = [...new Set([...made.tiles, ...dark.tiles])];
         made.attribution = [...new Set([...made.attribution, ...dark.attribution])];
         if (merged.dark) {
+            // (A dark value that refers to a definition, such as the gradient of the atmosphere, gets the prefix of the ids below.)
+            merged.dark = merged.dark.replace(/url\(#/g, 'url(#' + idPrefix(made.svg));
             // The rule is named by its content and its selector, as the rules of the sheet are: two maps on one page with other colors
             // or another `darkModeSelector` do not share it.
             const at = `[data-map-jr-scheme="${textKey(merged.dark + (selector?.trim() ?? ''))}"]`;
@@ -741,7 +746,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     }
     // The ids of the SVG start with `m` and two characters made from its content (1,296 values), so that two maps on one page do not
     // refer to each other's definitions (#3188). A longer name adds a few kilobytes to a large SVG (the decision in #3188).
-    made.svg = scopeIds(made.svg, 'm' + (1296 + parseInt(textKey(made.svg), 36) % 1296).toString(36).slice(1));
+    made.svg = scopeIds(made.svg, idPrefix(made.svg));
     made.svg = `<div data-map-jr-ssr=""${scope} ${st('w', 'position:absolute;inset:0;overflow:hidden')}>${made.svg}</div>`;
     // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
     const result = (markup: string, more = ''): FirstViewResult => {

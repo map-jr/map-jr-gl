@@ -477,7 +477,7 @@ above that zoom.
 - Each point of a fill, a line and a circle and each anchor of a label is where the map puts it on the sphere. An edge
   of a fill or a line gets a point every 1/128 of the world (about 2.8° of longitude), so that it follows the sphere.
 - The horizon cuts the features. A line ends at the horizon, a fill is closed along the horizon, and a point or a
-  label on the far side of the globe is not drawn.
+  label on the far side of the globe is not drawn. In a view with pitch, the near plane of the map also cuts them.
 - The `background` layer fills the globe. Around the globe the SVG is transparent, as the canvas of the map is.
 - A raster tile is drawn in cells of at most 1/16 of the world (16 by 16 cells for a tile of zoom 0, 8 by 8 for the
   other tiles), and each cell is two triangles. A corner of a cell behind the horizon is drawn at the nearest point
@@ -492,6 +492,7 @@ These parts differ from the map:
 | Part | What the render shows |
 |---|---|
 | The atmosphere | One radial gradient, with the colors of the map averaged around the globe. The map draws it lighter on the side of the sun. |
+| The atmosphere in a view with pitch where the horizon passes behind the camera (from about zoom 6 at a pitch of 60) | Not drawn. |
 | The sky | Not drawn, as in a Mercator view. |
 | Raster tiles | They end at 85.05° north and south, and the background shows past that. The map draws the edge of a tile on to the pole. |
 | A fill with `fill-outline-color` | The outline is also drawn along the horizon, where the render closes the fill. |

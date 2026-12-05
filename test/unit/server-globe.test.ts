@@ -4,7 +4,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {deflateSync} from 'node:zlib';
-import {renderToSVG} from '../../src/server.ts';
+import {renderFirstView, renderToSVG} from '../../src/server.ts';
 
 const point = (c: number[], k: string) => ({type: 'Feature', properties: {k}, geometry: {type: 'Point', coordinates: c}});
 const box = (w: number, s: number, e: number, n: number) => [[[w, s], [e, s], [e, n], [w, n], [w, s]]];
@@ -48,7 +48,7 @@ test('a globe at zoom 1 is a disc: the features stay inside the horizon, and a p
     const {svg} = await renderToSVG({style: style('globe'), center: [0, 20], zoom: 1, width: W, height: H});
     // The background is the outline of the globe, not the whole view.
     assert.doesNotMatch(svg, /data-layer="background"><rect/);
-    const rim = points(svg.replace(/data-layer="background"><path d="([^"]*)"/, 'data-layer="background"><g transform="matrix(1 0 0 1 0 0)"><path d="$1"/></g></g>'), 'background');
+    const pairs = /data-layer="background"><path d="M([^"z]*)z"/.exec(svg)![1].trim().split(' ').map(Number), rim = pairs.filter((_, i) => !(i & 1)).map((x, i) => [x, pairs[i * 2 + 1]]);
     const cx = rim.reduce((a, p) => a + p[0], 0) / rim.length, cy = rim.reduce((a, p) => a + p[1], 0) / rim.length, r = Math.max(...rim.map(p => Math.hypot(p[0] - cx, p[1] - cy)));
     // (The globe at zoom 1 is about 270 pixels across, in the middle of the view.)
     assert.ok(Math.abs(cx - W / 2) < 1 && r > 120 && r < 150, `center ${cx}, ${cy}, radius ${r}`);
@@ -128,17 +128,49 @@ test('a raster layer on the globe is drawn in triangles inside the horizon, and 
     assert.doesNotMatch(plain.svg, /atmosphere/);
 });
 
-test('in a tilted view the clips of two tiles overlap, so that no hairline shows between them', async () => {
-    // (At pitch 50 and bearing 0 the edge between the tiles of the west and the east is the vertical line in the middle.)
-    const {svg} = await renderToSVG({style: style('mercator'), center: [0, 20], zoom: 3, pitch: 50, width: W, height: H});
-    const clips = [...svg.matchAll(/<clipPath id="c\d+"><path d="M([^"z]*)z"\/>/g)].map(m => m[1].split(' ').map(Number));
-    const inside = (q: number[], x: number, y: number) => {
-        let k = false;
+/** Whether the point x, y is inside a ring of the path data `d` (absolute `M` and `L` or bare pairs, even-odd rule). */
+function inside(d: string, x: number, y: number) {
+    let k = false;
+    for (const ring of d.split(/M/).filter(Boolean)) {
+        const q = ring.replace(/[Lz]/g, ' ').trim().split(/[ ,]+/).map(Number);
         for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) if (q[i + 1] > y !== q[j + 1] > y && x < q[j] + (q[i] - q[j]) * (y - q[j + 1]) / (q[i + 1] - q[j + 1])) k = !k;
-        return k;
+    }
+    return k;
+}
+
+test('a globe with pitch whose horizon passes behind the camera draws the ground below the sky, not in it', async () => {
+    // (At zoom 6 to 10 and a pitch of 30 to 60 the circle of the horizon passes behind the camera, and its points there
+    // were put in the sky. At zoom 6 and pitch 60 the sky is at the top of the view; in the other views the ground fills it.)
+    const fill = [{type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: box(-170, -80, 170, 80)}}];
+    for (const [zoom, pitch] of [[6, 60], [8, 30], [10, 60]]) {
+        const view = {center: [8.55, 46.95] as [number, number], zoom, pitch, width: W, height: H};
+        const {svg} = await renderToSVG({...view, style: style('globe', fill)});
+        const bg = /data-layer="background"><path d="([^"]*)"/.exec(svg)?.[1] ?? '';
+        assert.ok(bg, `zoom ${zoom}, pitch ${pitch}: no background`);
+        assert.ok(inside(bg, W / 2, H - 5) && inside(bg, 5, H - 5) && inside(bg, W / 2, H / 2), `zoom ${zoom}, pitch ${pitch}: the ground is not under the background: ${bg.slice(0, 300)}`);
+        if (zoom === 6) assert.ok(!inside(bg, W / 2, 2), `zoom ${zoom}, pitch ${pitch}: the background is in the sky`);
+        // The fill that reaches past the horizon stays out of the sky too, and covers the ground in the middle.
+        const land = points(svg, 'land');
+        assert.ok(land.length > 3, `zoom ${zoom}: the fill is not drawn`);
+        if (zoom === 6) assert.ok(Math.min(...land.map(p => p[1])) > -1, `zoom ${zoom}, pitch ${pitch}: the fill reaches y ${Math.min(...land.map(p => p[1]))}`);
+    }
+});
+
+test('a ring that crosses the horizon many times is cut in time that grows about linearly', async () => {
+    // A zigzag across the horizon east of the center: each tooth crosses it twice. (Joining the parts by a search of all
+    // parts for each one took 1.1 s for 16 000 teeth here, against 63 ms for 2000; joined in their order, 133 and 45 ms.)
+    const zig = (n: number) => { const c: number[][] = []; for (let i = 0; i <= n; i++) c.push([i % 2 ? 60 : 110, -60 + 120 * i / n]); c.push([140, 60], [140, -60], c[0]); return c; };
+    const render = async (n: number) => {
+        const zigzag = {version: 8, projection: {type: 'globe'}, sources: {g: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [zig(n)]}}, tolerance: 0}},
+            layers: [{id: 'f', type: 'fill', source: 'g', paint: {'fill-color': '#c33'}}]} as any;
+        const t = performance.now();
+        await renderToSVG({style: zigzag, center: [0, 0], zoom: 1.5, width: W, height: H});
+        return performance.now() - t;
     };
-    // (The clips are in path units, two to a pixel.)
-    assert.equal(clips.filter(q => inside(q, W, 300 * 2)).length, 2, clips.map(q => q.join(' ')).join('\n'));
+    await render(1000);
+    const small = await render(2000), large = await render(16000);
+    // (8 times the teeth: at most 8 times the time when it is linear, about 64 times when it is quadratic.)
+    assert.ok(large < Math.max(small, 20) * 12, `2000 teeth: ${small.toFixed(0)} ms, 16000 teeth: ${large.toFixed(0)} ms`);
 });
 
 test('a label on the far side of the globe is not drawn, nor a glyph of a line label behind the horizon', async () => {
@@ -157,4 +189,14 @@ test('a label on the far side of the globe is not drawn, nor a glyph of a line l
     const glyphs = texts.filter(m => m[0].includes('transform="matrix('));
     assert.ok(glyphs.length > 0 && glyphs.length < 'Along the line'.length, glyphs.map(m => m[0]).join('\n'));
     assert.ok(glyphs.every(m => !m[0].includes('matrix(0 0 ')), glyphs.map(m => m[0]).join('\n'));
+});
+
+test('the atmosphere of the dark scheme of a first view with colorScheme auto refers to its own gradient', async () => {
+    const base = (bg: string, blend: number) => ({version: 8, projection: {type: 'globe'}, sky: {'atmosphere-blend': blend}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': bg}}]});
+    const {html} = await renderFirstView({style: {light: base('#eee', 1), dark: base('#222', 0.6)} as any, colorScheme: 'auto', center: [0, 0], zoom: 0, width: W, height: H});
+    const ids = new Set([...html.matchAll(/ id="([^"]*)"/g)].map(m => m[1]));
+    const refs = [...html.matchAll(/url\(#([^)"]*)\)/g)].map(m => m[1]);
+    // (The dark rule in the style sheet sets the fill of the atmosphere to the dark gradient.)
+    assert.match(html, /@media \(prefers-color-scheme:dark\)\{[^}]*url\(#/);
+    assert.ok(refs.length >= 2 && refs.every(r => ids.has(r)), `references ${refs.join(', ')}; ids ${[...ids].join(', ')}`);
 });

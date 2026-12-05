@@ -222,14 +222,9 @@ export function svgParts(s: SVGScene): SVGParts {
         for (const it of list) {
             const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, pad = 'href' in it.tile ? padOf(it.matrix) : 0;
             clipIds.set(it, id);
-            // (In a tilted view and on the globe the clip is the part of the tile in front of the near plane or of the horizon,
-            // on the screen in path units. Each point moves 3 units (1.5 pixels) away from the middle, so that two tiles overlap
-            // and their edge shows no hairline of the background.)
-            const q = tilt ? cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(r => {
-                let cx = 0, cy = 0;
-                for (let i = 0; i < r.length; i += 2) { cx += r[i] * 2 / r.length; cy += r[i + 1] * 2 / r.length; }
-                return 'M' + r.map((v, i) => { const dx = r[i & ~1] - cx, dy = r[i | 1] - cy; return Math.round(v + 3 * (i & 1 ? dy : dx) / (Math.hypot(dx, dy) || 1)); }).join(' ') + 'z';
-            }).join('') : '';
+            // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
+            // globe it is also the part in front of the horizon, which can be more than one ring.)
+            const q = tilt ? cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(r => 'M' + r.map(Math.round).join(' ') + 'z').join('') : '';
             defs.push(`<clipPath id="${id}">${tilt ? `<path d="${q}"/>` : `<rect x="${x0 / Q}" y="${y0 / Q}" width="${(x1 - x0) / Q + pad}" height="${(y1 - y0) / Q + pad}"/>`}</clipPath>`);
         }
     }
@@ -383,7 +378,7 @@ export function svgParts(s: SVGScene): SVGParts {
         if (L.type === 'background') {
             // A world that does not repeat (`identity`) has its background on the world square only, as in MapLibre GL JS and the map.
             // On the globe the background is on the globe only, as in the map.
-            const square = tr.globeness >= 1 ? `<path d="M${disc(tr).map(p => p.map(v => +v.toFixed(2)).join(' ')).join('L')}z"` : tr.proj.wraps ? '<rect width="100%" height="100%"' : `<path d="M${[[0, 0], [EXTENT, 0], [EXTENT, EXTENT], [0, EXTENT]].map(([x, y]) => tr.projectTile({z: 0, x: 0, y: 0, w: 0} as TileID, x, y).slice(0, 2).map(v => +v.toFixed(2)).join(' ')).join('L')}z"`;
+            const square = tr.globeness >= 1 ? `<path d="M${disc(tr, H).map(v => +v.toFixed(2)).join(' ')}z"` : tr.proj.wraps ? '<rect width="100%" height="100%"' : `<path d="M${[[0, 0], [EXTENT, 0], [EXTENT, EXTENT], [0, EXTENT]].map(([x, y]) => tr.projectTile({z: 0, x: 0, y: 0, w: 0} as TileID, x, y).slice(0, 2).map(v => +v.toFixed(2)).join(' ')).join('L')}z"`;
             if (opacity > 0 && uniform![3] > 0) body.push(`${square} fill="${hex(uniform!)}"${alpha('fill-opacity', uniform![3] * opacity)}/>`);
             continue;
         }
