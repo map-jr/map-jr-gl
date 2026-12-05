@@ -1,6 +1,6 @@
 import {type Transform, type TileID, EXTENT, apply} from '../geo/geo.ts';
 import {screenTranslate, type CompiledLayer} from '../style/style.ts';
-import {type Batch, type TileImage, type TileIR, LINE_CAPS} from '../tiles/tile.ts';
+import {type Batch, type TileImage, type TileIR, LINE_CAPS, batchedLayer, batchedIcon} from '../tiles/tile.ts';
 import type {Sprite} from '../style/style.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
 import {lineMiddle, BASELINE, EM, type ShapedLine} from '../labels/text.ts';
@@ -353,8 +353,10 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB">${look}</filter>`); }
                 fx += ` filter="url(#${id})"`;
             }
-            // (An upright icon has its corner on a whole pixel, as the map puts it: `up` in gl.ts for an image, the `a == 0.0` line of the shader `icon` for a distance field: #3224.)
-            const up = i.angle === 0, x = up ? Math.round(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? Math.round(i.y - i.h / 2) + i.h / 2 : i.y;
+            // (An upright icon has its corner on a whole pixel where the map puts it there, #3224: an image always (`up` in
+            // gl.ts), and a distance field only when the map draws it from the buffers of the tile, whose shader `icon` snaps
+            // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327.)
+            const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up ? Math.round(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? Math.round(i.y - i.h / 2) + i.h / 2 : i.y;
             put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, turn(x, y, i.angle, i.frame), fx);
         }
 
