@@ -1053,14 +1053,22 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (!forced && schemeSent !== (schemeSent = on ? 'dark' : 'light')) map.setGlobalStateProperty('color-scheme', schemeSent);
         if (isStylePair(latest.style) && on !== styledDark && alive) { state.set({idle: false}); sent.clear(); restyle(latest); }
     };
+    const watchPage = () => {
+        watcher ??= new MutationObserver(records => { if (records.some(r => r.type === 'childList')) watchPage(); paint(); });
+        watcher.disconnect();
+        for (let e: Element | null = box; e; e = e.parentElement) watcher.observe(e, {attributes: true, childList: e !== box});
+        if (!box.isConnected) watcher.observe(box.ownerDocument, {childList: true, subtree: true});
+    };
     const scheme = (d: Given) => {
         dark ??= globalThis.matchMedia?.('(prefers-color-scheme: dark)');
         dark?.removeEventListener('change', paint);
         watcher?.disconnect();
         if (d.colorScheme === 'auto') {
             dark?.addEventListener('change', paint);
-            // (A class or an attribute of the page changes the scheme: the observer sees the container and the ancestors that it has now.)
-            if (d.darkModeSelector != null) { watcher ??= new MutationObserver(paint); for (let e: Element | null = box; e; e = e.parentElement) watcher.observe(e, {attributes: true}); }
+            // (A class or an attribute of the page changes the scheme: the observer sees the attributes of the container and of its
+            // ancestors, and the children of the ancestors, so that a move of the container to another parent observes the new
+            // ancestors. A container out of the page waits for its return through the document.)
+            if (d.darkModeSelector != null) watchPage();
         }
         paint();
     };

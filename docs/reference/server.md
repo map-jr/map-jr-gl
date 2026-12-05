@@ -349,7 +349,7 @@ The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 | `minZoom`, `maxZoom` | `number` | `-2`, `22` | The limits of the zoom of the description. At a limit, the zoom button is disabled with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. |
 | `projection` | `{type?: string}` | | The projection of the description. With `{type: 'globe'}`, the globe control is on. It has an effect with `controls`. |
 | `attributionOptions` | `{compact?: boolean; customAttribution?: string \| string[]}` | | The options of the attribution, as `attribution` of the description. It has an effect with `controls`. |
-| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the picture, the attribution and the controls follow it. |
+| `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the picture, the attribution and the controls follow it. A value that is not a selector warns and matches nothing, so the first view is light, as the map is. |
 
 The HTML keeps only the text and the links to `http` and `https` URLs of the attribution.
 

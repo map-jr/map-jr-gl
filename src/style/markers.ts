@@ -86,12 +86,13 @@ const open = (text: string, a: string, b: string) => text.split(a).length !== te
 export const badSelector = (selector: unknown): boolean => typeof selector !== 'string' || !selector.trim() || /[<>{}\\;@]|\/\*/.test(selector)
     || selector.split('"').length % 2 === 0 || selector.split("'").length % 2 === 0 || open(selector, '(', ')') || open(selector, '[', ']');
 /**
- * Whether `colorScheme: 'auto'` is dark for the element `el`: with a selector that passes `badSelector`, the element or an
- * ancestor of it matches the selector; otherwise the browser prefers a dark scheme.
+ * Whether `colorScheme: 'auto'` is dark for the element `el`: with a selector, the element or an ancestor of it matches the
+ * selector; without one, the browser prefers a dark scheme.
  */
 export function autoDark(el: Element, selector: unknown): boolean {
-    // (A selector that the browser cannot read counts as none: the development build reports it.)
-    if (selector != null && !badSelector(selector)) try { return !!el.closest(selector as string); } catch { /* see above */ }
+    // (A selector that `badSelector` refuses or that the browser cannot read matches nothing, as in the rule `:is(…)` of the
+    // first view of the server, so the map is light: #3232. The development build reports it.)
+    if (selector != null) try { return !badSelector(selector) && !!el.closest(selector as string); } catch { return false; }
     return !!globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches;
 }
 export const dataTypeError = (id: string, type: string) => new Error(`[map-jr-gl] E487 data: the source "${id}" has the type "${type}", and only a GeoJSON source takes data. Use another key in "data", or another id for the source.`);

@@ -892,11 +892,13 @@ createMap('map', {
 - With `colorScheme: 'auto'`, the map is dark while the selector matches the container or one of its ancestors, and
   light otherwise. `darkModeSelector` overrides `prefers-color-scheme` of the browser.
 - The map follows a change of an attribute of the container or of an ancestor while the page is open, such as the class
-  that the dark mode toggle of a site adds to `<html>`. An element that is not the container or one of its ancestors
-  does not count, and the selector does not reach outside of a shadow root.
+  that the dark mode toggle of a site adds to `<html>`. It also follows a move of the container to another parent. An
+  element that is not the container or one of its ancestors does not count, and the selector does not reach outside of
+  a shadow root.
 - With `'light'` or `'dark'`, `darkModeSelector` has no effect.
-- The selector cannot have `<`, `>`, `{`, `}`, `;`, `@`, `\` or a comment. A selector that the map cannot read counts
-  as none, so `'auto'` follows the browser.
+- The selector cannot have `<`, `>`, `{`, `}`, `;`, `@`, `\` or a comment. A value that is not such a string, or a
+  selector that the browser cannot read (such as `'..dark'`), matches nothing, so `'auto'` is light on the map and in
+  the first view of the server. The server warns with the value, and the map warns in its development build.
 - The [first view of the server](../guide/server-rendering.md) reads the same field, so the page shows the same scheme
   before and after the map takes over.
 

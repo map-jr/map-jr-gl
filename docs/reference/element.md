@@ -52,7 +52,7 @@ The fields with an object, a list or a function as value have no attribute: set 
 | `center` | `initialView.center` | The longitude and the latitude with a comma between them: `center="13.4,52.52"`. |
 | `zoom`, `bearing`, `pitch` | `initialView.zoom`, `.bearing`, `.pitch` | A number. |
 | `color-scheme` | `colorScheme` | `light`, `dark` or `auto`. |
-| `dark-mode-selector` | `darkModeSelector` | A CSS selector that matches an ancestor of the element while the page is dark: `dark-mode-selector=".dark"`. |
+| `dark-mode-selector` | `darkModeSelector` | A CSS selector that matches the element or an ancestor of it while the page is dark: `dark-mode-selector=".dark"`. |
 | `cursor` | `cursor` | A CSS cursor. |
 | `min-zoom`, `max-zoom`, `max-pitch`, `center-elevation` | `minZoom`, `maxZoom`, `maxPitch`, `centerElevation` | A number. |
 | `padding` | `padding` | A number of CSS pixels for each side. |

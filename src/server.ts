@@ -518,9 +518,14 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         return `class="map-jr-ssr-${key}"`;
     };
     const wh = `${o.width}x${o.height}`.replace(/\W/g, '_');
+    // (The selector is written into a style sheet: it has no character that ends a rule or the element, no comment, and its quotes
+    // and brackets are closed. Another value becomes a selector that matches nothing, as the map in the browser reads it, so the
+    // first view is light, and the control colorScheme() still shows 'auto': #3232.)
+    if (o.darkModeSelector != null && badSelector(o.darkModeSelector)) {
+        console.warn(`[map-jr-gl] E1425 server render: "darkModeSelector" is ${JSON.stringify(o.darkModeSelector)}, which is not a CSS selector that the first view and the map can read, so it matches nothing and the first view is light. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".`);
+        o = {...o, darkModeSelector: ':not(*)'};
+    }
     const auto = o.colorScheme === 'auto', selector = o.darkModeSelector;
-    // (The selector is written into a style sheet: it has no character that ends a rule or the element, no comment, and its quotes and brackets are closed.)
-    if (selector != null && badSelector(selector)) throw new Error(`[map-jr-gl] E1425 server render: "darkModeSelector" is ${JSON.stringify(selector)}. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".`);
     // With 'auto', the light and the dark scheme are rendered and written as one SVG (#1425). The two renders share their
     // requests, so the second one fetches only what the first did not; each has the whole of `timeout`. A warning that both give is written once.
     const told = new Set<string>(), warn = (message: string) => { if (!told.has(message)) { told.add(message); console.warn(message); } };

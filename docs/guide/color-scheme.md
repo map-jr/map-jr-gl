@@ -174,20 +174,43 @@ const controls = [navigation()];
 
 export function CityMap() {
   return (
-    <div style={{height: 400}}>
+    <>
       <button onClick={() => document.documentElement.classList.toggle('dark')}>
         Dark mode
       </button>
-      <MapJr
-        mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
-        initialView={{center: [-74.0065, 40.7085], zoom: 13}}
-        controls={controls}
-        colorScheme="auto"
-        darkModeSelector=".dark"
-      />
-    </div>
+      <div style={{height: 400}}>
+        <MapJr
+          mapStyle="https://styles.map-jr.org/1/elevation-zero.json"
+          initialView={{center: [-74.0065, 40.7085], zoom: 13}}
+          controls={controls}
+          colorScheme="auto"
+          darkModeSelector=".dark"
+        />
+      </div>
+    </>
   );
 }
+```
+
+**Svelte**
+
+```svelte [Svelte]
+<script>
+  import {mapJr} from '@map-jr/map-jr-gl/svelte';
+  import {navigation} from '@map-jr/map-jr-gl/controls';
+
+  const description = {
+    style: 'https://styles.map-jr.org/1/elevation-zero.json',
+    initialView: {center: [-74.0065, 40.7085], zoom: 13},
+    controls: [navigation()],
+    colorScheme: 'auto',
+    darkModeSelector: '.dark',
+  };
+  const toggle = () => document.documentElement.classList.toggle('dark');
+</script>
+
+<button onclick={toggle}>Dark mode</button>
+<div use:mapJr={{description}} style="height: 400px"></div>
 ```
 
 **`<map-jr>`**

@@ -93,7 +93,18 @@ test('the result has the rules as css and the rest as markup, and darkModeSelect
     assert.equal(controls.html.split('<style').length, 2);
     assert.ok(controls.css.includes('[data-map-jr-scheme=') && controls.css.includes('.map-jr-ssr-layer') && !controls.markup.includes('<style'));
     assert.equal(controls.html, `<style data-map-jr-ssr="">${controls.css}</style>${controls.markup}`);
-    for (const bad of ['', '.dark{}', '</style>', 5, '.dark /*', '[data-theme="dark]', ".a'", ':is(.dark', '.dark\\', '.a;b', '@media']) await assert.rejects(renderFirstView({...view, style: byState, colorScheme: 'auto', darkModeSelector: bad as string}), /^Error: \[map-jr-gl\] E1425 server render: "darkModeSelector" is .* for example darkModeSelector: "\.dark"\.$/);
+    // A value that is not a selector warns and matches nothing, so the first view is light, as the map is in the browser (#3232).
+    const warn = console.warn, warned: string[] = [];
+    console.warn = (m: string) => warned.push(m);
+    try {
+        for (const bad of ['', '.dark{}', '</style>', 5, '.dark /*', '[data-theme="dark]', ".a'", ':is(.dark', '.dark\\', '.a;b', '@media']) {
+            warned.length = 0;
+            const odd = await renderFirstView({...view, style: byState, colorScheme: 'auto', darkModeSelector: bad as string, controls: []});
+            assert.match(odd.css, /^:is\(:not\(\*\)\) \[data-map-jr-scheme="\w+"\]\{--map-jr-a:[^}]+\}/, String(bad));
+            assert.ok(!odd.html.includes('prefers-color-scheme'), String(bad));
+            assert.deepEqual(warned.map(m => m.replace(/ is .* which /, ' is … which ')), ['[map-jr-gl] E1425 server render: "darkModeSelector" is … which is not a CSS selector that the first view and the map can read, so it matches nothing and the first view is light. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".'], String(bad));
+        }
+    } finally { console.warn = warn; }
 });
 
 test('schemes that do not differ give the light picture with no rule', async () => {

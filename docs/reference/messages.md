@@ -1373,10 +1373,10 @@ the server render draws no image "<imageName>", because <cause>. The map loads i
 
 ## E1425
 
-`Error` `Server renderer`
+`Warning` `Server renderer`
 
 ```text
-server render: "darkModeSelector" is <selector>. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".
+server render: "darkModeSelector" is <darkModeSelector>, which is not a CSS selector that the first view and the map can read, so it matches nothing and the first view is light. Pass a CSS selector that matches an ancestor of the map while the page is dark, for example darkModeSelector: ".dark".
 ```
 
 ## E1436
@@ -2093,6 +2093,14 @@ An image of `images` or of the style can come from another party, and the server
 
 ```text
 server render: the image "<image>" is drawn without <parts> of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.
+```
+
+## E3232
+
+`Warning` `Main API` `Development build only`
+
+```text
+darkModeSelector: <selector> is not a CSS selector that the map and the first view of the server can read, so it matches nothing and colorScheme 'auto' is light. Write a selector without <, >, {, }, ;, @, \ or a comment, for example ".dark".
 ```
 
 ## E10017
