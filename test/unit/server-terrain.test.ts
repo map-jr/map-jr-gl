@@ -102,3 +102,39 @@ test('the elevation tiles of both choices count against one "maxTiles"', async (
         assert.ok(urls.size <= maxTiles, `${urls.size} elevation tiles with maxTiles ${maxTiles}`);
     }
 });
+
+/** The triangles of the raster cells on 3D terrain, in the order of the SVG: their corners on the screen. */
+function triangles(svg: string) {
+    return [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#t([01])\)">/g)].map(m => {
+        const [a, b, c, d, e, f] = m[1].split(' ').map(Number), at = (x: number, y: number) => [a * x + c * y + e, b * x + d * y + f];
+        // (The clip t0 keeps the triangle (0, 0), (1, 0), (0, 1) of the unit square, and t1 the triangle (1, 1), (0, 1), (1, 0).)
+        return m[2] === '0' ? [at(0, 0), at(1, 0), at(0, 1)] : [at(1, 1), at(0, 1), at(1, 0)];
+    });
+}
+const imagery = {...style, sources: {dem: style.sources.dem, r: {type: 'raster', tiles: ['https://img.test/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]};
+
+test('the raster cells on 3D terrain are triangles that meet without a gap', async () => {
+    const tris = triangles((await renderToSVG({...view, style: imagery, fetch: demFetch})).svg);
+    assert.ok(tris.length > 100, `${tris.length} triangles`);
+    // Each edge, by its two ends on the screen: an edge inside the ground is drawn by the triangles on both of its sides,
+    // so the two triangles of a cell and two neighboring cells have the same ends where they meet. (One affine map for a
+    // cell that is not a parallelogram on the screen left a triangle of the background between cells.)
+    const key = (p: number[], q: number[]) => [p, q].map(v => v.map(n => Math.round(n)).join(',')).sort().join(' ');
+    const edges = new Map<string, number>();
+    for (const [p, q, r] of tris) for (const [s, t] of [[p, q], [q, r], [r, p]]) edges.set(key(s, t), (edges.get(key(s, t)) ?? 0) + 1);
+    const shared = [...edges.values()].filter(n => n === 2).length;
+    // (Of the 3 edges of each triangle, all but those at the border of the view are shared: 1.5 shared edges for each triangle, less the border.)
+    assert.ok(shared > tris.length * 1.3, `${shared} shared edges of ${edges.size} for ${tris.length} triangles`);
+    assert.ok([...edges.values()].every(n => n <= 2));
+});
+
+test('the raster cells on 3D terrain are drawn from the farthest, so that near ground covers far ground', async () => {
+    // Flat ground seen from the north (bearing 180): the cells of a tile come nearest first in the tile, and the farther
+    // ground is higher on the screen. Drawn from the farthest, the triangles go down the screen.
+    const flat = (async () => new Response(png(8, 8, () => [128, 0, 0]) as BodyInit)) as typeof fetch;
+    const tris = triangles((await renderToSVG({...view, style: imagery, bearing: 180, pitch: 60, fetch: flat})).svg);
+    const y = tris.map(t => (t[0][1] + t[1][1] + t[2][1]) / 3);
+    assert.ok(tris.length > 100, `${tris.length} triangles`);
+    const back = y.filter((v, i) => i && v < y[i - 1] - 2).length;
+    assert.equal(back, 0, `${back} of ${tris.length} triangles are drawn after a nearer one`);
+});

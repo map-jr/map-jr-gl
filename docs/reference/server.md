@@ -406,7 +406,7 @@ labels of the first view are where the map draws them when it takes over. These 
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
 | Lines | Each line has its `line-width` and its dashes in pixels over its whole length. The map draws a line thinner where it is farther from the camera. |
-| Raster tiles | Each tile is drawn in 4 by 4 cells (8 by 8 with 3D terrain), each with one affine transform. Near the camera, a line of the image can bend at a cell edge, and the background can show between cells. |
+| Raster tiles | Each tile is drawn in 4 by 4 cells, each with one affine transform. Near the camera, a line of the image can bend at a cell edge, and the background can show between cells. For 3D terrain, see below. |
 | Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
 
 ### 3D terrain
@@ -416,8 +416,9 @@ the layers on the ground, as the map draws them at rest:
 
 - It loads the elevation tiles of the `raster-dem` source that the map loads first (one level less detailed than the
   map), and reads them with the `encoding` of the source.
-- Each point of a fill, a line and a circle, each anchor of a label and each cell of a raster tile is at the height of
-  the ground times `exaggeration`. An edge of a fill or a line gets a point every 256 tile units, so that it follows the ground.
+- Each point of a fill, a line and a circle, each anchor of a label and each corner of a raster cell is at the height of
+  the ground times `exaggeration`. A raster tile is drawn in 8 by 8 cells, and each cell is two triangles that meet
+  without a gap. The triangles of a raster layer are drawn from the farthest, so that a ridge hides the ground behind it. An edge of a fill or a line gets a point every 256 tile units, so that it follows the ground.
 - The center of the view is on the ground, or at `centerElevation` when it is given, as in the map.
 
 The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests). The
@@ -441,6 +442,8 @@ These parts differ from the map:
 |---|---|
 | The ground | No shading of the relief, and no fog or sky. A `hillshade` layer is left out as without terrain. |
 | A mountain next to the center | The camera stays where the view puts it. The map raises the camera when the ground under it is higher than the camera. |
+| Fills, lines and circles | Drawn in the order of the layers, over the raster layers below them, also where a ridge is in front of them. |
+| Two raster tiles of different zoom levels side by side | A thin gap or a step can show along the edge where they meet. |
 
 ## `renderFirstView`
 
