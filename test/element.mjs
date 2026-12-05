@@ -352,6 +352,34 @@ try {
     check('browser: with initialView.pitch, the first view draws the square and the dot where the map draws them', tiltOverlap.square >= 0.9 && tiltOverlap.dot >= 0.8 && liveTilt.red.length > 1000 && !page.errors.length, JSON.stringify({...tiltOverlap, errors: page.errors}));
     await page.close();
 
+    // The first view turns a sprite icon by its icon-rotate in every browser (#3251): WebKit does not apply a transform on a
+    // nested <svg>, and drew the icon upright. The icon is a red bar of 8 by 32 pixels, which icon-rotate 90 lays on its side.
+    {
+        const {rgbaPNG} = await import('./png.mjs');
+        const bar = rgbaPNG(8, 32, () => [255, 0, 0, 255]);
+        const spriteFetch = async url => String(url).endsWith('.json') ? new Response(JSON.stringify({bar: {x: 0, y: 0, width: 8, height: 32, pixelRatio: 1}}))
+            : String(url).endsWith('.png') ? new Response(bar, {headers: {'content-type': 'image/png'}}) : new Response('', {status: 404});
+        const barStyle = {version: 8, sprite: 'https://example.test/sprite', sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'bar', 'icon-rotate': 90}}]};
+        pages['/rotate'] = `<div style="position:relative;width:200px;height:200px">${(await renderFirstView({style: barStyle, center: [0, 0], zoom: 2, width: 200, height: 200, attribution: false, inlineImages: true, fetch: spriteFetch})).html}</div>`;
+        page = await open('/rotate', {javaScriptEnabled: false});
+        const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 200}})).toString('base64');
+        // Red at 12 pixels right and left of the center, where the turned bar lies, and white at 12 pixels above and below it.
+        const px = await page.evaluate(async shot => {
+            const img = new Image();
+            img.src = 'data:image/png;base64,' + shot;
+            await img.decode();
+            const c = document.createElement('canvas');
+            c.width = img.width; c.height = img.height;
+            const g = c.getContext('2d');
+            g.drawImage(img, 0, 0);
+            const red = (x, y) => { const [r, gr, b] = g.getImageData(x, y, 1, 1).data; return r > 200 && gr < 60 && b < 60; };
+            return {right: red(112, 100), left: red(88, 100), above: red(100, 88), below: red(100, 112)};
+        }, shot);
+        check('browser: the first view draws a sprite icon of icon-rotate 90 turned (#3251)', px.right && px.left && !px.above && !px.below && !page.errors.length, JSON.stringify({...px, errors: page.errors}));
+        await page.close();
+    }
+
     // The first view of colorScheme 'auto' is one SVG with both schemes: a page with a dark color scheme shows the dark one
     // with no script, and a page with a light one the light one (#1425). The pair of styles has a layer for each scheme.
     {

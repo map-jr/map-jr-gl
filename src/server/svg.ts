@@ -237,7 +237,9 @@ export function svgParts(s: SVGScene): SVGParts {
             // (One image for each sheet that an icon uses: `sprite`, and `sprite-1` and so on for the other sheets.)
             const n = sp.icons[name]?.sheet ?? 0, id = n ? 'sprite-' + n : 'sprite';
             if (!sheets.has(n)) { sheets.add(n); const sheet = sp.sheets?.[n] ?? sp; defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}" width="${sheet.width}" height="${sheet.height}"/>`); }
-            body.push(`<svg ${at} viewBox="${rect.join(' ')}" preserveAspectRatio="none"${rot}><use href="#${id}"${fx}/></svg>`);
+            // (The turn is on a group around the nested <svg>: WebKit does not apply a transform on a nested <svg> (#3251).)
+            const icon = `<svg ${at} viewBox="${rect.join(' ')}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
+            body.push(rot ? `<g${rot}>${icon}</g>` : icon);
         }
     };
     // The icons and then the text of the labels of one symbol layer, as MapLibre GL JS draws a symbol layer.
