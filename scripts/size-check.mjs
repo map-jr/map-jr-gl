@@ -70,7 +70,11 @@ const sizes = [
     // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident.
     ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 440],
     ['map-jr-gl-maplibre-compat-standalone.js', gz(['map-jr-gl-maplibre-compat-standalone.js']), 425],
-    ['nuxt.js', gz(['nuxt.js']), 1],
+    // The module for Nuxt and the files that it adds to an application (`nuxt-*.js`: the Nitro plugin of the cache, the
+    // image route, `<MapJrImage>`). They run in Nuxt at build time or on the server, or load only on a page with an image.
+    // Their ceilings are 8 KB each since the owner's decision of 2026-12-06 in #506, for the work that #506 lists.
+    ['nuxt.js', gz(['nuxt.js']), 8],
+    ...readdirSync('dist').filter(f => /^nuxt-[\w-]+\.js$/.test(f)).map(f => [f, gz([f]), 8]),
     ['svelte.js', gz(['svelte.js']), 1],
     ...readdirSync('dist').filter(f => /^map-jr-gl-(geojson|query)-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 5]),
     ...readdirSync('dist').filter(f => /^map-jr-gl-sync-query-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 1.5]),
@@ -78,8 +82,9 @@ const sizes = [
     // part that it uses, the decoder of MapLibre Tiles included (#1436). The ceiling is 100 KB since the owner's decision
     // of 2026-12-02 in #1047, which placed labels whose box reaches into the view from outside it.
     // It is 120 KB since the owner's decision of 2026-12-05 in #3187, for the gaps of the server render that #3187 lists,
-    // 3D terrain (#3212) and the globe (#3216) included.
-    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 120],
+    // 3D terrain (#3212) and the globe (#3216) included. It is 128 KB since the owner's decision of 2026-12-06 in #3210, which
+    // draws hillshade layers as images that the server shades.
+    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 128],
 ];
 let ok = true;
 for (const [name, kb, budget] of sizes) {

@@ -177,3 +177,9 @@ export const defineCachedFunction = (fn, o) => async (...args) => { const k = aw
         assert.equal((await get({})).length, 1000);
     } finally { globalThis.fetch = real; }
 });
+
+test('dist/nuxt.js, a module of the build of Nuxt, imports no chunk of the library, such as the chunk of the map (#3392)', async () => {
+    const {readFile} = await import('node:fs/promises');
+    const code = await readFile(new URL('../../dist/nuxt.js', import.meta.url), 'utf8');
+    assert.deepEqual(code.match(/["']\.\/[^"']+["']/g) ?? [], []);
+});

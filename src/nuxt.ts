@@ -138,3 +138,14 @@ function wrongCacheOption(cache: unknown, o: Record<string, unknown>): [string, 
     const key = Object.keys(o).find(k => !(k in CACHE_DEFAULTS) || typeof o[k] !== typeof CACHE_DEFAULTS[k as keyof typeof CACHE_DEFAULTS] || (k === 'maxAge' && !((o[k] as number) > 0)) || (k === 'base' && !o[k]));
     return key ? ['cache.' + key, JSON.stringify(o[key])] : undefined;
 }
+
+/**
+ * Puts the code of the message in the field `code` of the error, as `withCode` of src/tiles/requests.ts does. The build wraps
+ * each coded `new Error` of src/ in it; with a copy here, it does not import that file, which would make this module of the
+ * build of Nuxt load the chunk of the map (#3392).
+ */
+function withCode<T extends Error>(error: T): T {
+    const code = /^\[map-jr-gl\] (E\d+) /.exec(error.message)?.[1];
+    if (code) (error as T & {code?: string}).code = code;
+    return error;
+}
