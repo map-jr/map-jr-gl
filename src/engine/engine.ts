@@ -1962,7 +1962,7 @@ export class Engine {
         if (this.preFrames && !skipPre) { this.inPreFrame = true; this.emit({type: 'beforeFrame', images: this.preImages = this.usedImages(frameNo - 1)}); this.inPreFrame = false; }
         // The animations, the paint transitions and the fades of the labels run on the time of `setNow` while it is frozen
         // (#3141): a frame at the same time moves them no further. The other waits of a frame keep the time of the frame.
-        const dt = Math.min(100, Math.max(0, (frozen ?? now) - this.lastTime) || (frozen === null ? 16 : 0));
+        const dt = Math.min(100, frozen === null ? now - this.lastTime || 16 : Math.max(0, frozen - this.lastTime));
         this.lastTime = frozen ?? now;
         this.frameTime = began;
         if (tr.zoom !== this.zoomSeen) { if (!Number.isNaN(this.zoomSeen)) this.zoomMovedAt = began; this.zoomSeen = tr.zoom; }
