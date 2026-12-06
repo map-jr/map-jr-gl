@@ -376,7 +376,7 @@ for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
     for (const line of readSrc(f).split('\n'))
         if (!/^\s*(\*|\/\/|\/\*)/.test(line)) for (const m of line.matchAll(/\b(?:mistake|warnOnce|warn)\((\d+)\b/g)) compatRaised.add(+m[1]);
 const entryOf = (code, file) => file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
-    : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : file === 'nuxt.ts' ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries';
+    : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : /^nuxt/.test(file) ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries';
 const plain = text => text.replace(/\n/g, ' ').replace(/^\[map-jr-gl\] E\d+ /, '').replace(/^\[map-jr-gl\] (<method>\(\): )E\d+ /, '$1').replace(/^\[map-jr-gl\] (\w+\(\): )/, '$1');
 /** The line of tags under a heading: the kind, the entry, and "Development build only". The site shows the inline code of this line as tags (website/build/messages.ts). */
 const tags = (code, x) => {
