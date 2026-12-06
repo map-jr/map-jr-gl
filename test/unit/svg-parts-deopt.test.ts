@@ -3,8 +3,8 @@
 // (the hex text of a color, the corners of the view of a tile, the dash pattern of a line, the matrix of a tile), met the
 // other kind and was thrown away: 4 times in 6 server renders of OpenFreeMap Liberty. The test compiles `svgParts` after
 // renders in the interpreter and renders the same map again with the compiled code: a fill, a line and a dashed line,
-// flat. (Each color has a channel between 0 and 1: a color of only 0 and 1, such as #00f, is an array of small integers
-// to V8, and the first one of a kind that the compiled code has not seen also makes it leave once.)
+// flat. A last render adds a fill of #00f: a color of only 0 and 1 was an array of small integers to V8, and the compiled
+// code left once for the first one (#3375).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {setFlagsFromString} from 'node:v8';
@@ -29,7 +29,8 @@ test('svgParts: the optimized code survives the frames that it was compiled for'
         {id: 'line', type: 'line', source: 'g', paint: {'line-color': '#1030c0', 'line-width': 3}},
         {id: 'dash', type: 'line', source: 'g', paint: {'line-color': '#c03010', 'line-width': 2, 'line-dasharray': [2, 1]}},
     ]};
-    const render = async () => (await renderToSVG({style, center: [0, 0], zoom: 5, width: 300, height: 200, attribution: false})).svg;
+    const blue = {id: 'blue', type: 'fill', source: 'g', paint: {'fill-color': '#00f'}};
+    const render = async (withBlue = false) => (await renderToSVG({style: withBlue ? {...style, layers: [...style.layers, blue]} : style, center: [0, 0], zoom: 5, width: 300, height: 200, attribution: false})).svg;
     prepare(svgParts);
     const first = await render();
     for (let i = 0; i < 2; i++) await render();
@@ -38,4 +39,20 @@ test('svgParts: the optimized code survives the frames that it was compiled for'
     assert.ok(status(svgParts) & TURBOFANNED, 'the optimized code of svgParts writes the frame');
     for (let i = 0; i < 3; i++) await render();
     assert.ok(status(svgParts) & TURBOFANNED, 'the optimized code of svgParts writes the frame again');
+    // A color that the compiled code has not met before: the first #00f of the process.
+    assert.match(await render(true), /#0000ff|rgb\(0,0,255\)/);
+    assert.ok(status(svgParts) & TURBOFANNED, 'the optimized code of svgParts keeps its place for a color of 0 and 1');
+});
+
+test('parseColor: every color is an array of doubles, whatever its channels (#3375)', async () => {
+    const {parseColor} = await import('../../src/style/expr.ts');
+    const isDouble = native('HasDoubleElements'), isSmi = native('HasSmiElements');
+    const colors = ['#00f', '#fff', '#0000ff', 'transparent', 'rgba(0,0,255,1)', 'rgb(0 0 0)', 'hsl(0, 0%, 0%)', 'red', '#0a0', 'oklch(0.5 0.1 20)'];
+    for (const c of colors) {
+        const v = parseColor(c)!;
+        assert.ok(isDouble(v) && !isSmi(v), `${c} is an array of doubles`);
+    }
+    assert.deepEqual(parseColor('#00f'), [0, 0, 1, 1]);
+    assert.deepEqual(parseColor('transparent'), [0, 0, 0, 0]);
+    assert.deepEqual(parseColor('#0a0')!.map(x => +x.toFixed(3)), [0, 0.667, 0, 1]);
 });
