@@ -237,6 +237,30 @@ export default async function labelQueries({page, mode}) {
         });
         check('[main] queryRenderedFeatures finds a polygon of a symbol layer on its shown point label and not elsewhere, with both renderers (#1969)',
             ['main', 'worker'].every(r => polygonLabel[r].join() === '1,1,0,0'), JSON.stringify(polygonLabel));
+        // A feature of a symbol layer that has no icon and no text (the `name` property is missing) has no label, and a query does
+        // not find it, as MapLibre GL JS does not: not on a polygon, nor at a point, nor along a line (#2688).
+        const textless = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const f = (geometry, name) => ({type: 'Feature', properties: name ? {name} : {}, geometry});
+                const m = new mod.Map({container: el, renderer, center: [45, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [
+                        f({type: 'Polygon', coordinates: [[[35, -10], [55, -10], [55, 10], [35, 10], [35, -10]]]}),
+                        f({type: 'Point', coordinates: [60, 0]}),
+                        f({type: 'LineString', coordinates: [[35, 15], [55, 15]]}),
+                        f({type: 'Point', coordinates: [30, 0]}, 'Shown')]}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'name'], 'text-size': 16}}]}});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const ask = async ll => { const c = m.project(ll); return (await m.queryRenderedFeatures([c.x, c.y], {layers: ['t']})).length; };
+                out[renderer] = [await ask([45, 0]), await ask([60, 0]), await ask([45, 15]), await ask([30, 0])];
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures does not find a feature of a symbol layer that has no icon and no text, with both renderers (#2688)',
+            ['main', 'worker'].every(r => textless[r].join() === '0,0,0,1'), JSON.stringify(textless));
         // The same, when the text of the label has a `{name}` token (#2324).
         const tokenLabel = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
