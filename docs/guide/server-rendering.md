@@ -635,7 +635,7 @@ it. To have a marker in the first view, draw it with a symbol layer.
 
 ## What the server renderer does not draw
 
-The server renderer leaves out color relief and heatmap layers, image patterns, video and canvas sources, and image
+The server renderer leaves out color relief and heatmap layers, `line-pattern`, video and canvas sources, and image
 sources in a view with pitch. It writes one warning for each layer that it leaves out. The live map draws them when it takes over. [What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw)
 lists each case and what the render shows instead.
 

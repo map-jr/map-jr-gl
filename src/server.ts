@@ -683,7 +683,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (!shades.length) items.set(source, list);
         if (!pixels) all.push(...list as RenderItem<TileIR>[]);
     });
-    if (style.sprite && layers.some(l => l.type === 'symbol')) {
+    const patterned = layers.filter(l => l.type !== 'symbol' && l.type !== 'line' && l.p.pattern && (l.p.pattern.dd || l.p.pattern.eval(tr.zoom) != null));
+    if (style.sprite && (patterned.length || layers.some(l => l.type === 'symbol'))) {
         jobs.push((async () => {
             // (A sprite of several sheets keeps each image: the icons of a sheet with an id other than `default` have the names `id:name`.)
             const sheets: {id: string; url: string}[] = style.sprite![0] === '[' ? JSON.parse(style.sprite!) : [{id: 'default', url: style.sprite!}];
@@ -704,7 +705,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         })());
     }
     const grid = new CollisionGrid(), images = new Map<string, {svg: string; width: number; height: number}>();
-    const named = JSON.stringify(style.layers.filter(l => l.type === 'symbol').map(l => l.layout));
+    const named = JSON.stringify(style.layers.map(l => l.type === 'symbol' ? l.layout : Object.entries(l.paint ?? {}).filter(([k]) => k.endsWith('-pattern'))));
     for (const [imageName, v] of linked) if (named.includes(JSON.stringify(imageName))) jobs.push((async () => {
         let got = false;
         try {
@@ -759,6 +760,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         return find(one);
     });
     for (const l of labels) if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
+    // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pat`):
+    // `find` puts an image of `images` or of `resolveImage` into `images`, where the SVG takes it (#3191).
+    for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).map(([k, b]) => k.split('\0')[0] === L.id ? b.pat : ''))]) if (v) pickImage(v, find);
     const parts = svgParts({
         tr, layers, items, pictures, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
         rootAttrs,

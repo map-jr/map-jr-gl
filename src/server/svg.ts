@@ -4,16 +4,21 @@ import {type Batch, type TileImage, type TileIR, LINE_CAPS, batchedLayer, batche
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
-import {lineMiddle, BASELINE, EM, type ShapedLine} from '../labels/text.ts';
+import {lineMiddle, BASELINE, EM, type ShapedLine, type Glyph} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
 import {cutGlobe, disc, halo, horizonOf, onGlobe} from './horizon.ts';
 import {cssFamilies, splitFontKey} from '../style/resolve.ts';
-import {type RGBA, colorT, paintT, compileProp} from '../style/expr.ts';
+import {type RGBA, IMAGE_OR, colorT, paintT, compileProp} from '../style/expr.ts';
 
 /** Tile coordinates are written at half resolution: sub-pixel accuracy at native zoom for roughly a third less markup. */
 const Q = 2;
-const hex = (c: ArrayLike<number>, scale = 255) => '#' + [0, 1, 2].map(i => Math.round(c[i] * scale).toString(16).padStart(2, '0')).join('');
+// (A loop, not `map` and `join`: see `box` in `svgParts`, #3372.)
+const hex = (c: ArrayLike<number>, scale = 255) => {
+    let s = '#';
+    for (let i = 0; i < 3; i++) s += Math.round(c[i] * scale).toString(16).padStart(2, '0');
+    return s;
+};
 const num = (v: number) => String(Math.round(v * 100) / 100);
 // The values of `*-layer-blend` of the style specification (other than `normal`); any other text is not written into the SVG.
 const BLENDS = new Set('multiply color luminosity plus-lighter screen overlay difference exclusion soft-light hard-light darken lighten color-dodge color-burn hue saturation'.split(' '));
@@ -358,30 +363,77 @@ export function svgParts(s: SVGScene): SVGParts {
         : a ? ` transform="rotate(${num(a * 180 / Math.PI)} ${num(x)} ${num(y)})"` : '';
     // An icon is the image of `images` as a vector symbol, or its part of a sheet of the sprite.
     const ids = new Map<string, string>(), sheets = new Set<number>();
+    /** The id of the `<symbol>` in `<defs>` of an image of `images`. */
+    const symbolOf = (name: string, img: {svg: string}) => {
+        let id = ids.get(name);
+        if (!id) {
+            ids.set(name, id = 'i' + ids.size);
+            const {viewBox, inner} = parseSVG(img.svg), left = new Set<string>(), drawn = cleanSVG(inner, left), parts = [...left].join(', '), image = name;
+            // E3227: An image of `images` or of the style can come from another party, and the server render goes into a page,
+            // so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
+            if (left.size) console.warn(`[map-jr-gl] E3227 server render: the image "${image}" is drawn without ${parts} of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.`);
+            // (Then the ids that `cleanSVG` keeps, and their references, start with the id of the symbol, `i0-`, as `mergeSchemes` expects (#3188).
+            // `cleanSVG` goes first: it decides which ids and references stay, and writes them in one form, so a reference to an id that
+            // it left out gets the prefix too and reaches no other image.)
+            defs.push(`<symbol id="${id}" viewBox="${escapeXML(viewBox ?? '0 0 ' + svgSize(img.svg).join(' '))}" preserveAspectRatio="none">${scopeIds(drawn, id + '-')}</symbol>`);
+        }
+        return id;
+    };
+    /** The id of the `<image>` in `<defs>` of the sheet `n` of the sprite: `sprite`, and `sprite-1` and so on for the other sheets. */
+    const sheetOf = (sp: Sprite, n: number) => {
+        // (A sheet that the server did not fetch has no size: the browser takes the size of the PNG, which the icons of the JSON file need, #3338.)
+        const id = n ? 'sprite-' + n : 'sprite', sheet = sp.sheets?.[n] ?? sp;
+        if (!sheets.has(n)) { sheets.add(n); defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}"${sheet.image.startsWith('data:') ? ` width="${sheet.width}" height="${sheet.height}"` : ''}/>`); }
+        return id;
+    };
+    /**
+     * The fill of an image pattern (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`) on the tile `id`, or '' when
+     * no image has the name. As the map draws it, the image repeats in world pixels at the whole zoom below the zoom of the view
+     * (its size divided by its `pixelRatio`), from the corner of the world, so it grows with the map between two whole zooms and
+     * the patterns of two tiles meet. `to` puts a point of the tile (tile units) in the units of the path. In a tilted view the
+     * pattern of a tile is the affine map of the ground at one point of the tile, which is close to the perspective of the map
+     * near that point. (The map draws the image of `-from` only, with no fade to `-to`, so the render does too.) An image that
+     * is a distance field (`sdf`) of the sprite is drawn in the RGB of `sdf`, cut at 0.75 of its alpha as the map cuts it,
+     * through a filter.
+     */
+    const pats = new Map<string, string>();
+    const patternOf = (value: string, id: TileID, to: (x: number, y: number) => number[], sdf?: RGBA) => {
+        const name = value.split(IMAGE_OR).find(n => s.images?.has(n) || s.sprite?.icons[n]) ?? '', img = s.images?.get(name), r = s.sprite?.icons[name];
+        if (!img && !r) return '';
+        const pw = img ? img.width : r!.width / (r!.pixelRatio || 1), ph = img ? img.height : r!.height / (r!.pixelRatio || 1);
+        const px = 512 * 2 ** (Math.floor(zoom) - id.z), k = EXTENT / px, h = EXTENT / 32;
+        // (In a tilted view the map of the ground is taken at the point of the tile nearest to the ground under the center of
+        // the view, which is in front of the camera, so that the patterns of the tiles near the center meet best.)
+        let cx = EXTENT / 2, cy = cx;
+        if (tilt) {
+            const g = tr.screenToMerc(tr.cx, tr.cy), n = 2 ** id.z, at = (v: number) => Math.min(Math.max(v * EXTENT, h), EXTENT - h);
+            cx = at(g[0] * n - id.x - id.w * n); cy = at(g[1] * n - id.y);
+        }
+        const o = to(cx, cy), ax = to(cx + h, cy), ay = to(cx, cy + h), J = [(ax[0] - o[0]) / h, (ax[1] - o[1]) / h, (ay[0] - o[0]) / h, (ay[1] - o[1]) / h];
+        // (The origin of the pattern moves by whole images to the corner of the tile, so that its numbers stay small.)
+        const ox = -(((id.x * px) % pw + pw) % pw) * k - cx, oy = -(((id.y * px) % ph + ph) % ph) * k - cy;
+        const m = [J[0] * k, J[1] * k, J[2] * k, J[3] * k].map(v => +v.toFixed(6)).concat([o[0] + J[0] * ox + J[2] * oy, o[1] + J[1] * ox + J[3] * oy].map(v => +v.toFixed(3)));
+        const look = r?.sdf && sdf ? `<feColorMatrix values="0 0 0 0 ${num(sdf[0])} 0 0 0 0 ${num(sdf[1])} 0 0 0 0 ${num(sdf[2])} 0 0 0 10 -7"/>` + (sdf[3] < 1 ? `<feComponentTransfer><feFuncA type="linear" slope="${num(sdf[3])}"/></feComponentTransfer>` : '') : '', key = name + ' ' + m.join(' ') + look;
+        let pid = pats.get(key);
+        if (!pid) {
+            pats.set(key, pid = 'p' + pats.size);
+            const size = `width="${num(pw)}" height="${num(ph)}"`;
+            // (The filter of a distance field, on a group that has the size of the image: the image of the sheet is clipped by the nested <svg>.)
+            let fid = filters.get(look + size);
+            if (look && !fid) { filters.set(look + size, fid = 'f' + filters.size); defs.push(`<filter id="${fid}" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="0" y="0" ${size}>${look}</filter>`); }
+            const sheet = r && `<svg ${size} viewBox="${r.x} ${r.y} ${r.width} ${r.height}" preserveAspectRatio="none"><use href="#${sheetOf(s.sprite!, r.sheet ?? 0)}"/></svg>`;
+            defs.push(`<pattern id="${pid}" patternUnits="userSpaceOnUse" ${size} patternTransform="matrix(${m.join(' ')})">${img ? `<use href="#${symbolOf(name, img)}" ${size}/>` : fid ? `<g filter="url(#${fid})">${sheet}</g>` : sheet}</pattern>`);
+        }
+        return `url(#${pid})`;
+    };
     // (`fx`: the attributes of the look of the icon, `filter` and `opacity`.)
     // (`gx`, `gy`: the cuts of an icon that `icon-text-fit` stretches, pairs of a pixel of the image and a pixel of the screen; see `PlacedIcon`.)
     const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '', gx?: number[], gy?: number[]) => {
         const img = s.images?.get(name), sp = s.sprite;
         const at = `x="${num(x - w / 2)}" y="${num(y - h / 2)}" width="${num(w)}" height="${num(h)}"`;
-        if (img && !sprite) {
-            let id = ids.get(name);
-            if (!id) {
-                ids.set(name, id = 'i' + ids.size);
-                const {viewBox, inner} = parseSVG(img.svg), left = new Set<string>(), drawn = cleanSVG(inner, left), parts = [...left].join(', '), image = name;
-                // E3227: An image of `images` or of the style can come from another party, and the server render goes into a page,
-                // so the server writes only the elements and attributes of an SVG image that draw. See "images" in docs/reference/server.md.
-                if (left.size) console.warn(`[map-jr-gl] E3227 server render: the image "${image}" is drawn without ${parts} of its SVG, because the server render keeps only the elements and attributes that draw, and nothing that could run script or load a document in the page. The map draws the whole image in the browser. To draw the same in both, write the image with drawing elements and attributes only, for example fill="#f00" in place of a <style>.`);
-                // (Then the ids that `cleanSVG` keeps, and their references, start with the id of the symbol, `i0-`, as `mergeSchemes` expects (#3188).
-                // `cleanSVG` goes first: it decides which ids and references stay, and writes them in one form, so a reference to an id that
-                // it left out gets the prefix too and reaches no other image.)
-                defs.push(`<symbol id="${id}" viewBox="${escapeXML(viewBox ?? '0 0 ' + svgSize(img.svg).join(' '))}" preserveAspectRatio="none">${scopeIds(drawn, id + '-')}</symbol>`);
-            }
-            body.push(`<use href="#${id}" ${at}${rot}${fx}/>`);
-        } else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {
-            // (One image for each sheet that an icon uses: `sprite`, and `sprite-1` and so on for the other sheets.)
-            const n = sp.icons[name]?.sheet ?? 0, id = n ? 'sprite-' + n : 'sprite';
-            // (A sheet that the server did not fetch has no size: the browser takes the size of the PNG, which the icons of the JSON file need, #3338.)
-            if (!sheets.has(n)) { sheets.add(n); const sheet = sp.sheets?.[n] ?? sp; defs.push(`<image id="${id}" href="${escapeXML(sheet.image)}"${sheet.image.startsWith('data:') ? ` width="${sheet.width}" height="${sheet.height}"` : ''}/>`); }
+        if (img && !sprite) body.push(`<use href="#${symbolOf(name, img)}" ${at}${rot}${fx}/>`);
+        else if (sp && (rect ??= sp.icons[name] && [sp.icons[name].x, sp.icons[name].y, sp.icons[name].width, sp.icons[name].height])) {
+            const id = sheetOf(sp, sp.icons[name]?.sheet ?? 0);
             // (The turn is on a group around the nested <svg>: WebKit does not apply a transform on a nested <svg> (#3251).)
             // A stretched icon is a grid of parts, as the map draws it: each part shows its part of the image, so that the
             // parts outside the stretch zones keep their size (#3196).
@@ -437,23 +489,28 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (!shaped) continue;
                 const src = l.src, k = l.size / EM, [variant, family, stack] = splitFontKey(src.font), list = cssFamilies(stack ?? family);
                 const [style, weight] = variant.includes(' ') ? variant.split(' ') : ['', variant];
-                // The text of a line, with a <tspan> for each run of glyphs that share a section style (a section of `format` with its own scale, color or font).
-                const sections = (line: ShapedLine) => {
-                    const gs = line.glyphs, plain = line.text.replace(/[\uE000-\uF8FF]/g, '');
-                    if (!gs || gs.length !== line.chars.length || !gs.some(g => g.color || g.font || (g.scale ?? 1) !== 1)) return escapeXML(plain);
-                    let out = '', run = '', cur = '', open = '';
-                    const end = () => { if (run) out += open ? `${open}${escapeXML(run)}</tspan>` : escapeXML(run); run = ''; };
+                // The style of a section of `format` (its scale, color or font) for each glyph of a line, or nothing when the line has none.
+                const rich = (line: ShapedLine) => { const gs = line.glyphs; return gs && gs.length === line.chars.length && gs.some(g => g.color || g.font || (g.scale ?? 1) !== 1) ? gs : undefined; };
+                const look = (g: Glyph) => {
+                    const [v, f, st] = g.font ? splitFontKey(g.font) : [], fam = g.font ? cssFamilies(st ?? f!) : '', [fs, fw] = v?.includes(' ') ? v.split(' ') : ['', v];
+                    return ` font-size="${num(l.size * (g.scale ?? 1))}"` + (fam ? ` font-family="${escapeXML(`${fam}, ${s.fontFamily}`)}"` : '') + (fw ? ` font-weight="${fw}"` : '') + (fs ? ` font-style="${fs}"` : '') +
+                        (g.color ? ` fill="${hex(g.color)}"${alpha('fill-opacity', g.color[3] * (l.alpha ?? 1))}` : '');
+                };
+                const span = (at: string, text: string) => at ? `<tspan${at}>${escapeXML(text)}</tspan>` : escapeXML(text);
+                // The text of a line, with a <tspan> for each run of glyphs that share a section style. (`keep` keeps every
+                // character, for a label along a line, whose characters each have a place.)
+                const sections = (line: ShapedLine, keep?: boolean) => {
+                    const gs = rich(line);
+                    if (!gs) return escapeXML(keep ? line.chars.join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
+                    let out = '', run = '', cur = '';
                     line.chars.forEach((ch, j) => {
                         const g = gs[j];
-                        if (g.image || /[\uE000-\uF8FF]/.test(ch)) return;
-                        const [v, f, st] = g.font ? splitFontKey(g.font) : [], fam = g.font ? cssFamilies(st ?? f!) : '', [fs, fw] = v?.includes(' ') ? v.split(' ') : ['', v];
-                        const at = ` font-size="${num(l.size * (g.scale ?? 1))}"` + (fam ? ` font-family="${escapeXML(`${fam}, ${s.fontFamily}`)}"` : '') + (fw ? ` font-weight="${fw}"` : '') + (fs ? ` font-style="${fs}"` : '') +
-                            (g.color ? ` fill="${hex(g.color)}"${alpha('fill-opacity', g.color[3] * (l.alpha ?? 1))}` : '');
-                        if (at !== cur) { end(); cur = at; open = `<tspan${at}>`; }
+                        if (!keep && (g.image || /[\uE000-\uF8FF]/.test(ch))) return;
+                        const at = look(g);
+                        if (at !== cur) { out += span(cur, run); cur = at; run = ''; }
                         run += ch;
                     });
-                    end();
-                    return out;
+                    return out + span(cur, run);
                 };
                 const halo = src.haloWidth > 0 && src.halo[3] > 0
                     ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
@@ -472,11 +529,11 @@ export function svgParts(s: SVGScene): SVGParts {
                 };
                 if (l.curve) {
                     // Text along a line: one position and rotation per character, which SVG text supports directly.
-                    const c = l.curve, g = l.ground, chars = shaped.lines[0].chars, at = (k: number) => chars.map((_, i) => num(c[i * 3 + k] + (k ? l.y : l.x))).join(' ');
+                    const c = l.curve, g = l.ground, line = shaped.lines[0], chars = line.chars, gs = rich(line), at = (k: number) => chars.map((_, i) => num(c[i * 3 + k] + (k ? l.y : l.x))).join(' ');
                     // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
                     // (A glyph behind the horizon of the globe has the scale 0 and is not drawn.)
-                    if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})">${escapeXML(ch)}</text>`).join('')}</g>`);
-                    else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}" rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${escapeXML(chars.join(''))}</text>`);
+                    if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})">${span(gs ? look(gs[i]) : '', ch)}</text>`).join('')}</g>`);
+                    else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}" rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${sections(line, true)}</text>`);
                     soften();
                     continue;
                 }
@@ -485,11 +542,18 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (shaped.columns) shaped.lines.forEach((line, i) => {
                     const col = shaped.columns![i], top = l.y - shaped.height / 2 * k, cx = l.x + (shaped.width / 2 - col.mid) * k;
                     // An image of the column is drawn at its place, and the text between images is a run of its own, as in the browser.
-                    let run = '', from = 0;
-                    const flush = () => { if (run) body.push(`<text x="${num(l.x + (shaped.width / 2 - (i + 0.5) * shaped.lineHeight) * k)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${escapeXML(run)}</text>`); run = ''; };
+                    // (A section of `format` with its own style is a run of its own too.)
+                    let run = '', from = 0, cur = '';
+                    const gs = rich(line), flush = () => { if (run) body.push(`<text x="${num(cx)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${span(cur, run)}</text>`); run = ''; };
                     line.chars.forEach((ch, j) => {
                         const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
-                        if (name === undefined || ch.length !== 1) { if (!run) from = j; run += ch; return; }
+                        if (name === undefined || ch.length !== 1) {
+                            const at = gs ? look(gs[j]) : '';
+                            if (at !== cur) { flush(); cur = at; }
+                            if (!run) from = j;
+                            run += ch;
+                            return;
+                        }
                         flush();
                         const w = line.advances[j] * k, h = d ? w * d.height / d.width : r ? w * r.height / r.width : w;
                         if (d || r) put(name, !d, undefined, cx, top + col.at[j] * k + h / 2, w, h, rot);
@@ -531,18 +595,39 @@ export function svgParts(s: SVGScene): SVGParts {
         // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)
         const p = L.p, opacity = !p.opacity || p.opacity.dd ? 1 : p.opacity.eval(zoom), image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
-        if (L.type === 'background' ? L.p.pattern.eval(zoom) != null : (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion') && L.p.pattern.eval(zoom)) { s.skipped?.(L.id, 'image patterns'); continue; } // image patterns are not drawn in SVG output
+        if (L.type === 'line' && (p.pattern.dd || p.pattern.eval(zoom))) { s.skipped?.(L.id, 'line-pattern'); continue; } // a pattern along a line is not drawn in SVG output
+        // (A fill or a fill-extrusion with an image pattern: the name of each batch, or of the layer.)
+        const patterned = (L.type === 'fill' || L.type === 'fill-extrusion') && !!(p.pattern.dd || p.pattern.eval(zoom));
         if (L.type === 'background') {
             // A world that does not repeat (`identity`) has its background on the world square only, as in MapLibre GL JS and the map.
             // On the globe the background is on the globe only, as in the map.
             // (With a sky, the background is the ground only, below the horizon line.)
             const square = tr.globeness >= 1 ? `<path d="M${disc(tr, H).map(v => +v.toFixed(2)).join(' ')}z"` : above ? `<path d="M${horizonPoly}z"` : tr.proj.wraps ? '<rect width="100%" height="100%"' : `<path d="M${[[0, 0], [EXTENT, 0], [EXTENT, EXTENT], [0, EXTENT]].map(([x, y]) => tr.projectTile({z: 0, x: 0, y: 0, w: 0} as TileID, x, y).slice(0, 2).map(v => +v.toFixed(2)).join(' ')).join('L')}z"`;
+            // A background-pattern that is set but names no image (also "") draws nothing, as in the map. Its image ignores the color.
+            const name = p.pattern.eval(zoom) as string | null | undefined, n = 2 ** Math.floor(zoom);
+            if (name != null) {
+                if (!(opacity > 0)) continue;
+                // A flat view has one pattern, placed by the tile at the center. In a tilted view each tile of the view is a path with
+                // its own pattern, a path unit larger on each side, under a group with the opacity.
+                if (!tilt) {
+                    const id = {z: Math.floor(zoom), x: Math.floor(tr.mx * n), y: Math.floor(tr.my * n), w: 0} as TileID, fill = patternOf(name, id, (x, y) => tr.projectTile(id, x, y));
+                    if (fill) body.push(`${square} fill="${fill}"${alpha('fill-opacity', opacity)}/>`);
+                    continue;
+                }
+                let d = '';
+                for (const id of tr.tileCover(0, Math.floor(zoom))) {
+                    const fill = patternOf(name, id, (x, y) => tr.projectTile(id, x, y).slice(0, 2).map(v => v * Q));
+                    for (const r of fill ? cut(tr, id, [0, 0, EXTENT, 0, EXTENT, EXTENT, 0, EXTENT], true) : []) d += `<path fill="${fill}" d="M${grow(r, 1).map(Math.round).join(' ')}z"/>`;
+                }
+                if (d) body.push(`<g transform="scale(${1 / Q})"${alpha('opacity', opacity)}>${d}</g>`);
+                continue;
+            }
             if (opacity > 0 && uniform![3] > 0) body.push(`${square} fill="${hex(uniform!)}"${alpha('fill-opacity', uniform![3] * opacity)}/>`);
             continue;
         }
         // A layer that draws nothing at this zoom writes nothing (a data-driven value is checked per feature below).
         if (opacity <= 0 && L.type !== 'circle' || L.type === 'line' && (!p.width.dd && p.width.eval(zoom) <= 0 || uniform && uniform[3] <= 0 && !L.ramp)) continue;
-        if (L.type === 'fill' && uniform && uniform[3] <= 0 && !p.outline?.dd && !((p.outline?.eval(zoom) as RGBA | undefined)?.[3]! > 0)) continue;
+        if (L.type === 'fill' && !patterned && uniform && uniform[3] <= 0 && !p.outline?.dd && !((p.outline?.eval(zoom) as RGBA | undefined)?.[3]! > 0)) continue;
         // The layer-wide opacity and blend of the map (`*-layer-opacity`, `*-layer-blend`) are on the group of the layer.
         if (L.type === 'fill' || L.type === 'line' || L.type === 'raster') {
             const lo = L.p.layerOpacity?.eval(zoom) ?? 1, lb = (L.p.layerBlend?.eval(zoom) ?? 'normal') as string;
@@ -706,6 +791,10 @@ export function svgParts(s: SVGScene): SVGParts {
                     continue;
                 }
                 const fill = b.type === 'fill';
+                // A batch of a pattern fills its features with the image (`patternOf`), which ignores the color, at the opacity of each
+                // feature. A batch whose image is missing draws nothing, as in the map.
+                const pf = patterned ? patternOf(b.pat ?? p.pattern.eval(zoom), it.id, tilt ? (x, y) => tr.projectTile(it.id, x, y).slice(0, 2).map(v => v * Q) : (x, y) => [x / Q, y / Q], L.type === 'fill' ? uniform ?? undefined : undefined) : '';
+                if (patterned && !pf) continue;
                 const gap = fill || p.gap.dd ? 0 : p.gap.eval(zoom), dash = fill ? null : b.dash ? (b.dash.length ? b.dash : null) : p.dash.eval(zoom) as number[] | null;
                 const oc = fill && p.outline ? p.outline.eval(zoom) as RGBA : null;
                 // The outline of a feature: its own color and opacity in `Batch.edge` when either depends on the feature (as the map draws it).
@@ -720,10 +809,14 @@ export function svgParts(s: SVGScene): SVGParts {
                 // The viewport in path units (plus a margin for stroke widths), to skip what is off screen. In a tilted view a path unit is
                 // 1 / Q pixel on the screen, and otherwise Q units of this tile.
                 const [a, bb, c, dd, e, ff] = it.matrix, det = a * dd - bb * c, unitsPerPx = tilt ? Q : 1 / (it.scale * Q), pad = 24 * unitsPerPx;
-                const corners = [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]].map(([x, y]) =>
-                    tilt ? [x * Q, y * Q] : [(dd * (x - e) - c * (y - ff)) / det / Q, (-bb * (x - e) + a * (y - ff)) / det / Q]);
-                const box = [Math.min(...corners.map(p => p[0])) - pad, Math.min(...corners.map(p => p[1])) - pad,
-                    Math.max(...corners.map(p => p[0])) + pad, Math.max(...corners.map(p => p[1])) + pad];
+                // (A loop, not `map` and a spread: in optimized code `map` gives an array that V8 counts as holey, and `svgParts`
+                // left its optimized code when it met the packed array of the interpreter, #3372. The same for `pat` and `m` below.)
+                const box = [Infinity, Infinity, -Infinity, -Infinity];
+                for (const [x, y] of [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]]) {
+                    const u = tilt ? x * Q : (dd * (x - e) - c * (y - ff)) / det / Q, v = tilt ? y * Q : (-bb * (x - e) + a * (y - ff)) / det / Q;
+                    box[0] = Math.min(box[0], u); box[1] = Math.min(box[1], v); box[2] = Math.max(box[2], u); box[3] = Math.max(box[3], v);
+                }
+                box[0] -= pad; box[1] -= pad; box[2] += pad; box[3] += pad;
                 const minSize = (L.ssr?.minSize ?? 0.8) * unitsPerPx, tol = (L.ssr?.simplify ?? 0.6) * unitsPerPx;
                 const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close) : undefined;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
@@ -742,12 +835,14 @@ export function svgParts(s: SVGScene): SVGParts {
                     if (vals.some(v => v !== blur) && !blurred.has(L.id)) { blurred.add(L.id); console.warn(`[map-jr-gl] E3306 server render: the layer "${L.id}" has a line-blur that differs between features, and the SVG draws every line of a tile with the blur of its first feature. The map draws each feature with its own blur. To draw the same in both, use a blur that depends on the zoom only.`); }
                 }
                 for (let f = 0; f < n; f++) {
-                    const [col, a] = styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
+                    const [col, a] = pf ? [pf, (b.opacity ? b.opacity[f] / 255 : 1) * opacity] : styleOf(f), w = fill ? 0 : b.width ? mix(b.width[f], b.width1?.[f], tw) : p.width.eval(zoom), outline = fill ? outlineOf(f) : '';
                     if (fill ? a <= 0 && !outline : a <= 0 && !L.ramp || w <= 0) continue;
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
                     const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
-                    const pat = dash ? dash.map(d => d * Math.max(w, 0.5)) : [], da = dash ? ` stroke-dasharray="${pat.map(num).join(' ')}"` : '';
+                    const pat: number[] = [];
+                    let da = '';
+                    if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5)); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
                     // A line with a gap is one stroke of the gap and two widths, and a mask of the gap, made below, cuts the middle out (#3190).
                     // A blurred line is narrower by the blur, and the filter fades it out to the full width (#3192). A line narrower
                     // than a pixel keeps its width and its opacity: the antialiasing gives it the coverage of its width once (#3334).
@@ -812,7 +907,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     if (!fill) { lineKeys.add(key); if (cap?.e) lineKeys.add('cap'); }
                 }
                 if (!groups.size && !gp.length) continue;
-                const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
+                const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : [+(a * Q).toFixed(6), +(bb * Q).toFixed(6), +(c * Q).toFixed(6), +(dd * Q).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
                 // fill-translate and line-translate move the group (and its clip) by pixels of the screen.
                 const mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
