@@ -227,6 +227,12 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 - MapLibre GL JS draws the map at height 0 at once while the elevation tile under the center loads.
 - This library keeps the last picture for up to 3 s while that tile loads, so that the view does not jump when the height arrives. After 3 s it draws all layers on flat ground until the tile arrives. When the tile fails (an HTTP error or a network error), the ground there is at height 0 at once, as in MapLibre GL JS, and the tile is requested again after 0.5 s, 1 s and 2 s, and then every 15 s while the view needs it. MapLibre GL JS does not request a failed elevation tile again.
 
+### The tiles of the ground with 3D terrain
+
+- **MapLibre GL JS:** It descends the tile quadtree and keeps a tile when the level that its distance from the camera asks for has been reached (`coveringTiles` with `createCalculateTileZoomFunction(9.314, 3)`). Whether a tile is in view is decided with the frustum and with the lowest and highest elevation of the tile.
+- **This library:** The ground of 3D terrain (`tileCover(0, 22, 512)` of the engine) follows the same rule and the same constants for the level by distance, so the ground has tiles of several levels, as in MapLibre GL JS. It differs in two ways. The area to cover is the hull of the footprints of the screen on the lowest and on the highest ground, and not the frustum with the elevation of each tile. A tile is in the cover when it overlaps that hull. The cover is capped at the 96 tiles nearest to the camera, so that an odd view stays affordable, and a faster `idle` is worth more than the same tiles as MapLibre GL JS. The set of tiles can therefore differ from that of MapLibre GL JS, and a view with much relief or a high pitch can show a lower level at some distance. This is a decision and will stay.
+- **Measured:** for the view of the render test `terrain/skirts-auto` (zoom 9.64, pitch 36, bearing 27.8, 512 by 512 pixels), `map.coveringTiles({tileSize: 512})` of the compat entry returned 21 tiles at `idle` (levels 4 to 10), and the ground of MapLibre GL JS 6.20 had 22 tiles (levels 4 to 10). The render test matches.
+
 ### Heights of elevation images wider than 1024 pixels
 
 - **MapLibre GL JS:** The mesh of 3D terrain, the camera and `queryTerrainElevation` read the height of each pixel of an elevation image, bilinear between the centers of the pixels.
