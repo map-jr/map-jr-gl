@@ -146,35 +146,57 @@ test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takum
     assert.equal(edge.wasm, true);
 });
 
-test('cache: a request with a Range header is never cached, with tiles true as well (#3393)', async () => {
+test('cache: a range read is kept under a key with the range; tiles only with tiles true; a 200 answer is not kept (#3413)', async () => {
     const {mkdtempSync} = await import('node:fs');
     const {tmpdir} = await import('node:os');
     const {join} = await import('node:path');
     const {build} = await import('esbuild');
     const dir = mkdtempSync(join(tmpdir(), 'map-jr-cache-'));
-    // A fake `#imports` with a cache that keeps each value for ever, by the key that the module computes.
-    const stub = {name: 'stub', setup(b: any) {
-        b.onResolve({filter: /^#/}, (a: any) => ({path: a.path, namespace: 'stub'}));
-        b.onLoad({filter: /.*/, namespace: 'stub'}, (a: any) => ({loader: 'js', contents: a.path === '#imports'
-            ? `const m = new Map(); export const useStorage = () => ({getMount: () => ({base: 'x'})});
-export const defineCachedFunction = (fn, o) => async (...args) => { const k = await o.getKey(...args); if (!m.has(k)) m.set(k, await fn(...args)); return m.get(k); };`
-            : 'export default {maxAge: 60, swr: false, base: "map-jr", tiles: true};'}));
-    }};
-    const out = join(dir, 'cache.mjs');
-    await build({entryPoints: [new URL('../../src/nuxt-cache.ts', import.meta.url).pathname], bundle: true, format: 'esm', outfile: out, plugins: [stub], logLevel: 'silent'});
     const file = Uint8Array.from({length: 1000}, (_, i) => i % 251), real = globalThis.fetch;
-    globalThis.fetch = (async (_url: string, init: any) => {
-        const m = /bytes=(\d+)-(\d+)/.exec(new Headers(init?.headers).get('range') ?? '');
-        return m ? new Response(file.slice(+m[1], +m[2] + 1), {status: 206}) : new Response(file);
+    let requests: string[] = [], ignoreRange = false;
+    globalThis.fetch = (async (url: string, init: any) => {
+        const range = new Headers(init?.headers).get('range') ?? '';
+        requests.push(url + ' ' + range);
+        const m = /bytes=(\d+)-(\d+)/.exec(range);
+        return m && !ignoreRange ? new Response(file.slice(+m[1], +m[2] + 1), {status: 206, headers: {'content-range': `bytes ${m[1]}-${m[2]}/1000`}}) : new Response(file);
     }) as any;
     try {
-        let seen: any;
-        (await import(out)).default({hooks: {hook: (_: string, fn: Function) => { const ev: any = {context: {}}; fn(ev); seen = ev.context.mapJrFetch; }}});
-        const get = async (init: any) => new Uint8Array(await (await seen('http://example.test/a.pmtiles', init)).arrayBuffer());
-        assert.deepEqual(await get({headers: {Range: 'bytes=0-99'}}), file.slice(0, 100));
-        assert.deepEqual(await get({headers: {Range: 'bytes=500-599'}}), file.slice(500, 600));
-        assert.deepEqual(await get({headers: new Headers({range: 'bytes=10-19'})}), file.slice(10, 20));
-        assert.equal((await get({})).length, 1000);
+        for (const tiles of [true, false]) {
+            // A fake `#imports` with a cache that keeps each value for ever, by the key that the module computes.
+            const stub = {name: 'stub', setup(b: any) {
+                b.onResolve({filter: /^#/}, (a: any) => ({path: a.path, namespace: 'stub'}));
+                b.onLoad({filter: /.*/, namespace: 'stub'}, (a: any) => ({loader: 'js', contents: a.path === '#imports'
+                    ? `const m = new Map(); export const useStorage = () => ({getMount: () => ({base: 'x'})});
+export const defineCachedFunction = (fn, o) => async (...args) => { const k = await o.getKey(...args); if (m.has(k)) return m.get(k); const v = await fn(...args); if (o.validate({value: v})) m.set(k, v); return v; };`
+                    : `export default {maxAge: 60, swr: false, base: "map-jr", tiles: ${tiles}};`}));
+            }};
+            const out = join(dir, `cache-${tiles}.mjs`);
+            await build({entryPoints: [new URL('../../src/nuxt-cache.ts', import.meta.url).pathname], bundle: true, format: 'esm', outfile: out, plugins: [stub], logLevel: 'silent'});
+            let seen: any;
+            (await import(out)).default({hooks: {hook: (_: string, fn: Function) => { const ev: any = {context: {}}; fn(ev); seen = ev.context.mapJrFetch; }}});
+            const get = async (url: string, init: any) => new Uint8Array(await (await seen(url, init)).arrayBuffer());
+            const u = `http://example.test/${tiles}.pmtiles`;
+            requests = [];
+            // The header read (from byte 0) is kept with either value; a read from another offset only with tiles true.
+            for (let i = 0; i < 2; i++) {
+                assert.deepEqual(await get(u, {headers: {Range: 'bytes=0-99'}}), file.slice(0, 100));
+                assert.deepEqual(await get(u, {headers: new Headers({range: 'bytes=500-599'})}), file.slice(500, 600));
+            }
+            assert.deepEqual(await get(u, {headers: {Range: 'bytes=0-49'}}), file.slice(0, 50));
+            assert.deepEqual(requests.map(r => r.replace(u, '')), tiles ? [' bytes=0-99', ' bytes=500-599', ' bytes=0-49'] : [' bytes=0-99', ' bytes=500-599', ' bytes=500-599', ' bytes=0-49'], `tiles ${tiles}`);
+            // A server that ignores Range answers 200 with the whole file: it is not kept as the range.
+            ignoreRange = true;
+            const w = `http://example.test/whole-${tiles}.pmtiles`;
+            requests = [];
+            assert.equal((await get(w, {headers: {Range: 'bytes=0-99'}})).length, 1000);
+            assert.equal((await get(w, {headers: {Range: 'bytes=0-99'}})).length, 1000);
+            assert.equal(requests.length, 2);
+            ignoreRange = false;
+            // A request without a range is kept as before, and does not share the key of a range.
+            assert.equal((await get(u, {})).length, 1000);
+            assert.equal((await get(u, {})).length, 1000);
+            assert.equal(requests.filter(r => r.endsWith(u + ' ')).length, 1);
+        }
     } finally { globalThis.fetch = real; }
 });
 
