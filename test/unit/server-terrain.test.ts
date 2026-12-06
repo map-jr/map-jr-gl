@@ -182,3 +182,17 @@ test('a fill and a line behind a mountain are hidden where the mountain covers t
         assert.ok(at.some(y => y < top - 10), `${JSON.stringify(v)}: the top is at y ${top}, and edges cross its column at ${at.join(', ')}`);
     }
 });
+
+test('a circle and a label behind a mountain are left out, and those in front of it and beyond it are drawn', async () => {
+    // Points 150 m, 300 m and 450 m behind the top of the mountain, seen from the south, are covered by it (see the test
+    // above); a point on the near slope and a point 2.4 km behind the top are not. Each point has a circle and a label.
+    const pt = (lat: number, k: string) => ({type: 'Feature', properties: {k}, geometry: {type: 'Point', coordinates: [10, lat]}});
+    const points = {type: 'FeatureCollection', features: [pt(46.0094, 'B1'), pt(46.0107, 'B2'), pt(46.012, 'B3'), pt(46.004, 'Near'), pt(46.03, 'Far')]};
+    const behind = {...style, sources: {...style.sources, p: {type: 'geojson', data: points}},
+        layers: [...style.layers, {id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 4, 'circle-color': '#00f'}}, {id: 's', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'k'], 'text-allow-overlap': true}}]};
+    for (const v of [{pitch: 65}, {pitch: 70, width: 600}]) {
+        const {svg} = await renderToSVG({...view, ...v, style: behind, fetch: demFetch});
+        assert.equal(svg.match(/<circle [^>]*fill="#0000ff"/g)?.length, 2, `${JSON.stringify(v)}: ${svg.match(/<circle [^>]*>/g)}`);
+        assert.deepEqual([...svg.matchAll(/<text[^>]*>([^<]*)</g)].map(m => m[1]).sort(), ['Far', 'Near'], JSON.stringify(v));
+    }
+});

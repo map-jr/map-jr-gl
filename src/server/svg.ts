@@ -964,6 +964,9 @@ export function svgParts(s: SVGScene): SVGParts {
                             // In a tilted view a circle is drawn at its point on the screen, larger nearer the camera unless circle-pitch-scale is "viewport".
                             const [x, y, depth] = tilt ? tr.projectTile(it.id, tx, ty) : [...apply(it.matrix, tx, ty), 1], z = tilt && L.p.pitchScale.eval(zoom) == 'map' ? tr.cameraDistance / depth : 1;
                             if (depth <= 0 || H && H.side((it.id.x + tx / EXTENT) / 2 ** it.id.z, (it.id.y + ty / EXTENT) / 2 ** it.id.z) < 0) continue;
+                            // With 3D terrain, a circle whose center nearer ground covers is left out (`hide`; #3434). The map hides each
+                            // pixel of a circle with its depth buffer, so the map can draw part of a circle at the edge of a ridge.
+                            if (hide && depth >= tr.cameraDistance / 10 && hide(x * Q, y * Q, depth)) continue;
                             body.push(`<circle cx="${num(x + mv[0])}" cy="${num(y + mv[1])}" r="${num(radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`);
                         }
                     }
