@@ -33,6 +33,29 @@ export default async function linesPatterns({page, mode}) {
         check('[main] compat: line-gradient on a GeoJSON source is drawn along the line with lineMetrics true, false and missing (#1698)',
             grad(r.true) && grad(r.false) && grad(r.undefined), JSON.stringify(r));
     }
+    // #3242: a line-opacity from a property on a layer with line-gradient draws each line with its own opacity, as the
+    // lineGradient shader of MapLibre GL JS does. A red line of opacity 0.2 on white leaves green near 204.
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:100px'}));
+            const line = (o, y) => ({type: 'Feature', properties: {o}, geometry: {type: 'LineString', coordinates: [[-20, y], [20, y]]}});
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8,
+                sources: {l: {type: 'geojson', lineMetrics: true, data: {type: 'FeatureCollection', features: [line(0.2, 10), line(1, -10)]}}}, layers: [
+                    {id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                    {id: 'g', type: 'line', source: 'l', paint: {'line-width': 8, 'line-opacity': ['get', 'o'], 'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, '#f00', 1, '#f00']}}]}});
+            await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+            const cv = m.getCanvas(), k = cv.height / 100, c = Object.assign(document.createElement('canvas'), {width: cv.width, height: cv.height}).getContext('2d');
+            await new Promise(res => { m.once('render', () => { c.drawImage(cv, 0, 0); res(); }); m.triggerRepaint(); });
+            // (The middle of each line: 10 degrees of latitude is 28.6 px from the equator at zoom 1, in a world of 1024 px.)
+            const px = y => [...c.getImageData(cv.width >> 1, Math.round(y * k), 1, 1).data.slice(0, 3)];
+            const out = {faint: px(50 - 28.6), solid: px(50 + 28.6)};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('[main] compat: line-gradient draws a line-opacity from a property, 0.2 and 1, for each line (#3242)',
+            r.faint[0] > 240 && Math.abs(r.faint[1] - 204) < 20 && r.solid[0] > 240 && r.solid[1] < 20, JSON.stringify(r));
+    }
     // #1949: with line-gap-width and line-blur, the inner edge of the gap fades as the outer edge does, as in MapLibre
     // GL JS. A gap of 10 px, a width of 6 px and a blur of 4 px fade the inner edge from 0.5 px to 5.5 px from the middle.
     if (mode === 'main') {
