@@ -548,6 +548,8 @@ the layers on the ground, as the map draws them at rest:
   ground on the screen, so that a ridge covers the fills and lines behind it, as the depth buffer of the map does. The
   render finds that edge in vertical planes about 4 pixels apart, at distances 2% apart, so it can be a few pixels off.
   Below a pitch of 20 degrees the render hides nothing, because only ground steeper than about 50 degrees could hide anything there.
+- At the same pitch, a circle whose center nearer ground hides is left out, by the same test.
+- A label whose anchor the ground hides is left out at any pitch, as in the map.
 - The center of the view is on the ground, or at `centerElevation` when it is given, as in the map.
 
 The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests). The
@@ -571,7 +573,7 @@ These parts differ from the map:
 |---|---|
 | The ground | No fog or sky. A `hillshade` layer is drawn on the ground (see [Hillshade](#hillshade)). |
 | A mountain next to the center | The camera stays where the view puts it. The map raises the camera when the ground under it is higher than the camera. |
-| Circles | Drawn in the order of the layers, over the raster layers below them, also where a ridge is in front of them. |
+| Circles | A circle is drawn whole, also its part behind a ridge, or left out when its center is behind a ridge (see above). The map hides each pixel of a circle with its depth buffer. |
 | Two raster tiles of different zoom levels side by side | A thin gap or a step can show along the edge where they meet. |
 
 ## The globe
