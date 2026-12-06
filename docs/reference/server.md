@@ -656,14 +656,14 @@ A fixture is within 1 % or within 5 % when at most that percent of its pixels di
 | `line` | 139 | 54 | 112 | 1.6% |
 | `projection` | 95 | 52 | 85 | 1.0% |
 | `raster` | 36 | 11 | 13 | 11.7% |
-| `regressions` | 65 | 32 | 60 | 1.1% |
+| `regressions` | 65 | 32 | 59 | 1.1% |
 | `sprites` | 10 | 10 | 10 | 0.0% |
 | `symbol` | 30 | 25 | 29 | 0.3% |
 | `terrain` | 22 | 3 | 13 | 4.4% |
-| `text` | 257 | 42 | 149 | 4.1% |
+| `text` | 257 | 38 | 147 | 4.3% |
 | `visibility` | 19 | 13 | 17 | 0.0% |
-| Other | 64 | 23 | 54 | 1.8% |
-| All | 1173 | 502 | 928 | 1.6% |
+| Other | 64 | 21 | 54 | 1.8% |
+| All | 1173 | 496 | 925 | 1.6% |
 <!-- server-areas:end -->
 
 ## `renderFirstView`
