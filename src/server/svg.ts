@@ -134,7 +134,7 @@ function clipBox(pts: number[], x0: number, x1: number, y0: number, y1: number):
  * for each pixel). The ring is cut where it comes nearer to the camera than a tenth of the camera distance (the near
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
  */
-function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1): number[][] {
+function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1, hide?: Hide): number[][] {
     // On the globe a ring of a tile of zoom 0 or 1 is cut in strips of at most a quarter of the world, so that a ring that
     // goes around a pole is a simple area on the sphere, which `cutGlobe` closes along the horizon. In a tile at the north
     // or south edge of the world the ring is cut at that border, and an edge on it goes on to the pole, so that the cap of
@@ -171,7 +171,7 @@ function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1
     // Each point is projected once (#3348): its screen point in `sp` and its depth in `dp`.
     const sp = new Float64Array(n * 2), dp = new Float64Array(n);
     for (let i = 0; i < n; i++) { at(pts[i * 2], pts[i * 2 + 1], p); sp[i * 2] = p[0] * Q; sp[i * 2 + 1] = p[1] * Q; dp[i] = p[2]; }
-    let piece: number[] = [];
+    let piece: number[] = [], gone: number[] | undefined;
     for (let i = 0; i < n; i++) {
         const j = close ? (i || n) - 1 : i - 1, a = dp[i], b = j < 0 ? a : dp[j];
         // (The depth is linear on the ground, so the point where an edge meets the near plane is found on the ground.)
@@ -180,11 +180,67 @@ function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1
             at(pts[j * 2] + (pts[i * 2] - pts[j * 2]) * t, pts[j * 2 + 1] + (pts[i * 2 + 1] - pts[j * 2 + 1]) * t, p);
             piece.push(p[0] * Q, p[1] * Q);
         }
-        if (a >= near) piece.push(sp[i * 2], sp[i * 2 + 1]);
-        else if (!close && piece.length) { out.push(piece); piece = []; }
+        // A point that nearer ground covers goes onto the edge of that ground (`hide`): a closed ring keeps it there, and an
+        // open line ends there and starts again there where it comes out.
+        const h = a >= near ? hide?.(sp[i * 2], sp[i * 2 + 1], a) : undefined;
+        if (a < near) { if (!close && piece.length) { out.push(piece); piece = []; } }
+        else if (!h) { if (gone) piece.push(...gone); piece.push(sp[i * 2], sp[i * 2 + 1]); gone = undefined; }
+        else if (close) piece.push(...h);
+        else { if (piece.length) { piece.push(...h); out.push(piece); piece = []; } gone = h; }
     }
     if (piece.length) out.push(piece);
     return out;
+}
+
+/** The point on the screen (path units) where a point of the ground at `x`, `y` (path units) and `depth` goes, when nearer ground covers it. */
+type Hide = (x: number, y: number, depth: number) => number[] | undefined;
+
+/**
+ * With 3D terrain: the `Hide` of the ground of the tiles `ids` (#3304). The map hides the ground behind a ridge with its
+ * depth buffer. The server render moves each point of a fill or a line that nearer ground covers onto the edge of that
+ * ground on the screen, so that the ridge is drawn over what lies behind it. A column of the screen (across the roll) shows
+ * the ground of a vertical plane through the camera, and going away from the point under the camera in that plane, a point
+ * is covered when the ground before it reached further from that point on the screen. The ground of each tile is taken
+ * on a grid of about 16 pixels, and the edges of the grid are spread over columns of 4 pixels: for each column and each
+ * side of the point under the camera, the samples are sorted by their distance from it, with the furthest place on the
+ * screen of those before.
+ */
+function hider(tr: Transform, ids: TileID[]): Hide {
+    const r = tr.roll * Math.PI / 180, rc = Math.cos(r), rs = Math.sin(r), pc = Math.cos(tr.pitch * Math.PI / 180), ps = Math.sin(tr.pitch * Math.PI / 180);
+    const d = tr.cameraDistance, near = d / 10, W = tr.width + tr.height, B = 4;
+    // A point of the screen (pixels) and its depth as [column, side, distance in the plane of the column from the point
+    // under the camera, place on the screen away from it] (see `view` of geo.ts, whose steps this undoes).
+    const un = (x: number, y: number, depth: number) => {
+        x -= tr.cx; y -= tr.cy;
+        const u = rc * x - rs * y, v = rs * x + rc * y, s = depth * ps - v * depth / d * pc, side = s < 0 ? -1 : 1;
+        return [u, side, s * side, -v * side];
+    };
+    const cols = new Map<number, number[][]>(), p: number[][] = [];
+    for (const id of ids) {
+        const N = Math.min(64, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** id.z / 16)));
+        p.length = 0;
+        for (let k = 0; k < (N + 1) ** 2; k++) { const q = tr.projectTile(id, k % (N + 1) * EXTENT / N, Math.floor(k / (N + 1)) * EXTENT / N); p[k] = q[2] < near ? [] : un(q[0], q[1], q[2]); }
+        for (let k = 0; k < p.length; k++) for (const l of [k % (N + 1) < N ? k + 1 : -1, k + N + 1]) {
+            const a = p[k], b = p[l];
+            if (!b?.length || !a.length || a[1] !== b[1]) continue;
+            for (let c = Math.ceil(Math.max(Math.min(a[0], b[0]), -W) / B); c * B <= Math.min(Math.max(a[0], b[0]), W); c++) {
+                const t = a[0] === b[0] ? 0 : (c * B - a[0]) / (b[0] - a[0]), key = c * 3 + a[1];
+                (cols.get(key) ?? cols.set(key, []).get(key)!).push([a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]);
+            }
+        }
+    }
+    for (const o of cols.values()) {
+        o.sort((a, b) => a[0] - b[0]);
+        for (let i = 1; i < o.length; i++) o[i][1] = Math.max(o[i][1], o[i - 1][1]);
+    }
+    return (x, y, depth) => {
+        const [u, side, s, v] = un(x / Q, y / Q, depth), o = cols.get(Math.round(u / B) * 3 + side);
+        let lo = 0, hi = o?.length ?? 0;
+        // (The samples less than a pixel before the point do not count, so that a point is not covered by the ground around it.)
+        while (lo < hi) { const m = lo + hi >> 1; if (o![m][0] < s - 1) lo = m + 1; else hi = m; }
+        const e = lo ? o![lo - 1][1] : -Infinity;
+        return v < e - 1 ? [(rc * u - rs * e * side + tr.cx) * Q, (-rc * e * side - rs * u + tr.cy) * Q] : undefined;
+    };
 }
 
 /**
@@ -377,6 +433,9 @@ export function svgParts(s: SVGScene): SVGParts {
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
     const lines: [number, string, string][] = [], seen = new Map<string, number>();
     const clipIds = new Map<RenderItem<TileIR | TileImage>, string>();
+    // With 3D terrain, what the ground of the view covers (see `hider`), made at the first fill or line.
+    let hid: Hide | undefined;
+    const hide: Hide | undefined = tr.heightAt && !H ? (x, y, d) => (hid ??= hider(tr, [...new Map([...s.items.values()].flat().map(it => [it.id.key + '/' + it.id.w, it.id])).values()]))(x, y, d) : undefined;
     for (const [key, list] of s.items) {
         for (const it of list) {
             const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, pad = 'href' in it.tile && !key.startsWith(HILLSHADE) ? padOf(it.matrix) : 0;
@@ -896,7 +955,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 // in #3412): fills (and fill-extrusion) 3 and 8 pixels, lines 2 pixels. A value of the layer comes first.
                 const fv = s.firstView, line = L.type === 'line';
                 const minSize = (L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * unitsPerPx, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * unitsPerPx;
-                const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close) : undefined;
+                const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close, undefined, hide) : undefined;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
                 // paths of each line are written (`gp`) before the next line, so that a line is drawn over the lines before it,
                 // as in the map.
@@ -984,7 +1043,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
                     // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
-                    const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false)) : '', ok = `fill="none"${outline}`;
+                    const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false, undefined, hide)) : '', ok = `fill="none"${outline}`;
                     if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
                     if (cap?.e) { const k2 = sk(col, a); groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
                     // (Lines of two looks can cross, and the map blends them there.)

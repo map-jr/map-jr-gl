@@ -141,3 +141,35 @@ test('the raster cells on 3D terrain are drawn from the farthest, so that near g
     const back = y.filter((v, i) => i && v < y[i - 1] - 2).length;
     assert.equal(back, 0, `${back} of ${tris.length} triangles are drawn after a nearer one`);
 });
+
+/** The points of the paths that start with the attribute `first` on the screen (pixels): a tilted view writes its paths in units of half a pixel. */
+function pathPoints(svg: string, first: string) {
+    const d = [...svg.matchAll(new RegExp(`<path ${first}[^>]* d="([^"]*)"`, 'g'))].map(m => m[1]).join(''), pts: number[][] = [];
+    let x = 0, y = 0;
+    for (const [, c, a] of d.matchAll(/([MlhvLz])([^MlhvLz]*)/g)) {
+        const v = a.trim().split(/[ ,]+|(?=-)/).filter(Boolean).map(Number);
+        if (c === 'M' || c === 'L') [x, y] = v; else if (c === 'l') { x += v[0]; y += v[1]; } else if (c === 'h') x += v[0]; else if (c === 'v') y += v[0]; else continue;
+        pts.push([x / 2, y / 2]);
+    }
+    return pts;
+}
+
+test('a fill and a line behind a mountain are hidden where the mountain covers them, as the depth buffer of the map hides them', async () => {
+    // A blue field from 150 m behind the top of the mountain to 2.5 km behind it, seen from the south at a pitch of 65: the ground just
+    // behind the top is lower on the screen than the top, so the mountain covers it, and the far part shows above the top. A red
+    // road runs from west to east 300 m behind the top.
+    const field = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[9.99, 46.0094], [10.01, 46.0094], [10.01, 46.03], [9.99, 46.03], [9.99, 46.0094]]]}};
+    const road = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[9.99, 46.0107], [10.01, 46.0107]]}};
+    const behind = {...style, sources: {...style.sources, f: {type: 'geojson', data: field}, r: {type: 'geojson', data: road}},
+        layers: [{id: 'f', type: 'fill', source: 'f', paint: {'fill-color': '#00f'}}, {id: 'r', type: 'line', source: 'r', paint: {'line-color': '#f00'}}, ...style.layers]};
+    const {svg} = await renderToSVG({...view, style: behind, pitch: 65, fetch: demFetch});
+    const top = circleY(svg), cx = +/<circle cx="([-\d.]+)"/.exec(svg)![1], pts = pathPoints(svg, 'fill="#0000ff"'), line = pathPoints(svg, 'stroke="#ff0000"');
+    assert.ok(pts.length > 3 && line.length > 3, JSON.stringify([pts, line]));
+    // (Each point of the field and of the road near the column of the top is at most 2 pixels below the top on the screen.)
+    const below = [...pts, ...line].filter(([x, y]) => Math.abs(x - cx) < 8 && y > top + 2);
+    assert.deepEqual(below, [], `the top is at y ${top}`);
+    // The road away from the mountain is drawn.
+    assert.ok(line.some(([x]) => x < cx - 60) && line.some(([x]) => x > cx + 60), JSON.stringify(line));
+    // The far part of the field still shows above the top.
+    assert.ok(pts.some(([x, y]) => Math.abs(x - cx) < 40 && y < top - 10), `the top is at y ${top}: ${JSON.stringify(pts)}`);
+});
