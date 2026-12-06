@@ -26,6 +26,13 @@ test('vertical shaping: columns of one em for each upright glyph, punctuation in
     assert.deepEqual(shaper.vertical('氣-b', 'f', 10, 0)!.lines[0].chars, ['氣', '-', 'b'], 'a hyphen next to a Latin letter keeps its form');
 });
 
+test('vertical shaping on the server: the runs of a paragraph that starts with a right-to-left letter go in the order of the map (#3465)', () => {
+    // The map orders the runs with `runs(text, rtl)` (vertical.ts): ボックス comes first, then the Arabic, which lies on its side.
+    const chars = (t: string) => new EstimateShaper().vertical(t, 'f', 20, 0)!.lines[0].chars.join('');
+    assert.equal(chars('نشاط التدويل ボックス'), 'ボックス نشاط التدويل');
+    assert.equal(chars('ボックス نشاط'), 'ボックス نشاط', 'a paragraph that starts with an ideograph keeps its order');
+});
+
 test('vertical shaping: an image takes its height down the column, and a wide image or a larger "font-scale" widens it (#3074)', () => {
     // As in MapLibre GL JS 6.20 (`shapeImageSection`), text with an image or a "format" section is shaped in columns too.
     const shaper = new EstimateShaper();

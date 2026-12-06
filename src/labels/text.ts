@@ -399,7 +399,8 @@ export class EstimateShaper extends BaseShaper {
         // with those files (#3339).
         const bold = /[7-9]00/.test(font) ? EM / 24 : 0, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
         let scale = 1, largest = 0, own: TextStyle | undefined;
-        for (const ch of text) {
+        // In a column of a paragraph that starts with a right-to-left letter, the runs go in the order that the map gives them (`runs`; #3465).
+        for (const ch of this.upright && this.rtl ? columnsCode!.runs(text, true).join('') : text) {
             const style = this.styleOf(ch);
             if (style) { scale = style.scale; own = style; continue; }
             n++;
