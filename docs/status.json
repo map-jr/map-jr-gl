@@ -136,8 +136,8 @@
     },
     {
       "area": "Server render compared with the map",
-      "passing": 805,
-      "total": 1073,
+      "passing": 841,
+      "total": 1106,
       "details": {
         "text": "Server render compared with the map",
         "href": "docs/reference/server.md#server-render-compared-with-the-map"
@@ -307,16 +307,16 @@
     ]
   },
   "server": {
-    "total": 1073,
-    "within1": 404,
-    "within5": 805,
-    "median": 2,
+    "total": 1106,
+    "within1": 434,
+    "within5": 841,
+    "median": 1.8,
     "areas": [
       {
         "area": "background",
-        "total": 10,
-        "within1": 9,
-        "within5": 10,
+        "total": 17,
+        "within1": 15,
+        "within5": 16,
         "median": 0
       },
       {
@@ -335,10 +335,10 @@
       },
       {
         "area": "fill",
-        "total": 53,
-        "within1": 17,
-        "within5": 49,
-        "median": 2.7
+        "total": 69,
+        "within1": 32,
+        "within5": 65,
+        "median": 1.2
       },
       {
         "area": "geojson",
@@ -363,7 +363,7 @@
       },
       {
         "area": "projection",
-        "total": 90,
+        "total": 91,
         "within1": 40,
         "within5": 65,
         "median": 1.2
@@ -377,10 +377,17 @@
       },
       {
         "area": "regressions",
-        "total": 60,
-        "within1": 27,
-        "within5": 54,
-        "median": 1.2
+        "total": 65,
+        "within1": 32,
+        "within5": 60,
+        "median": 1.1
+      },
+      {
+        "area": "sprites",
+        "total": 10,
+        "within1": 10,
+        "within5": 10,
+        "median": 0
       },
       {
         "area": "symbol",
@@ -400,8 +407,8 @@
         "area": "text",
         "total": 257,
         "within1": 42,
-        "within5": 145,
-        "median": 4.4
+        "within5": 149,
+        "median": 4.1
       },
       {
         "area": "visibility",
@@ -412,10 +419,10 @@
       },
       {
         "area": "Other",
-        "total": 66,
-        "within1": 25,
-        "within5": 56,
-        "median": 1.6
+        "total": 60,
+        "within1": 19,
+        "within5": 50,
+        "median": 2.1
       }
     ]
   }
