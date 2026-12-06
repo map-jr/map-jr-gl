@@ -1440,9 +1440,11 @@ export class Engine {
     }
     /** The `idle` of the last frame, waiting for the next animation frame of the worker (see `frame`). */
     private idleSend?: () => void;
-    /** A `repaint` of the page came since the last frame, and the count of frames in a row that one asked for (see `frame`). */
+    /** A `repaint` of the page came since the last frame, and the count of frames in a row that one asked for, each less
+     *  than 40 ms after the one before (from `repaintAt`; see `frame`). */
     private repaintAsked = false;
     private repaintRun = 0;
+    private repaintAt = 0;
 
     /** Advances camera animations; returns true while any is still running. */
     private animate(now: number): boolean {
@@ -1929,7 +1931,8 @@ export class Engine {
         const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), skipPre = this.skipPreFrame;
         this.skipPreFrame = false;
         this.served = this.wants;
-        this.repaintRun = this.repaintAsked ? this.repaintRun + 1 : 0; this.repaintAsked = false;
+        // (A frame that comes after a pause starts a new run: one `triggerRepaint()` after the `idle` of a loop is not a loop; #3492.)
+        this.repaintRun = this.repaintAsked ? (began - this.repaintAt < 40 ? this.repaintRun : 0) + 1 : 0; this.repaintAsked = false; this.repaintAt = began;
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960.)
         if (this.transitionEnd && began >= this.transitionEnd) { this.transitionEnd = 0; for (const l of this.layers) for (const k in l.p) l.p[k] = (l.p[k] as any).to ?? l.p[k]; }
         compileFor(this.states); // (the light of the style is compiled when it is drawn)

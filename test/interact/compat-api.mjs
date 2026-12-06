@@ -232,6 +232,39 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         check(`maplibre-compat (${mode}): the idle after one setPaintProperty() comes at most two frames of the page after its render (#3477)`,
             r.least <= 2, JSON.stringify(r));
     }
+    // The same after a run of triggerRepaint() in each frame: a change with a triggerRepaint() in one task after the `idle`
+    // of the run is not part of the run, and its `idle` does not wait 34 ms either. The engine counted frames in a row with
+    // a repaint without regard to the time between them, so that this frame counted as the second of a run (#3492).
+    if (!workerCan) skip(`maplibre-compat (${mode}): the idle after a triggerRepaint() that follows a run of them comes at most two frames of the page after its render (#3492)`, noWorkerRender);
+    else {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:10'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, transition: {duration: 0, delay: 0}, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}});
+            await new Promise(res => m.once('load', res)); await new Promise(res => { m.once('idle', res); setTimeout(res, 5000); });
+            let frames = 0, run = true;
+            const loop = () => { frames++; if (run) requestAnimationFrame(loop); };
+            requestAnimationFrame(loop);
+            const counts = [];
+            for (let i = 0; i < 9; i++) {
+                await new Promise(res => { let n = 0; const step = () => { if (++n > 10) return res(); m.triggerRepaint(); requestAnimationFrame(step); }; requestAnimationFrame(step); });
+                await new Promise(res => { m.once('idle', res); setTimeout(res, 2000); });
+                let at = -1;
+                const onRender = () => { at = frames; };
+                m.on('render', onRender);
+                const idle = new Promise(res => m.once('idle', res));
+                m.setPaintProperty('bg', 'background-color', i % 2 ? '#abc' : '#cba');
+                m.triggerRepaint();
+                await idle;
+                m.off('render', onRender);
+                counts.push(at < 0 ? 99 : frames - at);
+            }
+            run = false; m.remove(); el.remove();
+            return {counts, least: Math.min(...counts)};
+        }, mode);
+        check(`maplibre-compat (${mode}): the idle after a triggerRepaint() that follows a run of them comes at most two frames of the page after its render (#3492)`,
+            r.least <= 2, JSON.stringify(r));
+    }
     // #43: flyTo zooms out and back in on the way (van Wijk and Nuij, as MapLibre GL JS), and without `duration` it takes
     // the time that follows from the distance and `speed`. `maxDuration` makes a long flight a jump.
     {
