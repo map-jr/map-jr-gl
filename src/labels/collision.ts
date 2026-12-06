@@ -8,18 +8,15 @@ export class CollisionGrid {
     private boxes: number[] = [];
     constructor(private cell = 48) {}
 
-    private visit(x0: number, y0: number, x1: number, y1: number, fn: (key: number) => boolean | void) {
-        const c = this.cell;
-        for (let cy = Math.floor(y0 / c); cy <= Math.floor(y1 / c); cy++) {
-            for (let cx = Math.floor(x0 / c); cx <= Math.floor(x1 / c); cx++) if (fn((cy + 512) * 4096 + cx + 512)) return;
-        }
-    }
     /** Whether the box, or the circle at (`cx`, `cy`) with the radius `r` in that box, overlaps an entry. */
     hits(x0: number, y0: number, x1: number, y1: number, r = 0): boolean {
-        const b = this.boxes;
-        let hit = false;
-        this.visit(x0, y0, x1, y1, key => {
-            for (const i of this.cells.get(key) ?? []) {
+        const b = this.boxes, c = this.cell;
+        // (The cells in loops here, and not through a function for each cell: the numbers that such a function reads
+        // become objects, and the placement asks this for each candidate of each label in each frame of a moving map, #3380.)
+        for (let cy = Math.floor(y0 / c); cy <= Math.floor(y1 / c); cy++) for (let cx = Math.floor(x0 / c); cx <= Math.floor(x1 / c); cx++) {
+            const list = this.cells.get((cy + 512) * 4096 + cx + 512);
+            if (list) for (let n = 0; n < list.length; n++) {
+                const i = list[n];
                 // Boxes that touch collide, as in MapLibre GL JS (`GridIndex`, with its epsilon of 1e-6).
                 if (!(x0 <= b[i + 2] + 1e-6 && x1 >= b[i] - 1e-6 && y0 <= b[i + 3] + 1e-6 && y1 >= b[i + 1] - 1e-6)) continue;
                 const s = b[i + 4];
@@ -29,19 +26,23 @@ export class CollisionGrid {
                     const dx = Math.abs(x0 + x1 - b[i] - b[i + 2]) / 2, dy = Math.abs(y0 + y1 - b[i + 1] - b[i + 3]) / 2;
                     if (r && s ? dx * dx + dy * dy >= (r + s) * (r + s) : (r ? sq(dx - (b[i + 2] - b[i]) / 2) + sq(dy - (b[i + 3] - b[i + 1]) / 2) > r * r : sq(dx - (x1 - x0) / 2) + sq(dy - (y1 - y0) / 2) > s * s)) continue;
                 }
-                return hit = true;
+                return true;
             }
-        });
-        return hit;
+        }
+        return false;
     }
+    /** `hits` with the numbers of a box or a circle in a list (four numbers, or five with the radius). */
+    hitsBox(b: readonly number[]): boolean { return this.hits(b[0], b[1], b[2], b[3], b.length > 4 ? b[4] : 0); }
+    /** `insert` with the numbers of a box or a circle in a list (four numbers, or five with the radius). */
+    insertBox(b: readonly number[]) { this.insert(b[0], b[1], b[2], b[3], b.length > 4 ? b[4] : 0); }
     /** Adds a box, or with `r` the circle of that radius in the box. */
     insert(x0: number, y0: number, x1: number, y1: number, r = 0) {
-        const i = this.boxes.length;
+        const i = this.boxes.length, c = this.cell;
         this.boxes.push(x0, y0, x1, y1, r);
-        this.visit(x0, y0, x1, y1, key => {
-            const list = this.cells.get(key);
+        for (let cy = Math.floor(y0 / c); cy <= Math.floor(y1 / c); cy++) for (let cx = Math.floor(x0 / c); cx <= Math.floor(x1 / c); cx++) {
+            const key = (cy + 512) * 4096 + cx + 512, list = this.cells.get(key);
             if (list) list.push(i); else this.cells.set(key, [i]);
-        });
+        }
     }
 }
 

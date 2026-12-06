@@ -67,17 +67,22 @@ function padDem(w: number, h: number, data: Uint8Array): Uint8Array {
  * The column-major 3x3 matrix that takes a pixel of the target (`gl_FragCoord`) to the flat ground, in the units of the
  * tile whose matrix is `m`: the inverse of the tile matrix at height 0, followed by the viewport.
  */
-export function screenToTile(m: ArrayLike<number>, [w, h]: number[]): number[] {
-    // The rows of the pixel (x, y) and of the depth w, times w, for the tile point (u, v, 1).
-    const r = [0, 1, 3].map(c => [w / 2 * (m[c * 4] + m[c * 4 + 3]), h / 2 * (m[c * 4 + 1] + m[c * 4 + 3]), m[c * 4 + 3]]);
-    const [[a, d, g], [b, e, k], [c, f, i]] = r, A = e * i - f * k, B = f * g - d * i, C = d * k - e * g, det = a * A + b * B + c * C;
-    return [A, B, C, c * k - b * i, a * i - c * g, b * g - a * k, b * f - c * e, c * d - a * f, a * e - b * d].map(v => v / det);
+export function screenToTile(m: ArrayLike<number>, target: number[]): number[] {
+    // The rows of the pixel (x, y) and of the depth w, times w, for the tile point (u, v, 1): columns 0, 1 and 3 of `m`.
+    const w = target[0] / 2, h = target[1] / 2;
+    const a = w * (m[0] + m[3]), d = h * (m[1] + m[3]), g = m[3], b = w * (m[4] + m[7]), e = h * (m[5] + m[7]), k = m[7], c = w * (m[12] + m[15]), f = h * (m[13] + m[15]), i = m[15];
+    const A = e * i - f * k, B = f * g - d * i, C = d * k - e * g, det = a * A + b * B + c * C;
+    return [A / det, B / det, C / det, (c * k - b * i) / det, (a * i - c * g) / det, (b * g - a * k) / det, (b * f - c * e) / det, (c * d - a * f) / det, (a * e - b * d) / det];
 }
 
-/** The rectangle `clip` of the tile `id` in the units of the tile `ref` (exact, so that neighbor tiles share their edges). */
-export function clipIn(ref: TileID, id: TileID, clip: number[]): number[] {
+/**
+ * The rectangle `clip` of the tile `id` in the units of the tile `ref` (exact, so that neighbor tiles share their edges),
+ * moved by (sx, sy), in `out`.
+ */
+export function clipIn(ref: TileID, id: TileID, clip: ArrayLike<number>, out: number[] | Float32Array = [0, 0, 0, 0], sx = 0, sy = 0): number[] | Float32Array {
     const k = 2 ** (ref.z - id.z), ox = ((id.x + id.w * 2 ** id.z) * k - ref.x - ref.w * 2 ** ref.z) * EXTENT, oy = (id.y * k - ref.y) * EXTENT;
-    return clip.map((v, i) => v * k + (i % 2 ? oy : ox));
+    out[0] = clip[0] * k + ox + sx; out[1] = clip[1] * k + oy + sy; out[2] = clip[2] * k + ox + sx; out[3] = clip[3] * k + oy + sy;
+    return out;
 }
 
 const SQUARE = [0, 0, EXTENT, 0, EXTENT, EXTENT, 0, EXTENT], ONES = [1, 1, 1, 1, 0], NO_SCREEN = new Float32Array(9);
@@ -110,6 +115,8 @@ function foldOf(c: number[]): number[] {
     return j.map(v => v * k);
 }
 const FLAT = [1, 0, 0];
+/** The paint values of a layer that has none in `paint` (see `GLRenderer.paint`): never written. */
+const NO_PAINT: readonly any[] = [];
 
 /** Samples a repeating image of the icon atlas at a position in units of the image. */
 const PATTERN_GLSL = `uniform sampler2D u_img; uniform vec4 u_rect; uniform vec2 u_tex;
@@ -619,14 +626,16 @@ const CELL_GAP = 1536;
  * a vertex on the ground, in tile units (the width of a line); `top` is the height of the batch when the layer gives
  * it (`Batch.lift`), and else each cell has its own.
  */
-export function cellRanges(cells: Float32Array, sides: Float64Array, reach = 0, top?: number): number[] {
-    const r: number[] = [];
+export function cellRanges(cells: Float32Array, sides: Float64Array, reach = 0, top?: number): readonly number[] {
+    // (A batch with no cell in the view gets the one empty list: most batches of a frame are outside it, #3380.)
+    let r: number[] | undefined;
     for (let i = CELL_HEAD; i < cells.length; i += CELL) {
         if (hidden(sides, cells[i + 2] - reach, cells[i + 3] - reach, cells[i + 4] + reach, cells[i + 5] + reach, top ?? cells[i + 6])) continue;
-        if (r.length && cells[i] - r[r.length - 1] <= CELL_GAP) r[r.length - 1] = cells[i] + cells[i + 1]; else r.push(cells[i], cells[i] + cells[i + 1]);
+        if (r && cells[i] - r[r.length - 1] <= CELL_GAP) r[r.length - 1] = cells[i] + cells[i + 1]; else (r ??= []).push(cells[i], cells[i] + cells[i + 1]);
     }
-    return r;
+    return r ?? NO_RANGES;
 }
+const NO_RANGES: readonly number[] = [];
 /**
  * How far the line program moves a vertex from its place on the line, in pixels, at most: half the width (with the
  * gap, and the soft edge) along the longest direction of a vertex (the first number of `cells`), and three times the
@@ -1377,12 +1386,12 @@ export class GLRenderer {
         // batch when the layer gives it (`Batch.lift`). A batch with no range is not drawn, and needs no state. On the
         // globe and on 3D terrain a vertex is not where the matrix alone puts it, so the whole batch is drawn.
         const cull = !this.globe && !s.terrain, gx = 1 + 8 / target[0], gy = 1 + 8 / target[1];
-        const inView = (b: GLBuffers, m: ArrayLike<number>, reach = 0, top?: number): number[] | null => {
+        const inView = (b: GLBuffers, m: ArrayLike<number>, reach = 0, top?: number): readonly number[] | null => {
             if (!b.cells || !cull) return null;
             sidesOf(m, gx, gy, this.sides);
             return cellRanges(b.cells, this.sides, reach, top);
         };
-        const drawRanges = (b: GLBuffers, r: number[] | null) => {
+        const drawRanges = (b: GLBuffers, r: readonly number[] | null) => {
             if (!r) return gl.drawElements(gl.TRIANGLES, b.count, b.indexType, 0);
             const size = b.indexType === gl.UNSIGNED_SHORT ? 2 : 4;
             for (let i = 0; i < r.length; i += 2) gl.drawElements(gl.TRIANGLES, r[i + 1] - r[i], b.indexType, r[i] * size);
@@ -1536,7 +1545,8 @@ export class GLRenderer {
             // fill-translate, line-translate and fill-extrusion-translate move the layer in pixels along the axes of
             // the map, before the projection, as MapLibre GL JS does: on a pitched map the screen distance is not the number
             // of pixels. The anchor says if the direction turns with the map (the default) or follows the screen.
-            let [tx, ty] = L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion' ? mapTranslate(L.p.translate.eval(zoom), L.p.translateAnchor.eval(zoom), pass === 'ground' ? s.tr.bearing : tr.bearing) : [0, 0];
+            const t0 = L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion' ? mapTranslate(L.p.translate.eval(zoom), L.p.translateAnchor.eval(zoom), pass === 'ground' ? s.tr.bearing : tr.bearing) : undefined;
+            let tx = t0 ? t0[0] : 0, ty = t0 ? t0[1] : 0;
             // In the picture of a ground tile (3D terrain), the translation is in pixels of the map, not of the picture,
             // and the neighbor tiles are drawn too: each tile keeps the part that is its own before the move, so that the
             // moved parts meet at the edges (#2013). The picture has no bearing, so the bearing of the map turns the anchor viewport.
@@ -1556,9 +1566,9 @@ export class GLRenderer {
             let screenOf: unknown;
             const clipTo = (u: Record<string, WebGLUniformLocation>, it: RenderItem<GLTile>, again?: boolean) => {
                 if (again || screenOf !== u) { gl.uniformMatrix3fv(u.u_screen, false, screen ??= this.globe ? NO_SCREEN : screenToTile(items![0].matrix4, target)); screenOf = u; }
-                const [x0, y0, x1, y1] = it.clip, {y, z} = it.id, sx = translated ? tx / items![0].scale : 0, sy = translated ? ty / items![0].scale : 0, c = this.clip;
-                if (this.globe) { c[0] = x0; c[1] = y || y0 ? y0 : -1e6; c[2] = x1; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 : 1e6; }
-                else { const own = clipIn(items![0].id, it.id, it.clip); c[0] = own[0] + sx; c[1] = own[1] + sy; c[2] = own[2] + sx; c[3] = own[3] + sy; }
+                const c = this.clip;
+                if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0; c[1] = y || y0 ? y0 : -1e6; c[2] = x1; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 : 1e6; }
+                else clipIn(items![0].id, it.id, it.clip, c, translated ? tx / items![0].scale : 0, translated ? ty / items![0].scale : 0);
                 gl.uniform4fv(u.u_clip, c);
             };
             const patterned = L.type === 'fill' && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
@@ -1607,7 +1617,10 @@ export class GLRenderer {
             // tile (the zoom part, the scale, the constants of the attributes without a buffer) goes to the GPU one time
             // for the layer and not for each tile: these calls were most of the time of a frame on the page's thread.
             let lastU: unknown, zt = NaN, scale = NaN, dash = NaN, cam = false, ones1 = false, ones3 = false, ones4 = false, zero6 = false, zero7 = false, ones10 = false;
-            draw: for (const it of patterned ? [] : items) for (const b of parts(it, L.id)) {
+            // (The batches of each tile as `parts` finds them, without a list for each tile: the key of the second batch
+            // is made once for the layer. This runs for each layer of each tile in each frame, #3380.)
+            const key1 = patternKey(L.id, 1), nth = (it: RenderItem<GLTile>, k: number) => it.tile.batches[k ? k === 1 ? key1 : patternKey(L.id, k) : L.id];
+            draw: for (let n = 0; n < (patterned ? 0 : items.length); n++) for (let k = 0, it = items[n], b; (b = nth(it, k)); k++) {
                 // (The height of the cells of a batch whose heights the layer gives.)
                 const m = moved(it), sh = shift(it), ranges = inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
@@ -1742,7 +1755,7 @@ export class GLRenderer {
                 // An outline color or an opacity that depends on the feature is in the edge colors of the batch (`Batch.edge`).
                 const oc = L.p.outline.eval(zoom), explicit = L.outlined, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
                 const col = explicit ? [oc[0], oc[1], oc[2], oc[3] * op] : color(L), each = [1, 1, 1, op];
-                for (const it of items) for (const b of parts(it, L.id)) {
+                for (let n = 0; n < items.length; n++) for (let k = 0, it = items[n], b; (b = nth(it, k)); k++) {
                     if (!b.edgeVao || outside?.get(it)?.has(b) || explicit && !b.edge && col[3] <= 0) continue;
                     const u = use('edge');
                     gl.uniform4fv(u.u_color, b.edge ? each : col);
@@ -2091,7 +2104,7 @@ export class GLRenderer {
         let tex: WebGLTexture | null = null, kind = '', next = start;
         // (The icons from buffers of the layers up to `last`, which change the program, the texture and the vertex array.)
         const buffered = (last: number) => { last = Math.min(last, end); if (last > next && this.drawIcons(s, s.tr, next, last)) { tex = null; kind = ''; } next = Math.max(next, last); };
-        const index = new Map(s.layers.map((L, i) => [L.id, i]));
+        const index = this.indexOf(s.layers).at;
         gl.activeTexture(gl.TEXTURE0);
         for (let g = 0; g + 1 < cuts.length; g++) {
             buffered((index.get(labels[cuts[g]].layer) ?? -1) + 1);
@@ -2207,6 +2220,12 @@ export class GLRenderer {
 
     /** See `drawLabels`. */
     private paint = new Map<string, any[]>();
+    /** The layers of the scene by id, and the place of each in the list: kept while the scene has the same list. */
+    private layerIndex?: {of: CompiledLayer[]; byId: Map<string, CompiledLayer>; at: Map<string, number>};
+    private indexOf(layers: CompiledLayer[]) {
+        if (this.layerIndex?.of !== layers) this.layerIndex = {of: layers, byId: new Map(layers.map(L => [L.id, L])), at: new Map(layers.map((L, i) => [L.id, i]))};
+        return this.layerIndex;
+    }
     /** Kept between frames and grown when necessary, as `textData` is: icons are built again on each frame. */
     private iconData = new Float32Array(0);
     private zoomBearing = '';
@@ -2219,13 +2238,14 @@ export class GLRenderer {
      */
     private iconQuads(labels: Placed[], custom: boolean, lookup: Scene['icon'] | undefined, s?: Scene, cuts = [0, labels.length], starts: number[] = [], from = 0): Float32Array {
         let f = this.iconData, o = from;
-        const layers = new Map((s?.layers ?? []).map(L => [L.id, L])), still = new Map<string, boolean>();
+        // (`still` by the id of the layer, for icons and for images in text: no key is made for each icon.)
+        const layers = s ? this.indexOf(s.layers).byId : undefined, stills = [new Map<string, boolean>(), new Map<string, boolean>()];
         /** Whether the icons of a layer, or the images in its text, read single texels (`iconNearest`). */
         const nearest = (id: string, inText: boolean) => {
-            const L = layers.get(id), key = id + inText;
+            const L = layers?.get(id), still = stills[+inText];
             if (!L || !s) return false;
-            if (!still.has(key)) still.set(key, inText ? !this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, this.turning));
-            return still.get(key)!;
+            if (!still.has(id)) still.set(id, inText ? !this.turning && !s.tr.pitch && !s.tr.globeness && !this.pitchesWithMap(L, s.tr.zoom, L.p.textPitch.eval(s.tr.zoom), L.p.textAlign.eval(s.tr.zoom)) && !L.p.size.dd && !L.p.size.zoom : this.iconNearest(L, s.tr, this.turning));
+            return still.get(id)!;
         };
         const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
         /** Makes room for `n` more floats. */
@@ -2255,7 +2275,7 @@ export class GLRenderer {
                 const {icon: i, opacity, layer, src} = labels[j];
                 if (!i || !!i.custom !== custom || !(opacity > 0)) continue;
                 // (The paint values of the layer: see `paint`. In the distance field of a sprite, one image pixel is one eighth of the range.)
-                const P = this.paint.get(layer) ?? [], ic = src.icon!, hc = P[6] ?? ic.halo, haw = P[7] ?? ic.haloWidth, ring = i.color && haw > 0 && hc[3] > 0;
+                const P = this.paint.get(layer) ?? NO_PAINT, ic = src.icon!, hc = P[6] ?? ic.halo, haw = P[7] ?? ic.haloWidth, ring = i.color && haw > 0 && hc[3] > 0;
                 // (An icon on the ground of a tilted map has a frame: where one pixel across and one pixel down it go.)
                 const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, [sx, sy, sw, sh] = i.rect;
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
@@ -2340,21 +2360,39 @@ export class GLRenderer {
 
     /** Kept between frames and grown when necessary: text is rebuilt on each frame, and must not make garbage. */
     private textData = new ArrayBuffer(0);
+    /** The views of `textData`, made again when it grows. */
+    private textF = new Float32Array(0);
+    private textB = new Uint8Array(0);
+    /** The numbers of the glyph in work in `textQuads`: see `glyph` there. */
+    private glyphArgs = new Float64Array(13);
     /** Writes the glyphs of `labels`. `starts` receives the vertex where each layer of `cuts` begins, and the end (see `iconQuads`). */
     private textQuads(labels: Placed[], pitch: number, cuts: number[], starts: number[]): Uint8Array {
+        // (Indexed loops, here and below: an iterator makes an object for each step until the function is optimized.)
         let glyphCount = 0;
-        for (const l of labels) if (l.shaped) for (const line of l.shaped.lines) glyphCount += line.glyphs!.length;
-        if (this.textData.byteLength < glyphCount * 6 * 36) this.textData = new ArrayBuffer(Math.ceil(glyphCount * 1.5) * 6 * 36);
-        const buf = this.textData, f = new Float32Array(buf), b = new Uint8Array(buf);
+        for (let j = 0; j < labels.length; j++) {
+            const lines = labels[j].shaped?.lines;
+            if (lines) for (let i = 0; i < lines.length; i++) glyphCount += lines[i].glyphs!.length;
+        }
+        if (this.textData.byteLength < glyphCount * 6 * 36) {
+            this.textData = new ArrayBuffer(Math.ceil(glyphCount * 1.5) * 6 * 36);
+            this.textF = new Float32Array(this.textData); this.textB = new Uint8Array(this.textData);
+        }
+        const f = this.textF, b = this.textB;
         let o = 0;
         const B = SDF_BUFFER;
         // The state of the label in work. `glyph` reads it, so that no objects are made for each glyph.
         let q: number[] | undefined, hedge = 0, gamma = 0, haloGamma = 0, hw = 0, c0 = 0, c1 = 0, c2 = 0, c3 = 0, h0 = 0, h1 = 0, h2 = 0, h3 = 0;
+        // The numbers of the glyph: the origin (ox, oy), where one pixel along the text goes on the screen (cos, sin), the
+        // box of the glyph from (x0, y0) to (x1, y1), where one pixel down the text goes (px, py), and the edge values of the
+        // label. (They go through an array and not as arguments: a number that is not an integer is an object when it is
+        // passed to a function or kept in a variable that a function reads, and that was thousands of objects a frame, #3380.)
+        const G = this.glyphArgs, OX = 0, OY = 1, COS = 2, SIN = 3, X0 = 4, Y0 = 5, X1 = 6, Y1 = 7, PX = 8, PY = 9;
         /**
-         * One glyph: two triangles about the origin (ox, oy). (cos, sin) is where one pixel along the text goes on the
-         * screen, and (px, py) one pixel down the text: a turn by an angle, or the ground of a tilted map.
+         * One glyph: two triangles about the origin. (cos, sin) and (px, py) are a turn by an angle, or the ground of a
+         * tilted map. `G` has its numbers, and `hedge`, `gamma` and `haloGamma` at 10 to 12.
          */
-        const glyph = (g: {x: number; y: number; w: number; h: number}, ox: number, oy: number, cos: number, sin: number, x0: number, y0: number, x1: number, y1: number, px = -sin, py = cos) => {
+        const glyph = (g: {x: number; y: number; w: number; h: number}) => {
+            const ox = G[OX], oy = G[OY], cos = G[COS], sin = G[SIN], x0 = G[X0], y0 = G[Y0], x1 = G[X1], y1 = G[Y1], px = G[PX], py = G[PY], hedge = G[10], gamma = G[11], haloGamma = G[12];
             for (let k = 0; k < 6; k++) {
                 const right = k === 1 || k === 3 || k === 4, low = k === 2 || k === 4 || k === 5;
                 const cx = right ? x1 : x0, cy = low ? y1 : y0, fi = o >> 2;
@@ -2380,7 +2418,7 @@ export class GLRenderer {
             const s = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, src = l.src;
             // Where the halo's outer edge sits in distance-field units, limited by how far the field extends.
             // (A paint value that is the same for the layer is the one of this frame, so that it transitions: see `paint`.)
-            const P = this.paint.get(l.layer) ?? [], col = P[0] ?? src.color, halo = P[1] ?? src.halo, a = 255 * l.opacity * (P[4] ?? l.alpha ?? 1);
+            const P = this.paint.get(l.layer) ?? NO_PAINT, col = P[0] ?? src.color, halo = P[1] ?? src.halo, a = 255 * l.opacity * (P[4] ?? l.alpha ?? 1);
             hw = P[2] ?? src.haloWidth;
             hedge = hw > 0 && halo[3] > 0 ? 0.75 - hw / s / SDF_RADIUS : 2;
             // Text on the ground of a tilted map is shorter across than along, and its edge is wider by 1 / cos(pitch), as in
@@ -2401,7 +2439,10 @@ export class GLRenderer {
                     const keep = [c0, c1, c2, gamma, haloGamma, hedge], gs = g.scale ?? 1;
                     if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
                     if (gs !== 1) { gamma /= gs; haloGamma /= gs; if (hedge < 2) hedge = 0.75 - hw / (s * gs) / SDF_RADIUS; }
-                    glyph(g, l.x + curve[i * 3], l.y + curve[i * 3 + 1], Math.cos(ga) * along, Math.sin(ga) * along, x0, y0, x0 + g.w * k, y0 + g.h * k, l.ground?.[i * 3 + 1], l.ground?.[i * 3 + 2]);
+                    const gcos = Math.cos(ga) * along, gsin = Math.sin(ga) * along;
+                    G[OX] = l.x + curve[i * 3]; G[OY] = l.y + curve[i * 3 + 1]; G[COS] = gcos; G[SIN] = gsin; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k; G[Y1] = y0 + g.h * k;
+                    G[PX] = l.ground?.[i * 3 + 1] ?? -gsin; G[PY] = l.ground?.[i * 3 + 2] ?? gcos; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
+                    glyph(g);
                     [c0, c1, c2, gamma, haloGamma, hedge] = keep;
                 }
                 continue;
@@ -2411,37 +2452,47 @@ export class GLRenderer {
                 // em. A glyph on its side (`up` false) is drawn as in horizontal text turned a quarter clockwise.
                 // A glyph of another "font-scale" is centered in its column, as an image is (see `iconQuads`), and sits higher by
                 // the part of its glyph box above one em, as in horizontal text (see `shape`).
-                shaped.columns.forEach(({at, up, mid: m}, i) => {
-                    const mid = m - shaped.width / 2;
-                    shaped.lines[i].glyphs!.forEach((g, j) => {
-                        if (!g.w) return;
+                // (Loops and not `forEach`: a function here would read `gamma` and the others, which would then be objects, see `G`.)
+                for (let i = 0; i < shaped.columns.length; i++) {
+                    const {at, up} = shaped.columns[i], mid = shaped.columns[i].mid - shaped.width / 2, glyphs = shaped.lines[i].glyphs!;
+                    for (let j = 0; j < glyphs.length; j++) {
+                        const g = glyphs[j];
+                        if (!g.w) continue;
                         const k = g.scale ?? 1, t = at[j] - shaped.height / 2, x0 = (up[j] ? -mid - g.advance / 2 + (g.left - B) * k : t + (g.left - B) * k) * s, y0 = ((up[j] ? t + (10 + EM * BASELINE) * k - ((g.file ? 17 + BASELINE * EM : 27.5) - EM) * (k - 1) : mid + EM * BASELINE * k - EM * (k - 1) / 2) - (g.top + B) * k) * s;
                         const keep = [c0, c1, c2, gamma, haloGamma, hedge];
                         if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
                         if (k !== 1) { gamma /= k; haloGamma /= k; if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS; }
-                        glyph(g, l.x, l.y, up[j] ? cos : nx, up[j] ? sin : ny, x0, y0, x0 + g.w * k * s, y0 + g.h * k * s, up[j] ? nx : -cos, up[j] ? ny : -sin);
+                        G[OX] = l.x; G[OY] = l.y; G[COS] = up[j] ? cos : nx; G[SIN] = up[j] ? sin : ny; G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s;
+                        G[PX] = up[j] ? nx : -cos; G[PY] = up[j] ? ny : -sin; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
+                        glyph(g);
                         [c0, c1, c2, gamma, haloGamma, hedge] = keep;
-                    });
-                });
+                    }
+                }
                 continue;
             }
             const justify = l.justify ?? src.justify, step = src.spacing * EM;
+            G[OX] = l.x; G[OY] = l.y; G[COS] = cos; G[SIN] = sin; G[PX] = nx; G[PY] = ny; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
             for (let i = 0; i < shaped.lines.length; i++) {
                 const line = shaped.lines[i];
                 let pen = justify < 0 ? -shaped.width / 2 : justify > 0 ? shaped.width / 2 - line.width : -line.width / 2;
                 const baseline = lineMiddle(shaped, i) + EM * BASELINE * (line.scale ?? 1);
-                for (const g of line.glyphs!) {
+                const glyphs = line.glyphs!;
+                for (let n = 0; n < glyphs.length; n++) {
+                    const g = glyphs[n];
                     if (g.w) {
                         if (g.scale || g.color || g.dy) {
                             // Rich text: this glyph has its own size or color. The label's values come back after it.
                             const k = g.scale ?? 1, x0 = (pen + (g.left - B) * k) * s, y0 = (baseline + (g.dy ?? 0) - (g.top + B) * k) * s, keep = [c0, c1, c2, gamma, haloGamma, hedge];
                             if (g.color) { c0 = Math.round(g.color[0] * 255); c1 = Math.round(g.color[1] * 255); c2 = Math.round(g.color[2] * 255); }
                             gamma /= k; haloGamma /= k; if (hedge < 2) hedge = 0.75 - hw / (s * k) / SDF_RADIUS;
-                            glyph(g, l.x, l.y, cos, sin, x0, y0, x0 + g.w * k * s, y0 + g.h * k * s, nx, ny);
+                            G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * k * s; G[Y1] = y0 + g.h * k * s; G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
+                            glyph(g);
                             [c0, c1, c2, gamma, haloGamma, hedge] = keep;
+                            G[10] = hedge; G[11] = gamma; G[12] = haloGamma;
                         } else {
                             const x0 = (pen + g.left - B) * s, y0 = (baseline - g.top - B) * s;
-                            glyph(g, l.x, l.y, cos, sin, x0, y0, x0 + g.w * s, y0 + g.h * s, nx, ny);
+                            G[X0] = x0; G[Y0] = y0; G[X1] = x0 + g.w * s; G[Y1] = y0 + g.h * s;
+                            glyph(g);
                         }
                     }
                     pen += g.advance + step;

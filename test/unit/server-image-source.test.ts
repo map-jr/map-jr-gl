@@ -24,8 +24,10 @@ test('a raster layer on an image source draws the image at its coordinates, and 
     const {svg, warnings} = await render({...base, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
     assert.deepEqual(warnings, []);
     assert.match(svg, /fill="#123456"/);
-    const m = /<image href="https:\/\/example\.com\/photo\.png" width="1" height="1" preserveAspectRatio="none" transform="matrix\(([^)]*)\)" opacity="0\.5"\/>/.exec(svg);
+    const m = /<image href="https:\/\/example\.com\/photo\.png" width="1" height="1" preserveAspectRatio="none" transform="matrix\(([^)]*)\)"\/>/.exec(svg);
     assert.ok(m, svg);
+    // (The raster-opacity is in the color matrix of the layer, #3358.)
+    assert.match(svg, /<feColorMatrix type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0.5 0"\/>/);
     // At zoom 2 the world is 2048 px wide: 20 degrees of longitude are 113.78 px, centered on the middle of the 400 by 300 view.
     const [a, b, c, d, e, f] = m[1].split(' ').map(Number);
     assert.ok(Math.abs(a - 113.78) < 0.02 && b === 0 && c === 0 && d > 113 && d < 116, m[1]);
@@ -68,6 +70,28 @@ test('with inlineImages, the image of an image source is a data URI', async () =
     const fetch = async () => new Response(new Uint8Array([1, 2, 3]), {headers: {'content-type': 'image/png'}});
     const {svg} = await render({...base, fetch, inlineImages: true, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
     assert.match(svg, /<image href="data:image\/png;base64,AQID"/);
+});
+
+test('an image source on the globe is drawn in cells on the globe, as the map draws it (#3365)', async () => {
+    // The fixture projection/globe/image: an image of the whole world (turned upside down) from 80 S to 80 N, in a view 64 by 256 px.
+    const {svg, warnings} = await render({center: [0, 45], zoom: 0.5, width: 64, height: 256, fetch: base.fetch, style: {...styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: [[-270, -80], [90, -80], [90, 80], [-270, 80]]}), projection: {type: 'globe'}}});
+    assert.deepEqual(warnings, []);
+    // The image is in <defs> with the unit of a cell (16 cells across the world, 14 from 80 S to 80 N), and each cell in front of
+    // the horizon is two triangles.
+    assert.match(svg, /<image id="r\d+" href="https:\/\/example\.com\/photo\.png" width="16" height="1[34]" preserveAspectRatio="none"\/>/);
+    // (The first triangle of a cell, clip `t0`, has its first corner as the translation of its map.)
+    const corners = [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#t0\)"><use href="#r\d+"/g)].map(m => m[1].split(' ').map(Number).slice(4));
+    assert.ok(corners.length > 50, String(corners.length));
+    // The cells reach the left, right and bottom edges of the globe, which fills the view from side to side.
+    const xs = corners.map(c => c[0]), ys = corners.map(c => c[1]);
+    assert.ok(Math.min(...xs) < 2 && Math.max(...xs) > 62 && Math.max(...ys) > 230, `${Math.min(...xs)} ${Math.max(...xs)} ${Math.max(...ys)}`);
+});
+
+test('an image source on the globe whose corners are not a parallelogram in Mercator is left out with the warning E2434', async () => {
+    const {svg, warnings} = await render({...base, zoom: 1, style: {...styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: [[-10, 10], [10, 10], [20, -10], [-10, -10]]}), projection: {type: 'globe'}}});
+    assert.equal(warnings.length, 1, warnings.join('\n'));
+    assert.match(warnings[0], /E2434 .*"photo".*does not draw image sources on the globe whose corners are not a parallelogram\./);
+    assert.doesNotMatch(svg, /example\.com/);
 });
 
 test('a video source, a canvas source and an image source in a tilted view are left out with the warning E2434', async () => {

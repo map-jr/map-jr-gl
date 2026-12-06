@@ -41,7 +41,10 @@ export function parseColor(input: string): RGBA | null {
     if (c !== undefined) return c;
     const s = input.trim().toLowerCase();
     c = parseColorUncached(s);
-    if (c) COLORS.add(c);
+    // Every color is an array of doubles: a literal of 0 and 1 (`#00f`, `transparent`) is an array of small integers to V8, and code that
+    // reads colors of both kinds leaves its optimized code once (#3375). Storing into an array that starts as doubles keeps that kind.
+    // (A color with channels before a clip keeps its array: `UNCLIPPED` is keyed by it, and `clip` makes arrays of doubles.)
+    if (c) { if (!UNCLIPPED.has(c)) { const d = [.5, .5, .5, .5]; for (let i = 0; i < 4; i++) d[i] = c[i]; c = d as RGBA; } COLORS.add(c); }
     // A name that this thread cannot resolve yet (a worker whose part `colors` failed) is not remembered, so that it parses once the table is there (#2449).
     else if (!table && /^[a-z]+$/.test(s) && !browserColors()) return c;
     if (colorCache.size > 4096) colorCache.clear(); // (styles and data from other parties: the cache has a limit)

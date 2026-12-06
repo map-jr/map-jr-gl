@@ -10,8 +10,8 @@ const doc = readFileSync(new URL('../../docs/reference/server.md', import.meta.u
 
 test('each rule of the fixtures that the server does not draw names a row of the table of server.md, and each row has a rule', () => {
     assert.deepEqual(docMismatches(doc, unruled), {missing: [], unknown: []});
-    const changed = doc.replace('| `hillshade`, `color-relief` and `heatmap` layers |', '| `hillshade` and `heatmap` layers |');
-    assert.deepEqual(docMismatches(changed, unruled), {missing: [notDrawn[0].row], unknown: ['`hillshade` and `heatmap` layers']});
+    const changed = doc.replace('| `color-relief` and `heatmap` layers |', '| `color-relief` layers |');
+    assert.deepEqual(docMismatches(changed, unruled), {missing: [notDrawn[0].row], unknown: ['`color-relief` layers']});
 });
 
 test('a fixture is left out for an operation, a debug view or a feature that the server does not draw', () => {
@@ -20,6 +20,7 @@ test('a fixture is left out for an operation, a debug view or a feature that the
     assert.equal(leaveOut({...base, metadata: {test: {operations: [['wait']]}}, layers: []}), 'operations (a view after a script)');
     assert.equal(leaveOut({...base, metadata: {test: {collisionDebug: true}}, layers: []}), 'a debug view (tile boundaries, collision boxes, overdraw or padding)');
     assert.equal(leaveOut({...base, layers: [{id: 'h', type: 'heatmap', source: 's'}]}), notDrawn[0].row);
+    assert.equal(leaveOut({...base, layers: [{id: 'h', type: 'hillshade', source: 's'}]}), null, 'the server draws hillshade layers (#3210)');
     assert.equal(leaveOut({...base, layers: [{id: 'l', type: 'line', source: 's', paint: {'line-gap-width': 0}}]}), null);
     assert.equal(leaveOut({...base, layers: [{id: 'l', type: 'line', source: 's', paint: {'line-gap-width': ['get', 'gap']}}]}), null);
     assert.equal(leaveOut({...base, layers: [{id: 'c', type: 'circle', source: 's', paint: {'circle-blur': 0.5}}]}), '`circle-blur` above 0');
@@ -30,11 +31,13 @@ test('a fixture is left out for an operation, a debug view or a feature that the
     assert.equal(leaveOut({...base, layers: [{id: 'f', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-height': 0}}]}), null);
     assert.equal(leaveOut({...base, layers: [{id: 'f', type: 'fill', source: 's', paint: {'fill-pattern': 'dot'}}]}), null, 'the server draws fill-pattern (#3191)');
     assert.equal(leaveOut({...base, layers: [{id: 'l', type: 'line', source: 's', paint: {'line-pattern': 'dot'}}]}), notDrawn[5].row);
-    // An image source is drawn when its corners are a parallelogram on the screen, and left out with pitch.
+    // An image source is drawn when its corners are a parallelogram on the screen, and left out with pitch in Mercator. On the
+    // globe it is drawn with pitch too (#3365).
     const image = (coordinates: number[][], pitch = 0) => ({...base, zoom: 2, pitch, sources: {i: {type: 'image', url: 'x.png', coordinates}}, layers: [{id: 'r', type: 'raster', source: 'i'}]});
     const box = [[-10, 10], [10, 10], [10, -10], [-10, -10]];
     assert.equal(leaveOut(image(box)), null);
     assert.equal(leaveOut(image(box, 30)), notDrawn[3].row);
+    assert.equal(leaveOut({...image(box, 30), projection: {type: 'globe'}}), null);
     assert.equal(leaveOut(image([[-10, 10], [10, 10], [20, -10], [-10, -10]])), notDrawn[3].row);
 });
 

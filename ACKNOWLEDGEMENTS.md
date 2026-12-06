@@ -89,8 +89,9 @@ BSD-3-Clause.
   stops around an elevation and mixes their colors. The code in `src/style/style.ts`, `src/engine/gl.ts` and `src/engine/layers-more.ts` is new.
 - The methods of `hillshade-method` (`basic`, `combined`, `igor`, `multidirectional`) and
   `hillshade-illumination-altitude` follow the formulas of MapLibre GL JS (BSD-3-Clause; the shader `hillshade` and
-  `hillshade_style_layer.ts`), which says that it bases them on `gdaldem` of GDAL (MIT). The code in `src/style/style.ts`
-  and `src/engine/layers-more.ts` is new.
+  `hillshade_style_layer.ts`), which says that it bases them on `gdaldem` of GDAL (MIT). The code in `src/style/style.ts`,
+  `src/style/hillshade-lights.ts` and `src/engine/layers-more.ts` is new. The server renderer computes the same formulas
+  and the slopes of the shader `hillshade_prepare` on the CPU, in new code in `src/server/hillshade.ts`.
 - With `cooperativeGestures`, a move of two fingers cancels the default of `touchmove` on the canvas, which has
   `touch-action: pan-x pan-y`. This follows the method of MapLibre GL JS (BSD-3-Clause; the non-passive `touchmove`
   listener of `src/ui/handler_manager.ts` and `preventDefault` in `two_fingers_touch.ts`). The code in `src/page/map.ts` is new.

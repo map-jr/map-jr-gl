@@ -9,7 +9,7 @@
  * `colorSchemeControl()`, `stylesControl()`, `customControl()`.
  */
 // @ts-ignore: the kit of Nuxt comes with the application, it is not a dependency of this library
-import {addComponent, addImports, defineNuxtModule} from '@nuxt/kit';
+import {addComponent, addImports, addPluginTemplate, defineNuxtModule} from '@nuxt/kit';
 // (The module runs in Node.js, and the types of Node.js are not in the tsconfig of the library.)
 // @ts-ignore
 import {createRequire} from 'node:module';
@@ -23,9 +23,10 @@ import {fileURLToPath} from 'node:url';
 const nuxtModule: any = defineNuxtModule({
     meta: {name: '@map-jr/map-jr-gl', configKey: 'mapJr'},
     setup(options: Record<string, unknown> | undefined, nuxt: any) {
-        // Nuxt passes the key `mapJr` of nuxt.config and the options in `modules` here. The module has none (#1241).
-        const keys = Object.keys(options || {}).map(key => `"${key}"`).join(', ');
-        if (keys) console.warn(`[map-jr-gl] E1241 nuxt.config: the module @map-jr/map-jr-gl/nuxt has no options, so it ignores ${keys}. Remove the key "mapJr" and the options of the module in "modules", and set the props of <MapJr> instead.`);
+        // Nuxt passes the key `mapJr` of nuxt.config and the options in `modules` here. The module has two options, `cache` and `preload` (#1241, #3393, #3394).
+        const {cache, preload, ...rest} = options || {};
+        const keys = Object.keys(rest).map(key => `"${key}"`).join(', ');
+        if (keys) console.warn(`[map-jr-gl] E1241 nuxt.config: the module @map-jr/map-jr-gl/nuxt has the options "cache" and "preload", so it ignores ${keys}. Remove them, and set the props of <MapJr> instead.`);
         // (By package specifier, so that the generated `components.d.ts` and `imports.d.ts` take the types from `exports`.)
         const vue = '@map-jr/map-jr-gl/vue', controls = '@map-jr/map-jr-gl/controls';
         // Vite in development must not pre-bundle the package, or the URL of the tile worker breaks (docs/guide/loading.md).
@@ -40,6 +41,12 @@ const nuxtModule: any = defineNuxtModule({
 
         // <MapJrImage>, its Nitro plugin and the route /_map-jr/** (#3395).
         addImage(nuxt);
+
+        // The cache of the requests of the server render of `<MapJr ssr>` (#3393).
+        if (cache) addCache(nuxt, cache);
+
+        // The preload links for the tiles of the first view of `<MapJr ssr>` (#3394).
+        if (preload) addPreload(preload);
     },
 });
 export default nuxtModule;
@@ -106,6 +113,58 @@ function addImage(nuxt: any) {
             };
         });
     });
+}
+
+/**
+ * Writes `<link rel="preload" as="fetch" crossorigin>` into the head of the page for each tile and each other file of the first view
+ * of `<MapJr ssr>` (`tiles` and `resources` of `renderFirstView`). A plugin of the Vue app of the server provides the function that `MapJr` calls with the
+ * URLs (`useHead` needs the context of the app, which `MapJr` has lost after its first `await`). The client bundle has no code of it.
+ */
+function addPreload(preload: unknown) {
+    // E13394: The option `preload` of the module has a value other than `true` or `false`, and the module does not write preload links.
+    if (preload !== true) return console.warn(`[map-jr-gl] E13394 nuxt.config: the option "preload" of the module @map-jr/map-jr-gl/nuxt is ${JSON.stringify(preload)}, so the module does not write preload links. Write preload: true or preload: false.`);
+    // (A file of the sprite has the media query of its pixel ratio: the map loads the @2x files when the pixel ratio is above 1.)
+    addPluginTemplate({filename: 'map-jr-gl-preload.server.mjs', mode: 'server', getContents: () =>
+        `import {defineNuxtPlugin, useHead} from '#imports';\nexport default defineNuxtPlugin(app => { app.vueApp.provide('map-jr-gl:preload', (tiles, files) => app.runWithContext(() => useHead({link: [...tiles.map(url => ({url})), ...files].map(f => ({rel: 'preload', as: 'fetch', crossorigin: 'anonymous', href: f.url, media: f.pixelRatio && (f.pixelRatio > 1 ? '(min-resolution: 1.01dppx)' : '(max-resolution: 1dppx)')}))}))); });\n`});
+}
+
+/** The options of `cache`, with the names of the cache of Nitro, and their defaults. */
+const CACHE_DEFAULTS = {maxAge: 3600, swr: true, base: 'map-jr', tiles: false};
+const CACHE_OPTIONS = '#map-jr-gl/cache-options';
+
+/**
+ * Caches the requests of the server render of `<MapJr ssr>` in the storage of Nitro, with `defineCachedFunction` (the plugin
+ * of Nitro in src/nuxt-cache.ts). That plugin puts the `fetch` of the cache on each request, and a plugin of the Vue app of the
+ * server provides it to `MapJr`. Both run on the server only, so the client bundle has neither.
+ */
+function addCache(nuxt: any, cache: unknown) {
+    const o = {...CACHE_DEFAULTS, ...(cache === true ? {} : cache as object)} as Record<string, unknown>;
+    const wrong = wrongCacheOption(cache, o);
+    if (wrong) {
+        const [option, setting] = wrong;
+        // E13393: The option `cache` of the module, or one of its keys, has a value that the module does not take, and the
+        // module does not cache. `cache` is `true` or an object with the keys that the message lists.
+        return console.warn(`[map-jr-gl] E13393 nuxt.config: the option "${option}" of the module @map-jr/map-jr-gl/nuxt is ${setting}, so the module does not cache. Write cache: true, or an object with maxAge (seconds, more than 0), swr (true or false), base (the name of a storage mount) and tiles (true or false).`);
+    }
+    const file = join(here, 'nuxt-cache.js');
+    addPluginTemplate({filename: 'map-jr-gl-cache.server.mjs', mode: 'server', getContents: () =>
+        `import {defineNuxtPlugin} from '#app';\nexport default defineNuxtPlugin(app => { const f = app.ssrContext?.event?.context.mapJrFetch; if (f) app.vueApp.provide('map-jr-gl:fetch', f); });\n`});
+    nuxt.hook('nitro:config', (config: any) => {
+        // A mount that the application has not set up gets a bounded LRU in memory (the driver of unstorage, which Nitro resolves).
+        // (A mount of `devStorage` replaces it in `nuxt dev`.)
+        (config.storage ||= {})[o.base as string] ||= {driver: 'lru-cache', maxSize: 64 * 1024 * 1024};
+        (config.virtual ||= {})[CACHE_OPTIONS] = `export default ${JSON.stringify(o)};`;
+        (config.plugins ||= []).push(file);
+        // (Bundled into the server, so that it imports the runtime of Nitro that the server has.)
+        ((config.externals ||= {}).inline ||= []).push(file);
+    });
+}
+
+/** The name of the option of `cache` that has a value the module does not take, and that value as JSON, or nothing. */
+function wrongCacheOption(cache: unknown, o: Record<string, unknown>): [string, string] | undefined {
+    if (typeof cache !== 'object' && cache !== true) return ['cache', JSON.stringify(cache)];
+    const key = Object.keys(o).find(k => !(k in CACHE_DEFAULTS) || typeof o[k] !== typeof CACHE_DEFAULTS[k as keyof typeof CACHE_DEFAULTS] || (k === 'maxAge' && !((o[k] as number) > 0)) || (k === 'base' && !o[k]));
+    return key ? ['cache.' + key, JSON.stringify(o[key])] : undefined;
 }
 
 /**

@@ -1686,7 +1686,7 @@ colorScheme(): the control works only in the controls of a map of the main API (
 `Development build`
 
 ```text
-nuxt.config: the module @map-jr/map-jr-gl/nuxt has no options, so it ignores <keys>. Remove the key "mapJr" and the options of the module in "modules", and set the props of <MapJr> instead.
+nuxt.config: the module @map-jr/map-jr-gl/nuxt has the options "cache" and "preload", so it ignores <keys>. Remove them, and set the props of <MapJr> instead.
 ```
 
 ## E3241
@@ -3205,6 +3205,42 @@ maxPitch <p>: the pitch stops at <MAX_PITCH>. Pass <MAX_PITCH> or less.
 Skipping unsupported layer types: <type>
 ```
 
+## E3393
+
+`Warning` `Module for Nuxt`
+
+The storage mount of the cache of the module for Nuxt failed, for example because its server cannot be reached. The server render goes on without the cache for a minute and then tries the store again. The warning is written once for each process of the server.
+
+`Production build`
+
+```text
+[map-jr-gl] E3393 https://map-jr.org/e/3393 base=… cause=…
+```
+
+`Development build`
+
+```text
+nuxt.config: the storage "<base>" of the option "cache" failed, so the server render of <MapJr ssr> does not use the cache for a minute: <cause>. Check the mount "<base>" of nitro.storage.
+```
+
+## E13393
+
+`Warning` `Module for Nuxt`
+
+The option `cache` of the module, or one of its keys, has a value that the module does not take, and the module does not cache. `cache` is `true` or an object with the keys that the message lists.
+
+`Production build`
+
+```text
+[map-jr-gl] E13393 https://map-jr.org/e/13393 option=… setting=…
+```
+
+`Development build`
+
+```text
+nuxt.config: the option "<option>" of the module @map-jr/map-jr-gl/nuxt is <setting>, so the module does not cache. Write cache: true, or an object with maxAge (seconds, more than 0), swr (true or false), base (the name of a storage mount) and tiles (true or false).
+```
+
 ## E294
 
 `Warning` `Both entries`
@@ -3259,6 +3295,24 @@ server render: the server render draws a fill-extrusion layer as its flat footpr
 
 ```text
 The labels use the next font of their "text-font" instead of "<font>".
+```
+
+## E13394
+
+`Warning` `Module for Nuxt`
+
+The option `preload` of the module has a value other than `true` or `false`, and the module does not write preload links.
+
+`Production build`
+
+```text
+[map-jr-gl] E13394 https://map-jr.org/e/13394 preload=…
+```
+
+`Development build`
+
+```text
+nuxt.config: the option "preload" of the module @map-jr/map-jr-gl/nuxt is <preload>, so the module does not write preload links. Write preload: true or preload: false.
 ```
 
 ## E395

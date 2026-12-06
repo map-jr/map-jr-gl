@@ -56,11 +56,77 @@ test('options of the module, such as the key mapJr of nuxt.config, give one warn
     console.warn = (...args: unknown[]) => { seen.push(args.join(' ')); };
     try {
         mod.setup({}, {options: {}, hook});
+        mod.setup({cache: false}, {options: {}, hook});
         assert.equal(seen.length, 0);
         mod.setup({style: 'x'}, {options: {}, hook});
     } finally { console.warn = warn; }
     assert.equal(seen.length, 1);
-    assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has no options, so it ignores "style"\./);
+    assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has the options "cache" and "preload", so it ignores "style"\./);
+});
+
+/** Runs the setup of the module with `options`, and returns the warnings, the plugins of the Vue app and the Nitro config. */
+const withCache = (options: Record<string, unknown>, config: any = {}) => {
+    const warn = console.warn, warnings: string[] = [], fns: Function[] = [], plugins = calls.plugins.length;
+    console.warn = (...args: unknown[]) => { warnings.push(args.join(' ')); };
+    try { mod.setup(options, {options: {}, hook: (name: string, fn: Function) => { if (name === 'nitro:config') fns.push(fn); }}); } finally { console.warn = warn; }
+    for (const fn of fns) fn(config);
+    return {warnings, plugins: calls.plugins.slice(plugins), config};
+};
+
+/** The Nitro plugins of the cache in a Nitro config. */
+const cachePlugins = (config: any): string[] => (config.plugins ?? []).filter((p: string) => /nuxt-cache\.js$/.test(p));
+
+test('cache: off by default; with true, a Nitro plugin, a server plugin of the Vue app and an LRU on the base "map-jr" (#3393)', () => {
+    const off = withCache({});
+    assert.equal(off.plugins.length, 0);
+    // (The Nitro plugin of <MapJrImage> is always there, #3395.)
+    assert.deepEqual(cachePlugins(off.config), []);
+    const {warnings, plugins, config} = withCache({cache: true});
+    assert.deepEqual(warnings, []);
+    assert.equal(plugins.length, 1);
+    assert.equal(plugins[0].mode, 'server');
+    assert.match(plugins[0].getContents(), /app\.vueApp\.provide\('map-jr-gl:fetch', f\)/);
+    assert.equal(cachePlugins(config).length, 1);
+    assert.ok(config.externals.inline.includes(cachePlugins(config)[0]));
+    assert.deepEqual(config.storage['map-jr'], {driver: 'lru-cache', maxSize: 64 * 1024 * 1024});
+    assert.equal(config.virtual['#map-jr-gl/cache-options'], 'export default {"maxAge":3600,"swr":true,"base":"map-jr","tiles":false};');
+});
+
+test('cache: the options take the names of Nitro, and a mount of the application is kept (#3393)', () => {
+    const redis = {driver: 'redis', url: 'redis://localhost:6379'};
+    const {config} = withCache({cache: {maxAge: 60, swr: false, base: 'maps', tiles: true}}, {storage: {maps: redis}});
+    assert.equal(config.storage.maps, redis);
+    assert.equal(config.virtual['#map-jr-gl/cache-options'], 'export default {"maxAge":60,"swr":false,"base":"maps","tiles":true};');
+    // (A mount of `devStorage` applies in `nuxt dev` only, so the build for production still gets the LRU.)
+    assert.equal(withCache({cache: {base: 'maps'}}, {devStorage: {maps: redis}}).config.storage.maps.driver, 'lru-cache');
+});
+
+test('cache: a value that the module does not take turns the cache off with a warning (#3393)', () => {
+    for (const [cache, option, given] of [['yes', 'cache', '"yes"'], [{maxAge: 0}, 'cache.maxAge', '0'], [{base: ''}, 'cache.base', '""'], [{ttl: 60}, 'cache.ttl', '60'], [{swr: 'no'}, 'cache.swr', '"no"']] as const) {
+        const {warnings, plugins, config} = withCache({cache});
+        assert.equal(warnings.length, 1, option);
+        assert.ok(warnings[0].startsWith(`[map-jr-gl] E13393 nuxt.config: the option "${option}" of the module @map-jr/map-jr-gl/nuxt is ${given}, so the module does not cache.`), warnings[0]);
+        assert.equal(plugins.length, 0);
+        assert.deepEqual(cachePlugins(config), []);
+    }
+});
+
+test('preload: off by default; with true, a server plugin of the Vue app that writes the links; a wrong value warns (#3394)', () => {
+    for (const options of [{}, {preload: false}]) {
+        const off = withCache(options);
+        assert.deepEqual(off.warnings, []);
+        assert.equal(off.plugins.length, 0);
+    }
+    const {warnings, plugins} = withCache({preload: true});
+    assert.deepEqual(warnings, []);
+    assert.equal(plugins.length, 1);
+    assert.equal(plugins[0].mode, 'server');
+    assert.match(plugins[0].getContents(), /provide\('map-jr-gl:preload'/);
+    // (The files of the sprite of each pixel ratio have a media query, #3394.)
+    assert.match(plugins[0].getContents(), /\(min-resolution: 1\.01dppx\)' : '\(max-resolution: 1dppx\)'/);
+    const wrong = withCache({preload: 'yes'});
+    assert.equal(wrong.plugins.length, 0);
+    assert.ok(wrong.warnings[0].startsWith('[map-jr-gl] E13394 nuxt.config: the option "preload" of the module @map-jr/map-jr-gl/nuxt is "yes"'), wrong.warnings[0]);
 });
 
 test('the production file dist/nuxt.js prints the short form of the warning in Node (#2148)', async () => {
@@ -112,6 +178,38 @@ test('the hash of <MapJrImage> does not depend on the order of keys or on fields
     assert.notEqual(imageKey({...entry({style: 's', initialView: {center: [1, 2], zoom: 3}}), width: 801}), a);
     assert.equal(imagePath(a, 'jpeg', 1), `/_map-jr/${a}.jpg`);
     assert.equal(imagePath(a, 'png', 2), `/_map-jr/${a}-2x.png`);
+});
+
+test('cache: a request with a Range header is never cached, with tiles true as well (#3393)', async () => {
+    const {mkdtempSync} = await import('node:fs');
+    const {tmpdir} = await import('node:os');
+    const {join} = await import('node:path');
+    const {build} = await import('esbuild');
+    const dir = mkdtempSync(join(tmpdir(), 'map-jr-cache-'));
+    // A fake `#imports` with a cache that keeps each value for ever, by the key that the module computes.
+    const stub = {name: 'stub', setup(b: any) {
+        b.onResolve({filter: /^#/}, (a: any) => ({path: a.path, namespace: 'stub'}));
+        b.onLoad({filter: /.*/, namespace: 'stub'}, (a: any) => ({loader: 'js', contents: a.path === '#imports'
+            ? `const m = new Map(); export const useStorage = () => ({getMount: () => ({base: 'x'})});
+export const defineCachedFunction = (fn, o) => async (...args) => { const k = await o.getKey(...args); if (!m.has(k)) m.set(k, await fn(...args)); return m.get(k); };`
+            : 'export default {maxAge: 60, swr: false, base: "map-jr", tiles: true};'}));
+    }};
+    const out = join(dir, 'cache.mjs');
+    await build({entryPoints: [new URL('../../src/nuxt-cache.ts', import.meta.url).pathname], bundle: true, format: 'esm', outfile: out, plugins: [stub], logLevel: 'silent'});
+    const file = Uint8Array.from({length: 1000}, (_, i) => i % 251), real = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init: any) => {
+        const m = /bytes=(\d+)-(\d+)/.exec(new Headers(init?.headers).get('range') ?? '');
+        return m ? new Response(file.slice(+m[1], +m[2] + 1), {status: 206}) : new Response(file);
+    }) as any;
+    try {
+        let seen: any;
+        (await import(out)).default({hooks: {hook: (_: string, fn: Function) => { const ev: any = {context: {}}; fn(ev); seen = ev.context.mapJrFetch; }}});
+        const get = async (init: any) => new Uint8Array(await (await seen('http://example.test/a.pmtiles', init)).arrayBuffer());
+        assert.deepEqual(await get({headers: {Range: 'bytes=0-99'}}), file.slice(0, 100));
+        assert.deepEqual(await get({headers: {Range: 'bytes=500-599'}}), file.slice(500, 600));
+        assert.deepEqual(await get({headers: new Headers({range: 'bytes=10-19'})}), file.slice(10, 20));
+        assert.equal((await get({})).length, 1000);
+    } finally { globalThis.fetch = real; }
 });
 
 test('dist/nuxt.js, a module of the build of Nuxt, imports no chunk of the library, such as the chunk of the map (#3392)', async () => {

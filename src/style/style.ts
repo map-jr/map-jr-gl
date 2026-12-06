@@ -193,10 +193,16 @@ export interface SSROverrides {
     paint?: Record<string, unknown>;
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
-    /** Drop vertices closer together than this many pixels (default 0.6). */
+    /**
+     * Drop vertices closer than this many pixels (default 0.6; in `renderFirstView` 3 for fills and 2 for lines), or the
+     * size of a shaded pixel on a `hillshade` layer (default 1; 3 in `renderFirstView`). Fills include fill-extrusion
+     * layers. With `3`, a tile of 256 pixels that covers 256 pixels of the view is shaded at 86 pixels, which makes its
+     * image about a seventh of the size of `1` and blurs the relief.
+     */
     simplify?: number;
     /**
-     * Drop features smaller than this many pixels (default 0.8). The tiles cut a road into many short pieces, and each
+     * Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion
+     * layers). The tiles cut a road into many short pieces, and each
      * piece is tested on its own, so a large value on a line layer leaves gaps in the roads; keep it to a few pixels there.
      */
     minSize?: number;
@@ -262,7 +268,7 @@ export const LIGHT_PROPS = ['direction', 'altitude', 'shadow', 'highlight'];
  * that it stays fixed on the screen. The globe moves the point by this many tile units before it projects it.
  */
 export function mapTranslate(t: unknown, anchor: unknown, bearing: number): [number, number] {
-    const [x = 0, y = 0] = (Array.isArray(t) ? t : []) as number[];
+    const v = Array.isArray(t) ? t as number[] : undefined, x = v?.[0] ?? 0, y = v?.[1] ?? 0;
     if (anchor !== 'viewport' || !bearing || !(x || y)) return [x, y];
     const a = bearing * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
     return [x * c - y * s, x * s + y * c];
