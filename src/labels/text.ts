@@ -73,7 +73,9 @@ export interface Shaper {
     vertical?(text: string, font: string, maxWidthEm: number, spacingEm: number, lineHeightEm?: number, sizePx?: number): Shaped | null }
 
 const COMPLEX = /[֐-ࣿऀ-႟ក-៿יִ-﷿ﹰ-﻿]/;
-const IDEOGRAPH = /[⺀-鿿가-힯豈-﫿＀-￯]/;
+// The characters that take 1 em: ideographs, kana, Hangul, fullwidth forms and the vertical forms of CJK punctuation (U+FE10
+// to U+FE1F, U+FE30 to U+FE4F), which vertical text puts in place of the horizontal ones (#3463).
+const IDEOGRAPH = /[\uFE10-\uFE1F\uFE30-\uFE4F⺀-鿿가-힯豈-﫿＀-￯]/;
 const segmenter = typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (Intl as any).Segmenter(undefined, {granularity: 'grapheme'}) : null;
 
 // A character that can join the one before or after it in a grapheme: CR (with LF), marks (Extend, SpacingMark), format
@@ -401,10 +403,13 @@ export class EstimateShaper extends BaseShaper {
             const style = this.styleOf(ch);
             if (style) { scale = style.scale; own = style; continue; }
             n++;
-            // An accented letter takes the advance of its base letter, a combining accent of Latin (U+0300 to U+036F) none (a mark of another script,
-            // such as a vowel sign of Devanagari, keeps its width: font-faces/complex-scripts), and a character of another script 0.54 em.
+            // An accented letter takes the advance of its base letter. A combining accent of Latin (U+0300 to U+036F), a vowel mark of Arabic
+            // (U+064B to U+065F, U+0670) and a bidi control (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) take none; a mark of another
+            // script, such as a vowel sign of Devanagari, keeps its width (font-faces/complex-scripts). An Arabic letter that joins only the
+            // letter before it (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) takes 0.3 em, about its width in Noto Sans
+            // Arabic (#3463). Any other character takes 0.54 em, which is also about the joined width of the other Arabic letters.
             const c = ch.normalize('NFD').charCodeAt(0) - 32;
-            const image = this.imageGlyph(ch), a = scale * (image?.advance ?? (IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f]/.test(ch) ? 0 : c >= 0 && c < 95 ? (ADVANCES.charCodeAt(c) - 60) * EM / 24 : EM * 0.54));
+            const image = this.imageGlyph(ch), a = scale * (image?.advance ?? (IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) ? 0 : c >= 0 && c < 95 ? (ADVANCES.charCodeAt(c) - 60) * EM / 24 : EM * (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54)));
             const wide = a && !image ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
             glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font});

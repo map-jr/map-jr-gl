@@ -251,8 +251,10 @@ The estimate counts these widths for each character:
 | Characters | Width in the estimate |
 |---|---|
 | Letters, digits and signs of ASCII, and accented Latin letters | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
-| Ideographs | 1 em |
-| Other scripts | 0.54 em |
+| Combining accents of Latin, vowel marks of Arabic, and bidi controls (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) | 0 em |
+| Ideographs, kana, Hangul, fullwidth forms, and the vertical forms of CJK punctuation | 1 em |
+| Arabic letters that join only the letter before them (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) | 0.3 em |
+| Other scripts, including the other Arabic letters | 0.54 em |
 
 A label in a font of other widths is drawn wider or narrower than the server computed, and so are the `icon-text-fit`
 boxes around it.
