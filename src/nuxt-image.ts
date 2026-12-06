@@ -101,7 +101,7 @@ export const MapJrImage = defineComponent({
         // @ts-ignore: `import.meta.env` is Vite's, and it must stay written out in full for Vite to replace it
         const server = !import.meta.env || import.meta.env.SSR;
         // (The state of the browser branch: the hashes that the route serves and does not know, and the component of the map.)
-        let fallback: {ready: ShallowRef<string>; missing: ShallowRef<string>; map: ShallowRef<typeof MapJrComponent | null>} | undefined;
+        let fallback: {ready: ShallowRef<string>; missing: ShallowRef<string>; map: ShallowRef<typeof MapJrComponent | null>} | undefined, retry: ((key: string) => unknown) | undefined;
         if (server) {
             const context = useSSRContext() as {event?: {context?: {mapJrImage?: {register(key: string, entry: ImageEntry): Promise<string[]>}}}} | undefined;
             onServerPrefetch(async () => {
@@ -117,7 +117,7 @@ export const MapJrImage = defineComponent({
             // of the map, which loads only for a missing hash. The `<img>` has no `src` before its hash is ready, so that it never shows broken.
             const state = fallback = {ready: shallowRef(''), missing: shallowRef(''), map: shallowRef<typeof MapJrComponent | null>(null)};
             let asked = '', gone = false;
-            const ask = async (key: string) => {
+            const ask = retry = async (key: string) => {
                 asked = key;
                 const res = await fetch(`${base}/_map-jr/${key}.json`).catch(() => undefined);
                 const json = res?.ok ? await res.json().catch(() => undefined) : undefined;
@@ -137,10 +137,11 @@ export const MapJrImage = defineComponent({
                 credits.value = Array.isArray(json?.attribution) ? json.attribution.join(' | ') : '';
                 state.ready.value = key;
             };
-            // Hydration keeps the `<img>` of the server render, which has the hash of the options that the server registered.
-            const first = imageKey(entry());
-            if (instance?.vnode.el?.querySelector?.('img')?.getAttribute('src')?.includes(first)) { state.ready.value = first; asked = first; }
-            onMounted(() => { if (asked !== first) ask(first); });
+            // Hydration keeps the `<img>` of the server render, which has the hash of the options that the server registered. When that
+            // image fails (the route lost its storage in a restart, or another instance answers; #3458), the route is asked as above.
+            const first = imageKey(entry()), img = instance?.vnode.el?.querySelector?.('img') as HTMLImageElement | null | undefined;
+            if (img?.getAttribute('src')?.includes(first)) { state.ready.value = first; asked = first; }
+            onMounted(() => { if (asked !== first || img?.complete && !img.naturalWidth) ask(first); });
             onBeforeUnmount(() => { gone = true; });
             watch(() => imageKey(entry()), key => { if (key !== asked) ask(key); });
         }
@@ -162,7 +163,7 @@ export const MapJrImage = defineComponent({
             const shown = !fallback || fallback.ready.value === key;
             return h('figure', {class: 'map-jr-image', style: 'margin:0'}, [
                 shown
-                    ? h('img', {src: url(e.pixelRatios[0] ?? 1), srcset: e.pixelRatios.map(r => `${url(r)} ${r}x`).join(', '), width: e.width, height: e.height, alt: props.alt, decoding: 'async', style: 'display:block;max-width:100%;height:auto'})
+                    ? h('img', {src: url(e.pixelRatios[0] ?? 1), srcset: e.pixelRatios.map(r => `${url(r)} ${r}x`).join(', '), width: e.width, height: e.height, alt: props.alt, decoding: 'async', style: 'display:block;max-width:100%;height:auto', onError: retry && (() => retry!(key))})
                     : h('div', {style: box}),
                 // (The HTML comes from the Nitro plugin, which keeps only text and links of http and https; src/server/credits.ts.)
                 credits.value && shown ? h('figcaption', {class: 'map-jr-image-attribution', style: 'font:11px/1.4 sans-serif;color:#555;padding:2px 0', innerHTML: credits.value}) : null,

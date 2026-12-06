@@ -244,6 +244,29 @@ try {
         await page.close();
     }
     {
+        // The page of the server render reaches a server whose storage does not have its image: another instance, or the same server
+        // after a restart with the storage in memory (#3458). The page comes from the server of the render, and a second server, whose
+        // storage is empty, answers the requests of /_map-jr/. The <img> of hydration fails, and the component draws the map in its place.
+        const other = await serve(fixtureEnv), page = await browser.newPage(), errors = [];
+        try {
+            page.on('pageerror', e => errors.push(e.message));
+            page.on('console', m => { if (/hydrat|mismatch|map-jr-gl/i.test(m.text()) && /warn|error/.test(m.type())) errors.push(m.text().split('\n')[0]); });
+            await page.route('**/_map-jr/**', async r => r.fulfill({response: await r.fetch({url: other.origin + new URL(r.request().url()).pathname})}));
+            await page.goto(origin + '/image');
+            const drawn = await page.waitForFunction(() => { const c = document.querySelector('figure.map-jr-image canvas'); return c && c.getBoundingClientRect().width > 0; }, null, {timeout: 60000}).then(() => true, () => false);
+            const seen = await page.evaluate(() => {
+                const box = document.querySelector('figure.map-jr-image [role="img"]');
+                return {img: !!document.querySelector('figure.map-jr-image img'), label: box?.getAttribute('aria-label'), box: box && [Math.round(box.getBoundingClientRect().width), Math.round(box.getBoundingClientRect().height)]};
+            });
+            check('MapJrImage lost storage: the map replaces the hydrated <img> that the route cannot serve',
+                drawn && !seen.img && seen.box?.join('x') === '256x256' && /^Lower Manhattan/.test(seen.label), JSON.stringify(seen));
+            check('MapJrImage lost storage: no error and no hydration warning', errors.length === 0, errors.join(' | '));
+        } finally {
+            await page.close();
+            other.stop();
+        }
+    }
+    {
         // A navigation in the application to a page whose image no server render registered (#3445): the route answers 404 for its hash,
         // so the component loads the map on demand and draws it with `interactive: false` in a box of the size of the image.
         const page = await browser.newPage(), errors = [], answers = [], files = [];

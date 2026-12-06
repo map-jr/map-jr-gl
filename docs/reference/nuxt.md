@@ -342,6 +342,9 @@ Limits:
   - The box has `role="img"` and `alt` as its `aria-label`, and the attribution is the one that the map draws.
   - The map code is a chunk of its own, which a page loads only for this case.
   - No request makes the server render an unregistered map.
+- When the `<img>` of a server render fails to load, because the storage lost the image in a restart or another
+  instance answers, the component asks `/_map-jr/<hash>.json`. When the route answers 404, the component draws the map
+  in place of the image, as after a navigation.
 - When the package of Takumi for the preset is missing, the application builds, and the route answers with the error
   [E3392](messages.md#e3392). When the render of the attribution fails, the page shows the image without it and the
   server prints [E23395](messages.md#e23395).
