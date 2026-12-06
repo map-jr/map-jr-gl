@@ -718,11 +718,16 @@ export function* placing(
             for (const r of runs) for (const l of r.labels) all.push({it: r.it, labels: [l], no: r.no});
             runs = all.sort((a, b) => { const p = order.get(a.labels[0])!, q = order.get(b.labels[0])!; return p[0] - q[0] || -byY(a.labels[0], b.labels[0]); });
         }
-        for (const {it, labels, no: itemNo} of runs) {
+        // Places the labels of a run from the index `i` and returns the index of the label before which `pause` stopped it, or
+        // the end (`asked`: `pause` was asked already before the label `i`). The loop is in a plain function and not in this
+        // generator, because V8 compiles the loop of a running generator for on-stack replacement but seldom enters that code,
+        // so that the first placements ran in the interpreter (#3401).
+        const placeFrom = ({it, labels, no: itemNo}: typeof runs[0], i: number, asked: boolean) => {
             // (How far each size for each feature is from the zoom of the tile to the next zoom: see `sizeT`.)
             const tz = it.tile.z ?? it.id.z, t = sizeT(L.p.size, tz, tr.zoom), ti = sizeT(L.p.iconSize, tz, tr.zoom);
-            for (const l of labels) {
-                if (pause && ++count % PAUSE_EVERY === 0 && pause()) yield;
+            for (; i < labels.length; i++, asked = false) {
+                const l = labels[i];
+                if (!asked && pause && ++count % PAUSE_EVERY === 0 && pause()) return i;
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
                 const lift = liftOf(tr, it.id, l), [ax, ay, depth] = tr.projectTile(it.id, l.x, l.y, lift);
                 // (`ox` and `oy`: how far the anchor is outside the grown view.)
@@ -1118,7 +1123,9 @@ export function* placing(
                 keys.set(key, same + 1);
                 out.push({x: tx, y: ty, angle: textAngle, frame, size, shaped: textBox ? shaped : null, src: l, icon, key: same ? key + '#' + same : key, layer: L.id, tile: it.id, ax, ay, depth, opacity: 1, justify, alpha, anchor, fixedSize: fixed || undefined, tt: textBox ? tt : undefined, boxes: textBox ? [textBox] : undefined, iconBox: iconBox ?? undefined});
             }
-        }
+            return i;
+        };
+        for (const r of runs) for (let i = placeFrom(r, 0, false); i < r.labels.length; i = placeFrom(r, i, true)) yield;
         if (drawByY && out.length - first > 1) {
             const mine = out.splice(first).sort((a, b) => byY(a.src, b.src));
             for (const p of mine) out.push(p);
