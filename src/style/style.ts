@@ -194,13 +194,15 @@ export interface SSROverrides {
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
     /**
-     * Drop vertices closer together than this many pixels (default 0.6), or on a `hillshade` layer, the size of one shaded
-     * pixel in pixels of the view (default 1; 3 in `renderFirstView`). With `3`, a tile of 256 pixels that covers 256 pixels
-     * of the view is shaded at 86 pixels, which makes its image about a seventh of the size of `1` and blurs the relief.
+     * Drop vertices closer than this many pixels (default 0.6; in `renderFirstView` 3 for fills and 2 for lines), or the
+     * size of a shaded pixel on a `hillshade` layer (default 1; 3 in `renderFirstView`). Fills include fill-extrusion
+     * layers. With `3`, a tile of 256 pixels that covers 256 pixels of the view is shaded at 86 pixels, which makes its
+     * image about a seventh of the size of `1` and blurs the relief.
      */
     simplify?: number;
     /**
-     * Drop features smaller than this many pixels (default 0.8). The tiles cut a road into many short pieces, and each
+     * Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion
+     * layers). The tiles cut a road into many short pieces, and each
      * piece is tested on its own, so a large value on a line layer leaves gaps in the roads; keep it to a few pixels there.
      */
     minSize?: number;
