@@ -11,7 +11,7 @@ const {transformSync} = createRequire(import.meta.url)('esbuild');
 // The names that the module for Nuxt (src/nuxt.ts) registers: the components, and the controls as <name>Control.
 const nuxtModule = readFileSync(path.resolve(import.meta.dirname, '../src/nuxt.ts'), 'utf8');
 const nuxtList = pattern => [...(nuxtModule.match(pattern)?.[1] ?? '').matchAll(/'(\w+)'/g)].map(m => m[1]);
-export const nuxtComponents = new Set(nuxtList(/for \(const name of \[([^\]]*)\]\) addComponent/).flatMap(n => [n, 'Lazy' + n]));
+export const nuxtComponents = new Set([...nuxtList(/for \(const name of \[([^\]]*)\]\) addComponent/), ...[...nuxtModule.matchAll(/addComponent\(\{name: '(\w+)'/g)].map(m => m[1])].flatMap(n => [n, 'Lazy' + n]));
 export const nuxtControls = new Set(nuxtList(/addImports\(\[([^\]]*)\]\.map\(name => \(\{name, as: name \+ 'Control'/).map(n => n + 'Control'));
 // What Nuxt imports into a page by itself: the API of Vue, and the composables and the controls of the module.
 const nuxtImports = new Set([...Object.keys(await import('vue')), ...nuxtList(/addImports\(\[([^\]]*)\]\.map\(name => \(\{name, from: vue/), ...nuxtControls]);

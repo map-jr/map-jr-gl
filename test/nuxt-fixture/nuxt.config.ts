@@ -7,8 +7,12 @@ export default defineNuxtConfig({
   modules: ['@map-jr/map-jr-gl/nuxt'],
   ...(cache === 'on' && {mapJr: {cache: true, preload}}),
   ...(!cache && preload && {mapJr: {preload}}),
-  ...(cache === 'broken' && {mapJr: {cache: {base: 'broken'}}, nitro: {storage: {broken: {driver: 'http', base: 'http://127.0.0.1:9/'}}}}),
+  ...(cache === 'broken' && {mapJr: {cache: {base: 'broken'}}}),
   compatibilityDate: '2025-01-01',
   devtools: {enabled: false},
   telemetry: false,
+  // The origin of the style and the tile of the page /image (NUXT_PUBLIC_FIXTURE).
+  runtimeConfig: {public: {fixture: ''}},
+  // The run of `nuxt generate` in the check prerenders the page /image, and the page adds its images.
+  nitro: {prerender: {routes: process.env.FIXTURE_GENERATE ? ['/image'] : []}, ...(cache === 'broken' && {storage: {broken: {driver: 'http', base: 'http://127.0.0.1:9/'}}})},
 });

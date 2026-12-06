@@ -8,15 +8,20 @@ register('data:text/javascript,' + encodeURIComponent(
 const {calls} = await import(fake);
 const mod = (await import('../../src/nuxt.ts')).default;
 
-// (A fake `nuxt` keeps the functions that the module gives to its hooks.)
-const hooks: Record<string, Function> = {};
-const hook = (name: string, fn: Function) => { hooks[name] = fn; };
+const hook = () => {};
+/** The Nitro config that the module makes: a fake `nuxt` runs the setup, and the functions that it gives to the hook `nitro:config` fill the config. */
+const nitroConfig = () => {
+    const handlers: Function[] = [], config: any = {};
+    mod.setup({}, {options: {}, hook: (name: string, fn: Function) => { if (name === 'nitro:config') handlers.push(fn); }});
+    for (const fn of handlers) fn(config);
+    return config;
+};
 const nuxt = {options: {vite: {optimizeDeps: {exclude: ['other']}}}, hook};
 mod.setup({}, nuxt);
 
 test('components and composables are registered by package specifier', () => {
     assert.deepEqual(calls.components.map((c: any) => [c.name, c.filePath]),
-        [['MapJr', '@map-jr/map-jr-gl/vue'], ['MapOverlay', '@map-jr/map-jr-gl/vue'], ['MapImage', '@map-jr/map-jr-gl/vue']]);
+        [['MapJr', '@map-jr/map-jr-gl/vue'], ['MapOverlay', '@map-jr/map-jr-gl/vue'], ['MapImage', '@map-jr/map-jr-gl/vue'], ['MapJrImage', '@map-jr/map-jr-gl/nuxt-image']]);
     for (const i of calls.imports) assert.match(i.from, /^@map-jr\/map-jr-gl\/(vue|controls)$/);
     assert.ok(calls.imports.some((i: any) => i.as === 'navigationControl' && i.from === '@map-jr/map-jr-gl/controls'));
 });
@@ -68,18 +73,21 @@ const withCache = (options: Record<string, unknown>, config: any = {}) => {
     return {warnings, plugins: calls.plugins.slice(plugins), config};
 };
 
+/** The Nitro plugins of the cache in a Nitro config. */
+const cachePlugins = (config: any): string[] => (config.plugins ?? []).filter((p: string) => /nuxt-cache\.js$/.test(p));
+
 test('cache: off by default; with true, a Nitro plugin, a server plugin of the Vue app and an LRU on the base "map-jr" (#3393)', () => {
     const off = withCache({});
     assert.equal(off.plugins.length, 0);
-    assert.equal(off.config.plugins, undefined);
+    // (The Nitro plugin of <MapJrImage> is always there, #3395.)
+    assert.deepEqual(cachePlugins(off.config), []);
     const {warnings, plugins, config} = withCache({cache: true});
     assert.deepEqual(warnings, []);
     assert.equal(plugins.length, 1);
     assert.equal(plugins[0].mode, 'server');
     assert.match(plugins[0].getContents(), /app\.vueApp\.provide\('map-jr-gl:fetch', f\)/);
-    assert.equal(config.plugins.length, 1);
-    assert.match(config.plugins[0], /nuxt-cache\.js$/);
-    assert.ok(config.externals.inline.includes(config.plugins[0]));
+    assert.equal(cachePlugins(config).length, 1);
+    assert.ok(config.externals.inline.includes(cachePlugins(config)[0]));
     assert.deepEqual(config.storage['map-jr'], {driver: 'lru-cache', maxSize: 64 * 1024 * 1024});
     assert.equal(config.virtual['#map-jr-gl/cache-options'], 'export default {"maxAge":3600,"swr":true,"base":"map-jr","tiles":false};');
 });
@@ -99,7 +107,7 @@ test('cache: a value that the module does not take turns the cache off with a wa
         assert.equal(warnings.length, 1, option);
         assert.ok(warnings[0].startsWith(`[map-jr-gl] E13393 nuxt.config: the option "${option}" of the module @map-jr/map-jr-gl/nuxt is ${given}, so the module does not cache.`), warnings[0]);
         assert.equal(plugins.length, 0);
-        assert.equal(config.plugins, undefined);
+        assert.deepEqual(cachePlugins(config), []);
     }
 });
 
@@ -130,9 +138,8 @@ test('the production file dist/nuxt.js prints the short form of the warning in N
 });
 
 test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takumi-rs/wasm on an edge preset (#3392)', () => {
-    const config: any = {};
-    hooks['nitro:config'](config);
-    assert.equal(config.modules.length, 1);
+    const config = nitroConfig();
+    assert.equal(config.modules.length, 2);
     assert.match(config.typescript.tsConfig.compilerOptions.paths['#map-jr-gl/rasteriser'][0], /types\/nuxt-rasteriser-node\.d\.ts$/);
     const nitro = (preset: string, node: boolean) => {
         const n = {options: {preset, node, experimental: {} as Record<string, unknown>, virtual: {} as Record<string, () => string>}};
@@ -144,6 +151,33 @@ test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takum
     assert.equal(node.wasm, undefined);
     assert.match(edge.code, /^export \{getRasteriser\} from ".*nuxt-rasteriser-wasm\.js";$/);
     assert.equal(edge.wasm, true);
+});
+
+test('<MapJrImage> adds its Nitro plugin, the route /_map-jr/** and a rasterizer that rejects at run time when Takumi is missing (#3395)', async () => {
+    const config = nitroConfig();
+    assert.ok(config.plugins.some((p: string) => /nuxt-image-server\.js$/.test(p)));
+    assert.deepEqual(config.handlers.map((h: any) => [h.route, /nuxt-image-route\.js$/.test(h.handler)]), [['/_map-jr/**', true]]);
+    const n = {options: {preset: 'node-server', node: true, experimental: {}, virtual: {} as Record<string, () => string>}};
+    for (const m of config.modules) m(n);
+    const virtual = n.options.virtual;
+    assert.equal(virtual['#map-jr-gl/image-rasteriser'](), virtual['#map-jr-gl/rasteriser']());
+    // Without the package: the build goes on, and the route rejects with E3392.
+    virtual['#map-jr-gl/rasteriser'] = () => { throw new Error('[map-jr-gl] E3392 missing'); };
+    const code = virtual['#map-jr-gl/image-rasteriser']();
+    const {getRasteriser} = await import('data:text/javascript,' + encodeURIComponent(code));
+    await assert.rejects(getRasteriser(), /E3392 missing/);
+});
+
+test('the hash of <MapJrImage> does not depend on the order of keys or on fields that are null (#3395)', async () => {
+    const {imageKey, imagePath} = await import('../../src/nuxt-image-key.ts');
+    const entry = (description: Record<string, unknown>) => ({description, width: 800, height: 500, format: 'jpeg' as const, quality: 75, pixelRatios: [1, 2]});
+    const a = imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 3}}));
+    assert.match(a, /^[0-9a-f]{16}$/);
+    assert.equal(imageKey(entry({initialView: {zoom: 3, center: [1, 2]}, sources: null, style: 's'})), a);
+    assert.notEqual(imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 4}})), a);
+    assert.notEqual(imageKey({...entry({style: 's', initialView: {center: [1, 2], zoom: 3}}), width: 801}), a);
+    assert.equal(imagePath(a, 'jpeg', 1), `/_map-jr/${a}.jpg`);
+    assert.equal(imagePath(a, 'png', 2), `/_map-jr/${a}-2x.png`);
 });
 
 test('cache: a request with a Range header is never cached, with tiles true as well (#3393)', async () => {
