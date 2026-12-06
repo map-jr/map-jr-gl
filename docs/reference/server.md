@@ -400,10 +400,11 @@ is one still frame in which every tile has arrived.
 
 The render draws `background-pattern`, `fill-pattern` and `fill-extrusion-pattern` (the footprint) as an SVG `<pattern>` of the
 image of the sprite or of `images`. As in the map, the image repeats at its size divided by its `pixelRatio` in pixels of the
-world at the whole zoom below the zoom of the render, from the corner of the world. The render applies the opacity of the layer
-and ignores its color, except for an image of the sprite that is a distance field (`sdf: true`), which a `fill-pattern` draws in
-its `fill-color`. A pattern whose image the sprite and `images` do not have draws nothing, as in the map. These cases differ
-from the map:
+world at the whole zoom below the zoom of the render, from the corner of the world.
+
+The render applies the opacity of the layer and ignores its color, except for an image of the sprite that is a distance field
+(`sdf: true`), which a `fill-pattern` draws in its `fill-color`. A pattern whose image the sprite and `images` do not have draws
+nothing, as in the map. These cases differ from the map:
 
 - In a view with `pitch`, on the globe or on 3D terrain, the pattern of each tile is the affine map of the ground at the point of
   the tile nearest to the center of the view, and not the perspective of the map. The size of the image changes from tile to
