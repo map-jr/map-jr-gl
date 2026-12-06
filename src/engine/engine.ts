@@ -1321,7 +1321,7 @@ export class Engine {
                 // (The code is in the part of the queries, which the tile workers do not need for it.)
                 part('query').then(m => m.queryElevation.call(this, c)).then(value => this.emit({type: 'result', id: c.id, value}), err => this.emit({type: 'result', id: c.id, error: String(err.message)}));
                 return;
-            case 'repaint': break;
+            case 'repaint': this.repaintAsked = true; break;
             case 'destroy':
                 this.lost = this.removed = true; clearTimeout(this.wakeTimer);
                 this.atlas.setGlyphs(); // (and a glyph file that failed is not requested again)
@@ -1440,6 +1440,9 @@ export class Engine {
     }
     /** The `idle` of the last frame, waiting for the next animation frame of the worker (see `frame`). */
     private idleSend?: () => void;
+    /** A `repaint` of the page came since the last frame, and the count of frames in a row that one asked for (see `frame`). */
+    private repaintAsked = false;
+    private repaintRun = 0;
 
     /** Advances camera animations; returns true while any is still running. */
     private animate(now: number): boolean {
@@ -1926,6 +1929,7 @@ export class Engine {
         const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), skipPre = this.skipPreFrame;
         this.skipPreFrame = false;
         this.served = this.wants;
+        this.repaintRun = this.repaintAsked ? this.repaintRun + 1 : 0; this.repaintAsked = false;
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960.)
         if (this.transitionEnd && began >= this.transitionEnd) { this.transitionEnd = 0; for (const l of this.layers) for (const k in l.p) l.p[k] = (l.p[k] as any).to ?? l.p[k]; }
         compileFor(this.states); // (the light of the style is compiled when it is drawn)
@@ -2448,17 +2452,20 @@ export class Engine {
         }
         // In a worker, the frame of the `OffscreenCanvas` reaches the page after this task, and on a loaded machine one
         // frame of the page later still (#555). The next animation frame of the worker starts once this frame has gone
-        // to the page, so `idle` goes then: from the next frame that the engine has asked for, or else from an animation
-        // frame that is asked for 34 ms later; a hidden page runs no frames, so a timer sends it too.
-        // (The animation frame is not asked for at once: in WebKit, a worker with an animation frame waiting runs it
-        // before the message of the page that came in the same frame, and a `triggerRepaint()` of each frame of the page
-        // then draws in the frame after, so that about one frame in six is lost; #3172. 34 ms is two frames at 60 Hz.)
+        // to the page, so `idle` goes then, or from the next frame that the engine asks for before it; a hidden page runs
+        // no frames, so a timer sends it too.
+        // While the page asks for a repaint in each of its frames (`triggerRepaint()` in a loop; this frame and the one
+        // before), the animation frame is asked for 34 ms later, two frames at 60 Hz: in WebKit, a worker with an animation
+        // frame waiting runs it before the message of the page that came in the same frame, which then draws in the frame
+        // after, so that about one frame in six is lost (#3172). Other frames do not wait: the 34 ms made each `idle` come
+        // 35 to 40 ms later and a hover with feature state 2.4 times as slow (#3477).
         if (idle && !this.wasIdle) {
             if (typeof document !== 'undefined' && !this.inResize) this.emit({type: 'idle', seq: this.seq});
             else {
                 const seq = this.seq;
                 const send = this.idleSend = () => { if (this.idleSend === send) { this.idleSend = undefined; if (this.wasIdle && seq === this.seq) this.emit({type: 'idle', seq}); } };
-                setTimeout(() => { if (this.idleSend === send && this.wasIdle) raf(send); }, 34); setTimeout(send, 100);
+                if (this.repaintRun > 1) setTimeout(() => { if (this.idleSend === send && this.wasIdle) raf(send); }, 34); else raf(send);
+                setTimeout(send, 100);
             }
         }
         // (`busy` first: the two extra frames below run no `render()` of images, and a busy frame must; #2279.)
