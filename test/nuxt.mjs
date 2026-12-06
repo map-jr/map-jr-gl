@@ -47,17 +47,33 @@ const renderTwice = async origin => {
     }
     return {style: counts['/style.json'] ?? 0, tiles: counts['/tiles'] ?? 0, times, svg};
 };
+/** Asks the system for a free port. The port is above 32767, where fetch blocks none: it refuses ports such as 4190 with "bad port" (#3442). */
+const freePort = () => new Promise((resolve, reject) => {
+    const probe = createServer().once('error', reject).listen(0, '127.0.0.1', () => { const {port} = probe.address(); probe.close(() => resolve(port)); });
+});
+/** Starts the server of the application on a free port. It rejects when the server does not answer with a success status in 30 s or exits first. */
+const serve = async (env = {}) => {
+    const port = await freePort(), origin = `http://127.0.0.1:${port}`;
+    const child = spawn('node', ['.output/server/index.mjs'], {cwd: app, env: {...process.env, ...env, PORT: String(port), HOST: '127.0.0.1'}, stdio: ['ignore', 'pipe', 'pipe']});
+    let output = '', exited = null;
+    child.stdout.on('data', d => { output += d; });
+    child.stderr.on('data', d => { output += d; });
+    child.on('exit', (code, signal) => { exited = `code ${code ?? signal}`; });
+    const server = {origin, output: () => output, stop: () => child.kill()};
+    let last = 'no response';
+    for (let i = 0; i < 60 && !exited; i++) {
+        const res = await fetch(origin + '/').catch(e => { last = `${e.message}${e.cause ? ` (${e.cause.message ?? e.cause.code})` : ''}`; });
+        if (res?.ok) { server.html = await res.text(); return server; }
+        if (res) last = `status ${res.status}`;
+        await new Promise(r => setTimeout(r, 500));
+    }
+    server.stop();
+    throw new Error(`the server of the application did not answer at ${origin}/ within 30 s (${exited ? `it exited with ${exited}` : last}). Output:\n${output.slice(-1000)}`);
+};
 /** Builds the application with the environment `env`, starts its server and waits until it answers. */
 const start = async env => {
     run('npx', ['nuxt', 'build'], app, {...process.env, ...env});
-    const port = 3000 + Math.floor(Math.random() * 2000);
-    const child = spawn('node', ['.output/server/index.mjs'], {cwd: app, env: {...process.env, PORT: String(port), HOST: '127.0.0.1'}, stdio: ['ignore', 'pipe', 'pipe']});
-    let output = '';
-    child.stdout.on('data', d => { output += d; });
-    child.stderr.on('data', d => { output += d; });
-    const origin = `http://127.0.0.1:${port}`;
-    for (let i = 0; i < 60 && !await fetch(origin + '/').then(r => r.ok, () => false); i++) await new Promise(r => setTimeout(r, 500));
-    return {origin, output: () => output, stop: () => child.kill()};
+    return serve();
 };
 
 run('pnpm', ['pack', '--pack-destination', work], root);
@@ -69,16 +85,11 @@ writeFileSync(path.join(app, '.npmrc'), 'fund=false\naudit=false\n');
 run('npm', ['install', '--no-package-lock', 'nuxt@^4', 'vue@^3', '@takumi-rs/core@^2.20.0', tarball], app);
 run('npx', ['nuxt', 'build'], app);
 
-const port = 3000 + Math.floor(Math.random() * 2000);
-const server = spawn('node', ['.output/server/index.mjs'], {cwd: app, env: {...process.env, PORT: String(port), HOST: '127.0.0.1'}, stdio: 'inherit'});
-const origin = `http://127.0.0.1:${port}`;
-let browser;
+let server, origin, browser;
 try {
-    let html = '';
-    for (let i = 0; i < 60 && !html; i++) {
-        html = await fetch(origin + '/').then(r => r.ok ? r.text() : '', () => '');
-        if (!html) await new Promise(r => setTimeout(r, 500));
-    }
+    server = await serve();
+    origin = server.origin;
+    const html = server.html;
     check('server render: the page has the element of the map', html.includes('class="map-jr-vue"'), html.slice(0, 120));
     check('server render: the page does not have the loaded state', html.includes('waiting'));
     {
@@ -123,7 +134,7 @@ try {
     check('run', false, e.stack);
 } finally {
     await browser?.close();
-    server.kill();
+    server?.stop();
 }
 
 // The cache of the server render (#3393). With `cache: true`, the second render takes the style from the LRU that the module
