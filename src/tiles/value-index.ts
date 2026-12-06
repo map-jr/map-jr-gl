@@ -5,7 +5,9 @@ import {isExpressionFilter} from '../style/expr.ts';
 /** A property and the values of it that a filter wants (see `filterOnly`). */
 export interface Only { key: string; values: (string | number | boolean)[] }
 /** The places of the features of a source layer, by the layer, a property and its value (see `places`). */
-export type ValueIndex = Map<object, Map<string, Map<unknown, number[]>>>;
+export type ValueIndex = Map<object, Map<string, Map<unknown, Uint32Array>>>;
+
+const NONE = new Uint32Array(0);
 
 /**
  * A property of which a feature must have one of a few values to pass the filter, when the filter says so plainly:
@@ -55,17 +57,31 @@ export function filterOnly(filter: any): Only | null {
  * layer whose filter wants some values of a property runs its filter for these features only. (Each of about 25
  * layers of roads ran its filter for every road of the tile.) `byValue` is of one build of a tile.
  */
-export function places(byValue: ValueIndex, vl: {features: {properties: Record<string, unknown>}[]}, only: Only): number[] {
+export function places(byValue: ValueIndex, vl: {features: {properties: Record<string, unknown>}[]}, only: Only): Uint32Array {
     let keys = byValue.get(vl);
     if (!keys) byValue.set(vl, keys = new Map());
     let index = keys.get(only.key);
     if (!index) {
+        // (The places of all the values are one array, in the order of the values and then of the tile, and each value has
+        // its part of it, not a list of its own that grows by `push`, #3362.)
+        const fs = vl.features, slots = new Map<unknown, number>(), slot = new Uint32Array(fs.length), at: number[] = [0];
+        for (let i = 0; i < fs.length; i++) {
+            const v = fs[i].properties[only.key];
+            let s = slots.get(v);
+            if (s === undefined) { slots.set(v, s = at.length - 1); at.push(0); }
+            slot[i] = s; at[s + 1]++;
+        }
+        for (let s = 1; s < at.length; s++) at[s] += at[s - 1];
+        const all = new Uint32Array(fs.length), next = at.slice();
+        for (let i = 0; i < fs.length; i++) all[next[slot[i]]++] = i;
         keys.set(only.key, index = new Map());
-        const fs = vl.features;
-        for (let i = 0; i < fs.length; i++) { const v = fs[i].properties[only.key], list = index.get(v); if (list) list.push(i); else index.set(v, [i]); }
+        for (const [v, s] of slots) index.set(v, all.subarray(at[s], at[s + 1]));
     }
-    if (only.values.length === 1) return index.get(only.values[0]) ?? [];
-    const out: number[] = [];
-    for (const v of only.values) { const list = index.get(v); if (list) for (let i = 0; i < list.length; i++) out.push(list[i]); }
-    return out.sort((a, b) => a - b);
+    if (only.values.length === 1) return index.get(only.values[0]) ?? NONE;
+    let n = 0;
+    for (const v of only.values) n += index.get(v)?.length ?? 0;
+    const out = new Uint32Array(n);
+    n = 0;
+    for (const v of only.values) { const list = index.get(v); if (list) { out.set(list, n); n += list.length; } }
+    return out.sort();
 }
