@@ -118,6 +118,7 @@ for (const weight of [400, 700]) cpSync(path.join(app, `node_modules/@fontsource
 
 // The style and the one vector tile of the page /image (<MapJrImage>, #3395): the server render fetches them from here, not from the internet.
 const imageFixture = createServer((req, res) => {
+    res.setHeader('access-control-allow-origin', '*'); // (the map of the page, #3445, fetches the style from the page's origin)
     if (req.url === '/style.json') {
         res.setHeader('content-type', 'application/json');
         res.end(JSON.stringify({version: 8, sources: {t: {type: 'vector', tiles: [`http://127.0.0.1:${imageFixture.address().port}/tiles/{z}/{x}/{y}.pbf`], minzoom: 14, maxzoom: 14,
@@ -138,6 +139,10 @@ const fixtureEnv = {...process.env, NUXT_PUBLIC_FIXTURE: `http://127.0.0.1:${ima
         for (const mark of ['takumi', 'renderToImage', 'map-jr-image"', 'x-nitro-prerender', 'E3243']) if (code.includes(mark)) found.push(`${f}: ${mark}`);
     }
     check('client build: no file of the browser has the server renderer, Takumi or the image registry', found.length === 0, found.join(', '));
+    // The component of <MapJrImage> has no code of the map: that is a chunk that the page loads with import() only when the route does not know a hash (#3445).
+    const component = readdirSync(dir).filter(f => f.endsWith('.js')).filter(f => readFileSync(path.join(dir, f), 'utf8').includes('map-jr-image'));
+    const mapCode = component.filter(f => /webgl2|createShader/.test(readFileSync(path.join(dir, f), 'utf8')));
+    check('client build: the file of <MapJrImage> has no code of the map', component.length > 0 && mapCode.length === 0, `${component.join(', ')} | with map code: ${mapCode.join(', ')}`);
 }
 
 let server, origin, browser, fontImages;
@@ -236,6 +241,30 @@ try {
         const caption = await page.evaluate(() => document.querySelector('figure.map-jr-image figcaption')?.textContent);
         check('MapJrImage browser: the image loads from the route, and the attribution stays without the script tag', !!loaded && caption === '© Fixture tilesalert(1)', `${loaded} | ${caption}`);
         check('MapJrImage browser: no error and no hydration warning', errors.length === 0, errors.join(' | '));
+        await page.close();
+    }
+    {
+        // A navigation in the application to a page whose image no server render registered (#3445): the route answers 404 for its hash,
+        // so the component loads the map on demand and draws it with `interactive: false` in a box of the size of the image.
+        const page = await browser.newPage(), errors = [], answers = [], files = [];
+        page.on('pageerror', e => errors.push(e.message));
+        page.on('console', m => { if (/map-jr-gl/i.test(m.text()) && /warn|error/.test(m.type())) errors.push(m.text().split('\n')[0]); });
+        page.on('response', r => { if (r.url().includes('/_map-jr/') && !r.url().endsWith('.json')) answers.push(`${r.status()} ${r.url()}`); if (r.url().endsWith('.js')) files.push(r.url()); });
+        await page.goto(origin + '/image-nav');
+        await page.waitForFunction(() => document.getElementById('to-client'), null, {timeout: 60000});
+        const before = files.length;
+        await page.click('#to-client');
+        const drawn = await page.waitForFunction(() => { const c = document.querySelector('figure.map-jr-image canvas'); return c && c.getBoundingClientRect().width > 0; }, null, {timeout: 60000}).then(() => true, () => false);
+        const seen = await page.evaluate(() => {
+            const box = document.querySelector('figure.map-jr-image [role="img"]'), c = document.querySelector('figure.map-jr-image canvas');
+            return {path: location.pathname, img: !!document.querySelector('figure.map-jr-image img'), label: box?.getAttribute('aria-label'), box: box && [Math.round(box.getBoundingClientRect().width), Math.round(box.getBoundingClientRect().height)],
+                canvas: c && [Math.round(c.getBoundingClientRect().width), Math.round(c.getBoundingClientRect().height)], gesture: !!document.querySelector('figure.map-jr-image .map-jr-ctrl-zoom')};
+        });
+        check('MapJrImage navigation: the map replaces the image, in a box of the size of the image with the alt text as its label',
+            drawn && !seen.img && seen.path === '/image-client' && seen.box?.join('x') === '240x180' && seen.canvas?.join('x') === '240x180' && /^Lower Manhattan, drawn/.test(seen.label), JSON.stringify(seen));
+        check('MapJrImage navigation: no request of an image answers 404 (the page requests none)', answers.length === 0, answers.join(' | '));
+        check('MapJrImage navigation: the code of the map is loaded on demand, after the navigation', files.length > before, `${before} files before, ${files.length} after`);
+        check('MapJrImage navigation: no error', errors.length === 0, errors.join(' | '));
         await page.close();
     }
     // Without the option `cache`, each render requests the style and the tiles again.

@@ -335,8 +335,13 @@ Limits:
   an edge preset, an instance does not see what another one has written: mount the storage on a shared driver there,
   such as Redis or Cloudflare KV.
 - When the browser renders the component without a server render, after a navigation in the application or after a
-  change of a prop, the image shows only if a server render has written the same options before. Otherwise the route
-  answers 404. The component reads the attribution from `/_map-jr/<hash>.json` then.
+  change of a prop, the route knows the hash only if a server render has written the same options before. The component
+  asks `/_map-jr/<hash>.json` first, and it sets no `src` on the `<img>` before the answer, so that no broken image shows.
+  - When the route answers 404, the component loads `@map-jr/map-jr-gl/vue` with `import()` and draws the same
+    description as a map with `interactive: false` (no gesture) in a box of the same width and height.
+  - The box has `role="img"` and `alt` as its `aria-label`, and the attribution is the one that the map draws.
+  - The map code is a chunk of its own, which a page loads only for this case.
+  - No request makes the server render an unregistered map.
 - When the package of Takumi for the preset is missing, the application builds, and the route answers with the error
   [E3392](messages.md#e3392). When the render of the attribution fails, the page shows the image without it and the
   server prints [E23395](messages.md#e23395).
