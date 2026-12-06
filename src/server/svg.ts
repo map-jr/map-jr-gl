@@ -4,7 +4,7 @@ import {type Batch, type TileImage, type TileIR, LINE_CAPS, batchedLayer, batche
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
-import {lineMiddle, BASELINE, EM, type ShapedLine, type Glyph} from '../labels/text.ts';
+import {lineMiddle, BASELINE, EM, UPRIGHT, type ShapedLine, type Glyph} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
 import {cutGlobe, disc, halo, horizonOf, onGlobe} from './horizon.ts';
@@ -586,6 +586,15 @@ export function svgParts(s: SVGScene): SVGParts {
                         const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
                         if (name === undefined || ch.length !== 1) {
                             const at = gs ? look(gs[j]) : '';
+                            // A letter that the map stands upright and that the browser would lay on its side in a vertical run
+                            // (Latin, digits) is a horizontal <text> of its own, centered in the column on the baseline of its
+                            // square of one em, as the map draws it (see `columns` in gl.ts; #3389).
+                            if (col.up[j] && !UPRIGHT.test(ch)) {
+                                flush();
+                                const sc = gs?.[j].scale ?? 1, y = top + (col.at[j] + (10 + EM * BASELINE) * sc - (27.5 - EM) * (sc - 1)) * k;
+                                body.push(`<text x="${num(cx)}" y="${num(y)}"${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
+                                return;
+                            }
                             if (at !== cur) { flush(); cur = at; }
                             if (!run) from = j;
                             run += ch;
