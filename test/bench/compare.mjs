@@ -185,14 +185,14 @@ const scenarios = [
             m.addLayer({id: 'pts', type: 'circle', source: 'pts', paint: {'circle-radius': 4, 'circle-color': '#d1495b'}});
             await first;
             // (A frame counts when a tile of the source arrived since the last counted one. With the frame rate unlimited,
-            // Chromium holds a frame that draws nothing to about 17 ms, so the count of all frames scores a build that
-            // skips such frames as slower: #3478.)
+            // Chromium holds a frame that draws nothing to about 17 ms, so a count of all frames, or a loop that waits for
+            // a frame of the page, scores a build that skips such frames as slower: #3478. The loop yields with a timer.)
             const data = Array.from({length: 8}, (_, i) => B.points(5000, i + 1)), r = B.record(m), end = performance.now() + 2000, stamps = [];
             let idle, fresh = false;
             const onData = e => { if (e.sourceId === 'pts' && e.tile) fresh = true; }, onRender = () => { if (fresh) { fresh = false; stamps.push(performance.now()); } };
             m.on('sourcedata', onData); m.on('render', onRender);
             const t0 = performance.now();
-            for (let i = 0; performance.now() < end; i++) { idle = B.idle(m, 30000); m.getSource('pts').setData(data[i % 8]); await B.frame(); }
+            for (let i = 0; performance.now() < end; i++) { idle = B.idle(m, 30000); m.getSource('pts').setData(data[i % 8]); await B.sleep(0); }
             const out = r.stop(), t = performance.now(), gaps = stamps.slice(1).map((s, i) => s - stamps[i]);
             m.off('sourcedata', onData); m.off('render', onRender);
             return {...out, fps: stamps.length / (t - t0) * 1000, gap95: gaps.length ? gaps.slice().sort((a, b) => a - b)[Math.min(gaps.length - 1, Math.floor(0.95 * gaps.length))] : 0, worst: gaps.length ? Math.max(...gaps) : 0, last: Math.max(0, await idle - t)};
