@@ -239,8 +239,7 @@ const groundIcon = (L: CompiledLayer, f: Feature, z: number) => { const pitch = 
  * there, as in MapLibre GL JS, where each box belongs to the one feature that made it: the tile and the place of the
  * feature in the tile are the same (`LabelSrc.at`). A feature without a shown label is not found, as is a feature with no icon and no text (#2688), except in these cases:
  * - a polygon whose label lies in it with its text (#1969);
- * - a polygon with an icon and no text;
- * - an icon without text that may overlap, which the tiles can draw apart from the labels, on its own box.
+ * - an icon without text at a point that may overlap, which the tiles can draw apart from the labels, on its own box.
  */
 function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], shown: Shown[]): boolean {
     const own = shown.filter(t => t.of === q.at), tr = this.tr, z = tr.zoom, g = q.geometry, f: Feature = {type: 1, id: q.id, properties: q.properties};
@@ -260,12 +259,9 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     const field = String(L.p.field.eval(z, f) ?? ''), text = L.p.field.tokens ? field.replace(/\{([^}]+)\}/g, (_, k) => f.properties[k] ?? '') : field;
     const name = pickImage(String(L.p.icon.eval(z, f) ?? ''), n => imageNamed.call(this, n.split(VARIANT)[0])).split(VARIANT)[0];
     const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => f.properties[k] ?? '') : name).trim());
-    if (!points) {
-        // (A line with an icon is found only on its shown labels, as in MapLibre GL JS: #2243.)
-        if (!g || !image && !text) return false;
-        if (image && (g.type === 'LineString' || g.type === 'MultiLineString')) return false;
-        return image || !text ? true : labelInPolygon.call(this, g, box, shown, text.toLowerCase().replace(/\s/g, ''));
-    }
+    // (A line or a polygon with an icon and no text is found only on its shown labels, as in MapLibre GL JS: its icon is always
+    // placed among the labels (see `batchedIcon`). #2243, #3509.)
+    if (!points) return !!g && !!text && labelInPolygon.call(this, g, box, shown, text.toLowerCase().replace(/\s/g, ''));
     // (A label that collision hid is not found, as in MapLibre GL JS: #1968, #2181.)
     if (!image && !text) return false;
     if (text || !overlaps(L.p.iconOverlapMode.eval(z, f), L.p.iconOverlap.eval(z, f))) return false;

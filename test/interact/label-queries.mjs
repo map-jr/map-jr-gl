@@ -261,6 +261,30 @@ export default async function labelQueries({page, mode}) {
         });
         check('[main] queryRenderedFeatures does not find a feature of a symbol layer that has no icon and no text, with both renderers (#2688)',
             ['main', 'worker'].every(r => textless[r].join() === '0,0,0,1'), JSON.stringify(textless));
+        // A polygon of a symbol layer with an icon and no text is found on the box of its icon (32 pixels and the padding of 2) and
+        // not elsewhere in it, as in MapLibre GL JS, also where it lies in two tiles (the equator divides it at zoom 2). Of two
+        // small polygons whose icons collide, the hidden one is not found; with `icon-allow-overlap` both are shown and found (#3509).
+        // (The values: the middle, 10 and 30 pixels right of it, a corner of the large polygon, and the middle of the two small ones.)
+        const iconPolygon = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const out = {};
+            for (const renderer of ['main', 'worker']) for (const overlap of [false, true]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
+                const square = (x0, x1) => ({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x0, -10], [x1, -10], [x1, 10], [x0, 10], [x0, -10]]]}});
+                const m = new mod.Map({container: el, renderer, center: [45, 0], zoom: 2, attributionControl: false, fadeDuration: 0, style: {version: 8,
+                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features: [square(35, 55), square(10, 10.5), square(10.2, 10.7)]}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'icon-image': 'sq', 'icon-allow-overlap': overlap}}]}});
+                m.addImage('sq', {width: 32, height: 32, data: new Uint8Array(32 * 32 * 4).fill(255)});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+                const c = m.project([45, 0]), corner = m.project([37, 8]), pair = m.project([10.35, 0]);
+                const ask = async p => (await m.queryRenderedFeatures(p, {layers: ['t']})).length;
+                out[`${renderer}${overlap ? '-overlap' : ''}`] = [await ask([c.x, c.y]), await ask([c.x + 10, c.y]), await ask([c.x + 30, c.y]), await ask([corner.x, corner.y]), await ask([pair.x, pair.y])].join();
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        check('[main] queryRenderedFeatures finds a polygon of a symbol layer with an icon and no text only on its icon, with both renderers (#3509)',
+            ['main', 'worker'].every(r => iconPolygon[r] === '1,1,0,0,1' && iconPolygon[`${r}-overlap`] === '1,1,0,0,2'), JSON.stringify(iconPolygon));
         // The same, when the text of the label has a `{name}` token (#2324).
         const tokenLabel = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
