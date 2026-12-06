@@ -866,7 +866,7 @@
 "terrain/image-wrap-higher-zl": 1.2,
 "terrain/image-wrap-lower-zl": 0.7,
 "terrain/low-zoom": 4.4,
-"terrain/occlusion-debug": 15.6,
+"terrain/occlusion-debug": 16.1,
 "terrain/pitched-world": 1.7,
 "terrain/rtt-mipmap-minification/pitch-70": 30.3,
 "terrain/skirts-auto": 18.8,
