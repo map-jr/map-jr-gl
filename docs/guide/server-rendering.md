@@ -506,6 +506,9 @@ await writeFile('manhattan.webp', image);
 The result also has `attribution`, the credits of the sources as a list of HTML strings, as `renderToSVG` returns it.
 The image does not draw them, so show them next to the image in the page or the email.
 
+In Nuxt, the component [`MapJrImage`](../reference/nuxt.md#static-images-mapjrimage) of the module puts such an image
+into a page with its attribution, and the server renders and keeps the image.
+
 On Cloudflare Workers, use the WebAssembly build `@takumi-rs/wasm`, and initialize it once for each instance of the
 Worker. Wrangler imports a `.wasm` file as a `WebAssembly.Module` with its default rules:
 
@@ -705,7 +708,8 @@ page that shows it. Set `fontFamily` to the font of the live map.
 
 The server estimates the width of each label, so where labels are close together it can show a different label than
 the live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
-render. Text in a script that is not Latin needs this.
+render. Text in a script that is not Latin needs this. In Nuxt, the option
+[`image.fonts`](../reference/nuxt.md#fonts-of-the-labels-imagefonts) of the module registers fonts for `MapJrImage`.
 
 ## See also
 

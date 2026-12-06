@@ -8,15 +8,20 @@ register('data:text/javascript,' + encodeURIComponent(
 const {calls} = await import(fake);
 const mod = (await import('../../src/nuxt.ts')).default;
 
-// (A fake `nuxt` keeps the functions that the module gives to its hooks.)
-const hooks: Record<string, Function> = {};
-const hook = (name: string, fn: Function) => { hooks[name] = fn; };
+const hook = () => {};
+/** The Nitro config that the module makes: a fake `nuxt` runs the setup, and the functions that it gives to the hook `nitro:config` fill the config. */
+const nitroConfig = () => {
+    const handlers: Function[] = [], config: any = {};
+    mod.setup({}, {options: {}, hook: (name: string, fn: Function) => { if (name === 'nitro:config') handlers.push(fn); }});
+    for (const fn of handlers) fn(config);
+    return config;
+};
 const nuxt = {options: {vite: {optimizeDeps: {exclude: ['other']}}}, hook};
 mod.setup({}, nuxt);
 
 test('components and composables are registered by package specifier', () => {
     assert.deepEqual(calls.components.map((c: any) => [c.name, c.filePath]),
-        [['MapJr', '@map-jr/map-jr-gl/vue'], ['MapOverlay', '@map-jr/map-jr-gl/vue'], ['MapImage', '@map-jr/map-jr-gl/vue']]);
+        [['MapJr', '@map-jr/map-jr-gl/vue'], ['MapOverlay', '@map-jr/map-jr-gl/vue'], ['MapImage', '@map-jr/map-jr-gl/vue'], ['MapJrImage', '@map-jr/map-jr-gl/nuxt-image']]);
     for (const i of calls.imports) assert.match(i.from, /^@map-jr\/map-jr-gl\/(vue|controls)$/);
     assert.ok(calls.imports.some((i: any) => i.as === 'navigationControl' && i.from === '@map-jr/map-jr-gl/controls'));
 });
@@ -56,7 +61,13 @@ test('options of the module, such as the key mapJr of nuxt.config, give one warn
         mod.setup({style: 'x'}, {options: {}, hook});
     } finally { console.warn = warn; }
     assert.equal(seen.length, 1);
-    assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has the options "cache" and "preload", so it ignores "style"\./);
+    assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has the options "cache", "preload" and "image\.fonts", so it ignores "style"\./);
+    // image.fonts is an option (#3396); another key of image is not.
+    seen.length = 0;
+    console.warn = (...args: unknown[]) => { seen.push(args.join(' ')); };
+    try { mod.setup({image: {fonts: [], size: 1}}, {options: {}, hook}); } finally { console.warn = warn; }
+    assert.equal(seen.length, 1);
+    assert.match(seen[0], /ignores "image\.size"\./);
 });
 
 /** Runs the setup of the module with `options`, and returns the warnings, the plugins of the Vue app and the Nitro config. */
@@ -68,18 +79,21 @@ const withCache = (options: Record<string, unknown>, config: any = {}) => {
     return {warnings, plugins: calls.plugins.slice(plugins), config};
 };
 
+/** The Nitro plugins of the cache in a Nitro config. */
+const cachePlugins = (config: any): string[] => (config.plugins ?? []).filter((p: string) => /nuxt-cache\.js$/.test(p));
+
 test('cache: off by default; with true, a Nitro plugin, a server plugin of the Vue app and an LRU on the base "map-jr" (#3393)', () => {
     const off = withCache({});
     assert.equal(off.plugins.length, 0);
-    assert.equal(off.config.plugins, undefined);
+    // (The Nitro plugin of <MapJrImage> is always there, #3395.)
+    assert.deepEqual(cachePlugins(off.config), []);
     const {warnings, plugins, config} = withCache({cache: true});
     assert.deepEqual(warnings, []);
     assert.equal(plugins.length, 1);
     assert.equal(plugins[0].mode, 'server');
     assert.match(plugins[0].getContents(), /app\.vueApp\.provide\('map-jr-gl:fetch', f\)/);
-    assert.equal(config.plugins.length, 1);
-    assert.match(config.plugins[0], /nuxt-cache\.js$/);
-    assert.ok(config.externals.inline.includes(config.plugins[0]));
+    assert.equal(cachePlugins(config).length, 1);
+    assert.ok(config.externals.inline.includes(cachePlugins(config)[0]));
     assert.deepEqual(config.storage['map-jr'], {driver: 'lru-cache', maxSize: 64 * 1024 * 1024});
     assert.equal(config.virtual['#map-jr-gl/cache-options'], 'export default {"maxAge":3600,"swr":true,"base":"map-jr","tiles":false};');
 });
@@ -99,7 +113,7 @@ test('cache: a value that the module does not take turns the cache off with a wa
         assert.equal(warnings.length, 1, option);
         assert.ok(warnings[0].startsWith(`[map-jr-gl] E13393 nuxt.config: the option "${option}" of the module @map-jr/map-jr-gl/nuxt is ${given}, so the module does not cache.`), warnings[0]);
         assert.equal(plugins.length, 0);
-        assert.equal(config.plugins, undefined);
+        assert.deepEqual(cachePlugins(config), []);
     }
 });
 
@@ -130,9 +144,8 @@ test('the production file dist/nuxt.js prints the short form of the warning in N
 });
 
 test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takumi-rs/wasm on an edge preset (#3392)', () => {
-    const config: any = {};
-    hooks['nitro:config'](config);
-    assert.equal(config.modules.length, 1);
+    const config = nitroConfig();
+    assert.equal(config.modules.length, 2);
     assert.match(config.typescript.tsConfig.compilerOptions.paths['#map-jr-gl/rasteriser'][0], /types\/nuxt-rasteriser-node\.d\.ts$/);
     const nitro = (preset: string, node: boolean) => {
         const n = {options: {preset, node, experimental: {} as Record<string, unknown>, virtual: {} as Record<string, () => string>}};
@@ -144,6 +157,33 @@ test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takum
     assert.equal(node.wasm, undefined);
     assert.match(edge.code, /^export \{getRasteriser\} from ".*nuxt-rasteriser-wasm\.js";$/);
     assert.equal(edge.wasm, true);
+});
+
+test('<MapJrImage> adds its Nitro plugin, the route /_map-jr/** and a rasterizer that rejects at run time when Takumi is missing (#3395)', async () => {
+    const config = nitroConfig();
+    assert.ok(config.plugins.some((p: string) => /nuxt-image-server\.js$/.test(p)));
+    assert.deepEqual(config.handlers.map((h: any) => [h.route, /nuxt-image-route\.js$/.test(h.handler)]), [['/_map-jr/**', true]]);
+    const n = {options: {preset: 'node-server', node: true, experimental: {}, virtual: {} as Record<string, () => string>}};
+    for (const m of config.modules) m(n);
+    const virtual = n.options.virtual;
+    assert.equal(virtual['#map-jr-gl/image-rasteriser'](), virtual['#map-jr-gl/rasteriser']());
+    // Without the package: the build goes on, and the route rejects with E3392.
+    virtual['#map-jr-gl/rasteriser'] = () => { throw new Error('[map-jr-gl] E3392 missing'); };
+    const code = virtual['#map-jr-gl/image-rasteriser']();
+    const {getRasteriser} = await import('data:text/javascript,' + encodeURIComponent(code));
+    await assert.rejects(getRasteriser(), /E3392 missing/);
+});
+
+test('the hash of <MapJrImage> does not depend on the order of keys or on fields that are null (#3395)', async () => {
+    const {imageKey, imagePath} = await import('../../src/nuxt-image-key.ts');
+    const entry = (description: Record<string, unknown>) => ({description, width: 800, height: 500, format: 'jpeg' as const, quality: 75, pixelRatios: [1, 2]});
+    const a = imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 3}}));
+    assert.match(a, /^[0-9a-f]{16}$/);
+    assert.equal(imageKey(entry({initialView: {zoom: 3, center: [1, 2]}, sources: null, style: 's'})), a);
+    assert.notEqual(imageKey(entry({style: 's', initialView: {center: [1, 2], zoom: 4}})), a);
+    assert.notEqual(imageKey({...entry({style: 's', initialView: {center: [1, 2], zoom: 3}}), width: 801}), a);
+    assert.equal(imagePath(a, 'jpeg', 1), `/_map-jr/${a}.jpg`);
+    assert.equal(imagePath(a, 'png', 2), `/_map-jr/${a}-2x.png`);
 });
 
 test('cache: a range read is kept under a key with the range; tiles only with tiles true; a 200 answer is not kept (#3413)', async () => {
@@ -204,4 +244,79 @@ test('dist/nuxt.js, a module of the build of Nuxt, imports no chunk of the libra
     const {readFile} = await import('node:fs/promises');
     const code = await readFile(new URL('../../dist/nuxt.js', import.meta.url), 'utf8');
     assert.deepEqual(code.match(/["']\.\/[^"']+["']/g) ?? [], []);
+});
+
+test('the copy of parseFontName in src/nuxt-fonts.ts splits a text-font name as the server render does (#3396)', async () => {
+    const copy = (await import('../../src/nuxt-fonts.ts')).parseFontName, original = (await import('../../src/style/resolve.ts')).parseFontName;
+    for (const name of ['Noto Sans', 'Noto Sans Regular', 'Noto Sans Bold', 'Open Sans Semibold Italic', 'Roboto Condensed Light', 'Metropolis Extra Bold', 'Noto Sans CJK JP Black', 'Klokantech Noto Sans Italic', 'A "quoted" | name', 'Thin'])
+        assert.deepEqual(copy(name), original(name), name);
+});
+
+test('unicode-range of CSS becomes the code point pairs of Takumi (#3396)', async () => {
+    const {unicodeRanges} = await import('../../src/nuxt-fonts.ts');
+    assert.deepEqual(unicodeRanges(['U+0000-00FF', 'U+0131', 'u+02??']), [[0, 0xff], [0x131, 0x131], [0x200, 0x2ff]]);
+    assert.deepEqual(unicodeRanges('U+0000-00FF, U+0131'), [[0, 0xff], [0x131, 0x131]]);
+    assert.equal(unicodeRanges(undefined), undefined);
+    assert.equal(unicodeRanges(['nonsense']), undefined);
+});
+
+/** Runs the setup with `image.fonts` in a fake Nuxt that records its hooks, and returns it with a function that calls a hook and the warnings. */
+const withFonts = (fonts: unknown, modules: string[] = ['@nuxt/fonts'], buildDir = '') => {
+    const hooks: Record<string, Function[]> = {}, warn = console.warn, seen: string[] = [];
+    const nuxt: any = {options: {modules, buildDir, rootDir: buildDir}, hook: (name: string, fn: Function) => { (hooks[name] ||= []).push(fn); }};
+    console.warn = (...args: unknown[]) => { seen.push(args.join(' ')); };
+    try { mod.setup({image: {fonts}}, nuxt); } finally { console.warn = warn; }
+    const call = async (name: string, ...args: unknown[]) => {
+        console.warn = (...a: unknown[]) => { seen.push(a.join(' ')); };
+        try { for (const fn of hooks[name] || []) await fn(...args); } finally { console.warn = warn; }
+    };
+    return {nuxt, call, seen};
+};
+
+test('image.fonts adds its families to @nuxt/fonts with global: true and preload: false, by module dependency and in fonts.families (#3396)', () => {
+    const nuxt: any = {options: {modules: ['@nuxt/fonts'], mapJr: {image: {fonts: ['Noto Sans', 'Open Sans Bold', 'Open Sans Bold Italic', {name: 'Other', src: 'x.woff2'}]}}}};
+    const families = [{name: 'Noto Sans', global: true, preload: false}, {name: 'Open Sans', global: true, preload: false, weights: [700], styles: ['normal', 'italic']}];
+    assert.deepEqual(mod.moduleDependencies(nuxt), {'@nuxt/fonts': {optional: true, defaults: {families}}});
+    // Without @nuxt/fonts, a module dependency would make Nuxt look for it.
+    assert.deepEqual(mod.moduleDependencies({options: {modules: [], mapJr: nuxt.options.mapJr}}), {});
+    const {nuxt: n, seen} = withFonts(['Noto Sans']);
+    assert.deepEqual(n.options.fonts.families, [{name: 'Noto Sans', global: true, preload: false}]);
+    assert.deepEqual(seen, []);
+});
+
+test('image.fonts warns for a family without @nuxt/fonts and for an entry that is not a font (#3396)', () => {
+    const {seen} = withFonts(['Noto Sans', 3, {name: 'X'}], []);
+    assert.equal(seen.length, 3);
+    assert.match(seen[0], /^\[map-jr-gl\] E3396 nuxt\.config: mapJr\.image\.fonts\[1\] is not a font/);
+    assert.match(seen[1], /E3396 .*mapJr\.image\.fonts\[2\]/);
+    assert.match(seen[2], /^\[map-jr-gl\] E13396 .*"Noto Sans".*Add "@nuxt\/fonts" to "modules"/);
+    assert.match(withFonts('Noto Sans').seen[0], /E3396 nuxt\.config: mapJr\.image\.fonts is not a font/);
+});
+
+test('image.fonts: the faces that @nuxt/fonts resolves, and a file, go to the server assets and to #map-jr-gl/image-fonts before Nitro builds (#3396)', async () => {
+    const {mkdtemp, readFile, readdir, writeFile} = await import('node:fs/promises'), {tmpdir} = await import('node:os'), {join} = await import('node:path');
+    const dir = await mkdtemp(join(tmpdir(), 'map-jr-gl-fonts-'));
+    await writeFile(join(dir, 'own.ttf'), 'own');
+    const {call, seen} = withFonts(['Noto Sans', 'Missing Sans', {name: 'Own Serif Bold', src: 'own.ttf'}, {name: 'Gone', src: 'gone.ttf'}], ['@nuxt/fonts'], dir);
+    const file = (url: string, text: string) => ({url, readFont: async () => new TextEncoder().encode(text)});
+    await call('fonts:resolved', {fontFamily: 'Other', fonts: [{src: [{url: '/o.woff2'}], weight: 400}], files: [file('/o.woff2', 'o')]});
+    await call('fonts:resolved', {fontFamily: 'Noto Sans', files: [file('/a.woff2', 'a'), file('/a.woff', 'a1'), file('/b.woff2', 'b')], fonts: [
+        {src: [{name: 'Noto Sans'}, {url: '/a.woff2'}, {url: '/a.woff'}], weight: '400', style: 'normal', unicodeRange: ['U+0000-00FF']},
+        {src: [{url: '/b.woff2'}], weight: 700, style: 'italic'},
+        // (A face without a file that @nuxt/fonts can read is left out.)
+        {src: [{url: '/v.woff2'}], weight: '100 900'}]});
+    const config: any = {};
+    await call('nitro:config', config);
+    await call('nitro:build:before');
+    assert.deepEqual(config.serverAssets, [{baseName: 'map-jr-gl-fonts', dir: join(dir, 'map-jr-gl-fonts')}]);
+    const {fonts} = await import('data:text/javascript,' + encodeURIComponent(config.virtual['#map-jr-gl/image-fonts']()));
+    assert.deepEqual(fonts, [
+        {file: '0.woff2', name: 'Noto Sans', weight: 400, style: 'normal', unicodeRange: [[0, 255]]},
+        {file: '1.woff2', name: 'Noto Sans', weight: 700, style: 'italic'},
+        {file: '2.ttf', name: 'Own Serif', weight: 700, style: 'normal'}]);
+    assert.deepEqual((await readdir(join(dir, 'map-jr-gl-fonts'))).sort(), ['0.woff2', '1.woff2', '2.ttf']);
+    assert.equal(await readFile(join(dir, 'map-jr-gl-fonts/0.woff2'), 'utf8'), 'a');
+    assert.equal(seen.length, 2, seen.join('\n'));
+    assert.match(seen[0], /^\[map-jr-gl\] E33396 .*gone\.ttf of "Gone"/);
+    assert.match(seen[1], /^\[map-jr-gl\] E23396 .*"Missing Sans"/);
 });

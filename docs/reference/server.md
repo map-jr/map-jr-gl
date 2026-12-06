@@ -527,10 +527,20 @@ labels of the first view are where the map draws them when it takes over. These 
 | Part | What the render shows |
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
-| Lines | A line has one width, which the pitch foreshortens as in the map, taken at the mean of the line on the screen. The map draws it thinner farther from the camera. Dashes have one length in pixels. |
+| Lines | In `renderToSVG` and `renderToImage`, the width changes in steps of about 9%. In a first view, a solid line has one width. The map changes it smoothly (see below the table). |
 | Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch. For 3D terrain, see below. |
-| Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
+
+In a view with pitch, the render functions draw lines as follows:
+
+| Render | A solid line | A dashed line |
+|---|---|---|
+| `renderToSVG`, `renderToImage` | Drawn in pieces. The pitch foreshortens the width of each piece as in the map, so the line is thinner farther from the camera. | Drawn in pieces, with dashes on the ground as in the map and one length in pixels for each piece. |
+| `renderFirstView`, `renderElement` | One width, the mean width of the line on the screen, because the bytes of a first view are in the page. | Drawn in pieces, as in `renderToSVG`. |
+
+The pieces make the SVG of a view with pitch larger: by about 4% (gzip) at zoom 15 and 7% at zoom 12 for a street style.
+A line with `line-gradient` has one width in every render function, the mean width of the line on the screen, and its
+dashes have one length. A circle with `circle-pitch-alignment: map` lies on the ground as an ellipse, as in the map.
 
 A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`). On the globe it draws the atmosphere and no sky (see [The globe](#the-globe)).
 
@@ -544,6 +554,12 @@ the layers on the ground, as the map draws them at rest:
 - Each point of a fill, a line and a circle, each anchor of a label and each corner of a raster cell is at the height of
   the ground times `exaggeration`. A raster tile is drawn in 8 by 8 cells, and each cell is two triangles that meet
   without a gap. The triangles of a raster layer are drawn from the farthest, so that a ridge hides the ground behind it. An edge of a fill or a line gets a point every 256 tile units, so that it follows the ground.
+- With a `pitch` of 20 to 90 degrees, a point of a fill or a line that nearer ground hides moves onto the edge of that
+  ground on the screen, so that a ridge covers the fills and lines behind it, as the depth buffer of the map does. The
+  render finds that edge in vertical planes about 4 pixels apart, at distances 2% apart, so it can be a few pixels off.
+  Below a pitch of 20 degrees the render hides nothing, because only ground steeper than about 50 degrees could hide anything there.
+- At the same pitch, a circle whose center nearer ground hides is left out, by the same test.
+- A label whose anchor the ground hides is left out at any pitch, as in the map.
 - The center of the view is on the ground, or at `centerElevation` when it is given, as in the map.
 
 The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests). The
@@ -567,7 +583,7 @@ These parts differ from the map:
 |---|---|
 | The ground | No fog or sky. A `hillshade` layer is drawn on the ground (see [Hillshade](#hillshade)). |
 | A mountain next to the center | The camera stays where the view puts it. The map raises the camera when the ground under it is higher than the camera. |
-| Fills, lines and circles | Drawn in the order of the layers, over the raster layers below them, also where a ridge is in front of them. |
+| Circles | A circle is drawn whole, also its part behind a ridge, or left out when its center is behind a ridge (see above). The map hides each pixel of a circle with its depth buffer. |
 | Two raster tiles of different zoom levels side by side | A thin gap or a step can show along the edge where they meet. |
 
 ## The globe
@@ -628,22 +644,23 @@ A fixture is within 1 % or within 5 % when at most that percent of its pixels di
 | Area | Fixtures | Within 1 % | Within 5 % | Median |
 |---|---:|---:|---:|---:|
 | `background` | 17 | 15 | 16 | 0.0% |
-| `circle` | 62 | 11 | 48 | 3.4% |
-| `combinations` | 83 | 37 | 82 | 1.4% |
-| `fill` | 69 | 32 | 65 | 1.2% |
+| `circle` | 62 | 11 | 49 | 3.4% |
+| `combinations` | 102 | 50 | 101 | 1.1% |
+| `fill` | 78 | 40 | 73 | 0.9% |
 | `geojson` | 24 | 18 | 24 | 0.0% |
-| `icon` | 133 | 83 | 102 | 0.0% |
-| `line` | 130 | 45 | 101 | 1.6% |
-| `projection` | 91 | 40 | 65 | 1.2% |
+| `hillshade` | 20 | 20 | 20 | 0.2% |
+| `icon` | 133 | 83 | 103 | 0.0% |
+| `line` | 139 | 54 | 112 | 1.6% |
+| `projection` | 95 | 52 | 85 | 1.0% |
 | `raster` | 36 | 11 | 13 | 11.7% |
 | `regressions` | 65 | 32 | 60 | 1.1% |
 | `sprites` | 10 | 10 | 10 | 0.0% |
 | `symbol` | 30 | 25 | 29 | 0.3% |
-| `terrain` | 22 | 3 | 12 | 4.5% |
+| `terrain` | 22 | 3 | 13 | 4.4% |
 | `text` | 257 | 42 | 149 | 4.1% |
-| `visibility` | 17 | 11 | 15 | 0.0% |
-| Other | 60 | 19 | 50 | 2.1% |
-| All | 1106 | 434 | 841 | 1.8% |
+| `visibility` | 19 | 13 | 17 | 0.0% |
+| Other | 64 | 23 | 54 | 1.8% |
+| All | 1173 | 502 | 928 | 1.6% |
 <!-- server-areas:end -->
 
 ## `renderFirstView`
@@ -662,6 +679,9 @@ The SVG of a first view has coarser shapes than that of `renderToSVG`, because i
 fill-extrusion layer gets `simplify: 3` and `minSize: 8`, and a line layer gets `simplify: 2`, where `renderToSVG` and
 `renderToImage` use 0.6 and 0.8. A `simplify` or `minSize` of the layer, in `map-jr:ssr` or
 [`overrides`](#overrides), takes the place of these defaults.
+
+In a view with pitch, a solid line of a first view has one width, where `renderToSVG` draws it in pieces that get thinner
+farther from the camera (see [A view with pitch](#a-view-with-pitch)).
 
 The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and both have the attribute
 `data-map-jr-ssr`. The SVG is centered in the element and placed as follows:
@@ -812,19 +832,17 @@ const {html, tiles, resources} = await renderFirstView({
   height: 500,
 });
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-const media = (ratio?: number) =>
-  ratio
-    ? ` media="${ratio > 1 ? '(min-resolution: 1.01dppx)' : '(max-resolution: 1dppx)'}"`
-    : '';
-const links = [
-  ...tiles.map(url => ({url, pixelRatio: undefined})),
-  ...resources,
-]
-  .map(
-    r =>
-      `<link rel="preload" as="fetch" crossorigin="anonymous" href="${attr(r.url)}"${media(r.pixelRatio)}>`,
-  )
-  .join('');
+const media = (ratio?: number) => {
+  if (!ratio) return '';
+  const query = ratio > 1
+    ? '(min-resolution: 1.01dppx)'
+    : '(max-resolution: 1dppx)';
+  return ` media="${query}"`;
+};
+const link = (r: {url: string; pixelRatio?: number}) =>
+  '<link rel="preload" as="fetch" crossorigin="anonymous"' +
+  ` href="${attr(r.url)}"${media(r.pixelRatio)}>`;
+const links = [...tiles.map(url => ({url})), ...resources].map(link).join('');
 // Write `links` into the head of the page and `html` into the element of the
 // map.
 ```

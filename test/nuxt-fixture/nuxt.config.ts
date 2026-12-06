@@ -4,11 +4,17 @@
 // MAP_JR_PRELOAD=1 turns on the preload links for the tiles of the first view (#3394).
 const cache = process.env.MAP_JR_CACHE, preload = process.env.MAP_JR_PRELOAD === '1';
 export default defineNuxtConfig({
-  modules: ['@map-jr/map-jr-gl/nuxt'],
-  ...(cache === 'on' && {mapJr: {cache: true, preload}}),
-  ...(!cache && preload && {mapJr: {preload}}),
-  ...(cache === 'broken' && {mapJr: {cache: {base: 'broken'}}, nitro: {storage: {broken: {driver: 'http', base: 'http://127.0.0.1:9/'}}}}),
+  // (@nuxt/fonts comes first: the module adds the families of image.fonts to it whatever the order, #3396.)
+  modules: ['@nuxt/fonts', '@map-jr/map-jr-gl/nuxt'],
+  // The images of <MapJrImage> draw the labels in "Noto Sans" (the page /image-fonts).
+  mapJr: {image: {fonts: ['Noto Sans']}, ...(cache === 'on' && {cache: true, preload}), ...(!cache && preload && {preload}), ...(cache === 'broken' && {cache: {base: 'broken'}})},
+  // Only the provider `local`, with the font files that test/nuxt.mjs copies from @fontsource/noto-sans to public/fonts: no font from the internet.
+  fonts: {provider: 'local', providers: {google: false, googleicons: false, bunny: false, fontshare: false, fontsource: false, adobe: false, npm: false}},
   compatibilityDate: '2025-01-01',
   devtools: {enabled: false},
   telemetry: false,
+  // The origin of the style and the tile of the page /image (NUXT_PUBLIC_FIXTURE).
+  runtimeConfig: {public: {fixture: ''}},
+  // The run of `nuxt generate` in the check prerenders the pages /image and /image-fonts, and the pages add their images.
+  nitro: {prerender: {routes: process.env.FIXTURE_GENERATE ? ['/image', '/image-fonts'] : []}, ...(cache === 'broken' && {storage: {broken: {driver: 'http', base: 'http://127.0.0.1:9/'}}})},
 });

@@ -3,4 +3,5 @@ export const calls = {components: [], imports: [], plugins: []};
 export const defineNuxtModule = def => def;
 export const addComponent = c => calls.components.push(c);
 export const addImports = list => calls.imports.push(...list);
+export const hasNuxtModule = (name, nuxt) => (nuxt.options.modules || []).includes(name);
 export const addPluginTemplate = p => calls.plugins.push(p);

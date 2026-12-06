@@ -5,7 +5,7 @@ import path from 'node:path';
 import {readFileSync} from 'node:fs';
 import {launch} from './launch.mjs';
 import makeStyle from '../demo/style.mjs';
-import {renderElement, renderFirstView} from '../dist/server.js';
+import {renderElement, renderFirstView, renderToSVG} from '../dist/server.js';
 import {navigation, scale, fullscreen, geolocate, globe, terrain, colorScheme} from '../dist/controls.js';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -351,6 +351,98 @@ try {
     const tiltOverlap = {square: overlap(firstTilt.red, liveTilt.red), dot: overlap(firstTilt.navy, liveTilt.navy), pixels: [firstTilt.red.length, liveTilt.red.length, firstTilt.navy.length, liveTilt.navy.length]};
     check('browser: with initialView.pitch, the first view draws the square and the dot where the map draws them', tiltOverlap.square >= 0.9 && tiltOverlap.dot >= 0.8 && liveTilt.red.length > 1000 && !page.errors.length, JSON.stringify({...tiltOverlap, errors: page.errors}));
     await page.close();
+
+    // At pitch 60 the first view draws the dashes of a dashed line on the ground and a circle with circle-pitch-alignment "map"
+    // as an ellipse on the ground, and renderToSVG draws a long line thinner farther from the camera, as the map does (#2570):
+    // the share of the pixels of each that a screenshot of the render and one of the map both have. (The first view draws a
+    // line with one width, the owner's decision in #3411, so `firstLong` is only reported.)
+    {
+        // A point `f` meters forward along the bearing of 30 degrees and `r` meters to the right of the center.
+        const at = (f, r) => [-74.0065 + (f * 0.5 + r * 0.866) / 84400, 40.7085 + (f * 0.866 - r * 0.5) / 111000];
+        const feature = coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}});
+        const data = {long: feature([at(-400, -90), at(1500, -90)]), dashed: feature([at(-400, 90), at(1500, 90)]), ground: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: at(150, 0)}}};
+        const layers = [{id: 'long', type: 'line', source: 'long', paint: {'line-color': '#ff0000', 'line-width': 16}},
+            {id: 'dashed', type: 'line', source: 'dashed', paint: {'line-color': '#00c800', 'line-width': 8, 'line-dasharray': [3, 2]}},
+            {id: 'ground', type: 'circle', source: 'ground', paint: {'circle-radius': 40, 'circle-color': '#123456', 'circle-pitch-alignment': 'map'}}];
+        pages['/tilt-shapes'] = await renderElement({style: origin + '/blank.json', initialView: {center: [-74.0065, 40.7085], zoom: 15, bearing: 30, pitch: 60}, layers, data, attribution: false},
+            {width: 600, height: 400, attributes: {style: 'width:600px;height:400px'}}) + `<script type="module">
+  const a = document.querySelector('map-jr');
+  a.addEventListener('map-idle', () => { window.idle = true; });
+  a.layers = ${JSON.stringify(layers)}; a.data = ${JSON.stringify(data)};
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`;
+        const shapes = async page => {
+            const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).toString('base64');
+            return page.evaluate(async shot => {
+                const img = new Image();
+                img.src = 'data:image/png;base64,' + shot;
+                await img.decode();
+                const c = document.createElement('canvas');
+                c.width = img.width; c.height = img.height;
+                const g = c.getContext('2d');
+                g.drawImage(img, 0, 0);
+                const px = g.getImageData(0, 0, c.width, c.height).data, out = {long: [], dashed: [], ground: []};
+                for (let i = 0; i < px.length; i += 4) {
+                    if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) out.long.push(i / 4);
+                    if (px[i] < 60 && px[i + 1] > 150 && px[i + 2] < 60) out.dashed.push(i / 4);
+                    if (Math.abs(px[i] - 0x12) < 20 && Math.abs(px[i + 1] - 0x34) < 20 && Math.abs(px[i + 2] - 0x56) < 20) out.ground.push(i / 4);
+                }
+                return out;
+            }, shot);
+        };
+        page = await open('/tilt-shapes', {javaScriptEnabled: false});
+        const first = await shapes(page);
+        await page.close();
+        const svgStyle = {version: 8, sources: {long: {type: 'geojson', data: data.long}}, layers: [layers[0]]};
+        pages['/tilt-svg'] = `<div style="position:relative;width:600px;height:400px">${(await renderToSVG({style: svgStyle, center: [-74.0065, 40.7085], zoom: 15, bearing: 30, pitch: 60, width: 600, height: 400})).svg}</div>`;
+        page = await open('/tilt-svg', {javaScriptEnabled: false});
+        const svgLong = (await shapes(page)).long;
+        await page.close();
+        page = await open('/tilt-shapes');
+        await page.waitForFunction(() => window.idle && !document.querySelector('map-jr [data-map-jr-ssr]'), null, {timeout: 60000});
+        const live = await shapes(page), share = {};
+        for (const k of ['dashed', 'ground']) share[k] = [overlap(first[k], live[k]), first[k].length, live[k].length];
+        share.long = [overlap(svgLong, live.long), svgLong.length, live.long.length];
+        share.firstLong = [overlap(first.long, live.long), first.long.length];
+        check('browser: at pitch 60 renderToSVG draws a long line, and the first view a dashed line and a circle of circle-pitch-alignment "map", where and as the map draws them (#2570)',
+            share.long[0] >= 0.85 && share.dashed[0] >= 0.6 && share.ground[0] >= 0.85 && live.long.length > 1000 && !page.errors.length, JSON.stringify({share, errors: page.errors}));
+        await page.close();
+        delete pages['/tilt-shapes']; delete pages['/tilt-svg'];
+    }
+
+    // A raster layer of a view with pitch covers the screen without a line of the background between its tiles and cells (#2569):
+    // tiles of one green over a magenta background, at zoom 4 and 15 and bearing 0 and 30, at the largest pitch of the map.
+    {
+        const {rgbaPNG} = await import('./png.mjs');
+        const green = rgbaPNG(256, 256, () => [0, 200, 0, 255]);
+        const rasterStyle = {version: 8, sources: {r: {type: 'raster', tiles: ['https://example.test/{z}/{x}/{y}.png'], tileSize: 256}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff00ff'}}, {id: 'r', type: 'raster', source: 'r'}]};
+        const gaps = {};
+        for (const [zoom, bearing] of [[4, 0], [4, 30], [15, 0], [15, 30]]) {
+            pages['/raster-tilt'] = `<div style="position:relative;width:600px;height:400px">${(await renderFirstView({style: rasterStyle, center: [-74.0065, 40.7085], zoom, bearing, pitch: 60, width: 600, height: 400, attribution: false, inlineImages: true, fetch: async () => new Response(green, {headers: {'content-type': 'image/png'}})})).html}</div>`;
+            page = await open('/raster-tilt', {javaScriptEnabled: false});
+            const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).toString('base64');
+            // The pixels that are not the green of the tiles (the view at pitch 60 shows no sky, so the raster covers all of it).
+            gaps[`z${zoom}b${bearing}`] = await page.evaluate(async shot => {
+                const img = new Image();
+                img.src = 'data:image/png;base64,' + shot;
+                await img.decode();
+                const c = document.createElement('canvas');
+                c.width = img.width; c.height = img.height;
+                const g = c.getContext('2d');
+                g.drawImage(img, 0, 0);
+                const px = g.getImageData(0, 0, c.width, c.height).data;
+                let n = 0;
+                for (let i = 0; i < px.length; i += 4) if (!(px[i] < 20 && px[i + 1] > 180 && px[i + 2] < 20)) n++;
+                return n;
+            }, shot);
+            if (page.errors.length) gaps.errors = page.errors;
+            await page.close();
+        }
+        delete pages['/raster-tilt'];
+        check('browser: the first view of a raster layer at pitch 60 shows no pixel of the background between tiles or cells (#2569)', Object.values(gaps).every(n => n === 0), JSON.stringify(gaps));
+    }
 
     // The first view turns a sprite icon by its icon-rotate in every browser (#3251): WebKit does not apply a transform on a
     // nested <svg>, and drew the icon upright. The icon is a red bar of 8 by 32 pixels, which icon-rotate 90 lays on its side.

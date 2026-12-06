@@ -141,3 +141,58 @@ test('the raster cells on 3D terrain are drawn from the farthest, so that near g
     const back = y.filter((v, i) => i && v < y[i - 1] - 2).length;
     assert.equal(back, 0, `${back} of ${tris.length} triangles are drawn after a nearer one`);
 });
+
+/** The rings of the paths that start with the attribute `first`, as points on the screen (pixels): a tilted view writes its paths in units of half a pixel. */
+function pathRings(svg: string, first: string) {
+    const rings: number[][][] = [];
+    for (const [, d] of svg.matchAll(new RegExp(`<path ${first}[^>]* d="([^"]*)"`, 'g'))) {
+        let x = 0, y = 0;
+        for (const [, c, a] of d.matchAll(/([MlhvLz])([^MlhvLz]*)/g)) {
+            const v = a.trim().split(/[ ,]+|(?=-)/).filter(Boolean).map(Number);
+            if (c === 'z') { rings.at(-1)!.push(rings.at(-1)![0]); continue; }
+            if (c === 'M') { [x, y] = v; rings.push([]); } else if (c === 'L') [x, y] = v; else if (c === 'l') { x += v[0]; y += v[1]; } else if (c === 'h') x += v[0]; else y += v[0];
+            rings.at(-1)!.push([x / 2, y / 2]);
+        }
+    }
+    return rings;
+}
+/** Where the edges of `rings` cross the column `x` of the screen: their places on the screen (pixels). */
+const crossings = (rings: number[][][], x: number) => rings.flatMap(r => r.slice(1).flatMap(([x1, y1], i) => {
+    const [x0, y0] = r[i];
+    return (x0 - x) * (x1 - x) <= 0 && x0 !== x1 ? [y0 + (y1 - y0) * (x - x0) / (x1 - x0)] : [];
+}));
+
+test('a fill and a line behind a mountain are hidden where the mountain covers them, as the depth buffer of the map hides them', async () => {
+    // A blue field from 150 m to 4.6 km behind the top of the mountain, seen from the south: the ground just behind the top
+    // is lower on the screen than the top, so the mountain covers it, and the far part shows above the top. A red road runs
+    // from west to east 300 m behind the top.
+    const field = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[9.97, 46.0094], [10.03, 46.0094], [10.03, 46.05], [9.97, 46.05], [9.97, 46.0094]]]}};
+    const road = {type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[9.99, 46.0107], [10.01, 46.0107]]}};
+    const behind = {...style, sources: {...style.sources, f: {type: 'geojson', data: field}, r: {type: 'geojson', data: road}},
+        layers: [{id: 'f', type: 'fill', source: 'f', paint: {'fill-color': '#00f'}}, {id: 'r', type: 'line', source: 'r', paint: {'line-color': '#f00'}}, ...style.layers]};
+    for (const v of [{pitch: 65}, {pitch: 70, width: 600}, {pitch: 70, width: 600, zoom: 14}]) {
+        const {svg} = await renderToSVG({...view, ...v, style: behind, fetch: demFetch});
+        const top = circleY(svg), cx = +/<circle cx="([-\d.]+)"/.exec(svg)![1], fill = pathRings(svg, 'fill="#0000ff"'), line = pathRings(svg, 'stroke="#ff0000"');
+        // (In the column of the top, each edge of the field and of the road is at most 2 pixels below the top on the screen,
+        // also between two points of the edge.)
+        const at = crossings([...fill, ...line], cx);
+        assert.ok(Math.max(...at) <= top + 2, `${JSON.stringify(v)}: the top is at y ${top}, and edges cross its column at ${at.join(', ')}`);
+        // The road away from the mountain is drawn, and the far part of the field shows above the top.
+        assert.ok(line.flat().some(([x]) => x < cx - 60) && line.flat().some(([x]) => x > cx + 60), JSON.stringify(line));
+        assert.ok(at.some(y => y < top - 10), `${JSON.stringify(v)}: the top is at y ${top}, and edges cross its column at ${at.join(', ')}`);
+    }
+});
+
+test('a circle and a label behind a mountain are left out, and those in front of it and beyond it are drawn', async () => {
+    // Points 150 m, 300 m and 450 m behind the top of the mountain, seen from the south, are covered by it (see the test
+    // above); a point on the near slope and a point 2.4 km behind the top are not. Each point has a circle and a label.
+    const pt = (lat: number, k: string) => ({type: 'Feature', properties: {k}, geometry: {type: 'Point', coordinates: [10, lat]}});
+    const points = {type: 'FeatureCollection', features: [pt(46.0094, 'B1'), pt(46.0107, 'B2'), pt(46.012, 'B3'), pt(46.004, 'Near'), pt(46.03, 'Far')]};
+    const behind = {...style, sources: {...style.sources, p: {type: 'geojson', data: points}},
+        layers: [...style.layers, {id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 4, 'circle-color': '#00f'}}, {id: 's', type: 'symbol', source: 'p', layout: {'text-field': ['get', 'k'], 'text-allow-overlap': true}}]};
+    for (const v of [{pitch: 65}, {pitch: 70, width: 600}]) {
+        const {svg} = await renderToSVG({...view, ...v, style: behind, fetch: demFetch});
+        assert.equal(svg.match(/<circle [^>]*fill="#0000ff"/g)?.length, 2, `${JSON.stringify(v)}: ${svg.match(/<circle [^>]*>/g)}`);
+        assert.deepEqual([...svg.matchAll(/<text[^>]*>([^<]*)</g)].map(m => m[1]).sort(), ['Far', 'Near'], JSON.stringify(v));
+    }
+});

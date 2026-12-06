@@ -1,6 +1,6 @@
 import {type Transform, type TileID, EXTENT, apply, tileProjector} from '../geo/geo.ts';
 import {screenTranslate, type CompiledLayer} from '../style/style.ts';
-import {type Batch, type TileImage, type TileIR, LINE_CAPS, batchedLayer, batchedIcon} from '../tiles/tile.ts';
+import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, batchedLayer, batchedIcon} from '../tiles/tile.ts';
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
@@ -129,25 +129,58 @@ function clipBox(pts: number[], x0: number, x1: number, y0: number, y1: number):
     return pts;
 }
 
+/** A factor rounded to a 32nd, at least 1/32. */
+const r32 = (v: number) => Math.max(1, Math.round(v * 32)) / 32;
+
 /**
- * The factor of the width of the line `f` on the screen of a tilted view. The map widens a line on the ground (by `lineScale`
- * over the scale of the tile, as the line shader of gl.ts), so the view foreshortens it across the line and makes it smaller with
- * the distance. Each segment gives its width across its direction on the screen (the Jacobian of the projection at its middle),
- * weighted by its length on the screen, rounded to a 32nd (#3427).
+ * The line `f` of the tile `id` in a tilted view, in pieces of about one width on the screen (#2570). The map widens a line on
+ * the ground (by `lineScale` over the scale of the tile, as the line shader of gl.ts), so the view foreshortens it across the
+ * line and makes it thinner farther from the camera, and it lays the dashes on the ground too. The line is cut every 256 tile
+ * units, or for a dashed line at each multiple of its period `per` (tile units) of at least 32 units, counted from the start of
+ * the ring. Each part gives its width across its direction on the screen and its length along it, from the Jacobian of the
+ * projection at its middle. The parts whose widths round to the same step of 2^(1/8) make one piece. A new piece starts only at
+ * a cut, so each piece of a dashed line starts at the start of a period, as the dashes of SVG start again in each piece. A
+ * piece has the means of the factors of its parts, weighted by their length on the screen and rounded to a 32nd. The result
+ * has, for each piece, the factor of the width, the factor of the dashes, the geometry (one feature) and its two sums, whose
+ * quotient over `scale` is the factor of the whole line (#3427). With `one` the line is one piece of whole segments, with
+ * the width factor for its dashes too and the geometry of the batch.
  */
-function tiltWidth(tr: Transform, id: TileID, b: Batch, f: number, scale: number): number {
-    const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, at = tileProjector(tr, id), near = tr.cameraDistance / 10;
+function tiltPieces(tr: Transform, id: TileID, b: Batch, f: number, scale: number, per: number, one?: boolean): [number, number, Geom, number, number][] {
+    const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, at = tileProjector(tr, id), near = tr.cameraDistance / 10, L = one ? Infinity : per ? per * Math.ceil(32 / per) : 256;
     const p: [number, number, number] = [0, 0, 0], g = tr.globeness, n = 2 ** id.z, c0 = Math.cosh(Math.PI * (1 - 2 * tr.my));
-    let sum = 0, len = 0;
-    for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) for (let i = r ? ringEnds[r - 1] : 0; i < ringEnds[r] - 1; i++) {
+    const by = new Map<number, [number, number, number, number[][]]>(), t: number[] = [];
+    for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) for (let i = r ? ringEnds[r - 1] : 0, last = NaN, s = 0, hold: number[] | null = null; i < ringEnds[r] - 1; i++) {
         const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k, dx = coords[i * 2 + 2] * k - x, dy = coords[i * 2 + 3] * k - y, l = Math.hypot(dx, dy);
+        t.length = 0; t.push(0);
         if (!l) continue;
-        const mx = x + dx / 2, my = y + dy / 2, ux = dx / l, uy = dy / l, [x0, y0, d0] = at(mx, my, p), [x1, y1, d1] = at(mx + ux, my + uy, p), ax = x1 - x0, ay = y1 - y0, [x2, y2, d2] = at(mx - uy, my + ux, p);
-        if (Math.min(d0, d1, d2) < near) continue;
-        sum += Math.abs(ax * (y2 - y0) - ay * (x2 - x0)) * l * (1 - g + g * Math.cosh(Math.PI * (1 - 2 * (id.y + my / EXTENT) / n)) / c0);
-        len += Math.hypot(ax, ay) * l;
+        for (let u = Math.floor(s / L + 1) * L; u < s + l; u += L) t.push((u - s) / l);
+        t.push(1);
+        for (let j = 0; j < t.length - 1; j++) {
+            const mx = x + dx * (t[j] + t[j + 1]) / 2, my = y + dy * (t[j] + t[j + 1]) / 2, ux = dx / l, uy = dy / l, [x0, y0, d0] = at(mx, my, p), [x1, y1, d1] = at(mx + ux, my + uy, p), ax = x1 - x0, ay = y1 - y0, [x2, y2, d2] = at(mx - uy, my + ux, p);
+            // (A part nearer than the near plane, which `cut` cuts off, goes with the part before it, or else with the part after it.)
+            if (Math.min(d0, d1, d2) < near) { if (one) continue; if (last === last) by.get(last)![3].at(-1)!.push(x + dx * t[j + 1], y + dy * t[j + 1]); else hold ??= [x + dx * t[j], y + dy * t[j]]; continue; }
+            const A = Math.hypot(ax, ay), C = Math.abs(ax * (y2 - y0) - ay * (x2 - x0)) * (1 - g + g * Math.cosh(Math.PI * (1 - 2 * (id.y + my / EXTENT) / n)) / c0), lj = l * (t[j + 1] - t[j]);
+            const q = one ? 0 : !j && s % L && last === last ? last : Math.round(Math.log2(C / A / scale) * 8);
+            let e = by.get(q);
+            if (!e) by.set(q, e = [0, 0, 0, []]);
+            // (With `one` the caller draws the line as it is and needs no geometry.)
+            if (!one) {
+                // (The piece before a joint goes on by a pixel on the screen, so that the soft ends of the two pieces leave no light seam.)
+                if (q !== last && last === last) { const z = by.get(last)![3].at(-1)!, m = z.length; z[m - 2] += ux / A; z[m - 1] += uy / A; }
+                if (q !== last) e[3].push(hold ?? [x + dx * t[j], y + dy * t[j]]);
+                e[3][e[3].length - 1].push(x + dx * t[j + 1], y + dy * t[j + 1]);
+            }
+            hold = null;
+            e[0] += C * lj; e[1] += A * lj; e[2] += A * A * lj; last = q;
+        }
+        s += l;
     }
-    return len ? Math.max(1, Math.round(sum / len / scale * 32)) / 32 : 1;
+    return [...by.values()].map(([c, a, aa, rings]) => {
+        if (one) return [r32(c / a / scale), r32(c / a / scale), b.geom, c, a];
+        const ends = [0];
+        for (const q of rings) ends.push(ends[ends.length - 1] + q.length / 2);
+        return [r32(c / a / scale), r32(aa / a / scale), {coords: new Float32Array(rings.flat()), ringEnds: new Uint32Array(ends.slice(1)), featEnds: new Uint32Array([rings.length])}, c, a];
+    });
 }
 
 /**
@@ -155,7 +188,7 @@ function tiltWidth(tr: Transform, id: TileID, b: Batch, f: number, scale: number
  * for each pixel). The ring is cut where it comes nearer to the camera than a tenth of the camera distance (the near
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
  */
-function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1): number[][] {
+function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1, hide?: Hide): number[][] {
     // On the globe a ring of a tile of zoom 0 or 1 is cut in strips of at most a quarter of the world, so that a ring that
     // goes around a pole is a simple area on the sphere, which `cutGlobe` closes along the horizon. In a tile at the north
     // or south edge of the world the ring is cut at that border, and an edge on it goes on to the pole, so that the cap of
@@ -188,11 +221,23 @@ function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1
         pts = d;
     }
     if (tr.globeness) return cutGlobe(tr, id, pts, close, Q);
-    const out: number[][] = [], near = tr.cameraDistance / 10, n = pts.length / 2, at = tileProjector(tr, id), p: [number, number, number] = [0, 0, 0];
+    const out: number[][] = [], near = tr.cameraDistance / 10, at = tileProjector(tr, id), p: [number, number, number] = [0, 0, 0];
+    // An edge with a covered end gets a point every 4 pixels on the screen, so that the part of it that is covered
+    // follows the edge of the ground in front (`hide`) and does not cut below it on a straight line.
+    if (hide) {
+        const m = pts.length / 2, sc: number[][] = [], d: number[] = [];
+        for (let i = 0; i < m; i++) { at(pts[i * 2], pts[i * 2 + 1], p); sc.push([p[0], p[1], +(p[2] >= near && !!hide(p[0] * Q, p[1] * Q, p[2]))]); }
+        for (let i = 0; i < m; i++) {
+            const j = i + 1 < m ? i + 1 : close ? 0 : i, a = sc[i], b = sc[j], k = a[2] || b[2] ? Math.min(64, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4)) || 1 : 1;
+            for (let t = 0; t < k; t++) d.push(pts[i * 2] + (pts[j * 2] - pts[i * 2]) * t / k, pts[i * 2 + 1] + (pts[j * 2 + 1] - pts[i * 2 + 1]) * t / k);
+        }
+        pts = d;
+    }
+    const n = pts.length / 2;
     // Each point is projected once (#3348): its screen point in `sp` and its depth in `dp`.
     const sp = new Float64Array(n * 2), dp = new Float64Array(n);
     for (let i = 0; i < n; i++) { at(pts[i * 2], pts[i * 2 + 1], p); sp[i * 2] = p[0] * Q; sp[i * 2 + 1] = p[1] * Q; dp[i] = p[2]; }
-    let piece: number[] = [];
+    let piece: number[] = [], gone: number[] | undefined;
     for (let i = 0; i < n; i++) {
         const j = close ? (i || n) - 1 : i - 1, a = dp[i], b = j < 0 ? a : dp[j];
         // (The depth is linear on the ground, so the point where an edge meets the near plane is found on the ground.)
@@ -201,11 +246,75 @@ function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1
             at(pts[j * 2] + (pts[i * 2] - pts[j * 2]) * t, pts[j * 2 + 1] + (pts[i * 2 + 1] - pts[j * 2 + 1]) * t, p);
             piece.push(p[0] * Q, p[1] * Q);
         }
-        if (a >= near) piece.push(sp[i * 2], sp[i * 2 + 1]);
-        else if (!close && piece.length) { out.push(piece); piece = []; }
+        // A point that nearer ground covers goes onto the edge of that ground (`hide`): a closed ring keeps it there, and an
+        // open line ends there and starts again there where it comes out.
+        const h = a >= near ? hide?.(sp[i * 2], sp[i * 2 + 1], a) : undefined;
+        if (a < near) { gone = undefined; if (!close && piece.length) { out.push(piece); piece = []; } }
+        else if (!h) { if (gone) piece.push(...gone); piece.push(sp[i * 2], sp[i * 2 + 1]); gone = undefined; }
+        else if (close) piece.push(...h);
+        else { if (piece.length) { piece.push(...h); out.push(piece); piece = []; } gone = h; }
     }
     if (piece.length) out.push(piece);
     return out;
+}
+
+/** The point on the screen (path units) where a point of the ground at `x`, `y` (path units) and `depth` goes, when nearer ground covers it. */
+type Hide = (x: number, y: number, depth: number) => number[] | undefined;
+
+/**
+ * With 3D terrain and a pitch of 20 to 90 degrees: the `Hide` of the ground of the view (#3304). The map hides the ground
+ * behind a ridge with its depth buffer. The server render moves each point of a fill or a line that nearer ground covers
+ * up, along the vertical line through the point, onto the line of sight over that ground, so that the ridge is drawn
+ * over what lies behind it. A point is covered when nearer ground in the same vertical plane through the camera rises
+ * higher, as seen from the camera, than the point does. The planes are taken about 4 pixels apart at the bottom of the
+ * screen, and in each plane the ground is taken at distances 2% apart, on the first point that asks for that plane.
+ * (At a lower pitch the ground would need a slope of more than 50 degrees to hide anything.)
+ */
+function hider(tr: Transform): Hide | undefined {
+    const P = tr.pitch * Math.PI / 180, pc = Math.cos(P), ps = Math.sin(P);
+    if (!tr.heightAt || tr.globeness || tr.pitch < 20 || tr.pitch >= 90) return;
+    const r = tr.roll * Math.PI / 180, rc = Math.cos(r), rs = Math.sin(r), b = tr.bearing * Math.PI / 180, bc = Math.cos(b), bs = Math.sin(b);
+    const d = tr.cameraDistance, ws = tr.worldSize, ppm = tr.pixelsPerMetre, top = d * pc, at = tr.heightAt, near = d / 10;
+    // A point of the screen (path units) and its depth as [rx, ry, z]: the ground before the bearing and the pitch, and
+    // the height, in pixels about the map center (see `view` of geo.ts, whose steps this undoes).
+    const un = (x: number, y: number, depth: number) => {
+        x = x / Q - tr.cx; y = y / Q - tr.cy;
+        const X = rc * x - rs * y, Y = rs * x + rc * y, A = Y * depth / d, B = d - depth;
+        return [X * depth / d, A * pc + B * ps, B * pc - A * ps];
+    };
+    // The planes through the camera by the tangent `q` of their angle from the view direction, and the distances on the
+    // ground from the camera, from the corners of the screen (on the ground at the height of the center, below the horizon).
+    let q0 = Infinity, q1 = -Infinity, s0 = Infinity, s1 = 0;
+    for (const [x, y] of [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]]) {
+        const X = x - tr.cx, Y = Math.max(rs * X + rc * (y - tr.cy), -tr.horizon()), ry = Y * d / (pc * d + Y * ps), s = d * ps - ry, q = (rc * X - rs * (y - tr.cy)) * (d - ry * ps) / d / s;
+        q0 = Math.min(q0, q); q1 = Math.max(q1, q); s0 = Math.min(s0, s); s1 = Math.max(s1, s);
+    }
+    const n = Math.ceil(tr.width / 4), dq = (q1 - q0) / n || 1, planes = new Map<number, Float64Array>();
+    // The plane `i`: for each distance, the highest angle above the line from the camera at that height of the ground
+    // nearer than it (from half the distance of the nearest corner, to catch ground below the screen that rises into it).
+    const plane = (i: number) => {
+        let o = planes.get(i);
+        if (o) return o;
+        const q = q0 + i * dq, k = Math.ceil(Math.log(s1 / s0 * 2) / Math.log(1.02)) + 1;
+        o = new Float64Array(k);
+        for (let j = 0, s = s0 / 2, e = -Infinity; j < k; j++, s *= 1.02) {
+            const rx = q * s, ry = d * ps - s;
+            const z = (at(tr.mx + (bc * rx - bs * ry) / ws, tr.my + (bs * rx + bc * ry) / ws) - tr.elevation) * ppm;
+            if (d - ry * ps - z * pc > near) e = Math.max(e, (z - top) / s);
+            o[j] = e;
+        }
+        planes.set(i, o);
+        return o;
+    };
+    return (x, y, depth) => {
+        const [rx, ry, z] = un(x, y, depth), s = d * ps - ry, t = (rx / s - q0) / dq, i = Math.floor(t), j = Math.floor(Math.log(s * 0.99 / (s0 / 2)) / Math.log(1.02));
+        if (s <= 0 || j < 0) return;
+        // (The highest angle of the ground before the point, between the two planes on either side of it.)
+        const g = (o: Float64Array) => o[Math.min(j, o.length - 1)], e = g(plane(i)) * (i + 1 - t) + g(plane(i + 1)) * (t - i);
+        if ((z - top) / s >= e - 1 / d) return;
+        const Z = top + e * s, D = d - ry * ps - Z * pc, X = rx * d / D, Y = (ry * pc - Z * ps) * d / D;
+        return [(rc * X + rs * Y + tr.cx) * Q, (rc * Y - rs * X + tr.cy) * Q];
+    };
 }
 
 /**
@@ -318,6 +427,10 @@ export interface SVGScene {
 export const HILLSHADE = '\0hillshade:';
 /** How far (px) a point of a raster tile of a tilted view may be from its place on the screen before its cell is halved. */
 const FIT = 4;
+/** How far the clips of the two triangles of a cell reach past the cell, in the unit of the cell (see the raster tiles of a tilted view). */
+const EDGES = [0.03, 0.06, 0.12, 0.25, 0.5];
+/** How far (px) the point `f` on the screen is from the line through `o` and `e`. */
+const across = (o: number[], e: number[], f: number[]) => Math.abs((e[0] - o[0]) * (f[1] - o[1]) - (e[1] - o[1]) * (f[0] - o[0])) / (Math.hypot(e[0] - o[0], e[1] - o[1]) || 1);
 
 const padOf = (m: number[]) => +(1 / (Math.hypot(m[0], m[1]) * Q || 1)).toFixed(3);
 
@@ -376,7 +489,7 @@ export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
 export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
     const defs: string[] = [], body: string[] = [];
-    let usesTri = false;
+    const tiers = new Set<number>();
     // The sky above the horizon line (#3207): the horizon is `horizon()` pixels above the center along the up of the camera, and the
     // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
     let above = '', horizonPoly = '';
@@ -398,6 +511,8 @@ export function svgParts(s: SVGScene): SVGParts {
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
     const lines: [number, string, string][] = [], seen = new Map<string, number>();
     const clipIds = new Map<RenderItem<TileIR | TileImage>, string>();
+    // With 3D terrain, what the ground of the view covers (see `hider`).
+    const hide = hider(tr);
     for (const [key, list] of s.items) {
         for (const it of list) {
             const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, pad = 'href' in it.tile && !key.startsWith(HILLSHADE) ? padOf(it.matrix) : 0;
@@ -659,13 +774,17 @@ export function svgParts(s: SVGScene): SVGParts {
     const marks: [string, number, string?][] = [];
     const blurred = new Set<string>();
     let masks = 0;
+    // The opacity of a layer goes through an array of doubles, so that it is a double for V8 whatever the style wrote. Layers
+    // of opacity 1 (a small integer) and then one of 0.5 made the compiled code leave at the first 0.5 (#3402).
+    const op = [.5];
     for (const L of s.layers) {
         marks.push([L.id, body.length]);
         if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
         if (L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
         // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)
-        const p = L.p, opacity = !p.opacity || p.opacity.dd ? 1 : p.opacity.eval(zoom), image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
+        op[0] = !L.p.opacity || L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
+        const p = L.p, opacity = op[0], image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
         if (L.type === 'line' && (p.pattern.dd || p.pattern.eval(zoom))) { s.skipped?.(L.id, 'line-pattern'); continue; } // a pattern along a line is not drawn in SVG output
         // (A fill or a fill-extrusion with an image pattern: the name of each batch, or of the layer.)
@@ -768,8 +887,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     // have alpha, which would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
                     const pad = L.type === 'raster' ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
                     // The image in the unit `u` by `v` for a tile (the pixels of the path, or with 3D terrain and on the globe a cell, see below).
-                    const image = (u: number, v: number, f: (n: number) => number | string) => `<image${tilt ? ` id="${id}"` : ''} href="${href}"${ox ? ` x="${f(ox * u)}" y="${f(oy * v)}"` : ''} width="${f((cx + pad * Q / EXTENT) * u)}" height="${f((cy + pad * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`;
-                    const img = ox ? image(EXTENT / Q, EXTENT / Q, num) : `<image${tilt ? ` id="${id}"` : ''} href="${href}" width="${EXTENT / Q + pad}" height="${EXTENT / Q + pad}" preserveAspectRatio="none"${pixelated}/>`;
+                    // (`px`, `py`: how far the image reaches past the right and the bottom edge of the tile, `pad` but in a tilted view, see below.)
+                    const image = (u: number, v: number, f: (n: number) => number | string, px = pad, py = pad) => `<image${tilt ? ` id="${id}"` : ''} href="${href}"${ox ? ` x="${f(ox * u)}" y="${f(oy * v)}"` : ''} width="${f((cx + px * Q / EXTENT) * u)}" height="${f((cy + py * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`;
+                    const img = (px = pad, py = pad) => ox ? image(EXTENT / Q, EXTENT / Q, num, px, py) : `<image${tilt ? ` id="${id}"` : ''} href="${href}" width="${+(EXTENT / Q + px).toFixed(3)}" height="${+(EXTENT / Q + py).toFixed(3)}" preserveAspectRatio="none"${pixelated}/>`;
                     let m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                     // The images of a hillshade have alpha, so they cannot overlap as raster tiles do, and the edge of a clip at a
                     // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
@@ -782,7 +902,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         });
                         m = [k[0][0], 0, 0, k[1][0], k[0][1], k[1][1]].map(v => +v.toFixed(6));
                     }
-                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})">${img}</g>`); continue; }
+                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})">${img()}</g>`); continue; }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in cells, each as two triangles with the
                     // map of their corners (see 3D terrain below), which use the image in <defs>. A rasterizer decodes the whole
                     // image again for each triangle (resvg and Takumi take about 3 ms for a tile of 512 px, whatever part of it
@@ -797,14 +917,28 @@ export function svgParts(s: SVGScene): SVGParts {
                     // past its `maxzoom` spans many screens, and a cell of 1/16 of the world there lies far under the sphere (#3420).
                     const [x0, y0, x1, y1] = it.clip, span = (x1 - x0) / EXTENT;
                     const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 128)))) : 8, w = (x1 - x0) / N, h = (y1 - y0) / N;
+                    // The screen points of a grid of 8 by 8 steps on the tile (without 3D terrain and the globe).
+                    const at = tri ? [] : Array.from({length: 81}, (_, k) => tr.projectTile(it.id, x0 + k % 9 * (x1 - x0) / 8, y0 + Math.floor(k / 9) * (y1 - y0) / 8));
+                    const p = (k: number, l: number) => at[l * 9 + k], near = tr.cameraDistance / 10;
+                    // A raster tile reaches a pixel under its neighbors on the screen. `pad` is a pixel at the scale of the center of
+                    // the view, and far from the camera a tile is shorter on the screen, where a quarter of a pixel let the background
+                    // show as a line along the edges of the tiles (#2569). So the image reaches a pixel past the right and the bottom
+                    // edge at the smallest scale of the last step of the grid on that side (at most a quarter of the tile).
+                    // (The step is measured across the edge: `across(o, e, f)` is how far `f` is from the line through `o` and `e`.)
+                    const [px, py] = [0, 1].map(d => {
+                        let s = Infinity;
+                        if (!tri && pad) for (let l = 0; l < 8; l++) {
+                            const o = d ? p(l, 8) : p(8, l), e = d ? p(l + 1, 8) : p(8, l + 1), f = d ? p(l, 7) : p(7, l);
+                            if (o[2] >= near && e[2] >= near && f[2] >= near) s = Math.min(s, across(o, e, f));
+                        }
+                        const u = (d ? y1 - y0 : x1 - x0) / Q;
+                        return s === Infinity ? pad : Math.min(u / 4, u / 8 / s);
+                    });
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
-                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img);
+                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img(px, py));
                     const zooms = tr.heightAt && !H ? sideZooms(s.items.get(key)!, it.id) : [];
                     let cells = '';
                     if (!tri) {
-                        // The screen points of a grid of 8 by 8 steps on the tile.
-                        const at = Array.from({length: 81}, (_, k) => tr.projectTile(it.id, x0 + k % 9 * (x1 - x0) / 8, y0 + Math.floor(k / 9) * (y1 - y0) / 8));
-                        const p = (k: number, l: number) => at[l * 9 + k], near = tr.cameraDistance / 10;
                         // The farthest that a point of the grid in the cell is from where the two triangles of the cell put it
                         // (Infinity when a point is behind the near plane).
                         const miss = (i: number, j: number, nx: number, ny: number) => {
@@ -829,13 +963,17 @@ export function svgParts(s: SVGScene): SVGParts {
                                 return;
                             }
                             const u = x0 + i * (x1 - x0) / 8, v = y0 + j * (y1 - y0) / 8, cw = nx * (x1 - x0) / 8, ch = ny * (y1 - y0) / 8;
+                            // The clips of the triangles reach past the cell by at least a pixel on the screen (`EDGES`), for the reason of
+                            // `px` above. (The images of a hillshade have alpha, and they keep the smallest clip, see 3D terrain below.)
+                            const side = Math.min(across(a, b, c), across(a, c, b), across(d, c, b), across(d, b, c)), lv = pad ? EDGES.findIndex(e => e * side >= 1) : 0;
+                            const tier = lv < 0 ? EDGES.length - 1 : lv;
+                            tiers.add(tier);
                             const put = `<use href="#${id}" transform="matrix(${+(Q / cw).toFixed(7)} 0 0 ${+(Q / ch).toFixed(7)} ${+(-u / cw).toFixed(5)} ${+(-v / ch).toFixed(5)})"/>`;
                             for (const [k, o, x, y] of [[0, a, b, c], [1, d, c, b]] as const) {
                                 const t = [x[0] - o[0], x[1] - o[1], y[0] - o[0], y[1] - o[1], o[0], o[1]];
                                 if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
-                                cells += `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`;
+                                cells += `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k}${tier || ''})">${put}</g>`;
                             }
-                            usesTri = true;
                         };
                         draw(0, 0, 8, 8);
                     } else for (let i = 0; i < N * N; i++) {
@@ -876,7 +1014,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const c = [0, 1, 2].map(k => (s0 ? mix(s0[o + k], s1![o + k], sk) / 255 : 1) * lc[k]);
                         return [sw, sw > 0 ? ` stroke="${hex(c)}" stroke-width="${num(sw)}"${alpha('stroke-opacity', (s0 ? mix(s0[o + 3], s1![o + 3], sk) / 255 : 1) * la)}` : ''] as const;
                     };
-                    const {coords, ringEnds, featEnds} = b.geom, mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
+                    const {coords, ringEnds, featEnds} = b.geom, mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing), onMap = p.pitchAlign.eval(zoom) == 'map', vp = p.pitchScale.eval(zoom) != 'map';
                     for (let f = 0, r = 0; f < n; f++) {
                         const [col, a] = styleOf(f), [sw, stroke] = strokeOf(f), radius = (b.radius ? mix(b.radius[f], b.radius1?.[f], tw) : p.radius.eval(zoom)) + sw / 2;
                         if (a <= 0 && !stroke) { r = featEnds[f]; continue; }
@@ -884,9 +1022,15 @@ export function svgParts(s: SVGScene): SVGParts {
                             const i = ringEnds[r] - 1, tx = coords[i * 2], ty = coords[i * 2 + 1];
                             if (tx < it.clip[0] || ty < it.clip[1] || tx >= it.clip[2] || ty >= it.clip[3]) continue;
                             // In a tilted view a circle is drawn at its point on the screen, larger nearer the camera unless circle-pitch-scale is "viewport".
-                            const [x, y, depth] = tilt ? tr.projectTile(it.id, tx, ty) : [...apply(it.matrix, tx, ty), 1], z = tilt && L.p.pitchScale.eval(zoom) == 'map' ? tr.cameraDistance / depth : 1;
+                            // With circle-pitch-alignment "map" it lies on the ground: an ellipse that the Jacobian of the projection at its
+                            // center (per tile unit, over the scale of the tile) turns and foreshortens, as the circle shader of gl.ts (#2570).
+                            const [x, y, depth] = tilt ? tr.projectTile(it.id, tx, ty) : [...apply(it.matrix, tx, ty), 1], z = tilt && !vp ? tr.cameraDistance / depth : 1;
                             if (depth <= 0 || H && H.side((it.id.x + tx / EXTENT) / 2 ** it.id.z, (it.id.y + ty / EXTENT) / 2 ** it.id.z) < 0) continue;
-                            body.push(`<circle cx="${num(x + mv[0])}" cy="${num(y + mv[1])}" r="${num(radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`);
+                            // With 3D terrain, a circle whose center nearer ground covers is left out (`hide`; #3434). The map hides each
+                            // pixel of a circle with its depth buffer, so the map can draw part of a circle at the edge of a ridge.
+                            if (hide && depth >= tr.cameraDistance / 10 && hide(x * Q, y * Q, depth)) continue;
+                            const X = x + mv[0], Y = y + mv[1], J = tr.pitch > 0 && onMap ? [tr.projectTile(it.id, tx + 1, ty), tr.projectTile(it.id, tx, ty + 1)].flatMap(q => [q[0] - x, q[1] - y].map(v => v / it.scale * (vp ? depth / tr.cameraDistance : 1))) : null;
+                            body.push(`<circle ${J ? `transform="matrix(${[...J, X, Y].map(num).join(' ')})"` : `cx="${num(X)}" cy="${num(Y)}"`} r="${num(J ? radius : radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`);
                         }
                     }
                     continue;
@@ -922,7 +1066,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 // in #3412): fills (and fill-extrusion) 3 and 8 pixels, lines 2 pixels. A value of the layer comes first.
                 const fv = s.firstView, line = L.type === 'line';
                 const minSize = (L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * unitsPerPx, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * unitsPerPx;
-                const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close) : undefined;
+                const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close, undefined, hide) : undefined;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
                 // paths of each line are written (`gp`) before the next line, so that a line is drawn over the lines before it,
                 // as in the map.
@@ -944,16 +1088,24 @@ export function svgParts(s: SVGScene): SVGParts {
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
                     const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
-                    const pat: number[] = [];
-                    let da = '';
-                    if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5)); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
                     // A line with a gap is one stroke of the gap and two widths, and a mask of the gap, made below, cuts the middle out (#3190).
                     // A blurred line is narrower by the blur, and the filter fades it out to the full width (#3192). A line narrower
                     // than a pixel keeps its width and its opacity: the antialiasing gives it the coverage of its width once (#3334). In a
-                    // view with pitch the widths are foreshortened as on the ground (`tiltWidth`), and the soft edge of the map, one pixel
-                    // of the screen that reaches half a pixel of the ground out, makes the line (w + 1) * kt - 1 pixels wide (#3427).
-                    const kt = tr.pitch > 0 && !fill ? tiltWidth(tr, it.id, b, f, it.scale) : 1, wt = kt === 1 ? w : Math.max((w + 1) * kt - 1, w * kt / 4), gp0 = fill ? 0 : gapOf(f) * kt, sw = gp0 > 0 ? gp0 + 2 * wt : wt, sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
+                    // view with pitch the widths are foreshortened as on the ground, and the soft edge of the map, one pixel of the screen
+                    // that reaches half a pixel of the ground out, makes the line (w + 1) * kt - 1 pixels wide (#3427). The line is drawn
+                    // in the pieces of `tiltPieces`, each with its width `kt` and its factor `kd` of the dashes (#2570). A first view, whose
+                    // bytes are in the page, draws a solid line with one width (the owner's decision in #3411). It keeps the pieces of a
+                    // dashed line: dashes of one length do not meet the dashes of the map, which get shorter with the distance.
+                    const look = (kt: number, kd: number) => {
+                        const pat: number[] = [], wt = kt === 1 ? w : Math.max((w + 1) * kt - 1, w * kt / 4), gp0 = fill ? 0 : gapOf(f) * kt, sw = gp0 > 0 ? gp0 + 2 * wt : wt;
+                        let da = '';
+                        if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5) * kd); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
+                        return [pat, da, wt, (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`] as const;
+                    };
+                    const single = fv && !dash, pieces = tr.pitch > 0 && !fill ? tiltPieces(tr, it.id, b, f, it.scale, dash ? dash.reduce((t, d) => t + d, 0) * Math.max(w, 0.5) / it.scale : 0, single) : null;
                     if (b.progress && L.ramp) {
+                        // (One width for the whole line, the mean of its pieces.)
+                        const kt = pieces?.length ? r32(pieces.reduce((t, q) => t + q[3], 0) / pieces.reduce((t, q) => t + q[4], 0) / it.scale) : 1, [pat, da, , sk] = look(kt, kt);
                         wide = null;
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
                         // shorter than 4 pixels, cut at the stops of a `step` gradient where they are far enough apart. The pieces
@@ -1006,17 +1158,25 @@ export function svgParts(s: SVGScene): SVGParts {
                     // (Where `cut` cuts the rings of the tile in strips or at the edge of the world, the outline is a path of its own
                     // along the rings as they are, so that it is not drawn along the cuts or on to the pole (#3366).)
                     const apart = !!outline && !!P && splits(tr, it.id);
-                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}`
-                        : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
-                    const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
-                    const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
-                    if (d) groups.set(key, (groups.get(key) ?? '') + d);
+                    // A translucent line of several pieces is a group with its opacity, so that the pieces, which overlap where
+                    // they meet, are not darker there. Its caps of each feature go on the group.
+                    const lc = b.caps && !dash ? linecap(fc, dash) : '', grp = !!pieces && !single && pieces.length > 1 && a < 1 && !gapOf(f);
+                    let fg = '';
+                    for (const [kt, kd, geom] of pieces ?? [[1, 1, b.geom] as const]) {
+                        const [pat, da, wt, sk] = look(kt, kd);
+                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}` : sk(col, grp ? 1 : a) + da + (grp ? '' : lc);
+                        const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
+                        const d = pieces && !single ? pathData({...b, geom}, 0, fill, box, minSize, tol, cap, off, P) : pathData(b, f, fill, box, minSize, tol, cap, off, P);
+                        const add = (k: string, d: string) => { if (!d) return; if (grp) fg += `<path ${k} vector-effect="non-scaling-stroke" d="${d}"/>`; else groups.set(k, (groups.get(k) ?? '') + d); };
+                        add(key, d);
+                        if (cap?.e) { add(sk(col, grp ? 1 : a), cap.e); lineKeys.add('cap'); }
+                        // (Lines of two looks can cross, and the map blends them there. The pieces of one line are one look.)
+                        if (!fill) lineKeys.add(pieces && !single ? col + a + ' ' + w + ' ' + gapOf(f) + dash + lc : key);
+                    }
+                    if (fg) groups.set('\0' + f, `<g${alpha('opacity', a)}${lc}>${fg}</g>`);
                     // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
-                    const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false)) : '', ok = `fill="none"${outline}`;
+                    const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false, undefined, hide)) : '', ok = `fill="none"${outline}`;
                     if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
-                    if (cap?.e) { const k2 = sk(col, a); groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
-                    // (Lines of two looks can cross, and the map blends them there.)
-                    if (!fill) { lineKeys.add(key); if (cap?.e) lineKeys.add('cap'); }
                 }
                 if (!groups.size && !gp.length) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : [+(a * Q).toFixed(6), +(bb * Q).toFixed(6), +(c * Q).toFixed(6), +(dd * Q).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
@@ -1034,7 +1194,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 }
                 tiles.push([body.length, it]);
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
-                for (let [attrs, d] of groups) if (d && !fill) {
+                for (let [attrs, d] of groups) if (attrs[0] == '\0') body.push(d); else if (d && !fill) {
                     attrs = attrs.replace(/ data-gap="([^"]*)"/, (_, g) => { // (A mask does not honor non-scaling-stroke in Chromium, so its width is in path units.)
                         const id = 'm' + masks++, x = box[0], y = box[1], mw = box[2] - x, mh = box[3] - y;
                         defs.push(`<mask id="${id}" maskUnits="userSpaceOnUse" x="${num(x)}" y="${num(y)}" width="${num(mw)}" height="${num(mh)}"><rect x="${num(x)}" y="${num(y)}" width="${num(mw)}" height="${num(mh)}" fill="#fff"/><path d="${d}" fill="none" stroke="#000" stroke-width="${num(+g / Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])))}"${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ''}/></mask>`);
@@ -1052,7 +1212,8 @@ export function svgParts(s: SVGScene): SVGParts {
             const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide), mark = marks[marks.length - 1];
             for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipIds.get(it)})`, `url(#${wideClip(it)})`);
             if (at) {
-                for (let i = wideAt; i < body.length; i++) body[i] = body[i].replace(at, '');
+                // (And the opacity of the groups of translucent lines in pieces, which start with it.)
+                for (let i = wideAt; i < body.length; i++) body[i] = body[i].replace(at, '').replace('<g' + alpha('opacity', +wide), '<g');
                 for (let i = wideLines; i < lines.length; i++) lines[i][1] = lines[i][1].replace(at, '');
                 mark[2] = alpha('opacity', +wide * +(/^ opacity="([^"]*)"/.exec(mark[2] ?? '')?.[1] ?? 1)) + (mark[2] ?? '').replace(/^ opacity="[^"]*"/, '');
             }
@@ -1065,7 +1226,12 @@ export function svgParts(s: SVGScene): SVGParts {
         if (tintAt >= 0) { if (body.length > tintAt) body.push('</g>'); else body.pop(); }
     }
     // The clips of the two triangles of a cell on 3D terrain (see above), 0.03 of the cell larger on their long side.
-    if (tr.heightAt || H || usesTri) defs.push('<clipPath id="t0"><path d="M-.03-.03H1.06L-.03 1.06z"/></clipPath>', '<clipPath id="t1"><path d="M1.03 1.03H-.06L1.03-.06z"/></clipPath>');
+    // A raster of a tilted view also has clips that reach farther past a small cell (`EDGES`).
+    if (tr.heightAt || H) tiers.add(0);
+    for (const k of tiers) {
+        const e = EDGES[k], n = k || '';
+        defs.push(`<clipPath id="t0${n}"><path d="M${num(-e)} ${num(-e)}H${num(1 + 2 * e)}L${num(-e)} ${num(1 + 2 * e)}z"/></clipPath>`, `<clipPath id="t1${n}"><path d="M${num(1 + e)} ${num(1 + e)}H${num(-2 * e)}L${num(1 + e)} ${num(-2 * e)}z"/></clipPath>`);
+    }
 
     const pathIds = new Map<string, string>();
     for (const [i, attrs, d] of lines) {
@@ -1092,21 +1258,5 @@ export function svgParts(s: SVGScene): SVGParts {
     return {open: `<svg xmlns="http://www.w3.org/2000/svg" width="${tr.width}" height="${tr.height}" viewBox="0 0 ${tr.width} ${tr.height}" role="img" aria-label="${escapeXML(s.label ?? 'Map')}"${s.rootAttrs ? ' ' + s.rootAttrs : ''}>`, defs, body: body.join('')};
 }
 
-/**
- * Returns HTML of credits that is safe to put into a page: the text, escaped, and links to http and https URLs. Every other tag is removed.
- * @returns The cleaned HTML.
- * @internal Used by `renderToHTML` of `@map-jr/map-jr-gl/server`; not exported from any entry.
- */
-export function cleanCredits(html: string): string {
-    const text = (t: string) => t.replace(/&(?!#?\w+;)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    let out = '', open = 0;
-    for (const [part] of html.matchAll(/<a\b[^>]*>|<\/a\s*>|<[^>]*>?|[^<]+/gi)) {
-        if (part[0] !== '<') out += text(part);
-        else if (/^<\/a/i.test(part)) { if (open) { open--; out += '</a>'; } }
-        else if (/^<a\b/i.test(part) && part.endsWith('>')) {
-            const href = /href\s*=\s*(?:"(https?:\/\/[^"]*)"|'(https?:\/\/[^']*)')/i.exec(part);
-            if (href) { open++; out += `<a href="${text(href[1] ?? href[2])}">`; }
-        }
-    }
-    return out + '</a>'.repeat(open);
-}
+// (In src/server/credits.ts, which the Nitro plugin of <MapJrImage> imports too.)
+export {cleanCredits} from './credits.ts';
