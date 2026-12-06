@@ -342,7 +342,7 @@ export const tileMerc = (id: TileID): [number, number, number, number] => {
  * loads on demand, and the renderer puts it in the place of `GLOBE_GLSL` in `VS_COMMON` (gl.ts) when it links a program
  * for the globe.
  */
-export const GLOBE_GLSL: string = `uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat;
+export const GLOBE_GLSL: string = `uniform mat4 u_globe; uniform vec4 u_horizon; uniform float u_globeness; uniform vec4 u_tileMerc; uniform float u_cosLat; uniform vec3 u_globeLng;
 const float GLOBE_PI = 3.141592653589793;
 bool isPole(vec2 t) { return t.y < -32767.5 || t.y > 32766.5; }
 // A pole vertex on the border of its tile (for the clip test, and for the Mercator position in the change to the globe).
@@ -350,10 +350,14 @@ vec2 unpole(vec2 t) { return vec2(t.x, t.y < -32767.5 ? 0.0 : t.y > 32766.5 ? ${
 vec3 toSphere(vec2 t) {
   if (t.y < -32767.5) return vec3(0.0, 1.0, 0.0);
   if (t.y > 32766.5) return vec3(0.0, -1.0, 0.0);
-  vec2 m = u_tileMerc.xy + u_tileMerc.zw * t;
   // (exp and rational arithmetic, not atan and sin: as precise near the equator as MapLibre's formula.)
-  float e = exp(GLOBE_PI - m.y * 2.0 * GLOBE_PI), a = (m.x - 0.5) * 2.0 * GLOBE_PI, c = 2.0 * e / (e * e + 1.0);
-  return vec3(sin(a) * c, (e * e - 1.0) / (e * e + 1.0), cos(a) * c);
+  float e = exp(GLOBE_PI - (u_tileMerc.y + u_tileMerc.w * t.y) * 2.0 * GLOBE_PI), c = 2.0 * e / (e * e + 1.0);
+  // The longitude is the angle d from the center (u_globeLng: its Mercator x, sin and cos), with cos(d) as
+  // 1 - 2 sin²(d/2), as MapLibre's projectToSphereOffset does: sin and cos of the absolute longitude are not precise
+  // on every GPU (SwiftShader moved a line at 8° E by 12 px at zoom 10), and sin of a small angle is (#3455).
+  float x = u_tileMerc.x - u_globeLng.x;
+  float d = (x - floor(x + 0.5) + u_tileMerc.z * t.x) * 2.0 * GLOBE_PI, s = sin(d), h = sin(0.5 * d), k = 1.0 - 2.0 * h * h;
+  return vec3((u_globeLng.y * k + u_globeLng.z * s) * c, (e * e - 1.0) / (e * e + 1.0), (u_globeLng.z * k - u_globeLng.y * s) * c);
 }
 // f is the Mercator position in clip space, s the point on the sphere (a radius of 1 is the ground).
 vec4 mixClip(vec4 f, vec3 s, bool pole) {
