@@ -8,6 +8,9 @@ patchedDependencies:
   '@maplibre/mlt':
     hash: a2faf7b23d07e3bb28f11418cd50d2c74f563f108afd399fc487c2d9951547a9
     path: patches/@maplibre__mlt.patch
+  earcut:
+    hash: 5eb7e8852863ab979e010a66fd762eb8a7eeac0588e88c76dfd5790da1a182e6
+    path: patches/earcut.patch
 
 importers:
 
@@ -43,7 +46,7 @@ importers:
         version: 19.3.0(@types/react@19.3.0)
       earcut:
         specifier: ^3.2.4
-        version: 3.2.4
+        version: 3.2.4(patch_hash=5eb7e8852863ab979e010a66fd762eb8a7eeac0588e88c76dfd5790da1a182e6)
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
@@ -2074,7 +2077,7 @@ snapshots:
 
   '@types/earcut@3.2.4':
     dependencies:
-      earcut: 3.2.4
+      earcut: 3.2.4(patch_hash=5eb7e8852863ab979e010a66fd762eb8a7eeac0588e88c76dfd5790da1a182e6)
 
   '@types/estree@1.0.10': {}
 
@@ -2287,7 +2290,7 @@ snapshots:
 
   devalue@5.9.4: {}
 
-  earcut@3.2.4: {}
+  earcut@3.2.4(patch_hash=5eb7e8852863ab979e010a66fd762eb8a7eeac0588e88c76dfd5790da1a182e6): {}
 
   emoji-regex@8.0.0: {}
 
@@ -2454,7 +2457,7 @@ snapshots:
       '@maplibre/vt-pbf': 4.3.3
       '@types/geojson': 7946.0.16
       bidi-js: 1.1.0
-      earcut: 3.2.4
+      earcut: 3.2.4(patch_hash=5eb7e8852863ab979e010a66fd762eb8a7eeac0588e88c76dfd5790da1a182e6)
       gl-matrix: 3.4.4
       kdbush: 4.1.0
       murmurhash-js: 1.0.0
