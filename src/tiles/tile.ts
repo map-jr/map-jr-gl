@@ -509,7 +509,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const heights: number[] = [], bases: number[] = [], lift = extrude && !p.height.dd && !p.base.dd;
             const want = kind === 'fill' ? 3 : kind === 'circle' ? 1 : 0;
             nc = ne = nf = 0;
-            const ddColor = p.color.dd || p.opacity.dd;
+            const line = L.type === 'line';
+            // A line with a gradient takes its color from the ramp, so only the opacity of each feature counts (see `tessellateLine`).
+            const ramp = line && !!L.ramp, ddColor = ramp ? p.opacity.dd : p.color.dd || p.opacity.dd;
             // A fill-pattern that is not a distance field ignores fill-color, so it needs the opacity of each feature alone (see `Batch.opacity`).
             const ddOpacity = L.type === 'fill' && ddColor && !!(pat || p.pattern.zoom || p.pattern.eval(zs)), opacity: number[] = [];
             const ddEdge = L.type === 'fill' && (p.outline.dd || L.outlined && p.opacity.dd && p.outline.eval(zs)[3] > 0), edge: number[] = [];
@@ -517,7 +519,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const circle = L.type === 'circle', ddStroke = circle && (p.strokeColor.dd || p.strokeOpacity.dd), ddSb = circle ? p.strokeWidth.dd || p.blur.dd : heat && p.radius.dd;
             // The numbers of `Batch.feat`: `line-blur` and `line-gap-width` of each feature, and the change to the next zoom
             // of the properties that depend on the zoom and the feature.
-            const moves = (q: Prop) => z1 > zs && q.dd && q.zoom, line = L.type === 'line';
+            const moves = (q: Prop) => z1 > zs && q.dd && q.zoom;
             // (Array literals, not `map`, which gives packed or holey arrays to V8 by whether this runs optimized, #3361.)
             const delta = (q: Prop) => moves(q) ? [] as number[] : null;
             const nextProps = line ? [p.offset, p.blur, p.gap] : circle ? [p.strokeWidth, p.blur] : [];
@@ -526,15 +528,15 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const dz = (i: number, now: number, lo = -Infinity) => deltas[i]?.push(Math.max(lo, nextProps[i].eval(z1, ctx.f)) - now);
             const stroke1: number[] | null = ddStroke && (moves(p.strokeColor) || moves(p.strokeOpacity)) ? [] : null;
             const edge1: number[] | null = ddEdge && (moves(p.outline) || moves(p.opacity)) ? [] : null;
-            const color1: number[] | null = ddColor && !(line && L.ramp) && (moves(p.color) || moves(p.opacity)) ? [] : null;
+            const color1: number[] | null = ddColor && (moves(p.color) || moves(p.opacity)) ? [] : null;
             const featureColor = (out: number[], at: number) => {
-                const c = p.color.dd ? p.color.eval(at, ctx.f) : WHITE, op = p.opacity.dd ? p.opacity.eval(at, ctx.f) : 1;
+                const c = p.color.dd && !ramp ? p.color.eval(at, ctx.f) : WHITE, op = p.opacity.dd ? p.opacity.eval(at, ctx.f) : 1;
                 // As in MapLibre GL JS, the alpha of a fill-extrusion-color is multiplied into the color, and the opacity stays the alpha.
                 pushColor(out, extrude ? [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1] : c, op);
             };
             let grows = false;
             const most = [0, 0, 0];
-            const progress: number[] | null = line && L.ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null;
+            const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
             // fill-extrusion-rounded-corner-distance, in units of the tile.
             const round = extrude && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
@@ -604,7 +606,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 type: kind as Batch['type'],
                 geom: {coords: half ? halves(bc, nc) : rounded(bc, nc), ringEnds: be.slice(0, ne), featEnds: bf.slice(0, nf), half: half || undefined},
             };
-            if (ddColor && !progress) batch.color = Uint8Array.from(color);
+            if (ddColor) batch.color = Uint8Array.from(color);
             if (color1?.some((c, i) => c !== color[i])) batch.color1 = Uint8Array.from(color1);
             if (ddOpacity) batch.opacity = Uint8Array.from(opacity);
             if (progress) batch.progress = Float32Array.from(progress);
@@ -1183,7 +1185,8 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     // (`feats`: the feature of each vertex, for the numbers of each feature; see `perVertex`. The indices, the features
     // and the colors of `progress` go into typed arrays that grow, as the vertices do: lists of numbers and their copy at
     // the end were a tenth of what the tile workers allocate, and its garbage collection was a tenth of their time; #3381.)
-    let idx = new Uint32Array(Math.max(64, coords.length * 3)), used = 0, feats = new Uint32Array(Math.max(64, coords.length * 2)), color = new Uint8Array(b.progress ? feats.length * 4 : 0);
+    // (A gradient keeps the opacity of each feature in the alpha of the colors, and its value at the next zoom in `color1`.)
+    let idx = new Uint32Array(Math.max(64, coords.length * 3)), used = 0, feats = new Uint32Array(Math.max(64, coords.length * 2)), color = new Uint8Array(b.progress ? feats.length * 4 : 0), color1 = new Uint8Array(b.progress && b.color1 ? color.length : 0);
     /** Makes room for `n` more indices. */
     const room = (n: number) => { if (used + n > idx.length) { const more = new Uint32Array(Math.max(idx.length * 2, used + n)); more.set(idx); idx = more; } };
     const tri = (a: number, c: number, d: number) => { room(3); idx[used] = a; idx[used + 1] = c; idx[used + 2] = d; used += 3; };
@@ -1203,7 +1206,11 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
             // the steps of a `step` gradient a millionth of the line apart stay apart (#1808).
             const from = b.progress[f * 2], part = Math.min(1, Math.max(0, from + (b.progress[f * 2 + 1] - from) * dist / ringLength)), t = Math.round(part * 16777215), c = count * 4;
             if (c + 4 > color.length) { const more = new Uint8Array(color.length * 2); more.set(color); color = more; }
-            color[c] = t >> 16; color[c + 1] = t >> 8 & 255; color[c + 2] = t & 255; color[c + 3] = 255;
+            color[c] = t >> 16; color[c + 1] = t >> 8 & 255; color[c + 2] = t & 255; color[c + 3] = b.color ? b.color[f * 4 + 3] : 255;
+            if (b.color1) {
+                if (c + 4 > color1.length) { const more = new Uint8Array(color.length); more.set(color1); color1 = more; }
+                color1[c] = t >> 16; color1[c + 1] = t >> 8 & 255; color1[c + 2] = t & 255; color1[c + 3] = b.color1[f * 4 + 3];
+            }
             // The dashes of a line with a gradient: MapLibre measures such a line as 16383 tile units from end to
             // end, whatever its length. The same is done here, so that the dashes are those of MapLibre.
             dist = part * 16383.5;
@@ -1377,7 +1384,7 @@ function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     }
     if (!used) return null;
     const vf = feats.subarray(0, count), each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, vf, featEnds.length);
-    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most};
+    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: b.progress ? b.color1 && color1.slice(0, count * 4) : each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most};
 }
 
 /** The floats of one cell of `GLBatch.cells`, and the floats before the first cell. */
