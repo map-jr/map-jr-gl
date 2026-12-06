@@ -584,7 +584,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // An image of the column is drawn at its place, and the text between images is a run of its own, as in the browser.
                     // (A section of `format` with its own style is a run of its own too.)
                     let run = '', from = 0, cur = '';
-                    const gs = rich(line), flush = () => { if (run) body.push(`<text x="${num(cx)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${span(cur, run)}</text>`); run = ''; };
+                    const gs = rich(line), flush = () => { if (run) body.push(`<text x="${num(cx)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl"${rot} ${common}>${span(cur, run)}</text>`); run = ''; };
                     line.chars.forEach((ch, j) => {
                         const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
                         if (name === undefined || ch.length !== 1) {
