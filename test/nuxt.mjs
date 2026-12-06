@@ -35,16 +35,34 @@ try {
     check('server render: the page does not have the loaded state', html.includes('waiting'));
 
     browser = await launch();
-    const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', e => errors.push(e.message));
-    page.on('console', m => { if (/hydrat|mismatch/i.test(m.text()) && /warn|error/.test(m.type())) errors.push(m.text().split('\n')[0]); });
-    await page.goto(origin + '/');
-    await page.waitForFunction(() => document.getElementById('state')?.textContent === 'loaded', null, {timeout: 60000});
-    const seen = await page.evaluate(() => ({canvas: !!document.querySelector('#frame canvas'), scale: !!document.querySelector('#frame .map-jr-ctrl-scale')}));
-    check('browser: the map loads and draws a canvas', seen.canvas, JSON.stringify(seen));
-    check('browser: the control of the module (scaleControl) is shown', seen.scale);
-    check('browser: no error and no hydration warning', errors.length === 0, errors.join(' | '));
+    const visit = async url => {
+        const page = await browser.newPage();
+        const errors = [];
+        page.on('pageerror', e => errors.push(e.message));
+        page.on('console', m => { if (/hydrat|mismatch/i.test(m.text()) && /warn|error/.test(m.type())) errors.push(m.text().split('\n')[0]); });
+        await page.goto(origin + url);
+        await page.waitForFunction(() => document.getElementById('state')?.textContent === 'loaded', null, {timeout: 60000});
+        // The map removes the first view of the server when it has drawn its first frame.
+        await page.waitForFunction(() => !document.querySelector('#frame [data-map-jr-ssr]') && document.querySelector('#frame canvas'), null, {timeout: 60000}).catch(() => {});
+        const seen = await page.evaluate(() => ({canvas: !!document.querySelector('#frame canvas'), scale: !!document.querySelector('#frame .map-jr-ctrl-scale'), svg: !!document.querySelector('#frame [data-map-jr-ssr]')}));
+        await page.close();
+        return {seen, errors};
+    };
+    {
+        const {seen, errors} = await visit('/');
+        check('browser: the map loads and draws a canvas', seen.canvas, JSON.stringify(seen));
+        check('browser: the control of the module (scaleControl) is shown', seen.scale);
+        check('browser: no error and no hydration warning', errors.length === 0, errors.join(' | '));
+    }
+    // The pages with the prop `ssr`: the server writes the SVG of the first view, and the map replaces it.
+    for (const [url, name] of [['/ssr', 'MapJr ssr'], ['/ssr-lazy', 'LazyMapJr ssr hydrate-on-visible']]) {
+        const text = await fetch(origin + url).then(r => r.text());
+        check(`${name}: the server render has the SVG of the first view`, text.includes('data-map-jr-ssr') && text.includes('<svg') && text.includes('waiting'), text.slice(0, 120));
+        const {seen, errors} = await visit(url);
+        check(`${name}: the map draws a canvas and replaces the SVG`, seen.canvas && !seen.svg, JSON.stringify(seen));
+        check(`${name}: the control of the module is shown`, seen.scale);
+        check(`${name}: no error and no hydration warning`, errors.length === 0, errors.join(' | '));
+    }
 } catch (e) {
     check('run', false, e.stack);
 } finally {
