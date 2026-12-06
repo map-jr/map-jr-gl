@@ -82,3 +82,9 @@ test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takum
     assert.match(edge.code, /^export \{getRasteriser\} from ".*nuxt-rasteriser-wasm\.js";$/);
     assert.equal(edge.wasm, true);
 });
+
+test('dist/nuxt.js, a module of the build of Nuxt, imports no chunk of the library, such as the chunk of the map (#3392)', async () => {
+    const {readFile} = await import('node:fs/promises');
+    const code = await readFile(new URL('../../dist/nuxt.js', import.meta.url), 'utf8');
+    assert.deepEqual(code.match(/["']\.\/[^"']+["']/g) ?? [], []);
+});
