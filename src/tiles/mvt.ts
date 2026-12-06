@@ -81,11 +81,8 @@ export class VTFeature {
         const p = new Pbf(this.layer.buf, this.geomEnd);
         p.pos = this.geomPos;
         const scale = extent / this.layer.extent;
-        const clampI16 = (v: number) => v < -32768 ? -32768 : v > 32767 ? 32767 : v;
+        // (No closures: the two that each call made allocated more than the coordinates that it reads, #3362.)
         let cmd = 1, len = 0, x = 0, y = 0, rings = 0, open = false;
-        const close = () => {
-            if (open) { ringEnds.push(coords.length / 2); rings++; open = false; }
-        };
         while (p.pos < p.end) {
             if (len <= 0) {
                 const c = p.varint();
@@ -97,17 +94,19 @@ export class VTFeature {
                 x += p.svarint();
                 if (p.pos >= p.end) break; // (a geometry that ends in the middle of a point)
                 y += p.svarint();
-                if (cmd === 1 && this.type !== 1) close();
-                coords.push(clampI16(Math.round(x * scale)), clampI16(Math.round(y * scale)));
-                open = true;
-                if (this.type === 1) close();
+                if (cmd === 1 && this.type !== 1 && open) { ringEnds.push(coords.length / 2); rings++; }
+                const px = Math.round(x * scale), py = Math.round(y * scale);
+                coords.push(px < -32768 ? -32768 : px > 32767 ? 32767 : px, py < -32768 ? -32768 : py > 32767 ? 32767 : py);
+                open = this.type !== 1;
+                if (!open) { ringEnds.push(coords.length / 2); rings++; }
             } else if (cmd === 7) {
                 // (A ClosePath has no numbers, so a count above 1 reads nothing more: the rest of the count is left out,
                 // or a tile with a count of 2^28 in a few bytes would keep the worker in this loop.)
-                close(); len = 0;
+                if (open) { ringEnds.push(coords.length / 2); rings++; open = false; }
+                len = 0;
             } else throw new Error('Unknown vector tile command ' + cmd);
         }
-        close();
+        if (open) { ringEnds.push(coords.length / 2); rings++; }
         return rings;
     }
 }

@@ -1063,14 +1063,26 @@ export class Engine {
         for (const L of this.layers) if (L.visible && L.p.pattern && !L.p.pattern.dd) add(L.p.pattern.eval(this.tr.zoom));
         return [...names];
     }
+    /**
+     * The image of the map or of the sprite with the name `name`. (The name can come from data: `toString` is no icon of the
+     * sprite.) An image of the style (`own`) takes the place of the sprite image of the same name: the page gives it on
+     * demand (#1199).
+     */
+    private imageOf(name: string) {
+        return this.images.get(name) ?? (this.sprite && Object.hasOwn(this.sprite.icons, name) && !this.style?.own?.includes(name) ? this.sprite.icons[name] : undefined);
+    }
     private icon = (name: string) => {
+        // (One name that the map has: the placement asks this for each label in each frame of a moving map, and the steps
+        // below make lists and functions, #3380. They find the same image and ask for nothing.)
+        if (!name.includes(IMAGE_OR)) {
+            const found = this.imageOf(name);
+            if (found) return found;
+        }
         // `coalesce` with images: the first image that the map has, or a variant of a template (it is made when it is
         // asked for). With none, the first name is the image that is missing, as in MapLibre GL JS.
         const all = name.split(IMAGE_OR), have = (n: string) => this.images.has(n) || this.sprite && Object.hasOwn(this.sprite.icons, n);
         name = pickImage(name, n => have(n) || Object.hasOwn(this.slots, n.split(VARIANT)[0]));
-        // (The name can come from data: `toString` is no icon of the sprite.)
-        // An image of the style (`own`) takes the place of the sprite image of the same name: the page gives it on demand (#1199).
-        const found = this.images.get(name) ?? (this.sprite && Object.hasOwn(this.sprite.icons, name) && !this.style?.own?.includes(name) ? this.sprite.icons[name] : undefined);
+        const found = this.imageOf(name);
         // Ask the page for images the style names but nothing provides (once each, and only after the sprite has had its chance).
         // (The other names of a `coalesce` that the map does not have are asked for too, with `later`: the names before the
         // one that is drawn, and with none drawn the names after the first. The page gives an image of the style for them

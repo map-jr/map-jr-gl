@@ -68,6 +68,8 @@ for (const [, list] of read('src/index.ts').matchAll(/^export \{([^}]*)\}/gm)) {
 // 4. Each example has its seven forms (#1115). (run.html is the harness page, not an example.)
 const examples = readdirSync(path.join(root, 'examples')).filter(f => /\.(js|vue|jsx|svelte|html)$/.test(f) && f !== 'run.html');
 for (const row of new Set(examples.map(f => f.split('.')[0]))) {
+    // The one exception: an example of <MapJrImage>, a component that only the module for Nuxt has, is only its Nuxt form (#3395).
+    if (examples.filter(f => f.split('.')[0] === row).join() === row + '.nuxt.vue' && read(`examples/${row}.nuxt.vue`).includes('<MapJrImage')) continue;
     for (const ext of ['.js', '.compat.js', '.vue', '.nuxt.vue', '.jsx', '.svelte', '.html']) if (!examples.includes(row + ext)) fail('examples', `the example "${row}" has no ${ext} form`);
 }
 

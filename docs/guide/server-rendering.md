@@ -430,6 +430,10 @@ const ssr = import.meta.server
 </template>
 ```
 
+In Nuxt, the option [`cache`](../reference/nuxt.md#cache-the-requests-of-the-server-render) of the module
+`@map-jr/map-jr-gl/nuxt` does this for every `<MapJr ssr>` of the application, with the storage of Nitro, and the
+page passes no `fetch`.
+
 The browser renders the SVG that came from the server and does not read `ssr` again. A key of `ssr` that the page
 does not list in [The `ssr` prop of `<MapJr>`](../reference/server.md#the-ssr-prop-of-mapjr) gets a warning with the
 code E3303 from the server render.
@@ -501,6 +505,9 @@ await writeFile('manhattan.webp', image);
 
 The result also has `attribution`, the credits of the sources as a list of HTML strings, as `renderToSVG` returns it.
 The image does not draw them, so show them next to the image in the page or the email.
+
+In Nuxt, the component [`MapJrImage`](../reference/nuxt.md#static-images-mapjrimage) of the module puts such an image
+into a page with its attribution, and the server renders and keeps the image.
 
 On Cloudflare Workers, use the WebAssembly build `@takumi-rs/wasm`, and initialize it once for each instance of the
 Worker. Wrangler imports a `.wasm` file as a `WebAssembly.Module` with its default rules:
@@ -701,7 +708,8 @@ page that shows it. Set `fontFamily` to the font of the live map.
 
 The server estimates the width of each label, so where labels are close together it can show a different label than
 the live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
-render. Text in a script that is not Latin needs this.
+render. Text in a script that is not Latin needs this. In Nuxt, the option
+[`image.fonts`](../reference/nuxt.md#fonts-of-the-labels-imagefonts) of the module registers fonts for `MapJrImage`.
 
 ## See also
 

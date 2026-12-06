@@ -1686,7 +1686,7 @@ colorScheme(): the control works only in the controls of a map of the main API (
 `Development build`
 
 ```text
-nuxt.config: the module @map-jr/map-jr-gl/nuxt has no options, so it ignores <keys>. Remove the key "mapJr" and the options of the module in "modules", and set the props of <MapJr> instead.
+nuxt.config: the module @map-jr/map-jr-gl/nuxt has the options "cache", "preload" and "image.fonts", so it ignores <keys>. Remove them, and set the props of <MapJr> instead.
 ```
 
 ## E3241
@@ -3205,6 +3205,42 @@ maxPitch <p>: the pitch stops at <MAX_PITCH>. Pass <MAX_PITCH> or less.
 Skipping unsupported layer types: <type>
 ```
 
+## E3393
+
+`Warning` `Module for Nuxt`
+
+The storage mount of the cache of the module for Nuxt failed, for example because its server cannot be reached. The server render goes on without the cache for a minute and then tries the store again. The warning is written once for each process of the server.
+
+`Production build`
+
+```text
+[map-jr-gl] E3393 https://map-jr.org/e/3393 base=… cause=…
+```
+
+`Development build`
+
+```text
+nuxt.config: the storage "<base>" of the option "cache" failed, so the server render of <MapJr ssr> does not use the cache for a minute: <cause>. Check the mount "<base>" of nitro.storage.
+```
+
+## E13393
+
+`Warning` `Module for Nuxt`
+
+The option `cache` of the module, or one of its keys, has a value that the module does not take, and the module does not cache. `cache` is `true` or an object with the keys that the message lists.
+
+`Production build`
+
+```text
+[map-jr-gl] E13393 https://map-jr.org/e/13393 option=… setting=…
+```
+
+`Development build`
+
+```text
+nuxt.config: the option "<option>" of the module @map-jr/map-jr-gl/nuxt is <setting>, so the module does not cache. Write cache: true, or an object with maxAge (seconds, more than 0), swr (true or false), base (the name of a storage mount) and tiles (true or false).
+```
+
 ## E294
 
 `Warning` `Both entries`
@@ -3261,6 +3297,24 @@ server render: the server render draws a fill-extrusion layer as its flat footpr
 The labels use the next font of their "text-font" instead of "<font>".
 ```
 
+## E13394
+
+`Warning` `Module for Nuxt`
+
+The option `preload` of the module has a value other than `true` or `false`, and the module does not write preload links.
+
+`Production build`
+
+```text
+[map-jr-gl] E13394 https://map-jr.org/e/13394 preload=…
+```
+
+`Development build`
+
+```text
+nuxt.config: the option "preload" of the module @map-jr/map-jr-gl/nuxt is <preload>, so the module does not write preload links. Write preload: true or preload: false.
+```
+
 ## E395
 
 `Warning` `Server renderer`
@@ -3313,6 +3367,16 @@ controls: <control>() is in the list twice with the same options, so the map add
 The source "<source name>": "emptyResponse": "missing" has no effect, and an empty tile draws nothing, as in MapLibre GL JS. Remove "emptyResponse".
 ```
 
+## E3395
+
+`Error` `Module for Nuxt` `Development build only`
+
+A `<MapJrImage>` has no `alt`. The image is shown, and a screen reader has no text for it. Write what the map shows.
+
+```text
+<MapJrImage>: the image has no "alt". Write what the map shows, for example alt="Map of the old town of Bern", so that a screen reader can read it.
+```
+
 ## E10495
 
 `Error` `Both entries`
@@ -3329,6 +3393,16 @@ The source "<source name>": "emptyResponse": "missing" has no effect, and an emp
 the style: metadata["map-jr:images"] is not an object of images by name, and the map uses none of them. Write {"name": "<svg ...>"}.
 ```
 
+## E13395
+
+`Error` `Module for Nuxt` `Development build only`
+
+A server render of `<MapJrImage>` without the module for Nuxt, which keeps the registry of the images: the `<img>` points at a route that the server does not have.
+
+```text
+<MapJrImage>: the server render has no registry of images, so the image has no route and no attribution. Add the module to nuxt.config.ts: modules: ['@map-jr/map-jr-gl/nuxt'].
+```
+
 ## E20495
 
 `Error` `Both entries`
@@ -3343,6 +3417,118 @@ the style: metadata["map-jr:images"] is not an object of images by name, and the
 
 ```text
 the style: the image "<image name>" of metadata["map-jr:images"] is left out, because the style has more than <MAX_STYLE_IMAGES> images. Give an SVG document without references to other files, or the URL of an image.
+```
+
+## E23395
+
+`Error` `Module for Nuxt`
+
+The server renders the SVG of a `<MapJrImage>` once to find the credits of its sources, and that render failed, for example because the style did not load. The page shows the image without the credits, and the next server render of the page tries again. The cause says what failed.
+
+`Production build`
+
+```text
+[map-jr-gl] E23395 https://map-jr.org/e/23395 message=…
+```
+
+`Development build`
+
+```text
+<MapJrImage>: the server render of the attribution failed, so the page shows the image without it. The cause: <cause>
+```
+
+## E3396
+
+`Warning` `Module for Nuxt`
+
+An entry of `image.fonts` of the module for Nuxt is neither the name of a font family nor an object `{name, src}`, or `image.fonts` is not a list. The module ignores it.
+
+`Production build`
+
+```text
+[map-jr-gl] E3396 https://map-jr.org/e/3396 option=…
+```
+
+`Development build`
+
+```text
+nuxt.config: mapJr.image.fonts[<i>] is not a font, so the module ignores it. Write a list of the names of font families that @nuxt/fonts finds, such as ["Noto Sans"], or of objects with the file of a text-font name, such as {name: "Noto Sans Bold", src: "./fonts/noto-sans-700.woff2"}.
+```
+
+```text
+nuxt.config: mapJr.image.fonts is not a font, so the module ignores it. Write a list of the names of font families that @nuxt/fonts finds, such as ["Noto Sans"], or of objects with the file of a text-font name, such as {name: "Noto Sans Bold", src: "./fonts/noto-sans-700.woff2"}.
+```
+
+## E13396
+
+`Warning` `Module for Nuxt`
+
+`image.fonts` of the module for Nuxt names a font family, and the application does not have the module @nuxt/fonts, which finds the files of a family. Add `@nuxt/fonts` to `modules`, or give each font as an object with its file or URL.
+
+`Production build`
+
+```text
+[map-jr-gl] E13396 https://map-jr.org/e/13396 names=…
+```
+
+`Development build`
+
+```text
+nuxt.config: mapJr.image.fonts names the families <names>, and the module @nuxt/fonts is not in "modules", so the images of <MapJrImage> draw their labels in the fallback font. Add "@nuxt/fonts" to "modules", or give each font with its file: {name: "Noto Sans Bold", src: "./fonts/noto-sans-700.woff2"}.
+```
+
+## E23396
+
+`Warning` `Module for Nuxt`
+
+@nuxt/fonts gave no font file for a family of `image.fonts` of the module for Nuxt, so the images of `<MapJrImage>` draw its labels in the fallback font of Takumi. A provider of @nuxt/fonts must have the family: for the provider `local`, a file such as `public/fonts/noto-sans-400.woff2`. An entry of the family in `fonts.families` of nuxt.config without `global: true` also has this effect, because @nuxt/fonts then resolves the family only where the CSS of a page names it.
+
+`Production build`
+
+```text
+[map-jr-gl] E23396 https://map-jr.org/e/23396 family=…
+```
+
+`Development build`
+
+```text
+nuxt.config: @nuxt/fonts found no font file for the family "<family>" of mapJr.image.fonts, so the images of <MapJrImage> draw its labels in the fallback font. Give the family a provider of @nuxt/fonts, such as a file in public/, and give it "global: true" where "fonts.families" names it.
+```
+
+## E33396
+
+`Warning` `Module for Nuxt`
+
+The build could not read a font file of `image.fonts` of the module for Nuxt: a file of the entry `{name, src}`, or a file that @nuxt/fonts resolved for a family. The images of `<MapJrImage>` then draw the labels of that font in the fallback font of Takumi. A relative path in `src` is relative to the folder of nuxt.config.
+
+`Production build`
+
+```text
+[map-jr-gl] E33396 https://map-jr.org/e/33396 src=… fontName=… message=…
+```
+
+`Development build`
+
+```text
+nuxt.config: the font file <src> of "<fontName>" in mapJr.image.fonts could not be read, so the images of <MapJrImage> draw its labels in the fallback font. Check the path or the URL. The cause: <cause>
+```
+
+## E43396
+
+`Error` `Module for Nuxt`
+
+The image route of `<MapJrImage>` could not register a font of `image.fonts` of the module for Nuxt with Takumi, for example because the file is not a font in a format that Takumi reads (Takumi 2.20 reads WOFF2 and WOFF). The images draw the labels of that font in the fallback font. The cause says what failed.
+
+`Production build`
+
+```text
+[map-jr-gl] E43396 https://map-jr.org/e/43396 family=… message=…
+```
+
+`Development build`
+
+```text
+<MapJrImage>: Takumi did not take the font "<family>" of mapJr.image.fonts, so the images draw its labels in the fallback font. The cause: <cause>
 ```
 
 ## E97

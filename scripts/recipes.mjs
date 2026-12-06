@@ -52,9 +52,12 @@ const read = name => readFileSync(path.join(root, 'examples', name), 'utf8').rep
 
 async function block(id) {
     const parts = [];
+    // (An example of <MapJrImage> has only its Nuxt form, because only the module for Nuxt has that component; #3395.)
+    const nuxtOnly = !existsSync(path.join(root, 'examples', id + '.js'));
     for (const [label, suffix, language] of forms) {
+        if (nuxtOnly && label !== 'Nuxt') continue;
         const raw = read(id + suffix);
-        if (label === 'Nuxt' && body(raw) === body(read(id + '.vue'))) continue;
+        if (label === 'Nuxt' && !nuxtOnly && body(raw) === body(read(id + '.vue'))) continue;
         const name = label.startsWith('<') ? '`' + label + '`' : label;
         parts.push(`**${name}**\n\n\`\`\`${language} [${label}]\n${await formatted(raw, language)}\n\`\`\``);
     }
@@ -78,7 +81,7 @@ for (const file of pages) {
         ...[...text.matchAll(/^<!-- (file):([\w./-]+):start -->\n([\s\S]*?)^<!-- file:\2:end -->$/gm)],
     ];
     for (const [whole, kind, id, current] of blocks) {
-        if (!existsSync(path.join(root, 'examples', kind === 'file' ? id : id + '.js'))) {
+        if (!existsSync(path.join(root, 'examples', kind === 'file' ? id : id + '.js')) && (kind === 'file' || !existsSync(path.join(root, 'examples', id + '.nuxt.vue')))) {
             console.log(`docs/${file}: ${kind === 'file' ? `the file examples/${id} does not exist` : `the example "${id}" has no files in examples/`}.`);
             failures++;
             continue;

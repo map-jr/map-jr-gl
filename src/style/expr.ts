@@ -699,7 +699,11 @@ function legacyFilter(f: any): Fn {
     const op = f[0];
     if (op === 'all' || op === 'any' || op === 'none') {
         const subs: Fn[] = f.slice(1).map(legacyFilter);
-        return op === 'all' ? c => subs.every(s => s(c)) : op === 'any' ? c => subs.some(s => s(c)) : c => !subs.some(s => s(c));
+        // Plain loops: `every` and `some` with an arrow function allocate a closure for each feature (#3410).
+        const n = subs.length;
+        if (op === 'all') return c => { for (let i = 0; i < n; i++) if (!subs[i](c)) return false; return true; };
+        const hit = op === 'any';
+        return c => { for (let i = 0; i < n; i++) if (subs[i](c)) return hit; return !hit; };
     }
     const key = f[1];
     const get: Fn = key === '$type' ? c => GEOM[c.f!.type] : key === '$id' ? c => c.f!.id : c => c.f!.properties[key];
