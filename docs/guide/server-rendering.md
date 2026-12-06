@@ -535,6 +535,9 @@ export default {
 With the WebAssembly build, use `format: 'jpeg'` or `'png'`. That build writes a WebP image only as a lossless image,
 which is larger than its JPEG. One render takes a few hundred milliseconds of CPU time, so keep the image in a cache.
 
+In Nuxt, the module `@map-jr/map-jr-gl/nuxt` chooses the build of Takumi for the Nitro preset and initializes it:
+import `getRasteriser` from [`#map-jr-gl/rasteriser`](../reference/nuxt.md#images-on-the-server-map-jr-glrasteriser).
+
 An SVG is sharp at each size, but its size grows with the detail of the map. An image has a size that changes little
 with the detail, and its sharpness is set by `pixelRatio`.
 

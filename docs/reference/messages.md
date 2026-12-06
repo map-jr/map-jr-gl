@@ -3155,6 +3155,24 @@ The SVG has no small equivalent of `circle-blur` that every viewer draws the sam
 server render: the layer "<id>" has circle-blur, which the SVG does not draw, so its circles have hard edges. The map draws the blur in the browser. To draw the same in both, leave out circle-blur.
 ```
 
+## E3392
+
+`Error` `Module for Nuxt`
+
+Server code imports `#map-jr-gl/rasteriser`, and the build of Takumi for the Nitro preset is not installed. A preset for an edge runtime needs `@takumi-rs/wasm`, and any other preset, `nuxt dev` and the prerendering of routes need `@takumi-rs/core`. Install the package that the message names, version 2.20 or later.
+
+`Production build`
+
+```text
+[map-jr-gl] E3392 https://map-jr.org/e/3392 preset=… takumiPackage=…
+```
+
+`Development build`
+
+```text
+#map-jr-gl/rasteriser: the Nitro preset "<preset>" needs the package <takumiPackage>, and it is not installed. Install it: npm install <takumiPackage>
+```
+
 ## E893
 
 `Warning` `Both entries`
