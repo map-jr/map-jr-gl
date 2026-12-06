@@ -520,7 +520,7 @@
 "icon-halo-color/function": "match",
 "icon-halo-color/literal": "match",
 "icon-halo-color/multiply": "match",
-"icon-halo-color/opacity": "near",
+"icon-halo-color/opacity": "match",
 "icon-halo-color/property-function": "match",
 "icon-halo-color/transparent": "match",
 "icon-halo-width/default": "match",
