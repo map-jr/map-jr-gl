@@ -402,20 +402,20 @@ uses for each request. A page can pass a `fetch` that caches the style, the tile
 function under `import.meta.server`, so that the client build drops it:
 
 ```vue
-<script setup lang="ts">
+<script setup>
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
-const cache = new Map<string, Promise<Response>>();
+const cache = new Map();
 // The client build replaces `import.meta.server` with `false` and drops the
 // function.
 const ssr = import.meta.server
   ? {
       width: 800,
       height: 500,
-      fetch: (url: RequestInfo | URL, init?: RequestInit) => {
+      fetch: (url, init) => {
         const key = String(url);
         if (!cache.has(key)) cache.set(key, fetch(url, init));
-        return cache.get(key)!.then(response => response.clone());
+        return cache.get(key).then(response => response.clone());
       },
     }
   : true;
