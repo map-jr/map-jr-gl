@@ -220,9 +220,10 @@ export interface SVGScene {
     items: Map<string, RenderItem<TileIR | TileImage>[]>;
     /**
      * The image, video and canvas sources by id: the image with a map from the unit square to the screen for each copy of
-     * the world that shows it, or what the SVG does not draw (for the warning of `skipped`).
+     * the world that shows it, or what the SVG does not draw (for the warning of `skipped`). On the globe `m` is empty and `g` has
+     * the Mercator point of the first corner and the steps from it to the second and the fourth corner.
      */
-    pictures?: Map<string, {href: string; m: number[][]} | string>;
+    pictures?: Map<string, {href: string; m: number[][]; g?: number[]} | string>;
     labels: Placed[];
     /** The `sky` of the style: the gradient above the horizon of a view with pitch in Mercator (not the fog on the ground), and the atmosphere around the globe. */
     sky?: Record<string, unknown>;
@@ -565,11 +566,31 @@ export function svgParts(s: SVGScene): SVGParts {
                 tintAt = body.push(`<g${tint}>`);
             }
         }
+        // With 3D terrain and on the globe: the triangles of the raster tiles of the layer with their distance from the camera, drawn after the tiles from the farthest.
+        const ground: [number, string][] = [];
+        // A cell of a raster on 3D terrain or the globe (`a`, `b`, `c`, `d`: its corners on the screen in the order of the corners of
+        // the unit square, `put`: its image on the unit square) is two triangles, each with the map of its three corners (#3212): the
+        // map of the triangle puts the unit square on the screen, and the clip `t0` or `t1` (in <defs>, a little larger than the
+        // triangle, so that no hairline of the background shows) keeps the triangle. A cell that reaches past the near plane is left out.
+        const cell = (a: number[], b: number[], c: number[], d: number[], put: string) => {
+            if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) return;
+            for (const [k, o, p, q] of [[0, a, b, c], [1, d, c, b]] as const) {
+                if (o[3] && p[3] && q[3]) continue;
+                const t = [p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], o[0], o[1]];
+                // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
+                if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
+                ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`]);
+            }
+        };
         const pic = s.pictures?.get(L.source!);
         if (typeof pic === 'string') s.skipped?.(L.id, pic);
-        else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
-        // With 3D terrain: the triangles of the raster tiles of the layer with their distance from the camera, drawn after the tiles from the farthest.
-        const ground: [number, string][] = [];
+        else if (pic?.g && H) {
+            // An image source on the globe is drawn in cells of at most 1/16 of the world on a side, as a raster tile is (#3365).
+            const [x, y, ux, uy, vx, vy] = pic.g, nx = Math.min(64, Math.ceil(Math.hypot(ux, uy) * 16)) || 1, ny = Math.min(64, Math.ceil(Math.hypot(vx, vy) * 16)) || 1, id = 'r' + defs.length;
+            defs.push(`<image id="${id}" href="${escapeXML(pic.href)}" width="${nx}" height="${ny}" preserveAspectRatio="none"${pixelated}/>`);
+            const at = (i: number, j: number) => onGlobe(tr, {z: 0, x: 0, y: 0, w: 0} as TileID, (x + ux * i / nx + vx * j / ny) * EXTENT, (y + uy * i / nx + vy * j / ny) * EXTENT, H);
+            for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) cell(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), `<use href="#${id}" x="${-i}" y="${-j}"/>`);
+        } else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
         // A fill or line layer whose paths all have one opacity, and whose features do not blend with each other, draws its
         // paths opaque in the group of the layer, which has the opacity, and each tile reaches one pixel under its
         // neighbors (`wideClip`). The clips of two tiles then cover their shared edge, with no lighter line along it (#3321), and
@@ -637,19 +658,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         draw(0, 0, 8, 8);
                     } else for (let i = 0; i < N * N; i++) {
                         const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
-                        if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) continue;
-                        // On 3D terrain the four corners of a cell are not a parallelogram on the screen, so one affine map leaves a
-                        // gap. The cell is drawn as two triangles, each with the map of its three corners (#3212): the image of the
-                        // cell is put on the unit square, which the map of the triangle puts on the screen, and the clip `t0` or `t1`
-                        // (in <defs>, a little larger than the triangle, so that no hairline of the background shows) keeps the triangle.
-                        const put = `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`;
-                        for (const [k, o, p, q] of [[0, a, b, c], [1, d, c, b]] as const) {
-                            if (o[3] && p[3] && q[3]) continue;
-                            const t = [p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], o[0], o[1]];
-                            // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
-                            if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
-                            ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`]);
-                        }
+                        cell(a, b, c, d, `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`);
                     }
                     if (cells) body.push(`<g${alpha('opacity', opacity)}>${cells}</g>`);
                 }
