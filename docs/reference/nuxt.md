@@ -153,8 +153,8 @@ npm install @takumi-rs/core
 With the option `cache`, the Nitro server keeps the responses that the server render of `<MapJr ssr>` requests (the
 style, its TileJSON files, the sprite and the glyphs) in the storage of Nitro. A later render of a page reads them
 from the store, which saves the time of the requests: the first view of a page with
-`https://styles.map-jr.org/1/elevation-zero.json` took about 490 ms without the cache and 33 to 52 ms with every
-request in the cache (Node.js 22, measured on 2026-12-06). The cache is off by default.
+`https://styles.map-jr.org/1/elevation-zero.json` takes about 490 ms without the cache and 33 to 52 ms with every
+request in the cache (Node.js 22). The cache is off by default.
 
 ```ts
 // nuxt.config.ts
@@ -185,7 +185,9 @@ options of `defineCachedFunction` of Nitro:
   export default defineNuxtConfig({
     modules: ['@map-jr/map-jr-gl/nuxt'],
     mapJr: {cache: {base: 'map-jr', maxAge: 86400}},
-    nitro: {storage: {'map-jr': {driver: 'redis', url: 'redis://localhost:6379'}}},
+    nitro: {
+      storage: {'map-jr': {driver: 'redis', url: 'redis://localhost:6379'}},
+    },
   });
   ```
 
