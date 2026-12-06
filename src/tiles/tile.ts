@@ -553,10 +553,10 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             }
             if (!featEnds.length) continue;
             // (A fill keeps halves only where a polygon has them, which is a GeoJSON source: the points of a vector tile are whole.)
-            const half = kind === 'line' || extrude || kind === 'fill' && coords.some(t => t % 1);
+            const half = kind === 'line' || extrude || kind === 'fill' && fractional(coords);
             const batch: Batch = {
                 type: kind as Batch['type'],
-                geom: {coords: half ? halves(coords) : Int16Array.from(coords, Math.round), ringEnds: Uint32Array.from(ringEnds), featEnds: Uint32Array.from(featEnds), half: half || undefined},
+                geom: {coords: half ? halves(coords) : rounded(coords), ringEnds: Uint32Array.from(ringEnds), featEnds: Uint32Array.from(featEnds), half: half || undefined},
             };
             if (ddColor && !progress) batch.color = Uint8Array.from(color);
             if (color1?.some((c, i) => c !== color[i])) batch.color1 = Uint8Array.from(color1);
@@ -818,6 +818,19 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
     }
 
     return tessellateLine(b, groups);
+}
+
+/** Whether a number of `c` is not whole (`c.some(t => t % 1)`, in a loop: it runs for each fill layer of each tile). */
+function fractional(c: number[]): boolean {
+    for (let i = 0; i < c.length; i++) if (c[i] % 1) return true;
+    return false;
+}
+
+/** `Int16Array.from(c, Math.round)`, in a loop: `from` with a mapping function is about 30 times slower in V8. */
+function rounded(c: number[]): Int16Array {
+    const out = new Int16Array(c.length);
+    for (let i = 0; i < c.length; i++) out[i] = Math.round(c[i]);
+    return out;
 }
 
 /**

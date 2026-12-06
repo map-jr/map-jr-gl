@@ -490,6 +490,56 @@ which is larger than its JPEG. One render takes a few hundred milliseconds of CP
 An SVG is sharp at each size, but its size grows with the detail of the map. An image has a size that changes little
 with the detail, and its sharpness is set by `pixelRatio`.
 
+## Memory
+
+The numbers in this section come from one setup: Linux with glibc 2.39 (Ubuntu), 4 vCPUs, Node.js 22.23 and Takumi
+2.20. The view is Paris at zoom 12 with the Liberty style of OpenFreeMap, 1280 × 800 pixels, with the tiles read from a
+disk cache and a JPEG as the image. The numbers differ on other systems, in particular on musl and on macOS, which use
+other allocators. Read them as an order of magnitude.
+
+An idle Node.js process with the library loaded uses 55 MB of resident memory. The peak of one render, and of four
+renders that start together, is in this table:
+
+| Render                           | Resident memory at the peak | JavaScript heap at the peak |
+| -------------------------------- | --------------------------- | --------------------------- |
+| One `renderToSVG`                | 176 MB                      | 46 MB                       |
+| One `renderToImage`              | 176 MB                      | 48 MB                       |
+| Four `renderToSVG` in parallel   | 303 MB                      | 119 MB                      |
+| Four `renderToImage` in parallel | 354 MB                      | 123 MB                      |
+
+After each render, the JavaScript heap returns to 9 to 11 MB once the garbage collector has run. It did not grow over
+60 renders of four different views in a row, so a render does not keep its tiles, its style or its result.
+
+The resident memory of the process does not return to its value before the render, and it grows with the number of
+renders. This table gives the highest resident memory of a process after 60 renders:
+
+| Renders                            | Default       | `MALLOC_ARENA_MAX=2` | `MALLOC_ARENA_MAX=1` |
+| ---------------------------------- | ------------- | -------------------- | -------------------- |
+| 60 `renderToSVG`, one at a time    | 317 MB        | 298 MB               | 296 MB               |
+| 60 `renderToImage`, one at a time  | 404 to 420 MB | 326 MB               | 306 MB               |
+| 60 `renderToImage`, four at a time | 582 to 608 MB | 502 MB               | 482 MB               |
+
+The growth of image renders is not a leak of the JavaScript heap. The native threads of Takumi allocate memory, and
+glibc gives each thread its own memory arena. An arena keeps freed memory for reuse instead of returning it to the
+system, so the resident memory adds up the high points of the threads.
+
+On Linux with glibc, set the environment variable `MALLOC_ARENA_MAX` before the process starts, to limit the number of
+arenas. `MALLOC_ARENA_MAX=2` bounds the resident memory of image renders, and `1` bounds it further. This guide did not
+time the renders with the setting, so check the time of your renders when you use it.
+
+```sh
+MALLOC_ARENA_MAX=2 node server.js
+```
+
+With 150 `renderToImage` renders in a row, one at a time, over four views, the resident memory was 369 MB after 30
+renders and 387 MB after 150 by default. With `MALLOC_ARENA_MAX=2` it was 294 MB after 30 renders and 319 MB after 150.
+The option `cacheMaxBytes: 0` of Takumi did not lower the resident memory of 60 image renders: the peak was 420 MB, and
+415 MB without the option. A run with other views, other sizes or more renders can reach other values.
+
+Each render that runs at once adds to the memory. In these runs, each additional image render added about 60 MB, and
+each additional SVG render about 40 MB. A server that renders images reaches about 400 MB after many renders in a row,
+and more with parallel renders, so limit the number of renders that run at once.
+
 ## Export an SVG in the browser
 
 `renderToSVG` also runs in a page. This module saves the view as an SVG file when the user clicks a button. Without
@@ -549,7 +599,10 @@ const {svg} = await renderToSVG({
   data: {
     places: {
       type: 'FeatureCollection',
-      features: [point('#d6453d', -74.006, 40.7128), point('#2f7fd1', -73.9857, 40.7484)],
+      features: [
+        point('#d6453d', -74.006, 40.7128),
+        point('#2f7fd1', -73.9857, 40.7484),
+      ],
     },
   },
   layers: [

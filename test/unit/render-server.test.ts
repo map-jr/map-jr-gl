@@ -25,7 +25,8 @@ test('a fixture is left out for an operation, a debug view or a feature that the
     assert.equal(leaveOut({...base, layers: [{id: 'c', type: 'circle', source: 's', paint: {'circle-blur': 0.5}}]}), '`circle-blur` above 0');
     assert.equal(leaveOut({...base, layers: [{id: 'c', type: 'circle', source: 's', paint: {'circle-blur': 0}}]}), null);
     assert.equal(leaveOut({...base, projection: {type: 'mercator'}, layers: []}), null);
-    assert.equal(leaveOut({...base, projection: {type: 'globe'}, layers: []}), notDrawn[1].row);
+    assert.equal(leaveOut({...base, projection: {type: 'globe'}, layers: []}), null, 'the server draws the globe (#3216)');
+    assert.equal(leaveOut({...base, projection: {type: 'equal-earth'}, layers: []}), notDrawn[1].row);
     assert.equal(leaveOut({...base, layers: [{id: 'f', type: 'fill-extrusion', source: 's', paint: {'fill-extrusion-height': 0}}]}), null);
     assert.equal(leaveOut({...base, layers: [{id: 'f', type: 'fill', source: 's', paint: {'fill-pattern': 'dot'}}]}), notDrawn[5].row);
     // An image source is drawn when its corners are a parallelogram on the screen, and left out with pitch.

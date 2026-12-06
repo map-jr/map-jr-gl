@@ -213,6 +213,17 @@ estimate of the widths. The fonts come from `font-faces` of the style and from `
 | `renderToSVG` | Writes no `@font-face`. A standalone SVG shows the labels in the fonts of the page that shows it, or in the fallback font of `fontFamily`. |
 | `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
 
+The estimate counts these widths for each character:
+
+| Characters | Width in the estimate |
+|---|---|
+| Letters, digits and signs of ASCII, and accented Latin letters | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
+| Ideographs | 1 em |
+| Other scripts | 0.54 em |
+
+A label in a font of other widths is drawn wider or narrower than the server computed, and so are the `icon-text-fit`
+boxes around it.
+
 A relative URL in `fonts` is left out: write an absolute URL. The first view keeps `http:`, `https:` and `data:` URLs only, and an `http:` or `https:` URL only when its host is in `allowHosts`
 (the server does not load the font). It writes at most 64 rules, leaves out the other fonts and warns once (E3206).
 
@@ -342,6 +353,13 @@ The SVG draws each icon with its `icon-opacity`. It draws an SDF icon of the spr
 `icon-color` and with the halo of `icon-halo-color`, `icon-halo-width` and `icon-halo-blur`. It draws the halo of text
 as a stroke, and with `text-halo-blur` above 0 as a blurred copy of the text under the text.
 
+The SVG shows an icon of the sprite as a part of the PNG of its sheet. With `inlineImages`, the server reads the size of
+the sheet from the header of the PNG. Without `inlineImages`, the server does not fetch the PNG, and the `<image>` of the
+sheet has no `width` and `height`, so that the browser uses the size of the PNG.
+
+A header that is
+shorter than 24 bytes or is not the header of a PNG leaves the size that the icons of the JSON file reach.
+
 The layer id is in `data-layer` and not in
 `id`: an `id` must be unique in a document, the SVG already uses `c0`, `p0`, `i0`, `f0` and `sprite` as ids, and two SVGs on
 one page share one set of ids. To show two maps on one page, use `renderFirstView`, whose ids differ between maps, or
@@ -357,7 +375,7 @@ everything when it takes over in the browser.
 |---|---|
 | `hillshade`, `color-relief` and `heatmap` layers | Nothing for that layer. |
 | `circle-blur` above 0 | The circles with hard edges. The render writes one warning (`E3192`) for each layer that has it. |
-| The projections `globe`, `vertical-perspective`, `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it. |
+| The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
 | `raster` layers on a PMTiles archive (`url: "pmtiles://…"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
@@ -433,11 +451,11 @@ labels of the first view are where the map draws them when it takes over. These 
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
 | Lines | Each line has its `line-width` and its dashes in pixels over its whole length. The map draws a line thinner where it is farther from the camera. |
-| Raster tiles | Each tile is drawn in 4 by 4 cells, each with one affine transform. Near the camera, a line of the image can bend at a cell edge, and the background can show between cells. For 3D terrain, see below. |
+| Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch. For 3D terrain, see below. |
 | Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
 
-A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`) or the atmosphere.
+A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`). On the globe it draws the atmosphere and no sky (see [The globe](#the-globe)).
 
 ### 3D terrain
 
@@ -474,6 +492,43 @@ These parts differ from the map:
 | A mountain next to the center | The camera stays where the view puts it. The map raises the camera when the ground under it is higher than the camera. |
 | Fills, lines and circles | Drawn in the order of the layers, over the raster layers below them, also where a ridge is in front of them. |
 | Two raster tiles of different zoom levels side by side | A thin gap or a step can show along the edge where they meet. |
+
+## The globe
+
+The server renderer draws the projections `globe` and `vertical-perspective`, and an `interpolate` of them with
+`mercator`, with the globe of the map, so the first view is the view that the map shows when it takes over. The
+projection is that of the style, or the option `projection` of `renderFirstView`, which takes its place. The globe
+turns into Mercator at the zoom where the map turns it (from zoom 11 to 12 for `globe`), and the render draws Mercator
+above that zoom.
+
+- Each point of a fill, a line and a circle and each anchor of a label is where the map puts it on the sphere. An edge
+  of a fill or a line gets a point every 1/128 of the world (about 2.8° of longitude), so that it follows the sphere.
+- The horizon cuts the features. A line ends at the horizon, a fill is closed along the horizon, and a point or a
+  label on the far side of the globe is not drawn. In a view with pitch, the near plane of the map also cuts them.
+- The `background` layer fills the globe. Around the globe the SVG is transparent, as the canvas of the map is.
+- A raster tile is drawn in cells of at most 1/16 of the world (16 by 16 cells for a tile of zoom 0, 8 by 8 for the
+  other tiles), and each cell is two triangles. A corner of a cell behind the horizon is drawn at the nearest point
+  of the horizon, so that the raster reaches the edge of the globe.
+- `bounds` fits the box on the globe, as `cameraForBounds` of the map does.
+- With a `sky` in the style, the render draws the atmosphere over the globe with the scattering of the map, its
+  `atmosphere-blend` and the `position` and `anchor` of `light`. Without a `sky`, it draws no atmosphere, as the map.
+- With 3D terrain, each point is at the height of the ground on the sphere, as in a Mercator view.
+
+These parts differ from the map:
+
+| Part | What the render shows |
+|---|---|
+| The atmosphere | One radial gradient, with the colors of the map averaged around the globe. The map draws it lighter on the side of the sun. |
+| The atmosphere in a view with pitch where the horizon passes behind the camera (from about zoom 6 at a pitch of 60) | Not drawn. |
+| The sky | Not drawn, because the render draws the atmosphere instead. The map draws the sky from the edge of the sphere with the opacity 1 - `atmosphere-blend`. |
+| Raster tiles | They end at 85.05° north and south, and the background shows past that. The map draws the edge of a tile on to the pole. |
+| A fill with `fill-outline-color` | The outline is also drawn along the horizon, where the render closes the fill. |
+| A line with a round or square `line-cap`, at the horizon | The cap reaches past the edge of the globe. |
+| From zoom 11 to 12 (`globe`) | The background fills the view, and there is no atmosphere. |
+| An `image` source | Left out with the warning `E2434`, because its corners are not a parallelogram on the sphere. |
+
+`node test/conformance/server-globe.mjs` compares the first view of a globe at zoom 1 and at zoom 5 with the map in
+Chromium.
 
 ## Server render compared with the map
 
@@ -550,7 +605,7 @@ The guide [Server rendering](../guide/server-rendering.md) shows the cases.
 | `locale` | `Record<string, string>` | | The texts of the controls, as `locale` of the description. It has an effect with `controls`. |
 | `nonce` | `string` | | The nonce of a Content Security Policy with `style-src 'nonce-…'`. The position and size of the first view are rules of a style sheet that has it, not `style` attributes. |
 | `minZoom`, `maxZoom` | `number` | `-2`, `22` | The limits of the zoom of the description. At a limit, the zoom button is disabled with `controls`. Without `fitMaxZoom`, `maxZoom` is the highest zoom of the fit to `bounds`. |
-| `projection` | `{type?: string}` | | The projection of the description. With `{type: 'globe'}`, the globe control is on. It has an effect with `controls` and on the warning `E13208`. The render is in Mercator. |
+| `projection` | `{type?: string}` | | The projection of the description, which takes the place of the projection of the style. With `{type: 'globe'}`, the render draws the globe and the globe control is on. |
 | `attributionOptions` | `{compact?: boolean; customAttribution?: string \| string[]}` | | The options of the attribution, as `attribution` of the description. It has an effect with `controls`. |
 | `darkModeSelector` | `string` | | A CSS selector that matches an ancestor of the element of the map while the page is dark, for example `'.dark'`. With `colorScheme: 'auto'`, the picture, the attribution and the controls follow it. |
 
