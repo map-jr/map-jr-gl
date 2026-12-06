@@ -165,6 +165,8 @@ function tiltPieces(tr: Transform, id: TileID, b: Batch, f: number, scale: numbe
             if (!e) by.set(q, e = [0, 0, 0, []]);
             // (With `one` the caller draws the line as it is and needs no geometry.)
             if (!one) {
+                // (The piece before a joint goes on by a pixel on the screen, so that the soft ends of the two pieces leave no light seam.)
+                if (q !== last && last === last) { const z = by.get(last)![3].at(-1)!, m = z.length; z[m - 2] += ux / A; z[m - 1] += uy / A; }
                 if (q !== last) e[3].push(hold ?? [x + dx * t[j], y + dy * t[j]]);
                 e[3][e[3].length - 1].push(x + dx * t[j + 1], y + dy * t[j + 1]);
             }
@@ -1156,17 +1158,22 @@ export function svgParts(s: SVGScene): SVGParts {
                     // (Where `cut` cuts the rings of the tile in strips or at the edge of the world, the outline is a path of its own
                     // along the rings as they are, so that it is not drawn along the cuts or on to the pole (#3366).)
                     const apart = !!outline && !!P && splits(tr, it.id);
-                    const lc = b.caps && !dash ? linecap(fc, dash) : '';
+                    // A translucent line of several pieces is a group with its opacity, so that the pieces, which overlap where
+                    // they meet, are not darker there. Its caps of each feature go on the group.
+                    const lc = b.caps && !dash ? linecap(fc, dash) : '', grp = !!pieces && !single && pieces.length > 1 && a < 1 && !gapOf(f);
+                    let fg = '';
                     for (const [kt, kd, geom] of pieces ?? [[1, 1, b.geom] as const]) {
                         const [pat, da, wt, sk] = look(kt, kd);
-                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}` : sk(col, a) + da + lc;
+                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}` : sk(col, grp ? 1 : a) + da + (grp ? '' : lc);
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                         const d = pieces && !single ? pathData({...b, geom}, 0, fill, box, minSize, tol, cap, off, P) : pathData(b, f, fill, box, minSize, tol, cap, off, P);
-                        if (d) groups.set(key, (groups.get(key) ?? '') + d);
-                        if (cap?.e) { const k2 = sk(col, a); groups.set(k2, (groups.get(k2) ?? '') + cap.e); lineKeys.add('cap'); }
+                        const add = (k: string, d: string) => { if (!d) return; if (grp) fg += `<path ${k} vector-effect="non-scaling-stroke" d="${d}"/>`; else groups.set(k, (groups.get(k) ?? '') + d); };
+                        add(key, d);
+                        if (cap?.e) { add(sk(col, grp ? 1 : a), cap.e); lineKeys.add('cap'); }
                         // (Lines of two looks can cross, and the map blends them there. The pieces of one line are one look.)
                         if (!fill) lineKeys.add(pieces && !single ? col + a + ' ' + w + ' ' + gapOf(f) + dash + lc : key);
                     }
+                    if (fg) groups.set('\0' + f, `<g${alpha('opacity', a)}${lc}>${fg}</g>`);
                     // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
                     const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false, undefined, hide)) : '', ok = `fill="none"${outline}`;
                     if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
@@ -1187,7 +1194,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 }
                 tiles.push([body.length, it]);
                 body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
-                for (let [attrs, d] of groups) if (d && !fill) {
+                for (let [attrs, d] of groups) if (attrs[0] == '\0') body.push(d); else if (d && !fill) {
                     attrs = attrs.replace(/ data-gap="([^"]*)"/, (_, g) => { // (A mask does not honor non-scaling-stroke in Chromium, so its width is in path units.)
                         const id = 'm' + masks++, x = box[0], y = box[1], mw = box[2] - x, mh = box[3] - y;
                         defs.push(`<mask id="${id}" maskUnits="userSpaceOnUse" x="${num(x)}" y="${num(y)}" width="${num(mw)}" height="${num(mh)}"><rect x="${num(x)}" y="${num(y)}" width="${num(mw)}" height="${num(mh)}" fill="#fff"/><path d="${d}" fill="none" stroke="#000" stroke-width="${num(+g / Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])))}"${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ''}/></mask>`);
@@ -1205,7 +1212,8 @@ export function svgParts(s: SVGScene): SVGParts {
             const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide), mark = marks[marks.length - 1];
             for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipIds.get(it)})`, `url(#${wideClip(it)})`);
             if (at) {
-                for (let i = wideAt; i < body.length; i++) body[i] = body[i].replace(at, '');
+                // (And the opacity of the groups of translucent lines in pieces, which start with it.)
+                for (let i = wideAt; i < body.length; i++) body[i] = body[i].replace(at, '').replace('<g' + alpha('opacity', +wide), '<g');
                 for (let i = wideLines; i < lines.length; i++) lines[i][1] = lines[i][1].replace(at, '');
                 mark[2] = alpha('opacity', +wide * +(/^ opacity="([^"]*)"/.exec(mark[2] ?? '')?.[1] ?? 1)) + (mark[2] ?? '').replace(/^ opacity="[^"]*"/, '');
             }
