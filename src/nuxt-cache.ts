@@ -25,11 +25,14 @@ const MAX_BODY = 8 * 1024 * 1024;
 /** How long the render goes without the cache after the store failed, in milliseconds. */
 const PAUSE = 60000;
 
+/** Whether a request asks for a part of a file (a `Range` header). The cache never keeps one, because its key is the URL only. */
+const hasRange = (input: RequestInfo | URL, init?: RequestInit) => new Headers(init?.headers).has('range') || (typeof input === 'object' && 'headers' in input && input.headers.has('range'));
+
 /**
- * Whether a request is a request of a tile: a request of a part of a file (a PMTiles archive), or a URL whose path ends in
+ * Whether a request is a request of a tile: a URL whose path ends in
  * three numbers, `/z/x/y` with an optional `@2x` and extension. The cache leaves tiles out unless `tiles` is true.
  */
-const isTile = (url: string, init?: RequestInit) => !!(init?.headers as Record<string, string> | undefined)?.Range || /\/\d+\/\d+\/\d+(?:@\d+(?:\.\d+)?x)?(?:\.\w+)?$/.test(url.replace(/[?#].*/, ''));
+const isTile = (url: string) => /\/\d+\/\d+\/\d+(?:@\d+(?:\.\d+)?x)?(?:\.\w+)?$/.test(url.replace(/[?#].*/, ''));
 
 function toBase64(bytes: Uint8Array): string {
     let s = '';
@@ -94,7 +97,7 @@ export default (nitroApp: any) => {
     });
     const cachedFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (Date.now() < pausedUntil || !/^https?:/i.test(url) || (init?.method && init.method !== 'GET') || (!o.tiles && isTile(url, init))) return fetch(input, init);
+        if (Date.now() < pausedUntil || !/^https?:/i.test(url) || (init?.method && init.method !== 'GET') || hasRange(input, init) || (!o.tiles && isTile(url))) return fetch(input, init);
         const v: Stored = await cached(url, init);
         // (A response that is not stored can reach two renders that requested it at the same time.)
         return v.live ? v.live.clone() : new Response(Uint8Array.from(atob(v.body), c => c.charCodeAt(0)), {status: v.status, headers: v.headers});
