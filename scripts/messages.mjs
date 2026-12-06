@@ -85,6 +85,7 @@ const placeholderNames = [
     ['server.ts', 'name', /renderElement\(\): "/, 'attribute name'],
     ['server.ts', 'cause?.message', null, 'cause'],
     ['vue.ts', 'cause?.message', null, 'cause'],
+    ['nuxt-image-server.ts', 'cause?.message', null, 'cause'],
     ['layers-more.ts', 'JSON.stringify(name)', /hillshade-method/, 'hillshade method'],
     ['style-images.ts', 'name', /the image "/, 'image name'],
 ];
@@ -96,6 +97,8 @@ const genericNames = new Set(['name', 'value', 'v']);
 const srcPath = new Map(srcFiles().filter(f => !f.endsWith('.d.ts')).map(f => [path.posix.basename(f), path.join(root, 'src', f)]));
 const files = [...srcPath.keys()].sort();
 const readSrc = file => readFileSync(srcPath.get(file), 'utf8');
+// The texts of src/page/mistakes.ts that a file prints with `console.error(mistake(N))`, by code: they are errors of that file (#3395).
+const errorTexts = new Map(files.flatMap(f => [...readSrc(f).matchAll(/console\.error\(mistake\((\d+)\b/g)].map(m => [+m[1], f])));
 /** An import from src/page/mistakes.ts, from a file in the same folder or in another folder of src/. */
 const mistakesImport = /import\s*\{([^}]*)\}\s*from\s*'(?:\.\.?\/)+(?:[\w-]+\/)*mistakes\.ts'/g;
 const problems = [];
@@ -305,7 +308,7 @@ for (const file of files) {
                 if (!/[a-z]{3}/.test(bare(message))) continue;
                 messages.push(PREFIX + ' ' + message);
                 let site = sites.find(x => x.key === file + ' text ' + n);
-                if (!site) sites.push(site = {key: file + ' text ' + n, file, kind: 'Warning', code: n, texts: []});
+                if (!site) sites.push(site = {key: file + ' text ' + n, file, kind: errorTexts.has(n) ? 'Error' : 'Warning', code: n, texts: []});
                 site.texts.push(`${PREFIX} E${n} ${message}`);
             }
         }
@@ -375,8 +378,8 @@ const compatRaised = new Set();
 for (const f of files.filter(f => /^(compat-|maplibre-compat)/.test(f)))
     for (const line of readSrc(f).split('\n'))
         if (!/^\s*(\*|\/\/|\/\*)/.test(line)) for (const m of line.matchAll(/\b(?:mistake|warnOnce|warn)\((\d+)\b/g)) compatRaised.add(+m[1]);
-const entryOf = (code, file) => file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
-    : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : file === 'nuxt.ts' ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries';
+const entryOf = (code, file) => file === 'server.ts' ? 'the server renderer' : file === 'host.ts' ? 'the main API' : file === 'mistakes.ts' && /^nuxt/.test(errorTexts.get(code)) ? 'the module for Nuxt (development build only)' : file === 'mistakes.ts' ? (sites.some(x => x.alias && x.code === code && x.file === 'host.ts') ? 'the main API' : compatCodes.has(code) ? 'the compat entry (development build only)' : compatRaised.has(code) ? 'both entries (development build only)' : 'the main API (development build only)')
+    : /^(compat-|maplibre-compat)/.test(file) ? 'the compat entry' : file === 'vue.ts' ? 'the Vue component' : /^nuxt/.test(file) ? 'the module for Nuxt' : file === 'react.ts' ? 'the React component' : 'both entries';
 const plain = text => text.replace(/\n/g, ' ').replace(/^\[map-jr-gl\] E\d+ /, '').replace(/^\[map-jr-gl\] (<method>\(\): )E\d+ /, '$1').replace(/^\[map-jr-gl\] (\w+\(\): )/, '$1');
 /** The line of tags under a heading: the kind, the entry, and "Development build only". The site shows the inline code of this line as tags (website/build/messages.ts). */
 const tags = (code, x) => {

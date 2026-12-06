@@ -30,6 +30,7 @@ export default defineNuxtConfig({modules: ['@map-jr/map-jr-gl/nuxt']});
 | Name | Kind | Source |
 |---|---|---|
 | `MapJr`, `MapOverlay`, `MapImage` | Components, and `LazyMapJr` (see [`LazyMapJr`](#lazymapjr)) | [`@map-jr/map-jr-gl/vue`](vue.md) |
+| `MapJrImage` | Component (see [Static images](#static-images-mapjrimage)) | The module |
 | `useMapJr`, `useMapInstance`, `useMapFeatures`, `useMapSource` | Composables | [`@map-jr/map-jr-gl/vue`](vue.md) |
 | `navigationControl`, `scaleControl`, `fullscreenControl`, `geolocateControl`, `terrainControl`, `globeControl`, `colorSchemeControl`, `stylesControl`, `customControl` | Functions that create controls | `navigation`, `scale`, `fullscreen`, `geolocate`, `terrain`, `globe`, `colorScheme`, `styles` and `custom` of `@map-jr/map-jr-gl/controls` |
 
@@ -148,6 +149,86 @@ npm install @takumi-rs/core
 - The module adds the types of `#map-jr-gl/rasteriser` to the TypeScript configuration of the server
   (`.nuxt/tsconfig.server.json`).
 
+## Static images: `MapJrImage`
+
+`MapJrImage` shows a map as an image that the server renders. The page gets an `<img>` with `srcset` and the
+attribution of the sources as HTML under it, and it loads no map code. The component needs the package of Takumi that
+[`#map-jr-gl/rasteriser`](#images-on-the-server-map-jr-glrasteriser) names for the Nitro preset.
+
+```vue nuxt
+<!-- app/pages/battery.vue -->
+<template>
+  <MapJrImage
+    map-style="https://styles.map-jr.org/1/elevation-zero.json"
+    :initial-view="{center: [-74.0065, 40.7085], zoom: 13.6}"
+    alt="Map of Lower Manhattan"
+  />
+</template>
+```
+
+| Prop | Type | Default | Description |
+|---|---|---|---|
+| `alt` | `string` | required | The text of the image. Without it, the development build prints the error [E3395](messages.md#e3395). |
+| `width`, `height` | `number` | `800`, `500` | The size of the image in CSS pixels. |
+| `format` | `'jpeg' \| 'png' \| 'webp'` | `'jpeg'` | The format of the image. Lossy `'webp'` works only with `@takumi-rs/core`. |
+| `quality` | `number` | `75` | The quality of a `'jpeg'` or `'webp'` image. |
+| `pixel-ratios` | `number[]` | `[1, 2]` | The pixel ratios of the images of `srcset`. The first one is also `src`. |
+| `attribution` | `false \| AttributionOptions` | | `false` shows no attribution. `customAttribution` adds credits after those of the sources. `compact` has no effect. |
+
+The other props are fields of the description, as the props of [`MapJr`](vue.md) with the same names: `map-style`
+(required), `initial-view`, `view`, `sources`, `layers`, `terrain`, `images`, `sprite`, `data`, `fonts`, `font-family`,
+`color-scheme`, `global-state`, `max-pitch`, `padding`, `render-world-copies`, `max-bounds` and `center-elevation`.
+The server renders `color-scheme="auto"` as `'light'`.
+
+The component renders this HTML. The class names are for the CSS of the application.
+
+```html
+<figure class="map-jr-image">
+  <img
+    src="/_map-jr/<hash>.jpg"
+    srcset="/_map-jr/<hash>.jpg 1x, /_map-jr/<hash>-2x.jpg 2x"
+    width="800"
+    height="500"
+    alt="…"
+  />
+  <figcaption class="map-jr-image-attribution">
+    © <a href="…">OpenStreetMap</a>
+  </figcaption>
+</figure>
+```
+
+How the image is made:
+
+- When the server renders the page, the component writes its options into the Nitro storage `map-jr-image`, under a
+  hash of the options. The hash is the name of the image in `/_map-jr/<hash>.jpg`, `/_map-jr/<hash>-2x.jpg` and so on.
+- The route `/_map-jr/**` renders an image with [`renderToImage`](server.md#rendertoimage) at the first request, and it
+  keeps the bytes in the same storage. A later request reads them from there. The response has
+  `cache-control: public, max-age=86400`.
+- The route renders only a hash that a page has written into the storage. It answers 404 for any other hash, and for a
+  pixel ratio or a format that the page did not ask for. A visitor cannot make the server render other maps.
+- One image renders at a time in a server process, because each render that runs beside another adds about 60 MB of
+  memory (see [Memory](../guide/server-rendering.md#memory)). The first request of an image of 800 × 500 pixels took
+  about 600 ms at the pixel ratio 1 and 2.1 to 2.25 s at 2 (Node.js 22, Takumi 2.20, the tiles from a cache), so
+  prerender the pages or keep the storage.
+- To find the attribution, the server renders the map as SVG once for each hash. The storage keeps the result.
+- `nuxt generate` writes each image of a prerendered page as a file of `.output/public/_map-jr/`.
+
+Limits:
+
+- The storage `map-jr-image` is in memory unless the application mounts it (`nitro.storage` in `nuxt.config.ts`).
+  In memory, the images are lost when the server restarts. On a preset with several instances, such as a serverless or
+  an edge preset, an instance does not see what another one has written: mount the storage on a shared driver there,
+  such as Redis or Cloudflare KV.
+- When the browser renders the component without a server render, after a navigation in the application or after a
+  change of a prop, the image shows only if a server render has written the same options before. Otherwise the route
+  answers 404. The component reads the attribution from `/_map-jr/<hash>.json` then.
+- When the package of Takumi for the preset is missing, the application builds, and the route answers with the error
+  [E3392](messages.md#e3392). When the render of the attribution fails, the page shows the image without it and the
+  server prints [E23395](messages.md#e23395).
+
+The module registers the component from the entry `@map-jr/map-jr-gl/nuxt-image`. An application does not import that
+entry. Outside Nuxt, render the image with [`renderToImage`](server.md#rendertoimage) in a route of the server.
+
 ## Replace `MapJr` in a component test
 
 A test environment such as happy-dom or jsdom has no WebGL, so a component test replaces `MapJr` with a stub. The
@@ -200,4 +281,5 @@ Vitest without Nuxt, the `vi.mock` call is the same, and `mount` of `@vue/test-u
 - [Vue](vue.md) for the props, events and slots of the components.
 - [The `ssr` prop of `<MapJr>`](server.md#the-ssr-prop-of-mapjr) for the first view from the server.
 - [Create an image](../guide/server-rendering.md#create-an-image) for `renderToImage` outside Nuxt.
+- [Show a static image of a map](../recipes/static-image.md) for `MapJrImage` in a page.
 - [Controls](../guide/controls.md) for the options of each control.

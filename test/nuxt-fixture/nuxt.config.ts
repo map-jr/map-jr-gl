@@ -4,4 +4,8 @@ export default defineNuxtConfig({
   compatibilityDate: '2025-01-01',
   devtools: {enabled: false},
   telemetry: false,
+  // The origin of the style and the tile of the page /image (NUXT_PUBLIC_FIXTURE).
+  runtimeConfig: {public: {fixture: ''}},
+  // The run of `nuxt generate` in the check prerenders the page /image, and the page adds its images.
+  nitro: {prerender: {routes: process.env.FIXTURE_GENERATE ? ['/image'] : []}},
 });

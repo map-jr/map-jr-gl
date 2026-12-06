@@ -3313,6 +3313,16 @@ controls: <control>() is in the list twice with the same options, so the map add
 The source "<source name>": "emptyResponse": "missing" has no effect, and an empty tile draws nothing, as in MapLibre GL JS. Remove "emptyResponse".
 ```
 
+## E3395
+
+`Error` `Module for Nuxt` `Development build only`
+
+A `<MapJrImage>` has no `alt`. The image is shown, and a screen reader has no text for it. Write what the map shows.
+
+```text
+<MapJrImage>: the image has no "alt". Write what the map shows, for example alt="Map of the old town of Bern", so that a screen reader can read it.
+```
+
 ## E10495
 
 `Error` `Both entries`
@@ -3329,6 +3339,16 @@ The source "<source name>": "emptyResponse": "missing" has no effect, and an emp
 the style: metadata["map-jr:images"] is not an object of images by name, and the map uses none of them. Write {"name": "<svg ...>"}.
 ```
 
+## E13395
+
+`Error` `Module for Nuxt` `Development build only`
+
+A server render of `<MapJrImage>` without the module for Nuxt, which keeps the registry of the images: the `<img>` points at a route that the server does not have.
+
+```text
+<MapJrImage>: the server render has no registry of images, so the image has no route and no attribution. Add the module to nuxt.config.ts: modules: ['@map-jr/map-jr-gl/nuxt'].
+```
+
 ## E20495
 
 `Error` `Both entries`
@@ -3343,6 +3363,24 @@ the style: metadata["map-jr:images"] is not an object of images by name, and the
 
 ```text
 the style: the image "<image name>" of metadata["map-jr:images"] is left out, because the style has more than <MAX_STYLE_IMAGES> images. Give an SVG document without references to other files, or the URL of an image.
+```
+
+## E23395
+
+`Error` `Module for Nuxt`
+
+The server renders the SVG of a `<MapJrImage>` once to find the credits of its sources, and that render failed, for example because the style did not load. The page shows the image without the credits, and the next server render of the page tries again. The cause says what failed.
+
+`Production build`
+
+```text
+[map-jr-gl] E23395 https://map-jr.org/e/23395 message=…
+```
+
+`Development build`
+
+```text
+<MapJrImage>: the server render of the attribution failed, so the page shows the image without it. The cause: <cause>
 ```
 
 ## E97

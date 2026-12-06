@@ -37,6 +37,9 @@ const nuxtModule: any = defineNuxtModule({
 
         // The rasterizer of renderToImage for server code (#3392).
         addRasteriser(nuxt);
+
+        // <MapJrImage>, its Nitro plugin and the route /_map-jr/** (#3395).
+        addImage(nuxt);
     },
 });
 export default nuxtModule;
@@ -78,4 +81,29 @@ function rasteriserForPreset(nitro: any) {
         }
         return `export {getRasteriser} from ${JSON.stringify(join(here, file))};`;
     };
+}
+
+/**
+ * Adds `<MapJrImage>`, the Nitro plugin that keeps the registry of its images, and the route `/_map-jr/**` that renders them
+ * (src/nuxt-image.ts, src/nuxt-image-server.ts, src/nuxt-image-route.ts).
+ */
+function addImage(nuxt: any) {
+    const file = '@map-jr/map-jr-gl/nuxt-image';
+    addComponent({name: 'MapJrImage', export: 'MapJrImage', filePath: file});
+    nuxt.options.vite.optimizeDeps.exclude.push(file);
+    nuxt.hook('nitro:config', (config: any) => {
+        (config.plugins ||= []).push(join(here, 'nuxt-image-server.js'));
+        (config.handlers ||= []).push({route: '/_map-jr/**', handler: join(here, 'nuxt-image-route.js')});
+        (config.modules ||= []).push((nitro: any) => {
+            // The rasterizer of the route. The plugin is in every application with the module, so an application without the package
+            // of Takumi still builds: the route then answers with the error E3392, which names the package.
+            nitro.options.virtual['#map-jr-gl/image-rasteriser'] = () => {
+                try {
+                    return nitro.options.virtual[RASTERISER]();
+                } catch (e) {
+                    return `export const getRasteriser = () => Promise.reject(new Error(${JSON.stringify((e as Error).message)}));`;
+                }
+            };
+        });
+    });
 }
