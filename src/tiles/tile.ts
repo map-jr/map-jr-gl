@@ -10,6 +10,7 @@ import {GEOJSON_LAYER} from './geojson.ts';
 import {fontKey, type CompiledLayer} from '../style/style.ts';
 import {IMAGE_CLOSE, IMAGE_IN_TEXT, IMAGE_OPEN, IMAGE_OR, geo, warnOnce, type Feature, type MapStates, type Prop, type RGBA} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
+import {labelShape} from '../labels/label-shape.ts';
 
 /**
  * Renderer-neutral tile geometry: flat rings in tile units plus per-feature paint values.
@@ -741,12 +742,12 @@ export function packLabels(labels: Record<string, LabelSrc[]>): PackedLabels {
     }
     return out;
 }
-/** Rebuilds each label as one plain object, because engines read an object whose prototype was set afterwards many times slower (#332). */
+/** Rebuilds each label as one object of one shape (see `labelShape`), because engines read an object whose prototype was set afterwards many times slower (#332). */
 export function unpackLabels(packed: PackedLabels): Record<string, LabelSrc[]> {
     const out: Record<string, LabelSrc[]> = {};
     for (const id in packed) {
         const shared = packed[id].shared;
-        out[id] = packed[id].own.map(([i, own]) => (i < 0 ? own : {...shared[i], ...own}) as LabelSrc);
+        out[id] = packed[id].own.map(([i, own]) => labelShape((i < 0 ? own : {...shared[i], ...own}) as LabelSrc));
     }
     return out;
 }

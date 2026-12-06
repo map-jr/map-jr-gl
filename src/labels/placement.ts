@@ -3,6 +3,7 @@ import {mapTranslate, type CompiledLayer, type SpriteIcon} from '../style/style.
 import {anchors as lineAnchors, justification, type LabelSrc} from '../tiles/tile.ts';
 import {BASELINE, EM, type Shaped, type Shaper} from './text.ts';
 import {CollisionGrid} from './collision.ts';
+import {labelShape} from './label-shape.ts';
 import {sizeT} from '../style/expr.ts';
 
 /** One tile (or part of one) scheduled for drawing this frame. */
@@ -596,7 +597,8 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
                         const key = cx * 65536 + cy, list = cells.get(key);
                         if (list) list.push(a[0], a[1]); else cells.set(key, [a[0], a[1]]);
                     }
-                    const one: LabelSrc = Object.assign(Object.create(Object.getPrototypeOf(l)), l, {x: a[0], y: a[1], angle: a[2], len: a[3], line: undefined});
+                    const one = labelShape(l);
+                    one.x = a[0]; one.y = a[1]; one.angle = a[2]; one.len = a[3]; one.line = undefined;
                     if (a.length > 4) { one.pathIndex = a[4]; one.path = a.slice(5); }
                     out.push(one);
                     made++;
