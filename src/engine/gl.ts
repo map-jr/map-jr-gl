@@ -650,6 +650,13 @@ const moveTile = (it: RenderItem<GLTile>, tx: number, ty: number) => {
     for (let i = 0; i < 4; i++) m[12 + i] += m[i] * x + m[4 + i] * y;
     return m;
 };
+/**
+ * On the globe the shaders take the point on the sphere from the tile position, so a translated tile (see `moveTile`) is
+ * moved there too, by the same tile units (MapLibre GL JS adds the translation to the position before projectTile).
+ */
+const shiftBy = (it: RenderItem<GLTile>, tx: number, ty: number) => tx || ty ? [tx / it.scale, ty / it.scale] : undefined;
+/** The batch `k` of the layer `id` in the tile of `it` (see `patternKey`; `key1` is the key of the batch 1). */
+const nthBatch = (it: RenderItem<GLTile>, id: string, key1: string, k: number): GLBuffers | undefined => it.tile.batches[k ? k === 1 ? key1 : patternKey(id, k) : id];
 
 interface Program { prog: WebGLProgram; u: Record<string, WebGLUniformLocation>; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
 /** The programs that have a globe variant (see `GLOBE_GLSL`). */
@@ -1401,7 +1408,38 @@ export class GLRenderer {
 
         // (`late` holds the heatmaps that are drawn after a layer above them, by the index of that layer: see heatLate.)
         const late = only || pass !== 'all' ? undefined : this.heatLate;
-        const flush = (i: number) => { for (const H of late?.get(i) ?? []) s.layerCode?.drawHeatmap.call(this, H, tr, bySource.get(H.source!) ?? [], target, s); };
+        const flush = (i: number) => { const list = late?.get(i); if (list) for (const H of list) s.layerCode?.drawHeatmap.call(this, H, tr, bySource.get(H.source!) ?? [], target, s); };
+        // The part of the screen that is the tile's, in the units of the first tile of the layer in work (`first`; see
+        // FS_CLIP_SCREEN), and the program that has it. On the globe a tile of the first or the last row also owns the cap of
+        // its pole, as the tile mask of MapLibre GL JS does (`extendToNorthPole`): a line that is clamped to 85.05° keeps the
+        // half of its width past the edge (#2307). (The matrix of the screen is the same for each tile of the layer: a program
+        // gets it one time, and again with `again`, after `pattern` has set another. The numbers of the clip go through one
+        // array: a frame has hundreds of these calls, and each made two lists.) `dx` and `dy` move the clip with the tiles of a
+        // translated layer in the picture of a ground tile (see `translated` below).
+        // (The helpers of the layers are made once for each call, with what changes from layer to layer in their arguments:
+        // a function made in the loop of the layers, or of the batches, kept the values of each layer and each batch in an
+        // object that was made in each frame, #3380.)
+        let screen: Float32Array | number[] | undefined, screenOf: unknown;
+        const clipTo = (u: Record<string, WebGLUniformLocation>, it: RenderItem<GLTile>, first: RenderItem<GLTile>, dx: number, dy: number, again?: boolean) => {
+            if (again || screenOf !== u) { gl.uniformMatrix3fv(u.u_screen, false, screen ??= this.globe ? NO_SCREEN : screenToTile(first.matrix4, target)); screenOf = u; }
+            const c = this.clip;
+            if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0; c[1] = y || y0 ? y0 : -1e6; c[2] = x1; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 : 1e6; }
+            else clipIn(first.id, it.id, it.clip, c, dx / first.scale, dy / first.scale);
+            gl.uniform4fv(u.u_clip, c);
+        };
+        /** The color pass of a batch of a fill-extrusion layer, after the depth pass of all of its batches (see `pending` below). */
+        const later = (u: Record<string, WebGLUniformLocation>, it: RenderItem<GLTile>, m: Float32Array, sh: number[] | undefined, img: Parameters<typeof bindImage>[1] | undefined, b: GLBuffers, ct: Float32List, ranges: readonly number[] | null, hb: number[]) => () => {
+            this.placeTile(u, it.id, m, sh);
+            // (The walls take the height in meters to tile units as MapLibre GL JS does, whose tiles have 8192 units.)
+            if (img) { bindImage(u, img); gl.uniformMatrix3fv(u.u_pat, false, patMatrix(img, tilePixels(it.id))); gl.uniform1f(u.u_hf, -(2 ** it.id.z) / 2 / EXTENT); }
+            this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
+            gl.uniform4fv(u.u_clip, it.clip);
+            gl.bindVertexArray(b.vao);
+            if (!b.color) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); }
+            gl.uniform2fv(u.u_ct, ct);
+            gl.uniform3f(u.u_hb, +!!b.lift, hb[0], hb[1]);
+            drawRanges(b, ranges);
+        };
         for (let i = only ? 0 : from; i < (only ? 1 : to); i++) {
             const L = only ?? s.layers[i];
             if (i > from) flush(i - 1);
@@ -1493,7 +1531,8 @@ export class GLRenderer {
             if (!items) continue;
             if (L.type === 'raster' || L.type === 'hillshade' || L.type === 'color-relief') {
                 if (L.type !== 'raster' && !s.layerCode) continue;
-                const u = use(L.type), p = L.p;
+                // (`raster` and not `L` in the function below: a function of the loop that reads `L` keeps it in an object made for each layer.)
+                const u = use(L.type), p = L.p, raster = L.type === 'raster';
                 gl.activeTexture(gl.TEXTURE0);
                 gl.uniform1i(u.u_image, 0);
                 gl.bindVertexArray(this.globe ? this.globeGrid().vao : this.quad);
@@ -1538,7 +1577,7 @@ export class GLRenderer {
                     // Above the pitch of `setAnisotropicFilterPitch` (20 by default), a tile of a raster source is filtered
                     // anisotropically, as in MapLibre GL JS: the far part of the map is sharper. (0x84FE is TEXTURE_MAX_ANISOTROPY_EXT.)
                     if (it.tile.mip && this.aniso) gl.texParameterf(gl.TEXTURE_2D, 0x84FE, tr.pitch > tr.aniso ? this.aniso : 1);
-                    withFilter(gl, filter, () => this.globe ? this.globeCode!.drawGrid.call(this, it.id, keys, !it.corners, L.type === 'raster' && op * o >= 1) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+                    withFilter(gl, filter, () => this.globe ? this.globeCode!.drawGrid.call(this, it.id, keys, !it.corners, raster && op * o >= 1) : q && !q[4] ? gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) : this.drawSheet(), it.tile.mip ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
                 }
                 continue;
             }
@@ -1552,25 +1591,9 @@ export class GLRenderer {
             // moved parts meet at the edges (#2013). The picture has no bearing, so the bearing of the map turns the anchor viewport.
             const translated = pass === 'ground' && (tx || ty) ? this.around?.get(L.source!) : undefined;
             if (translated) { const k = 2 ** (zoom - s.tr.zoom); tx *= k; ty *= k; items = translated; }
-            const moved = (it: RenderItem<GLTile>) => moveTile(it, tx, ty);
-            // On the globe the shaders take the point on the sphere from the tile position, so the tile is moved there
-            // too, by the same tile units (MapLibre GL JS adds the translation to the position before projectTile).
-            const shift = (it: RenderItem<GLTile>) => tx || ty ? [tx / it.scale, ty / it.scale] : undefined;
-            // The part of the screen that is the tile's, in the units of the layer's first tile (see FS_CLIP_SCREEN).
-            let screen: Float32Array | number[] | undefined;
-            // On the globe a tile of the first or the last row also owns the cap of its pole, as the tile mask of MapLibre GL
-            // JS does (`extendToNorthPole`): a line that is clamped to 85.05° keeps the half of its width past the edge (#2307).
-            // (The matrix of the screen is the same for each tile of the layer: a program gets it one time, and again with
-            // `again`, after `pattern` has set another. The numbers of the clip go through one array: a frame has
-            // hundreds of these calls, and each made two lists.)
-            let screenOf: unknown;
-            const clipTo = (u: Record<string, WebGLUniformLocation>, it: RenderItem<GLTile>, again?: boolean) => {
-                if (again || screenOf !== u) { gl.uniformMatrix3fv(u.u_screen, false, screen ??= this.globe ? NO_SCREEN : screenToTile(items![0].matrix4, target)); screenOf = u; }
-                const c = this.clip;
-                if (this.globe) { const [x0, y0, x1, y1] = it.clip, {y, z} = it.id; c[0] = x0; c[1] = y || y0 ? y0 : -1e6; c[2] = x1; c[3] = y < 2 ** z - 1 || y1 < EXTENT ? y1 : 1e6; }
-                else clipIn(items![0].id, it.id, it.clip, c, translated ? tx / items![0].scale : 0, translated ? ty / items![0].scale : 0);
-                gl.uniform4fv(u.u_clip, c);
-            };
+            // (Each tile is moved by `moveTile`, and on the globe by `shiftBy` too. The clip of `clipTo` moves with a translated layer.)
+            const clipX = translated ? tx : 0, clipY = translated ? ty : 0;
+            screen = screenOf = undefined;
             const patterned = L.type === 'fill' && !!(L.p.pattern.dd || L.p.pattern.eval(zoom));
             if (patterned) {
                 // The fills of all batches first, then the edges in the pattern, unless the style has an outline color
@@ -1580,14 +1603,14 @@ export class GLRenderer {
                     if (edges && !b.edgeVao) continue;
                     // (fill-opacity is in u_fade.y; fill-color colors a distance-field image.)
                     const c = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom);
-                    const m = moved(it), ranges = edges ? null : inView(b, m);
+                    const m = moveTile(it, tx, ty), ranges = edges ? null : inView(b, m);
                     if (ranges && !ranges.length) continue;
                     const place = pattern(b.pat ?? L.p.pattern.eval(zoom), L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom), c);
                     if (!place) continue;
                     const u = place(tilePixels(it.id));
                     gl.uniform2fv(u.u_ct, colorT(L, it.tile.z ?? it.id.z));
-                    this.placeTile(u, it.id, m, shift(it));
-                    clipTo(u, it, true);
+                    this.placeTile(u, it.id, m, shiftBy(it, tx, ty));
+                    clipTo(u, it, items[0], clipX, clipY, true);
                     if (edges) gl.uniform2f(u.u_world, target[0], target[1]);
                     gl.bindVertexArray(edges ? b.edgeVao! : b.vao);
                     if (edges) gl.drawElements(gl.LINES, b.edgeCount!, b.indexType, 0); else drawRanges(b, ranges);
@@ -1619,10 +1642,10 @@ export class GLRenderer {
             let lastU: unknown, zt = NaN, scale = NaN, dash = NaN, cam = false, ones1 = false, ones3 = false, ones4 = false, zero6 = false, zero7 = false, ones10 = false;
             // (The batches of each tile as `parts` finds them, without a list for each tile: the key of the second batch
             // is made once for the layer. This runs for each layer of each tile in each frame, #3380.)
-            const key1 = patternKey(L.id, 1), nth = (it: RenderItem<GLTile>, k: number) => it.tile.batches[k ? k === 1 ? key1 : patternKey(L.id, k) : L.id];
-            draw: for (let n = 0; n < (patterned ? 0 : items.length); n++) for (let k = 0, it = items[n], b; (b = nth(it, k)); k++) {
+            const key1 = patternKey(L.id, 1);
+            draw: for (let n = 0; n < (patterned ? 0 : items.length); n++) for (let k = 0, it = items[n], b; (b = nthBatch(it, L.id, key1, k)); k++) {
                 // (The height of the cells of a batch whose heights the layer gives.)
-                const m = moved(it), sh = shift(it), ranges = inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
+                const m = moveTile(it, tx, ty), sh = shiftBy(it, tx, ty), ranges = inView(b, m, b.type === 'line' ? reachOf(L, b) / it.scale : 0, b.lift ? Math.max(hb[0], hb[1]) : undefined);
                 if (ranges && !ranges.length) { const of = (outside ??= new Map()).get(it); if (of) of.add(b); else outside.set(it, new Set([b])); continue; }
                 const u = use(b.type !== 'line' ? b.type : L.steps ? 'lineStep' : L.p.pattern.dd || L.p.pattern.eval(zoom) ? 'linePattern' : 'line');
                 if (extrude || b.type === 'circle' && s.terrain) this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
@@ -1700,7 +1723,7 @@ export class GLRenderer {
                 // The dasharray of a batch of a line-dasharray with a value for each feature (#1807).
                 if (b.dash) gl.uniform4f(u.u_dash, b.dash[0] ?? 0, b.dash[1] ?? 0, b.dash[2] ?? 0, b.dash[3] ?? 0);
                 this.placeTile(u, it.id, m, sh);
-                if (b.type === 'fill' || b.type === 'line') clipTo(u, it); else gl.uniform4fv(u.u_clip, it.clip);
+                if (b.type === 'fill' || b.type === 'line') clipTo(u, it, items[0], clipX, clipY); else gl.uniform4fv(u.u_clip, it.clip);
                 gl.bindVertexArray(b.vao);
                 if (u !== lastU) { lastU = u; zt = scale = dash = NaN; cam = false; }
                 // Attributes without a buffer read these constants, so shaders need no variants. (A constant stays as it
@@ -1735,18 +1758,7 @@ export class GLRenderer {
                     gl.colorMask(false, false, false, false);
                     drawRanges(b, ranges);
                     gl.colorMask(true, true, true, true);
-                    pending.push(() => {
-                        this.placeTile(u, it.id, m, sh);
-                        // (The walls take the height in meters to tile units as MapLibre GL JS does, whose tiles have 8192 units.)
-                        if (img) { bindImage(u, img); gl.uniformMatrix3fv(u.u_pat, false, patMatrix(img, tilePixels(it.id))); gl.uniform1f(u.u_hf, -(2 ** it.id.z) / 2 / EXTENT); }
-                        this.bindDem(u, s.terrain ? s.terrain.dem(it.id) : null, s.terrain?.exaggeration ?? 0, s.terrain ? s.tr.elevation : 0);
-                        gl.uniform4fv(u.u_clip, it.clip);
-                        gl.bindVertexArray(b.vao);
-                        if (!b.color) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); }
-                        gl.uniform2fv(u.u_ct, ct);
-                        gl.uniform3f(u.u_hb, +!!b.lift, hb[0], hb[1]);
-                        drawRanges(b, ranges);
-                    });
+                    pending.push(later(u, it, m, sh, img, b, ct, ranges, hb));
                 } else drawRanges(b, ranges);
             }
             if (L.type === 'fill' && L.p.antialias.eval(zoom) !== false) {
@@ -1755,15 +1767,15 @@ export class GLRenderer {
                 // An outline color or an opacity that depends on the feature is in the edge colors of the batch (`Batch.edge`).
                 const oc = L.p.outline.eval(zoom), explicit = L.outlined, op = L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
                 const col = explicit ? [oc[0], oc[1], oc[2], oc[3] * op] : color(L), each = [1, 1, 1, op];
-                for (let n = 0; n < items.length; n++) for (let k = 0, it = items[n], b; (b = nth(it, k)); k++) {
+                for (let n = 0; n < items.length; n++) for (let k = 0, it = items[n], b; (b = nthBatch(it, L.id, key1, k)); k++) {
                     if (!b.edgeVao || outside?.get(it)?.has(b) || explicit && !b.edge && col[3] <= 0) continue;
                     const u = use('edge');
                     gl.uniform4fv(u.u_color, b.edge ? each : col);
                     gl.uniform2f(u.u_world, target[0], target[1]);
                     gl.uniform1f(u.u_attr, b.edge || b.color && !explicit ? 1 : 0);
                     gl.uniform2fv(u.u_ct, colorT(L, it.tile.z ?? it.id.z, b.edge ? L.p.outline : L.p.color));
-                    this.placeTile(u, it.id, moved(it), shift(it));
-                    clipTo(u, it);
+                    this.placeTile(u, it.id, moveTile(it, tx, ty), shiftBy(it, tx, ty));
+                    clipTo(u, it, items[0], clipX, clipY);
                     gl.bindVertexArray(b.edgeVao);
                     gl.drawElements(gl.LINES, b.edgeCount!, b.indexType, 0);
                 }
