@@ -2,8 +2,9 @@
 //   node test/conformance/server-globe.mjs [out-dir] [--public]      (needs pnpm build; no demo server)
 // Each view is drawn by the map (dist/map-jr-gl-standalone.js) and as the SVG of `renderToSVG`, which Chromium draws
 // too. The number of a view is the percentage of pixels whose colors differ by more than 32 of 255 in a channel. The
-// SVG of the same view in Mercator is measured too: the globe of the server must not be farther from the map than Mercator.
-// The run fails when a view differs by more than LIMIT percent or Mercator is nearer than the globe. The images go
+// SVG of the same view in Mercator is measured too: the globe of the server must not be farther from the map than Mercator,
+// by more than MARGIN points. The run fails when a view differs by more than LIMIT percent or Mercator is nearer than the
+// globe by more than MARGIN. The images go
 // into out-dir (default .cache/server-globe): <view>-map.png, <view>-server.png and <view>-mercator.png.
 // The views of a style of GeoJSON need no network. --public adds views of the style of demotiles.maplibre.org, whose
 // labels differ between the two (glyph files in the map, a font of the system in the SVG): they have no limit.
@@ -13,6 +14,13 @@ import {launch} from '../launch.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..'), out = process.argv.slice(2).find(a => !a.startsWith('--')) ?? path.join(root, '.cache/server-globe');
 const LIMIT = 3, W = 600, H = 400;
+// From zoom 8 on, the globe and Mercator of the server are within a pixel of each other, and their numbers differ only by
+// the rounding along the edges of a line: at zoom 10 with pitch 60 the line of the globe, which curves, steps down by a
+// quarter of a pixel at x = 542, where the line of Mercator stays straight, and that is 116 pixels, or 0.03 points
+// (#3404). Most of the difference of both from the map there is the map's line, which the pitch makes 1.5 px wide and
+// which MapLibre GL JS draws at the same place. MARGIN (0.1 points, 240 pixels) allows that rounding, and it is less than
+// an eighth of the smallest gap of a view where the globe matters (zoom 5: 0.72 against 1.55).
+const MARGIN = 0.1;
 const box = (w, s, e, n) => [[[w, s], [e, s], [e, n], [w, n], [w, s]]];
 const style = {
     version: 8, projection: {type: 'globe'},
@@ -86,7 +94,7 @@ for (const [name, style, view, limit = LIMIT] of views) {
     const flat = await drawSVG((await renderToSVG({style: {...style, projection: {type: 'mercator'}}, ...view, width: W, height: H})).svg);
     writeFileSync(path.join(out, `${name}-map.png`), mapPng); writeFileSync(path.join(out, `${name}-server.png`), globe); writeFileSync(path.join(out, `${name}-mercator.png`), flat);
     const m = await pixels(mapPng), g = diff(m, await pixels(globe)), f = diff(m, await pixels(flat));
-    const ok = g <= limit && g <= f;
+    const ok = g <= limit && g <= f + MARGIN;
     if (!ok) failed = true;
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: the server's globe differs from the map in ${g}% of the pixels, its Mercator in ${f}%${limit < Infinity ? ` (limit ${limit}%)` : ''}`);
 }
