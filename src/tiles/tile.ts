@@ -241,10 +241,17 @@ export const batchedIcon = (ic: NonNullable<LabelSrc['icon']>, text: string, alo
 
 export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: CompiledLayer[], overscaled: number | false, states?: MapStates['f'], templates?: Record<string, string[]>, /** Icons that need no place among the labels go to `icons` (see `IconBatch`). */ direct?: boolean, /** For a vector source, the `maxZoom` of the map (see `slices`). */ maxZoom?: number, /** For a vector source with `geometrySeed`: the name of the property, and the tile (zoom, x and y). See `seedParts`. */ seed?: {name: string; at: number[]}): TileIR {
     const vt: TileLayers = data instanceof Uint8Array ? decodeVectorTile(data) : data;
-    const geomCache = new Map<TileFeature, {coords: number[]; ringEnds: number[]}>();
+    // The geometry of each feature that a layer draws, read once for the tile. Every feature is read into the same two
+    // lists, and its geometry is a range of them: two lists of its own for each feature were about a fourth of what the
+    // line layers of a tile allocated (#3362).
+    const geomCache = new Map<TileFeature, Geometry>(), allCoords: number[] = [], allEnds: number[] = [];
     const geometry = (f: TileFeature) => {
         let g = geomCache.get(f);
-        if (!g) { g = {coords: [], ringEnds: []}; f.geometry(EXTENT, g.coords, g.ringEnds); geomCache.set(f, g); }
+        if (!g) {
+            const p0 = allCoords.length / 2, r0 = allEnds.length;
+            f.geometry(EXTENT, allCoords, allEnds);
+            geomCache.set(f, g = {coords: allCoords, ringEnds: allEnds, p0, r0, r1: allEnds.length});
+        }
         return g;
     };
     // `geometrySeed` of the source (#2967): each polygon of a feature as a feature of its own, with the seed of the polygon.
@@ -259,16 +266,16 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         if (parts || f.type !== 3) return parts ?? [f];
         seeded.set(f, parts = []);
         const g = geometry(f), c = g.coords, properties = {...f.properties};
-        let part: {coords: number[]; ringEnds: number[]} | undefined;
+        let part: Geometry | undefined;
         // (An outer ring turns as the first ring of the feature does, and the rings after it that turn the other way are its holes: see `eachPolygon`.)
-        for (let r = 0, start = 0, outer = 0; r < g.ringEnds.length; start = g.ringEnds[r++]) {
+        for (let r = g.r0, start = g.p0, outer = 0; r < g.r1; start = g.ringEnds[r++]) {
             const end = g.ringEnds[r], sign = Math.sign(ringArea(c as any, start, end));
             if (sign && sign === (outer ||= sign)) {
-                geomCache.set(parts[parts.push({type: 3, id: f.id, index: f.index, properties, whole: f, seed: ringSeed(c, start, end, seed!.at), geometry: () => 0}) - 1], part = {coords: [], ringEnds: []});
+                geomCache.set(parts[parts.push({type: 3, id: f.id, index: f.index, properties, whole: f, seed: ringSeed(c, start, end, seed!.at), geometry: () => 0}) - 1], part = {coords: [], ringEnds: [], p0: 0, r0: 0, r1: 0});
             }
             if (!part) continue;
             for (let i = start * 2; i < end * 2; i++) part.coords.push(c[i]);
-            part.ringEnds.push(part.coords.length / 2);
+            part.r1 = part.ringEnds.push(part.coords.length / 2);
         }
         return parts;
     };
@@ -293,6 +300,16 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
     // values of it (see `filterOnly`): such a layer runs its filter for the features with these values only, in the
     // order of the tile. (Each of about 25 layers of roads ran its filter for every road of the tile.)
     const byValue: ValueIndex = new Map();
+    // The coordinates, the ring ends, the feature ends and the closed flags of the batch that is being built go into typed
+    // arrays that are kept for the tile and grow, and each batch copies its part out. Lists for each batch that grew by
+    // `push` were another fourth of what the line layers of a tile allocated (#3362).
+    let bc = new Float64Array(4096), be = new Uint32Array(1024), bf = new Uint32Array(256), bcl = new Uint8Array(256), nc = 0, ne = 0, nf = 0;
+    const xy = (x: number, y: number) => { if (nc + 2 > bc.length) bc = more(bc, nc + 2); bc[nc++] = x; bc[nc++] = y; };
+    const ringEnd = () => { if (ne === be.length) be = more(be, ne + 1); be[ne++] = nc / 2; };
+    const featEnd = (closed: number) => {
+        if (nf === bf.length) { bf = more(bf, nf + 1); bcl = more(bcl, nf + 1); }
+        bcl[nf] = closed; bf[nf++] = ne;
+    };
 
     for (const L of layers) {
         if (L.type === 'background' || !L.visible && !L.keep) continue;
@@ -366,9 +383,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 };
                 // symbol-spacing is in pixels; tiles are EXTENT units across TILE_SIZE pixels.
                 const g = geometry(f), spacing = p.symbolSpacing.eval(zs, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zs, f) || 0 : 0;
-                let start = 0;
-                for (const end of g.ringEnds) {
-                    const ring = g.coords.slice(start * 2, end * 2);
+                let start = g.p0;
+                for (let r = g.r0; r < g.r1; r++) {
+                    const end = g.ringEnds[r], ring = g.coords.slice(start * 2, end * 2);
                     // A ring of a polygon comes without its closing edge. As in MapLibre GL JS, a label along it follows the whole ring (#3091).
                     if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
                     const piece: Piece = {base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key};
@@ -491,7 +508,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         for (const [pat, fs] of groups) {
             const heights: number[] = [], bases: number[] = [], lift = extrude && !p.height.dd && !p.base.dd;
             const want = kind === 'fill' ? 3 : kind === 'circle' ? 1 : 0;
-            const coords: number[] = [], ringEnds: number[] = [], featEnds: number[] = [];
+            nc = ne = nf = 0;
             const ddColor = p.color.dd || p.opacity.dd;
             // A fill-pattern that is not a distance field ignores fill-color, so it needs the opacity of each feature alone (see `Batch.opacity`).
             const ddOpacity = L.type === 'fill' && ddColor && !!(pat || p.pattern.zoom || p.pattern.eval(zs)), opacity: number[] = [];
@@ -517,11 +534,12 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             };
             let grows = false;
             const most = [0, 0, 0];
-            const progress: number[] | null = line && L.ramp ? [] : null, closed: number[] = [], caps: number[] | null = line && p.cap.dd ? [] : null;
+            const progress: number[] | null = line && L.ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
             // fill-extrusion-rounded-corner-distance, in units of the tile.
             const round = extrude && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
-            for (const f of fs) {
+            for (let n = 0; n < fs.length; n++) {
+                const f = fs[n];
                 // Circle and heatmap layers take any geometry: every vertex of a line or polygon is a point.
                 if (kind === 'circle' ? false : want ? f.type !== want : f.type === 1) continue;
                 ctx.f = f.whole ?? f;
@@ -530,24 +548,28 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 ctx.f = f;
                 seedOf(f);
                 const g = geometry(f);
-                let start = 0;
-                for (const end of g.ringEnds) {
+                const c = g.coords;
+                let start = g.p0;
+                for (let r = g.r0; r < g.r1; r++) {
+                    const end = g.ringEnds[r];
                     if (kind === 'circle') {
-                        for (let i = start; i < end; i++) { coords.push(g.coords[i * 2], g.coords[i * 2 + 1]); ringEnds.push(coords.length / 2); }
+                        for (let i = start; i < end; i++) { xy(c[i * 2], c[i * 2 + 1]); ringEnd(); }
                         // A polygon ring ends where it began, and MapLibre counts that corner twice.
-                        if (f.type === 3) { coords.push(g.coords[start * 2], g.coords[start * 2 + 1]); ringEnds.push(coords.length / 2); }
+                        if (f.type === 3) { xy(c[start * 2], c[start * 2 + 1]); ringEnd(); }
                         start = end;
                         continue;
                     }
-                    if (round > 0 && corners.code) corners.code.roundRing(g.coords, start, end, round, coords);
-                    else for (let i = start * 2; i < end * 2; i++) coords.push(g.coords[i]);
+                    if (round > 0 && corners.code) {
+                        const ring: number[] = [];
+                        corners.code.roundRing(c, start, end, round, ring);
+                        for (let i = 0; i < ring.length; i += 2) xy(ring[i], ring[i + 1]);
+                    } else for (let i = start * 2; i < end * 2; i += 2) xy(c[i], c[i + 1]);
                     // Polygon rings drawn as lines need an explicit closing point.
-                    if (line && f.type === 3) coords.push(g.coords[start * 2], g.coords[start * 2 + 1]);
-                    ringEnds.push(coords.length / 2);
+                    if (line && f.type === 3) xy(c[start * 2], c[start * 2 + 1]);
+                    ringEnd();
                     start = end;
                 }
-                featEnds.push(ringEnds.length);
-                if (line) closed.push(f.type === 3 ? 1 : 0);
+                featEnd(line && f.type === 3 ? 1 : 0);
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
                 if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
@@ -575,18 +597,18 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 // (As in MapLibre GL JS, a negative height or base is 0.)
                 if (extrude) heights.push(lift ? 1 : Math.max(0, p.height.eval(zs, f))), bases.push(lift ? 0 : Math.max(0, p.base.eval(zs, f)));
             }
-            if (!featEnds.length) continue;
+            if (!nf) continue;
             // (A fill keeps halves only where a polygon has them, which is a GeoJSON source: the points of a vector tile are whole.)
-            const half = kind === 'line' || extrude || kind === 'fill' && fractional(coords);
+            const half = kind === 'line' || extrude || kind === 'fill' && fractional(bc, nc);
             const batch: Batch = {
                 type: kind as Batch['type'],
-                geom: {coords: half ? halves(coords) : rounded(coords), ringEnds: Uint32Array.from(ringEnds), featEnds: Uint32Array.from(featEnds), half: half || undefined},
+                geom: {coords: half ? halves(bc, nc) : rounded(bc, nc), ringEnds: be.slice(0, ne), featEnds: bf.slice(0, nf), half: half || undefined},
             };
             if (ddColor && !progress) batch.color = Uint8Array.from(color);
             if (color1?.some((c, i) => c !== color[i])) batch.color1 = Uint8Array.from(color1);
             if (ddOpacity) batch.opacity = Uint8Array.from(opacity);
             if (progress) batch.progress = Float32Array.from(progress);
-            if (closed.includes(1)) batch.closed = Uint8Array.from(closed);
+            if (line && bcl.subarray(0, nf).includes(1)) batch.closed = bcl.slice(0, nf);
             if (caps) batch.caps = Uint8Array.from(caps);
             if (scalarProp?.dd) batch[line ? 'width' : 'radius'] = Float32Array.from(scalar);
             if (scalarProp?.dd && grows) batch[line ? 'width1' : 'radius1'] = Float32Array.from(scalar1);
@@ -867,16 +889,29 @@ function spread(to: Uint8Array, from: Uint8Array, f: number, p0: number, p1: num
     for (let i = p0 * 4, e = p1 * 4; i < e; i += 4) { to[i] = a; to[i + 1] = b; to[i + 2] = c; to[i + 3] = d; }
 }
 
-/** Whether a number of `c` is not whole (`c.some(t => t % 1)`, in a loop: it runs for each fill layer of each tile). */
-function fractional(c: number[]): boolean {
-    for (let i = 0; i < c.length; i++) if (c[i] % 1) return true;
+/** Whether one of the first `n` numbers of `c` is not whole (in a loop: it runs for each fill layer of each tile). */
+function fractional(c: Float64Array, n: number): boolean {
+    for (let i = 0; i < n; i++) if (c[i] % 1) return true;
     return false;
 }
 
-/** `Int16Array.from(c, Math.round)`, in a loop: `from` with a mapping function is about 30 times slower in V8. */
-function rounded(c: number[]): Int16Array {
-    const out = new Int16Array(c.length);
-    for (let i = 0; i < c.length; i++) out[i] = Math.round(c[i]);
+/**
+ * The geometry of a feature (see `geometry` in `buildTile`): its rings are `ringEnds[r0]` to `ringEnds[r1 - 1]`, which
+ * give the end of each ring in points of `coords`, and its first ring starts at the point `p0`.
+ */
+interface Geometry { coords: number[]; ringEnds: number[]; p0: number; r0: number; r1: number }
+
+/** The first `n` numbers of `c`, rounded, as an Int16Array (in a loop: `from` with a mapping function is about 30 times slower in V8). */
+function rounded(c: Float64Array, n: number): Int16Array {
+    const out = new Int16Array(n);
+    for (let i = 0; i < n; i++) out[i] = Math.round(c[i]);
+    return out;
+}
+
+/** A copy of `a` with room for at least `n` numbers: twice as long, or longer. */
+function more<T extends Float64Array | Uint32Array | Uint8Array>(a: T, n: number): T {
+    const out = new (a.constructor as new (length: number) => T)(Math.max(n, a.length * 2));
+    out.set(a);
     return out;
 }
 
@@ -885,9 +920,9 @@ function rounded(c: number[]): Int16Array {
  * more: MapLibre GL JS rounds every vertex of a GeoJSON tile, where a line is clipped too, to whole units of a tile 8192
  * wide.
  */
-function halves(c: number[]): Int16Array {
-    const out = new Int16Array(c.length);
-    for (let i = 0; i < c.length; i++) { const t = Math.round(c[i] * 2); out[i] = t < -32768 ? -32768 : t > 32767 ? 32767 : t; }
+function halves(c: Float64Array, n: number): Int16Array {
+    const out = new Int16Array(n);
+    for (let i = 0; i < n; i++) { const t = Math.round(c[i] * 2); out[i] = t < -32768 ? -32768 : t > 32767 ? 32767 : t; }
     return out;
 }
 
