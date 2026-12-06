@@ -284,6 +284,33 @@ export default async function linesPatterns({page, mode}) {
         }, mode);
         check(`[${mode}] compat: addImage with sdf: true is recoloured by icon-color (#46)`, r.px?.[0] > 200 && r.px[1] < 60 && r.px[2] < 60 && r.sdf === true, JSON.stringify(r));
     }
+    // #3222: the halo of an SDF icon stops where its fill starts, as in MapLibre GL JS, so a red icon with a blue halo
+    // and icon-opacity 0.5 is pink at its center, with no blue under the fill ([191, 64, 128] before the fix).
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, renderer: mode, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
+            await new Promise(res => m.once('load', res));
+            const n = 32, data = new Uint8Array(n * n * 4);
+            for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const i = (y * n + x) * 4, d = Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2); data.fill(255, i, i + 3); data[i + 3] = Math.max(0, Math.min(255, 255 - d * 8)); }
+            await m.addImage('dot', {width: n, height: n, data}, {sdf: true});
+            m.addSource('p', {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}});
+            m.addLayer({id: 'p', type: 'symbol', source: 'p', layout: {'icon-image': 'dot'}, paint: {'icon-color': '#f00', 'icon-halo-color': '#00f', 'icon-halo-width': 2, 'icon-opacity': 0.5}});
+            let px = null;
+            for (const t0 = performance.now(); performance.now() - t0 < 30000;) {
+                const bmp = await createImageBitmap(await m.toBlob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}), g = c.getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                px = Array.from(g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data);
+                if (px[0] < 250 || px[1] < 250) break;
+                await new Promise(res => setTimeout(res, 100));
+            }
+            m.remove(); el.remove();
+            return {px};
+        }, mode);
+        check(`[${mode}] compat: the halo of an SDF icon is not drawn under its fill, so icon-opacity 0.5 shows no halo color (#3222)`,
+            r.px?.[0] > 240 && Math.abs(r.px[1] - 127) < 20 && Math.abs(r.px[2] - r.px[1]) < 12, JSON.stringify(r));
+    }
     // #1433: a distance-field image as fill-pattern is drawn in fill-color, also a fill-color for each feature, as in
     // MapLibre GL JS (its shader fillPattern with u_sdf_pattern). The image is inside its outline everywhere.
     {

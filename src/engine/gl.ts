@@ -570,7 +570,10 @@ void main() {
   // The whole part of the alpha value is the blur (above 100) and the reach (below 100) of a halo, in hundredths of
   // the distance field; the rest is the opacity.
   float w = floor(v_alpha), reach = mod(w, 100.0) / 100.0, alpha = fract(v_alpha) / 0.999, edge = 0.75 - reach;
-  float g = max(fwidth(t.a) * 0.7, 0.01) + floor(w / 100.0) / 100.0, a = smoothstep(edge - g, edge + g, t.a) * v_color.a * alpha;
+  float g = max(fwidth(t.a) * 0.7, 0.01) + floor(w / 100.0) / 100.0, a = smoothstep(edge - g, edge + g, t.a);
+  // A halo (w > 0) stops where the icon starts, as in MapLibre GL JS: the inner cut is the edge of the icon, moved out by the blur.
+  if (w > 0.0) a = min(a, 1.0 - smoothstep(0.75, 0.75 + 2.0 * g, t.a));
+  a *= v_color.a * alpha;
   o = vec4(v_color.rgb * a, a);
 }`],
 };
