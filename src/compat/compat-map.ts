@@ -1032,6 +1032,8 @@ export class Map extends CoreMap {
         for (const type of still ? ['movestart', 'move', 'resize', 'moveend'] : ['resize']) this.fire(type, {...eventData});
         return this;
     }
+    /** As in MapLibre GL JS, `resize()` runs before `webglcontextrestored`, so a map at rest fires `movestart`, `move`, `resize` and `moveend` first (#3159). */
+    protected override contextRestored() { this.resize(); super.contextRestored(); }
     /** Sets the padding in CSS pixels: the space at the edges that other things cover, such as a side panel. The map center moves to the middle of the rest. */
     setPadding(padding: PaddingInput, eventData?: EventData) { return this.jumpTo({padding}, eventData); }
     /** Returns the padding of the map in CSS pixels, as `{top, right, bottom, left}`. */
