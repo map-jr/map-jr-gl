@@ -41,6 +41,34 @@ it was removed, and the code is not used again.
 the server render draws no image "<imageName>", because <cause>. The map loads it in the browser.
 ```
 
+## E3500
+
+`Error` `Server renderer`
+
+```text
+server render: "<option name>" is <size>, which is above the limit of <MAX_SIZE> pixels. Pass a <option name> of at most <MAX_SIZE>.
+```
+
+## E13500
+
+`Error` `Server renderer`
+
+```text
+renderToImage(): "pixelRatio" is <pixelRatio>. Pass a number greater than 0, for example pixelRatio: 2.
+```
+
+```text
+renderToImage(): "pixelRatio" is <pixelRatio>. Pass a number greater than 0, for example pixelRatio: 2.
+```
+
+## E23500
+
+`Error` `Server renderer`
+
+```text
+renderToImage(): "<option>" <side> times "pixelRatio" <ratio> is <pixels> pixels, which is above the limit of <MAX_SIZE>. Pass a smaller "<option>" or "pixelRatio".
+```
+
 ## E1
 
 `Warning` `Main API` `Development build only`

@@ -117,8 +117,8 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `renderWorldCopies` | `boolean \| null` | `true` | Whether copies of the world are drawn beside it, as `renderWorldCopies` of the description. |
 | `maxBounds` | `LngLatBoundsInput \| null` | | A box that the view cannot leave, as `maxBounds` of the description: `[[west, south], [east, north]]` or `[west, south, east, north]`. |
 | `centerElevation` | `number \| null` | `0` | The height of the center of the view in meters above sea level, as `centerElevation` of the description, from -11000 to 100000. |
-| `width` **required** | `number` | | The width of the render in CSS pixels. |
-| `height` **required** | `number` | | The height of the render in CSS pixels. |
+| `width` **required** | `number` | | The width of the render in CSS pixels, at most 16384 (E3500). |
+| `height` **required** | `number` | | The height of the render in CSS pixels, at most 16384 (E3500). |
 | [`images`](#images) | `Record<string, string \| {image: string; width?: number; height?: number}>` | | Images for the style layers, by name: an SVG document as a string, or `{image, width, height}` with the size in CSS pixels. |
 | `fontFamily` | `string` | `'"Noto Sans", "Helvetica Neue", Arial, sans-serif'` | The CSS font family of labels. |
 | `fonts` | `FontFaces` | | Web fonts for labels, by `text-font` name, as `fonts` of the description and `font-faces` of the style. |
