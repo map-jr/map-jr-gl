@@ -58,13 +58,16 @@ export function headState(sha, api) {
 const queueEvents = new Set(['added_to_merge_queue', 'removed_from_merge_queue', 'auto_merge_enabled', 'auto_squash_enabled']);
 
 /**
- * The minutes that a green pull request with auto-merge on has waited outside the merge queue, or 0 when it is in the
- * queue or has not waited 30 minutes. `events` are its timeline events of the queue and of auto-merge, oldest first
- * ({event, created_at}); `greenAt` is when its CI run finished (an ISO time); `now` is in milliseconds.
+ * The minutes that a green pull request has waited outside the merge queue, or 0 when it is in the queue or has not
+ * waited 30 minutes. `events` are its timeline events of the queue and of auto-merge, oldest first ({event,
+ * created_at}); `greenAt` is when its CI run finished (an ISO time); `now` is in milliseconds. With `autoMerge` false
+ * (the queue turns auto-merge off when it removes a pull request, #3377) only a last event of
+ * `removed_from_merge_queue` counts: a pull request that never entered the queue is a draft or waits for the owner.
  */
-export function outOfQueue(events, greenAt, now) {
+export function outOfQueue(events, greenAt, now, autoMerge = true) {
     const last = events.filter(e => queueEvents.has(e.event)).at(-1);
     if (last?.event === 'added_to_merge_queue') return 0;
+    if (!autoMerge && last?.event !== 'removed_from_merge_queue') return 0;
     const since = Math.max(Date.parse(greenAt), last ? Date.parse(last.created_at) : 0);
     const minutes = Math.floor((now - since) / 60_000);
     return minutes >= 30 ? minutes : 0;
@@ -84,10 +87,12 @@ function read() {
     for (const pr of api('pulls?state=open&per_page=100')) {
         const sha = pr.head.sha, head = `#${pr.number} ${pr.head.ref} ${sha.slice(0, 8)}`, s = headState(sha, api);
         lines.set(`#${pr.number} ${sha}`, {...s, head, line: `${head} ${s.text}`});
-        if (s.text === 'green' && pr.auto_merge && !pr.draft) {
+        if (s.text === 'green' && !pr.draft) {
             const [run] = api(`actions/workflows/ci.yml/runs?event=pull_request&head_sha=${sha}&per_page=1`).workflow_runs;
-            const minutes = outOfQueue(timeline(pr.number), run.updated_at, Date.now());
-            if (minutes) lines.set(`#${pr.number} ${sha} stuck`, {done: true, stuck: true, empty: false, head, line: `${head} green with auto-merge on, out of the queue for ${minutes} min: turn auto-merge off and on again`});
+            const minutes = outOfQueue(timeline(pr.number), run.updated_at, Date.now(), !!pr.auto_merge);
+            if (minutes) lines.set(`#${pr.number} ${sha} stuck`, {done: true, stuck: true, empty: false, head, line: pr.auto_merge
+                ? `${head} green with auto-merge on, out of the queue for ${minutes} min: turn auto-merge off and on again`
+                : `${head} green and removed from the queue ${minutes} min ago, auto-merge is off: turn auto-merge on again`});
         }
     }
     const [run] = api('actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1').workflow_runs;
