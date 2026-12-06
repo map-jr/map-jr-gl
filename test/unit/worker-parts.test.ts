@@ -22,8 +22,9 @@ test('each part of the worker has its URL on the page, and the worker file expor
         const own = [file, ...[...src(file + '.ts').matchAll(/^export \* from '(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+)\.ts';$/gm)].map(m => m[1])];
         // (The import of one of these modules by another, as engine-query.ts imports query.ts, is inside the part file.)
         for (const m of own.map(f => src(f + '.ts')).join('\n').matchAll(/^import \{([^}]+)\} from '(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+)\.ts';$/gm))
-            // (The build copies src/tiles/requests.ts into each part that imports it: see `partOwn` in build.mjs.)
-            if (!own.includes(m[2]) && m[2] !== 'requests') for (const n of m[1].split(',').map(s => s.trim().split(' as ')[0]).filter(s => !s.startsWith('type '))) assert.ok(exported.has(n), `worker.ts does not export ${n}, which the part ${name} imports`);
+            // (The build copies src/tiles/requests.ts into each part that imports it, and src/style/hillshade-lights.ts into the
+            // part layers: see `partOwn` in build.mjs.)
+            if (!own.includes(m[2]) && m[2] !== 'requests' && m[2] !== 'hillshade-lights') for (const n of m[1].split(',').map(s => s.trim().split(' as ')[0]).filter(s => !s.startsWith('type '))) assert.ok(exported.has(n), `worker.ts does not export ${n}, which the part ${name} imports`);
     }
 });
 

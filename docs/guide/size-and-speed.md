@@ -31,6 +31,14 @@ building outlines, no small roads) make a page of 245 KB into one of 115 KB. The
 [Server rendering](server-rendering.md#export-an-svg-in-the-browser) gives an SVG of 428 KB in 0.8 s in Chromium and
 0.4 s in WebKit; Firefox and Safari on a device are not tested.
 
+The server render draws a [`hillshade` layer](../reference/server.md#hillshade) as one PNG image for each elevation
+tile, embedded in the SVG. Shading and encoding one tile takes about 50 ms in Node, and a view of 1024 by 768 pixels
+needs 12 to 20 such tiles.
+
+A tile of 256 pixels of mountains (the tile 12/758/1608 of the render tests of MapLibre GL JS, in the Grand Canyon)
+gives an image of 80 KB with the default colors, and of 127 KB with a highlight color that is not gray. In the SVG, as
+base64, they are 107 KB and 169 KB.
+
 ## Speed in browsers
 
 <!-- speed:start -->

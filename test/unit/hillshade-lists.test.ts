@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {compileLayer, transition} from '../../src/style/style.ts';
-import {hillshadeLights} from '../../src/engine/layers-more.ts';
+import {hillshadeLights} from '../../src/style/hillshade-lights.ts';
 
 const layer = (paint: Record<string, unknown>) => ({id: 'h', type: 'hillshade', source: 's', paint});
 

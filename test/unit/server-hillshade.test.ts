@@ -1,0 +1,158 @@
+// The server render draws a `hillshade` layer as one PNG image for each elevation tile, shaded as the map's shaders shade
+// it (#3210).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {deflateSync, inflateSync} from 'node:zlib';
+import {renderToSVG} from '../../src/server.ts';
+import {shadeTile, encodePNG} from '../../src/server/hillshade.ts';
+import {compileLayer} from '../../src/style/style.ts';
+import {MERCATOR} from '../../src/geo/geo.ts';
+import {decodePNG} from '../../src/server/webp.ts';
+
+(globalThis as any).__DEV__ = false;
+
+/** A PNG image of 8-bit RGB pixels without filters. */
+function png(width: number, height: number, color: (x: number, y: number) => number[]) {
+    const raw = new Uint8Array(height * (width * 3 + 1));
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) raw.set(color(x, y), y * (width * 3 + 1) + 1 + x * 3);
+    const crc = (b: Uint8Array) => { let c = ~0; for (const v of b) { c ^= v; for (let k = 0; k < 8; k++) c = c >>> 1 ^ 0xedb88320 & -(c & 1); } return ~c >>> 0; };
+    const chunk = (type: string, data: Uint8Array) => {
+        const out = new Uint8Array(12 + data.length), view = new DataView(out.buffer);
+        view.setUint32(0, data.length); out.set(new TextEncoder().encode(type), 4); out.set(data, 8); view.setUint32(8 + data.length, crc(out.subarray(4, 8 + data.length)));
+        return out;
+    };
+    const head = new Uint8Array(13);
+    new DataView(head.buffer).setUint32(0, width); new DataView(head.buffer).setUint32(4, height);
+    head[8] = 8; head[9] = 2;
+    return Buffer.concat([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', new Uint8Array())]);
+}
+
+/** The RGBA pixels of a PNG image that `encodePNG` wrote (gray with alpha or RGBA, the filter "Up"), and its CRCs checked. */
+function readPNG(b: Uint8Array) {
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength), w = v.getUint32(16), h = v.getUint32(20), ch = b[25] === 4 ? 2 : 4;
+    let o = 8, idat = new Uint8Array();
+    while (o < b.length) {
+        const len = v.getUint32(o), type = String.fromCharCode(...b.subarray(o + 4, o + 8));
+        const crc = (x: Uint8Array) => { let c = ~0; for (const n of x) { c ^= n; for (let k = 0; k < 8; k++) c = c >>> 1 ^ 0xedb88320 & -(c & 1); } return ~c >>> 0; };
+        assert.equal(v.getUint32(o + 8 + len), crc(b.subarray(o + 4, o + 8 + len)), `the CRC of ${type}`);
+        if (type === 'IDAT') idat = b.slice(o + 8, o + 8 + len);
+        o += len + 12;
+    }
+    const raw = inflateSync(idat), out = new Uint8Array(w * h * 4), stride = w * ch + 1;
+    for (let y = 0; y < h; y++) {
+        assert.equal(raw[y * stride], 2);
+        for (let x = 0; x < w; x++) for (let m = 0; m < 4; m++) {
+            const q = (y * w + x) * 4 + m, c = ch === 2 ? (m === 3 ? 1 : 0) : m;
+            out[q] = raw[y * stride + 1 + x * ch + c] + (y ? out[q - w * 4] : 0);
+        }
+    }
+    return {w, h, data: out};
+}
+
+// An elevation tile (terrarium) of a plane that rises by `rise` meters for each pixel to the east.
+const terrarium = (e: number) => { const v = e + 32768; return [Math.floor(v / 256), Math.floor(v) % 256, Math.round(v % 1 * 256) % 256]; };
+const plane = (rise: number, size = 16) => { const px = new Uint8Array(size * size * 4); for (let k = 0; k < size * size; k++) px.set([...terrarium(1000 + rise * (k % size)), 255], k * 4); return px; };
+const layer = (paint: object = {}) => compileLayer({id: 'h', type: 'hillshade', source: 'dem', paint} as any)!;
+
+/** The color of the method `standard` of the map's shader for the slope `dx` of a plane that rises to the east, with the defaults. */
+function standard(dx: number, z: number, y: number, row: number, size: number) {
+    // (The prepare shader: the Sobel sum of a plane is 8 times the rise, over the meters of a pixel; it is kept in 8 bits.)
+    const factor = z < 2 ? 0.4 : z < 4.5 ? 0.35 : 0.3, ex = z < 15 ? (z - 15) * factor : 0;
+    const stored = Math.round(Math.min(1, Math.max(0, 8 * dx * size / 2 ** (ex + 28.2562 - z) / 8 + 128 / 255)) * 255);
+    const n = 2 ** z, lat = (t: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * t))) * 180 / Math.PI, top = lat(y / n), bottom = lat((y + 1) / n);
+    const deriv = (stored - 128) / 255 * 8 / Math.cos(((top - bottom) * (1 - (row + 0.5) / size) + bottom) * Math.PI / 180);
+    // (The fragment shader, with exaggeration 0.5, the light from 335 degrees, black shadow, white highlight and black accent.)
+    const aspect = Math.atan2(0, -deriv), shade = Math.abs(((aspect + 335 * Math.PI / 180) / Math.PI + 1.5) % 2 - 1);
+    const slope = Math.atan(0.625 * Math.abs(deriv)), k = Math.sin(slope), accent = 1 - Math.cos(slope);
+    const alpha = accent * (1 - k) + k;
+    return {gray: shade * k / alpha * 255, alpha: alpha * 255};
+}
+
+test('a plane of the elevation tile is shaded as the shader of the map shades it', () => {
+    for (const [z, y, rise] of [[12, 1500, 300], [12, 1500, -200], [8, 90, 2000], [5, 11, 2000]]) {
+        const px = shadeTile(layer(), z, 0, MERCATOR, z, y, 16, 16, plane(rise), 'terrarium');
+        for (const [i, j] of [[5, 2], [8, 8], [10, 13]]) {
+            const want = standard(rise, z, y, j, 16), q = (j * 16 + i) * 4;
+            assert.ok(Math.abs(px[q + 3] - want.alpha) <= 3, `alpha at ${z}/${y} ${i},${j}: ${px[q + 3]}, the map ${want.alpha}`);
+            assert.ok(Math.abs(px[q] - want.gray) <= 3 && px[q] === px[q + 1] && px[q] === px[q + 2], `gray at ${z}/${y} ${i},${j}: ${px[q]}, the map ${want.gray}`);
+        }
+    }
+    // Flat ground has no shade, and a steeper slope is darker or lighter by the side that faces the light.
+    assert.equal(shadeTile(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(0), 'terrarium')[8 * 64 + 35], 0);
+    // The light comes from the north-west at 335 degrees: a plane that rises to the east faces it, and one that rises to the west turns away.
+    const east = shadeTile(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(300), 'terrarium'), west = shadeTile(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(-300), 'terrarium');
+    assert.ok(east[8 * 64 + 32] > west[8 * 64 + 32], `${east[8 * 64 + 32]} ${west[8 * 64 + 32]}`);
+    // `hillshade-illumination-anchor: viewport` turns the light with the bearing, and `map` does not.
+    const turned = (anchor: string) => shadeTile(layer({'hillshade-illumination-anchor': anchor}), 12, 180, MERCATOR, 12, 1500, 16, 16, plane(300), 'terrarium')[8 * 64 + 32];
+    assert.equal(turned('map'), east[8 * 64 + 32]);
+    assert.equal(turned('viewport'), west[8 * 64 + 32]);
+});
+
+test('the PNG image has the pixels of the shading, gray with alpha when every pixel is gray', async () => {
+    const gray = shadeTile(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(300), 'terrarium');
+    const one = await encodePNG(16, 16, gray);
+    assert.equal(one[25], 4);
+    assert.deepEqual(readPNG(one).data, gray);
+    const colored = shadeTile(layer({'hillshade-highlight-color': '#ff0', 'hillshade-shadow-color': '#00f', 'hillshade-method': 'multidirectional'}), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(-300), 'terrarium');
+    const two = await encodePNG(16, 16, colored);
+    assert.equal(two[25], 6);
+    assert.deepEqual(readPNG(two).data, colored);
+});
+
+const style = (layers: object[], terrain?: object) => ({
+    version: 8,
+    sources: {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256}},
+    layers, ...terrain && {terrain},
+});
+const view = {center: [10, 46] as [number, number], zoom: 10, width: 300, height: 200};
+const tile = png(16, 16, (x, y) => terrarium(1000 + 30 * Math.sin(x / 2) + 20 * y));
+const images = (svg: string) => [...svg.matchAll(/<image[^>]* href="data:image\/png;base64,([^"]+)"/g)].map(m => Buffer.from(m[1], 'base64'));
+
+async function render(options: object) {
+    const told: string[] = [], urls: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { told.push(m); };
+    try {
+        const out = await renderToSVG({...view, fetch: (async (u: RequestInfo | URL) => { urls.push(String(u)); return new Response(tile as BodyInit); }) as typeof fetch, ...options} as any);
+        return {svg: out.svg, told, urls};
+    } finally { console.warn = warn; }
+}
+
+test('a hillshade layer is drawn as an image for each elevation tile, without the warning E2434', async () => {
+    const {svg, told, urls} = await render({style: style([{id: 'hills', type: 'hillshade', source: 'dem'}])});
+    assert.deepEqual(told, []);
+    assert.deepEqual(urls.sort(), ['https://dem.test/11/1080/728.png', 'https://dem.test/11/1081/728.png']);
+    const pngs = images(svg);
+    assert.equal(pngs.length, 2);
+    // The image of a tile is the shading of its pixels at the zoom of the view.
+    const shaded = shadeTile(layer(), 10, 0, MERCATOR, 11, 728, 16, 16, (await decodePNG(tile)).data, 'terrarium');
+    assert.deepEqual(readPNG(new Uint8Array(pngs[0])).data, shaded);
+    assert.match(svg, /<g data-layer="hills">/);
+});
+
+test('two hillshade layers of one source load each elevation tile once, and each has its own images', async () => {
+    const {svg, urls} = await render({style: style([{id: 'a', type: 'hillshade', source: 'dem'}, {id: 'b', type: 'hillshade', source: 'dem', paint: {'hillshade-shadow-color': '#f00'}}])});
+    assert.equal(urls.length, 2);
+    const pngs = images(svg);
+    assert.equal(pngs.length, 4);
+    assert.notDeepEqual(pngs[0], pngs[2]);
+    // A color-relief layer of the source loads nothing for itself and keeps its warning.
+    const relief = await render({style: style([{id: 'r', type: 'color-relief', source: 'dem'}])});
+    assert.deepEqual(relief.urls, []);
+    assert.match(relief.told.join('\n'), /E2434 server render: the layer "r" is not drawn, because the server render does not draw color-relief layers/);
+});
+
+test('with 3D terrain on the same source, the hillshade is drawn on the ground from the tiles of the ground', async () => {
+    const {svg, told, urls} = await render({style: style([{id: 'hills', type: 'hillshade', source: 'dem'}], {source: 'dem', exaggeration: 1}), pitch: 40});
+    assert.deepEqual(told, []);
+    // (Each tile is requested once, for the ground and the hillshade.)
+    assert.equal(new Set(urls).size, urls.length);
+    assert.ok(images(svg).length > 0);
+    assert.match(svg, /clip-path="url\(#t[01]\)"/);
+});
+
+test('an elevation tile of a hillshade follows the rule of a raster tile: 404 is empty, another status rejects', async () => {
+    const hills = style([{id: 'hills', type: 'hillshade', source: 'dem'}]);
+    const missing = await renderToSVG({...view, style: hills, fetch: (async () => new Response(null, {status: 404})) as typeof fetch} as any);
+    assert.equal(images(missing.svg).length, 0);
+    await assert.rejects(renderToSVG({...view, style: hills, fetch: (async () => new Response('no', {status: 500})) as typeof fetch} as any), /E1163/);
+});

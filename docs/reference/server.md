@@ -33,9 +33,11 @@ and the sprite.
 
 **Errors.** A request that fails does what this table says for its kind. "Rejects" means that the promise rejects
 with [E1163](messages.md#e1163), whose message names the kind of request and the URL, and gives the status or, for a
-network failure, `no response`. The field `status` of that error has the HTTP status, or 0 for a network failure. A limit of
+network failure, `no response`. The field `status` of that error has the HTTP status, or 0 for a network failure.
+
+A limit of
 [Limits for requests](#limits-for-requests) rejects with its own code (`E20025`, `E3204`, `E30025`, `E40025`, `E60025`)
-for every kind of request, except an elevation tile and the ancestor of a raster tile.
+for every kind of request, except an elevation tile of 3D terrain and the ancestor of a raster tile.
 
 | Request | 404 | 204 | Another status that is not successful | Network failure | A limit |
 |---|---|---|---|---|---|
@@ -44,6 +46,7 @@ for every kind of request, except an elevation tile and the ancestor of a raster
 | A vector tile | An empty tile. | An empty tile. | Rejects. | Rejects. | Rejects. |
 | A raster tile, with `inlineImages` | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
 | The ancestor of a missing raster tile | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. |
+| An elevation tile of a `hillshade` layer (see [Hillshade](#hillshade)) | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
 | An elevation tile of 3D terrain | Sea level. | Sea level. | Sea level, with the warning E3212. | Sea level, with the warning E3212. | Sea level, with the warning E3212. |
 | The sprite JSON file, and with `inlineImages` the sprite image | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
 | An image of [`images`](#images) or of `metadata["map-jr:images"]` | Left out, with the warning E1300. | Left out, with the warning E1300. | Left out, with the warning E1300. | Rejects. | Rejects. |
@@ -403,7 +406,7 @@ everything when it takes over in the browser.
 
 | Not drawn | What the render shows |
 |---|---|
-| `hillshade`, `color-relief` and `heatmap` layers | Nothing for that layer. |
+| `color-relief` and `heatmap` layers | Nothing for that layer. |
 | `circle-blur` above 0 | The circles with hard edges. The render writes one warning (`E3192`) for each layer that has it. |
 | The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
@@ -472,6 +475,26 @@ line without a gradient. The map measures the dashes of a gradient line along th
 `lineMetrics`. At a `line-width` of 6 with `line-dasharray: [2, 1]`, the render repeats the pattern every 18 pixels,
 and the map every 4.5 pixels.
 
+## Hillshade
+
+The server renderer draws a `hillshade` layer as one PNG image for each elevation tile of its `raster-dem` source,
+embedded in the SVG as a data URI. It loads the tiles that the map loads for the layer, decodes them with the
+`encoding` of the source, and shades each pixel as the shader of the map does. The image takes every paint property of
+the layer: `hillshade-method`, `hillshade-illumination-direction`, `hillshade-illumination-altitude`,
+`hillshade-illumination-anchor` (with `viewport`, the light turns with `bearing`), `hillshade-exaggeration`,
+`hillshade-shadow-color`, `hillshade-highlight-color`, `hillshade-accent-color` and `resampling`.
+
+- An elevation tile follows the rule of a raster tile in the [table of errors](#rendertosvg): a tile that the server
+  does not have (HTTP 404 or 204) is drawn as the part of its nearest ancestor, and another failure rejects. The tiles
+  count against `maxTiles`. When the source is also that of 3D terrain, the layer has the tiles of the ground, each
+  loaded once, and a tile that fails has the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
+- With 3D terrain and on the globe, the images are drawn on the ground in cells, as raster tiles are.
+- Each channel of the image is rounded to 64 levels (steps of 4 of 255), which changes a pixel by at most 2
+  of 255 in each channel. The rounding makes the image about 30% smaller.
+- An image is large, because a hillshade has fine detail that PNG does not compress well.
+  [Size and speed](../guide/size-and-speed.md#download-size) gives the size of one tile. To keep a first view small, hide the
+  layer for the server render with `overrides: {"<layer id>": {hidden: true}}`, and the map draws it when it takes over.
+
 ## A view with pitch
 
 The server renderer draws a view with `pitch` with the projection of the map, so the fills, lines, circles, rasters and
@@ -518,7 +541,7 @@ These parts differ from the map:
 
 | Part | What the render shows |
 |---|---|
-| The ground | No shading of the relief, and no fog or sky. A `hillshade` layer is left out as without terrain. |
+| The ground | No fog or sky. A `hillshade` layer is drawn on the ground (see [Hillshade](#hillshade)). |
 | A mountain next to the center | The camera stays where the view puts it. The map raises the camera when the ground under it is higher than the camera. |
 | Fills, lines and circles | Drawn in the order of the layers, over the raster layers below them, also where a ridge is in front of them. |
 | Two raster tiles of different zoom levels side by side | A thin gap or a step can show along the edge where they meet. |
