@@ -15,6 +15,7 @@
     "status": "node scripts/status.mjs",
     "test:cloudflare": "node test/cloudflare/run.mjs",
     "test:unit": "node --experimental-transform-types --no-warnings --test test/unit/*.test.ts",
+    "test:jsc": "node test/unit/jsc/run.mjs",
     "test:expressions": "node test/conformance/expressions.mjs --min=424 --min-dev=158",
     "test:api": "node test/conformance/api.mjs --min=122",
     "test:spec": "node test/conformance/spec.mjs --min=237",
