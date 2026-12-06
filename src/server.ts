@@ -629,6 +629,22 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             loaded.set(id.key, await builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
+        // A linked raster tile can fail in the browser, where the map draws the parent tile in its place. The parent one zoom
+        // lower is drawn under its linked children, one image for each parent, clipped to the box of its children, and the
+        // browser shows it where a child does not load (#3319). The server requests neither. (Tiles that the server reads have
+        // the fallback of #3318 above.) Not on 3D terrain or the globe, where each tile is a hundred triangles or more.
+        if (src.type === 'raster' && !tr.heightAt && !tr.globeness) {
+            const parents = new Map<string, RenderItem<TileImage>>(), h = EXTENT / 2;
+            for (const it of list) {
+                const {z, x, y, w} = it.id;
+                if ((it.tile as TileImage).href.startsWith('data:') || z <= src.minzoom) continue;
+                const pid = {z: z - 1, x: x >> 1, y: y >> 1, w, key: `${z - 1}/${x >> 1}/${y >> 1}`}, cx = (x & 1) * h, cy = (y & 1) * h, key = w + '/' + pid.key;
+                const p = parents.get(key);
+                if (p) { const c = p.clip; p.clip = [Math.min(c[0], cx), Math.min(c[1], cy), Math.max(c[2], cx + h), Math.max(c[3], cy + h)]; continue; }
+                parents.set(key, {id: pid, matrix: tr.tileMatrix(pid), matrix4: tr.tileMatrix4(pid), scale: tr.tileScale(pid.z), clip: [cx, cy, cx + h, cy + h], tile: {href: tileURL(src, pid.z, pid.x, pid.y, o.highDensity ? 2 : 1)}});
+            }
+            list.unshift(...parents.values());
+        }
         items.set(source, list);
         if (src.type !== 'raster') all.push(...list as RenderItem<TileIR>[]);
     });

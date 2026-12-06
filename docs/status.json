@@ -136,8 +136,8 @@
     },
     {
       "area": "Server render compared with the map",
-      "passing": 726,
-      "total": 985,
+      "passing": 742,
+      "total": 984,
       "details": {
         "text": "Server render compared with the map",
         "href": "docs/reference/server.md#server-render-compared-with-the-map"
@@ -307,9 +307,9 @@
     ]
   },
   "server": {
-    "total": 985,
-    "within1": 361,
-    "within5": 726,
+    "total": 984,
+    "within1": 367,
+    "within5": 742,
     "median": 2.1,
     "areas": [
       {
@@ -349,24 +349,24 @@
       },
       {
         "area": "icon",
-        "total": 133,
-        "within1": 81,
-        "within5": 92,
+        "total": 132,
+        "within1": 83,
+        "within5": 102,
         "median": 0
       },
       {
         "area": "line",
         "total": 129,
-        "within1": 44,
-        "within5": 98,
+        "within1": 45,
+        "within5": 100,
         "median": 1.6
       },
       {
         "area": "raster",
         "total": 36,
-        "within1": 11,
-        "within5": 12,
-        "median": 11.7
+        "within1": 12,
+        "within5": 13,
+        "median": 11.4
       },
       {
         "area": "regressions",
@@ -392,8 +392,8 @@
       {
         "area": "text",
         "total": 257,
-        "within1": 41,
-        "within5": 143,
+        "within1": 42,
+        "within5": 145,
         "median": 4.4
       },
       {
@@ -406,8 +406,8 @@
       {
         "area": "Other",
         "total": 70,
-        "within1": 27,
-        "within5": 59,
+        "within1": 28,
+        "within5": 60,
         "median": 1.6
       }
     ]

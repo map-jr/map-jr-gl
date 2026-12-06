@@ -515,6 +515,8 @@ export function svgParts(s: SVGScene): SVGParts {
 
     body.push(above);
     const marks: [string, number, string?][] = [];
+    // Multiplies the opacity of the group of a layer by `k`.
+    const fade = (mark: [string, number, string?], k: number) => { mark[2] = alpha('opacity', k * +(/^ opacity="([^"]*)"/.exec(mark[2] ?? '')?.[1] ?? 1)) + (mark[2] ?? '').replace(/^ opacity="[^"]*"/, ''); };
     const blurred = new Set<string>();
     let masks = 0;
     for (const L of s.layers) {
@@ -566,6 +568,10 @@ export function svgParts(s: SVGScene): SVGParts {
         else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
         // With 3D terrain: the triangles of the raster tiles of the layer with their distance from the camera, drawn after the tiles from the farthest.
         const ground: [number, string][] = [];
+        // The tiles of a raster layer are opaque in the group of the layer, which has `raster-opacity`, so that a parent drawn under
+        // its linked children (#3319) and the half pixel that a tile reaches under its neighbor are not darker where both load.
+        const mark = marks[marks.length - 1], tileAlpha = L.type === 'raster' && !pic && opacity < 1 ? 1 : opacity;
+        if (tileAlpha !== opacity) fade(mark, opacity);
         // A fill or line layer whose paths all have one opacity, and whose features do not blend with each other, draws its
         // paths opaque in the group of the layer, which has the opacity, and each tile reaches one pixel under its
         // neighbors (`wideClip`). The clips of two tiles then cover their shared edge, with no lighter line along it (#3321), and
@@ -578,7 +584,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (L.type === 'raster') {
                     const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
                     const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
-                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
+                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', tileAlpha)}>${img}</g>`); continue; }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in 4 by 4 cells (8 by 8 with 3D terrain,
                     // so that the image follows the ground), each with the map of three of its corners and clipped by a nested
                     // <svg>, which uses the image in <defs>. A cell that reaches past the near plane is left out.
@@ -611,7 +617,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         m.push(a[0] - m[0] * u - m[2] * v, a[1] - m[1] * u - m[3] * v);
                         cells += `<g transform="matrix(${m.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2)).join(' ')})"><svg viewBox="${x} ${y} ${cw} ${ch}" x="${x}" y="${y}" width="${cw}" height="${ch}"><use href="#${id}"/></svg></g>`;
                     }
-                    if (cells) body.push(`<g${alpha('opacity', opacity)}>${cells}</g>`);
+                    if (cells) body.push(`<g${alpha('opacity', tileAlpha)}>${cells}</g>`);
                 }
                 continue;
             }
@@ -794,14 +800,14 @@ export function svgParts(s: SVGScene): SVGParts {
             }
         }
         // (From the farthest, so that a ridge near the camera hides the ground behind it, as the depth buffer of the map does.)
-        if (ground.length) body.push(`<g${alpha('opacity', opacity)}>${ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join('')}</g>`);
+        if (ground.length) body.push(`<g${alpha('opacity', tileAlpha)}>${ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join('')}</g>`);
         if (wide != null && lineKeys.size < 2 && (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion')) {
-            const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide), mark = marks[marks.length - 1];
+            const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide);
             for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipIds.get(it)})`, `url(#${wideClip(it)})`);
             if (at) {
                 for (let i = wideAt; i < body.length; i++) body[i] = body[i].replace(at, '');
                 for (let i = wideLines; i < lines.length; i++) lines[i][1] = lines[i][1].replace(at, '');
-                mark[2] = alpha('opacity', +wide * +(/^ opacity="([^"]*)"/.exec(mark[2] ?? '')?.[1] ?? 1)) + (mark[2] ?? '').replace(/^ opacity="[^"]*"/, '');
+                fade(mark, +wide);
             }
             // In a tilted view Chromium without a GPU drew a group with opacity over the wide clips, whose paths reach far past the
             // image, with blocks of 256 pixels in wrong colors, and took about 8 times as long, unless the group starts with an empty

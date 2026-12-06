@@ -37,6 +37,11 @@ and the sprite.
   with the status 404 or 204 is an empty tile, and the render continues. With `inlineImages` (or for a PMTiles archive), a raster
   tile that is missing is drawn as the part of its nearest ancestor tile that loads, as the map does, down to the `minzoom` of the source. The
   requests for ancestors count against `maxTiles`, and an ancestor that fails leaves the hole without a warning.
+
+  Without `inlineImages`, the server does not request a linked raster tile, and the SVG links the parent tile (one zoom
+  lower) under its tiles, so that the browser shows the parent where a tile fails to load. A tile that is transparent in
+  parts, or empty (HTTP 204), shows the parent through it, where the map shows only the tile. A tile whose parent is
+  also missing leaves a hole. On 3D terrain and the globe the SVG has no parent tiles.
 - With `inlineImages`, the image of an `image` source that the render draws cannot be loaded, or its HTTP status is
   not successful. For an image with the status 404 or 204, the render leaves the source out with the warning E3203
   and continues.
@@ -546,16 +551,16 @@ A fixture is within 1 % or within 5 % when at most that percent of its pixels di
 | `combinations` | 83 | 37 | 82 | 1.4% |
 | `fill` | 52 | 16 | 48 | 2.8% |
 | `geojson` | 24 | 18 | 24 | 0.0% |
-| `icon` | 133 | 81 | 92 | 0.0% |
-| `line` | 129 | 44 | 98 | 1.6% |
-| `raster` | 36 | 11 | 12 | 11.7% |
+| `icon` | 132 | 83 | 102 | 0.0% |
+| `line` | 129 | 45 | 100 | 1.6% |
+| `raster` | 36 | 12 | 13 | 11.4% |
 | `regressions` | 60 | 27 | 54 | 1.2% |
 | `symbol` | 30 | 25 | 29 | 0.3% |
 | `terrain` | 22 | 3 | 12 | 4.5% |
-| `text` | 257 | 41 | 143 | 4.4% |
+| `text` | 257 | 42 | 145 | 4.4% |
 | `visibility` | 17 | 11 | 15 | 0.0% |
-| Other | 70 | 27 | 59 | 1.6% |
-| All | 985 | 361 | 726 | 2.1% |
+| Other | 70 | 28 | 60 | 1.6% |
+| All | 984 | 367 | 742 | 2.1% |
 <!-- server-areas:end -->
 
 ## `renderFirstView`
