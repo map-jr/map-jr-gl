@@ -659,7 +659,8 @@ page that shows it. Set `fontFamily` to the font of the live map.
 
 The server estimates the width of each label, so where labels are close together it can show a different label than
 the live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
-render. Text in a script that is not Latin needs this.
+render. Text in a script that is not Latin needs this. In Nuxt, the option
+[`image.fonts`](../reference/nuxt.md#fonts-of-the-labels-imagefonts) of the module registers fonts for `MapJrImage`.
 
 ## See also
 

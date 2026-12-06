@@ -60,7 +60,13 @@ test('options of the module, such as the key mapJr of nuxt.config, give one warn
         mod.setup({style: 'x'}, {options: {}, hook});
     } finally { console.warn = warn; }
     assert.equal(seen.length, 1);
-    assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has no options, so it ignores "style"\./);
+    assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has only the option "image\.fonts", so it ignores "style"\./);
+    // image.fonts is an option (#3396); another key of image is not.
+    seen.length = 0;
+    console.warn = (...args: unknown[]) => { seen.push(args.join(' ')); };
+    try { mod.setup({image: {fonts: [], size: 1}}, {options: {}, hook}); } finally { console.warn = warn; }
+    assert.equal(seen.length, 1);
+    assert.match(seen[0], /ignores "image\.size"\./);
 });
 
 test('the production file dist/nuxt.js prints the short form of the warning in Node (#2148)', async () => {
@@ -118,4 +124,79 @@ test('dist/nuxt.js, a module of the build of Nuxt, imports no chunk of the libra
     const {readFile} = await import('node:fs/promises');
     const code = await readFile(new URL('../../dist/nuxt.js', import.meta.url), 'utf8');
     assert.deepEqual(code.match(/["']\.\/[^"']+["']/g) ?? [], []);
+});
+
+test('the copy of parseFontName in src/nuxt-fonts.ts splits a text-font name as the server render does (#3396)', async () => {
+    const copy = (await import('../../src/nuxt-fonts.ts')).parseFontName, original = (await import('../../src/style/resolve.ts')).parseFontName;
+    for (const name of ['Noto Sans', 'Noto Sans Regular', 'Noto Sans Bold', 'Open Sans Semibold Italic', 'Roboto Condensed Light', 'Metropolis Extra Bold', 'Noto Sans CJK JP Black', 'Klokantech Noto Sans Italic', 'A "quoted" | name', 'Thin'])
+        assert.deepEqual(copy(name), original(name), name);
+});
+
+test('unicode-range of CSS becomes the code point pairs of Takumi (#3396)', async () => {
+    const {unicodeRanges} = await import('../../src/nuxt-fonts.ts');
+    assert.deepEqual(unicodeRanges(['U+0000-00FF', 'U+0131', 'u+02??']), [[0, 0xff], [0x131, 0x131], [0x200, 0x2ff]]);
+    assert.deepEqual(unicodeRanges('U+0000-00FF, U+0131'), [[0, 0xff], [0x131, 0x131]]);
+    assert.equal(unicodeRanges(undefined), undefined);
+    assert.equal(unicodeRanges(['nonsense']), undefined);
+});
+
+/** Runs the setup with `image.fonts` in a fake Nuxt that records its hooks, and returns it with a function that calls a hook and the warnings. */
+const withFonts = (fonts: unknown, modules: string[] = ['@nuxt/fonts'], buildDir = '') => {
+    const hooks: Record<string, Function[]> = {}, warn = console.warn, seen: string[] = [];
+    const nuxt: any = {options: {modules, buildDir, rootDir: buildDir}, hook: (name: string, fn: Function) => { (hooks[name] ||= []).push(fn); }};
+    console.warn = (...args: unknown[]) => { seen.push(args.join(' ')); };
+    try { mod.setup({image: {fonts}}, nuxt); } finally { console.warn = warn; }
+    const call = async (name: string, ...args: unknown[]) => {
+        console.warn = (...a: unknown[]) => { seen.push(a.join(' ')); };
+        try { for (const fn of hooks[name] || []) await fn(...args); } finally { console.warn = warn; }
+    };
+    return {nuxt, call, seen};
+};
+
+test('image.fonts adds its families to @nuxt/fonts with global: true and preload: false, by module dependency and in fonts.families (#3396)', () => {
+    const nuxt: any = {options: {modules: ['@nuxt/fonts'], mapJr: {image: {fonts: ['Noto Sans', 'Open Sans Bold', 'Open Sans Bold Italic', {name: 'Other', src: 'x.woff2'}]}}}};
+    const families = [{name: 'Noto Sans', global: true, preload: false}, {name: 'Open Sans', global: true, preload: false, weights: [700], styles: ['normal', 'italic']}];
+    assert.deepEqual(mod.moduleDependencies(nuxt), {'@nuxt/fonts': {optional: true, defaults: {families}}});
+    // Without @nuxt/fonts, a module dependency would make Nuxt look for it.
+    assert.deepEqual(mod.moduleDependencies({options: {modules: [], mapJr: nuxt.options.mapJr}}), {});
+    const {nuxt: n, seen} = withFonts(['Noto Sans']);
+    assert.deepEqual(n.options.fonts.families, [{name: 'Noto Sans', global: true, preload: false}]);
+    assert.deepEqual(seen, []);
+});
+
+test('image.fonts warns for a family without @nuxt/fonts and for an entry that is not a font (#3396)', () => {
+    const {seen} = withFonts(['Noto Sans', 3, {name: 'X'}], []);
+    assert.equal(seen.length, 3);
+    assert.match(seen[0], /^\[map-jr-gl\] E3396 nuxt\.config: mapJr\.image\.fonts\[1\] is not a font/);
+    assert.match(seen[1], /E3396 .*mapJr\.image\.fonts\[2\]/);
+    assert.match(seen[2], /^\[map-jr-gl\] E13396 .*"Noto Sans".*Add "@nuxt\/fonts" to "modules"/);
+    assert.match(withFonts('Noto Sans').seen[0], /E3396 nuxt\.config: mapJr\.image\.fonts is not a font/);
+});
+
+test('image.fonts: the faces that @nuxt/fonts resolves, and a file, go to the server assets and to #map-jr-gl/image-fonts before Nitro builds (#3396)', async () => {
+    const {mkdtemp, readFile, readdir, writeFile} = await import('node:fs/promises'), {tmpdir} = await import('node:os'), {join} = await import('node:path');
+    const dir = await mkdtemp(join(tmpdir(), 'map-jr-gl-fonts-'));
+    await writeFile(join(dir, 'own.ttf'), 'own');
+    const {call, seen} = withFonts(['Noto Sans', 'Missing Sans', {name: 'Own Serif Bold', src: 'own.ttf'}, {name: 'Gone', src: 'gone.ttf'}], ['@nuxt/fonts'], dir);
+    const file = (url: string, text: string) => ({url, readFont: async () => new TextEncoder().encode(text)});
+    await call('fonts:resolved', {fontFamily: 'Other', fonts: [{src: [{url: '/o.woff2'}], weight: 400}], files: [file('/o.woff2', 'o')]});
+    await call('fonts:resolved', {fontFamily: 'Noto Sans', files: [file('/a.woff2', 'a'), file('/a.woff', 'a1'), file('/b.woff2', 'b')], fonts: [
+        {src: [{name: 'Noto Sans'}, {url: '/a.woff2'}, {url: '/a.woff'}], weight: '400', style: 'normal', unicodeRange: ['U+0000-00FF']},
+        {src: [{url: '/b.woff2'}], weight: 700, style: 'italic'},
+        // (A face without a file that @nuxt/fonts can read is left out.)
+        {src: [{url: '/v.woff2'}], weight: '100 900'}]});
+    const config: any = {};
+    await call('nitro:config', config);
+    await call('nitro:build:before');
+    assert.deepEqual(config.serverAssets, [{baseName: 'map-jr-gl-fonts', dir: join(dir, 'map-jr-gl-fonts')}]);
+    const {fonts} = await import('data:text/javascript,' + encodeURIComponent(config.virtual['#map-jr-gl/image-fonts']()));
+    assert.deepEqual(fonts, [
+        {file: '0.woff2', name: 'Noto Sans', weight: 400, style: 'normal', unicodeRange: [[0, 255]]},
+        {file: '1.woff2', name: 'Noto Sans', weight: 700, style: 'italic'},
+        {file: '2.ttf', name: 'Own Serif', weight: 700, style: 'normal'}]);
+    assert.deepEqual((await readdir(join(dir, 'map-jr-gl-fonts'))).sort(), ['0.woff2', '1.woff2', '2.ttf']);
+    assert.equal(await readFile(join(dir, 'map-jr-gl-fonts/0.woff2'), 'utf8'), 'a');
+    assert.equal(seen.length, 2, seen.join('\n'));
+    assert.match(seen[0], /^\[map-jr-gl\] E33396 .*gone\.ttf of "Gone"/);
+    assert.match(seen[1], /^\[map-jr-gl\] E23396 .*"Missing Sans"/);
 });
