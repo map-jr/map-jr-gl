@@ -113,3 +113,9 @@ test('the hash of <MapJrImage> does not depend on the order of keys or on fields
     assert.equal(imagePath(a, 'jpeg', 1), `/_map-jr/${a}.jpg`);
     assert.equal(imagePath(a, 'png', 2), `/_map-jr/${a}-2x.png`);
 });
+
+test('dist/nuxt.js, a module of the build of Nuxt, imports no chunk of the library, such as the chunk of the map (#3392)', async () => {
+    const {readFile} = await import('node:fs/promises');
+    const code = await readFile(new URL('../../dist/nuxt.js', import.meta.url), 'utf8');
+    assert.deepEqual(code.match(/["']\.\/[^"']+["']/g) ?? [], []);
+});
