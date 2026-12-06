@@ -36,3 +36,24 @@ test('unpackLabels: every label source has one hidden class', () => {
     assert.ok(anchored.length > 0, 'the line labels have anchors');
     assert.equal(anchored.filter(l => !sameMap(l, first)).length, 0, 'a label at an anchor of a line has the hidden class of the others');
 });
+
+test('LocalBackend.load (renderer: "main"): every label source has one hidden class and own fields (#3409)', async () => {
+    const {LocalBackend} = await import('../../src/tiles/tiles.ts');
+    const layers = [
+        {id: 'plain', type: 'symbol', source: 'v', 'source-layer': 'poi', layout: {'text-field': ['get', 'name']}},
+        {id: 'halo', type: 'symbol', source: 'v', 'source-layer': 'place', layout: {'text-field': ['get', 'name']}, paint: {'text-halo-width': 1.5}},
+        {id: 'road', type: 'symbol', source: 'v', 'source-layer': 'transportation_name', layout: {'text-field': ['get', 'name'], 'symbol-placement': 'line'}},
+    ];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(bytes)) as typeof fetch;
+    try {
+        const backend = new LocalBackend();
+        backend.setStyle(layers as never);
+        const tile = await backend.load({id: 1, source: 'v', url: 'https://example.com/14/4823/6160.pbf', z: 14, overscaled: false, at: [14, 4823, 6160]});
+        const all = Object.values(tile.labels).flat();
+        for (const id of ['plain', 'halo', 'road']) assert.ok(tile.labels[id]?.length, `the tile has labels of the layer ${id}`);
+        assert.equal(all.filter(l => Object.getPrototypeOf(l) !== Object.getPrototypeOf(all[0])).length, 0, 'the labels share one prototype');
+        assert.ok(all.every(l => Object.hasOwn(l, 'size0') && Object.hasOwn(l, 'text')), 'the fields are own properties');
+        assert.equal(all.filter(l => !sameMap(l, all[0])).length, 0, 'the labels share one hidden class');
+    } finally { globalThis.fetch = realFetch; }
+});

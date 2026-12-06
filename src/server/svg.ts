@@ -20,6 +20,12 @@ const hex = (c: ArrayLike<number>, scale = 255) => {
     return s;
 };
 const num = (v: number) => String(Math.round(v * 100) / 100);
+/**
+ * How far above its baseline the vertical origin of an upright glyph is, in ems, in a CJK font: the top of its ideographic em
+ * box (`sTypoAscender` 880 of 1000 in Noto Sans CJK and Source Han Sans, and the origin that their `vmtx` gives). The
+ * browser puts it at the start of a run of vertical text (#3462).
+ */
+const VERTICAL_ORIGIN = 0.88;
 // The values of `*-layer-blend` of the style specification (other than `normal`); any other text is not written into the SVG.
 const BLENDS = new Set('multiply color luminosity plus-lighter screen overlay difference exclusion soft-light hard-light darken lighten color-dodge color-burn hue saturation'.split(' '));
 const alpha = (name: string, a: number) => a < 0.999 ? ` ${name}="${num(a)}"` : '';
@@ -721,8 +727,18 @@ export function svgParts(s: SVGScene): SVGParts {
                     const col = shaped.columns![i], top = l.y - shaped.height / 2 * k, cx = l.x + (shaped.width / 2 - col.mid) * k;
                     // An image of the column is drawn at its place, and the text between images is a run of its own, as in the browser.
                     // (A section of `format` with its own style is a run of its own too.)
-                    let run = '', from = 0, cur = '';
-                    const gs = rich(line), flush = () => { if (run) body.push(`<text x="${num(cx)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl"${rot} ${common}>${span(cur, run)}</text>`); run = ''; };
+                    // The map draws an upright glyph on the baseline of its square of one em (see `columns` in gl.ts), and the
+                    // browser puts the vertical origin of a glyph at the start of a run of `writing-mode="vertical-rl"`, which in a
+                    // CJK font (Noto Sans CJK, Source Han Sans) is VERTICAL_ORIGIN em above its baseline. A run of upright glyphs
+                    // therefore starts that far above the map's baseline, and a run of glyphs on their side at the top of its place
+                    // (#3462). (`text-anchor` is "start", because the "middle" of the group would center the run on its start.)
+                    let run = '', from = 0, cur = '', upright = true;
+                    const gs = rich(line), base = (j: number, sc: number) => top + (col.at[j] + (10 + EM * BASELINE) * sc - (27.5 - EM) * (sc - 1)) * k;
+                    const flush = () => {
+                        const sc = gs?.[from].scale ?? 1, y = upright ? base(from, sc) - VERTICAL_ORIGIN * l.size * sc : top + col.at[from] * k;
+                        if (run) body.push(`<text x="${num(cx)}" y="${num(y)}" writing-mode="vertical-rl" text-anchor="start"${rot} ${common}>${span(cur, run)}</text>`);
+                        run = '';
+                    };
                     line.chars.forEach((ch, j) => {
                         const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
                         if (name === undefined || ch.length !== 1) {
@@ -732,11 +748,10 @@ export function svgParts(s: SVGScene): SVGParts {
                             // square of one em, as the map draws it (see `columns` in gl.ts; #3389).
                             if (col.up[j] && !UPRIGHT.test(ch)) {
                                 flush();
-                                const sc = gs?.[j].scale ?? 1, y = top + (col.at[j] + (10 + EM * BASELINE) * sc - (27.5 - EM) * (sc - 1)) * k;
-                                body.push(`<text x="${num(cx)}" y="${num(y)}"${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
+                                body.push(`<text x="${num(cx)}" y="${num(base(j, gs?.[j].scale ?? 1))}"${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
                                 return;
                             }
-                            if (at !== cur) { flush(); cur = at; }
+                            if (at !== cur || col.up[j] !== upright) { flush(); cur = at; upright = col.up[j]; }
                             if (!run) from = j;
                             run += ch;
                             return;
@@ -759,7 +774,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     });
                     // Rich text: the line takes the size of its largest section, and each section is a <tspan> with its own size, color and font.
                     const own = line.scale && line.scale !== 1 ? common.replace(/^font-size="[^"]*"/, `font-size="${num(l.size * line.scale)}"`) : common;
-                    body.push(`<text x="${num(x)}" y="${num(y)}"${rot} ${own}>${sections(line)}</text>`);
+                    // A line of a right-to-left paragraph is written from right to left, as the map draws it (#3464).
+                    body.push(`<text x="${num(x)}" y="${num(y)}"${line.rtl ? ' direction="rtl"' : ''}${rot} ${own}>${sections(line)}</text>`);
                 });
                 soften();
             }

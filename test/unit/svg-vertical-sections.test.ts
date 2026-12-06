@@ -45,7 +45,26 @@ test('renderToSVG draws a Latin letter of a vertical column upright, one em belo
     assert.ok(up && L && o, 'the ideograph and each Latin letter are a <text> of their own: ' + svg);
     assert.ok(!/writing-mode/.test(L.at + o.at), 'a Latin letter is horizontal text, so that it stands upright: ' + L.at);
     assert.equal(L.x, up.x, 'the letter is in the middle of the column');
-    // (16 px is one em at the size 16: the ideograph starts at the top of the text, and the letter on the baseline of the next em.)
+    // (16 px is one em at the size 16: the ideograph has its baseline 0.88 em below the y of its run, #3462, and the letter is on
+    // the baseline of the next em.)
     assert.equal(o.y - L.y, 16, 'the next letter is one em lower');
-    assert.ok(Math.abs(L.y - (up.y + 16 + (10 + EM * 0.38) * 16 / EM)) < 0.01, `the letter is on the baseline of the second em: ${L.y}, the column starts at ${up.y}`);
+    assert.ok(Math.abs(L.y - (up.y + 0.88 * 16 + 16)) < 0.01, `the letter is on the baseline of the second em: ${L.y}, the run of the ideograph starts at ${up.y}`);
+});
+
+// The map draws an upright glyph of a column on the baseline of its square of one em, (10 + 0.38 * 24) / 24 em below the
+// top of the square, and the browser puts the vertical origin of a CJK glyph (0.88 em above its baseline) at the `y` of a
+// run of vertical text. The group of the labels has text-anchor "middle", which would center the run on its `y` (#3462).
+test('renderToSVG starts a run of vertical text where its first glyph has the baseline of the map (#3462)', () => {
+    const tr = new Transform(); tr.width = 200; tr.height = 200; tr.set([0, 0], 2, 0, 0);
+    const shaped = shape(['format', '上下 ب', {}], false);
+    const src = {font, haloWidth: 0, halo: [0, 0, 0, 0], color: [0, 0, 0, 1], spacing: 0, justify: 0};
+    const label = {x: 100, y: 100, angle: 0, size: 16, shaped, src, key: 'k', layer: 'l', tile: 't', ax: 100, ay: 100, depth: 1, opacity: 1};
+    const svg = renderSVG({tr, layers: [], items: new Map(), labels: [label as any], images: new Map(), fontFamily: 'sans-serif'});
+    const texts = [...svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map(([, at, t]) => ({t, at, y: +at.match(/ y="([^"]*)"/)![1]}));
+    const up = texts.find(e => e.t === '上下'), side = texts.find(e => e.t.includes('ب'));
+    assert.ok(up && side, 'the upright glyphs are one run, and the glyphs on their side another: ' + svg);
+    for (const e of [up, side]) assert.match(e.at, /writing-mode="vertical-rl" text-anchor="start"/, 'the run starts at its y');
+    const top = 100 - shaped.height / 2 * 16 / EM, baseline = top + (10 + EM * 0.38) * 16 / EM;
+    assert.ok(Math.abs(up.y + 0.88 * 16 - baseline) < 0.01, `the baseline of the first glyph is ${up.y + 0.88 * 16}, the map's ${baseline}`);
+    assert.ok(Math.abs(side.y - (top + shaped.columns![0].at[2] * 16 / EM)) < 0.01, `a glyph on its side starts at the top of its place: ${side.y}`);
 });
