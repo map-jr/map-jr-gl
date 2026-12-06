@@ -442,6 +442,8 @@ const MapJrComponent = defineComponent({
         /** Emitted with the map when the style and the first tiles have loaded. */
         load: (_map: MapInstance) => true,
         idle: () => true,
+        /** Emitted on the server only, after the render of `ssr`, with the URLs of the tiles of the first view. */
+        tiles: (_urls: string[]) => true,
         error: (_error: Error, _info: MapErrorInfo) => true,
         ...forwarded,
     },
@@ -536,6 +538,9 @@ const MapJrComponent = defineComponent({
         // for each request. A `fetch` of the prop `ssr` comes first.
         // @ts-ignore: as below
         const cachedFetch = !import.meta.env || import.meta.env.SSR ? inject<typeof fetch | undefined>('map-jr-gl:fetch', undefined) : undefined;
+        // The function of the module for Nuxt that writes the preload links (#3394), provided on the server by a plugin.
+        // @ts-ignore: as below
+        const preload = !import.meta.env || import.meta.env.SSR ? inject<((urls: string[]) => void) | undefined>('map-jr-gl:preload', undefined) : undefined;
         // @ts-ignore: `import.meta.env` is Vite's, and it must stay written out in full for Vite to replace it
         if (!import.meta.env || import.meta.env.SSR) onServerPrefetch(async () => {
             if (!props.ssr) return;
@@ -548,12 +553,15 @@ const MapJrComponent = defineComponent({
             // @ts-ignore: the package refers to itself, which the type check of this project does not resolve
             const server = await import('@map-jr/map-jr-gl/server') as typeof import('./server.ts');
             // (The props are the fields of the description, with `mapStyle` for `style`.)
-            first.value = (await server.renderFirstView(server.firstViewOptions(unwrapped({
+            const view = await server.renderFirstView(server.firstViewOptions(unwrapped({
                 style: props.mapStyle, initialView: props.initialView, view: props.view, images: props.images, sources: props.sources, layers: props.layers, terrain: props.terrain, sprite: props.sprite, data: props.data,
                 fontFamily: props.fontFamily, fonts: props.fonts, attribution: props.attribution, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, globalState: props.globalState, controls: controls.value ?? [], locale: props.locale, nonce: props.nonce,
                 minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, projection: props.projection,
                 padding: props.padding, renderWorldCopies: props.renderWorldCopies, maxBounds: props.maxBounds, centerElevation: props.centerElevation,
-            } as MapDescription), o as import('./server.ts').DescriptionRenderOptions))).html;
+            } as MapDescription), o as import('./server.ts').DescriptionRenderOptions));
+            first.value = view.html;
+            preload?.(view.tiles);
+            emit('tiles', view.tiles);
             } catch (cause) {
                 const error = new Error(`[map-jr-gl] E706 <MapJr>: the server render failed, and the page has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`, {cause});
                 console.error(error.message);

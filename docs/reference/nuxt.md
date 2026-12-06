@@ -1,8 +1,8 @@
 # Nuxt
 
 The module `@map-jr/map-jr-gl/nuxt` sets up the [Vue components and composables](vue.md) of `@map-jr/map-jr-gl/vue`
-in Nuxt. With the module, Vite loads the tile workers in development. The module requires `@nuxt/kit` 3 or 4 as a peer dependency. The module has one option,
-[`cache`](#cache-the-requests-of-the-server-render), under the key `mapJr` in `nuxt.config.ts`. Any other key has no
+in Nuxt. With the module, Vite loads the tile workers in development. The module requires `@nuxt/kit` 3 or 4 as a peer dependency. The module has two options,
+[`cache`](#cache-the-requests-of-the-server-render) and [`preload`](#preload-the-tiles-of-the-first-view), under the key `mapJr` in `nuxt.config.ts`. Any other key has no
 effect, and the module warns once when Nuxt starts ([E1241](messages.md#e1241)).
 
 ```ts
@@ -204,6 +204,36 @@ options of `defineCachedFunction` of Nitro:
   the Vue app of the server gives it to `<MapJr>`. The client bundle has no code of the cache.
 - **A wrong value.** A value of `cache` or of one of its keys that the module does not take turns the cache off, and
   the module warns with [E13393](messages.md#e13393) when Nuxt starts.
+
+## Preload the tiles of the first view
+
+With the option `preload: true`, the server writes one `<link rel="preload" as="fetch" crossorigin="anonymous">` into the
+head of the page for each tile of the first view of a `<MapJr ssr>`. The browser then requests the tiles while it loads
+the page script. The option is `false` by default, because the browser also requests the tiles for a visitor who leaves
+the page before the map starts.
+
+In one measurement, the links shortened the time to idle of a page with a map of four tiles by 8%: the median of nine
+loads was 4555 ms without the links and 4184 ms with them. The browser was headless Chromium with software WebGL, the
+network had 150 ms of latency and 1.6 Mbit/s, and the tile server answered after 300 ms and sent `Cache-Control: max-age=3600`.
+The links need tiles that the browser may cache: a worker finds a preloaded tile through the HTTP cache.
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['@map-jr/map-jr-gl/nuxt'],
+  mapJr: {preload: true},
+});
+```
+
+- **Which tiles.** The links name the tiles that the server render requested, as in `tiles` of
+  [`renderFirstView`](server.md#renderfirstview). A tile of a PMTiles archive has no link. A page with two maps gets the
+  links of both.
+- **The client.** The links are written on the server only. A plugin of the Vue app of the server gives the function to
+  `<MapJr>`, and the client bundle has no code of it.
+- **Without the module.** In Vue without Nuxt, listen for the event [`tiles`](vue.md#events) of `<MapJr>` and write the links
+  with the head tool of the application.
+- **A wrong value.** A value of `preload` other than `true` or `false` writes no links, and the module warns with
+  [E13394](messages.md#e13394) when Nuxt starts.
 
 ## Replace `MapJr` in a component test
 

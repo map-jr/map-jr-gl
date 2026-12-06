@@ -237,11 +237,15 @@ in the browser.
 | `hover` | `{point: {x, y}, lngLat: [lng, lat], features}` | When the features of `interactiveLayers` under the pointer change. `features` are the top one first. The position is that of the pointer, or its last one over the map after it has left. |
 | `load` | `MapInstance` | Once, when the style and the first tiles have loaded. The map is not yet idle then. |
 | `idle` | none | Each time the map has drawn everything and nothing moves. |
+| `tiles` | `string[]` | On the server only, once after the render of [`ssr`](#ssr), with the URLs of the tiles of the first view. See [Preload the tiles](nuxt.md#preload-the-tiles-of-the-first-view). |
 | `error` | `Error`, [`MapErrorInfo`](events.md#maperrorinfo) | At each error of the map. The second value has `sourceId` when the error belongs to a source. Without a listener for `error`, the map writes each error to the console. |
 
 The component also emits each other event of [`listen`](map.md#listen) of the main API, with the same value:
 `@moveend`, `@zoomend`, `@styleimagemissing`, `@sourcedata` and the others. The event `style.load` is `@styleload`,
 because a dot in an event name is a modifier in a template.
+
+The event `tiles` has the URLs that `tiles` of [`renderFirstView`](server.md#renderfirstview) returns. In Vue without Nuxt, write
+them as `<link rel="preload" as="fetch" crossorigin>` with the head tool of the application. The browser never emits it.
 
 The component checks for a listener of `error` and of each of these events once, when it is created. A listener
 that is added later, for example in a `v-on` object that changes, is not called. To listen later, call `map.listen`

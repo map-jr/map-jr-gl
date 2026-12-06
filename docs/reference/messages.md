@@ -1686,7 +1686,7 @@ colorScheme(): the control works only in the controls of a map of the main API (
 `Development build`
 
 ```text
-nuxt.config: the module @map-jr/map-jr-gl/nuxt has only the option "cache", so it ignores <keys>. Remove them, and set the props of <MapJr> instead.
+nuxt.config: the module @map-jr/map-jr-gl/nuxt has the options "cache" and "preload", so it ignores <keys>. Remove them, and set the props of <MapJr> instead.
 ```
 
 ## E3241
@@ -3295,6 +3295,24 @@ server render: the server render draws a fill-extrusion layer as its flat footpr
 
 ```text
 The labels use the next font of their "text-font" instead of "<font>".
+```
+
+## E13394
+
+`Warning` `Module for Nuxt`
+
+The option `preload` of the module has a value other than `true` or `false`, and the module does not write preload links.
+
+`Production build`
+
+```text
+[map-jr-gl] E13394 https://map-jr.org/e/13394 preload=…
+```
+
+`Development build`
+
+```text
+nuxt.config: the option "preload" of the module @map-jr/map-jr-gl/nuxt is <preload>, so the module does not write preload links. Write preload: true or preload: false.
 ```
 
 ## E395

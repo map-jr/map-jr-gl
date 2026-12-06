@@ -47,6 +47,13 @@ const renderTwice = async origin => {
     }
     return {style: counts['/style.json'] ?? 0, tiles: counts['/tiles'] ?? 0, times, svg};
 };
+/** Requests the page /ssr-tiles once, and returns the preload links of its head, the tiles that the server requested, and the number of tiles that the event `tiles` gave. */
+const tileLinks = async origin => {
+    delete counts['/tiles'];
+    const html = await fetch(`${origin}/ssr-tiles?style=${encodeURIComponent(styleUrl)}`).then(r => r.text());
+    const links = [...html.matchAll(/<link[^>]*>/g)].map(m => m[0]).filter(l => /rel="preload"/.test(l));
+    return {links, requested: counts['/tiles'] ?? 0, event: Number(/<meta name="map-jr-tiles" content="(\d+)"/.exec(html)?.[1]), svg: html.includes('data-map-jr-ssr')};
+};
 /** Builds the application with the environment `env`, starts its server and waits until it answers. */
 const start = async env => {
     run('npx', ['nuxt', 'build'], app, {...process.env, ...env});
@@ -119,6 +126,11 @@ try {
     const off = await renderTwice(origin);
     check('cache off: the page /ssr-remote has the SVG of the first view', off.svg);
     check('cache off: each of two renders requests the style', off.style === 2, `${off.style} requests of the style, ${off.tiles} of tiles; render ${off.times.join(' ms, ')} ms`);
+    {
+        const t = await tileLinks(origin);
+        check('preload off: the page has no preload link', t.svg && t.links.length === 0, JSON.stringify(t.links));
+        check('preload off: the event `tiles` gives one URL for each tile that the server requested', t.requested > 0 && t.event === t.requested, `${t.event} in the event, ${t.requested} requested`);
+    }
 } catch (e) {
     check('run', false, e.stack);
 } finally {
@@ -146,6 +158,23 @@ for (const [env, name] of [['on', 'cache on'], ['broken', 'cache with a store th
         }
     } catch (e) {
         check(name, false, e.stack);
+    } finally {
+        served?.stop();
+    }
+}
+
+// The preload links of the first view (#3394): one link for each tile that the server render requested.
+{
+    let served;
+    try {
+        served = await start({MAP_JR_PRELOAD: '1'});
+        const t = await tileLinks(served.origin);
+        check('preload on: one preload link for each tile of the first view', t.svg && t.requested > 0 && t.links.length === t.requested, `${t.links.length} links, ${t.requested} tiles requested: ${t.links[0]}`);
+        check('preload on: each link has as="fetch" and crossorigin and the URL of a tile', t.links.every(l => /as="fetch"/.test(l) && /crossorigin/.test(l) && /href="http:\/\/127\.0\.0\.1:\d+\/tiles\/\d+\/\d+\/\d+\.pbf"/.test(l)), t.links[0]);
+        const client = path.join(app, '.output/public/_nuxt'), files = readdirSync(client, {recursive: true}).filter(f => f.endsWith('.js'));
+        check('preload on: the client bundle has no code of the preload', files.length > 0 && !files.some(f => /map-jr-gl:preload/.test(readFileSync(path.join(client, f), 'latin1'))), `${files.length} files`);
+    } catch (e) {
+        check('preload on', false, e.stack);
     } finally {
         served?.stop();
     }

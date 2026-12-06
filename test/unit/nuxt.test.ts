@@ -56,7 +56,7 @@ test('options of the module, such as the key mapJr of nuxt.config, give one warn
         mod.setup({style: 'x'}, {options: {}, hook});
     } finally { console.warn = warn; }
     assert.equal(seen.length, 1);
-    assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has only the option "cache", so it ignores "style"\./);
+    assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has the options "cache" and "preload", so it ignores "style"\./);
 });
 
 /** Runs the setup of the module with `options`, and returns the warnings, the plugins of the Vue app and the Nitro config. */
@@ -101,6 +101,22 @@ test('cache: a value that the module does not take turns the cache off with a wa
         assert.equal(plugins.length, 0);
         assert.equal(config.plugins, undefined);
     }
+});
+
+test('preload: off by default; with true, a server plugin of the Vue app that writes the links; a wrong value warns (#3394)', () => {
+    for (const options of [{}, {preload: false}]) {
+        const off = withCache(options);
+        assert.deepEqual(off.warnings, []);
+        assert.equal(off.plugins.length, 0);
+    }
+    const {warnings, plugins} = withCache({preload: true});
+    assert.deepEqual(warnings, []);
+    assert.equal(plugins.length, 1);
+    assert.equal(plugins[0].mode, 'server');
+    assert.match(plugins[0].getContents(), /provide\('map-jr-gl:preload'/);
+    const wrong = withCache({preload: 'yes'});
+    assert.equal(wrong.plugins.length, 0);
+    assert.ok(wrong.warnings[0].startsWith('[map-jr-gl] E13394 nuxt.config: the option "preload" of the module @map-jr/map-jr-gl/nuxt is "yes"'), wrong.warnings[0]);
 });
 
 test('the production file dist/nuxt.js prints the short form of the warning in Node (#2148)', async () => {
