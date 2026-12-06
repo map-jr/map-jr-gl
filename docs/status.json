@@ -136,8 +136,8 @@
     },
     {
       "area": "Server render compared with the map",
-      "passing": 841,
-      "total": 1106,
+      "passing": 928,
+      "total": 1173,
       "details": {
         "text": "Server render compared with the map",
         "href": "docs/reference/server.md#server-render-compared-with-the-map"
@@ -307,10 +307,10 @@
     ]
   },
   "server": {
-    "total": 1106,
-    "within1": 434,
-    "within5": 841,
-    "median": 1.8,
+    "total": 1173,
+    "within1": 502,
+    "within5": 928,
+    "median": 1.6,
     "areas": [
       {
         "area": "background",
@@ -323,22 +323,22 @@
         "area": "circle",
         "total": 62,
         "within1": 11,
-        "within5": 48,
+        "within5": 49,
         "median": 3.4
       },
       {
         "area": "combinations",
-        "total": 83,
-        "within1": 37,
-        "within5": 82,
-        "median": 1.4
+        "total": 102,
+        "within1": 50,
+        "within5": 101,
+        "median": 1.1
       },
       {
         "area": "fill",
-        "total": 69,
-        "within1": 32,
-        "within5": 65,
-        "median": 1.2
+        "total": 78,
+        "within1": 40,
+        "within5": 73,
+        "median": 0.9
       },
       {
         "area": "geojson",
@@ -348,25 +348,32 @@
         "median": 0
       },
       {
+        "area": "hillshade",
+        "total": 20,
+        "within1": 20,
+        "within5": 20,
+        "median": 0.2
+      },
+      {
         "area": "icon",
         "total": 133,
         "within1": 83,
-        "within5": 102,
+        "within5": 103,
         "median": 0
       },
       {
         "area": "line",
-        "total": 130,
-        "within1": 45,
-        "within5": 101,
+        "total": 139,
+        "within1": 54,
+        "within5": 112,
         "median": 1.6
       },
       {
         "area": "projection",
-        "total": 91,
-        "within1": 40,
-        "within5": 65,
-        "median": 1.2
+        "total": 95,
+        "within1": 52,
+        "within5": 85,
+        "median": 1
       },
       {
         "area": "raster",
@@ -400,8 +407,8 @@
         "area": "terrain",
         "total": 22,
         "within1": 3,
-        "within5": 12,
-        "median": 4.5
+        "within5": 13,
+        "median": 4.4
       },
       {
         "area": "text",
@@ -412,17 +419,17 @@
       },
       {
         "area": "visibility",
-        "total": 17,
-        "within1": 11,
-        "within5": 15,
+        "total": 19,
+        "within1": 13,
+        "within5": 17,
         "median": 0
       },
       {
         "area": "Other",
-        "total": 60,
-        "within1": 19,
-        "within5": 50,
-        "median": 2.1
+        "total": 64,
+        "within1": 23,
+        "within5": 54,
+        "median": 1.8
       }
     ]
   }
