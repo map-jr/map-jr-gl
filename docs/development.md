@@ -263,10 +263,12 @@ camera and the pixel ratio of the fixture:
 - the map of the entry `@map-jr/map-jr-gl` (`createMap` of `dist/map-jr-gl.js`) with the same style, until `idle`.
 
 Both get the fonts of the render tests. Chromium gets a fontconfig configuration of its own (`FONTCONFIG_FILE`, written
-into `.cache/render-server-fonts`) whose only system font is the Latin part of Noto Sans Devanagari from the
-`@fontsource` package of the render tests, so that text does not fall back to the fonts of the machine and the scores
-are the same on each Linux machine. A character that the web fonts and that font do not have, such as CJK or Arabic,
-is drawn as the missing glyph. Chromium loads no web font when fontconfig has no TrueType or OpenType font, so the run
+into `.cache/render-server-fonts`) whose only system fonts are the Latin part of Noto Sans Devanagari from the
+`@fontsource` package of the render tests and 33 slices of Noto Sans for Arabic, Simplified Chinese (with kana) and
+Korean (`test/conformance/script-fonts.mjs`, 1.2 MB, from the version 5.3.0 of the `@fontsource` packages, each file
+checked against a SHA-256 and cached in `.cache/render-server-fonts/woff`), so that text does not fall back to the
+fonts of the machine and the scores are the same on each Linux machine. A character that the web fonts and these fonts
+do not have is drawn as the missing glyph. Chromium loads no web font when fontconfig has no TrueType or OpenType font, so the run
 converts the WOFF file of the package to TrueType. On macOS and Windows the configuration has no effect. The score of a fixture is the percent of pixels whose color differs noticeably
 between the two screenshots, by the measure of the status of the render tests (`shareDifferent` of
 `render-compare.mjs`). It does not compare with the expected images of MapLibre GL JS. A fixture whose server render or
@@ -842,6 +844,9 @@ following are true. Otherwise leave the pull request open and ask the owner.
 - **The license is permissive:** MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, or public domain (CC0,
   Unlicense). Read the license file of the project at the version that you use. Do not copy from GPL, LGPL, AGPL,
   MPL or CC BY-SA sources (CC BY-SA includes answers on Stack Overflow), or from code that has no license.
+- **A font for the test suite may be under the SIL Open Font License 1.1** (the owner allows it, decision on #3315,
+  2026-12-06), when the suite downloads it with a checksum into `.cache` and it is neither committed nor part of the
+  built files or of the package. `ACKNOWLEDGEMENTS.md` names it and says that the suite alone uses it.
 - **`ACKNOWLEDGEMENTS.md` names it.** The line names the project, its license and what follows it (the method, the
   texts, the CSS), and says whether the code in this library is new or copied.
 - **Copied text keeps its notice.** When code, texts or CSS are copied or closely translated, and not only the method

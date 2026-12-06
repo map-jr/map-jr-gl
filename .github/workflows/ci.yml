@@ -238,6 +238,12 @@ jobs:
         with:
           path: .cache/mvt-fixtures-*
           key: mvt-fixtures-${{ hashFiles('test/conformance/mvt-fixtures.mjs') }}
+      # The slices of the fonts for Arabic and CJK of the server-vs-map suite (#3315): a download of 1.2 MB that changes only
+      # with the list in the module.
+      - uses: actions/cache@v6
+        with:
+          path: .cache/render-server-fonts/woff
+          key: render-server-fonts-${{ hashFiles('test/conformance/script-fonts.mjs') }}
       - run: node build.mjs
       # (`shell: bash` sets pipefail, so a failing run fails the step and not only `tee`; #1481.)
       - run: pnpm test:render | tee render.txt
