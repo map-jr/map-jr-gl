@@ -50,3 +50,24 @@ test('a separator of paragraphs ends a line of text with a right-to-left letter,
     a.shape('Some\x1Cمكتبة Main', font, 20, 0);
     assert.deepEqual(drawn.filter(([t]) => t === 'مكتبة Main').map(([, k]) => k), ['rtl']);
 });
+
+test('each section of a formatted line with Arabic is drawn at its own scale, in the order of the bidirectional algorithm (#3466)', () => {
+    const {a, drawn} = atlas();
+    // The text of the render test text-field/formatted-arabic: its first letter outside the isolate (U+2068 to U+2069) is Latin.
+    const ar = 'بغداد', sec = (scale: string, font = '') => `\uE002${scale}|${font}||\uE003`;
+    const s = a.shape(`${sec('')}(\u2068${sec('1.5')}${ar}${sec('')}\u2069) ${sec('0.5', 'NotoCJK')}Baghdad${sec('1.5')}${ar}`, font, 20, 0);
+    assert.equal(s.lines.length, 1);
+    const line = s.lines[0];
+    const runs: [string, number][] = [];
+    line.chars.forEach((c: string, i: number) => {
+        const k = line.glyphs[i].scale ?? 1, last = runs[runs.length - 1];
+        if (last && last[1] === k) last[0] += c; else runs.push([c, k]);
+    });
+    assert.deepEqual(runs, [['(\u2068', 1], [ar, 1.5], ['\u2069) ', 1], ['Baghdad', 0.5], [ar, 1.5]]);
+    assert.ok(drawn.every(([, k]) => k === 'ltr'), 'the paragraph is left-to-right');
+    // In a right-to-left paragraph, the runs go from right to left, and a run of Latin letters keeps its own order.
+    const r = a.shape(`${sec('1.5')}${ar} ${sec('0.5')}Baghdad${sec('0.5')}Iraq`, font, 20, 0).lines[0];
+    assert.deepEqual(r.chars, [...'BaghdadIraq', '\u200F' + ar + ' ']);
+    assert.deepEqual(r.glyphs.map((g: any) => g.scale ?? 1), [...Array(11).fill(0.5), 1.5]);
+    assert.deepEqual(drawn.filter(([t]) => t === ar + ' ').map(([, k]) => k), ['rtl'], 'the space after the Arabic run is on its left');
+});

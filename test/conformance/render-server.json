@@ -907,7 +907,7 @@
 "text-color/translucent": 12,
 "text-color/transparent": 12.8,
 "text-field/formatted": 4.6,
-"text-field/formatted-arabic": 4.6,
+"text-field/formatted-arabic": 3.8,
 "text-field/formatted-grapheme-sections": 7.3,
 "text-field/formatted-images": 4.9,
 "text-field/formatted-images-constant-size": 12.4,

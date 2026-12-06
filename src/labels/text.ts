@@ -125,6 +125,53 @@ function splitWords(para: string): string[] {
     return words.filter(w => w.length);
 }
 
+/** A letter of a script that is written from left to right. */
+const LTR_LETTER = /[^\P{L}֐-ࣿיִ-﷿ﹰ-﻿]/u;
+/**
+ * The paragraph without the text of its isolates (U+2066 to U+2068, up to the matching U+2069 or the end), which the
+ * direction of a paragraph does not read in the bidirectional algorithm (rule P2), as in MapLibre GL JS (#3466).
+ */
+function outsideIsolates(para: string): string {
+    for (let s = ''; s !== para;) [s, para] = [para, para.replace(/[⁦-⁨][^⁦-⁩]*⁩/g, '')];
+    return para.replace(/[⁦-⁨][^]*/, '');
+}
+/**
+ * A line of rich text that the browser shapes, as parts in the order of the screen. Each run of one style is one part
+ * after its style character, so that it keeps its own "font-scale" and "text-font", as in MapLibre GL JS (#3466); a run
+ * that the browser does not need to shape is one part for each grapheme. The runs are ordered by the levels of the
+ * bidirectional algorithm, with a run as the unit: a run with a right-to-left letter (and no letter of the other
+ * direction, in a left-to-right paragraph) has level 1, a run with other letters level 0, or 2 in a right-to-left
+ * paragraph, and a run without letters takes the direction of the runs about it when both have one, else that of the
+ * paragraph. A run of level 1 is drawn from right to left (RLM, see `glyph`) in a right-to-left paragraph, or when it has
+ * a character of another direction.
+ */
+function styleRuns(text: string, rtl: boolean): string[] {
+    const runs: {mark: string; text: string}[] = [];
+    let mark = '';
+    for (const g of graphemes(text)) {
+        if (g.length === 1 && g >= '' && g <= '') { mark = g; continue; }
+        const last = runs[runs.length - 1];
+        if (last?.mark === mark) last.text += g; else runs.push({mark, text: g});
+        mark = '';
+    }
+    // (1: right-to-left, 0: left-to-right, -1: no letter.)
+    const dir = runs.map(r => RTL.test(r.text) && (rtl || !LTR_LETTER.test(r.text)) ? 1 : LTR_LETTER.test(r.text) ? 0 : -1);
+    const strong = (i: number, step: number) => { while (dir[i] === -1) i += step; return dir[i] ?? +rtl; };
+    const levels = dir.map((d, i) => (d < 0 ? strong(i - 1, -1) === strong(i + 1, 1) ? strong(i - 1, -1) : +rtl : d) || (rtl ? 2 : 0));
+    // Each sequence of runs at a level or above it is reversed, from the highest level down to 1 (rule L2).
+    const order = runs.map((_, i) => i);
+    for (let lv = Math.max(...levels); lv > 0; lv--) for (let i = 0; i < order.length; i++) {
+        if (levels[order[i]] < lv) continue;
+        let j = i;
+        while (j < order.length && levels[order[j]] >= lv) j++;
+        order.splice(i, j - i, ...order.slice(i, j).reverse()); i = j;
+    }
+    return order.flatMap(i => {
+        const {mark, text: t} = runs[i], m = mark ? [mark] : [];
+        return levels[i] === 1 ? [...m, (rtl || MIXED.test(t) ? RLM : '') + t] : COMPLEX.test(t) ? [...m, t] : graphemes(t).flatMap(g => [...m, g]);
+    });
+}
+
 /**
  * Breaks text into lines the way MapLibre does: not by filling each line, but by choosing the breaks that leave the
  * lines closest to one even width (so a label is a balanced block rather than a long line and a stub). A short last
@@ -150,8 +197,8 @@ function wrap(text: string, maxWidth: number, measure: (s: string) => number, rt
     for (let pi = 0; pi < paras.length; pi++) {
         const para = paras[pi];
         const words = splitWords(para);
-        // A paragraph has the direction of its first letter, as in the bidirectional algorithm of MapLibre GL JS (#1795).
-        const dirs = (bidi ? para.split(PS) : [para]).map(p => RTL.test(p.match(/\p{L}/u)?.[0] ?? ''));
+        // A paragraph has the direction of its first letter outside its isolates, as in the bidirectional algorithm of MapLibre GL JS (#1795).
+        const dirs = (bidi ? para.split(PS) : [para]).map(p => RTL.test(outsideIsolates(p).match(/\p{L}/u)?.[0] ?? ''));
         // (The number of lines comes from the full width, spaces included; the break positions from widths without them.)
         const widths = words.map(w => measure(w.trim()));
         if (!words.length) { lines.push(''); rtl.push(dirs[0]); continue; }
@@ -491,11 +538,11 @@ export class GlyphAtlas extends BaseShaper {
     }
 
     protected line(text: string, font: string, spacing: number, rtl = false): ShapedLine {
-        // One atlas entry per grapheme, or per whole line when the browser must shape it.
-        // (Text that the browser shapes as a whole line has one style. A line of a right-to-left paragraph that has a
-        // character of another direction starts with RLM, which the canvas draws from right to left; see `glyph`.)
+        // One atlas entry per grapheme, or per whole line when the browser must shape it, or per run of one style when
+        // that line has styles (`styleRuns`). (A line of a right-to-left paragraph that has a character of another
+        // direction starts with RLM, which the canvas draws from right to left; see `glyph`.)
         const whole = text.replace(STYLE_CHARS, ''), mixed = rtl && MIXED.test(whole);
-        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? columnsCode!.runs(text, this.rtl) : [mixed ? RLM + whole : whole];
+        const parts = !COMPLEX.test(text) ? graphemes(text) : this.upright ? columnsCode!.runs(text, this.rtl) : text !== whole ? styleRuns(text, rtl) : [mixed ? RLM + whole : whole];
         const {glyphs, chars} = this.styled(parts, (p, own) => this.imageGlyph(p) ?? this.glyph(p, own ?? font));
         let width = spacing * Math.max(0, glyphs.length - 1);
         for (const g of glyphs) width += g.advance;
