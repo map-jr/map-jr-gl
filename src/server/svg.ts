@@ -816,8 +816,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
                     const pat = dash ? dash.map(d => d * Math.max(w, 0.5)) : [], da = dash ? ` stroke-dasharray="${pat.map(num).join(' ')}"` : '';
                     // A line with a gap is one stroke of the gap and two widths, and a mask of the gap, made below, cuts the middle out (#3190).
-                    // A blurred line is narrower by the blur, and the filter fades it out to the full width (#3192).
-                    const gp0 = fill ? 0 : gapOf(f), sw = gp0 > 0 ? gp0 + 2 * w : w, sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a * Math.min(1, w))}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
+                    // A blurred line is narrower by the blur, and the filter fades it out to the full width (#3192). A line narrower
+                    // than a pixel keeps its width and its opacity: the antialiasing gives it the coverage of its width once (#3334).
+                    const gp0 = fill ? 0 : gapOf(f), sw = gp0 > 0 ? gp0 + 2 * w : w, sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
                     if (b.progress && L.ramp) {
                         wide = null;
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
@@ -867,7 +868,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // each pixel of its layer once (stencil). `\n` and the feature end the key and are cut off below.
                     const own = fill && a < 1 && L.type === 'fill' && (lap ??= overlaps(b))[f];
                     if (own || outline) wide = null;
-                    one(num(fill ? a : a * Math.min(1, w)));
+                    one(num(a));
                     const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}${own ? '\n' + f : ''}`
                         : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
                     const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;

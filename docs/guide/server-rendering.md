@@ -643,11 +643,14 @@ A view with `pitch` is drawn with the projection of the map, up to a pitch of 60
 width over their whole length, where the map draws them thinner farther from the camera.
 [A view with pitch](../reference/server.md#a-view-with-pitch) lists each difference.
 
-The SVG uses the fonts of the page that shows it. Set `fontFamily` to the font of the live map. The first view of
-`renderFirstView` also writes an `@font-face` rule for each web font of `font-faces` or `fonts` ([Web fonts](../reference/server.md#web-fonts)). The server estimates
-the width of each label, so where labels are close together it can show a different label than the live map shows.
-For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the render. Text in a
-script that is not Latin needs this.
+The first view of `renderFirstView` writes an `@font-face` rule for each web font of `font-faces` of the style and of
+`fonts` of the description, so that it shows the labels in those fonts before the map loads
+([Web fonts](../reference/server.md#web-fonts)). The SVG of `renderToSVG` has no `@font-face` and uses the fonts of the
+page that shows it. Set `fontFamily` to the font of the live map.
+
+The server estimates the width of each label, so where labels are close together it can show a different label than
+the live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
+render. Text in a script that is not Latin needs this.
 
 ## See also
 

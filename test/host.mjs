@@ -5763,6 +5763,39 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
     await page.close();
 }
 
+// The first view shows a label in the web font of `font-faces` of the style before the map loads, because it writes an
+// `@font-face` rule for it (#3206). The page has no map script. The font draws each character as a filled square, so the
+// label "HHHH" at text-size 20 is a row of four squares of 20 x 20 dark pixels, and the fallback font draws far fewer.
+{
+    const page = await browser.newPage({viewport: {width: 300, height: 100}});
+    try {
+        const {squareFont} = await import('./fixtures/square-font.mjs');
+        let asked = 0;
+        await page.route('https://fonts.example.test/**', route => { asked++; return route.fulfill({body: squareFont(), headers: {'content-type': 'font/ttf', 'access-control-allow-origin': '*'}}); });
+        const {renderFirstView} = await import('../dist/server.js');
+        const style = faces => ({version: 8, 'font-faces': faces, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'HHHH', 'text-font': ['Test Square Regular'], 'text-size': 20}, paint: {'text-color': '#000000'}}]});
+        const dark = {};
+        for (const [name, faces] of [['web font', {'Test Square Regular': 'https://fonts.example.test/square.ttf'}], ['fallback', {}]]) {
+            const {html} = await renderFirstView({style: style(faces), center: [0, 0], zoom: 0, width: 300, height: 100, attribution: false});
+            await page.setContent(`<body style="margin:0"><div style="position:relative;width:300px;height:100px">${html}</div></body>`);
+            await page.evaluate(() => document.fonts.ready);
+            dark[name] = await page.evaluate(async png => {
+                const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+                let n = 0;
+                for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 192) n++;
+                return n;
+            }, (await page.screenshot()).toString('base64'));
+            dark[name + ' status'] = await page.evaluate(() => [...document.fonts].map(f => `${f.family}:${f.status}`).join());
+        }
+        check('first view: a label in a font of font-faces is drawn in that web font before the map loads (#3206)',
+            asked === 1 && dark['web font'] >= 1200 && dark.fallback < dark['web font'] / 2, JSON.stringify({asked, ...dark}));
+    } catch (e) { check('first view: a label in a web font of font-faces: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // A fill with fill-opacity 0.5 across the edges of tiles, in a server render without pitch (bearing 0 and 17) and with pitch 50:
 // each pixel has the color of the fill on the background, with no lighter line along the edges of the tiles (#3321; 999, 913 and
 // 963 lighter pixels before the fix) and no darker band where two tiles overlap.

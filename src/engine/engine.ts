@@ -2284,8 +2284,10 @@ export class Engine {
             const at = sliced ? Object.assign(new Transform(), tr, {padding: [...tr.padding]}) : tr, layers = this.layers;
             // (While the camera moves, a symbol layer that the zoom has just reached waits: see `low` of `placing`.)
             const low = sliced ? this.lowZoom : undefined;
-            // (A label with several anchors tries the one that it shows first, as in MapLibre GL JS.)
-            const shown = (key: string) => { const st = this.labels.get(key); return st?.target ? st.placed.anchor : undefined; };
+            // (A label with several anchors tries the one that it shows first, as in MapLibre GL JS. Before the first `idle` it
+            // does not: the anchor came from a placement while some tiles of the view were still loading, so the labels of
+            // the complete view would depend on the order in which its tiles arrived, #3336.)
+            const shown = (key: string) => { const st = this.wentIdle ? this.labels.get(key) : undefined; return st?.target ? st.placed.anchor : undefined; };
             const reserve = (L: CompiledLayer, g: CollisionGrid) => this.reserve(g, items, L, at);
             const rejected = this.renderer.debug?.showCollisionBoxes ? [] : undefined;
             const made: PlaceJob = {
