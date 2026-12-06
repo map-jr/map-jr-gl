@@ -155,7 +155,7 @@ function tiltWidth(tr: Transform, id: TileID, b: Batch, f: number, scale: number
  * for each pixel). The ring is cut where it comes nearer to the camera than a tenth of the camera distance (the near
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
  */
-function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1): number[][] {
+function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1, hide?: Hide): number[][] {
     // On the globe a ring of a tile of zoom 0 or 1 is cut in strips of at most a quarter of the world, so that a ring that
     // goes around a pole is a simple area on the sphere, which `cutGlobe` closes along the horizon. In a tile at the north
     // or south edge of the world the ring is cut at that border, and an edge on it goes on to the pole, so that the cap of
@@ -188,11 +188,23 @@ function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1
         pts = d;
     }
     if (tr.globeness) return cutGlobe(tr, id, pts, close, Q);
-    const out: number[][] = [], near = tr.cameraDistance / 10, n = pts.length / 2, at = tileProjector(tr, id), p: [number, number, number] = [0, 0, 0];
+    const out: number[][] = [], near = tr.cameraDistance / 10, at = tileProjector(tr, id), p: [number, number, number] = [0, 0, 0];
+    // An edge with a covered end gets a point every 4 pixels on the screen, so that the part of it that is covered
+    // follows the edge of the ground in front (`hide`) and does not cut below it on a straight line.
+    if (hide) {
+        const m = pts.length / 2, sc: number[][] = [], d: number[] = [];
+        for (let i = 0; i < m; i++) { at(pts[i * 2], pts[i * 2 + 1], p); sc.push([p[0], p[1], +(p[2] >= near && !!hide(p[0] * Q, p[1] * Q, p[2]))]); }
+        for (let i = 0; i < m; i++) {
+            const j = i + 1 < m ? i + 1 : close ? 0 : i, a = sc[i], b = sc[j], k = a[2] || b[2] ? Math.min(64, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4)) || 1 : 1;
+            for (let t = 0; t < k; t++) d.push(pts[i * 2] + (pts[j * 2] - pts[i * 2]) * t / k, pts[i * 2 + 1] + (pts[j * 2 + 1] - pts[i * 2 + 1]) * t / k);
+        }
+        pts = d;
+    }
+    const n = pts.length / 2;
     // Each point is projected once (#3348): its screen point in `sp` and its depth in `dp`.
     const sp = new Float64Array(n * 2), dp = new Float64Array(n);
     for (let i = 0; i < n; i++) { at(pts[i * 2], pts[i * 2 + 1], p); sp[i * 2] = p[0] * Q; sp[i * 2 + 1] = p[1] * Q; dp[i] = p[2]; }
-    let piece: number[] = [];
+    let piece: number[] = [], gone: number[] | undefined;
     for (let i = 0; i < n; i++) {
         const j = close ? (i || n) - 1 : i - 1, a = dp[i], b = j < 0 ? a : dp[j];
         // (The depth is linear on the ground, so the point where an edge meets the near plane is found on the ground.)
@@ -201,11 +213,75 @@ function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1
             at(pts[j * 2] + (pts[i * 2] - pts[j * 2]) * t, pts[j * 2 + 1] + (pts[i * 2 + 1] - pts[j * 2 + 1]) * t, p);
             piece.push(p[0] * Q, p[1] * Q);
         }
-        if (a >= near) piece.push(sp[i * 2], sp[i * 2 + 1]);
-        else if (!close && piece.length) { out.push(piece); piece = []; }
+        // A point that nearer ground covers goes onto the edge of that ground (`hide`): a closed ring keeps it there, and an
+        // open line ends there and starts again there where it comes out.
+        const h = a >= near ? hide?.(sp[i * 2], sp[i * 2 + 1], a) : undefined;
+        if (a < near) { gone = undefined; if (!close && piece.length) { out.push(piece); piece = []; } }
+        else if (!h) { if (gone) piece.push(...gone); piece.push(sp[i * 2], sp[i * 2 + 1]); gone = undefined; }
+        else if (close) piece.push(...h);
+        else { if (piece.length) { piece.push(...h); out.push(piece); piece = []; } gone = h; }
     }
     if (piece.length) out.push(piece);
     return out;
+}
+
+/** The point on the screen (path units) where a point of the ground at `x`, `y` (path units) and `depth` goes, when nearer ground covers it. */
+type Hide = (x: number, y: number, depth: number) => number[] | undefined;
+
+/**
+ * With 3D terrain and a pitch of 20 to 90 degrees: the `Hide` of the ground of the view (#3304). The map hides the ground
+ * behind a ridge with its depth buffer. The server render moves each point of a fill or a line that nearer ground covers
+ * up, along the vertical line through the point, onto the line of sight over that ground, so that the ridge is drawn
+ * over what lies behind it. A point is covered when nearer ground in the same vertical plane through the camera rises
+ * higher, as seen from the camera, than the point does. The planes are taken about 4 pixels apart at the bottom of the
+ * screen, and in each plane the ground is taken at distances 2% apart, on the first point that asks for that plane.
+ * (At a lower pitch the ground would need a slope of more than 50 degrees to hide anything.)
+ */
+function hider(tr: Transform): Hide | undefined {
+    const P = tr.pitch * Math.PI / 180, pc = Math.cos(P), ps = Math.sin(P);
+    if (!tr.heightAt || tr.globeness || tr.pitch < 20 || tr.pitch >= 90) return;
+    const r = tr.roll * Math.PI / 180, rc = Math.cos(r), rs = Math.sin(r), b = tr.bearing * Math.PI / 180, bc = Math.cos(b), bs = Math.sin(b);
+    const d = tr.cameraDistance, ws = tr.worldSize, ppm = tr.pixelsPerMetre, top = d * pc, at = tr.heightAt, near = d / 10;
+    // A point of the screen (path units) and its depth as [rx, ry, z]: the ground before the bearing and the pitch, and
+    // the height, in pixels about the map center (see `view` of geo.ts, whose steps this undoes).
+    const un = (x: number, y: number, depth: number) => {
+        x = x / Q - tr.cx; y = y / Q - tr.cy;
+        const X = rc * x - rs * y, Y = rs * x + rc * y, A = Y * depth / d, B = d - depth;
+        return [X * depth / d, A * pc + B * ps, B * pc - A * ps];
+    };
+    // The planes through the camera by the tangent `q` of their angle from the view direction, and the distances on the
+    // ground from the camera, from the corners of the screen (on the ground at the height of the center, below the horizon).
+    let q0 = Infinity, q1 = -Infinity, s0 = Infinity, s1 = 0;
+    for (const [x, y] of [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]]) {
+        const X = x - tr.cx, Y = Math.max(rs * X + rc * (y - tr.cy), -tr.horizon()), ry = Y * d / (pc * d + Y * ps), s = d * ps - ry, q = (rc * X - rs * (y - tr.cy)) * (d - ry * ps) / d / s;
+        q0 = Math.min(q0, q); q1 = Math.max(q1, q); s0 = Math.min(s0, s); s1 = Math.max(s1, s);
+    }
+    const n = Math.ceil(tr.width / 4), dq = (q1 - q0) / n || 1, planes = new Map<number, Float64Array>();
+    // The plane `i`: for each distance, the highest angle above the line from the camera at that height of the ground
+    // nearer than it (from half the distance of the nearest corner, to catch ground below the screen that rises into it).
+    const plane = (i: number) => {
+        let o = planes.get(i);
+        if (o) return o;
+        const q = q0 + i * dq, k = Math.ceil(Math.log(s1 / s0 * 2) / Math.log(1.02)) + 1;
+        o = new Float64Array(k);
+        for (let j = 0, s = s0 / 2, e = -Infinity; j < k; j++, s *= 1.02) {
+            const rx = q * s, ry = d * ps - s;
+            const z = (at(tr.mx + (bc * rx - bs * ry) / ws, tr.my + (bs * rx + bc * ry) / ws) - tr.elevation) * ppm;
+            if (d - ry * ps - z * pc > near) e = Math.max(e, (z - top) / s);
+            o[j] = e;
+        }
+        planes.set(i, o);
+        return o;
+    };
+    return (x, y, depth) => {
+        const [rx, ry, z] = un(x, y, depth), s = d * ps - ry, t = (rx / s - q0) / dq, i = Math.floor(t), j = Math.floor(Math.log(s * 0.99 / (s0 / 2)) / Math.log(1.02));
+        if (s <= 0 || j < 0) return;
+        // (The highest angle of the ground before the point, between the two planes on either side of it.)
+        const g = (o: Float64Array) => o[Math.min(j, o.length - 1)], e = g(plane(i)) * (i + 1 - t) + g(plane(i + 1)) * (t - i);
+        if ((z - top) / s >= e - 1 / d) return;
+        const Z = top + e * s, D = d - ry * ps - Z * pc, X = rx * d / D, Y = (ry * pc - Z * ps) * d / D;
+        return [(rc * X + rs * Y + tr.cx) * Q, (rc * Y - rs * X + tr.cy) * Q];
+    };
 }
 
 /**
@@ -398,6 +474,8 @@ export function svgParts(s: SVGScene): SVGParts {
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
     const lines: [number, string, string][] = [], seen = new Map<string, number>();
     const clipIds = new Map<RenderItem<TileIR | TileImage>, string>();
+    // With 3D terrain, what the ground of the view covers (see `hider`).
+    const hide = hider(tr);
     for (const [key, list] of s.items) {
         for (const it of list) {
             const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, pad = 'href' in it.tile && !key.startsWith(HILLSHADE) ? padOf(it.matrix) : 0;
@@ -922,7 +1000,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 // in #3412): fills (and fill-extrusion) 3 and 8 pixels, lines 2 pixels. A value of the layer comes first.
                 const fv = s.firstView, line = L.type === 'line';
                 const minSize = (L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * unitsPerPx, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * unitsPerPx;
-                const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close) : undefined;
+                const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close, undefined, hide) : undefined;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
                 // paths of each line are written (`gp`) before the next line, so that a line is drawn over the lines before it,
                 // as in the map.
@@ -1012,7 +1090,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
                     // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
-                    const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false)) : '', ok = `fill="none"${outline}`;
+                    const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false, undefined, hide)) : '', ok = `fill="none"${outline}`;
                     if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
                     if (cap?.e) { const k2 = sk(col, a); groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
                     // (Lines of two looks can cross, and the map blends them there.)
