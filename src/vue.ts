@@ -11,6 +11,7 @@ import {earlyMethod, mistake} from './page/mistakes.ts';
 import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, MapEvents, MapPointer, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
 import {FORWARDED, type Forwarded} from './page/map-events.ts';
 import type {SSROverrides} from './style/style.ts';
+import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import type {RenderedFeature} from './page/map.ts';
 import type {QueriedFeature} from './tiles/query.ts';
 
@@ -285,6 +286,20 @@ export interface MapJrSSROptions {
      * @default the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'`
      */
     label?: string;
+    /** The function that the render uses for its requests, as `fetch` of `renderToSVG`. @default globalThis.fetch */
+    fetch?: typeof fetch;
+    /** The most tiles that the view can need from one source, as `maxTiles` of `renderToSVG`. `0` sets no limit. @default 1000 */
+    maxTiles?: number;
+    /** Whether raster tiles and the images of `image` sources are embedded as data URIs, as `inlineImages` of `renderFirstView`. @default false */
+    inlineImages?: boolean;
+    /** A function that decodes elevation tile images of another format than PNG and lossless WebP, as `decodeImage` of `renderToSVG`. */
+    decodeImage?: ImageDecoder;
+    /** A function that returns an SVG icon for an image name that the sprite does not have, as `resolveImage` of `renderToSVG`. */
+    resolveImage?: (name: string) => {svg: string; width: number; height: number} | undefined;
+    /** A function that returns `false` for the ids of style layers to leave out of the render, as `layerFilter` of `renderToSVG`. */
+    layerFilter?: (layerId: string) => boolean;
+    /** Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x, as `highDensity` of `renderToSVG`. @default false */
+    highDensity?: boolean;
 }
 
 /**
