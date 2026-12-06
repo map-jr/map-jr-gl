@@ -37,6 +37,11 @@ and the sprite.
   with the status 404 or 204 is an empty tile, and the render continues. With `inlineImages` (or for a PMTiles archive), a raster
   tile that is missing is drawn as the part of its nearest ancestor tile that loads, as the map does, down to the `minzoom` of the source. The
   requests for ancestors count against `maxTiles`, and an ancestor that fails leaves the hole without a warning.
+
+  Without `inlineImages`, the server does not request a raster tile from a tile URL: the SVG links it. A linked tile
+  that fails to load in the browser leaves a hole in the first view until the map draws, and the render gives no
+  warning. The map draws the part of an ancestor tile there. Set `inlineImages: true`, or serve the tiles from a PMTiles
+  archive, to get the same fallback in the first view.
 - With `inlineImages`, the image of an `image` source that the render draws cannot be loaded, or its HTTP status is
   not successful. For an image with the status 404 or 204, the render leaves the source out with the warning E3203
   and continues.
