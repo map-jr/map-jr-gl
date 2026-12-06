@@ -204,7 +204,11 @@ export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; da
 export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean;
     /** A part that the tile could not use (the cut for the globe): the message of its failure. */ fault?: string }
 /** A raster tile as the SVG backend sees it: just somewhere to load the image from. */
-export interface TileImage { href: string }
+export interface TileImage {
+    href: string;
+    /** The place (x, y) and the size (width, height) of the image, in tiles: the server's hillshade reaches past the tile (#3210). */
+    cover?: [number, number, number, number];
+}
 
 function pushColor(out: number[], c: RGBA, alpha: number) {
     out.push(Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255), Math.round(c[3] * alpha * 255));

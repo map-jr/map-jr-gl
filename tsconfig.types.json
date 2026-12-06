@@ -19,6 +19,7 @@
     "src/control-specs.ts",
     "src/server.ts",
     "src/nuxt.ts",
+    "src/nuxt-rasteriser-node.ts",
     "src/worker.ts"
   ]
 }

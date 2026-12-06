@@ -80,12 +80,20 @@
   },
   "peerDependencies": {
     "@nuxt/kit": "^3.0.0 || ^4.0.0",
+    "@takumi-rs/core": "^2.20.0",
+    "@takumi-rs/wasm": "^2.20.0",
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0",
     "vue": "^3.5.0"
   },
   "peerDependenciesMeta": {
     "@nuxt/kit": {
+      "optional": true
+    },
+    "@takumi-rs/core": {
+      "optional": true
+    },
+    "@takumi-rs/wasm": {
       "optional": true
     },
     "react": {

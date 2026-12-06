@@ -33,7 +33,7 @@ function place(text = true): {layer: any; label: any} {
 /** The x of the first corner of the icon and of the first glyph, and the tint of the icon, as the renderer writes them. */
 async function corners(layer: any, label: any, dpr: number, moving = true) {
     const {GLRenderer} = await import('../../src/engine/gl.ts');
-    const self = Object.assign(Object.create(GLRenderer.prototype), {iconData: new Float32Array(0), textData: new ArrayBuffer(0), paint: new Map(), dpr, turning: false});
+    const self = Object.assign(Object.create(GLRenderer.prototype), {iconData: new Float32Array(0), textData: new ArrayBuffer(0), textF: new Float32Array(0), textB: new Uint8Array(0), glyphArgs: new Float64Array(13), paint: new Map(), dpr, turning: false});
     const icon: Float32Array = self.iconQuads([label], false, () => ({x: 0, y: 0, width: 20 * dpr, height: 20 * dpr, pixelRatio: dpr}), {layers: [layer], tr, moving});
     const text: Uint8Array = label.shaped ? self.textQuads([label], 0, [0, 1], []) : new Uint8Array(4);
     return {icon: icon[0], tint: icon[8], text: new Float32Array(text.buffer, text.byteOffset, 1)[0]};

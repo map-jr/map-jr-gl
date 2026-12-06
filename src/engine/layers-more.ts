@@ -7,13 +7,11 @@
  */
 import {EXTENT, TILE_SIZE, type Transform} from '../geo/geo.ts';
 import {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, type GLTile, type Scene} from './gl.ts';
-import {SPEC, LIGHT_PROPS, type CompiledLayer} from '../style/style.ts';
-import {paintT, parseColor, warnOnce, type Prop} from '../style/expr.ts';
+import type {CompiledLayer} from '../style/style.ts';
+import {paintT} from '../style/expr.ts';
+import {LIGHTS, hillshadeLights} from '../style/hillshade-lights.ts';
 import type {RenderItem} from '../labels/placement.ts';
 
-/** The most lights that a `hillshade` layer with the method `multidirectional` draws. */
-export const LIGHTS = 8;
-const HILLSHADE_METHODS = ['standard', 'combined', 'igor', 'multidirectional', 'basic'];
 /** Heatmap densities are accumulated at this fraction of the screen's resolution: the result is smooth anyway. */
 const HEAT_SCALE = 4;
 
@@ -112,33 +110,6 @@ void main() {
   o = mix(texelFetch(u_ramp, ivec2(l, 0), 0), texelFetch(u_ramp, ivec2(r, 0), 0), d > 0.0 ? clamp((e - stop(l)) / d, 0.0, 1.0) : 0.0) * u_opacity;
 }`]
 });
-}
-
-/**
- * The lights of a `hillshade` layer at a zoom, as the `hillshade` program takes them. `method` is 0 for `standard`,
- * 1 for `combined`, 2 for `igor` and 3 for `basic` and `multidirectional`. `sun` has the direction (with `bearing`
- * added) and the altitude of each light in radians, and `shadow` and `highlight` have a premultiplied color for each.
- * As in MapLibre GL JS, only `multidirectional` has more than one light, and a list that is shorter than the longest
- * list repeats its last value.
- */
-export function hillshadeLights(p: Record<string, Prop>, zoom: number, bearing: number): {method: number; n: number; sun: number[]; shadow: number[]; highlight: number[]} {
-    const name = p.method.eval(zoom), spec = SPEC.hillshade;
-    let method = HILLSHADE_METHODS.indexOf(name);
-    if (method < 0) { warnOnce(`E569 hillshade-method: ${JSON.stringify(name)} is not a method, and the layer uses "standard". Write "standard", "basic", "combined", "igor" or "multidirectional".`); method = 0; }
-    const [direction, altitude, shadow, highlight]: any[][] = LIGHT_PROPS.map((k, i) => {
-        const v = p[k].eval(zoom), def = spec[k][2], list: any[] = Array.isArray(v) && (i < 2 || typeof v[0] !== 'number') ? v : [v];
-        return (list.length ? list : [def]).map(x => i < 2 ? (typeof x === 'number' && !isNaN(x) ? x : def) * Math.PI / 180
-            : Array.isArray(x) && x.length === 4 && typeof x[0] === 'number' ? x : (typeof x === 'string' && parseColor(x)) || parseColor(def));
-    });
-    let n = method === 3 ? Math.max(direction.length, altitude.length, shadow.length, highlight.length) : 1;
-    if (n > LIGHTS) { warnOnce(`E10569 hillshade: a layer has ${n} lights, and the layer draws the first ${LIGHTS}. Give lists of at most ${LIGHTS} values.`); n = LIGHTS; }
-    const out = {method: Math.min(method, 3), n, sun: [] as number[], shadow: [] as number[], highlight: [] as number[]};
-    for (let i = 0; i < n; i++) {
-        const at = (a: any[]) => a[Math.min(i, a.length - 1)];
-        out.sun.push(at(direction) + bearing, at(altitude));
-        for (const [to, c] of [[out.shadow, at(shadow)], [out.highlight, at(highlight)]] as [number[], number[]][]) to.push(c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]);
-    }
-    return out;
 }
 
 /** Sets the uniforms of a `hillshade` or a `color-relief` layer (`u`: the uniforms of its program) before its tiles are drawn. */
