@@ -264,8 +264,8 @@ camera and the pixel ratio of the fixture:
 
 Both get the fonts of the render tests. Chromium gets a fontconfig configuration of its own (`FONTCONFIG_FILE`, written
 into `.cache/render-server-fonts`) whose only system fonts are the Latin part of Noto Sans Devanagari from the
-`@fontsource` package of the render tests and 33 slices of Noto Sans for Arabic, Simplified Chinese (with kana) and
-Korean (`test/conformance/script-fonts.mjs`, 1.2 MB, from the version 5.3.0 of the `@fontsource` packages, each file
+`@fontsource` package of the render tests and 56 slices of Noto Sans for Arabic, Simplified Chinese (with kana), Japanese (vertical forms) and
+Korean (`test/conformance/script-fonts.mjs`, 1.9 MB, from the version 5.3.0 of the `@fontsource` packages, each file
 checked against a SHA-256 and cached in `.cache/render-server-fonts/woff`), so that text does not fall back to the
 fonts of the machine and the scores are the same on each Linux machine. A character that the web fonts and these fonts
 do not have is drawn as the missing glyph. Chromium loads no web font when fontconfig has no TrueType or OpenType font, so the run

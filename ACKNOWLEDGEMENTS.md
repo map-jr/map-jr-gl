@@ -225,8 +225,8 @@ These are not part of the built library.
   `src/labels/text.ts`) were measured from Open Sans at weight 400 in Chromium; the numbers are new, and no font data
   is copied.
 - [Noto Sans](https://fonts.google.com/noto) (SIL Open Font License 1.1, The Noto Project Authors), as the
-  [@fontsource](https://fontsource.org/) packages `noto-sans-arabic`, `noto-sans-sc` and `noto-sans-kr` at version
-  5.3.0: 33 slices of the fonts (Arabic, Simplified Chinese with kana, and Korean), which the suite
+  [@fontsource](https://fontsource.org/) packages `noto-sans-arabic`, `noto-sans-sc`, `noto-sans-kr` and `noto-sans-jp` at version
+  5.3.0: 56 slices of the fonts (Arabic, Simplified Chinese with kana, Korean, and Japanese for the vertical forms of punctuation), which the suite
   `test/conformance/render-server.mjs` downloads into `.cache/render-server-fonts` and checks against a SHA-256
   (`test/conformance/script-fonts.mjs`), so that the server render and the map draw Arabic and CJK text with the same
   fonts. Used by the test suite only: the files are not committed and are not part of the package or of the built
