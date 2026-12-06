@@ -130,6 +130,27 @@ function clipBox(pts: number[], x0: number, x1: number, y0: number, y1: number):
 }
 
 /**
+ * The factor of the width of the line `f` on the screen of a tilted view. The map widens a line on the ground (by `lineScale`
+ * over the scale of the tile, as the line shader of gl.ts), so the view foreshortens it across the line and makes it smaller with
+ * the distance. Each segment gives its width across its direction on the screen (the Jacobian of the projection at its middle),
+ * weighted by its length on the screen, rounded to a 32nd (#3427).
+ */
+function tiltWidth(tr: Transform, id: TileID, b: Batch, f: number, scale: number): number {
+    const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, at = tileProjector(tr, id), near = tr.cameraDistance / 10;
+    const p: [number, number, number] = [0, 0, 0], g = tr.globeness, n = 2 ** id.z, c0 = Math.cosh(Math.PI * (1 - 2 * tr.my));
+    let sum = 0, len = 0;
+    for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) for (let i = r ? ringEnds[r - 1] : 0; i < ringEnds[r] - 1; i++) {
+        const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k, dx = coords[i * 2 + 2] * k - x, dy = coords[i * 2 + 3] * k - y, l = Math.hypot(dx, dy);
+        if (!l) continue;
+        const mx = x + dx / 2, my = y + dy / 2, ux = dx / l, uy = dy / l, [x0, y0, d0] = at(mx, my, p), [x1, y1, d1] = at(mx + ux, my + uy, p), ax = x1 - x0, ay = y1 - y0, [x2, y2, d2] = at(mx - uy, my + ux, p);
+        if (Math.min(d0, d1, d2) < near) continue;
+        sum += Math.abs(ax * (y2 - y0) - ay * (x2 - x0)) * l * (1 - g + g * Math.cosh(Math.PI * (1 - 2 * (id.y + my / EXTENT) / n)) / c0);
+        len += Math.hypot(ax, ay) * l;
+    }
+    return len ? Math.max(1, Math.round(sum / len / scale * 32)) / 32 : 1;
+}
+
+/**
  * The points of a ring of the tile `id` (tile units, `x, y` pairs) on the screen of a tilted view, in path units (`Q`
  * for each pixel). The ring is cut where it comes nearer to the camera than a tenth of the camera distance (the near
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
@@ -916,8 +937,10 @@ export function svgParts(s: SVGScene): SVGParts {
                     if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5)); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
                     // A line with a gap is one stroke of the gap and two widths, and a mask of the gap, made below, cuts the middle out (#3190).
                     // A blurred line is narrower by the blur, and the filter fades it out to the full width (#3192). A line narrower
-                    // than a pixel keeps its width and its opacity: the antialiasing gives it the coverage of its width once (#3334).
-                    const gp0 = fill ? 0 : gapOf(f), sw = gp0 > 0 ? gp0 + 2 * w : w, sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
+                    // than a pixel keeps its width and its opacity: the antialiasing gives it the coverage of its width once (#3334). In a
+                    // view with pitch the widths are foreshortened as on the ground (`tiltWidth`), and the soft edge of the map, one pixel
+                    // of the screen that reaches half a pixel of the ground out, makes the line (w + 1) * kt - 1 pixels wide (#3427).
+                    const kt = tr.pitch > 0 && !fill ? tiltWidth(tr, it.id, b, f, it.scale) : 1, wt = kt === 1 ? w : Math.max((w + 1) * kt - 1, w * kt / 4), gp0 = fill ? 0 : gapOf(f) * kt, sw = gp0 > 0 ? gp0 + 2 * wt : wt, sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
                     if (b.progress && L.ramp) {
                         wide = null;
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
@@ -973,7 +996,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     const apart = !!outline && !!P && splits(tr, it.id);
                     const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}`
                         : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
-                    const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
+                    const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
                     // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
