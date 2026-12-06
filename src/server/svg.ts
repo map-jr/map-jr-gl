@@ -772,13 +772,17 @@ export function svgParts(s: SVGScene): SVGParts {
     const marks: [string, number, string?][] = [];
     const blurred = new Set<string>();
     let masks = 0;
+    // The opacity of a layer goes through an array of doubles, so that it is a double for V8 whatever the style wrote. Layers
+    // of opacity 1 (a small integer) and then one of 0.5 made the compiled code leave at the first 0.5 (#3402).
+    const op = [.5];
     for (const L of s.layers) {
         marks.push([L.id, body.length]);
         if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
         if (L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
         // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)
-        const p = L.p, opacity = !p.opacity || p.opacity.dd ? 1 : p.opacity.eval(zoom), image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
+        op[0] = !L.p.opacity || L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
+        const p = L.p, opacity = op[0], image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
         if (L.type === 'line' && (p.pattern.dd || p.pattern.eval(zoom))) { s.skipped?.(L.id, 'line-pattern'); continue; } // a pattern along a line is not drawn in SVG output
         // (A fill or a fill-extrusion with an image pattern: the name of each batch, or of the layer.)
@@ -1020,6 +1024,9 @@ export function svgParts(s: SVGScene): SVGParts {
                             // center (per tile unit, over the scale of the tile) turns and foreshortens, as the circle shader of gl.ts (#2570).
                             const [x, y, depth] = tilt ? tr.projectTile(it.id, tx, ty) : [...apply(it.matrix, tx, ty), 1], z = tilt && !vp ? tr.cameraDistance / depth : 1;
                             if (depth <= 0 || H && H.side((it.id.x + tx / EXTENT) / 2 ** it.id.z, (it.id.y + ty / EXTENT) / 2 ** it.id.z) < 0) continue;
+                            // With 3D terrain, a circle whose center nearer ground covers is left out (`hide`; #3434). The map hides each
+                            // pixel of a circle with its depth buffer, so the map can draw part of a circle at the edge of a ridge.
+                            if (hide && depth >= tr.cameraDistance / 10 && hide(x * Q, y * Q, depth)) continue;
                             const X = x + mv[0], Y = y + mv[1], J = tr.pitch > 0 && onMap ? [tr.projectTile(it.id, tx + 1, ty), tr.projectTile(it.id, tx, ty + 1)].flatMap(q => [q[0] - x, q[1] - y].map(v => v / it.scale * (vp ? depth / tr.cameraDistance : 1))) : null;
                             body.push(`<circle ${J ? `transform="matrix(${[...J, X, Y].map(num).join(' ')})"` : `cx="${num(X)}" cy="${num(Y)}"`} r="${num(J ? radius : radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`);
                         }
