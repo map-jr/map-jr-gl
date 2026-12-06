@@ -13,7 +13,12 @@ import {type RGBA, colorT, paintT, compileProp} from '../style/expr.ts';
 
 /** Tile coordinates are written at half resolution: sub-pixel accuracy at native zoom for roughly a third less markup. */
 const Q = 2;
-const hex = (c: ArrayLike<number>, scale = 255) => '#' + [0, 1, 2].map(i => Math.round(c[i] * scale).toString(16).padStart(2, '0')).join('');
+// (A loop, not `map` and `join`: see `box` in `svgParts`, #3372.)
+const hex = (c: ArrayLike<number>, scale = 255) => {
+    let s = '#';
+    for (let i = 0; i < 3; i++) s += Math.round(c[i] * scale).toString(16).padStart(2, '0');
+    return s;
+};
 const num = (v: number) => String(Math.round(v * 100) / 100);
 // The values of `*-layer-blend` of the style specification (other than `normal`); any other text is not written into the SVG.
 const BLENDS = new Set('multiply color luminosity plus-lighter screen overlay difference exclusion soft-light hard-light darken lighten color-dodge color-burn hue saturation'.split(' '));
@@ -715,10 +720,14 @@ export function svgParts(s: SVGScene): SVGParts {
                 // The viewport in path units (plus a margin for stroke widths), to skip what is off screen. In a tilted view a path unit is
                 // 1 / Q pixel on the screen, and otherwise Q units of this tile.
                 const [a, bb, c, dd, e, ff] = it.matrix, det = a * dd - bb * c, unitsPerPx = tilt ? Q : 1 / (it.scale * Q), pad = 24 * unitsPerPx;
-                const corners = [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]].map(([x, y]) =>
-                    tilt ? [x * Q, y * Q] : [(dd * (x - e) - c * (y - ff)) / det / Q, (-bb * (x - e) + a * (y - ff)) / det / Q]);
-                const box = [Math.min(...corners.map(p => p[0])) - pad, Math.min(...corners.map(p => p[1])) - pad,
-                    Math.max(...corners.map(p => p[0])) + pad, Math.max(...corners.map(p => p[1])) + pad];
+                // (A loop, not `map` and a spread: in optimized code `map` gives an array that V8 counts as holey, and `svgParts`
+                // left its optimized code when it met the packed array of the interpreter, #3372. The same for `pat` and `m` below.)
+                const box = [Infinity, Infinity, -Infinity, -Infinity];
+                for (const [x, y] of [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]]) {
+                    const u = tilt ? x * Q : (dd * (x - e) - c * (y - ff)) / det / Q, v = tilt ? y * Q : (-bb * (x - e) + a * (y - ff)) / det / Q;
+                    box[0] = Math.min(box[0], u); box[1] = Math.min(box[1], v); box[2] = Math.max(box[2], u); box[3] = Math.max(box[3], v);
+                }
+                box[0] -= pad; box[1] -= pad; box[2] += pad; box[3] += pad;
                 const minSize = (L.ssr?.minSize ?? 0.8) * unitsPerPx, tol = (L.ssr?.simplify ?? 0.6) * unitsPerPx;
                 const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close) : undefined;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
@@ -742,7 +751,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
                     const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
-                    const pat = dash ? dash.map(d => d * Math.max(w, 0.5)) : [], da = dash ? ` stroke-dasharray="${pat.map(num).join(' ')}"` : '';
+                    const pat: number[] = [];
+                    let da = '';
+                    if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5)); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
                     // A line with a gap is one stroke of the gap and two widths, and a mask of the gap, made below, cuts the middle out (#3190).
                     // A blurred line is narrower by the blur, and the filter fades it out to the full width (#3192).
                     const gp0 = fill ? 0 : gapOf(f), sw = gp0 > 0 ? gp0 + 2 * w : w, sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a * Math.min(1, w))}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
@@ -806,7 +817,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     if (!fill) { lineKeys.add(key); if (cap?.e) lineKeys.add('cap'); }
                 }
                 if (!groups.size && !gp.length) continue;
-                const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
+                const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : [+(a * Q).toFixed(6), +(bb * Q).toFixed(6), +(c * Q).toFixed(6), +(dd * Q).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
                 // fill-translate and line-translate move the group (and its clip) by pixels of the screen.
                 const mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
