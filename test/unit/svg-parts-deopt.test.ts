@@ -3,8 +3,9 @@
 // (the hex text of a color, the corners of the view of a tile, the dash pattern of a line, the matrix of a tile), met the
 // other kind and was thrown away: 4 times in 6 server renders of OpenFreeMap Liberty. The test compiles `svgParts` after
 // renders in the interpreter and renders the same map again with the compiled code: a fill, a line and a dashed line,
-// flat. A last render adds a fill of #00f: a color of only 0 and 1 was an array of small integers to V8, and the compiled
-// code left once for the first one (#3375).
+// flat, and a fill with a color of alpha 0.5. A render adds a fill of #00f: a color of only 0 and 1 was an array of small
+// integers to V8, and the compiled code left once for the first one (#3375). A last render adds a fill of `fill-opacity`
+// 0.5: the opacity of every layer before it was 1, a small integer to V8, and the compiled code left once (#3402).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {setFlagsFromString} from 'node:v8';
@@ -26,11 +27,13 @@ test('svgParts: the optimized code survives the frames that it was compiled for'
     }
     const style = {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features}}}, layers: [
         {id: 'fill', type: 'fill', source: 'g', paint: {'fill-color': '#0a0'}},
+        {id: 'glass', type: 'fill', source: 'g', paint: {'fill-color': 'rgba(0,170,0,0.5)'}},
         {id: 'line', type: 'line', source: 'g', paint: {'line-color': '#1030c0', 'line-width': 3}},
         {id: 'dash', type: 'line', source: 'g', paint: {'line-color': '#c03010', 'line-width': 2, 'line-dasharray': [2, 1]}},
     ]};
     const blue = {id: 'blue', type: 'fill', source: 'g', paint: {'fill-color': '#00f'}};
-    const render = async (withBlue = false) => (await renderToSVG({style: withBlue ? {...style, layers: [...style.layers, blue]} : style, center: [0, 0], zoom: 5, width: 300, height: 200, attribution: false})).svg;
+    const half = {id: 'half', type: 'fill', source: 'g', paint: {'fill-color': '#c03010', 'fill-opacity': 0.5}};
+    const render = async (...more: object[]) => (await renderToSVG({style: {...style, layers: [...style.layers, ...more]}, center: [0, 0], zoom: 5, width: 300, height: 200, attribution: false})).svg;
     prepare(svgParts);
     const first = await render();
     for (let i = 0; i < 2; i++) await render();
@@ -40,8 +43,11 @@ test('svgParts: the optimized code survives the frames that it was compiled for'
     for (let i = 0; i < 3; i++) await render();
     assert.ok(status(svgParts) & TURBOFANNED, 'the optimized code of svgParts writes the frame again');
     // A color that the compiled code has not met before: the first #00f of the process.
-    assert.match(await render(true), /#0000ff|rgb\(0,0,255\)/);
+    assert.match(await render(blue), /#0000ff|rgb\(0,0,255\)/);
     assert.ok(status(svgParts) & TURBOFANNED, 'the optimized code of svgParts keeps its place for a color of 0 and 1');
+    // The first layer of the process whose opacity is not a whole number.
+    assert.match(await render(half), /data-layer="half" opacity="0\.5"/);
+    assert.ok(status(svgParts) & TURBOFANNED, 'the optimized code of svgParts keeps its place for a fill-opacity of 0.5');
 });
 
 test('parseColor: every color is an array of doubles, whatever its channels (#3375)', async () => {
