@@ -260,6 +260,24 @@ boxes around it.
 A relative URL in `fonts` is left out: write an absolute URL. The first view keeps `http:`, `https:` and `data:` URLs only, and an `http:` or `https:` URL only when its host is in `allowHosts`
 (the server does not load the font). It writes at most 64 rules, leaves out the other fonts and warns once (E3206).
 
+### Labels that the first view leaves out
+
+`renderFirstView`, `renderElement` and the `ssr` prop leave out a label, with its icon, when its text has a character that
+no font has: an unassigned code point (Unicode general category `Cn`, which includes the noncharacters) or a lone
+surrogate. The browser would draw a box for it. The map in the browser draws the label when it takes over.
+`renderToSVG` and `renderToImage` keep such a label.
+
+The rule cannot know whether the fonts of a device have a character:
+
+- The server loads no font file and no glyph file.
+- The SVG names the fonts of `text-font` and then `fontFamily`, whose last name is a generic family. The browser draws a
+  character that none of these fonts has with a font of the system.
+- The set of assigned code points is that of the Unicode version of the JavaScript runtime of the server.
+
+So a label in a script that a device has no font for (Chinese, Arabic or Devanagari on some systems) stays in the first
+view and can show boxes on that device. The map draws such a character in the same way, with the fonts of the system,
+when the glyph files of the style do not have it.
+
 ### `overrides`
 
 A style sets changes for the server render in the `metadata` of a layer, under the key `map-jr:ssr`. MapLibre GL JS

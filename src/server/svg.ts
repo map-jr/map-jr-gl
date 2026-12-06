@@ -414,7 +414,10 @@ export interface SVGScene {
     skipped?: (layerId: string, kind: string) => void;
     /** The `light` of the style, for the atmosphere around the globe. */
     light?: Light;
-    /** A first view (`renderFirstView`): fills and lines get the coarser defaults of `simplify` and `minSize` (#3412). */
+    /**
+     * A first view (`renderFirstView`): fills and lines get the coarser defaults of `simplify` and `minSize` (#3412), and a label
+     * with a character that no font has is left out (#3459).
+     */
     firstView?: boolean;
 }
 
@@ -768,7 +771,13 @@ export function svgParts(s: SVGScene): SVGParts {
     };
     // The labels by their symbol layer, each drawn at the place of its layer in the style (#3180).
     const byLayer = new Map<string, Placed[]>();
-    for (const l of s.labels) { let list = byLayer.get(l.layer); if (!list) byLayer.set(l.layer, list = []); list.push(l); }
+    // A first view leaves out a label, with its icon, when its text has a character that no font has: an unassigned code point
+    // (also a noncharacter) or a lone surrogate. The browser draws a box for it, and no label is better than boxes (#3459).
+    // Whether the fonts of the device have a character is not known here, so a label of any assigned character stays.
+    for (const l of s.labels) {
+        if (s.firstView && l.shaped?.lines.some(line => /[\p{Cn}\p{Cs}]/u.test(line.text))) continue;
+        let list = byLayer.get(l.layer); if (!list) byLayer.set(l.layer, list = []); list.push(l);
+    }
 
     body.push(above);
     const marks: [string, number, string?][] = [];
