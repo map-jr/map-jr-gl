@@ -2336,14 +2336,14 @@ export class GLRenderer {
                 if (!shaped || l.curve || l.opacity <= 0) continue;
                 // (On the ground of a tilted map the images use the frame of their label, as its glyphs do. While the map
                 // moves, the images of a label with an icon move with its text and its icon, as the icon does above.)
-                const glide = !!s?.moving && !!l.icon, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
+                const glide = !!s?.moving && !!l.icon, fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? l.alpha ?? 1) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
                 // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels.
                 const quad = (img: NonNullable<ReturnType<typeof lookup>>, cx: number, cy: number, w: number, h: number) => {
                     const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
                     room(54);
                     for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
                         const dx = x0 + ux * w, dy = y0 + uy * h;
-                        vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, Math.min(1, l.opacity) * 0.999, near && img.pixelRatio === dpr ? still2 : plain);
+                        vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, near && img.pixelRatio === dpr ? still2 : plain);
                     }
                 };
                 shaped.lines.forEach((line, row) => {

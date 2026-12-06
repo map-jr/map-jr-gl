@@ -758,7 +758,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         }
                         flush();
                         const w = line.advances[j] * k, h = d ? w * d.height / d.width : r ? w * r.height / r.width : w;
-                        if (d || r) put(name, !d, undefined, cx, top + col.at[j] * k + h / 2, w, h, rot);
+                        if (d || r) put(name, !d, undefined, cx, top + col.at[j] * k + h / 2, w, h, rot, alpha('opacity', l.alpha ?? 1));
                     });
                     flush();
                 });
@@ -769,7 +769,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     let pen = x - line.width / 2 * k;
                     if (shaped.images) line.chars.forEach((ch, j) => {
                         const name = shaped.images![ch.charCodeAt(0) - 0xE100] ?? '', a = line.advances[j] * k, d = s.images?.get(name), r = s.sprite?.icons[name];
-                        if (d || r) put(name, !d, undefined, pen + a / 2, l.y + lineMiddle(shaped, i) * k, a, d ? a * d.height / d.width : a * r!.height / r!.width, rot);
+                        if (d || r) put(name, !d, undefined, pen + a / 2, l.y + lineMiddle(shaped, i) * k, a, d ? a * d.height / d.width : a * r!.height / r!.width, rot, alpha('opacity', l.alpha ?? 1));
                         pen += a + src.spacing * l.size;
                     });
                     // Rich text: the line takes the size of its largest section, and each section is a <tspan> with its own size, color and font.
