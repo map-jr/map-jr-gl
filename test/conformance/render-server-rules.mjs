@@ -40,6 +40,20 @@ export const notFirstView = [
 ];
 
 /**
+ * A letter of Arabic (also its presentation forms), or of a CJK script (Han, kana, Hangul, and the punctuation and
+ * the full-width forms of CJK). The browser of the run has one Latin font only (see `fontConfig` of
+ * render-server.mjs), so that the scores are the same on every machine. Text in these scripts is drawn there as
+ * missing glyphs (CJK) or without its letters (Arabic), and a score of such a fixture does not test the drawing of
+ * the script (#3315).
+ */
+export const noFontScripts = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFEFF\u3000-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]/;
+
+/** The fixtures that the run leaves out because the browser has no font for their text. */
+export const noFont = [
+    {reason: 'text in Arabic or CJK, for which the browser of the run has no font (#3315)', test: s => noFontScripts.test(JSON.stringify(s))},
+];
+
+/**
  * Fixtures whose map picture differs from run to run, so that their score cannot hold a line. Each has the reason and
  * the issue. (Run the fixture ten times to check a new entry: the two scores must differ by more than 0.5 points.)
  */
@@ -49,7 +63,7 @@ export const unsteady = {};
 export function leaveOut(style, id) {
     if (id && unsteady[id]) return unsteady[id];
     const meta = style.metadata?.test ?? {};
-    return notFirstView.find(r => r.test(meta))?.reason ?? notDrawn.find(r => r.test(style))?.row ?? null;
+    return notFirstView.find(r => r.test(meta))?.reason ?? notDrawn.find(r => r.test(style))?.row ?? noFont.find(r => r.test(style))?.reason ?? null;
 }
 
 /**
