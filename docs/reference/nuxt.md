@@ -193,8 +193,14 @@ options of `defineCachedFunction` of Nitro:
 
 - **What the cache keeps.** It keeps a response with a status from 200 to 299 and a body of at most 8 MiB, with its
   status, its headers and its body. A response with another status, a larger body, a request that is not `GET`, and a
-  URL that is not `http:` or `https:` pass through.
-- **Tiles.** With `tiles: false`, the cache leaves out a request of a part of a file (a PMTiles archive), a URL whose
+  URL that is not `http:` or `https:` pass through. A `Cache-Control: no-store` of a response does not stop the cache
+  from keeping it.
+- **The key.** The key of a response is the URL, with `redirect: 'manual'` kept apart. The headers of the request, such
+  as `Authorization` or `Accept`, are not part of it, so do not use the cache for a URL whose response depends on them.
+  A request with a `Range` header is never cached, with `tiles: true` as well.
+- **Memory.** The 64 MiB bound the stored data. They do not bound the memory of the requests in progress: each of those
+  holds a response of up to 8 MiB, and a server that renders many pages at once can use more.
+- **Tiles.** With `tiles: false`, the cache leaves out a URL whose
   path ends in three numbers (`/{z}/{x}/{y}`, with an optional `@2x` and extension), and a response of the type
   `application/x-protobuf` or `application/vnd.mapbox-vector-tile`. A tile URL of another form is kept.
 - **A store that fails.** When a read or a write of the store fails, the render goes on without the cache for one
