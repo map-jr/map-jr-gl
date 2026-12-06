@@ -4,7 +4,7 @@ import {type Batch, type TileImage, type TileIR, LINE_CAPS, batchedLayer, batche
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
-import {lineMiddle, BASELINE, EM, type ShapedLine} from '../labels/text.ts';
+import {lineMiddle, BASELINE, EM, type ShapedLine, type Glyph} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
 import {cutGlobe, disc, halo, horizonOf, onGlobe} from './horizon.ts';
@@ -13,7 +13,12 @@ import {type RGBA, IMAGE_OR, colorT, paintT, compileProp} from '../style/expr.ts
 
 /** Tile coordinates are written at half resolution: sub-pixel accuracy at native zoom for roughly a third less markup. */
 const Q = 2;
-const hex = (c: ArrayLike<number>, scale = 255) => '#' + [0, 1, 2].map(i => Math.round(c[i] * scale).toString(16).padStart(2, '0')).join('');
+// (A loop, not `map` and `join`: see `box` in `svgParts`, #3372.)
+const hex = (c: ArrayLike<number>, scale = 255) => {
+    let s = '#';
+    for (let i = 0; i < 3; i++) s += Math.round(c[i] * scale).toString(16).padStart(2, '0');
+    return s;
+};
 const num = (v: number) => String(Math.round(v * 100) / 100);
 // The values of `*-layer-blend` of the style specification (other than `normal`); any other text is not written into the SVG.
 const BLENDS = new Set('multiply color luminosity plus-lighter screen overlay difference exclusion soft-light hard-light darken lighten color-dodge color-burn hue saturation'.split(' '));
@@ -518,23 +523,28 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (!shaped) continue;
                 const src = l.src, k = l.size / EM, [variant, family, stack] = splitFontKey(src.font), list = cssFamilies(stack ?? family);
                 const [style, weight] = variant.includes(' ') ? variant.split(' ') : ['', variant];
-                // The text of a line, with a <tspan> for each run of glyphs that share a section style (a section of `format` with its own scale, color or font).
-                const sections = (line: ShapedLine) => {
-                    const gs = line.glyphs, plain = line.text.replace(/[\uE000-\uF8FF]/g, '');
-                    if (!gs || gs.length !== line.chars.length || !gs.some(g => g.color || g.font || (g.scale ?? 1) !== 1)) return escapeXML(plain);
-                    let out = '', run = '', cur = '', open = '';
-                    const end = () => { if (run) out += open ? `${open}${escapeXML(run)}</tspan>` : escapeXML(run); run = ''; };
+                // The style of a section of `format` (its scale, color or font) for each glyph of a line, or nothing when the line has none.
+                const rich = (line: ShapedLine) => { const gs = line.glyphs; return gs && gs.length === line.chars.length && gs.some(g => g.color || g.font || (g.scale ?? 1) !== 1) ? gs : undefined; };
+                const look = (g: Glyph) => {
+                    const [v, f, st] = g.font ? splitFontKey(g.font) : [], fam = g.font ? cssFamilies(st ?? f!) : '', [fs, fw] = v?.includes(' ') ? v.split(' ') : ['', v];
+                    return ` font-size="${num(l.size * (g.scale ?? 1))}"` + (fam ? ` font-family="${escapeXML(`${fam}, ${s.fontFamily}`)}"` : '') + (fw ? ` font-weight="${fw}"` : '') + (fs ? ` font-style="${fs}"` : '') +
+                        (g.color ? ` fill="${hex(g.color)}"${alpha('fill-opacity', g.color[3] * (l.alpha ?? 1))}` : '');
+                };
+                const span = (at: string, text: string) => at ? `<tspan${at}>${escapeXML(text)}</tspan>` : escapeXML(text);
+                // The text of a line, with a <tspan> for each run of glyphs that share a section style. (`keep` keeps every
+                // character, for a label along a line, whose characters each have a place.)
+                const sections = (line: ShapedLine, keep?: boolean) => {
+                    const gs = rich(line);
+                    if (!gs) return escapeXML(keep ? line.chars.join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
+                    let out = '', run = '', cur = '';
                     line.chars.forEach((ch, j) => {
                         const g = gs[j];
-                        if (g.image || /[\uE000-\uF8FF]/.test(ch)) return;
-                        const [v, f, st] = g.font ? splitFontKey(g.font) : [], fam = g.font ? cssFamilies(st ?? f!) : '', [fs, fw] = v?.includes(' ') ? v.split(' ') : ['', v];
-                        const at = ` font-size="${num(l.size * (g.scale ?? 1))}"` + (fam ? ` font-family="${escapeXML(`${fam}, ${s.fontFamily}`)}"` : '') + (fw ? ` font-weight="${fw}"` : '') + (fs ? ` font-style="${fs}"` : '') +
-                            (g.color ? ` fill="${hex(g.color)}"${alpha('fill-opacity', g.color[3] * (l.alpha ?? 1))}` : '');
-                        if (at !== cur) { end(); cur = at; open = `<tspan${at}>`; }
+                        if (!keep && (g.image || /[\uE000-\uF8FF]/.test(ch))) return;
+                        const at = look(g);
+                        if (at !== cur) { out += span(cur, run); cur = at; run = ''; }
                         run += ch;
                     });
-                    end();
-                    return out;
+                    return out + span(cur, run);
                 };
                 const halo = src.haloWidth > 0 && src.halo[3] > 0
                     ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
@@ -553,11 +563,11 @@ export function svgParts(s: SVGScene): SVGParts {
                 };
                 if (l.curve) {
                     // Text along a line: one position and rotation per character, which SVG text supports directly.
-                    const c = l.curve, g = l.ground, chars = shaped.lines[0].chars, at = (k: number) => chars.map((_, i) => num(c[i * 3 + k] + (k ? l.y : l.x))).join(' ');
+                    const c = l.curve, g = l.ground, line = shaped.lines[0], chars = line.chars, gs = rich(line), at = (k: number) => chars.map((_, i) => num(c[i * 3 + k] + (k ? l.y : l.x))).join(' ');
                     // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
                     // (A glyph behind the horizon of the globe has the scale 0 and is not drawn.)
-                    if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})">${escapeXML(ch)}</text>`).join('')}</g>`);
-                    else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}" rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${escapeXML(chars.join(''))}</text>`);
+                    if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})">${span(gs ? look(gs[i]) : '', ch)}</text>`).join('')}</g>`);
+                    else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}" rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${sections(line, true)}</text>`);
                     soften();
                     continue;
                 }
@@ -566,11 +576,18 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (shaped.columns) shaped.lines.forEach((line, i) => {
                     const col = shaped.columns![i], top = l.y - shaped.height / 2 * k, cx = l.x + (shaped.width / 2 - col.mid) * k;
                     // An image of the column is drawn at its place, and the text between images is a run of its own, as in the browser.
-                    let run = '', from = 0;
-                    const flush = () => { if (run) body.push(`<text x="${num(l.x + (shaped.width / 2 - (i + 0.5) * shaped.lineHeight) * k)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${escapeXML(run)}</text>`); run = ''; };
+                    // (A section of `format` with its own style is a run of its own too.)
+                    let run = '', from = 0, cur = '';
+                    const gs = rich(line), flush = () => { if (run) body.push(`<text x="${num(cx)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${span(cur, run)}</text>`); run = ''; };
                     line.chars.forEach((ch, j) => {
                         const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
-                        if (name === undefined || ch.length !== 1) { if (!run) from = j; run += ch; return; }
+                        if (name === undefined || ch.length !== 1) {
+                            const at = gs ? look(gs[j]) : '';
+                            if (at !== cur) { flush(); cur = at; }
+                            if (!run) from = j;
+                            run += ch;
+                            return;
+                        }
                         flush();
                         const w = line.advances[j] * k, h = d ? w * d.height / d.width : r ? w * r.height / r.width : w;
                         if (d || r) put(name, !d, undefined, cx, top + col.at[j] * k + h / 2, w, h, rot);
@@ -823,10 +840,14 @@ export function svgParts(s: SVGScene): SVGParts {
                 // The viewport in path units (plus a margin for stroke widths), to skip what is off screen. In a tilted view a path unit is
                 // 1 / Q pixel on the screen, and otherwise Q units of this tile.
                 const [a, bb, c, dd, e, ff] = it.matrix, det = a * dd - bb * c, unitsPerPx = tilt ? Q : 1 / (it.scale * Q), pad = 24 * unitsPerPx;
-                const corners = [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]].map(([x, y]) =>
-                    tilt ? [x * Q, y * Q] : [(dd * (x - e) - c * (y - ff)) / det / Q, (-bb * (x - e) + a * (y - ff)) / det / Q]);
-                const box = [Math.min(...corners.map(p => p[0])) - pad, Math.min(...corners.map(p => p[1])) - pad,
-                    Math.max(...corners.map(p => p[0])) + pad, Math.max(...corners.map(p => p[1])) + pad];
+                // (A loop, not `map` and a spread: in optimized code `map` gives an array that V8 counts as holey, and `svgParts`
+                // left its optimized code when it met the packed array of the interpreter, #3372. The same for `pat` and `m` below.)
+                const box = [Infinity, Infinity, -Infinity, -Infinity];
+                for (const [x, y] of [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]]) {
+                    const u = tilt ? x * Q : (dd * (x - e) - c * (y - ff)) / det / Q, v = tilt ? y * Q : (-bb * (x - e) + a * (y - ff)) / det / Q;
+                    box[0] = Math.min(box[0], u); box[1] = Math.min(box[1], v); box[2] = Math.max(box[2], u); box[3] = Math.max(box[3], v);
+                }
+                box[0] -= pad; box[1] -= pad; box[2] += pad; box[3] += pad;
                 const minSize = (L.ssr?.minSize ?? 0.8) * unitsPerPx, tol = (L.ssr?.simplify ?? 0.6) * unitsPerPx;
                 const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close) : undefined;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
@@ -850,7 +871,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     // A line-cap of each feature goes on the path of the feature, and a cap of the layer on its group. The
                     // dashes of a line with a cap of each feature are butt dashes, as in the map (`u_cap` of gl.ts).
                     const fc = b.caps ? LINE_CAPS[b.caps[f]] : b.cap, off = fill ? 0 : (b.offset ? b.offset[f] : p.offset.eval(zoom)) / it.scale;
-                    const pat = dash ? dash.map(d => d * Math.max(w, 0.5)) : [], da = dash ? ` stroke-dasharray="${pat.map(num).join(' ')}"` : '';
+                    const pat: number[] = [];
+                    let da = '';
+                    if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5)); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
                     // A line with a gap is one stroke of the gap and two widths, and a mask of the gap, made below, cuts the middle out (#3190).
                     // A blurred line is narrower by the blur, and the filter fades it out to the full width (#3192). A line narrower
                     // than a pixel keeps its width and its opacity: the antialiasing gives it the coverage of its width once (#3334).
@@ -915,7 +938,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     if (!fill) { lineKeys.add(key); if (cap?.e) lineKeys.add('cap'); }
                 }
                 if (!groups.size && !gp.length) continue;
-                const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
+                const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : [+(a * Q).toFixed(6), +(bb * Q).toFixed(6), +(c * Q).toFixed(6), +(dd * Q).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
                 // fill-translate and line-translate move the group (and its clip) by pixels of the screen.
                 const mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
