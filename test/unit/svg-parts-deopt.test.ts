@@ -33,7 +33,7 @@ test('svgParts: the optimized code survives the frames that it was compiled for'
     ]};
     const blue = {id: 'blue', type: 'fill', source: 'g', paint: {'fill-color': '#00f'}};
     const half = {id: 'half', type: 'fill', source: 'g', paint: {'fill-color': '#c03010', 'fill-opacity': 0.5}};
-    const render = async (...more: object[]) => (await renderToSVG({style: {...style, layers: [...style.layers, ...more]}, center: [0, 0], zoom: 5, width: 300, height: 200, attribution: false})).svg;
+    const render = async (...more: object[]) => (await renderToSVG({style: {...style, layers: [...style.layers, ...more]}, center: [0, 0], zoom: 5, width: 300, height: 200})).svg;
     prepare(svgParts);
     const first = await render();
     for (let i = 0; i < 2; i++) await render();
