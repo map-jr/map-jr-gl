@@ -178,17 +178,24 @@ const scenarios = [
             });
             return {add, ...await move({center: [-73.985, 40.725]})(page)};
         }},
-    {id: 'setdata', name: 'New data in every frame', note: 'setData with 5,000 points for 2 s', view: CITY, measures: [['fps', 'Updates: frames per second', 'fps', 'high'], ['gap95', 'Updates: 95th percentile of the time between frames', 'ms', 'low'], ['long', 'Updates: long tasks', 'ms', 'low'], ['last', 'Last setData to idle', 'ms', 'low']],
+    {id: 'setdata', name: 'New data in every frame', note: 'setData with 5,000 points for 2 s', view: CITY, measures: [['fps', 'Updates: frames with a new tile per second', 'fps', 'high'], ['gap95', 'Updates: 95th percentile of the time between frames with a new tile', 'ms', 'low'], ['worst', 'Updates: worst time between frames with a new tile', 'ms', 'low'], ['long', 'Updates: long tasks', 'ms', 'low'], ['last', 'Last setData to idle', 'ms', 'low']],
         run: page => page.evaluate(async () => {
             const m = window.map, first = B.idle(m);
             m.addSource('pts', {type: 'geojson', data: B.points(5000)});
             m.addLayer({id: 'pts', type: 'circle', source: 'pts', paint: {'circle-radius': 4, 'circle-color': '#d1495b'}});
             await first;
-            const data = Array.from({length: 8}, (_, i) => B.points(5000, i + 1)), r = B.record(m), end = performance.now() + 2000;
-            let idle;
+            // (A frame counts when a tile of the source arrived since the last counted one. With the frame rate unlimited,
+            // Chromium holds a frame that draws nothing to about 17 ms, so the count of all frames scores a build that
+            // skips such frames as slower: #3478.)
+            const data = Array.from({length: 8}, (_, i) => B.points(5000, i + 1)), r = B.record(m), end = performance.now() + 2000, stamps = [];
+            let idle, fresh = false;
+            const onData = e => { if (e.sourceId === 'pts' && e.tile) fresh = true; }, onRender = () => { if (fresh) { fresh = false; stamps.push(performance.now()); } };
+            m.on('sourcedata', onData); m.on('render', onRender);
+            const t0 = performance.now();
             for (let i = 0; performance.now() < end; i++) { idle = B.idle(m, 30000); m.getSource('pts').setData(data[i % 8]); await B.frame(); }
-            const out = r.stop(), t = performance.now();
-            return {...out, last: Math.max(0, await idle - t)};
+            const out = r.stop(), t = performance.now(), gaps = stamps.slice(1).map((s, i) => s - stamps[i]);
+            m.off('sourcedata', onData); m.off('render', onRender);
+            return {...out, fps: stamps.length / (t - t0) * 1000, gap95: gaps.length ? gaps.slice().sort((a, b) => a - b)[Math.min(gaps.length - 1, Math.floor(0.95 * gaps.length))] : 0, worst: gaps.length ? Math.max(...gaps) : 0, last: Math.max(0, await idle - t)};
         })},
     // (What the canvas shows in the task of the last idle, less what it showed before the first step: the pixels in the
     // color of the hovered feature. An idle that came before the state was drawn shows as 0, or as less than the others.)
