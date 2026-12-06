@@ -527,7 +527,7 @@ labels of the first view are where the map draws them when it takes over. These 
 | Part | What the render shows |
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
-| Lines | Each line has its `line-width` and its dashes in pixels over its whole length. The map draws a line thinner where it is farther from the camera. |
+| Lines | A line has one width, which the pitch foreshortens as in the map, taken at the mean of the line on the screen. The map draws it thinner farther from the camera. Dashes have one length in pixels. |
 | Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch. For 3D terrain, see below. |
 | Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
@@ -588,8 +588,10 @@ above that zoom.
   label on the far side of the globe is not drawn. In a view with pitch, the near plane of the map also cuts them.
 - The `background` layer fills the globe. Around the globe the SVG is transparent, as the canvas of the map is.
 - A raster tile is drawn in cells of at most 1/16 of the world (16 by 16 cells for a tile of zoom 0, 8 by 8 for the
-  other tiles), and each cell is two triangles. A corner of a cell behind the horizon is drawn at the nearest point
-  of the horizon, so that the raster reaches the edge of the globe.
+  other tiles), and each cell is two triangles. A tile past the `maxzoom` of its source has smaller cells: each is at
+  most 128 pixels across, down to 32 by 32 cells for the tile, which is the grid that the map draws. Cells off the
+  screen are left out. A corner of a cell behind the horizon is drawn at the nearest point of the horizon, so that the
+  raster reaches the edge of the globe.
 - An `image` source is drawn in the same way, in cells of at most 1/16 of the world on a side, when its corners are a
   parallelogram in Mercator (within a pixel at the zoom of the view). An `image` source whose corners are not is left
   out with the warning `E2434`.

@@ -532,10 +532,14 @@ const MapJrComponent = defineComponent({
         const first = shallowRef((getCurrentInstance()?.vnode.el as HTMLElement | null)?.firstElementChild?.innerHTML ?? '');
         // (Vite writes `false` for `import.meta.env.SSR` in a client build, which then drops this code and does not emit
         // the server renderer as a file. Without Vite, `import.meta.env` is undefined and the server render runs.)
+        // The `fetch` of the cache of the module for Nuxt (src/nuxt-cache.ts, #3393), which a plugin of the server provides
+        // for each request. A `fetch` of the prop `ssr` comes first.
+        // @ts-ignore: as below
+        const cachedFetch = !import.meta.env || import.meta.env.SSR ? inject<typeof fetch | undefined>('map-jr-gl:fetch', undefined) : undefined;
         // @ts-ignore: `import.meta.env` is Vite's, and it must stay written out in full for Vite to replace it
         if (!import.meta.env || import.meta.env.SSR) onServerPrefetch(async () => {
             if (!props.ssr) return;
-            const o = props.ssr === true ? {} : props.ssr;
+            const given = props.ssr === true ? {} : props.ssr, o = cachedFetch && !given.fetch ? {...given, fetch: cachedFetch} : given;
             // A render that fails does not fail the page (#706): the page is sent without the first view, and the map
             // draws in the browser as it does without the `ssr` prop.
             try {
