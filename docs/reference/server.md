@@ -584,8 +584,10 @@ above that zoom.
   label on the far side of the globe is not drawn. In a view with pitch, the near plane of the map also cuts them.
 - The `background` layer fills the globe. Around the globe the SVG is transparent, as the canvas of the map is.
 - A raster tile is drawn in cells of at most 1/16 of the world (16 by 16 cells for a tile of zoom 0, 8 by 8 for the
-  other tiles), and each cell is two triangles. A corner of a cell behind the horizon is drawn at the nearest point
-  of the horizon, so that the raster reaches the edge of the globe.
+  other tiles), and each cell is two triangles. A tile past the `maxzoom` of its source has smaller cells: each is at
+  most 128 pixels across, down to 32 by 32 cells for the tile, which is the grid that the map draws. Cells off the
+  screen are left out. A corner of a cell behind the horizon is drawn at the nearest point of the horizon, so that the
+  raster reaches the edge of the globe.
 - An `image` source is drawn in the same way, in cells of at most 1/16 of the world on a side, when its corners are a
   parallelogram in Mercator (within a pixel at the zoom of the view). An `image` source whose corners are not is left
   out with the warning `E2434`.

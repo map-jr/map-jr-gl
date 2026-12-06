@@ -701,8 +701,8 @@ export function svgParts(s: SVGScene): SVGParts {
         // triangle, so that no hairline of the background shows) keeps the triangle. A cell that reaches past the near plane is left out.
         const cell = (a: number[], b: number[], c: number[], d: number[], put: string) => {
             if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) return;
-            // (A cell off the screen is left out.)
-            if ([0, 1].some(k => Math.max(a[k], b[k], c[k], d[k]) < -2 || Math.min(a[k], b[k], c[k], d[k]) > (k ? tr.height : tr.width) + 2)) return;
+            // (On the globe a cell off the screen is left out: an overzoomed tile has many cells, see below.)
+            if (H && [0, 1].some(k => Math.max(a[k], b[k], c[k], d[k]) < -2 || Math.min(a[k], b[k], c[k], d[k]) > (k ? tr.height : tr.width) + 2)) return;
             for (const [k, o, p, q] of [[0, a, b, c], [1, d, c, b]] as const) {
                 if (o[3] && p[3] && q[3]) continue;
                 const t = [p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], o[0], o[1]];
@@ -758,11 +758,11 @@ export function svgParts(s: SVGScene): SVGParts {
                     // measured; the cells of 4 by 4 were up to 26 px). A cell off the screen is left out, and so is a cell of that smallest size
                     // that reaches past the near plane. With 3D terrain a tile has 8 by 8 cells, so that the image follows the ground.
                     // On the globe a tile is drawn in triangles as on 3D terrain, in cells of at most 1/16 of the world, and a
-                    // corner that the horizon hides goes to the nearest point of the horizon (#3216). A cell is also at most 64 px
+                    // corner that the horizon hides goes to the nearest point of the horizon (#3216). A cell is also at most 128 px
                     // across, down to the grid of the map (32 cells a side of a tile, `globeMesh`): the tile of a raster source
                     // past its `maxzoom` spans many screens, and a cell of 1/16 of the world there lies far under the sphere (#3420).
                     const [x0, y0, x1, y1] = it.clip, span = (x1 - x0) / EXTENT;
-                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 64)))) : 8, w = (x1 - x0) / N, h = (y1 - y0) / N;
+                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 128)))) : 8, w = (x1 - x0) / N, h = (y1 - y0) / N;
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
                     defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img);
                     const zooms = tr.heightAt && !H ? sideZooms(s.items.get(key)!, it.id) : [];
