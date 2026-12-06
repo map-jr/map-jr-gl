@@ -1,5 +1,5 @@
-// The server draws the sections of a column of vertical text: an image in its place (#3104), and a glyph of a larger
-// "font-scale" as long as it is in the browser (#3105).
+// The server draws the sections of a column of vertical text: an image in its place (#3104), a glyph of a larger
+// "font-scale" as long as it is in the browser (#3105), and a Latin letter upright in its place (#3389).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Transform} from '../../src/geo/geo.ts';
@@ -32,4 +32,20 @@ test('renderToSVG draws an image of a vertical column as an image', () => {
 test('EstimateShaper: a glyph of font-scale 2 takes 2 em of a column', () => {
     const plain = shape(['format', '上', {}, '下', {}], false), big = shape(['format', '上', {'font-scale': 2}, '下', {}], false);
     assert.equal(big.height - plain.height, EM, `the column is ${big.height}, a plain one ${plain.height}`);
+});
+
+test('renderToSVG draws a Latin letter of a vertical column upright, one em below the glyph before it (#3389)', () => {
+    const tr = new Transform(); tr.width = 200; tr.height = 200; tr.set([0, 0], 2, 0, 0);
+    const shaped = shape(['format', '上Lo', {}], false);
+    const src = {font, haloWidth: 0, halo: [0, 0, 0, 0], color: [0, 0, 0, 1], spacing: 0, justify: 0};
+    const label = {x: 100, y: 100, angle: 0, size: 16, shaped, src, key: 'k', layer: 'l', tile: 't', ax: 100, ay: 100, depth: 1, opacity: 1};
+    const svg = renderSVG({tr, layers: [], items: new Map(), labels: [label as any], images: new Map(), fontFamily: 'sans-serif'});
+    const texts = [...svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map(([, at, t]) => ({t, at, x: +at.match(/ ?x="([^"]*)"/)![1], y: +at.match(/ y="([^"]*)"/)![1]}));
+    const up = texts.find(e => e.t === '上'), L = texts.find(e => e.t === 'L'), o = texts.find(e => e.t === 'o');
+    assert.ok(up && L && o, 'the ideograph and each Latin letter are a <text> of their own: ' + svg);
+    assert.ok(!/writing-mode/.test(L.at + o.at), 'a Latin letter is horizontal text, so that it stands upright: ' + L.at);
+    assert.equal(L.x, up.x, 'the letter is in the middle of the column');
+    // (16 px is one em at the size 16: the ideograph starts at the top of the text, and the letter on the baseline of the next em.)
+    assert.equal(o.y - L.y, 16, 'the next letter is one em lower');
+    assert.ok(Math.abs(L.y - (up.y + 16 + (10 + EM * 0.38) * 16 / EM)) < 0.01, `the letter is on the baseline of the second em: ${L.y}, the column starts at ${up.y}`);
 });

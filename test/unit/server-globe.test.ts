@@ -120,9 +120,9 @@ test('a raster layer on the globe is drawn in triangles inside the horizon, and 
     assert.ok(tris.length > 100, `${tris.length} triangles`);
     // Each corner of each triangle is inside the horizon (the globe at zoom 1 and latitude 0 is about 280 pixels across).
     for (const [a, b, c, d, e, f] of tris) for (const [x, y] of [[e, f], [a + e, b + f], [c + e, d + f]]) assert.ok(Math.hypot(x - W / 2, y - H / 2) < 145, `a corner at ${x}, ${y}`);
-    // The atmosphere is a gradient over the globe, after the layers.
+    // The atmosphere is gradients over the globe, after the layers.
     assert.match(svg, /<radialGradient id="atmosphere">.*<\/radialGradient>/);
-    assert.match(svg, /<ellipse [^>]*fill="url\(#atmosphere\)"\/><\/svg>$/);
+    assert.match(svg, /<ellipse [^>]*fill="url\(#atmosphere\)"[^>]*\/>(<ellipse [^>]*\/>)*<\/svg>$/);
     // Without a sky, there is no atmosphere, as in the map.
     const plain = await renderToSVG({style: {...raster, sky: undefined}, center: [0, 0], zoom: 1, width: W, height: H, fetch});
     assert.doesNotMatch(plain.svg, /atmosphere/);
