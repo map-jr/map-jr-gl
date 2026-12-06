@@ -671,7 +671,18 @@ export function svgParts(s: SVGScene): SVGParts {
                     // (A raster tile reaches a pixel under its neighbors, so that no hairline shows between them. The images of a hillshade
                     // have alpha, which would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
                     const pad = L.type === 'raster' ? padOf(it.matrix) : 0, id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + pad}" height="${EXTENT / Q + pad}" preserveAspectRatio="none"${pixelated}/>`;
-                    const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
+                    let m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
+                    // The images of a hillshade have alpha, so they cannot overlap as raster tiles do, and the edge of a clip at a
+                    // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
+                    // In a view without bearing, the part of the tile that the clip keeps goes onto whole pixels: the neighbors share
+                    // each rounded edge, and a device with 2 or 3 pixels for each pixel of the view draws no partial edge either.
+                    if (!pad && !tilt && !it.matrix[1] && !it.matrix[2]) {
+                        const [x0, y0, x1, y1] = it.clip.map(v => v / Q), k = [0, 1].map(d => {
+                            const a = it.matrix[d * 3] * Q, b = it.matrix[4 + d], lo = a * (d ? y0 : x0) + b, hi = a * (d ? y1 : x1) + b, f = (Math.round(hi) - Math.round(lo)) / (hi - lo);
+                            return [a * f, Math.round(lo) - a * f * (d ? y0 : x0)];
+                        });
+                        m = [k[0][0], 0, 0, k[1][0], k[0][1], k[1][1]].map(v => +v.toFixed(6));
+                    }
                     if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in cells, each as two triangles with the
                     // map of their corners (see 3D terrain below), which use the image in <defs>. A rasterizer decodes the whole

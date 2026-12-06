@@ -181,3 +181,20 @@ test('"hidden" in overrides leaves a hillshade layer out with no request and no 
     const {svg, told, urls} = await render({style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), overrides: {hills: {hidden: true}}});
     assert.deepEqual([told, urls, images(svg).length], [[], [], 0]);
 });
+
+test('in a view without bearing, the hillshade tiles meet on whole pixels, so that no light line shows between them', async () => {
+    // (At a fractional zoom and center, the edges of the tiles fall between pixels. A clip edge there is drawn part covered on
+    // both sides, which showed a light line along each edge of the tiles of a hillshade, whose images cannot overlap.)
+    const {svg} = await render({style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), zoom: 10.37, center: [10.0123, 46.0456], width: 700, height: 500});
+    const clips = new Map([...svg.matchAll(/<clipPath id="(c\d+)"><rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"\/><\/clipPath>/g)].map(m => [m[1], m.slice(2).map(Number)]));
+    const boxes = [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#(c\d+)\)"><image /g)].map(m => {
+        const [a, , , d, e, f] = m[1].split(' ').map(Number), [x, y, w, h] = clips.get(m[2])!;
+        return [a * x + e, d * y + f, a * (x + w) + e, d * (y + h) + f];
+    });
+    assert.ok(boxes.length >= 6, `${boxes.length} tiles`);
+    for (const b of boxes) for (const v of b) assert.ok(Math.abs(v - Math.round(v)) < 1e-3, `an edge at ${v}`);
+    // Each tile meets its neighbors edge to edge: the tiles cover the view with no gap and no overlap.
+    const area = boxes.reduce((s, [x0, y0, x1, y1]) => s + (x1 - x0) * (y1 - y0), 0);
+    const x0 = Math.min(...boxes.map(b => b[0])), y0 = Math.min(...boxes.map(b => b[1])), x1 = Math.max(...boxes.map(b => b[2])), y1 = Math.max(...boxes.map(b => b[3]));
+    assert.ok(Math.abs(area - (x1 - x0) * (y1 - y0)) < 1, `${area} of ${(x1 - x0) * (y1 - y0)}`);
+});
