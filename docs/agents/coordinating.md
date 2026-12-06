@@ -207,7 +207,8 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
   is in the session. The script uses only `gh api` REST, so it also runs in a cloud session. A Monitor
   ends after 30 minutes; start it again. It also reports a pull request that is green with auto-merge on and has
   stayed out of the merge queue for 30 minutes: turn auto-merge off (`gh api -X DELETE …/ccr/auto_merge`) and on
-  again, which adds it to the queue.
+  again, which adds it to the queue. It also reports a green pull request that the queue removed and left with
+  auto-merge off (#3377): turn auto-merge on again.
 - **Send a CI failure, a review finding or a decision of the owner to the worker that opened the pull request**
   (`SendMessage`): the failure and the check run, not the task again. A follow-up costs 10,000 to 20,000 tokens and a
   new worker about 100,000. A worker that ended with no change has lost its worktree (it is removed when nothing
