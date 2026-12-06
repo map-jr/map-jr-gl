@@ -688,7 +688,9 @@ export function anchors(c: number[], start: number, end: number, type: number, a
         const anchor = [x, y, Math.atan2(by - ay, bx - ax), len];
         if (along && window > 0) {
             // The stretch of line around the anchor, for text that follows the curve: its points, then the index of the anchor among them.
-            const d0 = Math.max(0, d - window), d1 = Math.min(len, d + window), path = [...at(d0)];
+            // (Not `Math.max(0, d - window)`: JavaScriptCore compiles that for whole numbers when most anchors are near the
+            // start of their line, and throws the code away at each fraction, again and again (#3488).)
+            const d0 = d > window ? d - window : 0, d1 = Math.min(len, d + window), path = [...at(d0)];
             let index = -1;
             for (let k = Math.max(1, after(d0) - 1); k < run.length && run[k - 1] < d1; k++) {
                 if (index < 0 && d <= run[k] && d >= run[k - 1]) { index = path.length / 2; path.push(x, y); }
