@@ -44,6 +44,8 @@ const STYLE_CHAR = 0xE800, STYLE_CHARS = /[\uE800-\uEFFF]/g;
 interface TextStyle { scale: number; font?: string; color?: number[]; align?: number }
 export interface ShapedLine {
     text: string; width: number; glyphs?: Glyph[];
+    /** The paragraph of the line is right-to-left (the shaper of the server sets it, for the direction of the SVG text). */
+    rtl?: boolean;
     /** The line split into the units that are positioned individually, with each one's advance. */
     chars: string[]; advances: number[];
     /** Rich text: the largest glyph scale in the line. The line is that much taller. Absent for plain text. */
@@ -390,7 +392,7 @@ const ADVANCES = 'BBFLJPMACCIJBDBEJJJJJJJJJJBBJJJFRKLKMIHMNCBKIRNOJOKIINJRJIJDED
 
 /** Server-side shaper: no font access, so widths are estimated. Good enough for collision; the browser draws the actual text. */
 export class EstimateShaper extends BaseShaper {
-    protected line(text: string, font: string, spacing: number): ShapedLine {
+    protected line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine {
         let w = 0, n = 0;
         // Each glyph of Open Sans is about 1 px (at 24 px) wider in bold than in regular. Semibold keeps the widths of regular:
         // the glyph files of "Open Sans Semibold" that the render tests of MapLibre GL JS use have them, and the map draws
@@ -411,7 +413,7 @@ export class EstimateShaper extends BaseShaper {
             largest = Math.max(largest, scale); scale = 1; own = undefined;
             w += wide; chars.push(ch); advances.push(wide);
         }
-        return {text, width: w + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined};
+        return {text, width: w + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined, rtl};
     }
 }
 

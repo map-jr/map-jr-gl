@@ -797,7 +797,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
  */
 class NotingShaper extends EstimateShaper {
     files = new Map<string, [stack: string, range: number]>();
-    protected line(text: string, font: string, spacing: number) {
+    protected line(text: string, font: string, spacing: number, rtl?: boolean) {
         let own: string | undefined;
         for (const ch of text) {
             const style = this.styleOf(ch), code = ch.codePointAt(0)!, stack = splitFontKey(own ?? font)[2];
@@ -805,7 +805,7 @@ class NotingShaper extends EstimateShaper {
             own = undefined;
             if (stack && (code < 0xE000 || code > 0xF8FF)) this.files.set(stack + '|' + (code >> 8), [stack, code >> 8]);
         }
-        return super.line(text, font, spacing);
+        return super.line(text, font, spacing, rtl);
     }
 }
 

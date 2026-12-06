@@ -759,7 +759,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     });
                     // Rich text: the line takes the size of its largest section, and each section is a <tspan> with its own size, color and font.
                     const own = line.scale && line.scale !== 1 ? common.replace(/^font-size="[^"]*"/, `font-size="${num(l.size * line.scale)}"`) : common;
-                    body.push(`<text x="${num(x)}" y="${num(y)}"${rot} ${own}>${sections(line)}</text>`);
+                    // A line of a right-to-left paragraph is written from right to left, as the map draws it (#3464).
+                    body.push(`<text x="${num(x)}" y="${num(y)}"${line.rtl ? ' direction="rtl"' : ''}${rot} ${own}>${sections(line)}</text>`);
                 });
                 soften();
             }
