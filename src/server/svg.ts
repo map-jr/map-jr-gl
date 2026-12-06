@@ -659,13 +659,17 @@ export function svgParts(s: SVGScene): SVGParts {
     const marks: [string, number, string?][] = [];
     const blurred = new Set<string>();
     let masks = 0;
+    // The opacity of a layer goes through an array of doubles, so that it is a double for V8 whatever the style wrote. Layers
+    // of opacity 1 (a small integer) and then one of 0.5 made the compiled code leave at the first 0.5 (#3402).
+    const op = [.5];
     for (const L of s.layers) {
         marks.push([L.id, body.length]);
         if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
         if (L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
         // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)
-        const p = L.p, opacity = !p.opacity || p.opacity.dd ? 1 : p.opacity.eval(zoom), image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
+        op[0] = !L.p.opacity || L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
+        const p = L.p, opacity = op[0], image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
         if (L.type === 'line' && (p.pattern.dd || p.pattern.eval(zoom))) { s.skipped?.(L.id, 'line-pattern'); continue; } // a pattern along a line is not drawn in SVG output
         // (A fill or a fill-extrusion with an image pattern: the name of each batch, or of the layer.)
