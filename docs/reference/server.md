@@ -410,7 +410,7 @@ everything when it takes over in the browser.
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
 | `raster` layers on a PMTiles archive (`url: "pmtiles://…"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
 | `fill-extrusion` layers with a height above 0 | The flat footprint, without walls and a roof. The first render with such a layer writes one warning (`E3194`) for the process. |
-| Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`) | Nothing for that layer. |
+| `line-pattern` | Nothing for that layer. |
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
 
@@ -428,7 +428,21 @@ of a `raster` layer as one `<feColorMatrix>` filter, composed in the order of th
 (some image converters) draws the tiles without the adjustment. The render does not apply `raster-fade-duration`, because an SVG
 is one still frame in which every tile has arrived.
 
-Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source or its image pattern,
+The render draws `background-pattern`, `fill-pattern` and `fill-extrusion-pattern` (the footprint) as an SVG `<pattern>` of the
+image of the sprite or of `images`. As in the map, the image repeats at its size divided by its `pixelRatio` in pixels of the
+world at the whole zoom below the zoom of the render, from the corner of the world.
+
+The render applies the opacity of the layer and ignores its color, except for an image of the sprite that is a distance field
+(`sdf: true`), which a `fill-pattern` draws in its `fill-color`. A pattern whose image the sprite and `images` do not have draws
+nothing, as in the map. These cases differ from the map:
+
+- In a view with `pitch`, on the globe or on 3D terrain, the pattern of each tile is the affine map of the ground at the point of
+  the tile nearest to the center of the view, and not the perspective of the map. The size of the image changes from tile to
+  tile, so the images of two tiles can meet with a step at the edge of the tiles. The fixture `background-pattern/pitch` of the
+  render tests differs in 22 % of its pixels from the map, and `projection/globe/background-pattern` in 32 %.
+- A distance field with a `fill-color` that has a value for each feature is drawn as its picture, without the color.
+
+Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source or its `line-pattern`,
 when the layer is visible at the zoom of the render. The warning names the id of the layer. To leave such a layer
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.
