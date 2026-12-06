@@ -17,16 +17,20 @@ import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 // @ts-ignore
 import {fileURLToPath} from 'node:url';
+import {addImageFonts, fontsDependency} from './nuxt-fonts.ts';
 
 // (The type is written out, so that the declaration of this file does not need the types of Nuxt: with them installed,
 // the compiler writes a declaration that names types it does not import.)
 const nuxtModule: any = defineNuxtModule({
     meta: {name: '@map-jr/map-jr-gl', configKey: 'mapJr'},
+    // The families of `image.fonts` go to @nuxt/fonts before it starts, whatever the order of `modules` (#3396).
+    moduleDependencies: (nuxt: any) => fontsDependency(nuxt, nuxt.options.mapJr?.image?.fonts),
     setup(options: Record<string, unknown> | undefined, nuxt: any) {
-        // Nuxt passes the key `mapJr` of nuxt.config and the options in `modules` here. The module has two options, `cache` and `preload` (#1241, #3393, #3394).
-        const {cache, preload, ...rest} = options || {};
-        const keys = Object.keys(rest).map(key => `"${key}"`).join(', ');
-        if (keys) console.warn(`[map-jr-gl] E1241 nuxt.config: the module @map-jr/map-jr-gl/nuxt has the options "cache" and "preload", so it ignores ${keys}. Remove them, and set the props of <MapJr> instead.`);
+        // Nuxt passes the key `mapJr` of nuxt.config and the options in `modules` here. The module has the options `cache`, `preload`
+        // and `image.fonts` (#1241, #3393, #3394, #3396).
+        const {cache, preload, image, ...rest} = (options || {}) as Record<string, any>;
+        const keys = [...Object.keys(rest), ...Object.keys(image || {}).filter(key => key !== 'fonts').map(key => 'image.' + key)].map(key => `"${key}"`).join(', ');
+        if (keys) console.warn(`[map-jr-gl] E1241 nuxt.config: the module @map-jr/map-jr-gl/nuxt has the options "cache", "preload" and "image.fonts", so it ignores ${keys}. Remove them, and set the props of <MapJr> instead.`);
         // (By package specifier, so that the generated `components.d.ts` and `imports.d.ts` take the types from `exports`.)
         const vue = '@map-jr/map-jr-gl/vue', controls = '@map-jr/map-jr-gl/controls';
         // Vite in development must not pre-bundle the package, or the URL of the tile worker breaks (docs/guide/loading.md).
@@ -47,6 +51,9 @@ const nuxtModule: any = defineNuxtModule({
 
         // The preload links for the tiles of the first view of `<MapJr ssr>` (#3394).
         if (preload) addPreload(preload);
+
+        // The fonts of the labels of <MapJrImage>, from @nuxt/fonts or from files (#3396).
+        addImageFonts(nuxt, image?.fonts);
     },
 });
 export default nuxtModule;

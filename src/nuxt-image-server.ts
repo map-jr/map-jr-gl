@@ -7,6 +7,7 @@
  * under `<hash>:<ratio>`, the bytes of each image that the route rendered.
  */
 import {imagePath, type ImageEntry} from './nuxt-image-key.ts';
+import type {ImageFontFace} from './nuxt-fonts.ts';
 import {cleanCredits} from './server/credits.ts';
 // @ts-ignore: the virtual module `#imports` of Nitro, in the server of the application
 import {appendResponseHeader, createError, getRequestHeader, setResponseHeader, useStorage} from '#imports';
@@ -32,6 +33,34 @@ async function imageOptions(entry: Saved) {
     const o = server.firstViewOptions(entry.description as unknown as import('./page/host.ts').MapDescription, {width: entry.width, height: entry.height}) as unknown as Record<string, unknown>;
     for (const key of NOT_IMAGE) delete o[key];
     return {server, options: o as unknown as import('./server.ts').RenderOptions};
+}
+
+/**
+ * Registers the fonts of `image.fonts` of the module (src/nuxt-fonts.ts) once with each rasterizer, because Takumi draws a label only
+ * in a font that is registered with it (#3396). A font that fails is left out, and the labels in it use the fallback font.
+ */
+const withFonts = new WeakMap<object, Promise<void>>();
+function registerFonts(rasteriser: {registerFont(font: Omit<ImageFontFace, 'file'> & {data: Uint8Array}): Promise<unknown>}): Promise<void> {
+    let done = withFonts.get(rasteriser);
+    if (!done) withFonts.set(rasteriser, done = (async () => {
+        // @ts-ignore: the virtual module of src/nuxt-fonts.ts, which lists the faces and their files in the server assets
+        const {fonts} = await import('#map-jr-gl/image-fonts') as {fonts: ImageFontFace[]};
+        const assets = useStorage('assets:map-jr-gl-fonts');
+        for (const {file, ...face} of fonts) {
+            const family = face.name;
+            try {
+                const data = await assets.getItemRaw(file) as Uint8Array | ArrayBuffer | null;
+                if (!data) throw new Error(`the server assets have no file ${file}`);
+                await rasteriser.registerFont({...face, data: data instanceof ArrayBuffer ? new Uint8Array(data) : data});
+            } catch (cause) {
+                // E43396: The image route of `<MapJrImage>` could not register a font of `image.fonts` of the module for Nuxt with Takumi,
+                // for example because the file is not a font in a format that Takumi reads (Takumi 2.20 reads WOFF2 and WOFF). The images
+                // draw the labels of that font in the fallback font. The cause says what failed.
+                console.error(`[map-jr-gl] E43396 <MapJrImage>: Takumi did not take the font "${family}" of mapJr.image.fonts, so the images draw its labels in the fallback font. The cause: ${(cause as Error)?.message ?? cause}`);
+            }
+        }
+    })());
+    return done;
 }
 
 /** The credits for a page: those of the sources, cleaned, then `customAttribution`. `attribution: false` has none. */
@@ -92,7 +121,9 @@ async function serve(event: any) {
         const {server, options} = await imageOptions(entry);
         // @ts-ignore: the virtual module of src/nuxt.ts, which rejects with E3392 when the build of Takumi is not installed
         const {getRasteriser} = await import('#map-jr-gl/image-rasteriser');
-        const made = await server.renderToImage({...options, format: entry.format, quality: entry.quality, pixelRatio: ratio, rasteriser: await getRasteriser()});
+        const rasteriser = await getRasteriser();
+        await registerFonts(rasteriser);
+        const made = await server.renderToImage({...options, format: entry.format, quality: entry.quality, pixelRatio: ratio, rasteriser});
         await storage.setItemRaw(id, made.image);
         if (!entry.credits) await storage.setItem(key!, {...entry, credits: pageCredits(entry, made.attribution)});
         return made.image;

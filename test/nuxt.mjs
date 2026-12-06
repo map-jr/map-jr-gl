@@ -12,12 +12,20 @@ import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {Miniflare} from 'miniflare';
+import {PNG} from 'pngjs';
 import {launch} from './launch.mjs';
 
 const root = path.resolve(import.meta.dirname, '..'), work = mkdtempSync(path.join(tmpdir(), 'map-jr-gl-nuxt-')), app = path.join(work, 'app');
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) failed++; };
 const isJpeg = (res, body) => res.status === 200 && res.headers.get('content-type') === 'image/jpeg' && body[0] === 0xff && body[1] === 0xd8 && body.length > 1000;
+/** The pixels whose red differs by more than 32 between two PNG images of the same size, and the dark pixels of the first. */
+const compare = (a, b) => {
+    const [pa, pb] = [a, b].map(x => PNG.sync.read(x));
+    let differ = 0, dark = 0;
+    for (let i = 0; i < pa.data.length; i += 4) { if (Math.abs(pa.data[i] - pb.data[i]) > 32) differ++; if (pa.data[i] < 128) dark++; }
+    return {differ, dark, size: pa.width === pb.width && pa.height === pb.height};
+};
 const describe = (res, body) => `${res.status} ${res.headers.get('content-type')} ${body.length} bytes ${res.ok ? '' : body.toString().slice(0, 300)}`;
 const run = (cmd, args, cwd, env = process.env) => execFileSync(cmd, args, {cwd, env, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 480000});
 
@@ -99,8 +107,14 @@ cpSync(path.join(root, 'test/nuxt-fixture'), app, {recursive: true});
 writeFileSync(path.join(app, '.npmrc'), 'fund=false\naudit=false\n');
 // vue and @nuxt/kit come with nuxt; they meet the peer dependencies of the package. The route /map.jpg of the fixture needs
 // @takumi-rs/core with the preset node-server; @takumi-rs/wasm is installed for the Cloudflare preset below.
-run('npm', ['install', '--no-package-lock', 'nuxt@^4', 'vue@^3', '@takumi-rs/core@^2.20.0', tarball], app);
-run('npx', ['nuxt', 'build'], app);
+// @nuxt/fonts finds the files of "Noto Sans" in public/fonts for the images of the page /image-fonts (#3396).
+run('npm', ['install', '--no-package-lock', 'nuxt@^4', 'vue@^3', '@takumi-rs/core@^2.20.0', '@nuxt/fonts@^1.2.2', '@fontsource/noto-sans@^5.0.0', tarball], app);
+for (const weight of [400, 700]) cpSync(path.join(app, `node_modules/@fontsource/noto-sans/files/noto-sans-latin-${weight}-normal.woff2`), path.join(app, `public/fonts/noto-sans-${weight}.woff2`));
+{
+    const built = spawnSync('npx', ['nuxt', 'build'], {cwd: app, encoding: 'utf8', timeout: 480000});
+    if (built.status !== 0) throw new Error('nuxt build failed:\n' + (built.stdout + built.stderr).slice(-2000));
+    check('nuxt build: no warning about the fonts of mapJr.image.fonts', !/E\d*3396/.test(built.stdout + built.stderr), (built.stdout + built.stderr).match(/.*E\d*3396.*/)?.[0]);
+}
 
 // The style and the one vector tile of the page /image (<MapJrImage>, #3395): the server render fetches them from here, not from the internet.
 const imageFixture = createServer((req, res) => {
@@ -126,7 +140,7 @@ const fixtureEnv = {...process.env, NUXT_PUBLIC_FIXTURE: `http://127.0.0.1:${ima
     check('client build: no file of the browser has the server renderer, Takumi or the image registry', found.length === 0, found.join(', '));
 }
 
-let server, origin, browser;
+let server, origin, browser, fontImages;
 try {
     server = await serve(fixtureEnv);
     origin = server.origin;
@@ -161,6 +175,26 @@ try {
     {
         const res = await fetch(`${origin}/_map-jr/${key}.json`), json = await res.json().catch(() => undefined);
         check('MapJrImage: the route gives the attribution as JSON for a page that the browser renders', /Fixture tiles/.test(json?.attribution?.[0]), JSON.stringify(json));
+    }
+    {
+        // The fonts of mapJr.image.fonts (#3396): the image of the route has the label in Noto Sans Bold. This process renders the same
+        // image with the package and the Takumi of the application, once without fonts, as the route does without the option, and once
+        // with the files of public/fonts. (Takumi draws a family that is not registered in a registered font, so one server cannot show both.)
+        const page = await fetch(origin + '/image-fonts').then(r => r.text()), key = /src="\/_map-jr\/([0-9a-f]{16})\.png"/.exec(page)?.[1];
+        const res = await fetch(`${origin}/_map-jr/${key}.png`), served = Buffer.from(await res.arrayBuffer());
+        const {Renderer} = await import(path.join(app, 'node_modules/@takumi-rs/core/dist/export.mjs'));
+        const {renderToImage} = await import(path.join(app, 'node_modules/@map-jr/map-jr-gl/dist/server.js'));
+        // (The style of test/nuxt-fixture/app/pages/image-fonts.vue.)
+        const style = {version: 8, sources: {label: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: 'label', type: 'symbol', source: 'label', layout: {'text-field': 'Hamburgefonstiv', 'text-font': ['Noto Sans Bold'], 'text-size': 32}, paint: {'text-color': '#000'}}]};
+        const draw = async rasteriser => Buffer.from((await renderToImage({style, center: [0, 0], zoom: 2, width: 400, height: 120, format: 'png', rasteriser})).image);
+        const withFont = new Renderer();
+        for (const weight of [400, 700]) await withFont.registerFont({name: 'Noto Sans', weight, data: readFileSync(path.join(app, `public/fonts/noto-sans-${weight}.woff2`))});
+        const without = compare(served, await draw(new Renderer())), same = compare(served, await draw(withFont));
+        check('MapJrImage fonts: the label of the route is in the font of mapJr.image.fonts, not in the fallback font of Takumi',
+            res.ok && without.size && without.dark > 500 && without.differ > without.dark / 4 && same.differ < same.dark / 100, JSON.stringify({key, without, same}));
+        fontImages = {key, served};
     }
 
     browser = await launch();
@@ -285,6 +319,10 @@ try {
     const files = key ? [`${key}.jpg`, `${key}-2x.jpg`].map(f => path.join(app, '.output/public/_map-jr', f)) : [];
     const jpeg = f => existsSync(f) && readFileSync(f)[0] === 0xff && readFileSync(f).length > 1000;
     check('nuxt generate: the image files of the page are written, and the page has the attribution', !!key && files.every(jpeg) && html.includes('Fixture tiles'), `${key} ${existsSync(path.join(app, '.output/public/_map-jr')) ? readdirSync(path.join(app, '.output/public/_map-jr')).join(' ') : 'no _map-jr'}`);
+    // The prerendered image has the label in the font of mapJr.image.fonts, as the image of the server (#3396).
+    const fontFile = fontImages?.key && path.join(app, `.output/public/_map-jr/${fontImages.key}.png`);
+    const same = fontFile && existsSync(fontFile) && compare(readFileSync(fontFile), fontImages.served);
+    check('nuxt generate: the prerendered image draws the label in the font of mapJr.image.fonts, as the server does', !!same && same.size && same.differ === 0, JSON.stringify(same));
 } catch (e) {
     check('nuxt generate', false, e.stack);
 }

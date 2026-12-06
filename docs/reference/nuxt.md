@@ -1,8 +1,8 @@
 # Nuxt
 
 The module `@map-jr/map-jr-gl/nuxt` sets up the [Vue components and composables](vue.md) of `@map-jr/map-jr-gl/vue`
-in Nuxt. With the module, Vite loads the tile workers in development. The module requires `@nuxt/kit` 3 or 4 as a peer dependency. The module has two options,
-[`cache`](#cache-the-requests-of-the-server-render) and [`preload`](#preload-the-first-view), under the key `mapJr` in `nuxt.config.ts`. Any other key has no
+in Nuxt. With the module, Vite loads the tile workers in development. The module requires `@nuxt/kit` 3 or 4 as a peer dependency. The module has three options,
+[`cache`](#cache-the-requests-of-the-server-render), [`preload`](#preload-the-first-view) and [`image.fonts`](#fonts-of-the-labels-imagefonts), under the key `mapJr` in `nuxt.config.ts`. Any other key has no
 effect, and the module warns once when Nuxt starts ([E1241](messages.md#e1241)).
 
 ```ts
@@ -333,6 +333,68 @@ Limits:
 - When the package of Takumi for the preset is missing, the application builds, and the route answers with the error
   [E3392](messages.md#e3392). When the render of the attribution fails, the page shows the image without it and the
   server prints [E23395](messages.md#e23395).
+
+### Fonts of the labels: `image.fonts`
+
+Takumi draws a label only in a font that is registered with it. The option `image.fonts` names the fonts that the route
+`/_map-jr/**` registers. Without it, the images draw every label in the font that Takumi has built in.
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['@nuxt/fonts', '@map-jr/map-jr-gl/nuxt'],
+  mapJr: {image: {fonts: ['Noto Sans']}},
+});
+```
+
+An entry of the list is one of these:
+
+| Entry | Example | Where the files come from |
+|---|---|---|
+| The name of a font family, or a `text-font` name | `'Noto Sans'`, `'Noto Sans Bold'` | The module [`@nuxt/fonts`](https://fonts.nuxt.com), which the application installs. |
+| An object with a `text-font` name and a file | `{name: 'Noto Sans Bold', src: './fonts/noto-sans-700.woff2'}` | `src` is a path relative to the folder of `nuxt.config.ts`, or an `http:` or `https:` URL. An optional `unicodeRange` is a CSS `unicode-range`, such as `'U+0000-00FF'`. |
+
+The module splits a `text-font` name into a family, a weight and a style, as the server render does for the
+`font-family`, `font-weight` and `font-style` of a label: `'Noto Sans Bold Italic'` is the family `Noto Sans` at the
+weight 700 in italic.
+
+With a family name, the module adds the family to `fonts.families` of `@nuxt/fonts` with `global: true` and
+`preload: false`, whatever the order of the two modules in `modules`:
+
+- The styles of a map name their fonts in `text-font`, and no CSS of the application names them, so `@nuxt/fonts`
+  finds the family only with `global: true`. This adds the `@font-face` rules of the family, one rule for each file,
+  to the CSS of every page.
+- `preload: false` keeps the font files out of the `<link rel="preload">` of the pages, so a browser downloads a file
+  only when a page uses the family.
+- A family name alone takes the weights of `@nuxt/fonts` (400 and 700 unless `fonts.defaults.weights` changes them).
+  A `text-font` name with a weight or a style takes only that weight and style.
+- An entry of the same family in `fonts.families` of `nuxt.config.ts` wins over the one of the module, and it needs
+  `global: true` too.
+
+How the fonts reach the images:
+
+- When Nuxt builds the server (`nuxt build`, `nuxt generate` and `nuxt dev`), the module reads the font files and writes
+  them to the Nitro server assets `map-jr-gl-fonts`. Nitro puts them into the server, so a preset for an edge runtime
+  needs no file system. Each file adds its size to the server.
+- The route registers the fonts with Takumi before its first image, once for each `Renderer`: once in a Node.js server
+  process, and once in each instance of a Worker.
+- The route of `MapJrImage` registers them. A route of the application that renders with
+  [`#map-jr-gl/rasteriser`](#images-on-the-server-map-jr-glrasteriser) registers its own fonts with
+  `renderer.registerFont()` of Takumi.
+- When Takumi has a registered font, it draws a family that it does not have in a registered font. The default of
+  `font-family` starts with `"Noto Sans"`, so with `fonts: ['Noto Sans']` the images draw every label in Noto Sans.
+- Takumi 2.20 reads WOFF2 and WOFF files. The server measures labels with an estimate of the widths, so a label in a
+  font of other widths is drawn wider or narrower than the server computed (see [Web fonts](server.md#web-fonts)).
+
+The module warns when Nuxt builds, and the images then draw the labels of that font in the fallback font:
+
+| Code | When |
+|---|---|
+| [E3396](messages.md#e3396) | An entry is neither a name nor an object `{name, src}`, or `image.fonts` is not a list. |
+| [E13396](messages.md#e13396) | The list names a family, and `@nuxt/fonts` is not in `modules`. |
+| [E23396](messages.md#e23396) | `@nuxt/fonts` found no file for a family of the list. |
+| [E33396](messages.md#e33396) | A file of the list could not be read. |
+| [E43396](messages.md#e43396) | Takumi did not take a file, at the first image of the route. |
 
 The module registers the component from the entry `@map-jr/map-jr-gl/nuxt-image`. An application does not import that
 entry. Outside Nuxt, render the image with [`renderToImage`](server.md#rendertoimage) in a route of the server.

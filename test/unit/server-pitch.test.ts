@@ -78,7 +78,9 @@ test('renderToSVG cuts a line of a tilted view at the near plane, and draws the 
     // The ground ends at the horizon, which is the camera distance times cot(pitch) above the center of the screen.
     const cot = 1 / Math.tan(view.pitch * Math.PI / 180), bottom = tr.height / 2 + 9 * tr.cameraDistance * cot + 1, horizon = tr.height / 2 - tr.cameraDistance * cot;
     for (const [x, y] of all.flat()) assert.ok(Math.abs(x) < 20 * view.height && y > horizon && y < bottom, `a point of the line at ${x}, ${y}`);
-    assert.ok(all.flat().some(([, y]) => y > bottom - 2), 'the line reaches the near plane');
+    // (The line is drawn in pieces by its width (#2570), and a piece that is wholly below the image is left out, so the line
+    // reaches past the bottom of the image and not to the near plane.)
+    assert.ok(all.flat().some(([, y]) => y > view.height), 'the line reaches past the bottom of the image');
     // The point of the line at the latitude of the center of the view is on the drawn line.
     const [cx, cy] = tr.project(0.001, 0);
     assert.ok(all.some(line => line.some((p, i) => i && distance(line[i - 1], p, [cx, cy]) < 1)), `the line goes through ${cx}, ${cy}`);
@@ -173,4 +175,15 @@ test('the render takes maxPitch of the description: a pitch above 60 is drawn up
     assert.ok(same(await first(75, 80), expected(75)), 'a pitch of 75 with maxPitch 80 is drawn at 75');
     assert.ok(same(await first(75, 70), expected(70)), 'a pitch of 75 with maxPitch 70 is drawn at 70');
     assert.ok(same(await first(75), expected(60)), 'without maxPitch the pitch stops at 60');
+});
+
+test('renderToSVG draws a translucent line of several pieces as one group with its opacity, so the pieces are not darker where they meet (#2570)', async () => {
+    const color = ['case', ['==', ['get', 'i'], 0], '#ff0000', '#0000ff'];
+    const lines = {version: 8, sources: {l: {type: 'geojson', data: {type: 'FeatureCollection', features: [0, 1].map(i => ({type: 'Feature', properties: {i}, geometry: {type: 'LineString', coordinates: [[0.001 * i, 2], [0.001 * i, -2]]}}))}}},
+        layers: [{id: 'l', type: 'line', source: 'l', paint: {'line-color': color, 'line-width': 12, 'line-opacity': 0.5}, layout: {'line-cap': 'round'}}]};
+    const {svg} = await renderToSVG({style: lines, ...view, fetch});
+    // (Two colors are two looks, so the opacity is not on the layer: each line is a group of its pieces with the opacity.)
+    const groups = [...svg.matchAll(/<g opacity="0\.5">((?:<path [^>]*\/>)+)<\/g>/g)].map(m => m[1]);
+    assert.ok(groups.some(g => g.split('<path').length - 1 >= 2), `a group of two or more pieces: ${svg.slice(svg.indexOf('data-layer'), svg.indexOf('data-layer') + 600)}`);
+    for (const g of groups) assert.doesNotMatch(g, /stroke-opacity/);
 });

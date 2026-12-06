@@ -42,6 +42,9 @@ const NYC = [-74.0065, 40.7085];
 - `nuxt generate` writes the images of a prerendered page as files.
 - Install the package of Takumi for the Nitro preset: `@takumi-rs/core` for Node.js, or `@takumi-rs/wasm` for an edge
   preset (see [`#map-jr-gl/rasteriser`](../reference/nuxt.md#images-on-the-server-map-jr-glrasteriser)).
+- The image draws the labels in the font that Takumi has built in. To draw them in the fonts of the style, list the
+  families in [`image.fonts`](../reference/nuxt.md#fonts-of-the-labels-imagefonts) of the module, such as
+  `mapJr: {image: {fonts: ['Noto Sans']}}` with `@nuxt/fonts`.
 
 ## Variations
 
