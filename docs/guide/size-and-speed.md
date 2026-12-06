@@ -39,11 +39,12 @@ of the view.
 
 | `simplify` | One tile, default colors | One tile, a highlight color that is not gray | A view, default colors | A view, a highlight color that is not gray |
 |---|---:|---:|---:|---:|
-| 1 (default) | 65 KB | 101 KB | 1,706 KB | 2,635 KB |
-| 2 | 19 KB | 30 KB | 495 KB | 777 KB |
+| 1 | 65 KB | 101 KB | 1,706 KB | 2,635 KB |
+| 2 (default) | 19 KB | 30 KB | 495 KB | 777 KB |
 | 4 | 5 KB | 8 KB | 132 KB | 222 KB |
 
-The render of such a view takes 350 to 650 ms in Node.
+With the default `simplify` of 2, such a view is about 495 KB, or 777 KB with a highlight color that is not gray.
+`simplify: 1` gives full detail at about 1.7 MB. The render of such a view takes 350 to 650 ms in Node.
 
 ## Speed in browsers
 

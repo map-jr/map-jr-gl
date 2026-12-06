@@ -288,7 +288,7 @@ ignores this key.
 | `maxzoom` | `number` | | Replaces the `maxzoom` of the layer in server output. |
 | `paint` | `Record<string, unknown>` | | Paint properties for server output; each replaces the property of the same name of the layer, and the others stay. |
 | `layout` | `Record<string, unknown>` | | Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. |
-| `simplify` | `number` | | Drop vertices closer together than this many pixels (default 0.6), or on a `hillshade` layer, the size of one shaded pixel in pixels of the view (default 1). |
+| `simplify` | `number` | | Drop vertices closer together than this many pixels (default 0.6), or on a `hillshade` layer, the size of one shaded pixel in pixels of the view (default 2). |
 | `minSize` | `number` | | Drop features smaller than this many pixels (default 0.8). |
 <!-- ref:SSROverrides:end -->
 
@@ -508,9 +508,9 @@ the layer: `hillshade-method`, `hillshade-illumination-direction`, `hillshade-il
 - An image is large, because a hillshade has fine detail that PNG does not compress well.
   [Size and speed](../guide/size-and-speed.md#download-size) gives the size of one tile and of a view.
 - [`simplify`](#overrides) of the layer (in `overrides` or `metadata["map-jr:ssr"]`) sets the size of one shaded pixel
-  in pixels of the view, 1 by default. With `simplify: 2`, a tile of 256 pixels that covers 256 pixels of the view
-  gives an image of 128 pixels, which the SVG scales up with smoothing. The image is about a quarter of the size, and
-  the relief is blurred.
+  in pixels of the view, 2 by default. With the default, a tile of 256 pixels that covers 256 pixels of the view
+  gives an image of 128 pixels, which the SVG scales up with smoothing, so the relief is less sharp than in the map.
+  `simplify: 1` shades each pixel and gives full detail, with an image about four times as large.
 - `hidden: true` in `overrides` leaves the layer out, requests no elevation tile for it and writes no warning. The map
   draws the layer when it takes over.
 

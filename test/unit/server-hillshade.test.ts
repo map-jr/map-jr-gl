@@ -166,8 +166,10 @@ test('"simplify" of a hillshade layer is the size of a shaded pixel in pixels of
         return images(out.svg).map(b => readPNG(new Uint8Array(b)));
     };
     // (A tile of zoom 11 covers 256 pixels of the view at zoom 10.)
-    const [one] = await sized(), [four] = await sized(4);
+    const [one] = await sized(1), [two] = await sized(), [four] = await sized(4);
     assert.equal(one.w, 256);
+    // (The default is 2, the owner's decision in #3210.)
+    assert.equal(two.w, 128);
     assert.equal(four.w, 64);
     assert.ok(four.data.length * 8 < one.data.length);
     // Each pixel is the mean of a square of 4 by 4 pixels of the tile, so the image ends where the tile ends.
