@@ -30,3 +30,27 @@ test('a combining accent of Latin has no width, and a vowel sign of another scri
     assert.equal(width('é'), width('e'), 'e and a combining acute accent are as wide as e');
     assert.ok(width('का') > width('क'), 'the vowel sign aa of Devanagari (U+093E, a spacing mark) adds width');
 });
+
+// The widths of Arabic words in px at 24 px, as Chromium 1255 measures them with `measureText` in Noto Sans Arabic
+// (the slice of @fontsource/noto-sans-arabic 5.3.0 that the server-vs-map suite loads; 2026-12-06).
+const arabic: Record<string, number> = {'مجتمع': 63, 'آپارتمانهای': 99, 'مرتفع': 52, 'مكتبة': 53, 'الإسكندرية': 99, 'بغداد': 48, 'تهران': 50, 'پاکستان': 78, 'الخرطوم': 76};
+
+test('the server estimates the width of Arabic words within 20 % of their joined width (#3463)', () => {
+    for (const [s, px] of Object.entries(arabic)) {
+        const estimate = new EstimateShaper().shape(s, '400|Open Sans', 100, 0, 1.2, 24).width * 24 / EM;
+        assert.ok(Math.abs(estimate / px - 1) <= 0.2, `"${s}": estimated ${estimate.toFixed(1)} px, measured ${px} px`);
+    }
+    // The first label of text-arabic/wrapped-mixed-and-numbers (text-max-width 9) breaks into the three lines that the map draws.
+    assert.deepEqual(new EstimateShaper().shape('شارع الملك فهد بن عبد العزيز في مدينة الرياض', '600|Open Sans', 9, 0, 1.3, 16).lines.map(l => l.text.trim()), ['شارع الملك فهد', 'بن عبد العزيز في', 'مدينة الرياض']);
+});
+
+test('a bidi control and an Arabic vowel mark have no width (#3463)', () => {
+    const width = (s: string) => new EstimateShaper().shape(s, '400|Open Sans', 100, 0, 1.2, 24).width;
+    for (const control of ['​', '‎', '‏', '‪', '‮', '⁦', '⁩']) assert.equal(width(`ab${control}c`), width('abc'), `U+${control.charCodeAt(0).toString(16).toUpperCase()}`);
+    assert.equal(width('بِ'), width('ب'), 'a kasra adds no width');
+});
+
+test('the vertical forms of CJK punctuation are 1 em wide, as ideographs (#3463)', () => {
+    const width = (s: string) => new EstimateShaper().shape(s, '400|Open Sans', 100, 0, 1.2, 24).width;
+    for (const ch of ['︐', '︒', '︱', '︵', '﹏']) assert.equal(width(ch), EM, `U+${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+});
