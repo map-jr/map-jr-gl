@@ -558,6 +558,8 @@ export function lineLabels(labels: LabelSrc[], shaper: Shaper, icons?: IconLooku
         if (shaped?.wait) { final = false; continue; }
         const meta = l.icon ? icons?.(l.icon.name) : undefined;
         if (l.icon && !meta) final = false;
+        // An image in the text that the map does not have yet gives the text the width of a placeholder: placed again when it arrives (#3457).
+        if (shaped?.images && icons && shaped.images.some(name => !icons(name))) final = false;
         // As in MapLibre GL JS, the wider of text and icon, scaled as text of `text-size` one zoom level in. (A tile of a
         // lower level on the globe has `f` times as many pixels in a tile unit: see `lift`.)
         const f = lift(l, level), spacing = l.lineSpacing! / f, scale = l.tpr! / f * l.size1 / EM, length = Math.max(shaped?.width ?? 0, meta ? meta.width / meta.pixelRatio : 0) * scale;

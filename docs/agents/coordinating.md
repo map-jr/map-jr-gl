@@ -433,11 +433,13 @@ alone cannot.
 3. Read the results of the `Browsers` workflow on the last merged commit
    (`git fetch origin bench-results && git show origin/bench-results:README.md`, and `<system>-<browser>-tests.txt`
    for the names of failing checks). CI runs only Chromium.
-4. Clean the worktrees: `node scripts/agents/clean-worktrees.mjs` prints what it would remove and what it keeps, and
-   why; `--apply` removes them. It keeps a worktree that is locked by a live session, has changes, or has a commit
-   that is not merged. It also lists the worktrees of other sessions (`bridge-*`, `remote-control-*`) when their
-   commit is merged; remove only the `agent-*` worktrees of your workers unless you know that no session uses the
-   others.
+4. On the owner's Mac only, clean the worktrees. A session runs there when `uname` prints `Darwin` and the variable
+   `CLAUDE_CODE_REMOTE` is not set. A cloud session (`CLAUDE_CODE_REMOTE=true`) skips this step, because its container
+   and its worktrees are removed when the session ends. `node scripts/agents/clean-worktrees.mjs` prints what it would
+   remove and what it keeps, and why; `--apply` removes them. It keeps a worktree that is locked by a live session, has
+   changes, or has a commit that is not merged. It also lists the worktrees of other sessions (`bridge-*`,
+   `remote-control-*`) when their commit is merged; remove only the `agent-*` worktrees of your workers unless you know
+   that no session uses the others.
 5. List the files of `docs/development/design/` and read the state of the issue in each name. A design whose issue
    is closed gets an issue for its removal ("Where a document goes" in `docs/development.md`).
 
