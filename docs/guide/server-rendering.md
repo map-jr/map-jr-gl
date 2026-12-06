@@ -430,6 +430,10 @@ const ssr = import.meta.server
 </template>
 ```
 
+In Nuxt, the option [`cache`](../reference/nuxt.md#cache-the-requests-of-the-server-render) of the module
+`@map-jr/map-jr-gl/nuxt` does this for every `<MapJr ssr>` of the application, with the storage of Nitro, and the
+page passes no `fetch`.
+
 The browser renders the SVG that came from the server and does not read `ssr` again. A key of `ssr` that the page
 does not list in [The `ssr` prop of `<MapJr>`](../reference/server.md#the-ssr-prop-of-mapjr) gets a warning with the
 code E3303 from the server render.

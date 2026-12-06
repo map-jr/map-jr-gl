@@ -1,9 +1,9 @@
 # Nuxt
 
 The module `@map-jr/map-jr-gl/nuxt` sets up the [Vue components and composables](vue.md) of `@map-jr/map-jr-gl/vue`
-in Nuxt. With the module, Vite loads the tile workers in development. The module requires `@nuxt/kit` 3 or 4 as a peer dependency. The module has no options. A key `mapJr` in
-`nuxt.config.ts`, or options next to the module in `modules`, have no effect, and the module warns once when Nuxt
-starts.
+in Nuxt. With the module, Vite loads the tile workers in development. The module requires `@nuxt/kit` 3 or 4 as a peer dependency. The module has one option,
+[`cache`](#cache-the-requests-of-the-server-render), under the key `mapJr` in `nuxt.config.ts`. Any other key has no
+effect, and the module warns once when Nuxt starts ([E1241](messages.md#e1241)).
 
 ```ts
 // nuxt.config.ts
@@ -147,6 +147,60 @@ npm install @takumi-rs/core
   prerendering runs in Node.js.
 - The module adds the types of `#map-jr-gl/rasteriser` to the TypeScript configuration of the server
   (`.nuxt/tsconfig.server.json`).
+
+## Cache the requests of the server render
+
+With the option `cache`, the Nitro server keeps the responses that the server render of `<MapJr ssr>` requests (the
+style, its TileJSON files, the sprite and the glyphs) in the storage of Nitro. A later render of a page reads them
+from the store, which saves the time of the requests: the first view of a page with
+`https://styles.map-jr.org/1/elevation-zero.json` took about 490 ms without the cache and 33 to 52 ms with every
+request in the cache (Node.js 22, measured on 2026-12-06). The cache is off by default.
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['@map-jr/map-jr-gl/nuxt'],
+  mapJr: {cache: true},
+});
+```
+
+`cache` is `false`, `true` or an object. `true` is the object with the defaults. The keys have the names of the
+options of `defineCachedFunction` of Nitro:
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `maxAge` | number | `3600` | The time in seconds that a response stays fresh. The `Cache-Control` header of the response does not change it. |
+| `swr` | boolean | `true` | Whether a render takes a response that is older than `maxAge` from the store and fetches it again in the background. With `false`, the render waits for the new response. |
+| `base` | string | `'map-jr'` | The storage mount of Nitro that keeps the responses. |
+| `tiles` | boolean | `false` | Whether the cache also keeps the tiles. |
+
+- **The store.** When the application has no mount with the name of `base` in `nitro.storage` (or `nitro.devStorage`
+  for `nuxt dev`), the module mounts a cache in memory there: the `lru-cache` driver of unstorage, which keeps at most
+  64 MiB and drops the responses that were used least recently. Each process of the server, and each instance of a
+  Worker, then has a cache of its own. Mount a shared store, such as Redis, under that name to share the cache:
+
+  ```ts
+  // nuxt.config.ts
+  export default defineNuxtConfig({
+    modules: ['@map-jr/map-jr-gl/nuxt'],
+    mapJr: {cache: {base: 'map-jr', maxAge: 86400}},
+    nitro: {storage: {'map-jr': {driver: 'redis', url: 'redis://localhost:6379'}}},
+  });
+  ```
+
+- **What the cache keeps.** It keeps a response with a status from 200 to 299 and a body of at most 8 MiB, with its
+  status, its headers and its body. A response with another status, a larger body, a request that is not `GET`, and a
+  URL that is not `http:` or `https:` pass through.
+- **Tiles.** With `tiles: false`, the cache leaves out a request of a part of a file (a PMTiles archive), a URL whose
+  path ends in three numbers (`/{z}/{x}/{y}`, with an optional `@2x` and extension), and a response of the type
+  `application/x-protobuf` or `application/vnd.mapbox-vector-tile`. A tile URL of another form is kept.
+- **A store that fails.** When a read or a write of the store fails, the render goes on without the cache for one
+  minute and then tries the store again. The server warns once for each process with [E3393](messages.md#e3393).
+- **A `fetch` of the page.** A `fetch` in the `ssr` prop of `<MapJr>` replaces the cache for that map.
+- **The client.** The cache runs on the server only: a plugin of Nitro puts its `fetch` on each request, and a plugin of
+  the Vue app of the server gives it to `<MapJr>`. The client bundle has no code of the cache.
+- **A wrong value.** A value of `cache` or of one of its keys that the module does not take turns the cache off, and
+  the module warns with [E13393](messages.md#e13393) when Nuxt starts.
 
 ## Replace `MapJr` in a component test
 

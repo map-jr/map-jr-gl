@@ -3,9 +3,12 @@
 // The package is installed from the tarball that `pnpm pack` writes, so that the check reads the files that npm would publish.
 // The application is in a folder outside the repository, so that it finds only the packages that it installs: the check of
 // a missing package of Takumi needs that (#3392).
+// It builds the application again with the cache of the server render on, and with a store of the cache that fails (#3393),
+// and counts the requests of the render at a local server.
 // Then it builds the same application with the Nitro preset `cloudflare-module` and runs its server in workerd (Miniflare).
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {Miniflare} from 'miniflare';
@@ -16,7 +19,46 @@ let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) failed++; };
 const isJpeg = (res, body) => res.status === 200 && res.headers.get('content-type') === 'image/jpeg' && body[0] === 0xff && body[1] === 0xd8 && body.length > 1000;
 const describe = (res, body) => `${res.status} ${res.headers.get('content-type')} ${body.length} bytes ${res.ok ? '' : body.toString().slice(0, 300)}`;
-const run = (cmd, args, cwd) => execFileSync(cmd, args, {cwd, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 480000});
+const run = (cmd, args, cwd, env = process.env) => execFileSync(cmd, args, {cwd, env, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 480000});
+
+// The local server of the style and the tiles of the page /ssr-remote. It counts the requests of each path. The style
+// answers after 250 ms, as a style from another host can.
+const counts = {};
+const fixture = createServer((req, res) => {
+    const at = req.url.startsWith('/tiles/') ? '/tiles' : req.url;
+    counts[at] = (counts[at] ?? 0) + 1;
+    if (at === '/tiles') return res.writeHead(204).end();
+    if (at !== '/style.json') return res.writeHead(404).end();
+    setTimeout(() => res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({version: 8,
+        sources: {t: {type: 'vector', tiles: [`http://127.0.0.1:${fixture.address().port}/tiles/{z}/{x}/{y}.pbf`], maxzoom: 14}},
+        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#2f7fd1'}}, {id: 'land', type: 'fill', source: 't', 'source-layer': 'land'}]})), 250);
+});
+await new Promise(r => fixture.listen(0, '127.0.0.1', r));
+const styleUrl = `http://127.0.0.1:${fixture.address().port}/style.json`;
+/** Requests the page /ssr-remote twice, and returns the requests of the style and of the tiles at the local server, and the times. */
+const renderTwice = async origin => {
+    for (const k in counts) delete counts[k];
+    const times = [];
+    let svg = true;
+    for (let i = 0; i < 2; i++) {
+        const t = performance.now(), text = await fetch(`${origin}/ssr-remote?style=${encodeURIComponent(styleUrl)}`).then(r => r.text());
+        times.push(Math.round(performance.now() - t));
+        svg &&= text.includes('data-map-jr-ssr') && text.includes('<svg');
+    }
+    return {style: counts['/style.json'] ?? 0, tiles: counts['/tiles'] ?? 0, times, svg};
+};
+/** Builds the application with the environment `env`, starts its server and waits until it answers. */
+const start = async env => {
+    run('npx', ['nuxt', 'build'], app, {...process.env, ...env});
+    const port = 3000 + Math.floor(Math.random() * 2000);
+    const child = spawn('node', ['.output/server/index.mjs'], {cwd: app, env: {...process.env, PORT: String(port), HOST: '127.0.0.1'}, stdio: ['ignore', 'pipe', 'pipe']});
+    let output = '';
+    child.stdout.on('data', d => { output += d; });
+    child.stderr.on('data', d => { output += d; });
+    const origin = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 60 && !await fetch(origin + '/').then(r => r.ok, () => false); i++) await new Promise(r => setTimeout(r, 500));
+    return {origin, output: () => output, stop: () => child.kill()};
+};
 
 run('pnpm', ['pack', '--pack-destination', work], root);
 const tarball = path.join(work, readdirSync(work).find(f => f.endsWith('.tgz')));
@@ -73,12 +115,42 @@ try {
         check(`${name}: the control of the module is shown`, seen.scale);
         check(`${name}: no error and no hydration warning`, errors.length === 0, errors.join(' | '));
     }
+    // Without the option `cache`, each render requests the style and the tiles again.
+    const off = await renderTwice(origin);
+    check('cache off: the page /ssr-remote has the SVG of the first view', off.svg);
+    check('cache off: each of two renders requests the style', off.style === 2, `${off.style} requests of the style, ${off.tiles} of tiles; render ${off.times.join(' ms, ')} ms`);
 } catch (e) {
     check('run', false, e.stack);
 } finally {
     await browser?.close();
     server.kill();
 }
+
+// The cache of the server render (#3393). With `cache: true`, the second render takes the style from the LRU that the module
+// mounts, and requests the tiles again, because `tiles` is false.
+for (const [env, name] of [['on', 'cache on'], ['broken', 'cache with a store that fails']]) {
+    let served;
+    try {
+        served = await start({MAP_JR_CACHE: env});
+        const on = await renderTwice(served.origin), detail = `${on.style} requests of the style, ${on.tiles} of tiles; render ${on.times.join(' ms, ')} ms`;
+        check(`${name}: the page /ssr-remote has the SVG of the first view`, on.svg, served.output().slice(-500));
+        if (env === 'on') {
+            check('cache on: the second render makes no request for the style', on.style === 1, detail);
+            check('cache on: the second render requests the tiles again (tiles: false)', on.tiles > 0 && on.tiles % 2 === 0, detail);
+            const client = path.join(app, '.output/public/_nuxt'), files = readdirSync(client, {recursive: true}).filter(f => f.endsWith('.js'));
+            check('cache on: the client bundle has no code of the cache', files.length > 0 && !files.some(f => /mapJrFetch|map-jr-gl:fetch/.test(readFileSync(path.join(client, f), 'latin1'))), `${files.length} files`);
+        } else {
+            const warnings = served.output().match(/\[map-jr-gl\] E3393 /g) ?? [];
+            check('cache with a store that fails: each render requests the style', on.style === 2, detail);
+            check('cache with a store that fails: the server warns once', warnings.length === 1, `${warnings.length} warnings: ${served.output().slice(-500)}`);
+        }
+    } catch (e) {
+        check(name, false, e.stack);
+    } finally {
+        served?.stop();
+    }
+}
+fixture.close();
 
 // The preset cloudflare-module takes @takumi-rs/wasm. Without it, the build stops with the message that names the package.
 try {
