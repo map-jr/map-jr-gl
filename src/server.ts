@@ -666,19 +666,26 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
         for (const L of src.type === 'raster-dem' ? shades : []) {
-            const pngs = new Map<object, Promise<string>>();
+            const pngs = new Map<object, Promise<TileImage>>();
             const png = (it: RenderItem<TileIR | TileImage>) => {
                 const t = it.tile as unknown as ElevationTile;
                 let one = pngs.get(t);
                 if (!one) {
-                    // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view, 3 by
-                    // default (the owner's decision in #3210): a tile of 256 pixels on 256 pixels of the view gives an image of 86 pixels.
-                    const f = Math.max(1, Math.round((L.ssr?.simplify ?? 3) * t.width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z)))), img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!), t.width, t.height, f);
-                    pngs.set(t, one = encodePNG(img.width, img.height, img.data).then(b => base64(b, 'image/png')));
+                    // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view. Its
+                    // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
+                    // pixels on 256 pixels of the view then gives an image of 86 pixels.
+                    const f = Math.max(1, Math.round((L.ssr?.simplify ?? (firstView ? 3 : 1)) * t.width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z)))), n = 2 ** it.id.z;
+                    const around = (dx: number, dy: number) => { const o = loaded.get(`${it.id.z}/${(it.id.x + dx + n) % n}/${it.id.y + dy}`) as unknown as ElevationTile | undefined; return o?.width === t.width && o.height === t.height ? o.pixels : undefined; };
+                    // Each pixel of the image covers f by f pixels of the tile, and the image has one more pixel on each side, shaded from
+                    // the neighbor tile. The SVG draws it at that size, from one pixel before the tile, and clips it to the tile: the
+                    // smoothing of the viewer then goes on across the edge, where an image that ends at the edge showed a step of a
+                    // whole pixel of the image, and an image that f does not divide is not stretched against its neighbors.
+                    const img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f), t.width + 2 * f, t.height + 2 * f, f);
+                    pngs.set(t, one = encodePNG(img.width, img.height, img.data).then(b => ({href: base64(b, 'image/png'), cover: [-f / t.width, -f / t.height, img.width * f / t.width, img.height * f / t.height]})));
                 }
                 return one;
             };
-            items.set(HILLSHADE + L.id, await Promise.all(list.map(async it => ({...it, tile: {href: await png(it)}}))));
+            items.set(HILLSHADE + L.id, await Promise.all(list.map(async it => ({...it, tile: await png(it)}))));
         }
         if (!shades.length) items.set(source, list);
         if (!pixels) all.push(...list as RenderItem<TileIR>[]);

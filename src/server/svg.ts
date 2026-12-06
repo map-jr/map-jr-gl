@@ -670,7 +670,10 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (image) {
                     // (A raster tile reaches a pixel under its neighbors, so that no hairline shows between them. The images of a hillshade
                     // have alpha, which would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
-                    const pad = L.type === 'raster' ? padOf(it.matrix) : 0, id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + pad}" height="${EXTENT / Q + pad}" preserveAspectRatio="none"${pixelated}/>`;
+                    const pad = L.type === 'raster' ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
+                    // The image in the unit `u` by `v` for a tile (the pixels of the path, or with 3D terrain and on the globe a cell, see below).
+                    const image = (u: number, v: number, f: (n: number) => number | string) => `<image${tilt ? ` id="${id}"` : ''} href="${href}"${ox ? ` x="${f(ox * u)}" y="${f(oy * v)}"` : ''} width="${f((cx + pad * Q / EXTENT) * u)}" height="${f((cy + pad * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`;
+                    const img = ox ? image(EXTENT / Q, EXTENT / Q, num) : `<image${tilt ? ` id="${id}"` : ''} href="${href}" width="${EXTENT / Q + pad}" height="${EXTENT / Q + pad}" preserveAspectRatio="none"${pixelated}/>`;
                     let m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                     // The images of a hillshade have alpha, so they cannot overlap as raster tiles do, and the edge of a clip at a
                     // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
@@ -694,9 +697,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     // that reaches past the near plane. With 3D terrain a tile has 8 by 8 cells, so that the image follows the ground.
                     // On the globe a tile is drawn in triangles as on 3D terrain, in cells of at most 1/16 of the world, and a
                     // corner that the horizon hides goes to the nearest point of the horizon (#3216).
-                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z) : 8, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N, size = EXTENT / Q + pad;
+                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z) : 8, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N;
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
-                    defs.push(tri ? img.replace(/ width="[^"]*" height="[^"]*"/, ` width="${num(size * Q / w)}" height="${num(size * Q / h)}"`) : img);
+                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img);
                     const zooms = tr.heightAt && !H ? sideZooms(s.items.get(key)!, it.id) : [];
                     let cells = '';
                     if (!tri) {

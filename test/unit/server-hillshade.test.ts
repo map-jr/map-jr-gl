@@ -3,7 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {deflateSync, inflateSync} from 'node:zlib';
-import {renderToSVG} from '../../src/server.ts';
+import {renderFirstView, renderToSVG} from '../../src/server.ts';
 import {shadeTile, encodePNG, tileImage} from '../../src/server/hillshade.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {MERCATOR} from '../../src/geo/geo.ts';
@@ -126,8 +126,10 @@ test('a hillshade layer is drawn as an image for each elevation tile, without th
     const pngs = images(svg);
     assert.equal(pngs.length, 2);
     // The image of a tile is the shading of its pixels at the zoom of the view.
-    const shaded = shade(layer(), 10, 0, MERCATOR, 11, 728, 16, 16, (await decodePNG(tile)).data, 'terrarium');
-    assert.deepEqual(readPNG(new Uint8Array(pngs[0])).data, shaded);
+    // (The image has one more pixel on each side, shaded from the neighbor tile; the pixels inside it, away from the neighbor, are those of the tile.)
+    const shaded = shade(layer(), 10, 0, MERCATOR, 11, 728, 16, 16, (await decodePNG(tile)).data, 'terrarium'), got = readPNG(new Uint8Array(pngs[0]));
+    assert.equal(got.w, 18);
+    for (let y = 2; y < 14; y++) assert.deepEqual(got.data.subarray(((y + 1) * 18 + 3) * 4, ((y + 1) * 18 + 15) * 4), shaded.subarray((y * 16 + 2) * 4, (y * 16 + 14) * 4));
     assert.match(svg, /<g data-layer="hills">/);
 });
 
@@ -165,17 +167,24 @@ test('"simplify" of a hillshade layer is the size of a shaded pixel in pixels of
         const out = await renderToSVG({...view, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), ...simplify && {overrides: {hills: {simplify}}}, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any);
         return images(out.svg).map(b => readPNG(new Uint8Array(b)));
     };
-    // (A tile of zoom 11 covers 256 pixels of the view at zoom 10.)
-    const [one] = await sized(1), [two] = await sized(2), [three] = await sized(), [four] = await sized(4);
-    assert.equal(one.w, 256);
-    assert.equal(two.w, 128);
-    // (The default is 3, the owner's decision in #3210: 86 pixels, the last of them the mean of the last column of the tile.)
-    assert.equal(three.w, 86);
-    assert.equal(four.w, 64);
+    // (A tile of zoom 11 covers 256 pixels of the view at zoom 10. The image has one more pixel on each side, shaded from the
+    // neighbor tile, so it is (256 + 2 f) / f pixels wide, rounded up.)
+    const [one] = await sized(), [two] = await sized(2), [three] = await sized(3), [four] = await sized(4);
+    // (The default of renderToSVG is 1, full detail.)
+    assert.equal(one.w, 258);
+    assert.equal(two.w, 130);
+    assert.equal(three.w, 88);
+    assert.equal(four.w, 66);
     assert.ok(four.data.length * 8 < one.data.length);
-    // Each pixel is the mean of a square of 4 by 4 pixels of the tile, so the image ends where the tile ends.
-    const full = shadeTile(layer(), 10, 0, MERCATOR, 11, 728, 256, 256, (await decodePNG(big)).data, 'terrarium');
-    assert.deepEqual(tileImage(full, 256, 256, 4).data, four.data);
+    // The default of renderFirstView is 3, because its bytes are in the page (the owner's decision in #3210), and a simplify
+    // of the layer applies there too.
+    const first = async (overrides?: object) => images((await renderFirstView({...view, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), overrides, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any)).html).map(b => readPNG(new Uint8Array(b)).w);
+    assert.deepEqual([...new Set(await first())], [88]);
+    assert.deepEqual([...new Set(await first({hills: {simplify: 1}}))], [258]);
+    // Each pixel is the mean of a square of 4 by 4 pixels of the tile, on a grid that starts at the edge of the tile. (The
+    // pixels at the edges also have the slopes of the neighbor tile, so the comparison leaves them out.)
+    const inner = tileImage(shadeTile(layer(), 10, 0, MERCATOR, 11, 728, 256, 256, (await decodePNG(big)).data, 'terrarium'), 256, 256, 4).data;
+    for (let y = 2; y < 62; y++) assert.deepEqual(four.data.subarray(((y + 1) * 66 + 3) * 4, ((y + 1) * 66 + 63) * 4), inner.subarray((y * 64 + 2) * 4, (y * 64 + 62) * 4), `row ${y}`);
 });
 
 test('"hidden" in overrides leaves a hillshade layer out with no request and no warning', async () => {
@@ -198,4 +207,30 @@ test('in a view without bearing, the hillshade tiles meet on whole pixels, so th
     const area = boxes.reduce((s, [x0, y0, x1, y1]) => s + (x1 - x0) * (y1 - y0), 0);
     const x0 = Math.min(...boxes.map(b => b[0])), y0 = Math.min(...boxes.map(b => b[1])), x1 = Math.max(...boxes.map(b => b[2])), y1 = Math.max(...boxes.map(b => b[3]));
     assert.ok(Math.abs(area - (x1 - x0) * (y1 - y0)) < 1, `${area} of ${(x1 - x0) * (y1 - y0)}`);
+});
+
+test('with a simplify that does not divide the tile, the shading goes on across the edge of the tile without a jump', async () => {
+    // A relief of ridges from north to south, continuous over the tiles: the height is a function of the x of the world.
+    // (With `simplify: 3`, an image that ended at the edge of the tile was smoothed against itself on each side, so the
+    // shading jumped by a whole pixel of the image, 3 pixels of the view, at the edge.)
+    const ridges = (async (u: RequestInfo | URL) => {
+        const x = +/\/\d+\/(\d+)\/\d+\.png$/.exec(String(u))![1];
+        return new Response(png(256, 256, i => terrarium(1000 + 400 * Math.sin(2 * Math.PI * (x * 256 + i) / 50))) as BodyInit);
+    }) as typeof fetch;
+    const out = await renderToSVG({...view, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), overrides: {hills: {simplify: 3}}, fetch: ridges} as any);
+    const tiles = [...out.svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#c\d+\)"><image href="data:image\/png;base64,([^"]+)"(?: x="([-\d.]+)" y="[-\d.]+")? width="([\d.]+)"/g)].map(m => {
+        const [a, , , , e] = m[1].split(' ').map(Number);
+        return {a, e, x: +(m[3] ?? 0), width: +m[4], png: readPNG(new Uint8Array(Buffer.from(m[2], 'base64')))};
+    });
+    assert.equal(tiles.length, 2);
+    tiles.sort((p, q) => p.e - q.e);
+    // The alpha of the middle row at the x of the view `x`, as a viewer smooths the image: between the centers of its pixels.
+    const at = (t: typeof tiles[0], x: number) => {
+        // (A viewer repeats the last pixel of an image past its edge.)
+        const u = ((x - t.e) / t.a - t.x) / t.width * t.png.w - 0.5, i = Math.floor(u), r = u - i, row = 44 * t.png.w, px = (k: number) => t.png.data[(row + Math.max(0, Math.min(t.png.w - 1, k))) * 4 + 3];
+        return px(i) * (1 - r) + px(i + 1) * r;
+    };
+    const edge = tiles[1].e, step = Math.max(...Array.from({length: 60}, (_, k) => Math.abs(at(tiles[0], edge - 70 + k) - at(tiles[0], edge - 69 + k))));
+    // Across the edge, the alpha changes by no more than between two pixels inside the tile.
+    assert.ok(Math.abs(at(tiles[0], edge - 0.5) - at(tiles[1], edge + 0.5)) <= step, `${at(tiles[0], edge - 0.5)} | ${at(tiles[1], edge + 0.5)}, step ${step}`);
 });
