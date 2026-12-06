@@ -29,6 +29,9 @@ writing); this brief has the steps.
    the `FAIL` lines, and stops the server. When Playwright is missing, it prints the command that installs it.
    At most two suites run at once on one machine, over all worktrees. A suite that must wait prints
    `suite.mjs: waiting for a free slot` and starts when a slot is free.
+   The suite has no limit of time. When it stops (a signal, SIGKILL), its output so far is in `.cache/agents/`, and a
+   signal also prints the counts. `SUITE_LIMIT=<seconds>` stops it with that summary (exit code 124); set it only when you
+   run the suite in the foreground under a Bash timeout.
    A demo server that you start yourself (`PORT=… node demo/serve.mjs`) gets a port of its own, and you stop it by
    its process id. Do not use `pkill -f demo/serve.mjs` or a similar pattern: it also stops the servers of the suites
    of other workers on the machine.

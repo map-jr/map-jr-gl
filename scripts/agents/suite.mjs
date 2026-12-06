@@ -13,8 +13,8 @@
 // 5. It prints the PASS, FAIL and SKIP counts and each FAIL line, and keeps the complete output in .cache/agents/.
 //    The file grows while the suite runs, so a suite that is stopped (a signal, the limit of time, SIGKILL) leaves what it
 //    printed. On SIGINT, SIGTERM, SIGHUP and at the limit of time it prints the counts and the FAIL lines of what ran so far.
-//    The limit is SUITE_LIMIT seconds from the start of this script (default 570, just under the 10 minutes of a Bash
-//    call; 0 turns it off).
+//    There is no limit of time unless SUITE_LIMIT is set: SUITE_LIMIT=<seconds> counts from the start of this script, and
+//    is for a caller that runs the suite in the foreground under a Bash timeout (use a value just under it, such as 570).
 // 6. It stops the server in every case. The server and the suite also end by themselves when this script ends,
 //    even when it is killed, because each of them exits when its standard input closes.
 //
@@ -176,7 +176,7 @@ report = (code, unfinished) => {
 };
 writeFileSync(outFile, '');
 console.log(`suite.mjs: running ${[suite, ...suiteArgs].join(' ')}${env.BROWSER ? ' with BROWSER=chromium' : ''}`);
-const limit = process.env.SUITE_LIMIT === undefined ? 570 : Number(process.env.SUITE_LIMIT);
+const limit = Number(process.env.SUITE_LIMIT) || 0;
 if (limit > 0) setTimeout(() => stopWith(`the limit of ${limit} s (SUITE_LIMIT) passed`, 124), Math.max(0, limit * 1000 - (Date.now() - startedAt)));
 const code = await new Promise(resolve => start([suite, ...suiteArgs], env, d => { output += d; appendFileSync(outFile, d); }).on('exit', c => resolve(c ?? 1)));
 stop();
