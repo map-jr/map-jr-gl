@@ -1,8 +1,8 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, Transform, projectionOf, type TileID, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
-import {encodePNG, shadeTile} from './server/hillshade.ts';
+import {encodePNG, shadeTile, tileImage} from './server/hillshade.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
@@ -670,7 +670,12 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             const png = (it: RenderItem<TileIR | TileImage>) => {
                 const t = it.tile as unknown as ElevationTile;
                 let one = pngs.get(t);
-                if (!one) pngs.set(t, one = encodePNG(t.width, t.height, shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!)).then(b => base64(b, 'image/png')));
+                if (!one) {
+                    // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view, 1 by
+                    // default: a tile of 256 pixels on 256 pixels of the view with `simplify: 2` gives an image of 128 pixels.
+                    const f = Math.max(1, Math.round((L.ssr?.simplify ?? 1) * t.width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z)))), img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!), t.width, t.height, f);
+                    pngs.set(t, one = encodePNG(img.width, img.height, img.data).then(b => base64(b, 'image/png')));
+                }
                 return one;
             };
             items.set(HILLSHADE + L.id, await Promise.all(list.map(async it => ({...it, tile: {href: await png(it)}}))));

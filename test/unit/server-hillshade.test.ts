@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {deflateSync, inflateSync} from 'node:zlib';
 import {renderToSVG} from '../../src/server.ts';
-import {shadeTile, encodePNG} from '../../src/server/hillshade.ts';
+import {shadeTile, encodePNG, tileImage} from '../../src/server/hillshade.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {MERCATOR} from '../../src/geo/geo.ts';
 import {decodePNG} from '../../src/server/webp.ts';
@@ -52,6 +52,8 @@ function readPNG(b: Uint8Array) {
 // An elevation tile (terrarium) of a plane that rises by `rise` meters for each pixel to the east.
 const terrarium = (e: number) => { const v = e + 32768; return [Math.floor(v / 256), Math.floor(v) % 256, Math.round(v % 1 * 256) % 256]; };
 const plane = (rise: number, size = 16) => { const px = new Uint8Array(size * size * 4); for (let k = 0; k < size * size; k++) px.set([...terrarium(1000 + rise * (k % size)), 255], k * 4); return px; };
+/** The image of a tile of 16 pixels, shaded at one pixel for each pixel. */
+const shade = (...a: Parameters<typeof shadeTile>) => tileImage(shadeTile(...a), 16, 16, 1).data;
 const layer = (paint: object = {}) => compileLayer({id: 'h', type: 'hillshade', source: 'dem', paint} as any)!;
 
 /** The color of the method `standard` of the map's shader for the slope `dx` of a plane that rises to the east, with the defaults. */
@@ -70,30 +72,30 @@ function standard(dx: number, z: number, y: number, row: number, size: number) {
 
 test('a plane of the elevation tile is shaded as the shader of the map shades it', () => {
     for (const [z, y, rise] of [[12, 1500, 300], [12, 1500, -200], [8, 90, 2000], [5, 11, 2000]]) {
-        const px = shadeTile(layer(), z, 0, MERCATOR, z, y, 16, 16, plane(rise), 'terrarium');
+        const px = shade(layer(), z, 0, MERCATOR, z, y, 16, 16, plane(rise), 'terrarium');
         for (const [i, j] of [[5, 2], [8, 8], [10, 13]]) {
             const want = standard(rise, z, y, j, 16), q = (j * 16 + i) * 4;
-            assert.ok(Math.abs(px[q + 3] - want.alpha) <= 3, `alpha at ${z}/${y} ${i},${j}: ${px[q + 3]}, the map ${want.alpha}`);
-            assert.ok(Math.abs(px[q] - want.gray) <= 3 && px[q] === px[q + 1] && px[q] === px[q + 2], `gray at ${z}/${y} ${i},${j}: ${px[q]}, the map ${want.gray}`);
+            assert.ok(Math.abs(px[q + 3] - want.alpha) <= 5, `alpha at ${z}/${y} ${i},${j}: ${px[q + 3]}, the map ${want.alpha}`);
+            assert.ok(Math.abs(px[q] - want.gray) <= 5 && px[q] === px[q + 1] && px[q] === px[q + 2], `gray at ${z}/${y} ${i},${j}: ${px[q]}, the map ${want.gray}`);
         }
     }
     // Flat ground has no shade, and a steeper slope is darker or lighter by the side that faces the light.
-    assert.equal(shadeTile(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(0), 'terrarium')[8 * 64 + 35], 0);
+    assert.equal(shade(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(0), 'terrarium')[8 * 64 + 35], 0);
     // The light comes from the north-west at 335 degrees: a plane that rises to the east faces it, and one that rises to the west turns away.
-    const east = shadeTile(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(300), 'terrarium'), west = shadeTile(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(-300), 'terrarium');
+    const east = shade(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(300), 'terrarium'), west = shade(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(-300), 'terrarium');
     assert.ok(east[8 * 64 + 32] > west[8 * 64 + 32], `${east[8 * 64 + 32]} ${west[8 * 64 + 32]}`);
     // `hillshade-illumination-anchor: viewport` turns the light with the bearing, and `map` does not.
-    const turned = (anchor: string) => shadeTile(layer({'hillshade-illumination-anchor': anchor}), 12, 180, MERCATOR, 12, 1500, 16, 16, plane(300), 'terrarium')[8 * 64 + 32];
+    const turned = (anchor: string) => shade(layer({'hillshade-illumination-anchor': anchor}), 12, 180, MERCATOR, 12, 1500, 16, 16, plane(300), 'terrarium')[8 * 64 + 32];
     assert.equal(turned('map'), east[8 * 64 + 32]);
     assert.equal(turned('viewport'), west[8 * 64 + 32]);
 });
 
 test('the PNG image has the pixels of the shading, gray with alpha when every pixel is gray', async () => {
-    const gray = shadeTile(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(300), 'terrarium');
+    const gray = shade(layer(), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(300), 'terrarium');
     const one = await encodePNG(16, 16, gray);
     assert.equal(one[25], 4);
     assert.deepEqual(readPNG(one).data, gray);
-    const colored = shadeTile(layer({'hillshade-highlight-color': '#ff0', 'hillshade-shadow-color': '#00f', 'hillshade-method': 'multidirectional'}), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(-300), 'terrarium');
+    const colored = shade(layer({'hillshade-highlight-color': '#ff0', 'hillshade-shadow-color': '#00f', 'hillshade-method': 'multidirectional'}), 12, 0, MERCATOR, 12, 1500, 16, 16, plane(-300), 'terrarium');
     const two = await encodePNG(16, 16, colored);
     assert.equal(two[25], 6);
     assert.deepEqual(readPNG(two).data, colored);
@@ -124,7 +126,7 @@ test('a hillshade layer is drawn as an image for each elevation tile, without th
     const pngs = images(svg);
     assert.equal(pngs.length, 2);
     // The image of a tile is the shading of its pixels at the zoom of the view.
-    const shaded = shadeTile(layer(), 10, 0, MERCATOR, 11, 728, 16, 16, (await decodePNG(tile)).data, 'terrarium');
+    const shaded = shade(layer(), 10, 0, MERCATOR, 11, 728, 16, 16, (await decodePNG(tile)).data, 'terrarium');
     assert.deepEqual(readPNG(new Uint8Array(pngs[0])).data, shaded);
     assert.match(svg, /<g data-layer="hills">/);
 });
@@ -155,4 +157,25 @@ test('an elevation tile of a hillshade follows the rule of a raster tile: 404 is
     const missing = await renderToSVG({...view, style: hills, fetch: (async () => new Response(null, {status: 404})) as typeof fetch} as any);
     assert.equal(images(missing.svg).length, 0);
     await assert.rejects(renderToSVG({...view, style: hills, fetch: (async () => new Response('no', {status: 500})) as typeof fetch} as any), /E1163/);
+});
+
+test('"simplify" of a hillshade layer is the size of a shaded pixel in pixels of the view, and the edges of the image stay those of the tile', async () => {
+    const big = png(256, 256, (x, y) => terrarium(1000 + 30 * Math.sin(x / 9) + 20 * Math.cos(y / 7)));
+    const sized = async (simplify?: number) => {
+        const out = await renderToSVG({...view, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), ...simplify && {overrides: {hills: {simplify}}}, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any);
+        return images(out.svg).map(b => readPNG(new Uint8Array(b)));
+    };
+    // (A tile of zoom 11 covers 256 pixels of the view at zoom 10.)
+    const [one] = await sized(), [four] = await sized(4);
+    assert.equal(one.w, 256);
+    assert.equal(four.w, 64);
+    assert.ok(four.data.length * 8 < one.data.length);
+    // Each pixel is the mean of a square of 4 by 4 pixels of the tile, so the image ends where the tile ends.
+    const full = shadeTile(layer(), 10, 0, MERCATOR, 11, 728, 256, 256, (await decodePNG(big)).data, 'terrarium');
+    assert.deepEqual(tileImage(full, 256, 256, 4).data, four.data);
+});
+
+test('"hidden" in overrides leaves a hillshade layer out with no request and no warning', async () => {
+    const {svg, told, urls} = await render({style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), overrides: {hills: {hidden: true}}});
+    assert.deepEqual([told, urls, images(svg).length], [[], [], 0]);
 });

@@ -9,15 +9,12 @@ import type {CompiledLayer} from '../style/style.ts';
 import type {Proj} from '../geo/geo.ts';
 
 const PI = Math.PI, clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v;
-// A channel (0 to 1) in steps of 4 of 255 (64 values), which a viewer cannot tell from 8 bits under a hillshade, and which the
-// PNG compresses to about 70% of the size of 8 bits.
-const six = (v: number) => Math.min(255, Math.round(v * 63.75) * 4);
 
 /**
- * The pixels (RGBA, not premultiplied) of the `hillshade` layer `L` on the elevation tile `z/y` (`w` by `h` RGBA pixels in
+ * The pixels (RGBA, premultiplied, 0 to 1) of the `hillshade` layer `L` on the elevation tile `z/y` (`w` by `h` RGBA pixels in
  * `px`), at the zoom `zoom` and the bearing `bearing` (degrees) of the view.
  */
-export function shadeTile(L: CompiledLayer, zoom: number, bearing: number, P: Proj, z: number, y: number, w: number, h: number, px: Uint8Array, encoding: DemEncoding): Uint8Array {
+export function shadeTile(L: CompiledLayer, zoom: number, bearing: number, P: Proj, z: number, y: number, w: number, h: number, px: Uint8Array, encoding: DemEncoding): Float32Array {
     const e = new Float32Array(w * h);
     for (let k = 0; k < w * h; k++) e[k] = decodeElevation(px, k * 4, encoding);
     // (The slopes are those of the image without a border, as in the map: a pixel past the edge repeats the edge.)
@@ -30,7 +27,7 @@ export function shadeTile(L: CompiledLayer, zoom: number, bearing: number, P: Pr
     const sh = lt.shadow, hi = lt.highlight, o = [0, 0, 0, 0];
     // The slope is kept in 8 bits, as in the texture of the map (flat ground is 128/255).
     const byte = (v: number) => (Math.round(clamp(v / 8 + 128 / 255, 0, 1) * 255) - 128) / 255 * 8;
-    const out = new Uint8Array(w * h * 4);
+    const out = new Float32Array(w * h * 4);
     for (let j = 0; j < h; j++) {
         const cos = Math.cos((top - bottom) * (1 - (j + 0.5) / h) * PI / 180 + bottom * PI / 180);
         for (let i = 0; i < w; i++) {
@@ -57,11 +54,31 @@ export function shadeTile(L: CompiledLayer, zoom: number, bearing: number, P: Pr
                 for (let m = 0; m < 4; m++) o[m] = accent[m] * (1 - Math.cos(scaled)) * fade * (1 - sa) + (sh[m] + (hi[m] - sh[m]) * shade) * Math.sin(scaled) * fade;
             }
             const alpha = clamp(o[3], 0, 1), q = (j * w + i) * 4;
-            for (let m = 0; m < 3; m++) out[q + m] = alpha > 0 ? six(clamp(o[m], 0, alpha) / alpha) : 0;
-            out[q + 3] = six(alpha);
+            for (let m = 0; m < 3; m++) out[q + m] = clamp(o[m], 0, alpha);
+            out[q + 3] = alpha;
         }
     }
     return out;
+}
+
+/**
+ * The image of a shaded tile (`shadeTile`, `w` by `h`) with `f` by `f` of its pixels in each pixel, as their mean, so that
+ * the edges of the image stay those of the tile; the SVG scales it up with smoothing. The channels (not premultiplied)
+ * are rounded to steps of 8 of 255 (32 levels), which changes a pixel by at most 4 of 255 and makes the PNG about 20%
+ * smaller than 64 levels.
+ */
+export function tileImage(o: Float32Array, w: number, h: number, f: number): {width: number; height: number; data: Uint8Array} {
+    const W = Math.ceil(w / f), H = Math.ceil(h / f), data = new Uint8Array(W * H * 4), sum = [0, 0, 0, 0];
+    const round = (v: number) => Math.min(255, Math.round(v * 31.875) * 8);
+    for (let J = 0; J < H; J++) for (let I = 0; I < W; I++) {
+        let n = 0;
+        sum.fill(0);
+        for (let j = J * f; j < Math.min(h, J * f + f); j++) for (let i = I * f; i < Math.min(w, I * f + f); i++, n++) for (let m = 0; m < 4; m++) sum[m] += o[(j * w + i) * 4 + m];
+        const a = sum[3] / n, q = (J * W + I) * 4;
+        for (let m = 0; m < 3; m++) data[q + m] = a > 0 ? round(sum[m] / n / a) : 0;
+        data[q + 3] = round(a);
+    }
+    return {width: W, height: H, data};
 }
 
 let crcs: Int32Array | undefined;
