@@ -107,8 +107,8 @@ function addCache(nuxt: any, cache: unknown) {
         `import {defineNuxtPlugin} from '#app';\nexport default defineNuxtPlugin(app => { const f = app.ssrContext?.event?.context.mapJrFetch; if (f) app.vueApp.provide('map-jr-gl:fetch', f); });\n`});
     nuxt.hook('nitro:config', (config: any) => {
         // A mount that the application has not set up gets a bounded LRU in memory (the driver of unstorage, which Nitro resolves).
-        const storage = config.storage ||= {};
-        if (!storage[o.base as string] && !config.devStorage?.[o.base as string]) storage[o.base as string] = {driver: 'lru-cache', maxSize: 64 * 1024 * 1024};
+        // (A mount of `devStorage` replaces it in `nuxt dev`.)
+        (config.storage ||= {})[o.base as string] ||= {driver: 'lru-cache', maxSize: 64 * 1024 * 1024};
         (config.virtual ||= {})[CACHE_OPTIONS] = `export default ${JSON.stringify(o)};`;
         (config.plugins ||= []).push(file);
         // (Bundled into the server, so that it imports the runtime of Nitro that the server has.)

@@ -174,10 +174,11 @@ options of `defineCachedFunction` of Nitro:
 | `base` | string | `'map-jr'` | The storage mount of Nitro that keeps the responses. |
 | `tiles` | boolean | `false` | Whether the cache also keeps the tiles. |
 
-- **The store.** When the application has no mount with the name of `base` in `nitro.storage` (or `nitro.devStorage`
-  for `nuxt dev`), the module mounts a cache in memory there: the `lru-cache` driver of unstorage, which keeps at most
-  64 MiB and drops the responses that were used least recently. Each process of the server, and each instance of a
-  Worker, then has a cache of its own. Mount a shared store, such as Redis, under that name to share the cache:
+- **The store.** When the application has no mount with the name of `base` in `nitro.storage`, the module mounts a
+  cache in memory there: the `lru-cache` driver of unstorage, which keeps at most 64 MiB and drops the responses that
+  were used least recently. Each process of the server, and each instance of a Worker, then has a cache of its own. A
+  mount of `nitro.devStorage` replaces it in `nuxt dev`. Mount a shared store, such as Redis, under that name to share
+  the cache:
 
   ```ts
   // nuxt.config.ts

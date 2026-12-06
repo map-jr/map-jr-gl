@@ -51,11 +51,56 @@ test('options of the module, such as the key mapJr of nuxt.config, give one warn
     console.warn = (...args: unknown[]) => { seen.push(args.join(' ')); };
     try {
         mod.setup({}, {options: {}, hook});
+        mod.setup({cache: false}, {options: {}, hook});
         assert.equal(seen.length, 0);
         mod.setup({style: 'x'}, {options: {}, hook});
     } finally { console.warn = warn; }
     assert.equal(seen.length, 1);
-    assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has no options, so it ignores "style"\./);
+    assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has only the option "cache", so it ignores "style"\./);
+});
+
+/** Runs the setup of the module with `options`, and returns the warnings, the plugins of the Vue app and the Nitro config. */
+const withCache = (options: Record<string, unknown>, config: any = {}) => {
+    const warn = console.warn, warnings: string[] = [], fns: Function[] = [], plugins = calls.plugins.length;
+    console.warn = (...args: unknown[]) => { warnings.push(args.join(' ')); };
+    try { mod.setup(options, {options: {}, hook: (name: string, fn: Function) => { if (name === 'nitro:config') fns.push(fn); }}); } finally { console.warn = warn; }
+    for (const fn of fns) fn(config);
+    return {warnings, plugins: calls.plugins.slice(plugins), config};
+};
+
+test('cache: off by default; with true, a Nitro plugin, a server plugin of the Vue app and an LRU on the base "map-jr" (#3393)', () => {
+    const off = withCache({});
+    assert.equal(off.plugins.length, 0);
+    assert.equal(off.config.plugins, undefined);
+    const {warnings, plugins, config} = withCache({cache: true});
+    assert.deepEqual(warnings, []);
+    assert.equal(plugins.length, 1);
+    assert.equal(plugins[0].mode, 'server');
+    assert.match(plugins[0].getContents(), /app\.vueApp\.provide\('map-jr-gl:fetch', f\)/);
+    assert.equal(config.plugins.length, 1);
+    assert.match(config.plugins[0], /nuxt-cache\.js$/);
+    assert.ok(config.externals.inline.includes(config.plugins[0]));
+    assert.deepEqual(config.storage['map-jr'], {driver: 'lru-cache', maxSize: 64 * 1024 * 1024});
+    assert.equal(config.virtual['#map-jr-gl/cache-options'], 'export default {"maxAge":3600,"swr":true,"base":"map-jr","tiles":false};');
+});
+
+test('cache: the options take the names of Nitro, and a mount of the application is kept (#3393)', () => {
+    const redis = {driver: 'redis', url: 'redis://localhost:6379'};
+    const {config} = withCache({cache: {maxAge: 60, swr: false, base: 'maps', tiles: true}}, {storage: {maps: redis}});
+    assert.equal(config.storage.maps, redis);
+    assert.equal(config.virtual['#map-jr-gl/cache-options'], 'export default {"maxAge":60,"swr":false,"base":"maps","tiles":true};');
+    // (A mount of `devStorage` applies in `nuxt dev` only, so the build for production still gets the LRU.)
+    assert.equal(withCache({cache: {base: 'maps'}}, {devStorage: {maps: redis}}).config.storage.maps.driver, 'lru-cache');
+});
+
+test('cache: a value that the module does not take turns the cache off with a warning (#3393)', () => {
+    for (const [cache, option, given] of [['yes', 'cache', '"yes"'], [{maxAge: 0}, 'cache.maxAge', '0'], [{base: ''}, 'cache.base', '""'], [{ttl: 60}, 'cache.ttl', '60'], [{swr: 'no'}, 'cache.swr', '"no"']] as const) {
+        const {warnings, plugins, config} = withCache({cache});
+        assert.equal(warnings.length, 1, option);
+        assert.ok(warnings[0].startsWith(`[map-jr-gl] E13393 nuxt.config: the option "${option}" of the module @map-jr/map-jr-gl/nuxt is ${given}, so the module does not cache.`), warnings[0]);
+        assert.equal(plugins.length, 0);
+        assert.equal(config.plugins, undefined);
+    }
 });
 
 test('the production file dist/nuxt.js prints the short form of the warning in Node (#2148)', async () => {
