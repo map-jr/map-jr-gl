@@ -1021,7 +1021,7 @@ export interface ImageOptionsBase extends Omit<RenderOptionsBase, 'inlineImages'
      */
     pixelRatio?: number;
 }
-/** The result of `renderToImage`: the bytes of the image, its MIME type (`image/jpeg` and others), and the URLs of the tiles. */
+/** The result of `renderToImage`: the bytes of the image, its MIME type (`image/jpeg` and others), the URLs of the tiles and the credits. */
 export interface ImageResult {
     /** The bytes of the image, in the format of `format`. */
     image: Uint8Array;
@@ -1029,6 +1029,8 @@ export interface ImageResult {
     contentType: string;
     /** The URLs of the tiles that the render used, as in `RenderResult`. */
     tiles: string[];
+    /** The credits of the sources that a visible layer uses at the zoom of the view, as HTML, as in `RenderResult`. Show them with the image. */
+    attribution: string[];
 }
 
 // The warning about `inlineImages` in `renderToImage` is shown once per process; it holds no state of a map.
@@ -1045,7 +1047,7 @@ export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
     }
     const inner = {highDensity: (o.pixelRatio ?? 1) > 1, ...o, inlineImages: true};
     checkedOptions.add(inner);
-    const {svg, tiles} = await renderToSVG(inner);
+    const {svg, tiles, attribution} = await renderToSVG(inner);
     const format = o.format ?? 'jpeg', ratio = o.pixelRatio ?? 1;
     // (Takumi 2.20 cannot take the images of an inline SVG by key: its option `images` serves `<img>` elements only, so the raster
     // tiles stay `data:` URLs (#3354).)
@@ -1054,6 +1056,6 @@ export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
         width: o.width * ratio, height: o.height * ratio, format, devicePixelRatio: ratio, // output size is in device pixels
         ...(format === 'png' ? {} : {quality: o.quality ?? 75}),
     });
-    return {image, contentType: 'image/' + format, tiles};
+    return {image, contentType: 'image/' + format, tiles, attribution};
 }
 
