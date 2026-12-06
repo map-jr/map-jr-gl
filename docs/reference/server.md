@@ -527,10 +527,14 @@ labels of the first view are where the map draws them when it takes over. These 
 | Part | What the render shows |
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
-| Lines | A line has one width, which the pitch foreshortens as in the map, taken at the mean of the line on the screen. The map draws it thinner farther from the camera. Dashes have one length in pixels. |
+| Lines | The width of a line changes in steps of about 9%, where the map changes it smoothly. A line with `line-gradient` has one width (see below the table). |
 | Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch. For 3D terrain, see below. |
-| Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
+
+The server renderer draws a line of a view with pitch in pieces, and it foreshortens the width of each piece as the map
+does, so the line is thinner farther from the camera. The dashes lie on the ground as in the map, with one length in pixels
+for each piece. A line with `line-gradient` has one width, the mean width of the line on the screen, and its dashes have one
+length. A circle with `circle-pitch-alignment: map` lies on the ground as an ellipse, as in the map.
 
 A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`). On the globe it draws the atmosphere and no sky (see [The globe](#the-globe)).
 

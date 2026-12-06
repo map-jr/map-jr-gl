@@ -78,7 +78,9 @@ test('renderToSVG cuts a line of a tilted view at the near plane, and draws the 
     // The ground ends at the horizon, which is the camera distance times cot(pitch) above the center of the screen.
     const cot = 1 / Math.tan(view.pitch * Math.PI / 180), bottom = tr.height / 2 + 9 * tr.cameraDistance * cot + 1, horizon = tr.height / 2 - tr.cameraDistance * cot;
     for (const [x, y] of all.flat()) assert.ok(Math.abs(x) < 20 * view.height && y > horizon && y < bottom, `a point of the line at ${x}, ${y}`);
-    assert.ok(all.flat().some(([, y]) => y > bottom - 2), 'the line reaches the near plane');
+    // (The line is drawn in pieces by its width (#2570), and a piece that is wholly below the image is left out, so the line
+    // reaches past the bottom of the image and not to the near plane.)
+    assert.ok(all.flat().some(([, y]) => y > view.height), 'the line reaches past the bottom of the image');
     // The point of the line at the latitude of the center of the view is on the drawn line.
     const [cx, cy] = tr.project(0.001, 0);
     assert.ok(all.some(line => line.some((p, i) => i && distance(line[i - 1], p, [cx, cy]) < 1)), `the line goes through ${cx}, ${cy}`);
