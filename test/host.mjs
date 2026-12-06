@@ -7317,6 +7317,33 @@ for (const renderer of ['worker', 'main']) {
         check('configure({tileWorkers}) with another count while tile workers exist warns once, the same count does not warn, and a call with another workerUrl does not warn (#1252)', r.warns.length === 1 && r.other === 0, JSON.stringify(r));
     } finally { await page.close(); }
 }
+// #3064: a tileWorkers that is not a positive integer warns once in the development build and the map uses the default count.
+{
+    const page = await browser.newPage();
+    try {
+        await page.route(`${origin}/blank-page`, r => r.fulfill({contentType: 'text/html', body: '<!doctype html><title>blank</title><body></body>'}));
+        await page.goto(`${origin}/blank-page`);
+        const r = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.dev.js'), wait = ms => new Promise(r => setTimeout(r, ms));
+            const warns = [], warn = console.warn;
+            console.warn = (...a) => { warns.push(String(a[0])); };
+            const style = await (await fetch('/style.json')).json(), out = {};
+            for (const v of [NaN, 0, -1, 2.5]) {
+                warns.length = 0;
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+                const host = lib.createMap(el, {style, renderer: 'main', attribution: false, tileWorkers: v});
+                for (let i = 0; i < 200 && !host.state.get().loaded; i++) await wait(50);
+                out[String(v)] = {loaded: !!host.state.get().loaded, warns: warns.filter(w => w.includes('tileWorkers')).length};
+                host.destroy(); el.remove();
+            }
+            warns.length = 0; lib.configure({tileWorkers: NaN}); out.configure = warns.filter(w => w.includes('E3064')).length;
+            lib.configure({tileWorkers: undefined});
+            console.warn = warn;
+            return out;
+        });
+        check('tileWorkers NaN, 0, -1 and 2.5 each give one message that names tileWorkers and the map loads (#3064)', Object.entries(r).every(([k, v]) => k === 'configure' ? v === 1 : v.loaded && v.warns === 1), JSON.stringify(r));
+    } finally { await page.close(); }
+}
 // #2998: the tile workers live 3 s after the last map was removed, so that a map created in that time takes them and
 // starts no worker. A pool that a map with another worker URL or count replaces ends at once.
 {
