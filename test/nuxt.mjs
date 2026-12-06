@@ -3,6 +3,8 @@
 // The package is installed from the tarball that `pnpm pack` writes, so that the check reads the files that npm would publish.
 // The application is in a folder outside the repository, so that it finds only the packages that it installs: the check of
 // a missing package of Takumi needs that (#3392).
+// It builds the application again with the cache of the server render on, and with a store of the cache that fails (#3393),
+// and counts the requests of the render at a local server.
 // Then it builds the same application with the Nitro preset `cloudflare-module` and runs its server in workerd (Miniflare).
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -25,7 +27,63 @@ const compare = (a, b) => {
     return {differ, dark, size: pa.width === pb.width && pa.height === pb.height};
 };
 const describe = (res, body) => `${res.status} ${res.headers.get('content-type')} ${body.length} bytes ${res.ok ? '' : body.toString().slice(0, 300)}`;
-const run = (cmd, args, cwd) => execFileSync(cmd, args, {cwd, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 480000});
+const run = (cmd, args, cwd, env = process.env) => execFileSync(cmd, args, {cwd, env, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', timeout: 480000});
+
+// The local server of the style and the tiles of the page /ssr-remote. It counts the requests of each path. The style
+// answers after 250 ms, as a style from another host can.
+// The style /labels.json has a TileJSON file, glyphs, a sprite and tiles with a label at each corner (#3394).
+const counts = {};
+const varint = n => { const b = []; while (n > 127) { b.push((n & 127) | 128); n >>>= 7; } b.push(n); return b; };
+const field = (n, bytes) => [...varint(n << 3 | 2), ...varint(bytes.length), ...bytes], utf8 = s => [...Buffer.from(s)];
+const labelTile = Buffer.from(field(3, [...field(1, utf8('place')), ...[[200, 200], [3900, 200], [200, 3900], [3900, 3900]].flatMap(([x, y]) => field(2, [...field(2, [0, 0]), 24, 1, ...field(4, [9, ...varint(2 * x), ...varint(2 * y)])])),
+    ...field(3, utf8('name')), ...field(4, field(1, utf8('Alpha'))), 40, ...varint(4096), 120, 2]));
+const fixture = createServer((req, res) => {
+    const at = req.url.startsWith('/tiles/') ? '/tiles' : req.url, o = `http://127.0.0.1:${fixture.address().port}`;
+    counts[at] = (counts[at] ?? 0) + 1;
+    if (at === '/tiles') return req.url.endsWith('?labels') ? res.writeHead(200).end(labelTile) : res.writeHead(204).end();
+    if (at === '/labels.json') return res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({version: 8, glyphs: `${o}/fonts/{fontstack}/{range}.pbf`, sprite: `${o}/sprite`,
+        sources: {t: {type: 'vector', url: `${o}/tilejson`}},
+        layers: [{id: 'names', type: 'symbol', source: 't', 'source-layer': 'place', layout: {'text-field': ['get', 'name'], 'text-font': ['Open Sans Semibold']}}]}));
+    if (at === '/tilejson') return res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({tiles: [`${o}/tiles/{z}/{x}/{y}.pbf?labels`], maxzoom: 14}));
+    if (at === '/sprite.json') return res.writeHead(200, {'content-type': 'application/json'}).end('{}');
+    if (at !== '/style.json') return res.writeHead(404).end();
+    setTimeout(() => res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({version: 8,
+        sources: {t: {type: 'vector', tiles: [`http://127.0.0.1:${fixture.address().port}/tiles/{z}/{x}/{y}.pbf`], maxzoom: 14}},
+        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#2f7fd1'}}, {id: 'land', type: 'fill', source: 't', 'source-layer': 'land'}]})), 250);
+});
+await new Promise(r => fixture.listen(0, '127.0.0.1', r));
+const styleUrl = `http://127.0.0.1:${fixture.address().port}/style.json`;
+/** Requests the page /ssr-remote twice, and returns the requests of the style and of the tiles at the local server, and the times. */
+const renderTwice = async origin => {
+    for (const k in counts) delete counts[k];
+    const times = [];
+    let svg = true;
+    for (let i = 0; i < 2; i++) {
+        const t = performance.now(), text = await fetch(`${origin}/ssr-remote?style=${encodeURIComponent(styleUrl)}`).then(r => r.text());
+        times.push(Math.round(performance.now() - t));
+        svg &&= text.includes('data-map-jr-ssr') && text.includes('<svg');
+    }
+    return {style: counts['/style.json'] ?? 0, tiles: counts['/tiles'] ?? 0, times, svg};
+};
+/** Requests the page /ssr-tiles once with the style `style`, and returns the preload links of its head, the tiles that the server requested, and the number of tiles that the event `tiles` gave. */
+const tileLinks = async (origin, style = styleUrl) => {
+    delete counts['/tiles'];
+    const html = await fetch(`${origin}/ssr-tiles?style=${encodeURIComponent(style)}`).then(r => r.text());
+    const links = [...html.matchAll(/<link[^>]*>/g)].map(m => m[0]).filter(l => /rel="preload"/.test(l));
+    return {links, requested: counts['/tiles'] ?? 0, event: Number(/<meta name="map-jr-tiles" content="(\d+)"/.exec(html)?.[1]), svg: html.includes('data-map-jr-ssr')};
+};
+/** Builds the application with the environment `env`, starts its server and waits until it answers. */
+const start = async env => {
+    run('npx', ['nuxt', 'build'], app, {...process.env, ...env});
+    const port = 3000 + Math.floor(Math.random() * 2000);
+    const child = spawn('node', ['.output/server/index.mjs'], {cwd: app, env: {...process.env, PORT: String(port), HOST: '127.0.0.1'}, stdio: ['ignore', 'pipe', 'pipe']});
+    let output = '';
+    child.stdout.on('data', d => { output += d; });
+    child.stderr.on('data', d => { output += d; });
+    const origin = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 60 && !await fetch(origin + '/').then(r => r.ok, () => false); i++) await new Promise(r => setTimeout(r, 500));
+    return {origin, output: () => output, stop: () => child.kill()};
+};
 
 run('pnpm', ['pack', '--pack-destination', work], root);
 const tarball = path.join(work, readdirSync(work).find(f => f.endsWith('.tgz')));
@@ -43,18 +101,18 @@ for (const weight of [400, 700]) cpSync(path.join(app, `node_modules/@fontsource
 }
 
 // The style and the one vector tile of the page /image (<MapJrImage>, #3395): the server render fetches them from here, not from the internet.
-const fixture = createServer((req, res) => {
+const imageFixture = createServer((req, res) => {
     if (req.url === '/style.json') {
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({version: 8, sources: {t: {type: 'vector', tiles: [`http://127.0.0.1:${fixture.address().port}/tiles/{z}/{x}/{y}.pbf`], minzoom: 14, maxzoom: 14,
+        res.end(JSON.stringify({version: 8, sources: {t: {type: 'vector', tiles: [`http://127.0.0.1:${imageFixture.address().port}/tiles/{z}/{x}/{y}.pbf`], minzoom: 14, maxzoom: 14,
             attribution: '© <a href="https://example.com/tiles">Fixture tiles</a><script>alert(1)</script>'}},
         layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f2efe9'}}, {id: 'water', type: 'fill', source: 't', 'source-layer': 'water', paint: {'fill-color': '#4a90d9'}},
             {id: 'roads', type: 'line', source: 't', 'source-layer': 'transportation', paint: {'line-color': '#c33', 'line-width': 2}}]}));
     } else if (req.url === '/tiles/14/4823/6160.pbf') res.end(readFileSync(path.join(root, 'test/fixtures/14-4823-6160.pbf')));
     else { res.statusCode = 404; res.end(); }
 });
-await new Promise(r => fixture.listen(0, '127.0.0.1', r));
-const fixtureEnv = {...process.env, NUXT_PUBLIC_FIXTURE: `http://127.0.0.1:${fixture.address().port}`};
+await new Promise(r => imageFixture.listen(0, '127.0.0.1', r));
+const fixtureEnv = {...process.env, NUXT_PUBLIC_FIXTURE: `http://127.0.0.1:${imageFixture.address().port}`};
 
 // The pages must not bring the server renderer, Takumi or the Nitro plugin of the images to the browser (#3395).
 {
@@ -169,11 +227,70 @@ try {
         check('MapJrImage browser: no error and no hydration warning', errors.length === 0, errors.join(' | '));
         await page.close();
     }
+    // Without the option `cache`, each render requests the style and the tiles again.
+    const off = await renderTwice(origin);
+    check('cache off: the page /ssr-remote has the SVG of the first view', off.svg);
+    check('cache off: each of two renders requests the style', off.style === 2, `${off.style} requests of the style, ${off.tiles} of tiles; render ${off.times.join(' ms, ')} ms`);
+    {
+        const t = await tileLinks(origin);
+        check('preload off: the page has no preload link', t.svg && t.links.length === 0, JSON.stringify(t.links));
+        check('preload off: the event `tiles` gives one URL for each tile that the server requested', t.requested > 0 && t.event === t.requested, `${t.event} in the event, ${t.requested} requested`);
+    }
 } catch (e) {
     check('run', false, e.stack);
 } finally {
     await browser?.close();
     server.kill();
+}
+
+// The cache of the server render (#3393). With `cache: true`, the second render takes the style from the LRU that the module
+// mounts, and requests the tiles again, because `tiles` is false.
+for (const [env, name] of [['on', 'cache on'], ['broken', 'cache with a store that fails']]) {
+    let served;
+    try {
+        served = await start({MAP_JR_CACHE: env});
+        const on = await renderTwice(served.origin), detail = `${on.style} requests of the style, ${on.tiles} of tiles; render ${on.times.join(' ms, ')} ms`;
+        check(`${name}: the page /ssr-remote has the SVG of the first view`, on.svg, served.output().slice(-500));
+        if (env === 'on') {
+            check('cache on: the second render makes no request for the style', on.style === 1, detail);
+            check('cache on: the second render requests the tiles again (tiles: false)', on.tiles > 0 && on.tiles % 2 === 0, detail);
+            const client = path.join(app, '.output/public/_nuxt'), files = readdirSync(client, {recursive: true}).filter(f => f.endsWith('.js'));
+            check('cache on: the client bundle has no code of the cache', files.length > 0 && !files.some(f => /mapJrFetch|map-jr-gl:fetch/.test(readFileSync(path.join(client, f), 'latin1'))), `${files.length} files`);
+        } else {
+            const warnings = served.output().match(/\[map-jr-gl\] E3393 /g) ?? [];
+            check('cache with a store that fails: each render requests the style', on.style === 2, detail);
+            check('cache with a store that fails: the server warns once', warnings.length === 1, `${warnings.length} warnings: ${served.output().slice(-500)}`);
+        }
+    } catch (e) {
+        check(name, false, e.stack);
+    } finally {
+        served?.stop();
+    }
+}
+
+// The preload links of the first view (#3394): one link for each tile that the server render requested, each glyph file and each file of the sprite.
+{
+    let served;
+    try {
+        served = await start({MAP_JR_PRELOAD: '1'});
+        const t = await tileLinks(served.origin);
+        check('preload on: one preload link for each tile of the first view', t.svg && t.requested > 0 && t.links.length === t.requested, `${t.links.length} links, ${t.requested} tiles requested: ${t.links[0]}`);
+        check('preload on: each link has as="fetch" and crossorigin and the URL of a tile', t.links.every(l => /as="fetch"/.test(l) && /crossorigin/.test(l) && /href="http:\/\/127\.0\.0\.1:\d+\/tiles\/\d+\/\d+\/\d+\.pbf"/.test(l)), t.links[0]);
+        // The style /labels.json: a link for each tile, for the glyph file of the labels and for each file of the sprite, with a media query for its pixel ratio.
+        const l = await tileLinks(served.origin, styleUrl.replace('style.json', 'labels.json')), o = styleUrl.replace('/style.json', '');
+        const tilesOf = l.links.filter(k => k.includes('/tiles/')), href = k => /href="([^"]*)"/.exec(k)?.[1].replaceAll('&amp;', '&');
+        check('preload on: with glyphs and a sprite, one link for each tile', l.svg && l.requested > 0 && tilesOf.length === l.requested, `${tilesOf.length} links, ${l.requested} tiles requested`);
+        check('preload on: a link for the glyph file of the labels', l.links.some(k => href(k) === `${o}/fonts/Open%20Sans%20Semibold/0-255.pbf` && /as="fetch"/.test(k) && /crossorigin/.test(k)), l.links.join(' '));
+        const sprite = l.links.filter(k => href(k).includes('/sprite')).map(k => `${href(k).slice(o.length)} ${/media="([^"]*)"/.exec(k)?.[1]}`).sort();
+        check('preload on: a link for each file of the sprite, with the media query of its pixel ratio', JSON.stringify(sprite) === JSON.stringify(['/sprite.json (max-resolution: 1dppx)', '/sprite.png (max-resolution: 1dppx)', '/sprite@2x.json (min-resolution: 1.01dppx)', '/sprite@2x.png (min-resolution: 1.01dppx)']), sprite.join(', '));
+        check('preload on: no link for the style or the TileJSON file', !l.links.some(k => /labels\.json|tilejson/.test(k)), l.links.join(' '));
+        const client = path.join(app, '.output/public/_nuxt'), files = readdirSync(client, {recursive: true}).filter(f => f.endsWith('.js'));
+        check('preload on: the client bundle has no code of the preload', files.length > 0 && !files.some(f => /map-jr-gl:preload/.test(readFileSync(path.join(client, f), 'latin1'))), `${files.length} files`);
+    } catch (e) {
+        check('preload on', false, e.stack);
+    } finally {
+        served?.stop();
+    }
 }
 
 // `nuxt generate` prerenders the page /image, and the page adds its images to the routes of the prerender (#3395).
@@ -199,6 +316,7 @@ try {
     check('nuxt generate', false, e.stack);
 }
 fixture.close();
+imageFixture.close();
 
 // The preset cloudflare-module takes @takumi-rs/wasm. Without it, the build stops with the message that names the package.
 try {

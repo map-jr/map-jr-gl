@@ -11,6 +11,7 @@ import {earlyMethod, mistake} from './page/mistakes.ts';
 import type {AttributionOptions, ColorScheme, Renderer, SpriteInput, ControlSpec, FeatureOptions, FeaturePlace, SourceOptions, MapInstance, MapOverlay as Overlay, OverlayOptions, MapEvents, MapPointer, MapDescription, Gestures, MapErrorInfo, MapState, View, ViewInput, InitialView} from './page/host.ts';
 import {FORWARDED, type Forwarded} from './page/map-events.ts';
 import type {SSROverrides} from './style/style.ts';
+import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import type {RenderedFeature} from './page/map.ts';
 import type {QueriedFeature} from './tiles/query.ts';
 
@@ -285,6 +286,20 @@ export interface MapJrSSROptions {
      * @default the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'`
      */
     label?: string;
+    /** The function that the render uses for its requests, as `fetch` of `renderToSVG`. @default globalThis.fetch */
+    fetch?: typeof fetch;
+    /** The most tiles that the view can need from one source, as `maxTiles` of `renderToSVG`. `0` sets no limit. @default 1000 */
+    maxTiles?: number;
+    /** Whether raster tiles and the images of `image` sources are embedded as data URIs, as `inlineImages` of `renderFirstView`. @default false */
+    inlineImages?: boolean;
+    /** A function that decodes elevation tile images of another format than PNG and lossless WebP, as `decodeImage` of `renderToSVG`. */
+    decodeImage?: ImageDecoder;
+    /** A function that returns an SVG icon for an image name that the sprite does not have, as `resolveImage` of `renderToSVG`. */
+    resolveImage?: (name: string) => {svg: string; width: number; height: number} | undefined;
+    /** A function that returns `false` for the ids of style layers to leave out of the render, as `layerFilter` of `renderToSVG`. */
+    layerFilter?: (layerId: string) => boolean;
+    /** Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x, as `highDensity` of `renderToSVG`. @default false */
+    highDensity?: boolean;
 }
 
 /**
@@ -427,6 +442,8 @@ const MapJrComponent = defineComponent({
         /** Emitted with the map when the style and the first tiles have loaded. */
         load: (_map: MapInstance) => true,
         idle: () => true,
+        /** Emitted on the server only, after the render of `ssr`, with the URLs of the tiles of the first view and its other files (`tiles` and `resources` of `renderFirstView`). */
+        tiles: (_urls: string[], _resources: import('./server.ts').FirstViewResource[]) => true,
         error: (_error: Error, _info: MapErrorInfo) => true,
         ...forwarded,
     },
@@ -517,10 +534,17 @@ const MapJrComponent = defineComponent({
         const first = shallowRef((getCurrentInstance()?.vnode.el as HTMLElement | null)?.firstElementChild?.innerHTML ?? '');
         // (Vite writes `false` for `import.meta.env.SSR` in a client build, which then drops this code and does not emit
         // the server renderer as a file. Without Vite, `import.meta.env` is undefined and the server render runs.)
+        // The `fetch` of the cache of the module for Nuxt (src/nuxt-cache.ts, #3393), which a plugin of the server provides
+        // for each request. A `fetch` of the prop `ssr` comes first.
+        // @ts-ignore: as below
+        const cachedFetch = !import.meta.env || import.meta.env.SSR ? inject<typeof fetch | undefined>('map-jr-gl:fetch', undefined) : undefined;
+        // The function of the module for Nuxt that writes the preload links (#3394), provided on the server by a plugin.
+        // @ts-ignore: as below
+        const preload = !import.meta.env || import.meta.env.SSR ? inject<((tiles: string[], resources: import('./server.ts').FirstViewResource[]) => void) | undefined>('map-jr-gl:preload', undefined) : undefined;
         // @ts-ignore: `import.meta.env` is Vite's, and it must stay written out in full for Vite to replace it
         if (!import.meta.env || import.meta.env.SSR) onServerPrefetch(async () => {
             if (!props.ssr) return;
-            const o = props.ssr === true ? {} : props.ssr;
+            const given = props.ssr === true ? {} : props.ssr, o = cachedFetch && !given.fetch ? {...given, fetch: cachedFetch} : given;
             // A render that fails does not fail the page (#706): the page is sent without the first view, and the map
             // draws in the browser as it does without the `ssr` prop.
             try {
@@ -529,12 +553,15 @@ const MapJrComponent = defineComponent({
             // @ts-ignore: the package refers to itself, which the type check of this project does not resolve
             const server = await import('@map-jr/map-jr-gl/server') as typeof import('./server.ts');
             // (The props are the fields of the description, with `mapStyle` for `style`.)
-            first.value = (await server.renderFirstView(server.firstViewOptions(unwrapped({
+            const view = await server.renderFirstView(server.firstViewOptions(unwrapped({
                 style: props.mapStyle, initialView: props.initialView, view: props.view, images: props.images, sources: props.sources, layers: props.layers, terrain: props.terrain, sprite: props.sprite, data: props.data,
                 fontFamily: props.fontFamily, fonts: props.fonts, attribution: props.attribution, colorScheme: props.colorScheme, darkModeSelector: props.darkModeSelector, globalState: props.globalState, controls: controls.value ?? [], locale: props.locale, nonce: props.nonce,
                 minZoom: props.minZoom, maxZoom: props.maxZoom, maxPitch: props.maxPitch, projection: props.projection,
                 padding: props.padding, renderWorldCopies: props.renderWorldCopies, maxBounds: props.maxBounds, centerElevation: props.centerElevation,
-            } as MapDescription), o as import('./server.ts').DescriptionRenderOptions))).html;
+            } as MapDescription), o as import('./server.ts').DescriptionRenderOptions));
+            first.value = view.html;
+            preload?.(view.tiles, view.resources);
+            emit('tiles', view.tiles, view.resources);
             } catch (cause) {
                 const error = new Error(`[map-jr-gl] E706 <MapJr>: the server render failed, and the page has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`, {cause});
                 console.error(error.message);

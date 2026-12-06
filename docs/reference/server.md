@@ -33,9 +33,11 @@ and the sprite.
 
 **Errors.** A request that fails does what this table says for its kind. "Rejects" means that the promise rejects
 with [E1163](messages.md#e1163), whose message names the kind of request and the URL, and gives the status or, for a
-network failure, `no response`. The field `status` of that error has the HTTP status, or 0 for a network failure. A limit of
+network failure, `no response`. The field `status` of that error has the HTTP status, or 0 for a network failure.
+
+A limit of
 [Limits for requests](#limits-for-requests) rejects with its own code (`E20025`, `E3204`, `E30025`, `E40025`, `E60025`)
-for every kind of request, except an elevation tile and the ancestor of a raster tile.
+for every kind of request, except an elevation tile of 3D terrain and the ancestor of a raster tile.
 
 | Request | 404 | 204 | Another status that is not successful | Network failure | A limit |
 |---|---|---|---|---|---|
@@ -44,6 +46,7 @@ for every kind of request, except an elevation tile and the ancestor of a raster
 | A vector tile | An empty tile. | An empty tile. | Rejects. | Rejects. | Rejects. |
 | A raster tile, with `inlineImages` | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
 | The ancestor of a missing raster tile | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. |
+| An elevation tile of a `hillshade` layer (see [Hillshade](#hillshade)) | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
 | An elevation tile of 3D terrain | Sea level. | Sea level. | Sea level, with the warning E3212. | Sea level, with the warning E3212. | Sea level, with the warning E3212. |
 | The sprite JSON file, and with `inlineImages` the sprite image | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
 | An image of [`images`](#images) or of `metadata["map-jr:images"]` | Left out, with the warning E1300. | Left out, with the warning E1300. | Left out, with the warning E1300. | Rejects. | Rejects. |
@@ -285,8 +288,8 @@ ignores this key.
 | `maxzoom` | `number` | | Replaces the `maxzoom` of the layer in server output. |
 | `paint` | `Record<string, unknown>` | | Paint properties for server output; each replaces the property of the same name of the layer, and the others stay. |
 | `layout` | `Record<string, unknown>` | | Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. |
-| `simplify` | `number` | | Drop vertices closer together than this many pixels (default 0.6). |
-| `minSize` | `number` | | Drop features smaller than this many pixels (default 0.8). |
+| `simplify` | `number` | | Drop vertices closer than this many pixels (default 0.6; in `renderFirstView` 3 for fills and 2 for lines), or the size of a shaded pixel on a `hillshade` layer (default 1; 3 in `renderFirstView`). |
+| `minSize` | `number` | | Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion layers). |
 <!-- ref:SSROverrides:end -->
 
 In `filter`, `["zoom"]` is the zoom of the render rounded down to a whole number. At zoom 13.5,
@@ -403,11 +406,11 @@ everything when it takes over in the browser.
 
 | Not drawn | What the render shows |
 |---|---|
-| `hillshade`, `color-relief` and `heatmap` layers | Nothing for that layer. |
+| `color-relief` and `heatmap` layers | Nothing for that layer. |
 | `circle-blur` above 0 | The circles with hard edges. The render writes one warning (`E3192`) for each layer that has it. |
 | The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
-| `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
+| `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch` in Mercator, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
 | `raster` layers on a PMTiles archive (`url: "pmtiles://…"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
 | `fill-extrusion` layers with a height above 0 | The flat footprint, without walls and a roof. The first render with such a layer writes one warning (`E3194`) for the process. |
 | `line-pattern` | Nothing for that layer. |
@@ -486,6 +489,36 @@ line without a gradient. The map measures the dashes of a gradient line along th
 `lineMetrics`. At a `line-width` of 6 with `line-dasharray: [2, 1]`, the render repeats the pattern every 18 pixels,
 and the map every 4.5 pixels.
 
+## Hillshade
+
+The server renderer draws a `hillshade` layer as one PNG image for each elevation tile of its `raster-dem` source,
+embedded in the SVG as a data URI. It loads the tiles that the map loads for the layer, decodes them with the
+`encoding` of the source, and shades each pixel as the shader of the map does. The image takes every paint property of
+the layer: `hillshade-method`, `hillshade-illumination-direction`, `hillshade-illumination-altitude`,
+`hillshade-illumination-anchor` (with `viewport`, the light turns with `bearing`), `hillshade-exaggeration`,
+`hillshade-shadow-color`, `hillshade-highlight-color`, `hillshade-accent-color` and `resampling`.
+
+- An elevation tile follows the rule of a raster tile in the [table of errors](#rendertosvg): a tile that the server
+  does not have (HTTP 404 or 204) is drawn as the part of its nearest ancestor, and another failure rejects. The tiles
+  count against `maxTiles`. When the source is also that of 3D terrain, the layer has the tiles of the ground, each
+  loaded once, and a tile that fails has the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
+- With 3D terrain and on the globe, the images are drawn on the ground in cells, as raster tiles are.
+- The images of a hillshade have alpha, so the tiles cannot overlap as raster tiles do. In a view without `bearing` and
+  `pitch`, the render puts the edges of the tiles on whole pixels, so that they meet without a line. With a bearing,
+  a pitch, 3D terrain or the globe, a faint light line can show along the edges of the tiles and of the cells.
+- Each channel of the image is rounded to 32 levels (steps of 8 of 255), which changes a pixel by at most 4 of 255.
+  The rounding makes the image about 20% smaller than 64 levels.
+- An image is large, because a hillshade has fine detail that PNG does not compress well.
+  [Size and speed](../guide/size-and-speed.md#download-size) gives the size of one tile and of a view.
+- [`simplify`](#overrides) of the layer (in `overrides` or `metadata["map-jr:ssr"]`) sets the size of one shaded pixel
+  in pixels of the view. The default is 1 in `renderToSVG` and `renderToImage`, which shade each pixel of the
+  elevation tile and give full detail. The default is 3 in `renderFirstView` and `renderElement`, because their bytes
+  are in the page: a tile of 256 pixels that covers 256 pixels of the view then gives an image of 86 pixels, about a
+  seventh of the size, which the SVG scales up with smoothing, so the relief is less sharp than in the map.
+- A `simplify` of the layer applies to every render function.
+- `hidden: true` in `overrides` leaves the layer out, requests no elevation tile for it and writes no warning. The map
+  draws the layer when it takes over.
+
 ## A view with pitch
 
 The server renderer draws a view with `pitch` with the projection of the map, so the fills, lines, circles, rasters and
@@ -494,7 +527,7 @@ labels of the first view are where the map draws them when it takes over. These 
 | Part | What the render shows |
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
-| Lines | Each line has its `line-width` and its dashes in pixels over its whole length. The map draws a line thinner where it is farther from the camera. |
+| Lines | A line has one width, which the pitch foreshortens as in the map, taken at the mean of the line on the screen. The map draws it thinner farther from the camera. Dashes have one length in pixels. |
 | Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch. For 3D terrain, see below. |
 | Circles with `circle-pitch-alignment: map` | A circle that faces the screen. With `circle-pitch-scale: map` (the default), its radius follows the distance from the camera, as in the map. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
@@ -532,7 +565,7 @@ These parts differ from the map:
 
 | Part | What the render shows |
 |---|---|
-| The ground | No shading of the relief, and no fog or sky. A `hillshade` layer is left out as without terrain. |
+| The ground | No fog or sky. A `hillshade` layer is drawn on the ground (see [Hillshade](#hillshade)). |
 | A mountain next to the center | The camera stays where the view puts it. The map raises the camera when the ground under it is higher than the camera. |
 | Fills, lines and circles | Drawn in the order of the layers, over the raster layers below them, also where a ridge is in front of them. |
 | Two raster tiles of different zoom levels side by side | A thin gap or a step can show along the edge where they meet. |
@@ -551,25 +584,34 @@ above that zoom.
   label on the far side of the globe is not drawn. In a view with pitch, the near plane of the map also cuts them.
 - The `background` layer fills the globe. Around the globe the SVG is transparent, as the canvas of the map is.
 - A raster tile is drawn in cells of at most 1/16 of the world (16 by 16 cells for a tile of zoom 0, 8 by 8 for the
-  other tiles), and each cell is two triangles. A corner of a cell behind the horizon is drawn at the nearest point
-  of the horizon, so that the raster reaches the edge of the globe.
+  other tiles), and each cell is two triangles. A tile past the `maxzoom` of its source has smaller cells: each is at
+  most 128 pixels across, down to 32 by 32 cells for the tile, which is the grid that the map draws. Cells off the
+  screen are left out. A corner of a cell behind the horizon is drawn at the nearest point of the horizon, so that the
+  raster reaches the edge of the globe.
+- An `image` source is drawn in the same way, in cells of at most 1/16 of the world on a side, when its corners are a
+  parallelogram in Mercator (within a pixel at the zoom of the view). An `image` source whose corners are not is left
+  out with the warning `E2434`.
 - `bounds` fits the box on the globe, as `cameraForBounds` of the map does.
 - With a `sky` in the style, the render draws the atmosphere over the globe with the scattering of the map, its
   `atmosphere-blend` and the `position` and `anchor` of `light`. Without a `sky`, it draws no atmosphere, as the map.
+  The map adds the light of the atmosphere to the colors under it, so the SVG draws the light with
+  `mix-blend-mode: plus-lighter`. A viewer of SVG that does not support that blend mode draws the light with the
+  normal blend, which covers the colors under it more than the map does.
 - With 3D terrain, each point is at the height of the ground on the sphere, as in a Mercator view.
+- A fill that reaches the north or south edge of the world (85.05°) goes on to the pole, as the map draws the caps of
+  the poles.
 
 These parts differ from the map:
 
 | Part | What the render shows |
 |---|---|
-| The atmosphere | One radial gradient, with the colors of the map averaged around the globe. The map draws it lighter on the side of the sun. |
+| The atmosphere | Radial gradients with the colors of the map, averaged on each side of the edge of the sunlight, which is a straight line. The map draws the color of each pixel. |
 | The atmosphere in a view with pitch where the horizon passes behind the camera (from about zoom 6 at a pitch of 60) | Not drawn. |
 | The sky | Not drawn, because the render draws the atmosphere instead. The map draws the sky from the edge of the sphere with the opacity 1 - `atmosphere-blend`. |
 | Raster tiles | They end at 85.05° north and south, and the background shows past that. The map draws the edge of a tile on to the pole. |
 | A fill with `fill-outline-color` | The outline is also drawn along the horizon, where the render closes the fill. |
 | A line with a round or square `line-cap`, at the horizon | The cap reaches past the edge of the globe. |
 | From zoom 11 to 12 (`globe`) | The background fills the view, and there is no atmosphere. |
-| An `image` source | Left out with the warning `E2434`, because its corners are not a parallelogram on the sphere. |
 
 `node test/conformance/server-globe.mjs` compares the first view of a globe at zoom 1 and at zoom 5 with the map in
 Chromium.
@@ -585,21 +627,23 @@ A fixture is within 1 % or within 5 % when at most that percent of its pixels di
 <!-- server-areas:start -->
 | Area | Fixtures | Within 1 % | Within 5 % | Median |
 |---|---:|---:|---:|---:|
-| `background` | 10 | 9 | 10 | 0.0% |
+| `background` | 17 | 15 | 16 | 0.0% |
 | `circle` | 62 | 11 | 48 | 3.4% |
 | `combinations` | 83 | 37 | 82 | 1.4% |
-| `fill` | 52 | 16 | 48 | 2.8% |
+| `fill` | 69 | 32 | 65 | 1.2% |
 | `geojson` | 24 | 18 | 24 | 0.0% |
-| `icon` | 133 | 81 | 92 | 0.0% |
-| `line` | 129 | 44 | 98 | 1.6% |
-| `raster` | 36 | 11 | 12 | 11.7% |
-| `regressions` | 60 | 27 | 54 | 1.2% |
+| `icon` | 133 | 83 | 102 | 0.0% |
+| `line` | 130 | 45 | 101 | 1.6% |
+| `projection` | 91 | 40 | 65 | 1.2% |
+| `raster` | 36 | 11 | 13 | 11.7% |
+| `regressions` | 65 | 32 | 60 | 1.1% |
+| `sprites` | 10 | 10 | 10 | 0.0% |
 | `symbol` | 30 | 25 | 29 | 0.3% |
 | `terrain` | 22 | 3 | 12 | 4.5% |
-| `text` | 257 | 41 | 143 | 4.4% |
+| `text` | 257 | 42 | 149 | 4.1% |
 | `visibility` | 17 | 11 | 15 | 0.0% |
-| Other | 70 | 27 | 59 | 1.6% |
-| All | 985 | 361 | 726 | 2.1% |
+| Other | 60 | 19 | 50 | 2.1% |
+| All | 1106 | 434 | 841 | 1.8% |
 <!-- server-areas:end -->
 
 ## `renderFirstView`
@@ -613,6 +657,11 @@ renderFirstView(
 Returns a [`FirstViewResult`](#firstviewresult). Its `html` is the first view of a map: the SVG of `renderToSVG`, and
 the attribution in a box at the bottom right. With `controls`, it also has the controls of the map and their style
 sheet. Put `html` into the element of the map, which needs a `position` that is not `static`.
+
+The SVG of a first view has coarser shapes than that of `renderToSVG`, because its bytes are in the page. A fill or
+fill-extrusion layer gets `simplify: 3` and `minSize: 8`, and a line layer gets `simplify: 2`, where `renderToSVG` and
+`renderToImage` use 0.6 and 0.8. A `simplify` or `minSize` of the layer, in `map-jr:ssr` or
+[`overrides`](#overrides), takes the place of these defaults.
 
 The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and both have the attribute
 `data-map-jr-ssr`. The SVG is centered in the element and placed as follows:
@@ -730,6 +779,60 @@ The buttons of the markup do nothing until the map takes over. The
 | `css` | `string` | The CSS rules of the first view, or `''` when it has none. See [`css` and `markup`](#css-and-markup). |
 | `markup` | `string` | The HTML of the first view without its `<style>` element. |
 | `tiles` | `string[]` | The URLs of the tiles of the view, as `tiles` of [`RenderResult`](#renderresult). Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. |
+| `resources` | [`FirstViewResource[]`](#firstviewresource) | The glyph files and the sprite that the map in the browser loads for the first view. Write them as preload links too. |
+
+### `FirstViewResource`
+
+A file of `resources`. The list has each of these files once:
+
+- the glyph file of each font stack and range of 256 characters of the text of the labels in the tiles of the view, when the style has `glyphs`;
+- the JSON file and the image of each sheet of the sprite, at the pixel ratios 1 and 2, when the style has a sprite.
+
+The list has no style and no TileJSON file: in a measurement, preload links for them did not make the map idle sooner
+(see [Preload the first view](nuxt.md#preload-the-first-view)).
+
+| Name | Type | Description |
+|---|---|---|
+| `url` | `string` | The URL of the file. |
+| `type` | `'Glyphs' \| 'SpriteJSON' \| 'SpriteImage'` | The kind of the file, by the names of the resource types of `transformRequest`. |
+| `pixelRatio` | `1 \| 2` | Only for a file of the sprite. The map loads the files of `2` (`@2x`) when the pixel ratio of the screen is above 1, and the files of `1` otherwise. |
+
+The map requests each file with `fetch`, without credentials for another origin. A preload link that the browser
+reuses has the same mode, so write `<link rel="preload" as="fetch" crossorigin="anonymous">`. Give each file of the
+sprite a `media` query, so that the browser loads only the files of its pixel ratio:
+
+```ts
+import {renderFirstView} from '@map-jr/map-jr-gl/server';
+
+const {html, tiles, resources} = await renderFirstView({
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+  center: [2.35, 48.85],
+  zoom: 12,
+  width: 800,
+  height: 500,
+});
+const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+const media = (ratio?: number) =>
+  ratio
+    ? ` media="${ratio > 1 ? '(min-resolution: 1.01dppx)' : '(max-resolution: 1dppx)'}"`
+    : '';
+const links = [
+  ...tiles.map(url => ({url, pixelRatio: undefined})),
+  ...resources,
+]
+  .map(
+    r =>
+      `<link rel="preload" as="fetch" crossorigin="anonymous" href="${attr(r.url)}"${media(r.pixelRatio)}>`,
+  )
+  .join('');
+// Write `links` into the head of the page and `html` into the element of the
+// map.
+```
+
+The map can request the tiles, the glyph files and the sprite from a worker, and the browser then gives the worker a
+preloaded file from its HTTP cache. These files need a `Cache-Control` header that allows caching. Chromium writes the warning
+"was preloaded using link preload but not used within a few seconds" for each of them, although it requests each file
+once.
 
 ### `css` and `markup`
 
@@ -927,6 +1030,13 @@ the first view, writes the error to the console of the server, and emits it as `
 | `allowHosts` | `string[]` | | The host names that the render can request, as `allowHosts` of `renderToSVG`. |
 | `tileZoomOffset` | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. |
 | `label` | `string` | the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'` | The `aria-label` of the SVG, as `label` of `renderToSVG`. |
+| `fetch` | `typeof fetch` | `globalThis.fetch` | The function that the render uses for its requests, as `fetch` of `renderToSVG`. |
+| `maxTiles` | `number` | `1000` | The most tiles that the view can need from one source, as `maxTiles` of `renderToSVG`. |
+| `inlineImages` | `boolean` | `false` | Whether raster tiles and the images of `image` sources are embedded as data URIs, as `inlineImages` of `renderFirstView`. |
+| `decodeImage` | `ImageDecoder` | | A function that decodes elevation tile images of another format than PNG and lossless WebP, as `decodeImage` of `renderToSVG`. |
+| `resolveImage` | `(name: string) => {svg: string; width: number; height: number} \| undefined` | | A function that returns an SVG icon for an image name that the sprite does not have, as `resolveImage` of `renderToSVG`. |
+| `layerFilter` | `(layerId: string) => boolean` | | A function that returns `false` for the ids of style layers to leave out of the render, as `layerFilter` of `renderToSVG`. |
+| `highDensity` | `boolean` | `false` | Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x, as `highDensity` of `renderToSVG`. |
 <!-- ref:MapJrSSROptions:end -->
 
 The prop `:attribution="false"` overrides `attribution` and shows none.

@@ -115,7 +115,7 @@ test('cells: a line has a direction that no vertex is longer than, and the large
 
 test('cells: a small batch is one cell, and a batch for the globe has none', () => {
     const one: GLBatch = {type: 'fill', pos: Int16Array.from([0, 0, 100, 0, 100, 50, 0, 50]), idx: Uint32Array.from([0, 1, 2, 0, 2, 3])};
-    cellsOf(one, [0, 0, 0, 100, 50, 0]);
+    cellsOf(one, {a: Float64Array.from([0, 0, 0, 100, 50, 0]), n: 6});
     assert.deepEqual(Array.from(one.cells!), [Math.fround(Math.SQRT2 * 4), 0, 0, 6, 0, 0, 100, 50, 0]);
     assert.deepEqual(Array.from(one.idx), [0, 1, 2, 0, 2, 3]);
     const globe = toGL(ir(), {grid: 4, cutFill, cutLine, cutRings, globeFill}).tile.layers;
@@ -126,7 +126,7 @@ test('cells: the box of a polygon has its holes, also a hole that lies outside t
     // (Such a polygon is not valid, but a tile can have one: its triangles reach the hole, and its walls stand there.)
     const geom = () => ({coords: Int16Array.from([0, 0, 100, 0, 100, 100, 0, 100, 4000, 4000, 4000, 4100, 4100, 4100, 4100, 4000]), ringEnds: Uint32Array.from([4, 8]), featEnds: Uint32Array.from([2])});
     for (const batch of [{type: 'fill', antialias: false, geom: geom()}, {type: 'fill', geom: geom(), height: Float32Array.from([25]), base: Float32Array.from([0])}] as any[]) {
-        const groups: number[] = [], g = tessellate(batch, undefined, groups)!;
+        const groups = {a: new Float64Array(0), n: 0}, g = tessellate(batch, undefined, groups)!;
         cellsOf(g, groups);
         const [, , x0, y0, x1, y1, top] = cellsOfBatch(g)[0];
         assert.equal(cellsOfBatch(g).length, 1);

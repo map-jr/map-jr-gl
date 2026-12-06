@@ -87,7 +87,7 @@ const placeholderNames = [
     ['vue.ts', 'cause?.message', null, 'cause'],
     ['nuxt-image-server.ts', 'cause?.message', null, 'cause'],
     ['nuxt-fonts.ts', 'cause?.message', null, 'cause'],
-    ['layers-more.ts', 'JSON.stringify(name)', /hillshade-method/, 'hillshade method'],
+    ['hillshade-lights.ts', 'JSON.stringify(name)', /hillshade-method/, 'hillshade method'],
     ['style-images.ts', 'name', /the image "/, 'image name'],
 ];
 /** The placeholders that say nothing about what they stand for. A piece of a message that gets one of these fails the check. */

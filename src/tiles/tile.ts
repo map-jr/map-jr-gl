@@ -203,7 +203,11 @@ export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; da
 export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean;
     /** A part that the tile could not use (the cut for the globe): the message of its failure. */ fault?: string }
 /** A raster tile as the SVG backend sees it: just somewhere to load the image from. */
-export interface TileImage { href: string }
+export interface TileImage {
+    href: string;
+    /** The place (x, y) and the size (width, height) of the image, in tiles: the server's hillshade reaches past the tile (#3210). */
+    cover?: [number, number, number, number];
+}
 
 function pushColor(out: number[], c: RGBA, alpha: number) {
     out.push(Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255), Math.round(c[3] * alpha * 255));
@@ -218,6 +222,13 @@ export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index
 /** The code of fill-extrusion-rounded-corner-distance, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
 export const corners: {code?: typeof import('./round-corners.ts')} = {};
 
+/** `parts.map(each).join(sep)` without the array of `map`: the arrays of `map` are packed or holey to V8 by whether the
+ * caller runs optimized, and `buildTile` left its optimized code at `join` when it met the other kind (#3361). */
+const mapJoin = (parts: string[], each: (part: string, i: number) => string, sep: string) => {
+    let out = '';
+    for (let i = 0; i < parts.length; i++) out += (i ? sep : '') + each(parts[i], i);
+    return out;
+};
 /**
  * Whether the map draws the icons of a symbol layer at zoom `zs` from the buffers of the tile (`IconBatch`), as far as
  * the layer decides: its icons have one anchor, offset, alignment and color, and no order. `batchedIcon` decides for each icon.
@@ -318,7 +329,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 // An image that is an SVG template: the name gets the value of each slot of the template, from `params` of
                 // the `image` expression, or else from the property of the feature that has the name of the slot.
                 // (`coalesce` gives several names: each one is made in this way.)
-                const icon = String(p.icon.eval(zs, f) ?? ''), iconName = icon.split(IMAGE_OR).map(n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n), templates, f.properties)).join(IMAGE_OR);
+                const icon = String(p.icon.eval(zs, f) ?? ''), iconName = mapJoin(icon.split(IMAGE_OR), n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n), templates, f.properties), IMAGE_OR);
                 // (The same for the images inside `format` text.)
                 if (templates && text.includes(IMAGE_OPEN)) text = text.replace(IMAGE_IN_TEXT, (_, n) => IMAGE_OPEN + variantName(n, templates, f.properties) + IMAGE_CLOSE);
                 if (!text && !iconName) continue;
@@ -326,7 +337,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (tt === 'uppercase' || tt === 'lowercase') {
                     // (Image names inside the text are left as they are.)
                     const change = (t: string) => tt === 'uppercase' ? t.toUpperCase() : t.toLowerCase();
-                    text = text.split(/(\uE000[^\uE001]*\uE001)/).map((part, i) => i % 2 ? part : change(part)).join('');
+                    text = mapJoin(text.split(/(\uE000[^\uE001]*\uE001)/), (part, i) => i % 2 ? part : change(part), '');
                 }
                 // An opacity or a size that is the same for the whole layer is found again when labels are placed, at the zoom
                 // of the map: a tile is shown at zooms other than its own. Only a value for each feature is kept here.
@@ -437,11 +448,20 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         // (With an image or a dasharray for each feature, a feature that the filter drops still gives its batch a place
         // in the order of the batches, and ends a run, see below: the layer then reads each feature, so that its batches
         // are the same.)
-        if (L.only && !byPattern && !byDash && features.length > 32) { const all = features; features = places(byValue, vl, L.only).map(i => all[i]); }
+        // (The arrays of features below are filled with `push`, not made by `map`: in optimized code `map` gives an array that
+        // V8 counts as holey, and the code below, optimized for the packed arrays of the tile, left its optimized code each
+        // time it met one, #3361.)
+        if (L.only && !byPattern && !byDash && features.length > 32) {
+            const all = features, at = places(byValue, vl, L.only);
+            features = [];
+            for (let i = 0; i < at.length; i++) features.push(all[at[i]]);
+        }
         if (sortKey) {
             const keyed: {f: (typeof features)[number]; key: number; i: number}[] = [];
             for (let i = 0; i < features.length; i++) keyed.push({f: features[i], key: +sortKey.eval(zs, features[i]) || 0, i});
-            features = keyed.sort((a, b) => a.key - b.key || a.i - b.i).map(k => k.f);
+            keyed.sort((a, b) => a.key - b.key || a.i - b.i);
+            features = [];
+            for (let i = 0; i < keyed.length; i++) features.push(keyed[i].f);
         }
         if (seedKey && kind === 'fill' && Object.values(L.paint).some(v => v.includes(seedKey))) features = features.flatMap(seedParts);
         // fill-pattern, line-pattern and fill-extrusion-pattern with a value for each feature: the features of each image
@@ -480,7 +500,10 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             // The numbers of `Batch.feat`: `line-blur` and `line-gap-width` of each feature, and the change to the next zoom
             // of the properties that depend on the zoom and the feature.
             const moves = (q: Prop) => z1 > zs && q.dd && q.zoom, line = L.type === 'line';
-            const nextProps = line ? [p.offset, p.blur, p.gap] : circle ? [p.strokeWidth, p.blur] : [], deltas = nextProps.map(q => moves(q) ? [] as number[] : null);
+            // (Array literals, not `map`, which gives packed or holey arrays to V8 by whether this runs optimized, #3361.)
+            const delta = (q: Prop) => moves(q) ? [] as number[] : null;
+            const nextProps = line ? [p.offset, p.blur, p.gap] : circle ? [p.strokeWidth, p.blur] : [];
+            const deltas = line ? [delta(p.offset), delta(p.blur), delta(p.gap)] : circle ? [delta(p.strokeWidth), delta(p.blur)] : [];
             const feats = line ? [p.blur.dd ? [] as number[] : null, p.gap.dd ? [] as number[] : null, ...deltas] : deltas;
             const dz = (i: number, now: number, lo = -Infinity) => deltas[i]?.push(Math.max(lo, nextProps[i].eval(z1, ctx.f)) - now);
             const stroke1: number[] | null = ddStroke && (moves(p.strokeColor) || moves(p.strokeOpacity)) ? [] : null;
@@ -587,6 +610,19 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
 }
 
 /**
+ * The length of (x, y), for finite numbers: `Math.hypot(x, y)` to the last bit, computed as V8 computes it (scaled by the
+ * larger of the two). The builtin is many times slower and allocates for each call; it was a tenth of what `toGL`
+ * allocated (#3384). `Math.sqrt(x * x + y * y)` differs in the last bit for some lengths, and that moves the angle of a
+ * vertex of a round join from pi to -pi.
+ */
+export function hypot(x: number, y: number) {
+    const ax = Math.abs(x), ay = Math.abs(y), m = Math.max(ax, ay);
+    if (!m) return m;
+    const a = ax / m, b = ay / m;
+    return Math.sqrt(a * a + b * b) * m;
+}
+
+/**
  * Yields [x, y, angle, length, (anchor index in path, ...path)] label anchors for one ring. `ds` has the distances along
  * a line of its anchors: empty for the middle of the line, and null for a label that is not along the line. The points
  * of the path are rounded to `1 / grid` of a tile unit: an over-zoomed tile keeps the precision of the deeper tile that
@@ -605,7 +641,7 @@ export function anchors(c: number[], start: number, end: number, type: number, a
     }
     // (The distance along the line at each point, so that a place on a long line is found by a binary search.)
     const run = [0];
-    for (let i = start + 1; i < end; i++) run.push(run[run.length - 1] + Math.hypot(c[i * 2] - c[i * 2 - 2], c[i * 2 + 1] - c[i * 2 - 1]));
+    for (let i = start + 1; i < end; i++) run.push(run[run.length - 1] + hypot(c[i * 2] - c[i * 2 - 2], c[i * 2 + 1] - c[i * 2 - 1]));
     const len = run[run.length - 1];
     if (!len) return [];
     /** The first point (index from `start`, at least 1) at or past the distance `d`. */
@@ -759,7 +795,7 @@ export function globeBuild(id: {z: number; y: number}, zoom = id.z): GlobeBuild 
  * Expands a neutral batch into vertex and index buffers for the GPU. With `globe` (a map that can show the globe),
  * fills and lines are cut along a grid first (see subdivide.ts); without it the result is what it always was.
  */
-export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of the triangles, for `cellsOf` (not for a tile that is cut for the globe). */ groups?: number[]): GLBatch | null {
+export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of the triangles, for `cellsOf` (not for a tile that is cut for the globe). */ groups?: Groups): GLBatch | null {
     if (globe && b.type !== 'circle' && !b.height) return b.type === 'fill' ? globe.globeFill(b, globe) : tessellateLine({...b, geom: globe.cutRings(b.geom, globe, false)});
     const {coords, ringEnds, featEnds} = b.geom;
     if (b.type === 'circle') {
@@ -783,41 +819,51 @@ export function tessellate(b: Batch, globe?: GlobeCut, /** Gets the groups of th
         const each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, feats, featEnds.length);
         return {type: 'circle', pos, idx, color: each(b.color), color1: each(b.color1), radius: each(b.radius), radius1: each(b.radius1), stroke: each(b.stroke), sb: each(b.sb), feat: each(b.feat), featMask: b.featMask, stroke1: each(b.stroke1), ...grid && {grid}};
     }
-    const idx: number[] = [];
     if (b.type === 'fill') {
         if (b.height) return tessellateExtrusion(b, globe, groups);
         const color = b.color ? new Uint8Array(coords.length * 2) : undefined, color1 = b.color1 ? new Uint8Array(coords.length * 2) : undefined, edge = b.edge ? new Uint8Array(coords.length * 2) : undefined, edge1 = b.edge1 ? new Uint8Array(coords.length * 2) : undefined, opacity = b.opacity ? new Uint8Array(coords.length / 2) : undefined, pos = b.geom.half ? Float32Array.from(coords, t => t / 2) : coords as Int16Array;
-        for (let f = 0; f < featEnds.length; f++) {
-            eachPolygon(b.geom, f, (p0, p1, holes) => {
-                // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
-                if (groups) group(groups, idx.length, coords, p0, p1, b.geom.half ? 2 : 1);
-                const tris = earcut(coords.subarray(p0 * 2, p1 * 2) as any, holes);
-                for (let i = 0; i < tris.length; i++) idx.push(tris[i] + p0);
-                if (color) for (let i = p0; i < p1; i++) color.set(b.color!.subarray(f * 4, f * 4 + 4), i * 4);
-                if (color1) for (let i = p0; i < p1; i++) color1.set(b.color1!.subarray(f * 4, f * 4 + 4), i * 4);
-                if (edge) for (let i = p0; i < p1; i++) edge.set(b.edge!.subarray(f * 4, f * 4 + 4), i * 4);
-                if (edge1) for (let i = p0; i < p1; i++) edge1.set(b.edge1!.subarray(f * 4, f * 4 + 4), i * 4);
-                opacity?.fill(b.opacity![f], p0, p1);
-            });
-        }
-        if (!idx.length) return null;
+        // (The indices go into a typed array that grows, and `polygon` is made once for the batch, not for each feature:
+        // lists of numbers and closures were much of what the tile workers allocate; #3381.)
+        let idx = new Uint32Array(Math.max(64, coords.length * 3)), used = 0, f = 0;
+        const polygon = (p0: number, p1: number, holes: number[]) => {
+            // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
+            if (groups) group(groups, used, coords, p0, p1, b.geom.half ? 2 : 1);
+            const tris = earcut(coords.subarray(p0 * 2, p1 * 2) as any, holes);
+            if (used + tris.length > idx.length) { const more = new Uint32Array(Math.max(idx.length * 2, used + tris.length)); more.set(idx); idx = more; }
+            for (let i = 0; i < tris.length; i++) idx[used++] = tris[i] + p0;
+            if (color) spread(color, b.color!, f, p0, p1);
+            if (color1) spread(color1, b.color1!, f, p0, p1);
+            if (edge) spread(edge, b.edge!, f, p0, p1);
+            if (edge1) spread(edge1, b.edge1!, f, p0, p1);
+            opacity?.fill(b.opacity![f], p0, p1);
+        };
+        for (; f < featEnds.length; f++) eachPolygon(b.geom, f, polygon);
+        if (!used) return null;
         // Without multisampling, triangle edges are jagged; a one-pixel line along every polygon edge smooths them
         // (and carries the outline color when the style sets one). Edges wholly outside the tile, which clipping at the
         // buffer creates, are skipped. An edge on the tile border is kept, as MapLibre GL JS draws it: both neighbor tiles
         // have it, and the clip of the fragment shader gives each of its pixels to one tile (#2464).
         let edges: Uint32Array | undefined;
         if (b.antialias !== false || b.outline) {
-            const list: number[] = [], out = (i: number, j: number, k: number) => (pos[i * 2 + k] < 0 && pos[j * 2 + k] < 0) || (pos[i * 2 + k] > EXTENT && pos[j * 2 + k] > EXTENT);
+            // (A ring has as many edges as points, two numbers each.)
+            const list = new Uint32Array(coords.length), out = (i: number, j: number, k: number) => (pos[i * 2 + k] < 0 && pos[j * 2 + k] < 0) || (pos[i * 2 + k] > EXTENT && pos[j * 2 + k] > EXTENT);
+            let n = 0;
             for (let r = 0; r < ringEnds.length; r++) {
                 const s = r ? ringEnds[r - 1] : 0, e = ringEnds[r];
-                for (let i = s, j = e - 1; i < e; j = i++) if (!out(i, j, 0) && !out(i, j, 1)) list.push(j, i);
+                for (let i = s, j = e - 1; i < e; j = i++) if (!out(i, j, 0) && !out(i, j, 1)) { list[n++] = j; list[n++] = i; }
             }
-            edges = Uint32Array.from(list);
+            edges = list.slice(0, n);
         }
-        return {type: 'fill', pos, idx: Uint32Array.from(idx), color, color1, opacity, edges, edge, edge1};
+        return {type: 'fill', pos, idx: idx.slice(0, used), color, color1, opacity, edges, edge, edge1};
     }
 
     return tessellateLine(b, groups);
+}
+
+/** Copies the four bytes of the feature `f` of `from` to the points `p0` to `p1` of `to` (a loop: a view for each point allocates). */
+function spread(to: Uint8Array, from: Uint8Array, f: number, p0: number, p1: number) {
+    const a = from[f * 4], b = from[f * 4 + 1], c = from[f * 4 + 2], d = from[f * 4 + 3];
+    for (let i = p0 * 4, e = p1 * 4; i < e; i += 4) { to[i] = a; to[i + 1] = b; to[i + 2] = c; to[i + 3] = d; }
 }
 
 /** Whether a number of `c` is not whole (`c.some(t => t % 1)`, in a loop: it runs for each fill layer of each tile). */
@@ -897,7 +943,7 @@ const outside = (c: ArrayLike<number>, s: number, e: number) => {
  * the light. With `globe`, the roof is cut as a fill is (without the caps at the poles) and each wall is cut where its
  * edge crosses a line of the grid, as MapLibre GL JS does, so that both follow the sphere.
  */
-function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: number[]): GLBatch | null {
+function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBatch | null {
     // (The geometry is in halves of a tile unit, as exact as in MapLibre GL JS, whose GeoJSON tiles are 8192 units wide:
     // a rounding to whole units moves an edge by up to 1/16 of a pixel and can leave a row of pixels out (#1803). The
     // vertices are floats, so they keep the halves.)
@@ -920,79 +966,86 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: number[]): GLB
         if (used + ni > idx.length) idx = grow(idx, Math.max(idx.length * 2, used + ni));
     };
     const other = (h: number) => WALL_OTHER * Math.floor(Math.min(60000, Math.max(0, h)));
-    for (let f = 0; f < featEnds.length; f++) {
-        const top = b.height![f], bottom = Math.min(b.base ? b.base[f] : 0, top), otherTop = other(top), otherBottom = other(bottom);
-        eachPolygon(geom, f, (p0, p1, holes) => {
-            let coords: ArrayLike<number> = geom.coords.subarray(p0 * 2, p1 * 2), bounds = [0, ...holes, p1 - p0];
-            if (outside(coords, 0, bounds[1])) return;
-            // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
-            if (groups) group(groups, used, coords, 0, p1 - p0, 1, top);
-            // On 3D terrain, MapLibre GL JS lifts each polygon by the ground at its centroid (the mean of its points,
-            // without the closing point of a ring), so the roof stays flat and every part of a MultiPolygon has its own.
-            // The centroid is that of the piece of the polygon in this tile, as in MapLibre GL JS, so it lies in the
-            // elevation tile under this tile. The pieces of a building that crosses the edge of a tile can stand at
-            // different heights; they overlap by the buffer, and the higher piece hides the step (#2287, #2314).
-            const first = count;
-            let cx = 0, cy = 0, cn = 0;
-            for (let r = 0; r + 1 < bounds.length; r++) for (let i = bounds[r]; i < bounds[r + 1]; i++) {
-                if (i === bounds[r + 1] - 1 && coords[i * 2] === coords[bounds[r] * 2] && coords[i * 2 + 1] === coords[bounds[r] * 2 + 1]) continue;
-                cx += coords[i * 2]; cy += coords[i * 2 + 1]; cn++;
+    // (The values of the feature, for `polygon`, which is made once for the batch and not for each building. `dist` is
+    // used again for each ring.)
+    let f = 0, top = 0, bottom = 0, otherTop = 0, otherBottom = 0;
+    const dist: number[] = [], ring: number[] = [];
+    const polygon = (p0: number, p1: number, holes: number[]) => {
+        let coords: ArrayLike<number> = geom.coords.subarray(p0 * 2, p1 * 2), bounds = ring;
+        bounds.length = 0; bounds.push(0); for (let h = 0; h < holes.length; h++) bounds.push(holes[h]); bounds.push(p1 - p0);
+        if (outside(coords, 0, bounds[1])) return;
+        // (The box has the holes too: in a polygon that is not valid a hole can lie outside the outer ring.)
+        if (groups) group(groups, used, coords, 0, p1 - p0, 1, top);
+        // On 3D terrain, MapLibre GL JS lifts each polygon by the ground at its centroid (the mean of its points,
+        // without the closing point of a ring), so the roof stays flat and every part of a MultiPolygon has its own.
+        // The centroid is that of the piece of the polygon in this tile, as in MapLibre GL JS, so it lies in the
+        // elevation tile under this tile. The pieces of a building that crosses the edge of a tile can stand at
+        // different heights; they overlap by the buffer, and the higher piece hides the step (#2287, #2314).
+        const first = count;
+        let cx = 0, cy = 0, cn = 0;
+        for (let r = 0; r + 1 < bounds.length; r++) for (let i = bounds[r]; i < bounds[r + 1]; i++) {
+            if (i === bounds[r + 1] - 1 && coords[i * 2] === coords[bounds[r] * 2] && coords[i * 2 + 1] === coords[bounds[r] * 2 + 1]) continue;
+            cx += coords[i * 2]; cy += coords[i * 2 + 1]; cn++;
+        }
+        const roof = count, cut = globe && globe.cutFill([[{coords, holes}]], {grid: globe.grid}), pos = cut ? cut.pos : coords, tris = cut ? cut.idx : earcut(coords as any, holes);
+        room(pos.length / 2, tris.length);
+        for (let i = 0; i < pos.length; i += 2, count++) { const o = count * 4; v[o] = pos[i]; v[o + 1] = pos[i + 1]; v[o + 2] = top; v[o + 3] = ROOF; feats[count] = f; }
+        for (let i = 0; i < tris.length; i++) idx[used++] = roof + tris[i];
+        if (top <= bottom) return centroid(first, cx, cy, cn);
+        if (globe) {
+            // (cutLine repeats the first point of a ring at its end: it is dropped.)
+            const out: number[] = [], ends = [0];
+            for (let r = 0; r + 1 < bounds.length; r++) { globe.cutLine(coords, bounds[r], bounds[r + 1], Math.max(1, globe.grid), out, true); out.length -= 2; ends.push(out.length / 2); }
+            coords = out; bounds = ends;
+        }
+        p0 = 0;
+        // The side of an edge that is outside depends on the direction of the outer ring.
+        let area = 0;
+        for (let i = p0, j = p0 + bounds[1] - 1; i < p0 + bounds[1]; j = i++) area += coords[j * 2] * coords[i * 2 + 1] - coords[i * 2] * coords[j * 2 + 1];
+        const out = area >= 0 ? 1 : -1;
+        for (let r = 0; r + 1 < bounds.length; r++) {
+            const s = p0 + bounds[r], e = p0 + bounds[r + 1], n = e - s;
+            if (outside(coords, s, e)) continue;
+            dist.length = 0;
+            // For fill-extrusion-pattern: the distance along the ring where each wall starts, counted from the
+            // corner where MapLibre GL JS starts, so that the image on the walls lines up as it does there.
+            for (let k = 1, d = 0; b.ed && k <= n; k++) {
+                const i = s + k % n, j = s + k - 1, len = buffer(coords, i, j) ? 0 : hypot(coords[i * 2] - coords[j * 2], coords[i * 2 + 1] - coords[j * 2 + 1]);
+                if (len && d + len > EXTENT * 4) d = 0; // (32768 units of MapLibre GL JS)
+                dist.push(d); d += len;
             }
-            // (Each vertex of the polygon gets the centroid.)
-            const centroid = () => { const x = Math.floor(cx / cn), y = Math.floor(cy / cn); for (let i = first; i < count; i++) { c[i * 2] = x; c[i * 2 + 1] = y; } };
-            const roof = count, cut = globe && globe.cutFill([[{coords, holes}]], {grid: globe.grid}), pos = cut ? cut.pos : coords, tris = cut ? cut.idx : earcut(coords as any, holes);
-            room(pos.length / 2, tris.length);
-            for (let i = 0; i < pos.length; i += 2, count++) { const o = count * 4; v[o] = pos[i]; v[o + 1] = pos[i + 1]; v[o + 2] = top; v[o + 3] = ROOF; feats[count] = f; }
-            for (let i = 0; i < tris.length; i++) idx[used++] = roof + tris[i];
-            if (top <= bottom) return centroid();
-            if (globe) {
-                // (cutLine repeats the first point of a ring at its end: it is dropped.)
-                const out: number[] = [], ends = [0];
-                for (let r = 0; r + 1 < bounds.length; r++) { globe.cutLine(coords, bounds[r], bounds[r + 1], Math.max(1, globe.grid), out, true); out.length -= 2; ends.push(out.length / 2); }
-                coords = out; bounds = ends;
+            room(n * 4, n * 6);
+            for (let i = s, j = e - 1; i < e; j = i++) {
+                const ax = coords[j * 2], ay = coords[j * 2 + 1], bx = coords[i * 2], by = coords[i * 2 + 1], len = hypot(bx - ax, by - ay);
+                if (!len || buffer(coords, i, j)) continue;
+                // (With rounded corners, the light blends across the walls of a corner: see `facing` in round-corners.ts.)
+                const facing = Math.atan2(-(bx - ax) * out, (by - ay) * out) + Math.PI, fa = b.smooth ? corners.code!.facing(coords, s, e, out, i - s, -1) : facing, fb = b.smooth ? corners.code!.facing(coords, s, e, out, i - s, 1) : facing;
+                const low = fa + otherTop, high = fa + WALL_TOP + otherBottom, low1 = fb + otherTop, high1 = fb + WALL_TOP + otherBottom;
+                const d = dist[(i - s + n - 1) % n] ?? 0;
+                // The four corners of the wall: the two at the bottom, then the two at the top.
+                const q = count, o = q * 4;
+                v[o] = ax; v[o + 1] = ay; v[o + 2] = bottom; v[o + 3] = low;
+                v[o + 4] = bx; v[o + 5] = by; v[o + 6] = bottom; v[o + 7] = low1;
+                v[o + 8] = bx; v[o + 9] = by; v[o + 10] = top; v[o + 11] = high1;
+                v[o + 12] = ax; v[o + 13] = ay; v[o + 14] = top; v[o + 15] = high;
+                feats[q] = feats[q + 1] = feats[q + 2] = feats[q + 3] = f;
+                if (b.ed) { ed[q] = ed[q + 3] = d + len; ed[q + 1] = ed[q + 2] = d; }
+                count += 4;
+                // (The renderer draws one side of each face, so the outside of a wall winds as the roof does: a ring wound
+                // the other way turns the two triangles round; see `drawLayers` in gl.ts.)
+                idx[used] = idx[used + 3] = q;
+                if (out > 0) { idx[used + 1] = q + 1; idx[used + 2] = idx[used + 4] = q + 2; idx[used + 5] = q + 3; }
+                else { idx[used + 1] = idx[used + 5] = q + 2; idx[used + 2] = q + 1; idx[used + 4] = q + 3; }
+                used += 6;
             }
-            p0 = 0;
-            // The side of an edge that is outside depends on the direction of the outer ring.
-            let area = 0;
-            for (let i = p0, j = p0 + bounds[1] - 1; i < p0 + bounds[1]; j = i++) area += coords[j * 2] * coords[i * 2 + 1] - coords[i * 2] * coords[j * 2 + 1];
-            const out = area >= 0 ? 1 : -1;
-            for (let r = 0; r + 1 < bounds.length; r++) {
-                const s = p0 + bounds[r], e = p0 + bounds[r + 1], n = e - s, dist: number[] = [];
-                if (outside(coords, s, e)) continue;
-                // For fill-extrusion-pattern: the distance along the ring where each wall starts, counted from the
-                // corner where MapLibre GL JS starts, so that the image on the walls lines up as it does there.
-                for (let k = 1, d = 0; b.ed && k <= n; k++) {
-                    const i = s + k % n, j = s + k - 1, len = buffer(coords, i, j) ? 0 : Math.hypot(coords[i * 2] - coords[j * 2], coords[i * 2 + 1] - coords[j * 2 + 1]);
-                    if (len && d + len > EXTENT * 4) d = 0; // (32768 units of MapLibre GL JS)
-                    dist.push(d); d += len;
-                }
-                room(n * 4, n * 6);
-                for (let i = s, j = e - 1; i < e; j = i++) {
-                    const ax = coords[j * 2], ay = coords[j * 2 + 1], bx = coords[i * 2], by = coords[i * 2 + 1], len = Math.hypot(bx - ax, by - ay);
-                    if (!len || buffer(coords, i, j)) continue;
-                    // (With rounded corners, the light blends across the walls of a corner: see `facing` in round-corners.ts.)
-                    const facing = Math.atan2(-(bx - ax) * out, (by - ay) * out) + Math.PI, fa = b.smooth ? corners.code!.facing(coords, s, e, out, i - s, -1) : facing, fb = b.smooth ? corners.code!.facing(coords, s, e, out, i - s, 1) : facing;
-                    const low = fa + otherTop, high = fa + WALL_TOP + otherBottom, low1 = fb + otherTop, high1 = fb + WALL_TOP + otherBottom;
-                    const d = dist[(i - s + n - 1) % n] ?? 0;
-                    // The four corners of the wall: the two at the bottom, then the two at the top.
-                    const q = count, o = q * 4;
-                    v[o] = ax; v[o + 1] = ay; v[o + 2] = bottom; v[o + 3] = low;
-                    v[o + 4] = bx; v[o + 5] = by; v[o + 6] = bottom; v[o + 7] = low1;
-                    v[o + 8] = bx; v[o + 9] = by; v[o + 10] = top; v[o + 11] = high1;
-                    v[o + 12] = ax; v[o + 13] = ay; v[o + 14] = top; v[o + 15] = high;
-                    feats[q] = feats[q + 1] = feats[q + 2] = feats[q + 3] = f;
-                    if (b.ed) { ed[q] = ed[q + 3] = d + len; ed[q + 1] = ed[q + 2] = d; }
-                    count += 4;
-                    // (The renderer draws one side of each face, so the outside of a wall winds as the roof does: a ring wound
-                    // the other way turns the two triangles round; see `drawLayers` in gl.ts.)
-                    idx[used] = idx[used + 3] = q;
-                    if (out > 0) { idx[used + 1] = q + 1; idx[used + 2] = idx[used + 4] = q + 2; idx[used + 5] = q + 3; }
-                    else { idx[used + 1] = idx[used + 5] = q + 2; idx[used + 2] = q + 1; idx[used + 4] = q + 3; }
-                    used += 6;
-                }
-            }
-            centroid();
-        });
+        }
+        centroid(first, cx, cy, cn);
+    };
+    /** Gives each vertex of the polygon from `first` its centroid. */
+    const centroid = (first: number, cx: number, cy: number, cn: number) => { const x = Math.floor(cx / cn), y = Math.floor(cy / cn); for (let i = first; i < count; i++) { c[i * 2] = x; c[i * 2 + 1] = y; } };
+    for (; f < featEnds.length; f++) {
+        top = b.height![f]; bottom = Math.min(b.base ? b.base[f] : 0, top); otherTop = other(top); otherBottom = other(bottom);
+        eachPolygon(geom, f, polygon);
     }
     if (!used) return null;
     return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, c: c.slice(0, count * 2), lift: b.lift};
@@ -1041,7 +1094,7 @@ export const LINE_CAPS = ['butt', 'round', 'square'];
  * at that distance (`d0`). `cutA` and `cutB` say that the piece starts or ends at a cut, where it has no cap. A cut at a
  * point of the line moves a half unit along the line, so that the join at that point stays in one piece.
  */
-function slices(xs: number[], ys: number[], k: number) {
+function slices(xs: ArrayLike<number>, ys: ArrayLike<number>, n: number, k: number) {
     // (Past the buffer of the tiles at the edge is one more row of cells a side, -1 and k, so that a line that comes back
     // into the tile starts its distance again too.)
     const size = EXTENT * 2 / k, pad = size / 32, end = EXTENT * 2 + pad, cell = (v: number) => v < -pad ? -1 : v > end ? k : Math.max(0, Math.min(k - 1, Math.floor(v / size)));
@@ -1049,8 +1102,8 @@ function slices(xs: number[], ys: number[], k: number) {
     for (let m = 1; m < k; m++) edges.push(m * size);
     const out: {xs: number[]; ys: number[]; d0: number; cutA: boolean; cutB: boolean}[] = [];
     let cur = {xs: [xs[0]], ys: [ys[0]], d0: 0, cutA: false, cutB: false}, cx = cell(xs[0]), cy = cell(ys[0]);
-    for (let i = 0; i < xs.length - 1; i++) {
-        const ax = xs[i], ay = ys[i], ex = xs[i + 1] - ax, ey = ys[i + 1] - ay, len = Math.hypot(ex, ey);
+    for (let i = 0; i < n - 1; i++) {
+        const ax = xs[i], ay = ys[i], ex = xs[i + 1] - ax, ey = ys[i + 1] - ay, len = hypot(ex, ey);
         // (Where the segment crosses an edge between two of the tiles: a place from 0 to 1 along it.)
         const ts = [1];
         for (const v of edges) for (const [a, e] of [[ax, ex], [ay, ey]]) { const t = (v - a) / e; if (t > 0 && t < 1) ts.push(t); }
@@ -1071,7 +1124,7 @@ function slices(xs: number[], ys: number[], k: number) {
                     let s = 1;
                     if (bx < x0) s = Math.min(s, (x0 - qx) / dx); else if (bx > x1) s = Math.min(s, (x1 - qx) / dx);
                     if (by < y0) s = Math.min(s, (y0 - qy) / dy); else if (by > y1) s = Math.min(s, (y1 - qy) / dy);
-                    d0 += Math.max(0, s) * Math.hypot(dx, dy) / 2;
+                    d0 += Math.max(0, s) * hypot(dx, dy) / 2;
                     if (s < 1) break;
                     qx = bx; qy = by;
                 }
@@ -1085,12 +1138,17 @@ function slices(xs: number[], ys: number[], k: number) {
     return out;
 }
 
-function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
+function tessellateLine(b: Batch, groups?: Groups): GLBatch | null {
     // (Positions are in halves of a tile unit throughout, so that they stay small integers, which is faster; lengths are
     // in tile units.)
     const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 1 : 2;
-    // (`feats`: the feature of each vertex, for the numbers of each feature; see `perVertex`.)
-    const idx: number[] = [], color: number[] = [], feats: number[] = [];
+    // (`feats`: the feature of each vertex, for the numbers of each feature; see `perVertex`. The indices, the features
+    // and the colors of `progress` go into typed arrays that grow, as the vertices do: lists of numbers and their copy at
+    // the end were a tenth of what the tile workers allocate, and its garbage collection was a tenth of their time; #3381.)
+    let idx = new Uint32Array(Math.max(64, coords.length * 3)), used = 0, feats = new Uint32Array(Math.max(64, coords.length * 2)), color = new Uint8Array(b.progress ? feats.length * 4 : 0);
+    /** Makes room for `n` more indices. */
+    const room = (n: number) => { if (used + n > idx.length) { const more = new Uint32Array(Math.max(idx.length * 2, used + n)); more.set(idx); idx = more; } };
+    const tri = (a: number, c: number, d: number) => { room(3); idx[used] = a; idx[used + 1] = c; idx[used + 2] = d; used += 3; };
     // The vertices are written as they are made, packed to 16 bytes each (it was 24 as plain floats): lines are most of
     // a tile, and every byte is uploaded. (A list of their numbers that was packed at the end took a tenth of the time
     // of this function.) The buffer has room for four vertices a point, and grows for a line with many round joins.
@@ -1105,8 +1163,9 @@ function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
         if (b.progress) {
             // The place along the whole line goes in the color's red, green and blue bytes, as one 24-bit number, so that
             // the steps of a `step` gradient a millionth of the line apart stay apart (#1808).
-            const from = b.progress[f * 2], part = Math.min(1, Math.max(0, from + (b.progress[f * 2 + 1] - from) * dist / ringLength)), t = Math.round(part * 16777215);
-            color.push(t >> 16, t >> 8 & 255, t & 255, 255);
+            const from = b.progress[f * 2], part = Math.min(1, Math.max(0, from + (b.progress[f * 2 + 1] - from) * dist / ringLength)), t = Math.round(part * 16777215), c = count * 4;
+            if (c + 4 > color.length) { const more = new Uint8Array(color.length * 2); more.set(color); color = more; }
+            color[c] = t >> 16; color[c + 1] = t >> 8 & 255; color[c + 2] = t & 255; color[c + 3] = 255;
             // The dashes of a line with a gradient: MapLibre measures such a line as 16383 tile units from end to
             // end, whatever its length. The same is done here, so that the dashes are those of MapLibre.
             dist = part * 16383.5;
@@ -1118,158 +1177,169 @@ function tessellateLine(b: Batch, groups?: number[]): GLBatch | null {
         view.setInt16(o + 8, side, true);
         if (b.offset) view.setInt16(o + 10, Math.max(-32768, Math.min(32767, Math.round(b.offset[f] * 8))), true);
         view.setFloat32(o + 12, dist, true);
-        feats.push(f);
+        if (count === feats.length) { const more = new Uint32Array(feats.length * 2); more.set(feats); feats = more; }
+        feats[count] = f;
         return count++;
     };
     /**
      * A fan around (x, y) sweeping `sweep` radians from angle `from`: used for round joins and caps. `line-offset` moves
      * the whole fan along (ox, oy), as MapLibre GL JS does, so that it is centered on the offset corner: each vertex
      * stores that vector as its normal, and an outer vertex stores the angle of its direction in the side, as
-     * 16384 + (angle / PI + 1) * 8191. The middle vertex has side 0. A cap passes `ends`: its middle vertex, and the pair
+     * 16384 + (angle / PI + 1) * 8191. The middle vertex has side 0. A cap passes its middle vertex (`e0`; -1 without a cap), and the pair (`e1`, `e2`)
      * at the end of the line as its first and last outer vertex, so that the fan and the line share their edges (see `quad`).
      */
     const angle = (a: number) => 16384 + Math.round((Math.atan2(Math.sin(a), Math.cos(a)) / Math.PI + 1) * 8191);
-    const fan = (x: number, y: number, from: number, sweep: number, dist: number, ox: number, oy: number, ends?: number[]) => {
-        const steps = Math.max(1, Math.ceil(Math.abs(sweep) / ARC_STEP)), centre = ends ? ends[0] : vert(x, y, ox, oy, 0, dist);
-        const rim = (a: number) => vert(x, y, ox, oy, angle(a), dist);
-        let prev = ends ? ends[1] : rim(from);
+    const fan = (x: number, y: number, from: number, sweep: number, dist: number, ox: number, oy: number, e0 = -1, e1 = -1, e2 = -1) => {
+        const cap = e0 >= 0, steps = Math.max(1, Math.ceil(Math.abs(sweep) / ARC_STEP)), centre = cap ? e0 : vert(x, y, ox, oy, 0, dist);
+        let prev = cap ? e1 : vert(x, y, ox, oy, angle(from), dist);
         for (let k = 1; k <= steps; k++) {
-            const cur = ends && k === steps ? ends[2] : rim(from + sweep * k / steps);
-            idx.push(centre, prev, cur);
+            const cur = cap && k === steps ? e2 : vert(x, y, ox, oy, angle(from + sweep * k / steps), dist);
+            tri(centre, prev, cur);
             prev = cur;
         }
     };
+    // (The state of the line that `walk` tessellates. The functions below are made once for the batch, not for each line, and
+    // get the distance along the line as an argument: a number that is not whole, kept in a closure, is a new object for
+    // each change.)
+    let closed = false, last = -1, mid1 = -1, mid2 = -1;
+    /**
+     * The two triangles from the pair `last` to the pair `a`. The middle vertex of a round cap lies on the edge
+     * between the two vertices of the pair at the end of the line (`mid1` on that of `last`, `mid2` on that of
+     * `a`): the triangles then have it as a corner too, because a vertex in the middle of an edge of another
+     * triangle leaves a crack of a pixel at some angles (#2318).
+     */
+    const quad = (a: number) => {
+        if (last < 0) return;
+        // (The middle splits the triangle that has that edge in two, so that the diagonal stays where it was.)
+        if (mid1 < 0) tri(last, last + 1, a); else { tri(last, mid1, a); tri(mid1, last + 1, a); }
+        if (mid2 < 0) tri(last + 1, a + 1, a); else { tri(last + 1, a + 1, mid2); tri(last + 1, mid2, a); }
+        mid1 = mid2 = -1;
+    };
+    /**
+     * (ox, oy) moves the vertices along the line: both of them, or with `only` (1 or -1) the one on that side.
+     * `c` is for the other vertex of a bevel, whose partner is moved to the inner miter point: `line-offset` moves
+     * it along the miter, as MapLibre GL JS does, and not along its normal. The shader adds c times the offset
+     * along the line; c goes into the side as 2 + (c + 2) * 4096, so that a side of -1, 0 or 1 still has c = 0.
+     */
+    const pair = (dist: number, x: number, y: number, nx: number, ny: number, ox = 0, oy = 0, only = 0, c = 0) => {
+        const k = c ? 2 + Math.round((c + 2) * 4096) : 1;
+        const a = vert(x, y, nx + (only < 0 ? 0 : ox), ny + (only < 0 ? 0 : oy), only < 0 ? k : 1, dist);
+        vert(x, y, -nx + (only > 0 ? 0 : ox), -ny + (only > 0 ? 0 : oy), only > 0 ? -k : -1, dist);
+        quad(a);
+        last = a;
+    };
+    /** A pair at (x, y) across the normal (nx, ny) that `line-offset` moves along (ox, oy): stored as in `fan`. */
+    const movedPair = (dist: number, x: number, y: number, nx: number, ny: number, ox: number, oy: number) => {
+        const a = vert(x, y, ox, oy, angle(Math.atan2(ny, nx)), dist);
+        vert(x, y, -ox, -oy, -angle(Math.atan2(-ny, -nx)), dist);
+        quad(a);
+        last = a;
+    };
+    /** The flipbevel of a corner at (x, y): a pair across (jx, jy); see `walk`. */
+    const flip = (dist: number, x: number, y: number, jx: number, jy: number, mx: number, my: number, k: number) => {
+        const q = jy * mx - jx * my < 0 ? -1 : 1, a = vert(x, y, jx, jy, 15872 + q * k, dist);
+        vert(x, y, -jx, -jy, -(15872 - q * k), dist);
+        quad(a);
+        last = a;
+    };
+    /** Tessellates the line through the `n` points of (xs, ys), whose distance starts at `d0`, with the cap `capA` at its start and `capB` at its end. */
+    const walk = (xs: ArrayLike<number>, ys: ArrayLike<number>, n: number, d0: number, capA?: string, capB?: string) => {
+        if (b.progress) { ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
+        // As in MapLibre GL JS, the dashes of a polygon ring start with the length of its closing segment counted.
+        last = -1; mid1 = mid2 = -1;
+        let dist = closed ? hypot(xs[n - 1] - xs[n - 2], ys[n - 1] - ys[n - 2]) / 2 : d0, pdx = 0, pdy = 0, plen = 0;
+        for (let i = 0; i < n - 1; i++) {
+            // (A group of `cellsOf`: the triangles of LINE_GROUP segments, whose vertices are at the points from
+            // the one before the first segment to the one after the last, or on the segments between them.)
+            if (groups && i % LINE_GROUP === 0) {
+                let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+                for (let j = i ? i - 1 : 0, e = Math.min(n, i + LINE_GROUP + 2); j < e; j++) { const x = xs[j], y = ys[j]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+                addGroup(groups, used, x0 / 2, y0 / 2, x1 / 2, y1 / 2, 0);
+            }
+            const x = xs[i], y = ys[i], ex = xs[i + 1] - x, ey = ys[i + 1] - y, len2 = hypot(ex, ey), len = len2 / 2;
+            const dx = ex / len2, dy = ey / len2, nx = -dy, ny = dx;
+            if (i === 0) {
+                const square = capA === 'square';
+                pair(dist, x, y, nx, ny, square ? -dx : 0, square ? -dy : 0);
+                if (capA === 'round') fan(x, y, Math.atan2(ny, nx), Math.PI, dist, nx, ny, mid1 = vert(x, y, nx, ny, 0, dist), last, last + 1);
+            } else {
+                const pnx = -pdy, pny = pdx, mx = pnx + nx, my = pny + ny, ml = hypot(mx, my);
+                const cos = ml ? (mx * pnx + my * pny) / ml : 0;
+                // As in MapLibre GL JS, a corner sharper than 75 degrees has one more pair of vertices on each
+                // segment, 15 pixels from the corner, so that the join bends the dashes only near the corner.
+                // (MapLibre rounds the step to whole units of its tiles, which are the halves of a unit here.)
+                const sharp = cos < COS_SHARP && b.sharp ? b.sharp : 0;
+                if (sharp && plen > 2 * sharp) { dist -= sharp; pair(dist, x - Math.round(pdx * sharp * 2), y - Math.round(pdy * sharp * 2), pnx, pny); dist += sharp; }
+                if (cos >= minCos) pair(dist, x, y, mx / (ml * cos), my / (ml * cos));
+                else if (!round && cos < 0.5) {
+                    // A miter or bevel join that turns more than 120 degrees is a "flipbevel", as in MapLibre GL JS:
+                    // two pairs at the corner across the bisector, 1 / sin of half the turn long, in opposite order.
+                    const s = pnx * ny - pny * nx > 0 ? -1 : 1, l = s / Math.sqrt(Math.max(1e-4, 1 - cos * cos));
+                    const fx = cos < 0.01 ? -nx : -my / ml * l, fy = cos < 0.01 ? -ny : mx / ml * l;
+                    // `line-offset` moves both pairs twice the offset along the bisector, and a miter from 3 to 8
+                    // eases that to the normal of each pair (offsetFallback of MapLibre). The side stores the ease
+                    // e as 15872 ± (1 + 510 e), its sign saying which way the bisector lies: see the shader of src/engine/gl.ts.
+                    const e = Math.min(1, Math.max(0, (1 / cos - 3) / 5)), k = 1 + Math.round(e * 510);
+                    flip(dist, x, y, fx, fy, mx, my, k);
+                    flip(dist, x, y, -fx, -fy, mx, my, k);
+                } else {
+                    // Two pairs at the corner give a bevel; a fan on the outer side rounds it off. As in MapLibre GL
+                    // JS, a corner of up to 120 degrees moves the inner vertices to where the inner edges meet, so
+                    // that the two segments do not overlap and dashes fall where MapLibre draws them.
+                    const outer = pnx * dx + pny * dy < 0 ? 1 : -1, back = cos >= 0.5 ? Math.sqrt(1 / (cos * cos) - 1) : 0;
+                    // The offset moves a round join along the miter, at most twice the offset (MAX_OFFSET_MITER_LENGTH
+                    // of MapLibre GL JS). Past a turn of 120 degrees the pairs at the corner move with the fan, and
+                    // as in MapLibre a miter longer than 3 eases the vector back to the normal of each segment
+                    // (fully at 8): one fan then goes with each pair.
+                    const blunt = round && cos < 0.5, mc = ml * Math.max(cos, 0.5), bx = mc ? mx / mc : 0, by = mc ? my / mc : 0;
+                    const ease = blunt ? Math.min(1, Math.max(0, (1 / cos - 3) / 5)) : 0;
+                    const o1x = bx + (pnx - bx) * ease, o1y = by + (pny - by) * ease, o2x = bx + (nx - bx) * ease, o2y = by + (ny - by) * ease;
+                    if (blunt) movedPair(dist, x, y, pnx, pny, o1x, o1y); else pair(dist, x, y, pnx, pny, -pdx * back, -pdy * back, -outer, back);
+                    if (round) {
+                        const a0 = Math.atan2(outer * pny, outer * pnx);
+                        let sweep = Math.atan2(outer * ny, outer * nx) - a0;
+                        if (sweep > Math.PI) sweep -= 2 * Math.PI; else if (sweep < -Math.PI) sweep += 2 * Math.PI;
+                        fan(x, y, a0, sweep, dist, o1x, o1y);
+                        if (ease) fan(x, y, a0, sweep, dist, o2x, o2y);
+                    }
+                    if (blunt) movedPair(dist, x, y, nx, ny, o2x, o2y); else pair(dist, x, y, nx, ny, dx * back, dy * back, -outer, -back);
+                }
+                if (sharp && len > 2 * sharp) { dist += sharp; pair(dist, x + Math.round(dx * sharp * 2), y + Math.round(dy * sharp * 2), nx, ny); dist -= sharp; }
+            }
+            dist += len;
+            pdx = dx; pdy = dy; plen = len;
+            if (i === n - 2) {
+                const px = xs[n - 1], py = ys[n - 1], square = capB === 'square';
+                const centre = capB === 'round' ? mid2 = vert(px, py, nx, ny, 0, dist) : -1;
+                pair(dist, px, py, nx, ny, square ? dx : 0, square ? dy : 0);
+                if (centre >= 0) fan(px, py, Math.atan2(ny, nx), -Math.PI, dist, nx, ny, centre, last, last + 1);
+            }
+        }
+    };
+    // (The points of each line, in two arrays that are used again for the next.)
+    let xs = new Float64Array(64), ys = new Float64Array(64);
     for (let r = 0; f < featEnds.length; f++) {
         for (; r < featEnds[f]; r++) {
             // Drop repeated points, then walk the segments.
-            const xs: number[] = [], ys: number[] = [];
-            for (let i = r ? ringEnds[r - 1] : 0; i < ringEnds[r]; i++) {
-                const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k, n = xs.length;
-                if (!n || x !== xs[n - 1] || y !== ys[n - 1]) { xs.push(x); ys.push(y); }
+            const start = r ? ringEnds[r - 1] : 0;
+            if (ringEnds[r] - start > xs.length) { const size = Math.max(xs.length * 2, ringEnds[r] - start); xs = new Float64Array(size); ys = new Float64Array(size); }
+            let n = 0;
+            for (let i = start; i < ringEnds[r]; i++) {
+                const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k;
+                if (!n || x !== xs[n - 1] || y !== ys[n - 1]) { xs[n] = x; ys[n++] = y; }
             }
-            const closed = b.closed?.[f], cap = b.caps ? LINE_CAPS[b.caps[f]] : b.cap;
-            if (xs.length < (closed ? 3 : 2)) continue;
-            /** Tessellates the line through (xs, ys), whose distance starts at `d0`, with the cap `capA` at its start and `capB` at its end. */
-            const walk = (xs: number[], ys: number[], d0: number, capA?: string, capB?: string) => {
-                const n = xs.length;
-                if (b.progress) { ringLength = 0; for (let i = 0; i < n - 1; i++) ringLength += Math.hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) / 2; }
-                // As in MapLibre GL JS, the dashes of a polygon ring start with the length of its closing segment counted.
-                let last = -1, dist = closed ? Math.hypot(xs[n - 1] - xs[n - 2], ys[n - 1] - ys[n - 2]) / 2 : d0, pdx = 0, pdy = 0, plen = 0, mid1 = -1, mid2 = -1;
-                /**
-                 * The two triangles from the pair `last` to the pair `a`. The middle vertex of a round cap lies on the edge
-                 * between the two vertices of the pair at the end of the line (`mid1` on that of `last`, `mid2` on that of
-                 * `a`): the triangles then have it as a corner too, because a vertex in the middle of an edge of another
-                 * triangle leaves a crack of a pixel at some angles (#2318).
-                 */
-                const quad = (a: number) => {
-                    if (last < 0) return;
-                    // (The middle splits the triangle that has that edge in two, so that the diagonal stays where it was.)
-                    if (mid1 < 0) idx.push(last, last + 1, a); else idx.push(last, mid1, a, mid1, last + 1, a);
-                    if (mid2 < 0) idx.push(last + 1, a + 1, a); else idx.push(last + 1, a + 1, mid2, last + 1, mid2, a);
-                    mid1 = mid2 = -1;
-                };
-                /**
-                 * (ox, oy) moves the vertices along the line: both of them, or with `only` (1 or -1) the one on that side.
-                 * `c` is for the other vertex of a bevel, whose partner is moved to the inner miter point: `line-offset` moves
-                 * it along the miter, as MapLibre GL JS does, and not along its normal. The shader adds c times the offset
-                 * along the line; c goes into the side as 2 + (c + 2) * 4096, so that a side of -1, 0 or 1 still has c = 0.
-                 */
-                const pair = (x: number, y: number, nx: number, ny: number, ox = 0, oy = 0, only = 0, c = 0) => {
-                    const k = c ? 2 + Math.round((c + 2) * 4096) : 1;
-                    const a = vert(x, y, nx + (only < 0 ? 0 : ox), ny + (only < 0 ? 0 : oy), only < 0 ? k : 1, dist);
-                    vert(x, y, -nx + (only > 0 ? 0 : ox), -ny + (only > 0 ? 0 : oy), only > 0 ? -k : -1, dist);
-                    quad(a);
-                    last = a;
-                };
-                /** A pair at (x, y) across the normal (nx, ny) that `line-offset` moves along (ox, oy): stored as in `fan`. */
-                const movedPair = (x: number, y: number, nx: number, ny: number, ox: number, oy: number) => {
-                    const a = vert(x, y, ox, oy, angle(Math.atan2(ny, nx)), dist);
-                    vert(x, y, -ox, -oy, -angle(Math.atan2(-ny, -nx)), dist);
-                    quad(a);
-                    last = a;
-                };
-                for (let i = 0; i < n - 1; i++) {
-                    // (A group of `cellsOf`: the triangles of LINE_GROUP segments, whose vertices are at the points from
-                    // the one before the first segment to the one after the last, or on the segments between them.)
-                    if (groups && i % LINE_GROUP === 0) {
-                        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-                        for (let j = i ? i - 1 : 0, e = Math.min(n, i + LINE_GROUP + 2); j < e; j++) { const x = xs[j], y = ys[j]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-                        groups.push(idx.length, x0 / 2, y0 / 2, x1 / 2, y1 / 2, 0);
-                    }
-                    const x = xs[i], y = ys[i], ex = xs[i + 1] - x, ey = ys[i + 1] - y, len2 = Math.hypot(ex, ey), len = len2 / 2;
-                    const dx = ex / len2, dy = ey / len2, nx = -dy, ny = dx;
-                    if (i === 0) {
-                        pair(x, y, nx, ny, ...(capA === 'square' ? [-dx, -dy] : [0, 0]));
-                        if (capA === 'round') fan(x, y, Math.atan2(ny, nx), Math.PI, dist, nx, ny, [mid1 = vert(x, y, nx, ny, 0, dist), last, last + 1]);
-                    } else {
-                        const pnx = -pdy, pny = pdx, mx = pnx + nx, my = pny + ny, ml = Math.hypot(mx, my);
-                        const cos = ml ? (mx * pnx + my * pny) / ml : 0;
-                        // As in MapLibre GL JS, a corner sharper than 75 degrees has one more pair of vertices on each
-                        // segment, 15 pixels from the corner, so that the join bends the dashes only near the corner.
-                        // (MapLibre rounds the step to whole units of its tiles, which are the halves of a unit here.)
-                        const sharp = cos < COS_SHARP && b.sharp ? b.sharp : 0;
-                        if (sharp && plen > 2 * sharp) { dist -= sharp; pair(x - Math.round(pdx * sharp * 2), y - Math.round(pdy * sharp * 2), pnx, pny); dist += sharp; }
-                        if (cos >= minCos) pair(x, y, mx / (ml * cos), my / (ml * cos));
-                        else if (!round && cos < 0.5) {
-                            // A miter or bevel join that turns more than 120 degrees is a "flipbevel", as in MapLibre GL JS:
-                            // two pairs at the corner across the bisector, 1 / sin of half the turn long, in opposite order.
-                            const s = pnx * ny - pny * nx > 0 ? -1 : 1, l = s / Math.sqrt(Math.max(1e-4, 1 - cos * cos));
-                            const fx = cos < 0.01 ? -nx : -my / ml * l, fy = cos < 0.01 ? -ny : mx / ml * l;
-                            // `line-offset` moves both pairs twice the offset along the bisector, and a miter from 3 to 8
-                            // eases that to the normal of each pair (offsetFallback of MapLibre). The side stores the ease
-                            // e as 15872 ± (1 + 510 e), its sign saying which way the bisector lies: see the shader of src/engine/gl.ts.
-                            const e = Math.min(1, Math.max(0, (1 / cos - 3) / 5)), k = 1 + Math.round(e * 510);
-                            const flip = (jx: number, jy: number) => {
-                                const q = jy * mx - jx * my < 0 ? -1 : 1, a = vert(x, y, jx, jy, 15872 + q * k, dist);
-                                vert(x, y, -jx, -jy, -(15872 - q * k), dist);
-                                quad(a);
-                                last = a;
-                            };
-                            flip(fx, fy);
-                            flip(-fx, -fy);
-                        } else {
-                            // Two pairs at the corner give a bevel; a fan on the outer side rounds it off. As in MapLibre GL
-                            // JS, a corner of up to 120 degrees moves the inner vertices to where the inner edges meet, so
-                            // that the two segments do not overlap and dashes fall where MapLibre draws them.
-                            const outer = pnx * dx + pny * dy < 0 ? 1 : -1, back = cos >= 0.5 ? Math.sqrt(1 / (cos * cos) - 1) : 0;
-                            // The offset moves a round join along the miter, at most twice the offset (MAX_OFFSET_MITER_LENGTH
-                            // of MapLibre GL JS). Past a turn of 120 degrees the pairs at the corner move with the fan, and
-                            // as in MapLibre a miter longer than 3 eases the vector back to the normal of each segment
-                            // (fully at 8): one fan then goes with each pair.
-                            const blunt = round && cos < 0.5, mc = ml * Math.max(cos, 0.5), bx = mc ? mx / mc : 0, by = mc ? my / mc : 0;
-                            const ease = blunt ? Math.min(1, Math.max(0, (1 / cos - 3) / 5)) : 0;
-                            const o1x = bx + (pnx - bx) * ease, o1y = by + (pny - by) * ease, o2x = bx + (nx - bx) * ease, o2y = by + (ny - by) * ease;
-                            if (blunt) movedPair(x, y, pnx, pny, o1x, o1y); else pair(x, y, pnx, pny, -pdx * back, -pdy * back, -outer, back);
-                            if (round) {
-                                const a0 = Math.atan2(outer * pny, outer * pnx);
-                                let sweep = Math.atan2(outer * ny, outer * nx) - a0;
-                                if (sweep > Math.PI) sweep -= 2 * Math.PI; else if (sweep < -Math.PI) sweep += 2 * Math.PI;
-                                fan(x, y, a0, sweep, dist, o1x, o1y);
-                                if (ease) fan(x, y, a0, sweep, dist, o2x, o2y);
-                            }
-                            if (blunt) movedPair(x, y, nx, ny, o2x, o2y); else pair(x, y, nx, ny, dx * back, dy * back, -outer, -back);
-                        }
-                        if (sharp && len > 2 * sharp) { dist += sharp; pair(x + Math.round(dx * sharp * 2), y + Math.round(dy * sharp * 2), nx, ny); dist -= sharp; }
-                    }
-                    dist += len;
-                    pdx = dx; pdy = dy; plen = len;
-                    if (i === n - 2) {
-                        const px = xs[n - 1], py = ys[n - 1];
-                        const centre = capB === 'round' ? mid2 = vert(px, py, nx, ny, 0, dist) : -1;
-                        pair(px, py, nx, ny, ...(capB === 'square' ? [dx, dy] : [0, 0]));
-                        if (centre >= 0) fan(px, py, Math.atan2(ny, nx), -Math.PI, dist, nx, ny, [centre, last, last + 1]);
-                    }
-                }
-            };
+            const cap = b.caps ? LINE_CAPS[b.caps[f]] : b.cap;
+            closed = !!b.closed?.[f];
+            if (n < (closed ? 3 : 2)) continue;
             // A tile that is shown deeper than its zoom is cut into the tiles of a deeper zoom in MapLibre GL JS, and the
             // distance of a dash starts again in each of them (see `slices`).
-            if (b.slices && !closed && !b.progress) for (const s of slices(xs, ys, b.slices)) walk(s.xs, s.ys, s.d0, s.cutA ? 'butt' : cap, s.cutB ? 'butt' : cap);
-            else walk(xs, ys, 0, cap, cap);
+            if (b.slices && !closed && !b.progress) for (const s of slices(xs, ys, n, b.slices)) walk(s.xs, s.ys, s.xs.length, s.d0, s.cutA ? 'butt' : cap, s.cutB ? 'butt' : cap);
+            else walk(xs, ys, n, 0, cap, cap);
         }
     }
-    if (!idx.length) return null;
-    const each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, feats, featEnds.length);
-    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: Uint32Array.from(idx), color: b.progress ? Uint8Array.from(color) : each(b.color), color1: each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most};
+    if (!used) return null;
+    const vf = feats.subarray(0, count), each = <T extends Uint8Array | Float32Array>(a?: T) => perVertex(a, vf, featEnds.length);
+    return {type: 'line', v: new Uint8Array(packed.slice(0, count * LINE_VERTEX)), idx: idx.slice(0, used), color: b.progress ? color.slice(0, count * 4) : each(b.color), color1: each(b.color1), width: each(b.width), width1: each(b.width1), feat: each(b.feat), featMask: b.featMask, most: b.most};
 }
 
 /** The floats of one cell of `GLBatch.cells`, and the floats before the first cell. */
@@ -1288,11 +1358,26 @@ const LINE_REACH = Math.SQRT2 * 32768 / LINE_NORMAL;
 /** The bits of a number below 16 with a zero bit between them: the place of a cell on the Z curve is that of its x, and that of its y one bit higher. */
 const Z_CURVE = Uint8Array.from({length: 16}, (_, v) => (v & 1) | (v & 2) << 1 | (v & 4) << 2 | (v & 8) << 3);
 
+/**
+ * The groups of `cellsOf`, GROUP numbers each: `n` numbers of `a`. `toGL` uses one for all the batches of a tile, so that
+ * the list grows once and not for each batch (#3381).
+ */
+export interface Groups { a: Float64Array; n: number }
+
+/** Adds a group of `cellsOf` that starts at the index `start`, with its box and its height. */
+function addGroup(groups: Groups, start: number, x0: number, y0: number, x1: number, y1: number, top: number) {
+    let a = groups.a;
+    const n = groups.n;
+    if (n + GROUP > a.length) { a = new Float64Array(Math.max(a.length * 2, 64 * GROUP)); a.set(groups.a); groups.a = a; }
+    a[n] = start; a[n + 1] = x0; a[n + 2] = y0; a[n + 3] = x1; a[n + 4] = y1; a[n + 5] = top;
+    groups.n = n + GROUP;
+}
+
 /** Adds a group of `cellsOf` that starts at the index `start`: the box of the points `s` to `e` of `c` (in units of 1 / `k` of a tile unit), and its height. */
-function group(groups: number[], start: number, c: ArrayLike<number>, s: number, e: number, k: number, top = 0) {
+function group(groups: Groups, start: number, c: ArrayLike<number>, s: number, e: number, k: number, top = 0) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = s * 2; i < e * 2; i += 2) { const x = c[i], y = c[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    groups.push(start, x0 / k, y0 / k, x1 / k, y1 / k, top);
+    addGroup(groups, start, x0 / k, y0 / k, x1 / k, y1 / k, top);
 }
 
 /**
@@ -1314,8 +1399,8 @@ function group(groups: number[], start: number, c: ArrayLike<number>, s: number,
  * a wall depends on the height of its building, so where the walls of a building and of its part lie in one plane, the
  * order shows.
  */
-export function cellsOf(g: GLBatch, groups: number[], ordered?: boolean) {
-    const idx = g.idx, total = idx.length, n = groups.length / GROUP;
+export function cellsOf(g: GLBatch, list: Groups, ordered?: boolean) {
+    const idx = g.idx, total = idx.length, groups = list.a, n = list.n / GROUP;
     if (!n || groups[0] || total >= 1 << 24) return;
     const keep = ordered || !!g.color || g.type === 'extrusion';
     // (The side of the grid is a power of 2 up to 16, with about CELL_TRIANGLES triangles in a cell. A batch that keeps
@@ -1365,7 +1450,7 @@ export function cellsOf(g: GLBatch, groups: number[], ordered?: boolean) {
 
 /** `globe`: the tile is built for a map that can show the globe (see `tessellate`), with the code of the cut. */
 export function toGL(ir: TileIR, globe?: GlobeCut): {tile: TileGL; transfer: ArrayBuffer[]} {
-    const groups2: number[] = [];
+    const groups: Groups = {a: new Float64Array(0), n: 0};
     const tile: TileGL = {layers: {}, labels: ir.labels, icons: ir.icons, z: ir.z, expires: ir.expires, etag: ir.etag, empty: ir.empty, same: ir.same}, transfer = new Set<ArrayBuffer>(), next: Record<string, number> = {};
     for (const b of Object.values(ir.icons ?? {})) for (const a of Object.values(b)) if (ArrayBuffer.isView(a)) transfer.add(a.buffer as ArrayBuffer);
     for (const id in ir.layers) {
@@ -1374,16 +1459,16 @@ export function toGL(ir: TileIR, globe?: GlobeCut): {tile: TileGL; transfer: Arr
         // with a gap, a blur or an offset for each feature has none: its reach past its vertices is not known to the renderer.)
         const cells = !(globe || b.type === 'circle' || b.type === 'line' && (b.feat || b.offset));
         // (A batch of few points is one cell: its box comes from its points in one pass, and the tessellation makes no groups.)
-        const small = cells && b.geom.coords.length < SMALL_BATCH, groups: number[] | undefined = cells && !small ? [] : undefined;
-        const g = tessellate(b, globe, groups);
+        const small = cells && b.geom.coords.length < SMALL_BATCH;
+        groups.n = 0;
+        const g = tessellate(b, globe, cells && !small ? groups : undefined);
         if (!g) continue;
         if (small) {
             let top = 0;
             for (const h of b.height ?? []) if (h > top) top = h;
-            group(groups2, 0, b.geom.coords, 0, b.geom.coords.length / 2, b.geom.half ? 2 : 1, top);
-            cellsOf(g, groups2, true);
-            groups2.length = 0;
-        } else if (groups) cellsOf(g, groups, b.ordered);
+            group(groups, 0, b.geom.coords, 0, b.geom.coords.length / 2, b.geom.half ? 2 : 1, top);
+            cellsOf(g, groups, true);
+        } else if (cells) cellsOf(g, groups, b.ordered);
         if (b.pat) g.pat = b.pat;
         if (b.dash) g.dash = b.dash;
         // (The batches of the images of a layer are numbered again without gaps: one that has no triangles is left out.)

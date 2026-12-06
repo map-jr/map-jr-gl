@@ -3,7 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {compileLayer} from '../../src/style/style.ts';
-import {hillshadeLights, LIGHTS} from '../../src/engine/layers-more.ts';
+import {hillshadeLights, LIGHTS} from '../../src/style/hillshade-lights.ts';
 
 const lights = (paint: object, zoom = 0, bearing = 0) => hillshadeLights(compileLayer({id: 'h', type: 'hillshade', source: 'dem', paint} as any)!.p, zoom, bearing);
 const near = (a: number[], b: number[]) => { assert.equal(a.length, b.length); a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-6, `${a} is not ${b}`)); };

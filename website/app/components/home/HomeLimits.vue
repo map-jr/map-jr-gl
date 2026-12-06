@@ -14,7 +14,7 @@ const share = (start: string) => {
 const ratio = (value: number) => value.toLocaleString('en', {maximumFractionDigits: 2});
 const missing = [
     'Some parts of the projections that a page registers with <code>addProjection</code> and of the projection <code>identity</code>. The expression <code>within</code> tests positions in Mercator, and 3D terrain and custom layers are not adapted to them.',
-    'The server renderer (<code>renderToSVG</code>, <code>renderToImage</code>) leaves out hillshade, color relief, heatmap layers, hollow lines, <code>line-pattern</code> and 3D terrain.',
+    'The server renderer (<code>renderToSVG</code>, <code>renderToImage</code>) leaves out color relief and heatmap layers, and <code>line-pattern</code>.',
     'Validation of the style. The library warns about a layer or a property that it cannot draw.',
 ];
 </script>
@@ -47,7 +47,7 @@ const missing = [
       <ul>
         <li>A browser needs WebGL2.</li>
         <li>The frame rate of a moving map was {{ ratio(home.speed.movingRatio[0]!) }} to {{ ratio(home.speed.movingRatio[1]!) }} times that of MapLibre GL JS in the run of the workflow Browsers of {{ home.speed.date }}. It was lower in most of the browsers of that run.</li>
-        <li>The server renderer draws Mercator, and it does not draw <code>heatmap</code>, <code>hillshade</code> and <code>color-relief</code> layers.</li>
+        <li>The server renderer draws Mercator, and it does not draw <code>heatmap</code> and <code>color-relief</code> layers.</li>
       </ul>
       <UButton to="/guide/browser-support" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Browser support</UButton>
     </article>

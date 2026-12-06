@@ -1,8 +1,8 @@
 # Nuxt
 
 The module `@map-jr/map-jr-gl/nuxt` sets up the [Vue components and composables](vue.md) of `@map-jr/map-jr-gl/vue`
-in Nuxt. With the module, Vite loads the tile workers in development. The module requires `@nuxt/kit` 3 or 4 as a peer dependency. The module has one option,
-[`image.fonts`](#fonts-of-the-labels-imagefonts), under the key `mapJr` of `nuxt.config.ts`. Any other key has no
+in Nuxt. With the module, Vite loads the tile workers in development. The module requires `@nuxt/kit` 3 or 4 as a peer dependency. The module has three options,
+[`cache`](#cache-the-requests-of-the-server-render), [`preload`](#preload-the-first-view) and [`image.fonts`](#fonts-of-the-labels-imagefonts), under the key `mapJr` in `nuxt.config.ts`. Any other key has no
 effect, and the module warns once when Nuxt starts ([E1241](messages.md#e1241)).
 
 ```ts
@@ -148,6 +148,114 @@ npm install @takumi-rs/core
   prerendering runs in Node.js.
 - The module adds the types of `#map-jr-gl/rasteriser` to the TypeScript configuration of the server
   (`.nuxt/tsconfig.server.json`).
+
+## Cache the requests of the server render
+
+With the option `cache`, the Nitro server keeps the responses that the server render of `<MapJr ssr>` requests (the
+style, its TileJSON files, the sprite and the glyphs) in the storage of Nitro. A later render of a page reads them
+from the store, which saves the time of the requests: the first view of a page with
+`https://styles.map-jr.org/1/elevation-zero.json` takes about 490 ms without the cache and 33 to 52 ms with every
+request in the cache (Node.js 22). The cache is off by default.
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['@map-jr/map-jr-gl/nuxt'],
+  mapJr: {cache: true},
+});
+```
+
+`cache` is `false`, `true` or an object. `true` is the object with the defaults. The keys have the names of the
+options of `defineCachedFunction` of Nitro:
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `maxAge` | number | `3600` | The time in seconds that a response stays fresh. The `Cache-Control` header of the response does not change it. |
+| `swr` | boolean | `true` | Whether a render takes a response that is older than `maxAge` from the store and fetches it again in the background. With `false`, the render waits for the new response. |
+| `base` | string | `'map-jr'` | The storage mount of Nitro that keeps the responses. |
+| `tiles` | boolean | `false` | Whether the cache also keeps the tiles. |
+
+- **The store.** When the application has no mount with the name of `base` in `nitro.storage`, the module mounts a
+  cache in memory there: the `lru-cache` driver of unstorage, which keeps at most 64 MiB and drops the responses that
+  were used least recently. Each process of the server, and each instance of a Worker, then has a cache of its own. A
+  mount of `nitro.devStorage` replaces it in `nuxt dev`. Mount a shared store, such as Redis, under that name to share
+  the cache:
+
+  ```ts
+  // nuxt.config.ts
+  export default defineNuxtConfig({
+    modules: ['@map-jr/map-jr-gl/nuxt'],
+    mapJr: {cache: {base: 'map-jr', maxAge: 86400}},
+    nitro: {
+      storage: {'map-jr': {driver: 'redis', url: 'redis://localhost:6379'}},
+    },
+  });
+  ```
+
+- **What the cache keeps.** It keeps a response with a status from 200 to 299 and a body of at most 8 MiB, with its
+  status, its headers and its body. A response with another status, a larger body, a request that is not `GET`, and a
+  URL that is not `http:` or `https:` pass through. A `Cache-Control: no-store` of a response does not stop the cache
+  from keeping it.
+- **The key.** The key of a response is the URL, with `redirect: 'manual'` kept apart. The headers of the request, such
+  as `Authorization` or `Accept`, are not part of it, so do not use the cache for a URL whose response depends on them.
+  A request with a `Range` header is never cached, with `tiles: true` as well.
+- **Memory.** The 64 MiB bound the stored data. They do not bound the memory of the requests in progress: each of those
+  holds a response of up to 8 MiB, and a server that renders many pages at once can use more.
+- **Tiles.** With `tiles: false`, the cache leaves out a URL whose
+  path ends in three numbers (`/{z}/{x}/{y}`, with an optional `@2x` and extension), and a response of the type
+  `application/x-protobuf` or `application/vnd.mapbox-vector-tile`. A tile URL of another form is kept.
+- **A store that fails.** When a read or a write of the store fails, the render goes on without the cache for one
+  minute and then tries the store again. The server warns once for each process with [E3393](messages.md#e3393).
+- **A `fetch` of the page.** A `fetch` in the `ssr` prop of `<MapJr>` replaces the cache for that map.
+- **The client.** The cache runs on the server only: a plugin of Nitro puts its `fetch` on each request, and a plugin of
+  the Vue app of the server gives it to `<MapJr>`. The client bundle has no code of the cache.
+- **A wrong value.** A value of `cache` or of one of its keys that the module does not take turns the cache off, and
+  the module warns with [E13393](messages.md#e13393) when Nuxt starts.
+
+## Preload the first view
+
+With the option `preload: true`, the server writes a `<link rel="preload" as="fetch" crossorigin="anonymous">` into the
+head of the page for each tile, each glyph file and each file of the sprite of the first view of a `<MapJr ssr>`. The
+browser then requests these files while it loads the page script. The option is `false` by default, because the browser
+also requests the files for a visitor who leaves the page before the map starts.
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['@map-jr/map-jr-gl/nuxt'],
+  mapJr: {preload: true},
+});
+```
+
+The links shortened the time to idle of a page with a map of four tiles with labels and icons. The table gives the
+median of nine loads in headless Chromium with software WebGL, and the range of the medians for a row that had more
+than one run. The network had 150 ms of latency and 1.6 Mbit/s, and the file server answered each request after
+300 ms with `Cache-Control: max-age=3600`.
+
+| Links | Time to idle |
+|---|---|
+| None | 6017 ms |
+| Tiles | 5846 to 5891 ms |
+| Tiles, glyph files and sprite | 5586 to 5652 ms |
+
+Links for the glyph files alone or for the sprite alone did not shorten the time, because the map waits for both. Links
+for the style and the TileJSON files did not shorten it either, so the module does not write them.
+
+The browser requests each file once. The map usually requests the tiles, the glyph files and the sprite from a worker,
+which finds a preloaded file in the HTTP cache, so the files need a `Cache-Control` header that allows caching. Chromium
+writes the warning "was preloaded using link preload but not used within a few seconds" for each of them.
+
+- **Which files.** The links name the files of `tiles` and `resources` of [`renderFirstView`](server.md#firstviewresult):
+  the tiles that the server render requested, the glyph files of the text of the labels, and the sprite. A tile of a
+  PMTiles archive has no link. A page with two maps gets the links of both.
+- **The sprite.** The sprite has links for the pixel ratios 1 and 2, each with a `media` query (`(max-resolution: 1dppx)`
+  and `(min-resolution: 1.01dppx)`), so that the browser loads only the files that the map uses on its screen.
+- **The client.** The links are written on the server only. A plugin of the Vue app of the server gives the function to
+  `<MapJr>`, and the client bundle has no code of it.
+- **Without the module.** In Vue without Nuxt, listen for the event [`tiles`](vue.md#events) of `<MapJr>` and write the links
+  with the head tool of the application, as [`FirstViewResource`](server.md#firstviewresource) shows.
+- **A wrong value.** A value of `preload` other than `true` or `false` writes no links, and the module warns with
+  [E13394](messages.md#e13394) when Nuxt starts.
 
 ## Static images: `MapJrImage`
 
