@@ -142,33 +142,39 @@ const r32 = (v: number) => Math.max(1, Math.round(v * 32)) / 32;
  * a cut, so each piece of a dashed line starts at the start of a period, as the dashes of SVG start again in each piece. A
  * piece has the means of the factors of its parts, weighted by their length on the screen and rounded to a 32nd. The result
  * has, for each piece, the factor of the width, the factor of the dashes, the geometry (one feature) and its two sums, whose
- * quotient over `scale` is the factor of the whole line (#3427).
+ * quotient over `scale` is the factor of the whole line (#3427). With `one` the line is one piece of whole segments, with
+ * the width factor for its dashes too and the geometry of the batch.
  */
-function tiltPieces(tr: Transform, id: TileID, b: Batch, f: number, scale: number, per: number): [number, number, Geom, number, number][] {
-    const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, at = tileProjector(tr, id), near = tr.cameraDistance / 10, L = per ? per * Math.ceil(32 / per) : 256;
+function tiltPieces(tr: Transform, id: TileID, b: Batch, f: number, scale: number, per: number, one?: boolean): [number, number, Geom, number, number][] {
+    const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, at = tileProjector(tr, id), near = tr.cameraDistance / 10, L = one ? Infinity : per ? per * Math.ceil(32 / per) : 256;
     const p: [number, number, number] = [0, 0, 0], g = tr.globeness, n = 2 ** id.z, c0 = Math.cosh(Math.PI * (1 - 2 * tr.my));
-    const by = new Map<number, [number, number, number, number[][]]>();
+    const by = new Map<number, [number, number, number, number[][]]>(), t: number[] = [];
     for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) for (let i = r ? ringEnds[r - 1] : 0, last = NaN, s = 0, hold: number[] | null = null; i < ringEnds[r] - 1; i++) {
-        const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k, dx = coords[i * 2 + 2] * k - x, dy = coords[i * 2 + 3] * k - y, l = Math.hypot(dx, dy), t = [0];
+        const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k, dx = coords[i * 2 + 2] * k - x, dy = coords[i * 2 + 3] * k - y, l = Math.hypot(dx, dy);
+        t.length = 0; t.push(0);
         if (!l) continue;
         for (let u = Math.floor(s / L + 1) * L; u < s + l; u += L) t.push((u - s) / l);
         t.push(1);
         for (let j = 0; j < t.length - 1; j++) {
             const mx = x + dx * (t[j] + t[j + 1]) / 2, my = y + dy * (t[j] + t[j + 1]) / 2, ux = dx / l, uy = dy / l, [x0, y0, d0] = at(mx, my, p), [x1, y1, d1] = at(mx + ux, my + uy, p), ax = x1 - x0, ay = y1 - y0, [x2, y2, d2] = at(mx - uy, my + ux, p);
             // (A part nearer than the near plane, which `cut` cuts off, goes with the part before it, or else with the part after it.)
-            if (Math.min(d0, d1, d2) < near) { if (last === last) by.get(last)![3].at(-1)!.push(x + dx * t[j + 1], y + dy * t[j + 1]); else hold ??= [x + dx * t[j], y + dy * t[j]]; continue; }
+            if (Math.min(d0, d1, d2) < near) { if (one) continue; if (last === last) by.get(last)![3].at(-1)!.push(x + dx * t[j + 1], y + dy * t[j + 1]); else hold ??= [x + dx * t[j], y + dy * t[j]]; continue; }
             const A = Math.hypot(ax, ay), C = Math.abs(ax * (y2 - y0) - ay * (x2 - x0)) * (1 - g + g * Math.cosh(Math.PI * (1 - 2 * (id.y + my / EXTENT) / n)) / c0), lj = l * (t[j + 1] - t[j]);
-            const q = !j && s % L && last === last ? last : Math.round(Math.log2(C / A / scale) * 8);
+            const q = one ? 0 : !j && s % L && last === last ? last : Math.round(Math.log2(C / A / scale) * 8);
             let e = by.get(q);
             if (!e) by.set(q, e = [0, 0, 0, []]);
-            if (q !== last) e[3].push(hold ?? [x + dx * t[j], y + dy * t[j]]);
+            // (With `one` the caller draws the line as it is and needs no geometry.)
+            if (!one) {
+                if (q !== last) e[3].push(hold ?? [x + dx * t[j], y + dy * t[j]]);
+                e[3][e[3].length - 1].push(x + dx * t[j + 1], y + dy * t[j + 1]);
+            }
             hold = null;
-            e[3][e[3].length - 1].push(x + dx * t[j + 1], y + dy * t[j + 1]);
             e[0] += C * lj; e[1] += A * lj; e[2] += A * A * lj; last = q;
         }
         s += l;
     }
     return [...by.values()].map(([c, a, aa, rings]) => {
+        if (one) return [r32(c / a / scale), r32(c / a / scale), b.geom, c, a];
         const ends = [0];
         for (const q of rings) ends.push(ends[ends.length - 1] + q.length / 2);
         return [r32(c / a / scale), r32(aa / a / scale), {coords: new Float32Array(rings.flat()), ringEnds: new Uint32Array(ends.slice(1)), featEnds: new Uint32Array([rings.length])}, c, a];
@@ -1002,7 +1008,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const c = [0, 1, 2].map(k => (s0 ? mix(s0[o + k], s1![o + k], sk) / 255 : 1) * lc[k]);
                         return [sw, sw > 0 ? ` stroke="${hex(c)}" stroke-width="${num(sw)}"${alpha('stroke-opacity', (s0 ? mix(s0[o + 3], s1![o + 3], sk) / 255 : 1) * la)}` : ''] as const;
                     };
-                    const {coords, ringEnds, featEnds} = b.geom, mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing), onMap = p.pitchAlign.eval(zoom) == 'map';
+                    const {coords, ringEnds, featEnds} = b.geom, mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing), onMap = p.pitchAlign.eval(zoom) == 'map', vp = p.pitchScale.eval(zoom) != 'map';
                     for (let f = 0, r = 0; f < n; f++) {
                         const [col, a] = styleOf(f), [sw, stroke] = strokeOf(f), radius = (b.radius ? mix(b.radius[f], b.radius1?.[f], tw) : p.radius.eval(zoom)) + sw / 2;
                         if (a <= 0 && !stroke) { r = featEnds[f]; continue; }
@@ -1012,7 +1018,7 @@ export function svgParts(s: SVGScene): SVGParts {
                             // In a tilted view a circle is drawn at its point on the screen, larger nearer the camera unless circle-pitch-scale is "viewport".
                             // With circle-pitch-alignment "map" it lies on the ground: an ellipse that the Jacobian of the projection at its
                             // center (per tile unit, over the scale of the tile) turns and foreshortens, as the circle shader of gl.ts (#2570).
-                            const [x, y, depth] = tilt ? tr.projectTile(it.id, tx, ty) : [...apply(it.matrix, tx, ty), 1], vp = L.p.pitchScale.eval(zoom) != 'map', z = tilt && !vp ? tr.cameraDistance / depth : 1;
+                            const [x, y, depth] = tilt ? tr.projectTile(it.id, tx, ty) : [...apply(it.matrix, tx, ty), 1], z = tilt && !vp ? tr.cameraDistance / depth : 1;
                             if (depth <= 0 || H && H.side((it.id.x + tx / EXTENT) / 2 ** it.id.z, (it.id.y + ty / EXTENT) / 2 ** it.id.z) < 0) continue;
                             const X = x + mv[0], Y = y + mv[1], J = tr.pitch > 0 && onMap ? [tr.projectTile(it.id, tx + 1, ty), tr.projectTile(it.id, tx, ty + 1)].flatMap(q => [q[0] - x, q[1] - y].map(v => v / it.scale * (vp ? depth / tr.cameraDistance : 1))) : null;
                             body.push(`<circle ${J ? `transform="matrix(${[...J, X, Y].map(num).join(' ')})"` : `cx="${num(X)}" cy="${num(Y)}"`} r="${num(J ? radius : radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`);
@@ -1078,14 +1084,16 @@ export function svgParts(s: SVGScene): SVGParts {
                     // than a pixel keeps its width and its opacity: the antialiasing gives it the coverage of its width once (#3334). In a
                     // view with pitch the widths are foreshortened as on the ground, and the soft edge of the map, one pixel of the screen
                     // that reaches half a pixel of the ground out, makes the line (w + 1) * kt - 1 pixels wide (#3427). The line is drawn
-                    // in the pieces of `tiltPieces`, each with its width `kt` and its factor `kd` of the dashes (#2570).
+                    // in the pieces of `tiltPieces`, each with its width `kt` and its factor `kd` of the dashes (#2570). A first view, whose
+                    // bytes are in the page, draws a solid line with one width (the owner's decision in #3411). It keeps the pieces of a
+                    // dashed line: dashes of one length do not meet the dashes of the map, which get shorter with the distance.
                     const look = (kt: number, kd: number) => {
                         const pat: number[] = [], wt = kt === 1 ? w : Math.max((w + 1) * kt - 1, w * kt / 4), gp0 = fill ? 0 : gapOf(f) * kt, sw = gp0 > 0 ? gp0 + 2 * wt : wt;
                         let da = '';
                         if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5) * kd); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
                         return [pat, da, wt, (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`] as const;
                     };
-                    const pieces = tr.pitch > 0 && !fill ? tiltPieces(tr, it.id, b, f, it.scale, dash ? dash.reduce((t, d) => t + d, 0) * Math.max(w, 0.5) / it.scale : 0) : null;
+                    const single = fv && !dash, pieces = tr.pitch > 0 && !fill ? tiltPieces(tr, it.id, b, f, it.scale, dash ? dash.reduce((t, d) => t + d, 0) * Math.max(w, 0.5) / it.scale : 0, single) : null;
                     if (b.progress && L.ramp) {
                         // (One width for the whole line, the mean of its pieces.)
                         const kt = pieces?.length ? r32(pieces.reduce((t, q) => t + q[3], 0) / pieces.reduce((t, q) => t + q[4], 0) / it.scale) : 1, [pat, da, , sk] = look(kt, kt);
@@ -1141,20 +1149,20 @@ export function svgParts(s: SVGScene): SVGParts {
                     // (Where `cut` cuts the rings of the tile in strips or at the edge of the world, the outline is a path of its own
                     // along the rings as they are, so that it is not drawn along the cuts or on to the pole (#3366).)
                     const apart = !!outline && !!P && splits(tr, it.id);
-                    const lc = b.caps && !dash ? linecap(fc, dash) : '', flat = look(1, 1);
+                    const lc = b.caps && !dash ? linecap(fc, dash) : '';
                     for (const [kt, kd, geom] of pieces ?? [[1, 1, b.geom] as const]) {
-                        const [pat, da, wt, sk] = pieces ? look(kt, kd) : flat;
+                        const [pat, da, wt, sk] = look(kt, kd);
                         const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}` : sk(col, a) + da + lc;
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
-                        const d = pieces ? pathData({...b, geom}, 0, fill, box, minSize, tol, cap, off, P) : pathData(b, f, fill, box, minSize, tol, cap, off, P);
+                        const d = pieces && !single ? pathData({...b, geom}, 0, fill, box, minSize, tol, cap, off, P) : pathData(b, f, fill, box, minSize, tol, cap, off, P);
                         if (d) groups.set(key, (groups.get(key) ?? '') + d);
                         if (cap?.e) { const k2 = sk(col, a); groups.set(k2, (groups.get(k2) ?? '') + cap.e); lineKeys.add('cap'); }
+                        // (Lines of two looks can cross, and the map blends them there. The pieces of one line are one look.)
+                        if (!fill) lineKeys.add(pieces && !single ? col + a + ' ' + w + ' ' + gapOf(f) + dash + lc : key);
                     }
                     // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
                     const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false, undefined, hide)) : '', ok = `fill="none"${outline}`;
                     if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
-                    // (Lines of two looks can cross, and the map blends them there. The pieces of one line are one look.)
-                    if (!fill) lineKeys.add(flat[3](col, a) + flat[1] + lc);
                 }
                 if (!groups.size && !gp.length) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : [+(a * Q).toFixed(6), +(bb * Q).toFixed(6), +(c * Q).toFixed(6), +(dd * Q).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];

@@ -527,14 +527,20 @@ labels of the first view are where the map draws them when it takes over. These 
 | Part | What the render shows |
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
-| Lines | The width of a line changes in steps of about 9%, where the map changes it smoothly. A line with `line-gradient` has one width (see below the table). |
+| Lines | In `renderToSVG` and `renderToImage`, the width changes in steps of about 9%. In a first view, a solid line has one width. The map changes it smoothly (see below the table). |
 | Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch. For 3D terrain, see below. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
 
-The server renderer draws a line of a view with pitch in pieces, and it foreshortens the width of each piece as the map
-does, so the line is thinner farther from the camera. The dashes lie on the ground as in the map, with one length in pixels
-for each piece. A line with `line-gradient` has one width, the mean width of the line on the screen, and its dashes have one
-length. A circle with `circle-pitch-alignment: map` lies on the ground as an ellipse, as in the map.
+In a view with pitch, the render functions draw lines as follows:
+
+| Render | A solid line | A dashed line |
+|---|---|---|
+| `renderToSVG`, `renderToImage` | Drawn in pieces. The pitch foreshortens the width of each piece as in the map, so the line is thinner farther from the camera. | Drawn in pieces, with dashes on the ground as in the map and one length in pixels for each piece. |
+| `renderFirstView`, `renderElement` | One width, the mean width of the line on the screen, because the bytes of a first view are in the page. | Drawn in pieces, as in `renderToSVG`. |
+
+The pieces make the SVG of a view with pitch larger: by about 4% (gzip) at zoom 15 and 7% at zoom 12 for a street style.
+A line with `line-gradient` has one width in every render function, the mean width of the line on the screen, and its
+dashes have one length. A circle with `circle-pitch-alignment: map` lies on the ground as an ellipse, as in the map.
 
 A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`). On the globe it draws the atmosphere and no sky (see [The globe](#the-globe)).
 
@@ -670,6 +676,9 @@ The SVG of a first view has coarser shapes than that of `renderToSVG`, because i
 fill-extrusion layer gets `simplify: 3` and `minSize: 8`, and a line layer gets `simplify: 2`, where `renderToSVG` and
 `renderToImage` use 0.6 and 0.8. A `simplify` or `minSize` of the layer, in `map-jr:ssr` or
 [`overrides`](#overrides), takes the place of these defaults.
+
+In a view with pitch, a solid line of a first view has one width, where `renderToSVG` draws it in pieces that get thinner
+farther from the camera (see [A view with pitch](#a-view-with-pitch)).
 
 The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and both have the attribute
 `data-map-jr-ssr`. The SVG is centered in the element and placed as follows:
