@@ -3,6 +3,7 @@
  * static hosting. A source points at one with `url: "pmtiles://https://example.com/tiles.pmtiles"`.
  */
 import {newPMCache, type PMCache} from './tile-fetch.ts';
+import {httpError} from './requests.ts';
 
 type Fetch = typeof fetch;
 interface Entry { id: number; offset: number; length: number; run: number }
@@ -74,7 +75,7 @@ export class PMTiles {
     private async range(offset: number, length: number, signal?: AbortSignal, fetchFn = this.fetchFn): Promise<Uint8Array> {
         if (this.whole) return this.whole.subarray(offset, offset + length);
         const res = await fetchFn(this.url, {headers: {Range: `bytes=${offset}-${offset + length - 1}`}, signal});
-        if (res.status !== 206 && res.status !== 200) throw new Error(`PMTiles ${this.url}: HTTP ${res.status}`);
+        if (res.status !== 206 && res.status !== 200) throw httpError('PMTiles archive', this.url, res.status);
         // A server that ignores Range sends the whole file with 200. Keep it (up to 64 MB) and answer later ranges
         // from it, instead of downloading the whole file again for each range.
         const full = res.status === 200, size = +(res.headers.get('content-length') ?? 0);
