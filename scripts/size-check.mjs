@@ -82,8 +82,9 @@ const sizes = [
     // part that it uses, the decoder of MapLibre Tiles included (#1436). The ceiling is 100 KB since the owner's decision
     // of 2026-12-02 in #1047, which placed labels whose box reaches into the view from outside it.
     // It is 120 KB since the owner's decision of 2026-12-05 in #3187, for the gaps of the server render that #3187 lists,
-    // 3D terrain (#3212) and the globe (#3216) included.
-    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 120],
+    // 3D terrain (#3212) and the globe (#3216) included. It is 128 KB since the owner's decision of 2026-12-06 in #3210, which
+    // draws hillshade layers as images that the server shades.
+    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 128],
 ];
 let ok = true;
 for (const [name, kb, budget] of sizes) {

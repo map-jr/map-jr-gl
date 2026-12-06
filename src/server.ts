@@ -1,13 +1,15 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, Transform, projectionOf, type TileID, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
-import {TileBuilder} from './tiles/tiles.ts';
+import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
+import {encodePNG, shadeTile, tileImage} from './server/hillshade.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
 import {DEFAULT_FONT, EstimateShaper, loadColumns} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
-import {type SVGParts, type SVGScene, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
+import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
+import type {DemEncoding} from './tiles/elevation.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {fontFaceRules} from './server/font-face.ts';
 import {fontFaces, type FontFaces, type FontSource} from './style/resolve.ts';
@@ -573,6 +575,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // its next frame. The tiles of both passes count against one "maxTiles". A tile that fails draws its ground at sea
     // level, as in the map, with one warning for each render.
     const terrain = style.terrain, dem = terrain && terrain.exaggeration > 0 && style.sources[terrain.source];
+    // The elevation tiles by URL, each loaded once for 3D terrain and the hillshade layers.
+    const dems = new Map<string, Promise<ElevationTile | null>>();
+    const demTile = (url: string, encoding: DemEncoding) => { let t = dems.get(url); if (!t) dems.set(url, t = builder.loadElevation({id: req++, url, encoding})); return t; };
     if (dem) {
         const grids = new Map<string, Float32Array>(), k = terrain.exaggeration, tried = new Set<string>();
         let lo = Infinity, hi = -Infinity, failed = false;
@@ -582,7 +587,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             await Promise.all(fresh.map(async id => {
                 const url = tileURL(dem, id.z, id.x, id.y, 1);
                 try {
-                    const t = await builder.loadElevation({id: req++, url, encoding: dem.encoding!});
+                    const t = await demTile(url, dem.encoding!);
                     if (t) { grids.set(id.key, t.grid); lo = Math.min(lo, t.lo); hi = Math.max(hi, t.hi); }
                 } catch (e) {
                     // E3212: An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the
@@ -599,7 +604,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     const jobs = Object.entries(style.sources).map(async ([source, src]) => {
         if (!layers.some(l => l.source === source && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)) return;
-        if (src.type === 'raster-dem') return; // hillshading is drawn by the client only
+        // A `raster-dem` source is loaded for its `hillshade` layers (#3210). The `color-relief` layers are drawn by the client only.
+        const shades = layers.filter(l => l.source === source && l.type === 'hillshade' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom);
+        if (src.type === 'raster-dem' && !shades.length) return;
         if (src.coordinates) {
             // An image source is drawn with the map of its first, second and fourth corners ([top left, top right, bottom right, bottom
             // left]). Where the third corner is more than a pixel away from where that map puts it (a view with pitch in Mercator, corners that
@@ -623,14 +630,18 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // unless `inlineImages` embeds its tiles: the embedded tiles make the HTML hundreds of times larger, and the map draws the layer.
         if (firstView && !o.inlineImages && src.type === 'raster' && src.tiles[0]?.startsWith(PM_PREFIX)) return void pictures.set(source, 'the raster tiles of a PMTiles archive in a first view, unless "inlineImages" is set to embed them');
         // (`tileZoomOffset` of vector sources: a positive value lowers the zoom through `maxzoom`, a negative one raises it through a smaller tile size.)
-        const v = src.type === 'vector', maxzoom = v ? Math.max(src.minzoom, Math.min(src.maxzoom, Math.floor(tr.zoom) - dz)) : src.maxzoom;
-        const ideal = cover(source, src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : src.tileSize, src.type === 'raster'), loaded = new Map<string, TileIR | TileImage>();
+        // (The source of 3D terrain has the tiles of the ground, one level less detailed than the map, as in the map.)
+        const v = src.type === 'vector', maxzoom = v ? Math.max(src.minzoom, Math.min(src.maxzoom, Math.floor(tr.zoom) - dz)) : src.maxzoom, ground = dem && terrain.source === source;
+        const pixels = src.type === 'raster' || src.type === 'raster-dem';
+        const ideal = cover(source, src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : ground ? src.tileSize * 2 : src.tileSize, pixels && !ground), loaded = new Map<string, TileIR | TileImage>();
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
         if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
-        const rasters = new Map<string, Promise<string | 0 | false | undefined>>();
+        const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
         let extra = 0;
+        // An elevation tile of the source of 3D terrain that fails has its warning E3212 and is missing here.
         const rasterTile = async (url: string) => {
+            if (src.type === 'raster-dem') return ground ? demTile(url, src.encoding!).catch(() => null) : demTile(url, src.encoding!);
             const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, request('tile', true), undefined, undefined, undefined, undefined, builder.pm);
             return pm === false ? o.inlineImages ? await dataURI('tile', url, true) : url : pm?.length && base64(pm, imageType(pm));
         };
@@ -640,7 +651,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.
             // The map draws the part of a loaded ancestor in its place (`renderItems`), so the render asks for the ancestors of
             // a missing tile, up to `minzoom` and within `maxTiles`, each once for all of its children. An ancestor that fails leaves the hole (#3309).
-            if (src.type === 'raster') {
+            if (pixels) {
                 for (let dz = 0; dz <= id.z - src.minzoom; dz++) {
                     const key = `${id.z - dz}/${id.x >> dz}/${id.y >> dz}`;
                     let one = rasters.get(key);
@@ -649,16 +660,39 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                         const get = rasterTile(tileURL(src, id.z - dz, id.x >> dz, id.y >> dz, o.highDensity ? 2 : 1));
                         rasters.set(key, one = dz ? get.catch(() => undefined) : get);
                     }
-                    const href = await one;
-                    if (href) { loaded.set(key, {href}); return; }
+                    const got = await one;
+                    if (got) { loaded.set(key, typeof got === 'string' ? {href: got} : got as TileImage); return; }
                 }
                 return;
             }
             loaded.set(id.key, await builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
-        items.set(source, list);
-        if (src.type !== 'raster') all.push(...list as RenderItem<TileIR>[]);
+        // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
+        for (const L of src.type === 'raster-dem' ? shades : []) {
+            const pngs = new Map<object, Promise<TileImage>>();
+            const png = (it: RenderItem<TileIR | TileImage>) => {
+                const t = it.tile as unknown as ElevationTile;
+                let one = pngs.get(t);
+                if (!one) {
+                    // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view. Its
+                    // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
+                    // pixels on 256 pixels of the view then gives an image of 86 pixels.
+                    const f = Math.max(1, Math.round((L.ssr?.simplify ?? (firstView ? 3 : 1)) * t.width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z)))), n = 2 ** it.id.z;
+                    const around = (dx: number, dy: number) => { const o = loaded.get(`${it.id.z}/${(it.id.x + dx + n) % n}/${it.id.y + dy}`) as unknown as ElevationTile | undefined; return o?.width === t.width && o.height === t.height ? o.pixels : undefined; };
+                    // Each pixel of the image covers f by f pixels of the tile, and the image has one more pixel on each side, shaded from
+                    // the neighbor tile. The SVG draws it at that size, from one pixel before the tile, and clips it to the tile: the
+                    // smoothing of the viewer then goes on across the edge, where an image that ends at the edge showed a step of a
+                    // whole pixel of the image, and an image that f does not divide is not stretched against its neighbors.
+                    const img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f), t.width + 2 * f, t.height + 2 * f, f);
+                    pngs.set(t, one = encodePNG(img.width, img.height, img.data).then(b => ({href: base64(b, 'image/png'), cover: [-f / t.width, -f / t.height, img.width * f / t.width, img.height * f / t.height]})));
+                }
+                return one;
+            };
+            items.set(HILLSHADE + L.id, await Promise.all(list.map(async it => ({...it, tile: await png(it)}))));
+        }
+        if (!shades.length) items.set(source, list);
+        if (!pixels) all.push(...list as RenderItem<TileIR>[]);
     });
     const patterned = layers.filter(l => l.type !== 'symbol' && l.type !== 'line' && l.p.pattern && (l.p.pattern.dd || l.p.pattern.eval(tr.zoom) != null));
     if (style.sprite && (patterned.length || layers.some(l => l.type === 'symbol'))) {
