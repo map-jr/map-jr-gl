@@ -70,7 +70,11 @@ const sizes = [
     // above their size on 2026-12-03 (#693, the owner's decision), and they only catch an accident.
     ['map-jr-gl-standalone.js', gz(['map-jr-gl-standalone.js']), 440],
     ['map-jr-gl-maplibre-compat-standalone.js', gz(['map-jr-gl-maplibre-compat-standalone.js']), 425],
-    ['nuxt.js', gz(['nuxt.js']), 1],
+    // The module for Nuxt and the files that it adds to an application (`nuxt-*.js`: the Nitro plugin of the cache, the
+    // image route, `<MapJrImage>`). They run in Nuxt at build time or on the server, or load only on a page with an image.
+    // Their ceilings are 8 KB each since the owner's decision of 2026-12-06 in #506, for the work that #506 lists.
+    ['nuxt.js', gz(['nuxt.js']), 8],
+    ...readdirSync('dist').filter(f => /^nuxt-[\w-]+\.js$/.test(f)).map(f => [f, gz([f]), 8]),
     ['svelte.js', gz(['svelte.js']), 1],
     ...readdirSync('dist').filter(f => /^map-jr-gl-(geojson|query)-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 5]),
     ...readdirSync('dist').filter(f => /^map-jr-gl-sync-query-[\w-]+\.js$/.test(f)).map(f => [`${f}, on demand`, gz([f]), 1.5]),
