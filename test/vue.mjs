@@ -94,6 +94,12 @@ const failing = async (props) => {
 };
 const guarded = await failing({ssr: {allowHosts: ['other.example.com']}});
 check('server: the ssr prop passes allowHosts to the server renderer', guarded.logged.length === 1 && guarded.logged[0].includes('allowHosts'), (guarded.logged[0] ?? guarded.thrown[0] ?? '').slice(0, 200));
+// The `fetch` of `ssr` is the function of the render, and a key that `ssr` does not declare gets the warning E3303 of the server renderer, once (#3390).
+const fetched = [], warned = [], warn = console.warn;
+console.warn = (...args) => warned.push(args.join(' '));
+const withFetch = await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: style, initialView: view, attribution: false, ssr: {width: 800, height: 500, fetch: (url, init) => { fetched.push(String(url)); return fetch(url, init); }, fech: 1}})}));
+console.warn = warn;
+check('server: the fetch of the ssr prop is called, and an option that ssr does not declare gets one message with its name (#3390)', /<svg[^>]*data-map-jr-ssr/.test(withFetch) && fetched.length > 0 && warned.length === 1 && /^\[map-jr-gl\] E3303 .*"fech".*Did you mean "fetch"/.test(warned[0]), JSON.stringify({calls: fetched.length, svg: /<svg/.test(withFetch), warned: warned.map(w => w.slice(0, 60))}));
 // (A tile server that answers 500 for each tile, and a style whose source has its tiles there.)
 const broken = http.createServer((req, res) => { res.writeHead(500); res.end(); });
 await new Promise(resolve => broken.listen(0, '127.0.0.1', resolve));
