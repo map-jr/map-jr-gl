@@ -5763,6 +5763,39 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
     await page.close();
 }
 
+// An image inside a text (`['image', …]` in `text-field`) takes `text-opacity`, in the map and in the first view from the
+// server, as in MapLibre GL JS (#3223). A blue image is the whole text on white, so its pixel is blue at full opacity and
+// light blue at 0.3 ([178, 178, 255] on white).
+{
+    const page = await browser.newPage({viewport: {width: 200, height: 100}});
+    try {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20"><rect width="20" height="20" fill="#0000ff"/></svg>';
+        const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'label', type: 'symbol', source: 'p', layout: {'text-field': ['format', ['image', 'dot'], {}], 'text-allow-overlap': true}, paint: {'text-opacity': 0.3}}]};
+        const pixel = async () => page.evaluate(async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, 0, 0); return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)]; }, (await page.screenshot({clip: {x: 100, y: 50, width: 1, height: 1}})).toString('base64'));
+        const near = (got, want) => got.every((v, i) => Math.abs(v - want[i]) <= 20);
+        const {html} = await (await import('../dist/server.js')).renderFirstView({style, center: [0, 0], zoom: 0, width: 200, height: 100, attribution: false, images: {dot: svg}});
+        await page.setContent(`<body style="margin:0"><div style="position:relative;width:200px;height:100px">${html}</div></body>`);
+        const first = await pixel();
+        const maps = {};
+        for (const renderer of ['main', 'worker']) {
+            await page.goto(`${origin}/style.json`);
+            await page.evaluate(async ([style, svg, renderer]) => {
+                const lib = await import('/dist/map-jr-gl.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:200px;height:100px'}));
+                const host = lib.createMap(el, {style, renderer, attribution: false, images: {dot: svg}, initialView: {center: [0, 0], zoom: 0}});
+                await new Promise(r => { if (host.state.get().idle) r(); else host.state.subscribe(s => s.idle, v => v && r()); });
+            }, [style, svg, renderer]);
+            let got;
+            for (let i = 0; i < 40 && !near(got = await pixel(), [178, 178, 255]); i++) await page.waitForTimeout(150);
+            maps[renderer] = got;
+        }
+        check('first view: an image inside a text is drawn at the text-opacity of its layer (#3223)', near(first, [178, 178, 255]), JSON.stringify(first));
+        for (const [renderer, got] of Object.entries(maps)) check(`[${renderer}] an image inside a text is drawn at the text-opacity of its layer (#3223)`, near(got, [178, 178, 255]), JSON.stringify(got));
+    } catch (e) { check('an image inside a text with text-opacity: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+
 // The first view shows a label in the web font of `font-faces` of the style before the map loads, because it writes an
 // `@font-face` rule for it (#3206). The page has no map script. The font draws each character as a filled square, so the
 // label "HHHH" at text-size 20 is a row of four squares of 20 x 20 dark pixels, and the fallback font draws far fewer.

@@ -63,7 +63,7 @@ test('an image inside text with text-pitch-alignment map uses the frame of its l
     const p = place({'text-pitch-alignment': 'map'}, point, 60);
     // One line with one square image as wide as the em.
     const label = {...p, opacity: 1, curve: undefined, justify: 0, shaped: {width: 24, height: 24, lineHeight: 24, lines: [{width: 24, glyphs: [{image: 'a', advance: 24, imageHeight: 24}]}]}};
-    const quads: Float32Array = (GLRenderer.prototype as any).iconQuads.call({iconData: new Float32Array(0), dpr: 1}, [label], false, () => ({x: 0, y: 0, width: 20, height: 20}));
+    const quads: Float32Array = (GLRenderer.prototype as any).iconQuads.call({iconData: new Float32Array(0), dpr: 1, paint: new Map()}, [label], false, () => ({x: 0, y: 0, width: 20, height: 20}));
     assert.equal(quads.length, 54, 'one quad');
     // Corners (0, 0), (1, 0) and (0, 1) of the image: down it, the pitch foreshortens it as it does the glyphs.
     const across = Math.hypot(quads[9] - quads[0], quads[10] - quads[1]), down = Math.hypot(quads[18] - quads[0], quads[19] - quads[1]);
