@@ -136,7 +136,7 @@ const pageHTML = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" hr
 const KEEP = {canvasContextAttributes: {preserveDrawingBuffer: true}};
 const SHOWN = ['shown', 'Pixels of the hovered feature on the canvas at the last idle', '', 'none'];
 const LOAD = [['load', 'Load to idle', 'ms', 'low'], ['firstFrame', 'First frame', 'ms', 'low'], ['longLoad', 'Long tasks during the load', 'ms', 'low']];
-const MOVE = name => [['fps', `${name}: frames per second`, 'fps', 'high'], ['gap95', `${name}: 95th percentile of the time between frames`, 'ms', 'low'], ['script', `${name}: script per frame on the page (median)`, 'ms', 'low'],
+const MOVE = name => [['fps', `${name}: frames per second`, 'fps', 'high'], ['gap95', `${name}: 95th percentile of the time between frames`, 'ms', 'low'], ['worst', `${name}: worst time between frames`, 'ms', 'low'], ['script', `${name}: script per frame on the page (median)`, 'ms', 'low'],
     ['long', `${name}: long tasks`, 'ms', 'low'], ['settle', `${name}: to idle after it`, 'ms', 'low']];
 const move = (to, ms = 2000, fly = false) => page => page.evaluate(([to, ms, fly]) => B.animate(window.map, to, ms, fly), [to, ms, fly]);
 /** Frames while `drive` moves the mouse or the wheel. (The time to idle after it is not measured: the map can be idle between two moves.) */
@@ -160,13 +160,13 @@ const scenarios = [
         run: async (page, opened) => ({load: opened.load, ...await move({center: [120, 20]})(page)})},
     {id: 'globe', name: 'The globe', note: 'zoom 2 on the globe, and a turn of 90 degrees', view: {center: [0, 20], zoom: 2}, globe: true, measures: [...LOAD.slice(0, 1), ...MOVE('Globe turn')],
         run: async (page, opened) => ({load: opened.load, ...await move({center: [90, 20]})(page)})},
-    {id: 'drag', name: 'Drag with the mouse', note: '40 moves of 12 pixels, then the release', view: CITY, measures: MOVE('Drag').slice(0, 4),
+    {id: 'drag', name: 'Drag with the mouse', note: '40 moves of 12 pixels, then the release', view: CITY, measures: MOVE('Drag').slice(0, 5),
         run: input(async page => {
             await page.mouse.move(500, 350); await page.mouse.down();
             for (let i = 1; i <= 40; i++) { await page.mouse.move(500 - i * 12, 350 - i * 5); await page.waitForTimeout(16); }
             await page.mouse.up(); await page.waitForTimeout(800);
         })},
-    {id: 'wheel', name: 'Zoom with the wheel', note: '12 steps of the wheel in 1.2 s', view: CITY, measures: MOVE('Wheel').slice(0, 4),
+    {id: 'wheel', name: 'Zoom with the wheel', note: '12 steps of the wheel in 1.2 s', view: CITY, measures: MOVE('Wheel').slice(0, 5),
         run: input(async page => { await page.mouse.move(500, 350); for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(100); } await page.waitForTimeout(600); })},
     {id: 'points', name: 'A layer of 10,000 points', note: 'a GeoJSON source with a circle layer, then a pan', view: CITY, measures: [['add', 'addSource and addLayer to idle', 'ms', 'low'], ...MOVE('Pan with points')],
         run: async page => {
