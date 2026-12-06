@@ -991,6 +991,9 @@ export function svgParts(s: SVGScene): SVGParts {
                             // In a tilted view a circle is drawn at its point on the screen, larger nearer the camera unless circle-pitch-scale is "viewport".
                             const [x, y, depth] = tilt ? tr.projectTile(it.id, tx, ty) : [...apply(it.matrix, tx, ty), 1], z = tilt && L.p.pitchScale.eval(zoom) == 'map' ? tr.cameraDistance / depth : 1;
                             if (depth <= 0 || H && H.side((it.id.x + tx / EXTENT) / 2 ** it.id.z, (it.id.y + ty / EXTENT) / 2 ** it.id.z) < 0) continue;
+                            // With 3D terrain, a circle whose center nearer ground covers is left out (`hide`; #3434). The map hides each
+                            // pixel of a circle with its depth buffer, so the map can draw part of a circle at the edge of a ridge.
+                            if (hide && depth >= tr.cameraDistance / 10 && hide(x * Q, y * Q, depth)) continue;
                             body.push(`<circle cx="${num(x + mv[0])}" cy="${num(y + mv[1])}" r="${num(radius * z)}" fill="${col}"${alpha('fill-opacity', a)}${stroke}/>`);
                         }
                     }
@@ -1202,21 +1205,5 @@ export function svgParts(s: SVGScene): SVGParts {
     return {open: `<svg xmlns="http://www.w3.org/2000/svg" width="${tr.width}" height="${tr.height}" viewBox="0 0 ${tr.width} ${tr.height}" role="img" aria-label="${escapeXML(s.label ?? 'Map')}"${s.rootAttrs ? ' ' + s.rootAttrs : ''}>`, defs, body: body.join('')};
 }
 
-/**
- * Returns HTML of credits that is safe to put into a page: the text, escaped, and links to http and https URLs. Every other tag is removed.
- * @returns The cleaned HTML.
- * @internal Used by `renderToHTML` of `@map-jr/map-jr-gl/server`; not exported from any entry.
- */
-export function cleanCredits(html: string): string {
-    const text = (t: string) => t.replace(/&(?!#?\w+;)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    let out = '', open = 0;
-    for (const [part] of html.matchAll(/<a\b[^>]*>|<\/a\s*>|<[^>]*>?|[^<]+/gi)) {
-        if (part[0] !== '<') out += text(part);
-        else if (/^<\/a/i.test(part)) { if (open) { open--; out += '</a>'; } }
-        else if (/^<a\b/i.test(part) && part.endsWith('>')) {
-            const href = /href\s*=\s*(?:"(https?:\/\/[^"]*)"|'(https?:\/\/[^']*)')/i.exec(part);
-            if (href) { open++; out += `<a href="${text(href[1] ?? href[2])}">`; }
-        }
-    }
-    return out + '</a>'.repeat(open);
-}
+// (In src/server/credits.ts, which the Nitro plugin of <MapJrImage> imports too.)
+export {cleanCredits} from './credits.ts';
