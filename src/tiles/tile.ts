@@ -602,32 +602,50 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (!nf) continue;
             // (A fill keeps halves only where a polygon has them, which is a GeoJSON source: the points of a vector tile are whole.)
             const half = kind === 'line' || extrude || kind === 'fill' && fractional(bc, nc);
+            // (Every batch has every field, in the order of `Batch`, with `undefined` for a field that does not apply. Batches
+            // of several shapes threw `tessellateLine` out of its optimized code at its first read of `progress`; #3382.
+            // Nothing reads a batch with `in` or `hasOwn`, so a field that is `undefined` reads as one that is missing.)
+            const dd = scalarProp?.dd, fe = interleaveFeat(feats), patterned = (line || extrude) && (pat || p.pattern.zoom || p.pattern.eval(zs));
             const batch: Batch = {
                 type: kind as Batch['type'],
                 geom: {coords: half ? halves(bc, nc) : rounded(bc, nc), ringEnds: be.slice(0, ne), featEnds: bf.slice(0, nf), half: half || undefined},
+                color: ddColor ? Uint8Array.from(color) : undefined,
+                color1: color1?.some((c, i) => c !== color[i]) ? Uint8Array.from(color1) : undefined,
+                opacity: ddOpacity ? Uint8Array.from(opacity) : undefined,
+                width: dd && line ? Float32Array.from(scalar) : undefined,
+                radius: dd && !line ? Float32Array.from(scalar) : undefined,
+                width1: dd && grows && line ? Float32Array.from(scalar1) : undefined,
+                radius1: dd && grows && !line ? Float32Array.from(scalar1) : undefined,
+                offset: offset.length ? Float32Array.from(offset) : undefined,
+                stroke: ddStroke ? Uint8Array.from(stroke) : undefined,
+                sb: ddSb ? Float32Array.from(sb) : undefined,
+                feat: fe?.feat,
+                featMask: fe?.mask,
+                stroke1: stroke1?.some((c, i) => c !== stroke[i]) ? Uint8Array.from(stroke1) : undefined,
+                most: line && (dd || p.gap.dd || p.offset.dd) ? most : undefined,
+                progress: progress ? Float32Array.from(progress) : undefined,
+                closed: line && bcl.subarray(0, nf).includes(1) ? bcl.slice(0, nf) : undefined,
+                cap: line ? p.cap.eval(zs) : undefined,
+                caps: caps ? Uint8Array.from(caps) : undefined,
+                join: line ? p.join.eval(zs) : undefined,
+                miterLimit: line ? p.miterLimit.eval(zs) : undefined,
+                roundLimit: line ? p.roundLimit.eval(zs) : undefined,
+                sharp: line ? ov > 16 ? 0 : 15 * EXTENT / 512 / ov : undefined,
+                slices: line && slices > 1 ? slices : undefined,
+                outline: L.type === 'fill' ? p.outline.dd || !!L.outlined && p.outline.eval(zs)[3] > 0 : undefined,
+                edge: ddEdge ? Uint8Array.from(edge) : undefined,
+                edge1: edge1?.some((c, i) => c !== edge[i]) ? Uint8Array.from(edge1) : undefined,
+                antialias: L.type === 'fill' ? p.antialias.eval(zs) !== false : undefined,
+                height: extrude ? Float32Array.from(heights) : undefined,
+                base: extrude ? Float32Array.from(bases) : undefined,
+                lift: lift || undefined,
+                ordered: sortKey || line && patterned ? true : undefined,
+                ed: extrude && patterned ? true : undefined,
+                smooth: extrude && round > 0 || undefined,
+                pat: !byDash && pat || undefined,
+                dash: byDash ? JSON.parse(pat) : undefined,
+                heat: heat || undefined,
             };
-            if (ddColor) batch.color = Uint8Array.from(color);
-            if (color1?.some((c, i) => c !== color[i])) batch.color1 = Uint8Array.from(color1);
-            if (ddOpacity) batch.opacity = Uint8Array.from(opacity);
-            if (progress) batch.progress = Float32Array.from(progress);
-            if (line && bcl.subarray(0, nf).includes(1)) batch.closed = bcl.slice(0, nf);
-            if (caps) batch.caps = Uint8Array.from(caps);
-            if (scalarProp?.dd) batch[line ? 'width' : 'radius'] = Float32Array.from(scalar);
-            if (scalarProp?.dd && grows) batch[line ? 'width1' : 'radius1'] = Float32Array.from(scalar1);
-            if (line && (scalarProp!.dd || p.gap.dd || p.offset.dd)) batch.most = most;
-            if (offset.length) batch.offset = Float32Array.from(offset);
-            if (ddStroke) batch.stroke = Uint8Array.from(stroke);
-            if (ddSb) batch.sb = Float32Array.from(sb);
-            if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
-            interleaveFeat(batch, feats);
-            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (round > 0) batch.smooth = true; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
-            if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; }
-            if (ddEdge) batch.edge = Uint8Array.from(edge);
-            if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
-            if (L.type === 'fill') { batch.outline = p.outline.dd || !!L.outlined && p.outline.eval(zs)[3] > 0; batch.antialias = p.antialias.eval(zs) !== false; }
-            if (byDash) batch.dash = JSON.parse(pat); else if (pat) batch.pat = pat;
-            if (sortKey || line && (pat || p.pattern.zoom || p.pattern.eval(zs))) batch.ordered = true;
-            if (heat) batch.heat = true;
             out.layers[patternKey(L.id, k++)] = batch;
         }
     }
@@ -1105,12 +1123,12 @@ const ARC_STEP = Math.PI / 5;
  */
 export const LINE_VERTEX = 16, LINE_NORMAL = 8192;
 /** Keeps in `Batch.feat` the numbers of each feature of the lists that are not 0 for some feature. */
-function interleaveFeat(batch: Batch, lists: (number[] | null)[]) {
+function interleaveFeat(lists: (number[] | null)[]): {feat: Float32Array; mask: number} | undefined {
     const kept = lists.filter(d => d?.some(x => x)) as number[][], k = kept.length;
     if (!k) return;
-    const feat = batch.feat = new Float32Array(kept[0].length * k);
+    const feat = new Float32Array(kept[0].length * k);
     for (let j = 0; j < k; j++) for (let f = 0; f < kept[j].length; f++) feat[f * k + j] = kept[j][f];
-    batch.featMask = lists.reduce((m, d, i) => d?.some(x => x) ? m | 1 << i : m, 0);
+    return {feat, mask: lists.reduce((m, d, i) => d?.some(x => x) ? m | 1 << i : m, 0)};
 }
 
 /** The numbers of each feature in `a` (the same count for each of `features`), once for each vertex, whose feature is in `feats`. */
