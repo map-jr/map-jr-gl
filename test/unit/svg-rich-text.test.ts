@@ -64,4 +64,5 @@ test('a vertical label has the color and size of each section', async () => {
     const svg = drawAs(['format', '地図', {'text-color': '#ff0000', 'font-scale': 2}, '東京', {}], () => ({}), true);
     assert.match(svg, /writing-mode="vertical-rl"[^>]*><tspan font-size="32" fill="#ff0000">地図<\/tspan><\/text>/, svg);
     assert.match(svg, /writing-mode="vertical-rl"[^>]*><tspan font-size="16">東京<\/tspan><\/text>/, svg);
+    assert.doesNotMatch(svg, /text-orientation/, svg);
 });
