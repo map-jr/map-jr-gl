@@ -1,6 +1,7 @@
 import {compileLayer, type CompiledLayer, type LayerJSON} from '../style/style.ts';
 import {compileFor, geo, mergeFeatureState, warnOnce, type MapStates} from '../style/expr.ts';
 import {buildTile, corners, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
+import {labelShape} from '../labels/label-shape.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
 import {heightGridSize} from '../geo/geo.ts';
@@ -415,7 +416,12 @@ export class LocalBackend implements TileBackend {
     setContours(sources: Record<string, ContourConfig>, ids?: Record<string, string | Record<string, string>>, mlt?: string[], seeds?: Record<string, string>) { this.builder.setContours(sources, ids, mlt, seeds); }
     setHead(url: string, bytes: Uint8Array) { this.builder.pm.heads.set(url, bytes); }
     need(names: PartName[]) { this.builder.need(names); }
-    async load(req: TileRequest) { return (await finish(await this.builder.loadIR(req), req)).tile; }
+    async load(req: TileRequest) {
+        const tile = (await finish(await this.builder.loadIR(req), req)).tile;
+        // (The build made each label with `Object.create(base)`. Placement reads one object of one shape faster, as for a tile from a worker, #3409.)
+        for (const id in tile.labels) tile.labels[id] = tile.labels[id].map(labelShape);
+        return tile;
+    }
     cancel(id: number) { this.builder.cancel(id); }
     forget(source?: string) { this.builder.forget(source); }
     query(url: string, q: TileQuery) { return this.builder.query(url, q); }
