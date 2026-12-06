@@ -130,6 +130,27 @@ function clipBox(pts: number[], x0: number, x1: number, y0: number, y1: number):
 }
 
 /**
+ * The factor of the width of the line `f` on the screen of a tilted view. The map widens a line on the ground (by `lineScale`
+ * over the scale of the tile, as the line shader of gl.ts), so the view foreshortens it across the line and makes it smaller with
+ * the distance. Each segment gives its width across its direction on the screen (the Jacobian of the projection at its middle),
+ * weighted by its length on the screen, rounded to a 32nd (#3427).
+ */
+function tiltWidth(tr: Transform, id: TileID, b: Batch, f: number, scale: number): number {
+    const {coords, ringEnds, featEnds} = b.geom, k = b.geom.half ? 0.5 : 1, at = tileProjector(tr, id), near = tr.cameraDistance / 10;
+    const p: [number, number, number] = [0, 0, 0], g = tr.globeness, n = 2 ** id.z, c0 = Math.cosh(Math.PI * (1 - 2 * tr.my));
+    let sum = 0, len = 0;
+    for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) for (let i = r ? ringEnds[r - 1] : 0; i < ringEnds[r] - 1; i++) {
+        const x = coords[i * 2] * k, y = coords[i * 2 + 1] * k, dx = coords[i * 2 + 2] * k - x, dy = coords[i * 2 + 3] * k - y, l = Math.hypot(dx, dy);
+        if (!l) continue;
+        const mx = x + dx / 2, my = y + dy / 2, ux = dx / l, uy = dy / l, [x0, y0, d0] = at(mx, my, p), [x1, y1, d1] = at(mx + ux, my + uy, p), ax = x1 - x0, ay = y1 - y0, [x2, y2, d2] = at(mx - uy, my + ux, p);
+        if (Math.min(d0, d1, d2) < near) continue;
+        sum += Math.abs(ax * (y2 - y0) - ay * (x2 - x0)) * l * (1 - g + g * Math.cosh(Math.PI * (1 - 2 * (id.y + my / EXTENT) / n)) / c0);
+        len += Math.hypot(ax, ay) * l;
+    }
+    return len ? Math.max(1, Math.round(sum / len / scale * 32)) / 32 : 1;
+}
+
+/**
  * The points of a ring of the tile `id` (tile units, `x, y` pairs) on the screen of a tilted view, in path units (`Q`
  * for each pixel). The ring is cut where it comes nearer to the camera than a tenth of the camera distance (the near
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
@@ -586,7 +607,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // An image of the column is drawn at its place, and the text between images is a run of its own, as in the browser.
                     // (A section of `format` with its own style is a run of its own too.)
                     let run = '', from = 0, cur = '';
-                    const gs = rich(line), flush = () => { if (run) body.push(`<text x="${num(cx)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-orientation="upright"${rot} ${common}>${span(cur, run)}</text>`); run = ''; };
+                    const gs = rich(line), flush = () => { if (run) body.push(`<text x="${num(cx)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl"${rot} ${common}>${span(cur, run)}</text>`); run = ''; };
                     line.chars.forEach((ch, j) => {
                         const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
                         if (name === undefined || ch.length !== 1) {
@@ -690,13 +711,15 @@ export function svgParts(s: SVGScene): SVGParts {
         // map's shader (hue, saturation, contrast, brightness). One filter for each look, shared by the layers that have it. It is on one
         // group around the layer, in pixels of the view, with the view as its region: on a tile group, the region of the filter is the
         // whole tile in its transform, and a tile of zoom 6 at zoom 12 made a rasterizer filter 4,096 by 4,096 pixels and more (#3346).
-        // The matrix changes each pixel on its own and keeps its alpha, so it gives the same colors after the opacity of the tiles.
+        // The matrix also has `raster-opacity`, in its row of alpha. With the opacity on each tile, the pixel by which a tile reaches
+        // under its neighbors (`padOf`) was drawn twice, a darker line along the edges of tiles (#3358), and an opacity on the
+        // group of the layer, whose cells of a tilted view reach past the image, makes resvg 2 panic (#3350).
         let tint = '', tintAt = -1;
         if (L.type === 'raster') {
             const sat = p.saturation.eval(zoom), con = p.contrast.eval(zoom), lo = p.brightnessMin.eval(zoom), hi = p.brightnessMax.eval(zoom), h = p.hueRotate.eval(zoom) * Math.PI / 180;
             const c = con > 0 ? 1 / (1 - con) : 1 + con, u = sat > 0 ? 1 - 1 / (1.001 - sat) : -sat, sn = Math.sin(h) * Math.sqrt(3), cs = Math.cos(h);
             const a = [(2 * cs + 1) / 3, (-sn - cs + 1) / 3, (sn - cs + 1) / 3], k = c * (hi - lo), off = +(lo + (hi - lo) * (1 - c) / 2).toFixed(4);
-            const look = [0, 1, 2].map(r => [0, 1, 2].map(j => +(((1 - u) * a[(j - r + 3) % 3] + u / 3) * k).toFixed(4)).join(' ') + ` 0 ${off}`).join(' ') + ' 0 0 0 1 0';
+            const look = [0, 1, 2].map(r => [0, 1, 2].map(j => +(((1 - u) * a[(j - r + 3) % 3] + u / 3) * k).toFixed(4)).join(' ') + ` 0 ${off}`).join(' ') + ` 0 0 0 ${+opacity.toFixed(4)} 0`;
             if (look !== '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0') {
                 let id = filters.get(look);
                 if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="0" y="0" width="${tr.width}" height="${tr.height}"><feColorMatrix type="matrix" values="${look}"/></filter>`); }
@@ -712,6 +735,8 @@ export function svgParts(s: SVGScene): SVGParts {
         // triangle, so that no hairline of the background shows) keeps the triangle. A cell that reaches past the near plane is left out.
         const cell = (a: number[], b: number[], c: number[], d: number[], put: string) => {
             if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) return;
+            // (On the globe a cell off the screen is left out: an overzoomed tile has many cells, see below.)
+            if (H && [0, 1].some(k => Math.max(a[k], b[k], c[k], d[k]) < -2 || Math.min(a[k], b[k], c[k], d[k]) > (k ? tr.height : tr.width) + 2)) return;
             for (const [k, o, p, q] of [[0, a, b, c], [1, d, c, b]] as const) {
                 if (o[3] && p[3] && q[3]) continue;
                 const t = [p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], o[0], o[1]];
@@ -728,7 +753,7 @@ export function svgParts(s: SVGScene): SVGParts {
             defs.push(`<image id="${id}" href="${escapeXML(pic.href)}" width="${nx}" height="${ny}" preserveAspectRatio="none"${pixelated}/>`);
             const at = (i: number, j: number) => onGlobe(tr, {z: 0, x: 0, y: 0, w: 0} as TileID, (x + ux * i / nx + vx * j / ny) * EXTENT, (y + uy * i / nx + vy * j / ny) * EXTENT, H);
             for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) cell(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), `<use href="#${id}" x="${-i}" y="${-j}"/>`);
-        } else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
+        } else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${pixelated}/>`);
         // A fill or line layer whose paths all have one opacity, and whose features do not blend with each other, draws its
         // paths opaque in the group of the layer, which has the opacity, and each tile reaches one pixel under its
         // neighbors (`wideClip`). The clips of two tiles then cover their shared edge, with no lighter line along it (#3321), and
@@ -757,7 +782,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         });
                         m = [k[0][0], 0, 0, k[1][0], k[0][1], k[1][1]].map(v => +v.toFixed(6));
                     }
-                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
+                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})">${img}</g>`); continue; }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in cells, each as two triangles with the
                     // map of their corners (see 3D terrain below), which use the image in <defs>. A rasterizer decodes the whole
                     // image again for each triangle (resvg and Takumi take about 3 ms for a tile of 512 px, whatever part of it
@@ -767,8 +792,11 @@ export function svgParts(s: SVGScene): SVGParts {
                     // measured; the cells of 4 by 4 were up to 26 px). A cell off the screen is left out, and so is a cell of that smallest size
                     // that reaches past the near plane. With 3D terrain a tile has 8 by 8 cells, so that the image follows the ground.
                     // On the globe a tile is drawn in triangles as on 3D terrain, in cells of at most 1/16 of the world, and a
-                    // corner that the horizon hides goes to the nearest point of the horizon (#3216).
-                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z) : 8, [x0, y0, x1, y1] = it.clip, w = (x1 - x0) / N, h = (y1 - y0) / N;
+                    // corner that the horizon hides goes to the nearest point of the horizon (#3216). A cell is also at most 128 px
+                    // across, down to the grid of the map (32 cells a side of a tile, `globeMesh`): the tile of a raster source
+                    // past its `maxzoom` spans many screens, and a cell of 1/16 of the world there lies far under the sphere (#3420).
+                    const [x0, y0, x1, y1] = it.clip, span = (x1 - x0) / EXTENT;
+                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 128)))) : 8, w = (x1 - x0) / N, h = (y1 - y0) / N;
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
                     defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img);
                     const zooms = tr.heightAt && !H ? sideZooms(s.items.get(key)!, it.id) : [];
@@ -814,7 +842,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
                         cell(a, b, c, d, `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`);
                     }
-                    if (cells) body.push(`<g${alpha('opacity', opacity)}>${cells}</g>`);
+                    if (cells) body.push(cells);
                 }
                 continue;
             }
@@ -921,8 +949,10 @@ export function svgParts(s: SVGScene): SVGParts {
                     if (dash) { for (const d of dash) { pat.push(d * Math.max(w, 0.5)); da += (da ? ' ' : '') + num(pat[pat.length - 1]); } da = ` stroke-dasharray="${da}"`; }
                     // A line with a gap is one stroke of the gap and two widths, and a mask of the gap, made below, cuts the middle out (#3190).
                     // A blurred line is narrower by the blur, and the filter fades it out to the full width (#3192). A line narrower
-                    // than a pixel keeps its width and its opacity: the antialiasing gives it the coverage of its width once (#3334).
-                    const gp0 = fill ? 0 : gapOf(f), sw = gp0 > 0 ? gp0 + 2 * w : w, sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
+                    // than a pixel keeps its width and its opacity: the antialiasing gives it the coverage of its width once (#3334). In a
+                    // view with pitch the widths are foreshortened as on the ground (`tiltWidth`), and the soft edge of the map, one pixel
+                    // of the screen that reaches half a pixel of the ground out, makes the line (w + 1) * kt - 1 pixels wide (#3427).
+                    const kt = tr.pitch > 0 && !fill ? tiltWidth(tr, it.id, b, f, it.scale) : 1, wt = kt === 1 ? w : Math.max((w + 1) * kt - 1, w * kt / 4), gp0 = fill ? 0 : gapOf(f) * kt, sw = gp0 > 0 ? gp0 + 2 * wt : wt, sk = (c: string, a: number) => `stroke="${c}" stroke-width="${num(Math.max(sw - blur, sw / 4))}"${alpha('stroke-opacity', a)}${gp0 > 0 ? ` data-gap="${num(gp0)}"` : ''}`;
                     if (b.progress && L.ramp) {
                         wide = null;
                         // `line-gradient` (#3181): each ring is drawn in pieces of one color, at most 64 for the whole line and none
@@ -978,7 +1008,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     const apart = !!outline && !!P && splits(tr, it.id);
                     const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}`
                         : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
-                    const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
+                    const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
                     // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
@@ -1017,7 +1047,7 @@ export function svgParts(s: SVGScene): SVGParts {
             }
         }
         // (From the farthest, so that a ridge near the camera hides the ground behind it, as the depth buffer of the map does.)
-        if (ground.length) body.push(`<g${alpha('opacity', opacity)}>${ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join('')}</g>`);
+        if (ground.length) body.push(ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join(''));
         if (wide != null && lineKeys.size < 2 && (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion')) {
             const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide), mark = marks[marks.length - 1];
             for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipIds.get(it)})`, `url(#${wideClip(it)})`);
