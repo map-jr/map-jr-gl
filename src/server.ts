@@ -112,9 +112,9 @@ export interface RenderOptionsBase {
      * @default 0
      */
     centerElevation?: number | null;
-    /** The width of the render in CSS pixels. */
+    /** The width of the render in CSS pixels, at most 16384 (E3500). */
     width: number;
-    /** The height of the render in CSS pixels. */
+    /** The height of the render in CSS pixels, at most 16384 (E3500). */
     height: number;
     /**
      * Images for the style layers, by name: an SVG document as a string, or `{image, width, height}` with the size in CSS pixels.
@@ -441,6 +441,8 @@ function viewFields(o: RenderOptions, warn: (message: string) => void = message 
 const idPrefix = (svg: string) => 'm' + (1296 + parseInt(textKey(svg), 36) % 1296).toString(36).slice(1);
 
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
+/** The largest width or height of a render in pixels: the largest texture that most GPUs draw, which also bounds the canvas of a map. */
+const MAX_SIZE = 16384;
 async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number}; resources: FirstViewResource[]}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
@@ -448,7 +450,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The size is written into the markup as it is: a string could add attributes, and NaN gives a size of NaN (#1668).
     for (const name of ['width', 'height'] as const) {
         const size: unknown = o[name];
-        if (typeof size === 'number' && size > 0 && size < Infinity) continue;
+        if (typeof size === 'number' && size > 0 && size <= MAX_SIZE) continue;
+        if (typeof size === 'number' && size > MAX_SIZE && size < Infinity) throw new Error(`[map-jr-gl] E3500 server render: "${name}" is ${size}, which is above the limit of ${MAX_SIZE} pixels. Pass a ${name} of at most ${MAX_SIZE}.`);
         throw new Error(`[map-jr-gl] E1670 server render: "${name}" is ${typeof size === 'string' ? JSON.stringify(size) : String(size)}. Pass the ${name} in CSS pixels as a number greater than 0, for example ${name}: ${name === 'width' ? 800 : 500}.`);
     }
     const dz = o.tileZoomOffset ?? 0;
@@ -1095,7 +1098,7 @@ export interface ImageOptionsBase extends Omit<RenderOptionsBase, 'inlineImages'
      */
     quality?: number;
     /**
-     * The number of image pixels for one CSS pixel. Above 1, the render uses `highDensity` unless the options set it to `false`.
+     * The number of image pixels for one CSS pixel. The width and the height times `pixelRatio` are at most 16384 (E23500). Above 1, the render uses `highDensity` unless the options set it to `false`.
      * @default 1
      */
     pixelRatio?: number;
@@ -1123,6 +1126,12 @@ export async function renderToImage(o: ImageOptions): Promise<ImageResult> {
     if ('inlineImages' in o && !warnedInline) {
         warnedInline = true;
         console.warn('[map-jr-gl] E1582 renderToImage(): "inlineImages" has no effect, because the image always embeds raster tiles and icons. Remove "inlineImages".');
+    }
+    // The rasteriser gets the size in device pixels, so the limit applies to the size times `pixelRatio`.
+    if (o.pixelRatio !== undefined && !(typeof o.pixelRatio == 'number' && o.pixelRatio > 0 && o.pixelRatio < Infinity)) throw new Error(`[map-jr-gl] E13500 renderToImage(): "pixelRatio" is ${typeof o.pixelRatio == 'string' ? JSON.stringify(o.pixelRatio) : String(o.pixelRatio)}. Pass a number greater than 0, for example pixelRatio: 2.`);
+    for (const option of ['width', 'height'] as const) {
+        const side = o[option], pixels = side * (o.pixelRatio ?? 1), ratio = o.pixelRatio;
+        if (pixels > MAX_SIZE && side <= MAX_SIZE) throw new Error(`[map-jr-gl] E23500 renderToImage(): "${option}" ${side} times "pixelRatio" ${ratio} is ${pixels} pixels, which is above the limit of ${MAX_SIZE}. Pass a smaller "${option}" or "pixelRatio".`);
     }
     const inner = {highDensity: (o.pixelRatio ?? 1) > 1, ...o, inlineImages: true};
     checkedOptions.add(inner);

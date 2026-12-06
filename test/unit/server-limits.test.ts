@@ -167,7 +167,7 @@ test('server limits: a wrong value of an option gets a message', async () => {
 
 test('server limits: a view that needs more than maxTiles tiles rejects fast, by size, by pitch and by maxTiles', async () => {
     const never = async () => new Response(null, {status: 204});
-    for (const more of [{width: 200000, height: 200000}, {width: 100000, height: 100000, pitch: 60}, {zoom: 14, width: 3000, height: 3000, maxTiles: 10}]) {
+    for (const more of [{zoom: 14, width: 16384, height: 16384}, {zoom: 14, width: 16000, height: 16000, pitch: 60}, {zoom: 14, width: 3000, height: 3000, maxTiles: 10}]) {
         const start = Date.now();
         await assert.rejects(render(never, more), /^Error: \[map-jr-gl\] E3243 server render: the view needs more than the "maxTiles" of \d+ tiles from the source "s"\. /);
         assert.ok(Date.now() - start < 1000);
