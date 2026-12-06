@@ -128,6 +128,24 @@ test('a raster layer on the globe is drawn in triangles inside the horizon, and 
     assert.doesNotMatch(plain.svg, /atmosphere/);
 });
 
+test('an overzoomed raster on the globe is drawn in the cells of the grid of the map, and the cells off the screen are left out', async () => {
+    // (A raster source with maxzoom 1 at zoom 5: a tile spans 8,192 pixels. Cells of 1/16 of the world lay far under the
+    // sphere, and the land of the top tiles moved 50 pixels down from where the map draws it; #3420.)
+    const raster = {
+        version: 8, projection: {type: 'globe'},
+        sources: {r: {type: 'raster', tiles: ['https://tiles.test/{z}/{x}/{y}.png'], minzoom: 1, maxzoom: 1, tileSize: 256}},
+        layers: [{id: 'r', type: 'raster', source: 'r'}],
+    } as any;
+    const fetch = (async () => new Response(png(4, [200, 100, 50]) as BodyInit, {headers: {'content-type': 'image/png'}})) as typeof globalThis.fetch;
+    const {svg} = await renderToSVG({style: raster, center: [0, 0], zoom: 5, width: 512, height: 512, fetch});
+    const tris = [...svg.matchAll(/<g transform="matrix\(([-\d. ]+)\)" clip-path="url\(#t[01]\)">/g)].map(m => m[1].split(' ').map(Number));
+    // A cell of the map's grid (32 a side of a tile, 1/64 of the world) is 256 pixels across here.
+    const longest = Math.max(...tris.map(([a, b, c, d]) => Math.max(Math.hypot(a, b), Math.hypot(c, d))));
+    assert.ok(longest > 240 && longest < 270, `the longest side of a cell is ${longest} px`);
+    // Each of the four tiles has 2 by 2 cells on the screen, each two triangles.
+    assert.equal(tris.length, 32);
+});
+
 /** Whether the point x, y is inside a ring of the path data `d` (absolute `M` and `L` or bare pairs, even-odd rule). */
 function inside(d: string, x: number, y: number) {
     let k = false;
