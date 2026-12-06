@@ -23,11 +23,21 @@ const run = (cmd, args, cwd, env = process.env) => execFileSync(cmd, args, {cwd,
 
 // The local server of the style and the tiles of the page /ssr-remote. It counts the requests of each path. The style
 // answers after 250 ms, as a style from another host can.
+// The style /labels.json has a TileJSON file, glyphs, a sprite and tiles with a label at each corner (#3394).
 const counts = {};
+const varint = n => { const b = []; while (n > 127) { b.push((n & 127) | 128); n >>>= 7; } b.push(n); return b; };
+const field = (n, bytes) => [...varint(n << 3 | 2), ...varint(bytes.length), ...bytes], utf8 = s => [...Buffer.from(s)];
+const labelTile = Buffer.from(field(3, [...field(1, utf8('place')), ...[[200, 200], [3900, 200], [200, 3900], [3900, 3900]].flatMap(([x, y]) => field(2, [...field(2, [0, 0]), 24, 1, ...field(4, [9, ...varint(2 * x), ...varint(2 * y)])])),
+    ...field(3, utf8('name')), ...field(4, field(1, utf8('Alpha'))), 40, ...varint(4096), 120, 2]));
 const fixture = createServer((req, res) => {
-    const at = req.url.startsWith('/tiles/') ? '/tiles' : req.url;
+    const at = req.url.startsWith('/tiles/') ? '/tiles' : req.url, o = `http://127.0.0.1:${fixture.address().port}`;
     counts[at] = (counts[at] ?? 0) + 1;
-    if (at === '/tiles') return res.writeHead(204).end();
+    if (at === '/tiles') return req.url.endsWith('?labels') ? res.writeHead(200).end(labelTile) : res.writeHead(204).end();
+    if (at === '/labels.json') return res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({version: 8, glyphs: `${o}/fonts/{fontstack}/{range}.pbf`, sprite: `${o}/sprite`,
+        sources: {t: {type: 'vector', url: `${o}/tilejson`}},
+        layers: [{id: 'names', type: 'symbol', source: 't', 'source-layer': 'place', layout: {'text-field': ['get', 'name'], 'text-font': ['Open Sans Semibold']}}]}));
+    if (at === '/tilejson') return res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({tiles: [`${o}/tiles/{z}/{x}/{y}.pbf?labels`], maxzoom: 14}));
+    if (at === '/sprite.json') return res.writeHead(200, {'content-type': 'application/json'}).end('{}');
     if (at !== '/style.json') return res.writeHead(404).end();
     setTimeout(() => res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({version: 8,
         sources: {t: {type: 'vector', tiles: [`http://127.0.0.1:${fixture.address().port}/tiles/{z}/{x}/{y}.pbf`], maxzoom: 14}},
@@ -69,6 +79,13 @@ const serve = async (env = {}) => {
     }
     server.stop();
     throw new Error(`the server of the application did not answer at ${origin}/ within 30 s (${exited ? `it exited with ${exited}` : last}). Output:\n${output.slice(-1000)}`);
+};
+/** Requests the page /ssr-tiles once with the style `style`, and returns the preload links of its head, the tiles that the server requested, and the number of tiles that the event `tiles` gave. */
+const tileLinks = async (origin, style = styleUrl) => {
+    delete counts['/tiles'];
+    const html = await fetch(`${origin}/ssr-tiles?style=${encodeURIComponent(style)}`).then(r => r.text());
+    const links = [...html.matchAll(/<link[^>]*>/g)].map(m => m[0]).filter(l => /rel="preload"/.test(l));
+    return {links, requested: counts['/tiles'] ?? 0, event: Number(/<meta name="map-jr-tiles" content="(\d+)"/.exec(html)?.[1]), svg: html.includes('data-map-jr-ssr')};
 };
 /** Builds the application with the environment `env`, starts its server and waits until it answers. */
 const start = async env => {
@@ -130,6 +147,11 @@ try {
     const off = await renderTwice(origin);
     check('cache off: the page /ssr-remote has the SVG of the first view', off.svg);
     check('cache off: each of two renders requests the style', off.style === 2, `${off.style} requests of the style, ${off.tiles} of tiles; render ${off.times.join(' ms, ')} ms`);
+    {
+        const t = await tileLinks(origin);
+        check('preload off: the page has no preload link', t.svg && t.links.length === 0, JSON.stringify(t.links));
+        check('preload off: the event `tiles` gives one URL for each tile that the server requested', t.requested > 0 && t.event === t.requested, `${t.event} in the event, ${t.requested} requested`);
+    }
 } catch (e) {
     check('run', false, e.stack);
 } finally {
@@ -157,6 +179,31 @@ for (const [env, name] of [['on', 'cache on'], ['broken', 'cache with a store th
         }
     } catch (e) {
         check(name, false, e.stack);
+    } finally {
+        served?.stop();
+    }
+}
+
+// The preload links of the first view (#3394): one link for each tile that the server render requested, each glyph file and each file of the sprite.
+{
+    let served;
+    try {
+        served = await start({MAP_JR_PRELOAD: '1'});
+        const t = await tileLinks(served.origin);
+        check('preload on: one preload link for each tile of the first view', t.svg && t.requested > 0 && t.links.length === t.requested, `${t.links.length} links, ${t.requested} tiles requested: ${t.links[0]}`);
+        check('preload on: each link has as="fetch" and crossorigin and the URL of a tile', t.links.every(l => /as="fetch"/.test(l) && /crossorigin/.test(l) && /href="http:\/\/127\.0\.0\.1:\d+\/tiles\/\d+\/\d+\/\d+\.pbf"/.test(l)), t.links[0]);
+        // The style /labels.json: a link for each tile, for the glyph file of the labels and for each file of the sprite, with a media query for its pixel ratio.
+        const l = await tileLinks(served.origin, styleUrl.replace('style.json', 'labels.json')), o = styleUrl.replace('/style.json', '');
+        const tilesOf = l.links.filter(k => k.includes('/tiles/')), href = k => /href="([^"]*)"/.exec(k)?.[1].replaceAll('&amp;', '&');
+        check('preload on: with glyphs and a sprite, one link for each tile', l.svg && l.requested > 0 && tilesOf.length === l.requested, `${tilesOf.length} links, ${l.requested} tiles requested`);
+        check('preload on: a link for the glyph file of the labels', l.links.some(k => href(k) === `${o}/fonts/Open%20Sans%20Semibold/0-255.pbf` && /as="fetch"/.test(k) && /crossorigin/.test(k)), l.links.join(' '));
+        const sprite = l.links.filter(k => href(k).includes('/sprite')).map(k => `${href(k).slice(o.length)} ${/media="([^"]*)"/.exec(k)?.[1]}`).sort();
+        check('preload on: a link for each file of the sprite, with the media query of its pixel ratio', JSON.stringify(sprite) === JSON.stringify(['/sprite.json (max-resolution: 1dppx)', '/sprite.png (max-resolution: 1dppx)', '/sprite@2x.json (min-resolution: 1.01dppx)', '/sprite@2x.png (min-resolution: 1.01dppx)']), sprite.join(', '));
+        check('preload on: no link for the style or the TileJSON file', !l.links.some(k => /labels\.json|tilejson/.test(k)), l.links.join(' '));
+        const client = path.join(app, '.output/public/_nuxt'), files = readdirSync(client, {recursive: true}).filter(f => f.endsWith('.js'));
+        check('preload on: the client bundle has no code of the preload', files.length > 0 && !files.some(f => /map-jr-gl:preload/.test(readFileSync(path.join(client, f), 'latin1'))), `${files.length} files`);
+    } catch (e) {
+        check('preload on', false, e.stack);
     } finally {
         served?.stop();
     }

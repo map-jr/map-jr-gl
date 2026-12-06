@@ -23,10 +23,10 @@ import {fileURLToPath} from 'node:url';
 const nuxtModule: any = defineNuxtModule({
     meta: {name: '@map-jr/map-jr-gl', configKey: 'mapJr'},
     setup(options: Record<string, unknown> | undefined, nuxt: any) {
-        // Nuxt passes the key `mapJr` of nuxt.config and the options in `modules` here. The module has one option, `cache` (#1241, #3393).
-        const {cache, ...rest} = options || {};
+        // Nuxt passes the key `mapJr` of nuxt.config and the options in `modules` here. The module has two options, `cache` and `preload` (#1241, #3393, #3394).
+        const {cache, preload, ...rest} = options || {};
         const keys = Object.keys(rest).map(key => `"${key}"`).join(', ');
-        if (keys) console.warn(`[map-jr-gl] E1241 nuxt.config: the module @map-jr/map-jr-gl/nuxt has only the option "cache", so it ignores ${keys}. Remove them, and set the props of <MapJr> instead.`);
+        if (keys) console.warn(`[map-jr-gl] E1241 nuxt.config: the module @map-jr/map-jr-gl/nuxt has the options "cache" and "preload", so it ignores ${keys}. Remove them, and set the props of <MapJr> instead.`);
         // (By package specifier, so that the generated `components.d.ts` and `imports.d.ts` take the types from `exports`.)
         const vue = '@map-jr/map-jr-gl/vue', controls = '@map-jr/map-jr-gl/controls';
         // Vite in development must not pre-bundle the package, or the URL of the tile worker breaks (docs/guide/loading.md).
@@ -41,6 +41,9 @@ const nuxtModule: any = defineNuxtModule({
 
         // The cache of the requests of the server render of `<MapJr ssr>` (#3393).
         if (cache) addCache(nuxt, cache);
+
+        // The preload links for the tiles of the first view of `<MapJr ssr>` (#3394).
+        if (preload) addPreload(preload);
     },
 });
 export default nuxtModule;
@@ -82,6 +85,19 @@ function rasteriserForPreset(nitro: any) {
         }
         return `export {getRasteriser} from ${JSON.stringify(join(here, file))};`;
     };
+}
+
+/**
+ * Writes `<link rel="preload" as="fetch" crossorigin>` into the head of the page for each tile and each other file of the first view
+ * of `<MapJr ssr>` (`tiles` and `resources` of `renderFirstView`). A plugin of the Vue app of the server provides the function that `MapJr` calls with the
+ * URLs (`useHead` needs the context of the app, which `MapJr` has lost after its first `await`). The client bundle has no code of it.
+ */
+function addPreload(preload: unknown) {
+    // E13394: The option `preload` of the module has a value other than `true` or `false`, and the module does not write preload links.
+    if (preload !== true) return console.warn(`[map-jr-gl] E13394 nuxt.config: the option "preload" of the module @map-jr/map-jr-gl/nuxt is ${JSON.stringify(preload)}, so the module does not write preload links. Write preload: true or preload: false.`);
+    // (A file of the sprite has the media query of its pixel ratio: the map loads the @2x files when the pixel ratio is above 1.)
+    addPluginTemplate({filename: 'map-jr-gl-preload.server.mjs', mode: 'server', getContents: () =>
+        `import {defineNuxtPlugin, useHead} from '#imports';\nexport default defineNuxtPlugin(app => { app.vueApp.provide('map-jr-gl:preload', (tiles, files) => app.runWithContext(() => useHead({link: [...tiles.map(url => ({url})), ...files].map(f => ({rel: 'preload', as: 'fetch', crossorigin: 'anonymous', href: f.url, media: f.pixelRatio && (f.pixelRatio > 1 ? '(min-resolution: 1.01dppx)' : '(max-resolution: 1dppx)')}))}))); });\n`});
 }
 
 /** The options of `cache`, with the names of the cache of Nitro, and their defaults. */

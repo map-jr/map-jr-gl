@@ -544,6 +544,10 @@ the layers on the ground, as the map draws them at rest:
 - Each point of a fill, a line and a circle, each anchor of a label and each corner of a raster cell is at the height of
   the ground times `exaggeration`. A raster tile is drawn in 8 by 8 cells, and each cell is two triangles that meet
   without a gap. The triangles of a raster layer are drawn from the farthest, so that a ridge hides the ground behind it. An edge of a fill or a line gets a point every 256 tile units, so that it follows the ground.
+- With a `pitch` of 20 to 90 degrees, a point of a fill or a line that nearer ground hides moves onto the edge of that
+  ground on the screen, so that a ridge covers the fills and lines behind it, as the depth buffer of the map does. The
+  render finds that edge in vertical planes about 4 pixels apart, at distances 2% apart, so it can be a few pixels off.
+  Below a pitch of 20 degrees the render hides nothing, because only ground steeper than about 50 degrees could hide anything there.
 - The center of the view is on the ground, or at `centerElevation` when it is given, as in the map.
 
 The elevation tiles go through `fetch`, `allowHosts` and the other [limits for requests](#limits-for-requests). The
@@ -567,7 +571,7 @@ These parts differ from the map:
 |---|---|
 | The ground | No fog or sky. A `hillshade` layer is drawn on the ground (see [Hillshade](#hillshade)). |
 | A mountain next to the center | The camera stays where the view puts it. The map raises the camera when the ground under it is higher than the camera. |
-| Fills, lines and circles | Drawn in the order of the layers, over the raster layers below them, also where a ridge is in front of them. |
+| Circles | Drawn in the order of the layers, over the raster layers below them, also where a ridge is in front of them. |
 | Two raster tiles of different zoom levels side by side | A thin gap or a step can show along the edge where they meet. |
 
 ## The globe
@@ -779,6 +783,55 @@ The buttons of the markup do nothing until the map takes over. The
 | `css` | `string` | The CSS rules of the first view, or `''` when it has none. See [`css` and `markup`](#css-and-markup). |
 | `markup` | `string` | The HTML of the first view without its `<style>` element. |
 | `tiles` | `string[]` | The URLs of the tiles of the view, as `tiles` of [`RenderResult`](#renderresult). Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. |
+| `resources` | [`FirstViewResource[]`](#firstviewresource) | The glyph files and the sprite that the map in the browser loads for the first view. Write them as preload links too. |
+
+### `FirstViewResource`
+
+A file of `resources`. The list has each of these files once:
+
+- the glyph file of each font stack and range of 256 characters of the text of the labels in the tiles of the view, when the style has `glyphs`;
+- the JSON file and the image of each sheet of the sprite, at the pixel ratios 1 and 2, when the style has a sprite.
+
+The list has no style and no TileJSON file: in a measurement, preload links for them did not make the map idle sooner
+(see [Preload the first view](nuxt.md#preload-the-first-view)).
+
+| Name | Type | Description |
+|---|---|---|
+| `url` | `string` | The URL of the file. |
+| `type` | `'Glyphs' \| 'SpriteJSON' \| 'SpriteImage'` | The kind of the file, by the names of the resource types of `transformRequest`. |
+| `pixelRatio` | `1 \| 2` | Only for a file of the sprite. The map loads the files of `2` (`@2x`) when the pixel ratio of the screen is above 1, and the files of `1` otherwise. |
+
+The map requests each file with `fetch`, without credentials for another origin. A preload link that the browser
+reuses has the same mode, so write `<link rel="preload" as="fetch" crossorigin="anonymous">`. Give each file of the
+sprite a `media` query, so that the browser loads only the files of its pixel ratio:
+
+```ts
+import {renderFirstView} from '@map-jr/map-jr-gl/server';
+
+const {html, tiles, resources} = await renderFirstView({
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+  center: [2.35, 48.85],
+  zoom: 12,
+  width: 800,
+  height: 500,
+});
+const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+const media = (ratio?: number) =>
+  ratio
+    ? ` media="${ratio > 1 ? '(min-resolution: 1.01dppx)' : '(max-resolution: 1dppx)'}"`
+    : '';
+const link = (r: {url: string; pixelRatio?: number}) =>
+  '<link rel="preload" as="fetch" crossorigin="anonymous"' +
+  ` href="${attr(r.url)}"${media(r.pixelRatio)}>`;
+const links = [...tiles.map(url => ({url})), ...resources].map(link).join('');
+// Write `links` into the head of the page and `html` into the element of the
+// map.
+```
+
+The map can request the tiles, the glyph files and the sprite from a worker, and the browser then gives the worker a
+preloaded file from its HTTP cache. These files need a `Cache-Control` header that allows caching. Chromium writes the warning
+"was preloaded using link preload but not used within a few seconds" for each of them, although it requests each file
+once.
 
 ### `css` and `markup`
 

@@ -1,10 +1,12 @@
 // The Nuxt application of test/nuxt.mjs. The module is the one under test; the script installs the packed package.
 // MAP_JR_CACHE turns on the cache of the server render (#3393): `on` with the LRU that the module mounts, `broken` with a
 // store whose server cannot be reached.
-const cache = process.env.MAP_JR_CACHE;
+// MAP_JR_PRELOAD=1 turns on the preload links for the tiles of the first view (#3394).
+const cache = process.env.MAP_JR_CACHE, preload = process.env.MAP_JR_PRELOAD === '1';
 export default defineNuxtConfig({
   modules: ['@map-jr/map-jr-gl/nuxt'],
-  ...(cache === 'on' && {mapJr: {cache: true}}),
+  ...(cache === 'on' && {mapJr: {cache: true, preload}}),
+  ...(!cache && preload && {mapJr: {preload}}),
   ...(cache === 'broken' && {mapJr: {cache: {base: 'broken'}}, nitro: {storage: {broken: {driver: 'http', base: 'http://127.0.0.1:9/'}}}}),
   compatibilityDate: '2025-01-01',
   devtools: {enabled: false},

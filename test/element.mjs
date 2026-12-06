@@ -352,6 +352,39 @@ try {
     check('browser: with initialView.pitch, the first view draws the square and the dot where the map draws them', tiltOverlap.square >= 0.9 && tiltOverlap.dot >= 0.8 && liveTilt.red.length > 1000 && !page.errors.length, JSON.stringify({...tiltOverlap, errors: page.errors}));
     await page.close();
 
+    // A raster layer of a view with pitch covers the screen without a line of the background between its tiles and cells (#2569):
+    // tiles of one green over a magenta background, at zoom 4 and 15 and bearing 0 and 30, at the largest pitch of the map.
+    {
+        const {rgbaPNG} = await import('./png.mjs');
+        const green = rgbaPNG(256, 256, () => [0, 200, 0, 255]);
+        const rasterStyle = {version: 8, sources: {r: {type: 'raster', tiles: ['https://example.test/{z}/{x}/{y}.png'], tileSize: 256}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ff00ff'}}, {id: 'r', type: 'raster', source: 'r'}]};
+        const gaps = {};
+        for (const [zoom, bearing] of [[4, 0], [4, 30], [15, 0], [15, 30]]) {
+            pages['/raster-tilt'] = `<div style="position:relative;width:600px;height:400px">${(await renderFirstView({style: rasterStyle, center: [-74.0065, 40.7085], zoom, bearing, pitch: 60, width: 600, height: 400, attribution: false, inlineImages: true, fetch: async () => new Response(green, {headers: {'content-type': 'image/png'}})})).html}</div>`;
+            page = await open('/raster-tilt', {javaScriptEnabled: false});
+            const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).toString('base64');
+            // The pixels that are not the green of the tiles (the view at pitch 60 shows no sky, so the raster covers all of it).
+            gaps[`z${zoom}b${bearing}`] = await page.evaluate(async shot => {
+                const img = new Image();
+                img.src = 'data:image/png;base64,' + shot;
+                await img.decode();
+                const c = document.createElement('canvas');
+                c.width = img.width; c.height = img.height;
+                const g = c.getContext('2d');
+                g.drawImage(img, 0, 0);
+                const px = g.getImageData(0, 0, c.width, c.height).data;
+                let n = 0;
+                for (let i = 0; i < px.length; i += 4) if (!(px[i] < 20 && px[i + 1] > 180 && px[i + 2] < 20)) n++;
+                return n;
+            }, shot);
+            if (page.errors.length) gaps.errors = page.errors;
+            await page.close();
+        }
+        delete pages['/raster-tilt'];
+        check('browser: the first view of a raster layer at pitch 60 shows no pixel of the background between tiles or cells (#2569)', Object.values(gaps).every(n => n === 0), JSON.stringify(gaps));
+    }
+
     // The first view turns a sprite icon by its icon-rotate in every browser (#3251): WebKit does not apply a transform on a
     // nested <svg>, and drew the icon upright. The icon is a red bar of 8 by 32 pixels, which icon-rotate 90 lays on its side.
     {
