@@ -198,12 +198,19 @@ options of `defineCachedFunction` of Nitro:
   from keeping it.
 - **The key.** The key of a response is the URL, with `redirect: 'manual'` kept apart. The headers of the request, such
   as `Authorization` or `Accept`, are not part of it, so do not use the cache for a URL whose response depends on them.
-  A request with a `Range` header is never cached, with `tiles: true` as well.
+  A request with one `Range` header (`bytes=start-end`) has the range in its key, so the reads of a PMTiles archive are
+  kept apart.
+- **Range reads.** A response to a range request is kept only when its status is 206 and its `Content-Range` starts at the
+  requested byte: the whole file that a server sends when it ignores `Range` is not kept. The key has no `ETag`, so a
+  replaced archive at the same URL shows its old ranges until `maxAge` ends (give each version of an archive its own file
+  name). A request with any other form of `Range`, such as several ranges, passes through.
 - **Memory.** The 64 MiB bound the stored data. They do not bound the memory of the requests in progress: each of those
   holds a response of up to 8 MiB, and a server that renders many pages at once can use more.
 - **Tiles.** With `tiles: false`, the cache leaves out a URL whose
   path ends in three numbers (`/{z}/{x}/{y}`, with an optional `@2x` and extension), and a response of the type
-  `application/x-protobuf` or `application/vnd.mapbox-vector-tile`. A tile URL of another form is kept.
+  `application/x-protobuf` or `application/vnd.mapbox-vector-tile`. A tile URL of another form is kept. For the range reads of a PMTiles archive, `tiles: false` keeps the
+  reads that start at byte 0 (the header, the root directory and the metadata), and `tiles: true` keeps every read of
+  one range, which adds the leaf directories and the tiles. Each read is a response of at most 8 MiB.
 - **A store that fails.** When a read or a write of the store fails, the render goes on without the cache for one
   minute and then tries the store again. The server warns once for each process with [E3393](messages.md#e3393).
 - **A `fetch` of the page.** A `fetch` in the `ssr` prop of `<MapJr>` replaces the cache for that map.

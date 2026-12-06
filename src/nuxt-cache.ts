@@ -25,8 +25,15 @@ const MAX_BODY = 8 * 1024 * 1024;
 /** How long the render goes without the cache after the store failed, in milliseconds. */
 const PAUSE = 60000;
 
-/** Whether a request asks for a part of a file (a `Range` header). The cache never keeps one, because its key is the URL only. */
-const hasRange = (input: RequestInfo | URL, init?: RequestInit) => new Headers(init?.headers).has('range') || (typeof input === 'object' && 'headers' in input && input.headers.has('range'));
+/** The `Range` header of the `init` of a request, or null. */
+const rangeOf = (init?: RequestInit) => new Headers(init?.headers).get('range');
+
+/**
+ * Whether the cache keeps a range read (#3413): a single `bytes=start-end` range that begins at byte 0, which is the header,
+ * the root directory and the metadata of a PMTiles archive (the analogue of TileJSON), or any single range with `tiles`
+ * true, which adds the leaf directories and the tiles. The key of the cache has the range.
+ */
+const keepsRange = (range: string, tiles: boolean) => /^bytes=(\d+)-\d+$/.exec(range)?.[1] !== undefined && (tiles || /^bytes=0-/.test(range));
 
 /**
  * Whether a request is a request of a tile: a URL whose path ends in
@@ -41,8 +48,10 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 /** Reads the body of a response that can be stored, up to `MAX_BODY` bytes. A larger one stays live, with the part that was read. */
-async function store(res: Response, tiles: boolean): Promise<Stored> {
+async function store(res: Response, tiles: boolean, range?: string | null): Promise<Stored> {
     const type = res.headers.get('content-type') || '';
+    // (A server that ignores `Range` answers 200 with the whole file, which is not the range: it is not kept. A 206 keeps only when its Content-Range starts where the request did.)
+    if (range && (res.status !== 206 || res.headers.get('content-range')?.split(/[ -]/)[1] !== /^bytes=(\d+)/.exec(range)?.[1])) return {live: res};
     if (!res.ok || !res.body || +(res.headers.get('content-length') ?? 0) > MAX_BODY || (!tiles && /protobuf|vector-tile/.test(type))) return {live: res};
     const reader = res.body.getReader(), parts: Uint8Array[] = [];
     let size = 0;
@@ -88,16 +97,16 @@ export default (nitroApp: any) => {
         };
     }
     // (Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.)
-    const load = async (url: string, init?: RequestInit): Promise<Stored> => store(await fetch(url, init), o.tiles);
+    const load = async (url: string, init?: RequestInit): Promise<Stored> => store(await fetch(url, init), o.tiles, rangeOf(init));
     const cached = defineCachedFunction(load, {
         name: 'fetch', group: 'map-jr-gl', base: o.base, maxAge: o.maxAge, swr: o.swr,
         // (A response that followed a redirect is stored apart from one with `redirect: 'manual'`, which `allowHosts` uses.)
-        getKey: async (url: string, init?: RequestInit) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode((init?.redirect ?? '') + ' ' + url)))].map(b => b.toString(16).padStart(2, '0')).join(''),
+        getKey: async (url: string, init?: RequestInit) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode((init?.redirect ?? '') + ' ' + url + (rangeOf(init) ? ' ' + rangeOf(init) : ''))))].map(b => b.toString(16).padStart(2, '0')).join(''),
         validate: (entry: {value?: Stored}) => !!entry.value && !entry.value.live,
     });
     const cachedFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (Date.now() < pausedUntil || !/^https?:/i.test(url) || (init?.method && init.method !== 'GET') || hasRange(input, init) || (!o.tiles && isTile(url))) return fetch(input, init);
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, range = rangeOf(init);
+        if (Date.now() < pausedUntil || !/^https?:/i.test(url) || (init?.method && init.method !== 'GET') || (typeof input === 'object' && 'headers' in input && input.headers.has('range')) || (range !== null && !keepsRange(range, o.tiles)) || (!o.tiles && isTile(url))) return fetch(input, init);
         const v: Stored = await cached(url, init);
         // (A response that is not stored can reach two renders that requested it at the same time.)
         return v.live ? v.live.clone() : new Response(Uint8Array.from(atob(v.body), c => c.charCodeAt(0)), {status: v.status, headers: v.headers});
