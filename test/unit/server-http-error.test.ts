@@ -15,7 +15,7 @@ const rasterStyle = {version: 8, sources: {r: {type: 'raster', tiles: ['https://
 test('a raster tile that answers 500 with inlineImages rejects with a [map-jr-gl] error', async () => {
     const fetch = (async () => new Response('', {status: 500})) as typeof fetch;
     await assert.rejects(renderToSVG({style: rasterStyle, center: [0, 0], zoom: 1, width: 100, height: 100, inlineImages: true, fetch} as never),
-        /^Error: \[map-jr-gl\] E1163 the request for the image https:\/\/tiles\.test\/\d\/\d\/\d\.png failed: HTTP 500$/);
+        /^Error: \[map-jr-gl\] E1163 the request for the tile https:\/\/tiles\.test\/\d\/\d\/\d\.png failed: HTTP 500$/);
 });
 
 test('with inlineImages, a raster tile that answers 404 or 204 is an empty tile, as a vector tile is, and the render continues (#3203)', async () => {

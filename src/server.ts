@@ -19,7 +19,7 @@ import {compileFor, pickImage, useColorNames} from './style/expr.ts';
 import {NAMED} from './style/color-names.ts';
 import {styleImages, STYLE_IMAGES} from './style/style-images.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
-import {httpError} from './tiles/requests.ts';
+import {httpError, requestError} from './tiles/requests.ts';
 import {PM_PREFIX, fetchTile} from './tiles/tile-fetch.ts';
 import {decodeImage, decodePNG, decodeWebPLossless} from './server/webp.ts';
 export {decodePNG, decodeWebPLossless, type ImageDecoder};
@@ -452,19 +452,30 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const dz = o.tileZoomOffset ?? 0;
     if (!Number.isInteger(dz)) throw new Error(`[map-jr-gl] E985 tileZoomOffset: ${dz} is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.`);
     const limited = limitedFetch(o, o.fetch ?? ((...a) => fetch(...a))), fetchFn = shared ? sharedFetch(limited, shared) : limited;
+    // The one rule of the server render for a request that fails, for each kind of request (#3218, the table of "Errors" in
+    // docs/reference/server.md). A limit of the options rejects with its own code. A network failure (or a scheme that `fetch`
+    // does not load) rejects with E1163, which names the kind and the URL and no more of the error of `fetch`. A request of the
+    // PMTiles reader (a Range header) is a request of the archive. With `empty` (tiles, the image of an image source), the caller
+    // takes 404 and 204 as an empty result. Without it, a status that is not successful rejects with E1163, and so does 204,
+    // because the render needs the body.
+    const request = (kind: string, empty?: boolean): typeof fetch => async (url, init) => {
+        const at = String(url), what = (init?.headers as Record<string, string> | undefined)?.Range ? 'PMTiles archive' : kind;
+        let res: Response;
+        try { res = await fetchFn(url, init); } catch (e) { throw String((e as Error)?.message).startsWith('[map-jr-gl]') ? e : requestError(what, show(at), 'no response, because the network failed or "fetch" does not load the URL', e, 0); }
+        if (!empty && (!res.ok || res.status === 204)) throw httpError(what, show(at), res.status);
+        return res;
+    };
     // (`sources`, `layers` and `data` are added to the style. A style from a URL is fetched here, to add them to it and to read its images.)
     let given = styleFor(o.style, o.colorScheme === 'dark'), base: string | undefined;
     const adds = !!(o.sources || o.layers || o.terrain !== undefined || o.sprite?.length);
     if (typeof given === 'string') {
-        const res = await fetchFn(base = given);
-        if (!res.ok) throw httpError('style', given, res.status);
-        given = await res.json();
+        given = await (await request('style')(base = given)).json();
     }
     // The same check and text as the map (E654, as E539 of the map); without it a style with no list "layers" fails with a TypeError.
     if (!Array.isArray((given as any)?.layers)) throw new Error('[map-jr-gl] E654 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
     const full: any = withData(adds ? extended(given, o) : given, o.data, true, (id, type) => { throw dataTypeError(id, type); });
     // A cache of its own: the data of a GeoJSON source is fetched again for each render, within the limits of that render (#3219).
-    const style = await resolveStyle(full, fetchFn, base, undefined, undefined, undefined, new WeakMap());
+    const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, new WeakMap());
     // A custom encoding with a factor that is not finite is read as `mapbox`, as in the map (E590 there), with one warning for each source.
     for (const [source, src] of Object.entries(style.sources)) {
         const bad = (e?: string | number[]) => typeof e == 'object' && !e.every(Number.isFinite);
@@ -529,7 +540,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         warn('[map-jr-gl] E3194 server render: the server render draws a fill-extrusion layer as its flat footprint, without walls and a roof, and the map draws them in the browser. This warning is written once. Give the layer a "fill-extrusion-height" of 0 or hide it to write no warning.');
     }
 
-    const builder = new TileBuilder(fetchFn);
+    const builder = new TileBuilder(request('tile', true));
     builder.setStyle(style.layers, state);
     // The images of `images` that are SVG documents: the SVG and the size, and for a template its slots.
     // (The images of the style come first, and an image of `images` with the same name takes the place of one (#495).)
@@ -546,10 +557,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const items = new Map<string, RenderItem<TileIR | TileImage>[]>(), all: RenderItem<TileIR>[] = [], urls: string[] = [];
     // With `missing`, an image that the server does not have (404) or that is empty (204) gives '', as a vector tile of 404 or
     // 204 is an empty tile: a raster tile draws nothing, and an image source is left out with a warning (#3203).
-    const dataURI = async (url: string, missing?: boolean) => {
-        const res = await fetchFn(url);
-        if (missing && (res.status === 404 || res.status === 204)) return '';
-        if (!res.ok) throw httpError('image', url, res.status);
+    const dataURI = async (kind: string, url: string, missing?: boolean) => {
+        const res = await request(kind, missing)(url);
+        if (res.status === 404 || res.status === 204) return '';
+        if (!res.ok) throw httpError(kind, show(url), res.status);
         return base64(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') ?? 'image/png');
     };
     let req = 0, sprite: Sprite | null = null;
@@ -603,7 +614,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // `g` is the Mercator point of the first corner and the steps from it to the second and the fourth.
             const [a, b, c, d] = src.coordinates.map(([lng, lat]) => [tr.proj.x(lng, lat), tr.proj.y(lng, lat)]), globe = tr.globeness > 0;
             const skew = globe ? Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) * tr.worldSize > 1 : ms.includes(null);
-            const href = src.type !== 'image' || skew || !o.inlineImages || !globe && !ms.length ? src.url! : await dataURI(src.url!, true);
+            const href = src.type !== 'image' || skew || !o.inlineImages || !globe && !ms.length ? src.url! : await dataURI('image', src.url!, true);
             if (href === '') return warn(`[map-jr-gl] E3203 server render: the image source "${source}" is not drawn, because the request for ${show(src.url!)} found no image (HTTP 404 or 204). Check the "url" of the source.`);
             pictures.set(source, src.type !== 'image' ? src.type + ' sources' : skew ? (globe ? 'image sources on the globe whose corners are not a parallelogram' : 'image sources that are not a parallelogram on the screen, as in a view with pitch') : globe ? {href, m: [], g: [a[0], a[1], b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1]]} : {href, m: ms as number[][]});
             return;
@@ -620,8 +631,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const rasters = new Map<string, Promise<string | 0 | false | undefined>>();
         let extra = 0;
         const rasterTile = async (url: string) => {
-            const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, fetchFn, undefined, undefined, undefined, undefined, builder.pm);
-            return pm === false ? o.inlineImages ? await dataURI(url, true) : url : pm?.length && base64(pm, imageType(pm));
+            const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, request('tile', true), undefined, undefined, undefined, undefined, builder.pm);
+            return pm === false ? o.inlineImages ? await dataURI('tile', url, true) : url : pm?.length && base64(pm, imageType(pm));
         };
         await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i).map(async id => {
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
@@ -649,14 +660,15 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         items.set(source, list);
         if (src.type !== 'raster') all.push(...list as RenderItem<TileIR>[]);
     });
-    if (style.sprite && layers.some(l => l.type === 'symbol')) {
+    const patterned = layers.filter(l => l.type !== 'symbol' && l.type !== 'line' && l.p.pattern && (l.p.pattern.dd || l.p.pattern.eval(tr.zoom) != null));
+    if (style.sprite && (patterned.length || layers.some(l => l.type === 'symbol'))) {
         jobs.push((async () => {
             // (A sprite of several sheets keeps each image: the icons of a sheet with an id other than `default` have the names `id:name`.)
             const sheets: {id: string; url: string}[] = style.sprite![0] === '[' ? JSON.parse(style.sprite!) : [{id: 'default', url: style.sprite!}];
             const loaded = await Promise.all(sheets.map(async ({id, url}) => {
-                const one = await loadSprite(url, !!o.highDensity, fetchFn);
+                const one = await loadSprite(url, !!o.highDensity, request('sprite'));
                 if (o.inlineImages) {
-                    one.image = await dataURI(one.image);
+                    one.image = await dataURI('sprite image', one.image);
                     // The sheet has the size of its PNG, which can reach beyond the icons of the JSON file (#3338). Only the header is read.
                     const head = /^data:image\/png;base64,([A-Za-z0-9+/]{32})/.exec(one.image)?.[1];
                     const size = head ? pngSize(Uint8Array.from(atob(head), c => c.charCodeAt(0))) : undefined;
@@ -670,12 +682,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         })());
     }
     const grid = new CollisionGrid(), images = new Map<string, {svg: string; width: number; height: number}>();
-    const named = JSON.stringify(style.layers.filter(l => l.type === 'symbol').map(l => l.layout));
+    const named = JSON.stringify(style.layers.map(l => l.type === 'symbol' ? l.layout : Object.entries(l.paint ?? {}).filter(([k]) => k.endsWith('-pattern'))));
     for (const [imageName, v] of linked) if (named.includes(JSON.stringify(imageName))) jobs.push((async () => {
+        let got = false;
         try {
             let href = v.image, width = Number(v.width) || undefined, height = Number(v.height) || undefined;
             if (!width || !height || o.inlineImages) {
-                href = await dataURI(v.image);
+                href = await dataURI('image', v.image);
+                got = true;
                 if (!width || !height) {
                     const px = await builder.decodeImage!(Uint8Array.from(atob(href.slice(href.indexOf(',') + 1)), c => c.charCodeAt(0)));
                     width ??= px.width; height ??= px.height;
@@ -684,6 +698,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             }
             images.set(imageName, {svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><image href="${escapeXML(href)}" width="${width}" height="${height}" preserveAspectRatio="none"/></svg>`, width: width!, height: height!});
         } catch (cause) {
+            // An HTTP status that is not successful, or an image that does not decode, leaves the image out. A network failure
+            // (E1163 with the status 0) and a limit of the options (no status) reject, as for the other requests (#3217).
+            if (!got && !(cause as {status?: number})?.status) throw cause;
             warn(`[map-jr-gl] E1300 the server render draws no image "${imageName}", because ${(cause as Error)?.message ?? cause}. The map loads it in the browser.`);
         }
     })());
@@ -720,6 +737,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         return find(one);
     });
     for (const l of labels) if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
+    // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pat`):
+    // `find` puts an image of `images` or of `resolveImage` into `images`, where the SVG takes it (#3191).
+    for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).map(([k, b]) => k.split('\0')[0] === L.id ? b.pat : ''))]) if (v) pickImage(v, find);
     const parts = svgParts({
         tr, layers, items, pictures, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
         rootAttrs,

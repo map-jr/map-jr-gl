@@ -31,20 +31,43 @@ and the sprite.
 
 **Returns** a promise of [`RenderResult`](#renderresult).
 
-**Errors.** The promise rejects in these cases:
+**Errors.** A request that fails does what this table says for its kind. "Rejects" means that the promise rejects
+with [E1163](messages.md#e1163), whose message names the kind of request and the URL, and gives the status or, for a
+network failure, `no response`. The field `status` of that error has the HTTP status, or 0 for a network failure. A limit of
+[Limits for requests](#limits-for-requests) rejects with its own code (`E20025`, `E3204`, `E30025`, `E40025`, `E60025`)
+for every kind of request, except an elevation tile and the ancestor of a raster tile.
 
-- The style, a TileJSON file, a tile or the sprite cannot be loaded, or its HTTP status is not successful. A tile
-  with the status 404 or 204 is an empty tile, and the render continues. With `inlineImages` (or for a PMTiles archive), a raster
-  tile that is missing is drawn as the part of its nearest ancestor tile that loads, as the map does, down to the `minzoom` of the source. The
-  requests for ancestors count against `maxTiles`, and an ancestor that fails leaves the hole without a warning.
+| Request | 404 | 204 | Another status that is not successful | Network failure | A limit |
+|---|---|---|---|---|---|
+| The style, a TileJSON file, the data of a GeoJSON source | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
+| A PMTiles archive | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
+| A vector tile | An empty tile. | An empty tile. | Rejects. | Rejects. | Rejects. |
+| A raster tile, with `inlineImages` | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
+| The ancestor of a missing raster tile | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. |
+| An elevation tile of 3D terrain | Sea level. | Sea level. | Sea level, with the warning E3212. | Sea level, with the warning E3212. | Sea level, with the warning E3212. |
+| The sprite JSON file, and with `inlineImages` the sprite image | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
+| An image of [`images`](#images) or of `metadata["map-jr:images"]` | Left out, with the warning E1300. | Left out, with the warning E1300. | Left out, with the warning E1300. | Rejects. | Rejects. |
+| With `inlineImages`, the image of an `image` source | Left out, with the warning E3203. | Left out, with the warning E3203. | Rejects. | Rejects. | Rejects. |
 
-  Without `inlineImages`, the server does not request a raster tile from a tile URL: the SVG links it. A linked tile
-  that fails to load in the browser leaves a hole in the first view until the map draws, and the render gives no
-  warning. The map draws the part of an ancestor tile there. Set `inlineImages: true`, or serve the tiles from a PMTiles
-  archive, to get the same fallback in the first view.
-- With `inlineImages`, the image of an `image` source that the render draws cannot be loaded, or its HTTP status is
-  not successful. For an image with the status 404 or 204, the render leaves the source out with the warning E3203
-  and continues.
+The reasons for the differences are these:
+
+- A tile server answers 404 or 204 for a tile that has no data, so such a tile is empty, as in the map. A tile that a
+  PMTiles archive does not have is empty too.
+- The render cannot draw the view as the style describes it without the style, a source or the sprite.
+- An image of `images` is one icon, and the map loads it in the browser. An image source that the server does not
+  have is left out, so that one missing picture does not stop the first view.
+- An elevation tile that fails draws its ground at sea level, as in the map (see [3D terrain](#3d-terrain)).
+
+A missing raster tile is drawn as the part of its nearest ancestor tile that loads, as the map does, down to the
+`minzoom` of the source. The requests for ancestors count against `maxTiles`.
+
+Without `inlineImages`, the server does not request a raster tile from a tile URL: the SVG links it. A linked tile that fails to load in the browser leaves a
+hole in the first view until the map draws, and the render gives no warning. The map draws the part of an ancestor
+tile there. Set `inlineImages: true`, or serve the tiles from a PMTiles archive, to get the same fallback in the first
+view.
+
+The promise also rejects in these cases:
+
 - A [limit for requests](#limits-for-requests) is reached, or the value of a limit is not valid.
 - A key of `data` is the id of a source that is not a GeoJSON source.
 - `tileZoomOffset` is not a whole number.
@@ -169,8 +192,10 @@ name, as in the map. The server draws it as follows:
 - An SVG document is drawn.
 - The URL of an image is drawn when a symbol layer names it literally and its size is given or the server can decode
   it (PNG, or lossless WebP, unless `decodeImage` is given). The SVG links to the URL, or embeds it with `inlineImages`.
-- Any other image is not drawn, and the sprite image of its name is not drawn either. For a URL that fails, the server
-  writes a warning.
+- Any other image is not drawn, and the sprite image of its name is not drawn either. For a URL that answers with a
+  status that is not successful, or an image that does not decode, the server writes the warning E1300. A network
+  failure or a [limit for requests](#limits-for-requests) rejects the render, as the table of
+  [Errors](#rendertosvg) says.
 
 An image can come from another party, as a style can, and the SVG of the render goes into a page. So the server
 writes only the parts of an SVG image that draw, and nothing of it can run script or load a document in the page:
@@ -319,7 +344,7 @@ image source or a PMTiles archive.
 
 A request that goes out goes to `fetch`. Without a `fetch` option, that is the `fetch` of the runtime. The `fetch` of
 Node loads `http:`, `https:`, `data:` and `blob:` URLs, and for a URL of another
-scheme the render rejects with the `TypeError` `fetch failed`.
+scheme the render rejects with E1163, which names the kind of request and the URL.
 
 | Scheme | With `allowHosts` | Without `allowHosts` |
 |---|---|---|
@@ -385,7 +410,7 @@ everything when it takes over in the browser.
 | `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch` in Mercator, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
 | `raster` layers on a PMTiles archive (`url: "pmtiles://…"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
 | `fill-extrusion` layers with a height above 0 | The flat footprint, without walls and a roof. The first render with such a layer writes one warning (`E3194`) for the process. |
-| Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`) | Nothing for that layer. |
+| `line-pattern` | Nothing for that layer. |
 | Images that a page adds with `map.addImage` of `@map-jr/map-jr-gl/maplibre-compat` | Nothing. Pass them as [`images`](#images), or return them from `resolveImage`. |
 | Images of `images` that are not SVG documents | Nothing for that image. |
 
@@ -403,7 +428,21 @@ of a `raster` layer as one `<feColorMatrix>` filter, composed in the order of th
 (some image converters) draws the tiles without the adjustment. The render does not apply `raster-fade-duration`, because an SVG
 is one still frame in which every tile has arrived.
 
-Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source or its image pattern,
+The render draws `background-pattern`, `fill-pattern` and `fill-extrusion-pattern` (the footprint) as an SVG `<pattern>` of the
+image of the sprite or of `images`. As in the map, the image repeats at its size divided by its `pixelRatio` in pixels of the
+world at the whole zoom below the zoom of the render, from the corner of the world.
+
+The render applies the opacity of the layer and ignores its color, except for an image of the sprite that is a distance field
+(`sdf: true`), which a `fill-pattern` draws in its `fill-color`. A pattern whose image the sprite and `images` do not have draws
+nothing, as in the map. These cases differ from the map:
+
+- In a view with `pitch`, on the globe or on 3D terrain, the pattern of each tile is the affine map of the ground at the point of
+  the tile nearest to the center of the view, and not the perspective of the map. The size of the image changes from tile to
+  tile, so the images of two tiles can meet with a step at the edge of the tiles. The fixture `background-pattern/pitch` of the
+  render tests differs in 22 % of its pixels from the map, and `projection/globe/background-pattern` in 32 %.
+- A distance field with a `fill-color` that has a value for each feature is drawn as its picture, without the color.
+
+Each render writes one warning (`E2434`) for each layer that it leaves out because of its type, its source or its `line-pattern`,
 when the layer is visible at the zoom of the render. The warning names the id of the layer. To leave such a layer
 out of the server render without the warning, set `overrides: {"<layer id>": {hidden: true}}` or return `false` for
 its id from `layerFilter`.

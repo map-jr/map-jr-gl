@@ -52,3 +52,12 @@ test('prs: a green pull request with auto-merge on that stays out of the queue f
     assert.equal(outOfQueue([at('10:00', 'added_to_merge_queue'), at('17:45', 'removed_from_merge_queue')], '2026-12-05T11:00:00Z', now), 0, 'dropped 15 minutes ago');
     assert.equal(outOfQueue([at('10:00', 'added_to_merge_queue'), at('17:20', 'removed_from_merge_queue'), at('17:21', 'commented')], '2026-12-05T11:00:00Z', now), 40, 'other events do not count');
 });
+
+test('prs: a green pull request that the queue removed, with auto-merge off, is reported (#3377)', () => {
+    const now = Date.parse('2026-12-06T02:00:00Z'), at = (t: string, event: string) => ({event, created_at: `2026-12-06T${t}:00Z`});
+    const removed = [at('00:00', 'added_to_merge_queue'), at('00:31', 'removed_from_merge_queue')];
+    assert.equal(outOfQueue(removed, '2026-12-06T00:00:00Z', now, false), 89);
+    assert.equal(outOfQueue(removed, '2026-12-06T01:50:00Z', now, false), 0, 'green for 10 minutes');
+    assert.equal(outOfQueue([], '2026-12-06T00:00:00Z', now, false), 0, 'never entered the queue');
+    assert.equal(outOfQueue([at('00:00', 'auto_merge_enabled')], '2026-12-06T00:00:00Z', now, false), 0, 'auto-merge was never removed by the queue');
+});

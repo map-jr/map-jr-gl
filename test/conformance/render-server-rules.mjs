@@ -19,7 +19,7 @@ export const notDrawn = [
     {row: '`raster` layers on `video` and `canvas` sources', test: s => (s.layers ?? []).some(l => l.type === 'raster' && ['video', 'canvas'].includes(typeOf(s, l)))},
     {row: '`raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch` in Mercator, or corners that are not a parallelogram)', test: s => (s.layers ?? []).some(l => l.type === 'raster' && typeOf(s, l) === 'image' && ((s.pitch ?? 0) > 0 && !['globe', 'vertical-perspective'].includes(s.projection?.type) || !parallelogram(s.sources[l.source].coordinates, s.zoom ?? 0)))},
     {row: '`fill-extrusion` layers with a height above 0', test: s => (s.layers ?? []).some(l => l.type === 'fill-extrusion' && aboveZero(l.paint?.['fill-extrusion-height']))},
-    {row: 'Image patterns (`background-pattern`, `fill-pattern`, `fill-extrusion-pattern`, `line-pattern`)', test: s => (s.layers ?? []).some(l => Object.keys(l.paint ?? {}).some(k => k.endsWith('-pattern')))},
+    {row: '`line-pattern`', test: s => (s.layers ?? []).some(l => l.type === 'line' && l.paint?.['line-pattern'] !== undefined)},
     {row: '`circle-blur` above 0', test: s => (s.layers ?? []).some(l => l.type === 'circle' && aboveZero(l.paint?.['circle-blur']))},
 ];
 

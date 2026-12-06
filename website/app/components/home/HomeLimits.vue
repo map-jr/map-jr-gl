@@ -14,7 +14,7 @@ const share = (start: string) => {
 const ratio = (value: number) => value.toLocaleString('en', {maximumFractionDigits: 2});
 const missing = [
     'Some parts of the projections that a page registers with <code>addProjection</code> and of the projection <code>identity</code>. The expression <code>within</code> tests positions in Mercator, and 3D terrain and custom layers are not adapted to them.',
-    'The server renderer (<code>renderToSVG</code>, <code>renderToImage</code>) leaves out hillshade, color relief, heatmap layers, hollow lines, image patterns and 3D terrain.',
+    'The server renderer (<code>renderToSVG</code>, <code>renderToImage</code>) leaves out hillshade, color relief, heatmap layers, hollow lines, <code>line-pattern</code> and 3D terrain.',
     'Validation of the style. The library warns about a layer or a property that it cannot draw.',
 ];
 </script>
