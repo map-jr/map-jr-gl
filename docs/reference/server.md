@@ -407,7 +407,7 @@ everything when it takes over in the browser.
 | `circle-blur` above 0 | The circles with hard edges. The render writes one warning (`E3192`) for each layer that has it. |
 | The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
-| `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch`, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
+| `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch` in Mercator, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
 | `raster` layers on a PMTiles archive (`url: "pmtiles://…"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
 | `fill-extrusion` layers with a height above 0 | The flat footprint, without walls and a roof. The first render with such a layer writes one warning (`E3194`) for the process. |
 | `line-pattern` | Nothing for that layer. |
@@ -553,6 +553,9 @@ above that zoom.
 - A raster tile is drawn in cells of at most 1/16 of the world (16 by 16 cells for a tile of zoom 0, 8 by 8 for the
   other tiles), and each cell is two triangles. A corner of a cell behind the horizon is drawn at the nearest point
   of the horizon, so that the raster reaches the edge of the globe.
+- An `image` source is drawn in the same way, in cells of at most 1/16 of the world on a side, when its corners are a
+  parallelogram in Mercator (within a pixel at the zoom of the view). An `image` source whose corners are not is left
+  out with the warning `E2434`.
 - `bounds` fits the box on the globe, as `cameraForBounds` of the map does.
 - With a `sky` in the style, the render draws the atmosphere over the globe with the scattering of the map, its
   `atmosphere-blend` and the `position` and `anchor` of `light`. Without a `sky`, it draws no atmosphere, as the map.
@@ -571,7 +574,6 @@ These parts differ from the map:
 | A fill with `fill-outline-color` | The outline is also drawn along the horizon, where the render closes the fill. |
 | A line with a round or square `line-cap`, at the horizon | The cap reaches past the edge of the globe. |
 | From zoom 11 to 12 (`globe`) | The background fills the view, and there is no atmosphere. |
-| An `image` source | Left out with the warning `E2434`, because its corners are not a parallelogram on the sphere. |
 
 `node test/conformance/server-globe.mjs` compares the first view of a globe at zoom 1 and at zoom 5 with the map in
 Chromium.
@@ -594,16 +596,16 @@ A fixture is within 1 % or within 5 % when at most that percent of its pixels di
 | `geojson` | 24 | 18 | 24 | 0.0% |
 | `icon` | 133 | 83 | 102 | 0.0% |
 | `line` | 130 | 45 | 101 | 1.6% |
-| `projection` | 91 | 40 | 64 | 1.2% |
+| `projection` | 91 | 40 | 65 | 1.2% |
 | `raster` | 36 | 11 | 13 | 11.7% |
 | `regressions` | 65 | 32 | 60 | 1.1% |
 | `sprites` | 10 | 10 | 10 | 0.0% |
 | `symbol` | 30 | 25 | 29 | 0.3% |
 | `terrain` | 22 | 3 | 12 | 4.5% |
-| `text` | 257 | 42 | 149 | 4.2% |
+| `text` | 257 | 42 | 149 | 4.1% |
 | `visibility` | 17 | 11 | 15 | 0.0% |
 | Other | 60 | 19 | 50 | 2.1% |
-| All | 1106 | 434 | 840 | 1.9% |
+| All | 1106 | 434 | 841 | 1.8% |
 <!-- server-areas:end -->
 
 ## `renderFirstView`
