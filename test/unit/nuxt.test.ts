@@ -114,6 +114,8 @@ test('preload: off by default; with true, a server plugin of the Vue app that wr
     assert.equal(plugins.length, 1);
     assert.equal(plugins[0].mode, 'server');
     assert.match(plugins[0].getContents(), /provide\('map-jr-gl:preload'/);
+    // (The files of the sprite of each pixel ratio have a media query, #3394.)
+    assert.match(plugins[0].getContents(), /\(min-resolution: 1\.01dppx\)' : '\(max-resolution: 1dppx\)'/);
     const wrong = withCache({preload: 'yes'});
     assert.equal(wrong.plugins.length, 0);
     assert.ok(wrong.warnings[0].startsWith('[map-jr-gl] E13394 nuxt.config: the option "preload" of the module @map-jr/map-jr-gl/nuxt is "yes"'), wrong.warnings[0]);

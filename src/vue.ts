@@ -442,8 +442,8 @@ const MapJrComponent = defineComponent({
         /** Emitted with the map when the style and the first tiles have loaded. */
         load: (_map: MapInstance) => true,
         idle: () => true,
-        /** Emitted on the server only, after the render of `ssr`, with the URLs of the tiles of the first view. */
-        tiles: (_urls: string[]) => true,
+        /** Emitted on the server only, after the render of `ssr`, with the URLs of the tiles of the first view and its other files (`tiles` and `resources` of `renderFirstView`). */
+        tiles: (_urls: string[], _resources: import('./server.ts').FirstViewResource[]) => true,
         error: (_error: Error, _info: MapErrorInfo) => true,
         ...forwarded,
     },
@@ -540,7 +540,7 @@ const MapJrComponent = defineComponent({
         const cachedFetch = !import.meta.env || import.meta.env.SSR ? inject<typeof fetch | undefined>('map-jr-gl:fetch', undefined) : undefined;
         // The function of the module for Nuxt that writes the preload links (#3394), provided on the server by a plugin.
         // @ts-ignore: as below
-        const preload = !import.meta.env || import.meta.env.SSR ? inject<((urls: string[]) => void) | undefined>('map-jr-gl:preload', undefined) : undefined;
+        const preload = !import.meta.env || import.meta.env.SSR ? inject<((tiles: string[], resources: import('./server.ts').FirstViewResource[]) => void) | undefined>('map-jr-gl:preload', undefined) : undefined;
         // @ts-ignore: `import.meta.env` is Vite's, and it must stay written out in full for Vite to replace it
         if (!import.meta.env || import.meta.env.SSR) onServerPrefetch(async () => {
             if (!props.ssr) return;
@@ -560,8 +560,8 @@ const MapJrComponent = defineComponent({
                 padding: props.padding, renderWorldCopies: props.renderWorldCopies, maxBounds: props.maxBounds, centerElevation: props.centerElevation,
             } as MapDescription), o as import('./server.ts').DescriptionRenderOptions));
             first.value = view.html;
-            preload?.(view.tiles);
-            emit('tiles', view.tiles);
+            preload?.(view.tiles, view.resources);
+            emit('tiles', view.tiles, view.resources);
             } catch (cause) {
                 const error = new Error(`[map-jr-gl] E706 <MapJr>: the server render failed, and the page has no first view. The map draws in the browser. The cause: ${(cause as Error)?.message ?? cause}`, {cause});
                 console.error(error.message);

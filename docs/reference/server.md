@@ -730,6 +730,60 @@ The buttons of the markup do nothing until the map takes over. The
 | `css` | `string` | The CSS rules of the first view, or `''` when it has none. See [`css` and `markup`](#css-and-markup). |
 | `markup` | `string` | The HTML of the first view without its `<style>` element. |
 | `tiles` | `string[]` | The URLs of the tiles of the view, as `tiles` of [`RenderResult`](#renderresult). Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. |
+| `resources` | [`FirstViewResource[]`](#firstviewresource) | The glyph files and the sprite that the map in the browser loads for the first view. Write them as preload links too. |
+
+### `FirstViewResource`
+
+A file of `resources`. The list has each of these files once:
+
+- the glyph file of each font stack and range of 256 characters of the text of the labels in the tiles of the view, when the style has `glyphs`;
+- the JSON file and the image of each sheet of the sprite, at the pixel ratios 1 and 2, when the style has a sprite.
+
+The list has no style and no TileJSON file: in a measurement, preload links for them did not make the map idle sooner
+(see [Preload the first view](nuxt.md#preload-the-first-view)).
+
+| Name | Type | Description |
+|---|---|---|
+| `url` | `string` | The URL of the file. |
+| `type` | `'Glyphs' \| 'SpriteJSON' \| 'SpriteImage'` | The kind of the file, by the names of the resource types of `transformRequest`. |
+| `pixelRatio` | `1 \| 2` | Only for a file of the sprite. The map loads the files of `2` (`@2x`) when the pixel ratio of the screen is above 1, and the files of `1` otherwise. |
+
+The map requests each file with `fetch`, without credentials for another origin. A preload link that the browser
+reuses has the same mode, so write `<link rel="preload" as="fetch" crossorigin="anonymous">`. Give each file of the
+sprite a `media` query, so that the browser loads only the files of its pixel ratio:
+
+```ts
+import {renderFirstView} from '@map-jr/map-jr-gl/server';
+
+const {html, tiles, resources} = await renderFirstView({
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+  center: [2.35, 48.85],
+  zoom: 12,
+  width: 800,
+  height: 500,
+});
+const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+const media = (ratio?: number) =>
+  ratio
+    ? ` media="${ratio > 1 ? '(min-resolution: 1.01dppx)' : '(max-resolution: 1dppx)'}"`
+    : '';
+const links = [
+  ...tiles.map(url => ({url, pixelRatio: undefined})),
+  ...resources,
+]
+  .map(
+    r =>
+      `<link rel="preload" as="fetch" crossorigin="anonymous" href="${attr(r.url)}"${media(r.pixelRatio)}>`,
+  )
+  .join('');
+// Write `links` into the head of the page and `html` into the element of the
+// map.
+```
+
+The map can request the tiles, the glyph files and the sprite from a worker, and the browser then gives the worker a
+preloaded file from its HTTP cache. These files need a `Cache-Control` header that allows caching. Chromium writes the warning
+"was preloaded using link preload but not used within a few seconds" for each of them, although it requests each file
+once.
 
 ### `css` and `markup`
 

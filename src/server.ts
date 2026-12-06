@@ -10,7 +10,7 @@ import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, 
 import {type SVGParts, type SVGScene, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import {type Shared, mergeSchemes, sharedFetch} from './server/schemes.ts';
 import {fontFaceRules} from './server/font-face.ts';
-import {fontFaces, type FontFaces, type FontSource} from './style/resolve.ts';
+import {fontFaces, splitFontKey, type FontFaces, type FontSource} from './style/resolve.ts';
 import {controlsParts, darkScope, textKey} from './server/server-controls.ts';
 import {ATTRIBUTES, VIEW_FIELDS, attributeOf, readAttribute} from './page/element-attributes.ts';
 import type {AttributionOptions, ColorScheme, ControlSpec, MapDescription, SpriteInput} from './page/host.ts';
@@ -310,7 +310,7 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
  */
 export async function renderToSVG(o: RenderOptions): Promise<RenderResult> {
     checkOptions('renderToSVG', o, RENDER_OPTIONS);
-    const {view: _view, parts: _parts, ...result} = await renderView(o);
+    const {view: _view, parts: _parts, resources: _resources, ...result} = await renderView(o);
     return result;
 }
 
@@ -439,7 +439,7 @@ function viewFields(o: RenderOptions, warn: (message: string) => void = message 
 const idPrefix = (svg: string) => 'm' + (1296 + parseInt(textKey(svg), 36) % 1296).toString(36).slice(1);
 
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
-async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number}}> {
+async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number}; resources: FirstViewResource[]}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
     if (!o.bounds && (o.center == null || o.zoom == null)) throw new Error(`[map-jr-gl] ${o.center == null && o.zoom == null ? 'E1640 server render: the options have no "center" and no "zoom"' : o.center == null ? 'E11640 server render: the options have "zoom" but no "center"' : 'E21640 server render: the options have "center" but no "zoom"'}, and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".`);
@@ -724,7 +724,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const picked = new Map<string, string>();
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
-    const shaper = new EstimateShaper();
+    const shaper = new NotingShaper();
     if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
     const labels = placeLabels(tr, all, layers, shaper, grid, name => {
@@ -742,8 +742,33 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
     });
+    // The files other than tiles that the map in the browser loads late for this view (#3394): the glyph files of the text of the view,
+    // and the sprite at both pixel ratios. (Preload links for the style and the TileJSON files did not make the map idle sooner.)
+    const resources: FirstViewResource[] = [];
+    if (style.glyphs) for (const [stack, range] of shaper.files.values()) resources.push({url: style.glyphs.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${range * 256}-${range * 256 + 255}`), type: 'Glyphs'});
+    if (style.sprite) for (const {url} of style.sprite[0] === '[' ? JSON.parse(style.sprite) as {url: string}[] : [{url: style.sprite}]) for (const pixelRatio of [1, 2] as const) {
+        for (const [ext, type] of [['.json', 'SpriteJSON'], ['.png', 'SpriteImage']] as const) resources.push({url: url + (pixelRatio > 1 ? '@2x' : '') + ext, type, pixelRatio});
+    }
     // (The credits are those of `getAttributions` of the map: only the sources that a visible layer uses at this zoom, so that they do not change when the map takes over.)
-    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing}};
+    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing}};
+}
+
+/**
+ * The shaper of the server render, which also notes the glyph file (the font stack and the range of 256 characters) of each
+ * character of the text, as the map in the browser requests them when the style has `glyphs` (#3394). A character of an image has none.
+ */
+class NotingShaper extends EstimateShaper {
+    files = new Map<string, [stack: string, range: number]>();
+    protected line(text: string, font: string, spacing: number) {
+        let own: string | undefined;
+        for (const ch of text) {
+            const style = this.styleOf(ch), code = ch.codePointAt(0)!, stack = splitFontKey(own ?? font)[2];
+            if (style) { own = style.font; continue; }
+            own = undefined;
+            if (stack && (code < 0xE000 || code > 0xF8FF)) this.files.set(stack + '|' + (code >> 8), [stack, code >> 8]);
+        }
+        return super.line(text, font, spacing);
+    }
 }
 
 /** The options of `renderFirstView`: those of `renderToSVG`, and the credits and the controls of the first view. */
@@ -793,6 +818,21 @@ export interface FirstViewResult {
     markup: string;
     /** The URLs of the tiles of the view, as `tiles` of `RenderResult`. Write them as `<link rel="preload" as="fetch" crossorigin>` so that the browser loads them early. */
     tiles: string[];
+    /**
+     * The glyph files and the sprite that the map in the browser loads for the first view. Write them as `<link rel="preload" as="fetch" crossorigin>`,
+     * with a `media` query for each `pixelRatio`.
+     */
+    resources: FirstViewResource[];
+}
+
+/** A file of `resources` of `FirstViewResult`. */
+export interface FirstViewResource {
+    /** The URL of the file. */
+    url: string;
+    /** The kind of the file, by the names of the resource types of `transformRequest`: a glyph file, or the JSON file or the image of the sprite. */
+    type: 'Glyphs' | 'SpriteJSON' | 'SpriteImage';
+    /** For a file of the sprite: 2 for the `@2x` file, which the map loads when the pixel ratio of the screen is above 1, and 1 for the other one. */
+    pixelRatio?: 1 | 2;
 }
 
 /**
@@ -842,6 +882,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
         const dark = await renderView({...o, colorScheme: 'dark'}, rootAttrs, warn, shared, true), merged = mergeSchemes(made.parts, dark.parts);
         made.svg = merged.svg;
         made.tiles = [...new Set([...made.tiles, ...dark.tiles])];
+        made.resources = [...made.resources, ...dark.resources.filter(r => !made.resources.some(m => m.url === r.url))];
         made.attribution = [...new Set([...made.attribution, ...dark.attribution])];
         if (merged.dark) {
             // (A dark value that refers to a definition, such as the gradient of the atmosphere, gets the prefix of the ids below.)
@@ -860,7 +901,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     // `html` is one `<style>` element with every rule, and then the markup. (Without a `nonce` the sheet is empty, and the positions are `style` attributes.)
     const result = (markup: string, more = ''): FirstViewResult => {
         const css = sheet.join('') + rule + more;
-        return {tiles, css, markup, html: (css ? `<style data-map-jr-ssr=""${o.nonce ? ` nonce="${escapeXML(o.nonce)}"` : ''}>${css}</style>` : '') + markup};
+        return {tiles, resources: made.resources, css, markup, html: (css ? `<style data-map-jr-ssr=""${o.nonce ? ` nonce="${escapeXML(o.nonce)}"` : ''}>${css}</style>` : '') + markup};
     };
     // The fonts of the style and of the options, as `@font-face` rules: the labels name their family, and the page loads the file.
     const faces = fontFaceRules(made.fonts, o.allowHosts?.map(h => h.toLowerCase()));
