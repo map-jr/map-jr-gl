@@ -136,7 +136,7 @@
     },
     {
       "area": "Server render compared with the map",
-      "passing": 840,
+      "passing": 841,
       "total": 1106,
       "details": {
         "text": "Server render compared with the map",
@@ -309,8 +309,8 @@
   "server": {
     "total": 1106,
     "within1": 434,
-    "within5": 840,
-    "median": 1.9,
+    "within5": 841,
+    "median": 1.8,
     "areas": [
       {
         "area": "background",
@@ -365,7 +365,7 @@
         "area": "projection",
         "total": 91,
         "within1": 40,
-        "within5": 64,
+        "within5": 65,
         "median": 1.2
       },
       {
@@ -408,7 +408,7 @@
         "total": 257,
         "within1": 42,
         "within5": 149,
-        "median": 4.2
+        "median": 4.1
       },
       {
         "area": "visibility",

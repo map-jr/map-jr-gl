@@ -262,7 +262,7 @@ export const LIGHT_PROPS = ['direction', 'altitude', 'shadow', 'highlight'];
  * that it stays fixed on the screen. The globe moves the point by this many tile units before it projects it.
  */
 export function mapTranslate(t: unknown, anchor: unknown, bearing: number): [number, number] {
-    const [x = 0, y = 0] = (Array.isArray(t) ? t : []) as number[];
+    const v = Array.isArray(t) ? t as number[] : undefined, x = v?.[0] ?? 0, y = v?.[1] ?? 0;
     if (anchor !== 'viewport' || !bearing || !(x || y)) return [x, y];
     const a = bearing * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
     return [x * c - y * s, x * s + y * c];
