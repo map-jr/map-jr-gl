@@ -221,6 +221,9 @@
       "nuxt": [
         "dist/types/nuxt.d.ts"
       ],
+      "nuxt-image": [
+        "dist/types/nuxt-image.d.ts"
+      ],
       "vue": [
         "dist/types/vue.d.ts"
       ],
