@@ -629,8 +629,9 @@ These parts differ from the map:
 | A line with a round or square `line-cap`, at the horizon | The cap reaches past the edge of the globe. |
 | From zoom 11 to 12 (`globe`) | The background fills the view, and there is no atmosphere. |
 
-`node test/conformance/server-globe.mjs` compares the first view of a globe at zoom 1 and at zoom 5 with the map in
-Chromium.
+`node test/conformance/server-globe.mjs` compares six first views of a globe, from zoom 1 to zoom 10 and with a pitch
+up to 60°, with the map in Chromium. It fails when a view differs from the map in more than 3 % of the pixels, or when
+the Mercator render of the same view is nearer to the map than the globe by more than 0.1 points.
 
 ## Server render compared with the map
 

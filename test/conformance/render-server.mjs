@@ -23,6 +23,7 @@ import {pathToFileURL} from 'node:url';
 import {inflateSync} from 'node:zlib';
 import {chromiumOptions, isPinnedBuild, pinnedRevision} from '../launch.mjs';
 import {root, fixtureSet, listTests, serveFixtures, ensureFonts} from './render-fixtures.mjs';
+import {ensureScriptFonts} from './script-fonts.mjs';
 import {shareDifferent} from './render-compare.mjs';
 import {leaveOut, docMismatches, unruled, compareScores, scoreLines} from './render-server-rules.mjs';
 
@@ -90,14 +91,16 @@ function woffToSfnt(woff) {
 // to the system fonts for a character that the web fonts of the run do not have, and those differ between machines:
 // the scores of text moved by up to 5.6 points between this machine and the runner of CI. Chromium on Linux reads the
 // system fonts through fontconfig, so the run gives it a configuration of its own (FONTCONFIG_FILE) whose only folder
-// has the Latin part of Noto Sans Devanagari, from the @fontsource package of the render tests, as TrueType (Chromium
-// loads no web font when fontconfig has no TrueType or OpenType font). A character outside the web fonts and that
-// font, such as CJK or Arabic, is drawn as the missing glyph on every machine. On macOS and Windows the variable has
+// has the Latin part of Noto Sans Devanagari, from the @fontsource package of the render tests, and the slices of Noto
+// Sans for Arabic, Chinese, Japanese kana and Korean of script-fonts.mjs (#3315), as TrueType (Chromium loads no web
+// font when fontconfig has no TrueType or OpenType font). A character outside the web fonts and these fonts is drawn
+// as the missing glyph on every machine. On macOS and Windows the variable has
 // no effect, and the scores can differ from those of CI.
 function fontConfig() {
     const dir = path.join(root, '.cache/render-server-fonts'), fonts = path.join(dir, 'fonts'), file = path.join(dir, 'fonts.conf');
     mkdirSync(fonts, {recursive: true});
     writeFileSync(path.join(fonts, 'noto-sans-devanagari-latin-400.ttf'), woffToSfnt(readFileSync(path.join(root, '.cache/fonts/noto-sans-devanagari/files/noto-sans-devanagari-latin-400-normal.woff'))));
+    for (const woff of ensureScriptFonts()) writeFileSync(path.join(fonts, path.basename(woff, '.woff') + '.ttf'), woffToSfnt(readFileSync(woff)));
     writeFileSync(file, `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig>\n  <dir>${fonts}</dir>\n  <cachedir>${path.join(dir, 'cache')}</cachedir>\n</fontconfig>\n`);
     return file;
 }

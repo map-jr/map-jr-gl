@@ -6,12 +6,17 @@
  * In a server render of a page, the component writes its options under their hash into the storage of Nitro (through
  * the Nitro plugin, src/nuxt-image-server.ts), and the route renders only a hash that is there. The page gets the
  * attribution of the sources as HTML under the image.
+ *
+ * When the route does not know the hash (the browser renders the component after a navigation in the application or a change
+ * of a prop, and no server render has registered those options), the component loads `@map-jr/map-jr-gl/vue` with `import()` and
+ * draws the same description in a map that has `interactive: false`, in a box of the same size (#3445).
  */
 declare const __DEV__: boolean;
-import {defineComponent, getCurrentInstance, h, onMounted, onServerPrefetch, shallowRef, toRaw, useSSRContext, watch, type PropType} from 'vue';
+import {defineComponent, getCurrentInstance, h, onBeforeUnmount, onMounted, onServerPrefetch, shallowRef, toRaw, useSSRContext, watch, type PropType, type ShallowRef} from 'vue';
 import {mistake} from './page/mistakes.ts';
 import type {AttributionOptions, InitialView, MapDescription, ViewInput} from './page/host.ts';
 import {imageKey, imagePath, type ImageEntry} from './nuxt-image-key.ts';
+import type {MapJr as MapJrComponent} from './vue.ts';
 
 export type {ImageEntry};
 
@@ -95,6 +100,8 @@ export const MapJrImage = defineComponent({
         const credits = shallowRef((instance?.vnode.el as HTMLElement | null)?.querySelector?.('figcaption')?.innerHTML ?? '');
         // @ts-ignore: `import.meta.env` is Vite's, and it must stay written out in full for Vite to replace it
         const server = !import.meta.env || import.meta.env.SSR;
+        // (The state of the browser branch: the hashes that the route serves and does not know, and the component of the map.)
+        let fallback: {ready: ShallowRef<string>; missing: ShallowRef<string>; map: ShallowRef<typeof MapJrComponent | null>} | undefined;
         if (server) {
             const context = useSSRContext() as {event?: {context?: {mapJrImage?: {register(key: string, entry: ImageEntry): Promise<string[]>}}}} | undefined;
             onServerPrefetch(async () => {
@@ -106,27 +113,59 @@ export const MapJrImage = defineComponent({
                 credits.value = (await image.register(imageKey(e), e)).join(' | ');
             });
         } else {
-            let asked = '';
+            // `ready` is the hash that the route is known to serve, `missing` the hash that it answered 404 for, and `map` the component
+            // of the map, which loads only for a missing hash. The `<img>` has no `src` before its hash is ready, so that it never shows broken.
+            const state = fallback = {ready: shallowRef(''), missing: shallowRef(''), map: shallowRef<typeof MapJrComponent | null>(null)};
+            let asked = '', gone = false;
             const ask = async (key: string) => {
                 asked = key;
                 const res = await fetch(`${base}/_map-jr/${key}.json`).catch(() => undefined);
                 const json = res?.ok ? await res.json().catch(() => undefined) : undefined;
-                // (A newer key replaced this one while the request ran.)
-                if (asked === key) credits.value = Array.isArray(json?.attribution) ? json.attribution.join(' | ') : '';
+                // (The component is gone, or a newer key replaced this one while the request ran.)
+                if (gone || asked !== key) return;
+                if (res?.status === 404) {
+                    if (!state.map.value) {
+                        // @ts-ignore: the package refers to itself, which the type check of this project does not resolve
+                        const loaded = (await import('@map-jr/map-jr-gl/vue') as typeof import('./vue.ts')).MapJr;
+                        if (gone || asked !== key) return;
+                        state.map.value = loaded;
+                    }
+                    state.missing.value = key;
+                    return;
+                }
+                // (Another failure of the request shows the image, which may still load.)
+                credits.value = Array.isArray(json?.attribution) ? json.attribution.join(' | ') : '';
+                state.ready.value = key;
             };
-            onMounted(() => {
-                const first = imageKey(entry());
-                if (!instance?.vnode.el?.querySelector?.('img')?.getAttribute('src')?.includes(first)) ask(first);
-                else asked = first;
-            });
+            // Hydration keeps the `<img>` of the server render, which has the hash of the options that the server registered.
+            const first = imageKey(entry());
+            if (instance?.vnode.el?.querySelector?.('img')?.getAttribute('src')?.includes(first)) { state.ready.value = first; asked = first; }
+            onMounted(() => { if (asked !== first) ask(first); });
+            onBeforeUnmount(() => { gone = true; });
             watch(() => imageKey(entry()), key => { if (key !== asked) ask(key); });
         }
         return () => {
             const e = entry(), key = imageKey(e), url = (r: number) => base + imagePath(key, e.format, r);
+            const box = 'width:' + e.width + 'px;max-width:100%;aspect-ratio:' + e.width + '/' + e.height;
+            if (fallback && fallback.missing.value === key && fallback.map.value) {
+                const d = e.description;
+                // (The attribution is the map's own. `interactive: false` makes the map a picture that takes no gesture.)
+                return h('figure', {class: 'map-jr-image', style: 'margin:0'}, [
+                    h('div', {role: 'img', 'aria-label': props.alt, style: box + ';position:relative'}, [
+                        h(fallback.map.value as any, {mapStyle: d.style, view: d.view, initialView: d.initialView, sources: d.sources, layers: d.layers, terrain: d.terrain, images: d.images, sprite: d.sprite, data: d.data,
+                            fonts: d.fonts, fontFamily: d.fontFamily, colorScheme: d.colorScheme, globalState: d.globalState, maxPitch: d.maxPitch, padding: d.padding, renderWorldCopies: d.renderWorldCopies,
+                            maxBounds: d.maxBounds, centerElevation: d.centerElevation, attribution: d.attribution, interactive: false}),
+                    ]),
+                ]);
+            }
+            // (Before the route has answered, the browser shows an empty box of the size of the image, and no `<img>`.)
+            const shown = !fallback || fallback.ready.value === key;
             return h('figure', {class: 'map-jr-image', style: 'margin:0'}, [
-                h('img', {src: url(e.pixelRatios[0] ?? 1), srcset: e.pixelRatios.map(r => `${url(r)} ${r}x`).join(', '), width: e.width, height: e.height, alt: props.alt, decoding: 'async', style: 'display:block;max-width:100%;height:auto'}),
+                shown
+                    ? h('img', {src: url(e.pixelRatios[0] ?? 1), srcset: e.pixelRatios.map(r => `${url(r)} ${r}x`).join(', '), width: e.width, height: e.height, alt: props.alt, decoding: 'async', style: 'display:block;max-width:100%;height:auto'})
+                    : h('div', {style: box}),
                 // (The HTML comes from the Nitro plugin, which keeps only text and links of http and https; src/server/credits.ts.)
-                credits.value ? h('figcaption', {class: 'map-jr-image-attribution', style: 'font:11px/1.4 sans-serif;color:#555;padding:2px 0', innerHTML: credits.value}) : null,
+                credits.value && shown ? h('figcaption', {class: 'map-jr-image-attribution', style: 'font:11px/1.4 sans-serif;color:#555;padding:2px 0', innerHTML: credits.value}) : null,
             ]);
         };
     },
