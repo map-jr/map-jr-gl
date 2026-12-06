@@ -1,0 +1,82 @@
+diff --git a/src/earcut.js b/src/earcut.js
+index e71508d867332e0f6a2ccb9658f71f45f07d161d..771cf79cc6c7e0c87eaca4bb3560bf781b502416 100644
+--- a/src/earcut.js
++++ b/src/earcut.js
+@@ -23,6 +23,25 @@ const steiners = new Set();
+ // handler to decide whether another clip pass is worth attempting before the costlier stages
+ let filteredOut = false;
+ 
++/** @type {Node[]} */
++const pool = [];
++let poolUsed = 0;
++const POOL_MAX = 65536;
++
++// (map-jr-gl) The triangles go into one array of 32-bit integers that grows and is reused, and `earcut` returns a view of
++// it that is good until the next call, in place of a list of numbers that grows with `push` for each call.
++const sink = {
++    a: new Uint32Array(1024),
++    n: 0,
++    push(i, j, k) {
++        if (this.n + 3 > this.a.length) { const more = new Uint32Array(this.a.length * 2); more.set(this.a); this.a = more; }
++        const a = this.a, n = this.n;
++        a[n] = i; a[n + 1] = j; a[n + 2] = k;
++        this.n = n + 3;
++    },
++    view() { return this.a.subarray(0, this.n); }
++};
++
+ /**
+  * Triangulate a polygon given as a flat array of vertex coordinates.
+  *
+@@ -37,12 +56,13 @@ export default function earcut(data, holeIndices, dim = 2) {
+     const hasHoles = holeIndices && holeIndices.length;
+     const outerLen = hasHoles ? holeIndices[0] * dim : data.length;
+     if (steiners.size) steiners.clear();
++    poolUsed = 0;
+ 
+     let outerNode = linkedList(data, 0, outerLen, dim, true);
+-    /** @type {number[]} */
+-    const triangles = [];
++    const triangles = sink;
++    sink.n = 0;
+ 
+-    if (!outerNode || outerNode.next === outerNode.prev) return triangles;
++    if (!outerNode || outerNode.next === outerNode.prev) return sink.view();
+ 
+     let minX = 0, minY = 0, invSize = 0;
+ 
+@@ -71,7 +91,7 @@ export default function earcut(data, holeIndices, dim = 2) {
+ 
+     earcutLinked(outerNode, triangles, minX, minY, invSize);
+ 
+-    return triangles;
++    return sink.view();
+ }
+ 
+ // create a circular doubly linked list from polygon points in the specified winding order
+@@ -790,8 +810,13 @@ function removeNode(p) {
+ 
+ /** @param {number} i @param {number} x @param {number} y @returns {Node} */
+ function createNode(i, x, y) {
++    if (poolUsed < pool.length) {
++        const n = pool[poolUsed++];
++        n.i = i; n.x = x; n.y = y; n.prev = null; n.next = null; n.z = 0; n.prevZ = null; n.nextZ = null;
++        return n;
++    }
+     // prev/next are assigned by the caller before any read, so the null init is cast away here
+-    return /** @type {Node} */ (/** @type {unknown} */ ({
++    const node = /** @type {Node} */ (/** @type {unknown} */ ({
+         i, // vertex index in coordinates array
+         x, y, // vertex coordinates
+         prev: null, // previous and next vertex nodes in a polygon ring
+@@ -800,6 +825,10 @@ function createNode(i, x, y) {
+         prevZ: null, // previous and next nodes in z-order
+         nextZ: null
+     }));
++    // (map-jr-gl) The nodes of one call are reused by the next one, up to POOL_MAX, so a tile with thousands of polygons
++    // does not allocate a node for each vertex. earcut runs to its end without yielding, so one pool serves every caller.
++    if (pool.length < POOL_MAX) { pool.push(node); poolUsed++; }
++    return node;
+ }
+ 
+ /**

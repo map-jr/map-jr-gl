@@ -115,7 +115,8 @@
       "esbuild"
     ],
     "patchedDependencies": {
-      "@maplibre/mlt": "patches/@maplibre__mlt.patch"
+      "@maplibre/mlt": "patches/@maplibre__mlt.patch",
+      "earcut": "patches/earcut.patch"
     }
   },
   "packageManager": "pnpm@10.28.0",
