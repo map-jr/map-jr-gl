@@ -6,8 +6,18 @@ no knowledge of the schema of the tiles, and measures them on OpenFreeMap Libert
 are more conservative than the elevation style: that style shows how far a style can go, and the library default
 takes the smallest set that still gives a clear saving.
 
-The design names #3210, where the owner decided that a hillshade layer gets `simplify: 3` in `renderFirstView` and 1
-in `renderToSVG` and `renderToImage` (pull request #3398). This proposal extends that split to the vector layers.
+The proposal is #3412. It extends the split of #3210, where the owner decided that a hillshade layer gets
+`simplify: 3` in `renderFirstView` and 1 in `renderToSVG` and `renderToImage` (pull request #3398), to the vector
+layers.
+
+## Decision
+
+The owner decided on 2026-12-06 in #3412 to use the set S3: in `renderFirstView` (and so `renderElement` and the `ssr`
+prop), fill and fill-extrusion layers get `simplify: 3, minSize: 8`, and line layers get `simplify: 2`. `renderToSVG`
+and `renderToImage` keep `simplify: 0.6, minSize: 0.8`. A `simplify` or `minSize` of the layer, in `map-jr:ssr` or
+`overrides`, comes first. On OpenFreeMap Liberty at 1024×768, the gzip of the first view goes from 189, 291 and
+345 KB to 120, 214 and 193 KB (−36%, −27%, −44%) in Innsbruck z10, Paris z13 and Germany z5, with 0.55%, 0.63% and
+3.74% of the pixels changed at 2x. The recommendation below (S2) is the one that the owner was given.
 
 ## Today
 
@@ -119,7 +129,7 @@ The saving does not flatten in bytes up to S4. The look flattens earlier: from S
 and its saving comes from the rules that need the schema (classes of roads and labels, hidden layers), not from
 larger `simplify` values.
 
-## Recommendation
+## Recommendation given to the owner
 
 **S2**: in `renderFirstView`, a fill layer gets `simplify: 2, minSize: 4` and a line layer gets `simplify: 1.5`, unless
 the layer sets its own value in `map-jr:ssr` or `overrides`. `renderToSVG` and `renderToImage` keep 0.6 and 0.8, as
@@ -142,7 +152,7 @@ What it costs:
 - The first view and `renderToSVG` of the same view differ. A test that compares them must pass the same values.
 - `docs/reference/server.md` (`SSROverrides`, `renderFirstView`), the guide `server-rendering.md` and the TSDoc of
   `SSROverrides` must give the default by entry.
-- The size of `server.js` grows by a few bytes; it was not measured, because this pull request changes no code.
+- The size of `server.js` grows by 47 bytes after gzip (120,974 to 121,021, measured with S3 in #3411).
 
 ## Screenshots
 

@@ -193,10 +193,14 @@ export interface SSROverrides {
     paint?: Record<string, unknown>;
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
-    /** Drop vertices closer together than this many pixels (default 0.6). */
+    /**
+     * Drop vertices closer together than this many pixels (default 0.6; in `renderFirstView` 3 for fill and
+     * fill-extrusion layers and 2 for line layers).
+     */
     simplify?: number;
     /**
-     * Drop features smaller than this many pixels (default 0.8). The tiles cut a road into many short pieces, and each
+     * Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion
+     * layers). The tiles cut a road into many short pieces, and each
      * piece is tested on its own, so a large value on a line layer leaves gaps in the roads; keep it to a few pixels there.
      */
     minSize?: number;

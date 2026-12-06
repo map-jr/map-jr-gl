@@ -26,7 +26,17 @@ Sizes in KB, compressed with gzip, next to MapLibre GL JS 6.20.0. The page scrip
 The file `vue.js` of `@map-jr/map-jr-gl/vue` and what it imports up front are about 3.9 KB. The code of the map loads
 when `MapJr` is mounted.
 
-A server render of a city as SVG can be some hundred KB. Three overrides of the server render (no buildings, no
+A server render of a city as SVG can be some hundred KB. `renderFirstView` draws fills and lines with coarser defaults
+of `simplify` and `minSize` than `renderToSVG` (see [`overrides`](../reference/server.md#overrides)). On OpenFreeMap
+Liberty at 1024 by 768 pixels, they make the first view smaller after gzip as follows:
+
+| View | Before | With the defaults of `renderFirstView` |
+|---|---|---|
+| Innsbruck, zoom 10 | 189 KB | 120 KB (−36%) |
+| Paris, zoom 13 | 291 KB | 214 KB (−27%) |
+| Germany, zoom 5 | 345 KB | 193 KB (−44%) |
+
+ Three overrides of the server render (no buildings, no
 building outlines, no small roads) make a page of 245 KB into one of 115 KB. The export of the browser example in
 [Server rendering](server-rendering.md#export-an-svg-in-the-browser) gives an SVG of 428 KB in 0.8 s in Chromium and
 0.4 s in WebKit; Firefox and Safari on a device are not tested.

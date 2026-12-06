@@ -285,8 +285,8 @@ ignores this key.
 | `maxzoom` | `number` | | Replaces the `maxzoom` of the layer in server output. |
 | `paint` | `Record<string, unknown>` | | Paint properties for server output; each replaces the property of the same name of the layer, and the others stay. |
 | `layout` | `Record<string, unknown>` | | Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. |
-| `simplify` | `number` | | Drop vertices closer together than this many pixels (default 0.6). |
-| `minSize` | `number` | | Drop features smaller than this many pixels (default 0.8). |
+| `simplify` | `number` | | Drop vertices closer together than this many pixels (default 0.6; in `renderFirstView` 3 for fill and fill-extrusion layers and 2 for line layers). |
+| `minSize` | `number` | | Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion layers). |
 <!-- ref:SSROverrides:end -->
 
 In `filter`, `["zoom"]` is the zoom of the render rounded down to a whole number. At zoom 13.5,
@@ -617,6 +617,11 @@ renderFirstView(
 Returns a [`FirstViewResult`](#firstviewresult). Its `html` is the first view of a map: the SVG of `renderToSVG`, and
 the attribution in a box at the bottom right. With `controls`, it also has the controls of the map and their style
 sheet. Put `html` into the element of the map, which needs a `position` that is not `static`.
+
+The SVG of a first view has coarser shapes than that of `renderToSVG`, because its bytes are in the page. A fill or
+fill-extrusion layer gets `simplify: 3` and `minSize: 8`, and a line layer gets `simplify: 2`, where `renderToSVG` and
+`renderToImage` use 0.6 and 0.8. A `simplify` or `minSize` of the layer, in `map-jr:ssr` or
+[`overrides`](#overrides), takes the place of these defaults.
 
 The SVG is in a box with `position: absolute; inset: 0; overflow: hidden`, and both have the attribute
 `data-map-jr-ssr`. The SVG is centered in the element and placed as follows:
