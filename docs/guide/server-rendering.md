@@ -493,6 +493,9 @@ const {image} = await renderToImage({
 await writeFile('manhattan.webp', image);
 ```
 
+The result also has `attribution`, the credits of the sources as a list of HTML strings, as `renderToSVG` returns it.
+The image does not draw them, so show them next to the image in the page or the email.
+
 On Cloudflare Workers, use the WebAssembly build `@takumi-rs/wasm`, and initialize it once for each instance of the
 Worker. Wrangler imports a `.wasm` file as a `WebAssembly.Module` with its default rules:
 

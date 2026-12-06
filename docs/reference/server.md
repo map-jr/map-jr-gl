@@ -918,6 +918,7 @@ The image has no accessible name, so `label` has no effect.
 | `image` | `Uint8Array` | The bytes of the image, in the format of `format`. |
 | `contentType` | `string` | The media type of the image, for example `image/jpeg`, for the `Content-Type` header. |
 | `tiles` | `string[]` | The URLs of the tiles that the render used, as in `RenderResult`. |
+| `attribution` | `string[]` | The credits of the sources that a visible layer uses at the zoom of the view, as HTML, as in `RenderResult`. |
 <!-- ref:ImageResult:end -->
 
 ## `decodePNG` and `decodeWebPLossless`
