@@ -18,6 +18,8 @@ const kinds: {kind: string; bad: RegExp; options: Record<string, unknown>}[] = [
     {kind: 'source', bad: /tiles\.json$/, options: {style: {version: 8, sources: {v: {type: 'vector', url: 'https://x.test/tiles.json'}}, layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'l'}]}}},
     {kind: 'tile', bad: /\.pbf$/, options: {style: {version: 8, sources: {v: {type: 'vector', tiles: ['https://x.test/{z}/{x}/{y}.pbf']}}, layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'l'}]}}},
     {kind: 'tile', bad: /\.png$/, options: {inlineImages: true, style: {version: 8, sources: {r: {type: 'raster', tiles: ['https://x.test/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'r', type: 'raster', source: 'r'}]}}},
+    // (An elevation tile of a hillshade layer is a tile, as a raster tile is, #3210.)
+    {kind: 'tile', bad: /\.png$/, options: {style: {version: 8, sources: {d: {type: 'raster-dem', tiles: ['https://x.test/{z}/{x}/{y}.png'], tileSize: 256}}, layers: [{id: 'h', type: 'hillshade', source: 'd'}]}}},
     {kind: 'PMTiles archive', bad: /\.pmtiles$/, options: {style: {version: 8, sources: {v: {type: 'vector', url: 'pmtiles://https://x.test/v.pmtiles'}}, layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'l'}]}}},
     {kind: 'PMTiles archive', bad: /\.pmtiles$/, options: {style: {version: 8, sources: {v: {type: 'vector', tiles: ['pmtiles://https://x.test/v.pmtiles/{z}/{x}/{y}']}}, layers: [{id: 'f', type: 'fill', source: 'v', 'source-layer': 'l'}]}}},
     {kind: 'sprite', bad: /sprite\.json$/, options: {style: {version: 8, sprite: 'https://x.test/sprite', sources: {g: point}, layers: symbols}}},
