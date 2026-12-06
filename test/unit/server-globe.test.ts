@@ -267,3 +267,18 @@ test('a fill that reaches the north pole covers the cap of the pole and the area
         assert.ok(hit, `${name} (${p.map(Math.round)}) is filled`);
     }
 });
+
+test('the outline of a fill on a globe of zoom 0 follows the ring of the feature and not the cuts of the tile in strips (#3366)', async () => {
+    const s = style('globe');
+    s.sources.g.data.features[0].geometry.coordinates = box(-60, 10, 60, 60);
+    s.layers[1].paint['fill-outline-color'] = '#f00';
+    const W0 = 400, {svg} = await renderToSVG({style: s, center: [0, 40], zoom: 0, width: W0, height: 400});
+    const part = svg.slice(svg.indexOf('data-layer="land"')), group = part.slice(0, part.indexOf('</g></g>') + 8);
+    const strokes = [...group.matchAll(/<g transform="matrix\(([\d.]+) 0 0 [\d.]+ 0 0\)"[^>]*>(.*?)<\/g>/g)].flatMap(([, scale, inner]) =>
+        [...inner.matchAll(/<path [^>]*stroke="#ff0000"[^>]* d="([^"]*)"/g)].flatMap(m => rings(m[1], +scale).flat()));
+    assert.ok(strokes.length > 20, `${strokes.length} points of the outline`);
+    // The meridian 0°, where the tile is cut, is the vertical line through the middle of the view. The outline crosses it
+    // only at the north and south edges of the box.
+    const along = strokes.filter(p => Math.abs(p[0] - W0 / 2) < 1);
+    assert.ok(along.length <= 4, `${along.length} points of the outline on the meridian 0°: ${JSON.stringify(along.map(p => p.map(Math.round)))}`);
+});

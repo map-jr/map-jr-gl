@@ -110,6 +110,9 @@ function edgeHeight(tr: Transform, id: TileID, zooms: number[], x: number, y: nu
     return h0 + (h1 - h0) * (t / step - k);
 }
 
+/** Whether `cut` cuts a closed ring of the tile `id` in strips or at the edge of the world (on the globe, below zoom 2 or at the edge). */
+const splits = (tr: Transform, id: TileID) => !!tr.globeness && (id.z < 2 || !id.y || id.y === 2 ** id.z - 1);
+
 /** A ring (tile units) clipped to a box (Sutherland-Hodgman): a point on a side of the box is exactly on it. */
 function clipBox(pts: number[], x0: number, x1: number, y0: number, y1: number): number[] {
     for (const [axis, bound, below] of [[0, x0, 0], [0, x1, 1], [1, y0, 0], [1, y1, 1]]) {
@@ -139,7 +142,7 @@ function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1
     // sides keep a margin, so that the clip of the tile, which reaches past it, has no gap along them; at zoom 0 the two sides
     // are the antimeridian, where a margin would be drawn twice.)
     const g = 2 ** id.z, w = Math.min(EXTENT, EXTENT * g / 4), m = id.z ? 64 : 0;
-    if (tr.globeness && close && !strip && (w < EXTENT || !id.y || id.y === g - 1)) {
+    if (close && !strip && splits(tr, id)) {
         const out: number[][] = [];
         for (let x = 0; x < EXTENT; x += w) {
             const r = clipBox(pts, x || -m, x + w < EXTENT ? x + w : EXTENT + m, id.y ? -64 : 0, id.y < g - 1 ? EXTENT + 64 : EXTENT), q: number[] = [];
@@ -928,11 +931,17 @@ export function svgParts(s: SVGScene): SVGParts {
                     const own = fill && a < 1 && L.type === 'fill' && (lap ??= overlaps(b))[f];
                     if (own || outline) wide = null;
                     one(num(a));
-                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}${own ? '\n' + f : ''}`
+                    // (Where `cut` cuts the rings of the tile in strips or at the edge of the world, the outline is a path of its own
+                    // along the rings as they are, so that it is not drawn along the cuts or on to the pole (#3366).)
+                    const apart = !!outline && !!P && splits(tr, it.id);
+                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}`
                         : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
                     const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
+                    // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
+                    const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false)) : '', ok = `fill="none"${outline}`;
+                    if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
                     if (cap?.e) { const k2 = sk(col, a); groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
                     // (Lines of two looks can cross, and the map blends them there.)
                     if (!fill) { lineKeys.add(key); if (cap?.e) lineKeys.add('cap'); }
