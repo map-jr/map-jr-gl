@@ -250,6 +250,14 @@ jobs:
         shell: bash
       - run: (head -2 render.txt; grep -E '^(WORSE|BETTER|FAIL):' render.txt || true) >> "$GITHUB_STEP_SUMMARY"
         if: always()
+      # The actual, expected and diff images of each WORSE test (#3063); the folder exists only when a test is WORSE.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: render-worse
+          path: .cache/render-worse
+          if-no-files-found: ignore
+          retention-days: 3
       # The server render against the map, fixture by fixture (#3301): about 3.5 minutes for 982 fixtures. It runs also when
       # the render tests fail, and `--list` puts the score of each fixture in the log, from which render-server.json can
       # be taken.

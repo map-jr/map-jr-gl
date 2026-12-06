@@ -90,6 +90,31 @@ export function compareImages(premultiplied, width, height, expected, meta = {})
     return {diff, maplibreDiff, pass: maplibreDiff <= (meta.allowed ?? ALLOWED), actual};
 }
 
+/**
+ * The images to examine a test: the expected image that is closest to `actual` (unassociated RGBA, as `compareImages` returns
+ * it) and a diff image in which the pixels that differ noticeably are red on a faded copy of the actual image. Returns
+ * `null` when no expected image has the size of the drawing buffer.
+ */
+export function evidenceImages(actual, width, height, expected) {
+    const white = onWhite(actual);
+    let best = null, bestFile = null, bestShare = Infinity;
+    for (const file of expected) {
+        const png = PNG.sync.read(file);
+        if (png.width !== width || png.height !== height) continue;
+        const share = shareDifferent(white, onWhite(png.data), 0.1285);
+        if (share < bestShare) { bestShare = share; best = png; bestFile = file; }
+    }
+    if (!best) return null;
+    const ref = onWhite(best.data), diff = new Uint8Array(actual.length);
+    for (let i = 0; i < actual.length; i += 4) {
+        const dr = white[i] - ref[i], dg = white[i + 1] - ref[i + 1], db = white[i + 2] - ref[i + 2];
+        const y = dr * 0.29889531 + dg * 0.58662247 + db * 0.11448223, ii = dr * 0.59597799 - dg * 0.2741761 - db * 0.32180189, q = dr * 0.21147017 - dg * 0.52261711 + db * 0.31114694;
+        const bad = 0.5053 * y * y + 0.299 * ii * ii + 0.1957 * q * q > 35215 * 0.1285 * 0.1285;
+        diff.set(bad ? [255, 0, 0, 255] : [255 - (255 - white[i]) * 0.25, 255 - (255 - white[i + 1]) * 0.25, 255 - (255 - white[i + 2]) * 0.25, 255], i);
+    }
+    return {expected: bestFile, diff: encodePng(diff, width, height)};
+}
+
 /** The PNG file of unassociated RGBA pixels. */
 export const encodePng = (data, width, height) => PNG.sync.write(Object.assign(new PNG({width, height}), {data: Buffer.from(data.buffer, data.byteOffset, data.byteLength)}));
 

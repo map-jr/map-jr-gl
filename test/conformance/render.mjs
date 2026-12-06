@@ -19,12 +19,12 @@
 // The tests come from a checkout of maplibre/maplibre-gl-js at .cache/maplibre-gl-js (cloned on first use, not vendored).
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
-import {existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
 import path from 'node:path';
 import {chromiumOptions, isPinnedBuild, pinnedRevision} from '../launch.mjs';
 import {root, fixtureSet, listTests, serveFixtures, ensureFonts} from './render-fixtures.mjs';
 import {summarize, loadExpectations, report, changes, skipReason, compareWithTracked, linesToWrite} from './render-summary.mjs';
-import {compareImages, encodePng, flipRows, passLines} from './render-compare.mjs';
+import {compareImages, evidenceImages, encodePng, flipRows, passLines} from './render-compare.mjs';
 
 // An option that this script does not know, or --list without --filter, stops here instead of starting the full run of
 // about ten minutes (#1048). --help prints the comment above.
@@ -218,7 +218,9 @@ async function worker(queue) {
             // the comparison is the size of the drawing buffer, which is the size of the test times its pixel ratio.
             const {width: w, height: h} = outcome.shot, pixels = flipRows(new Uint8Array(Buffer.from(outcome.shot.pixels, 'base64')), w, h);
             const {diff, maplibreDiff, pass, actual} = compareImages(pixels, w, h, expected, meta);
-            results.push({id, status: diff <= 0.01 ? 'match' : diff <= 0.05 ? 'near' : 'differ', diff, maplibreDiff, pass, errors: outcome.errors});
+            const status = diff <= 0.01 ? 'match' : diff <= 0.05 ? 'near' : 'differ';
+            results.push({id, status, diff, maplibreDiff, pass, errors: outcome.errors});
+            if (status === 'match') evidence.delete(id); else evidence.set(id, {actual, w, h, expected});
             if (saveDir) { mkdirSync(path.join(saveDir, id), {recursive: true}); writeFileSync(path.join(saveDir, id, 'actual.png'), encodePng(actual, w, h)); }
         } catch (err) {
             results.push({id, status: 'error', why: String(err.message).split('\n')[0].slice(0, 120)});
@@ -226,6 +228,8 @@ async function worker(queue) {
     }
     for (const page of pages.values()) await page.context().close();
 }
+// The drawn image of each test that is not a match, for the files of a test that is WORSE (below).
+const evidence = new Map();
 const queue = [...selected];
 await Promise.all(Array.from({length: 4}, () => worker(queue)));
 // A test whose status is not the one in render-tests.json runs again alone, and the second result counts. Four tests
@@ -275,6 +279,17 @@ if (process.argv.includes('--list')) for (const r of results.filter(r => r.statu
 // The floor is the count of lines "match" of the tracked file, and each test is held to its own line (#1915).
 const verdict = compareWithTracked(committed, summary.tests, !filter && limit === Infinity);
 for (const line of verdict.lines) (line.startsWith('FAIL') ? console.error : console.log)(line);
+// For each WORSE test: its percentage and the error of the map, and the actual, expected and diff images in
+// .cache/render-worse/<id>/, which the render job of CI uploads when the folder exists (#3063).
+const worseDir = path.join(root, '.cache/render-worse');
+rmSync(worseDir, {recursive: true, force: true});
+for (const {id} of verdict.worse) {
+    const r = results.find(t => t.id === id), e = evidence.get(r.id.split('/').join(path.sep));
+    console.log(`  ${id}: ${r.diff !== undefined ? (r.diff * 100).toFixed(2) + '% of pixels differ' : r.why}${r.maplibreDiff !== undefined ? ` (by MapLibre's criterion ${(r.maplibreDiff * 100).toFixed(3)}%)` : ''}${r.errors?.length ? `; map error: ${r.errors[0].slice(0, 200)}` : ''}`);
+    const images = e && evidenceImages(e.actual, e.w, e.h, e.expected);
+    if (e) { mkdirSync(path.join(worseDir, id), {recursive: true}); writeFileSync(path.join(worseDir, id, 'actual.png'), encodePng(e.actual, e.w, e.h)); }
+    if (images) { writeFileSync(path.join(worseDir, id, 'expected.png'), images.expected); writeFileSync(path.join(worseDir, id, 'diff.png'), images.diff); }
+}
 // --write records the status of each test of the run, from which `pnpm status` computes the totals. The file has no
 // percentages, is sorted by id and has one line for each test, so that a pull request changes only the lines of the
 // tests that it moves (#1915). It is written only from Playwright's own build of Chromium, which CI runs: another build
