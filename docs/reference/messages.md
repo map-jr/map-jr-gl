@@ -2623,6 +2623,22 @@ addImage("<image name>"): images that draw themselves with WebGL (renderWithWebG
 the style: the code for metadata["map-jr:images"] did not load, so the map has no images of the style. Serve the files of the library together.
 ```
 
+## E3064
+
+`Warning` `Both entries`
+
+`Production build`
+
+```text
+[map-jr-gl] E3064 https://map-jr.org/e/3064 call=… written=…
+```
+
+`Development build`
+
+```text
+<call>: tileWorkers: <written> is not a positive integer, so the map uses the default number of tile workers. Write a whole number from 1 up, for example tileWorkers: 2, or leave it out.
+```
+
 ## E65
 
 `Error` `Main API`
