@@ -820,15 +820,10 @@ const media = (ratio?: number) =>
   ratio
     ? ` media="${ratio > 1 ? '(min-resolution: 1.01dppx)' : '(max-resolution: 1dppx)'}"`
     : '';
-const links = [
-  ...tiles.map(url => ({url, pixelRatio: undefined})),
-  ...resources,
-]
-  .map(
-    r =>
-      `<link rel="preload" as="fetch" crossorigin="anonymous" href="${attr(r.url)}"${media(r.pixelRatio)}>`,
-  )
-  .join('');
+const link = (r: {url: string; pixelRatio?: number}) =>
+  '<link rel="preload" as="fetch" crossorigin="anonymous"' +
+  ` href="${attr(r.url)}"${media(r.pixelRatio)}>`;
+const links = [...tiles.map(url => ({url})), ...resources].map(link).join('');
 // Write `links` into the head of the page and `html` into the element of the
 // map.
 ```
