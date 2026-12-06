@@ -671,9 +671,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 const t = it.tile as unknown as ElevationTile;
                 let one = pngs.get(t);
                 if (!one) {
-                    // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view, 2 by
-                    // default (the owner's decision in #3210): a tile of 256 pixels on 256 pixels of the view gives an image of 128 pixels.
-                    const f = Math.max(1, Math.round((L.ssr?.simplify ?? 2) * t.width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z)))), img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!), t.width, t.height, f);
+                    // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view, 3 by
+                    // default (the owner's decision in #3210): a tile of 256 pixels on 256 pixels of the view gives an image of 86 pixels.
+                    const f = Math.max(1, Math.round((L.ssr?.simplify ?? 3) * t.width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z)))), img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!), t.width, t.height, f);
                     pngs.set(t, one = encodePNG(img.width, img.height, img.data).then(b => base64(b, 'image/png')));
                 }
                 return one;

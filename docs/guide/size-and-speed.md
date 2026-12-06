@@ -32,19 +32,19 @@ building outlines, no small roads) make a page of 245 KB into one of 115 KB. The
 0.4 s in WebKit; Firefox and Safari on a device are not tested.
 
 The server render draws a [`hillshade` layer](../reference/server.md#hillshade) as one PNG image for each elevation
-tile, embedded in the SVG as base64. The table gives the size of the image of one tile of 256 pixels of mountains (the
-tile 12/758/1608 of the render tests of MapLibre GL JS, in the Grand Canyon), and the SVG of a view of 1024 by 768
-pixels at zoom 11, whose 20 tiles all have that relief. `simplify` of the layer is the size of a shaded pixel in pixels
-of the view.
+tile, embedded in the SVG as base64. `simplify` of the layer is the size of a shaded pixel in pixels of the view, 3 by
+default. The table gives the sizes for a view of 1024 by 768 pixels of Innsbruck at zoom 10 (center [11.4, 47.25]):
+the style Liberty of OpenFreeMap with a `hillshade` layer of the terrain tiles of `demotiles.maplibre.org`, with
+`hillshade-shadow-color: '#473B24'`. The view has 20 elevation tiles.
 
-| `simplify` | One tile, default colors | One tile, a highlight color that is not gray | A view, default colors | A view, a highlight color that is not gray |
-|---|---:|---:|---:|---:|
-| 1 | 65 KB | 101 KB | 1,706 KB | 2,635 KB |
-| 2 (default) | 19 KB | 30 KB | 495 KB | 777 KB |
-| 4 | 5 KB | 8 KB | 132 KB | 222 KB |
+| `simplify` | The hillshade images | The whole SVG |
+|---|---:|---:|
+| 1 | 2,450 KB | 3,078 KB |
+| 2 | 700 KB | 1,328 KB |
+| 3 (default) | 336 KB | 964 KB |
+| 4 | 194 KB | 822 KB |
 
-With the default `simplify` of 2, such a view is about 495 KB, or 777 KB with a highlight color that is not gray.
-`simplify: 1` gives full detail at about 1.7 MB. The render of such a view takes 350 to 650 ms in Node.
+`simplify: 1` gives the full detail of the elevation tiles.
 
 ## Speed in browsers
 

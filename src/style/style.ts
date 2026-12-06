@@ -195,8 +195,8 @@ export interface SSROverrides {
     layout?: Record<string, unknown>;
     /**
      * Drop vertices closer together than this many pixels (default 0.6), or on a `hillshade` layer, the size of one shaded
-     * pixel in pixels of the view (default 2). With `2`, a tile of 256 pixels that covers 256 pixels of the view is shaded
-     * at 128 pixels, which makes its image about a quarter of the size of `1` and blurs the relief.
+     * pixel in pixels of the view (default 3). With `3`, a tile of 256 pixels that covers 256 pixels of the view is shaded
+     * at 86 pixels, which makes its image about a seventh of the size of `1` and blurs the relief.
      */
     simplify?: number;
     /**
