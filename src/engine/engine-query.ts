@@ -119,7 +119,7 @@ export async function queryRendered(this: any, c: Extract<Command, {type: 'query
     const found = (await Promise.all(jobs)).flat();
     return (this.tr.proj.c ? fromWorld(this.tr.proj, found) : found).filter(f => {
         const L = radii.has(f.layer!) && this.layers.find((l: CompiledLayer) => l.id === f.layer);
-        if (L && !underIcon.call(this, L, f, c.box, radii.get(f.layer!)!, shown.get(f.layer!)!)) return false;
+        if (L && !underIcon.call(this, L, f, c.box, shown.get(f.layer!)!)) return false;
         const circle = circles.get(f.layer!);
         if (circle && !circleCenters(f.geometry!).some(([lng, lat]) => circleTouches(this.tr, ...movedCenter(this.tr, circle, this.tr.proj.x(lng, lat), this.tr.proj.y(lng, lat)), c.box, circleRadius(circle, f, this.states.f[f.source]), circle.pitch!))) return false;
         if ((L || circle) && !c.geometry) delete f.geometry;
@@ -237,12 +237,12 @@ const groundIcon = (L: CompiledLayer, f: Feature, z: number) => { const pitch = 
  * Whether a feature of a symbol layer that a question found is drawn in the rectangle of the question (in pixels of
  * the screen). A feature with a shown label is found on the collision boxes of its label (see `labelBoxes`) and only
  * there, as in MapLibre GL JS, where each box belongs to the one feature that made it: the tile and the place of the
- * feature in the tile are the same (`LabelSrc.at`). A feature without a shown label is not found, except in these cases:
+ * feature in the tile are the same (`LabelSrc.at`). A feature without a shown label is not found, as is a feature with no icon and no text (#2688), except in these cases:
  * - a polygon whose label lies in it with its text (#1969);
- * - a feature with no icon and no text, or with no point and an icon, within `radius` pixels of its geometry;
+ * - a polygon with an icon and no text;
  * - an icon without text that may overlap, which the tiles can draw apart from the labels, on its own box.
  */
-function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], radius: number, shown: Shown[]): boolean {
+function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], shown: Shown[]): boolean {
     const own = shown.filter(t => t.of === q.at), tr = this.tr, z = tr.zoom, g = q.geometry, f: Feature = {type: 1, id: q.id, properties: q.properties};
     if (own.some(t => touches(t.box, box) && !(t.icon && !t.line && groundIcon(L, f, z)))) return true;
     // (The icon of a label at a point with `text-pitch-alignment` `map` is found on the box that MapLibre GL JS projects from the ground
@@ -262,17 +262,16 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     const image = imageNamed.call(this, (L.p.icon.tokens ? name.replace(/\{([^}]+)\}/g, (_, k) => f.properties[k] ?? '') : name).trim());
     if (!points) {
         // (A line with an icon is found only on its shown labels, as in MapLibre GL JS: #2243.)
-        if (!g || !image && !text) return true;
+        if (!g || !image && !text) return false;
         if (image && (g.type === 'LineString' || g.type === 'MultiLineString')) return false;
         return image || !text ? true : labelInPolygon.call(this, g, box, shown, text.toLowerCase().replace(/\s/g, ''));
     }
     // (A label that collision hid is not found, as in MapLibre GL JS: #1968, #2181.)
-    const near = !image && !text;
-    if (!near && (text || !overlaps(L.p.iconOverlapMode.eval(z, f), L.p.iconOverlap.eval(z, f)))) return false;
+    if (!image && !text) return false;
+    if (text || !overlaps(L.p.iconOverlapMode.eval(z, f), L.p.iconOverlap.eval(z, f))) return false;
     const turn = L.p.iconRotate.eval(z, f) * Math.PI / 180;
     return points.some(([lng, lat]) => {
         const [x, y] = tr.project(lng, lat);
-        if (near) return x >= box[0] - radius && x <= box[2] + radius && y >= box[1] - radius && y <= box[3] + radius;
         // (On a tilted map or the globe a near icon is larger and a far icon is smaller, as it is drawn.)
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT)[2] : 0;
         const pitch = L.p.textPitch.eval(z, f), align = L.p.textAlign.eval(z, f);
