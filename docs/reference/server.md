@@ -557,6 +557,8 @@ above that zoom.
 - With a `sky` in the style, the render draws the atmosphere over the globe with the scattering of the map, its
   `atmosphere-blend` and the `position` and `anchor` of `light`. Without a `sky`, it draws no atmosphere, as the map.
 - With 3D terrain, each point is at the height of the ground on the sphere, as in a Mercator view.
+- A fill that reaches the north or south edge of the world (85.05°) goes on to the pole, as the map draws the caps of
+  the poles.
 
 These parts differ from the map:
 

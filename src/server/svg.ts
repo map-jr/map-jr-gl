@@ -110,12 +110,51 @@ function edgeHeight(tr: Transform, id: TileID, zooms: number[], x: number, y: nu
     return h0 + (h1 - h0) * (t / step - k);
 }
 
+/** Whether `cut` cuts a closed ring of the tile `id` in strips or at the edge of the world (on the globe, below zoom 2 or at the edge). */
+const splits = (tr: Transform, id: TileID) => !!tr.globeness && (id.z < 2 || !id.y || id.y === 2 ** id.z - 1);
+
+/** A ring (tile units) clipped to a box (Sutherland-Hodgman): a point on a side of the box is exactly on it. */
+function clipBox(pts: number[], x0: number, x1: number, y0: number, y1: number): number[] {
+    for (const [axis, bound, below] of [[0, x0, 0], [0, x1, 1], [1, y0, 0], [1, y1, 1]]) {
+        const out: number[] = [], n = pts.length / 2, inside = (i: number) => below ? pts[i * 2 + axis] <= bound : pts[i * 2 + axis] >= bound;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+            if (inside(i) !== inside(j)) {
+                const t = (bound - pts[j * 2 + axis]) / (pts[i * 2 + axis] - pts[j * 2 + axis]), p = [0, 1].map(k => k === axis ? bound : pts[j * 2 + k] + (pts[i * 2 + k] - pts[j * 2 + k]) * t);
+                out.push(p[0], p[1]);
+            }
+            if (inside(i)) out.push(pts[i * 2], pts[i * 2 + 1]);
+        }
+        pts = out;
+    }
+    return pts;
+}
+
 /**
  * The points of a ring of the tile `id` (tile units, `x, y` pairs) on the screen of a tilted view, in path units (`Q`
  * for each pixel). The ring is cut where it comes nearer to the camera than a tenth of the camera distance (the near
  * plane), so that no point behind the camera is drawn: a closed ring stays one ring, and an open line can fall into pieces.
  */
-function cut(tr: Transform, id: TileID, pts: number[], close: boolean): number[][] {
+function cut(tr: Transform, id: TileID, pts: number[], close: boolean, strip?: 1): number[][] {
+    // On the globe a ring of a tile of zoom 0 or 1 is cut in strips of at most a quarter of the world, so that a ring that
+    // goes around a pole is a simple area on the sphere, which `cutGlobe` closes along the horizon. In a tile at the north
+    // or south edge of the world the ring is cut at that border, and an edge on it goes on to the pole, so that the cap of
+    // the pole has the fill of the features that reach the border, as the map draws it (`subdivide.ts`; #3366). (The other
+    // sides keep a margin, so that the clip of the tile, which reaches past it, has no gap along them; at zoom 0 the two sides
+    // are the antimeridian, where a margin would be drawn twice.)
+    const g = 2 ** id.z, w = Math.min(EXTENT, EXTENT * g / 4), m = id.z ? 64 : 0;
+    if (close && !strip && splits(tr, id)) {
+        const out: number[][] = [];
+        for (let x = 0; x < EXTENT; x += w) {
+            const r = clipBox(pts, x || -m, x + w < EXTENT ? x + w : EXTENT + m, id.y ? -64 : 0, id.y < g - 1 ? EXTENT + 64 : EXTENT), q: number[] = [];
+            for (let i = 0, k = r.length / 2; i < k; i++) {
+                const j = (i + 1) % k, y = r[i * 2 + 1], pole = id.y === 0 && y === 0 && r[j * 2 + 1] === 0 ? -EXTENT * g : id.y === g - 1 && y === EXTENT && r[j * 2 + 1] === EXTENT ? EXTENT * (g + 1) : 0;
+                q.push(r[i * 2], y);
+                if (pole) q.push(r[i * 2], pole, r[j * 2], pole);
+            }
+            if (q.length > 4) out.push(...cut(tr, id, q, true, 1));
+        }
+        return out;
+    }
     // With 3D terrain an edge follows the ground: it gets a point every 256 tile units (#3212). On the globe an edge follows
     // the sphere: it gets a point every 1/128 of the world (about 2.8° of longitude), and it is cut at the horizon (#3216).
     const step = Math.min(tr.heightAt ? 256 : Infinity, tr.globeness ? 64 * 2 ** id.z : Infinity);
@@ -351,7 +390,7 @@ export function svgParts(s: SVGScene): SVGParts {
         if (id) return id;
         wideIds.set(it, id = 'w' + clipIds.get(it)!.slice(1));
         const [x0, y0, x1, y1] = it.clip, pad = padOf(it.matrix);
-        defs.push(`<clipPath id="${id}">${tilt ? `<path d="M${grow(cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true)[0] ?? [], 2 * Q).map(Math.round).join(' ')}z"/>` : `<rect x="${x0 / Q}" y="${y0 / Q}" width="${(x1 - x0) / Q + pad}" height="${(y1 - y0) / Q + pad}"/>`}</clipPath>`);
+        defs.push(`<clipPath id="${id}">${tilt ? `<path d="${cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(r => 'M' + grow(r, 2 * Q).map(Math.round).join(' ') + 'z').join('')}"/>` : `<rect x="${x0 / Q}" y="${y0 / Q}" width="${(x1 - x0) / Q + pad}" height="${(y1 - y0) / Q + pad}"/>`}</clipPath>`);
         return id;
     };
 
@@ -892,11 +931,17 @@ export function svgParts(s: SVGScene): SVGParts {
                     const own = fill && a < 1 && L.type === 'fill' && (lap ??= overlaps(b))[f];
                     if (own || outline) wide = null;
                     one(num(a));
-                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${outline}${own ? '\n' + f : ''}`
+                    // (Where `cut` cuts the rings of the tile in strips or at the edge of the world, the outline is a path of its own
+                    // along the rings as they are, so that it is not drawn along the cuts or on to the pole (#3366).)
+                    const apart = !!outline && !!P && splits(tr, it.id);
+                    const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}`
                         : sk(col, a) + da + (b.caps && !dash ? linecap(fc, dash) : '');
                     const cap = dash && fc === 'square' ? {half: w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                     const d = pathData(b, f, fill, box, minSize, tol, cap, off, P);
                     if (d) groups.set(key, (groups.get(key) ?? '') + d);
+                    // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
+                    const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false)) : '', ok = `fill="none"${outline}`;
+                    if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
                     if (cap?.e) { const k2 = sk(col, a); groups.set(k2, (groups.get(k2) ?? '') + cap.e); }
                     // (Lines of two looks can cross, and the map blends them there.)
                     if (!fill) { lineKeys.add(key); if (cap?.e) lineKeys.add('cap'); }
