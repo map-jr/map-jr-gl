@@ -5947,6 +5947,26 @@ for (const other of [true, false]) {
         });
         const files = [...new Set(requested.filter(f => f.startsWith('map-jr-gl')))];
         check('standalone: the main API and a control from one file', !!one.renderer && one.control && files.join() === 'map-jr-gl-standalone.js', JSON.stringify({...one, files}));
+        // The parts (GeoJSON, the queries, the globe) are in the file once, as functions: the page runs them for the engine on
+        // the page, and the worker gets their text (#2711).
+        for (const renderer of ['worker', 'main']) {
+            const r = await page.evaluate(async renderer => {
+                const lib = await import('/dist/map-jr-gl-standalone.js'), errors = [];
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px'}));
+                const host = lib.createMap(el, {renderer, attribution: false, onError: e => errors.push(e.message), initialView: {center: [10, 45], zoom: 4},
+                    style: {version: 8, projection: {type: 'globe'}, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {name: 'here'}, geometry: {type: 'Point', coordinates: [10, 45]}}}},
+                        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'c', type: 'circle', source: 'p', paint: {'circle-radius': 20, 'circle-color': '#f00'}}]}});
+                await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
+                let found = [];
+                for (let i = 0; i < 50 && !found.length; i++) { found = await host.queryFeatures({x: 200, y: 150}, {layers: ['c']}); if (!found.length) await new Promise(r => setTimeout(r, 100)); }
+                const out = {renderer: host.state.get().renderer, names: found.map(f => f.properties.name), errors};
+                host.destroy(); el.remove();
+                return out;
+            }, renderer);
+            check(`standalone [${renderer}]: a GeoJSON source on a globe is drawn and queried with the parts of the file (#2711)`, r.renderer === renderer && r.names.join() === 'here' && !r.errors.length, JSON.stringify(r));
+        }
+        const all = [...new Set(requested.filter(f => f.startsWith('map-jr-gl')))];
+        check('standalone: the parts request no file', all.join() === 'map-jr-gl-standalone.js', JSON.stringify(all));
     } catch (e) { check('standalone: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }

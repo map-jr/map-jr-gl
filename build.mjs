@@ -162,6 +162,8 @@ const allInOne = {
  */
 // (A part can be in another folder of src/ than src/engine/parts.ts: the first group is the folder, as the import writes it, and the second the file name, #104.)
 const partImport = /(?<=\(\) => )import\('((?:\.\.?\/)+(?:[\w-]+\/)*)([\w-]+)\.ts'\)/g;
+// (The same line with the name of the part: the first group ends before `import`, and the second is the name.)
+const partLine = /^( {4}(\w+): \(\) => )import\('[^']+'\)/gm;
 // The modules that only a part imports are in the file of that part, and not read from `MapJrWorker`: the part `dem`
 // is the contour lines and 3D terrain (src/engine/dem.ts, #1849), the part `query` has the queries of the tiles (src/tiles/query.ts, #2342),
 // the part `crs` has the projection of a CRS of `addProjection` (src/geo/crs.ts, #1729), the part `layers` has the lights of
@@ -270,14 +272,29 @@ const run = (options, define = {__WORKER_SRC__: '""'}, plugins = []) => build({
 
 // The worker: tile parsing, and the whole rendering engine when a map renders off the main thread. A classic script,
 // so it can be started from a blob or another origin.
-// The copy of the worker inside a standalone file contains its parts. It starts from a blob, which has no file beside
-// it: the line that names the source map goes. (It is built into a folder of its own, and only its text is used.)
 // (The globals MapJrWorker and MapJrPart are plain objects: nothing reads their Symbol.toStringTag, so the files do not set it.)
 // (Each file also sets its global on `globalThis`: Parcel wraps a file that it copies in a function, where `var MapJrWorker` is not global, #1868.)
 const workerLib = {entry: 'src/worker.ts', formats: ['iife'], name: 'MapJrWorker', fileName: () => 'map-jr-gl-worker.js'}, plain = {generatedCode: {symbols: false}};
 const global = name => ({...plain, footer: `globalThis.${name}=${name};`});
-await run({lib: workerLib, outDir: '.cache/worker-all-in-one', sourcemap: false, rollupOptions: {output: plain}}, undefined, [allInOne, globalNames]);
-const workerSrc = readFileSync('.cache/worker-all-in-one/map-jr-gl-worker.js', 'utf8');
+/**
+ * The copy of the worker inside a standalone file has no parts: the page code has each part once, as a function, and
+ * puts the text of each function before the worker's source (`self.MapJrParts`, see `partsOnPage` below; #2711). It
+ * starts from a blob, which has no file beside it: the line that names the source map goes. (It is built into a folder
+ * of its own, and only its text is used.)
+ */
+const inlineParts = {
+    name: 'inline-parts',
+    enforce: 'pre',
+    transform(code, id) {
+        if (srcBase(id) !== 'parts.ts') return null;
+        const edited = new MagicString(code);
+        for (const m of code.matchAll(partLine)) edited.overwrite(m.index + m[1].length, m.index + m[0].length, `inlinePart('${m[2]}')`);
+        edited.append('\nfunction inlinePart(name: string) { return Promise.resolve().then(() => (self as any).MapJrParts[name]((self as any).MapJrWorker)); }\n');
+        return withMap(edited, id);
+    },
+};
+await run({lib: workerLib, outDir: '.cache/worker-standalone', sourcemap: false, rollupOptions: {output: global('MapJrWorker')}}, undefined, [inlineParts, allInOne, globalNames]);
+const workerSrc = readFileSync('.cache/worker-standalone/map-jr-gl-worker.js', 'utf8');
 const workerExports = new Set();
 await run({lib: workerLib, rollupOptions: {output: global('MapJrWorker')}}, undefined, [splitParts, allInOne, globalNames, workerMessageCodes, {name: 'worker-exports', generateBundle(_, bundle) { for (const c of Object.values(bundle)) if (c.type === 'chunk') for (const n of c.exports) workerExports.add(n); }}]);
 // A part reads each name that it imports from the worker file (`MapJrWorker`). A name that the worker file does not export
@@ -296,9 +313,18 @@ const partImports = part => {
         if (missing.length) throw new Error(`build.mjs: the part ${part} imports ${missing.join(', ')}, and src/worker.ts does not export it. Export each from src/worker.ts.`);
     }};
 };
+const partExternal = (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer);
+/** The code of each part for the standalone files, and its source map, by the name of the part. */
+const standaloneParts = new Map();
 for (const {name, entry} of workerParts) {
     await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `map-jr-gl-worker-${name}.js`},
-        rollupOptions: {external: (id, importer) => !!importer && !partOwn.test(id) && !/[\\/]node_modules[\\/]/.test(importer), output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, partImports(name)]);
+        rollupOptions: {external: partExternal, output: {globals: () => 'MapJrWorker', ...global('MapJrPart')}}}, undefined, [messageCodes, partImports(name)]);
+    // The same part for the standalone files, which keep the full texts of the messages, without the global (see `partsOnPage`).
+    await run({lib: {entry, formats: ['iife'], name: 'MapJrPart', fileName: () => `${name}.js`}, outDir: '.cache/standalone-parts',
+        rollupOptions: {external: partExternal, output: {globals: () => 'MapJrWorker', ...plain}}}, undefined, [partImports(name)]);
+    const file = `.cache/standalone-parts/${name}.js`, map = JSON.parse(readFileSync(file + '.map', 'utf8'));
+    // (The function that holds the part starts with a line of its own, so each line of the map moves down by one.)
+    standaloneParts.set(name, {code: readFileSync(file, 'utf8').replace(/\n\/\/# sourceMappingURL=.*\s*$/, ''), map: {...map, sources: map.sources.map(s => path.resolve('.cache/standalone-parts', s)), mappings: ';' + map.mappings}});
 }
 
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
@@ -338,11 +364,79 @@ const workerConst = {
         if (srcBase(id) !== 'loader.ts') return null;
         const at = code.indexOf(line);
         if (at < 0) throw new Error(`build.mjs: src/page/loader.ts has no line "${line}".`);
-        return withMap(new MagicString(code).overwrite(at, at + line.length, `const __WORKER_SRC__: string = ${JSON.stringify(workerSrc)};`), id);
+        // (The worker's source starts with the text of each part, as a function: see `partsOnPage`.)
+        const names = [...standaloneParts.keys()], parts = names.map(n => `'${n}:' + standalone_${n}`).join(` + ',' + `);
+        return withMap(new MagicString(code).overwrite(at, at + line.length, `const __WORKER_SRC__: string = 'self.MapJrParts={' + ${parts} + '};' + ${JSON.stringify(workerSrc)};`)
+            .append(names.map(n => `\nimport standalone_${n} from '${PART_MODULE}${n}.js';`).join('') + '\n'), id);
     },
 };
-await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [noColorsOnPage, workerConst]);
-await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [noColorsOnPage, workerConst]);
+/**
+ * Each part is in a standalone file once (#2711), as a function of the page code that takes the modules that the part
+ * reads from `MapJrWorker` and returns the part. The page calls the function with its own modules (the exports of
+ * src/worker.ts, `WORKER_EXPORTS`) when it needs the part. The worker gets the text of each function
+ * (`Function.prototype.toString`) before its source (`workerConst`), and calls the function with its own `MapJrWorker`
+ * (`inlineParts`). The page so runs no code from a string: a policy that allows `blob:` in `worker-src` is enough, as before.
+ * The page code that imports a part's module itself takes the part instead, so that the module is not in the file twice.
+ */
+// (A part's module has the path of a file that is not there: Rolldown drops the source map of a module whose id starts with \0.)
+const PART_MODULE = path.resolve('.cache/standalone-parts/part-'), WORKER_EXPORTS = '\0map-jr-worker-exports';
+const workerFile = path.resolve('src/' + srcPath('worker.ts')), partsPath = path.resolve(partsFile);
+const workerExportLines = [...readFileSync(workerFile, 'utf8').matchAll(/^export \{[^}]*\} from '(\.[^']+)';$/gm)].map(m => m[0].replace(m[1], path.resolve(path.dirname(workerFile), m[1])));
+const lineExports = new Set(workerExportLines.flatMap(l => l.slice(8, l.indexOf('}')).split(',').map(n => n.trim())));
+if (lineExports.size !== workerExports.size || [...workerExports].some(n => !lineExports.has(n))) throw new Error('build.mjs: each export of src/worker.ts must be a line `export {...} from \'./file.ts\';`, which the plugin parts-on-page reads.');
+// (By the base name of the module of each part: `geojson.ts` is the part `geojson`. The page loads the PMTiles reader through src/tiles/pmtiles-info.ts, which is the module of the part `pmtiles`.)
+const partOfFile = new Map([...readFileSync(partsFile, 'utf8').matchAll(/^ {4}(\w+): \(\) => import\('(?:\.\.?\/)+(?:[\w-]+\/)*([\w-]+\.ts)'\),$/gm)].map(m => [m[2], m[1]]).concat([['pmtiles-info.ts', 'pmtiles']]));
+// A module of the page that imports a part's module with a static import waits for the part, which the plugin `parts-on-page` gives it (`partReady`).
+const waitsForPart = {'sync-query.ts': 'geojson'};
+const partsOnPage = {
+    name: 'parts-on-page',
+    enforce: 'pre',
+    resolveId: id => id.startsWith(PART_MODULE) || id === WORKER_EXPORTS ? id : null,
+    load(id) {
+        if (id === WORKER_EXPORTS) return workerExportLines.join('\n') + '\n';
+        if (!id.startsWith(PART_MODULE)) return null;
+        const {code, map} = standaloneParts.get(id.slice(PART_MODULE.length, -3));
+        return {code: `export default function (MapJrWorker) {\n${code}\nreturn MapJrPart;\n}\n`, map};
+    },
+    transform(code, id) {
+        const base = srcBase(id);
+        if (!base || base === 'worker.ts') return null;
+        const edited = new MagicString(code);
+        if (base === 'parts.ts') {
+            for (const m of code.matchAll(partLine)) edited.overwrite(m.index + m[1].length, m.index + m[0].length, `Promise.resolve().then(() => standalone_${m[2]}(pageModules) as never)`).append(`\nimport standalone_${m[2]} from '${PART_MODULE}${m[2]}.js';`);
+            return withMap(edited.append(`\nimport * as pageModules from '${WORKER_EXPORTS}';\n`), id);
+        }
+        // `import('../tiles/geojson.ts')` becomes `part('geojson')`. (An import in a type, `typeof import(...)`, is not an expression.)
+        const ast = parseAst(code, {lang: 'ts'}), fileOf = n => n.source?.type === 'Literal' && typeof n.source.value === 'string' ? path.posix.basename(n.source.value) : '';
+        const walk = n => {
+            if (n.type === 'ImportExpression') {
+                if (partOfFile.has(fileOf(n))) edited.overwrite(n.start, n.end, `standalonePart('${partOfFile.get(fileOf(n))}')`);
+                else if (waitsForPart[fileOf(n)]) edited.appendLeft(n.end, `.then(m => m.partReady.then(() => m))`);
+            }
+            for (const k in n) for (const c of [n[k]].flat()) if (c && typeof c.type === 'string') walk(c);
+        };
+        walk(ast);
+        // A static import of a part's module becomes variables that the part fills. (A constant, such as `GEOJSON_LAYER`,
+        // is a few bytes that can be in the file twice.)
+        let waits = false;
+        for (const n of ast.body) {
+            if (n.type !== 'ImportDeclaration' || n.importKind === 'type' || !partOfFile.has(fileOf(n))) continue;
+            const key = partOfFile.get(fileOf(n)), values = n.specifiers.filter(s => s.importKind !== 'type');
+            if (values.every(s => s.type === 'ImportSpecifier' && /^[A-Z][A-Z_]*$/.test(s.imported.name))) continue;
+            if (waitsForPart[base] !== key || values.some(s => s.type !== 'ImportSpecifier')) throw new Error(`build.mjs: ${id} imports ${n.source.value}, the module of the part ${key}, which the standalone files have only as a part. Load it with part('${key}'), or add the file to \`waitsForPart\` of build.mjs.`);
+            const types = n.specifiers.filter(s => s.importKind === 'type').map(s => s.imported.name);
+            edited.overwrite(n.start, n.end, (types.length ? `import type {${types.join(', ')}} from '${n.source.value}';\n` : '')
+                + `let ${values.map(s => `${s.local.name}: typeof import('${n.source.value}').${s.imported.name}`).join(', ')};\n`
+                + `export const partReady = standalonePart('${key}').then(m => { ${values.map(s => `${s.local.name} = m.${s.imported.name};`).join(' ')} });`);
+            waits = true;
+        }
+        if (waitsForPart[base] && !waits) throw new Error(`build.mjs: ${id} no longer imports the part ${waitsForPart[base]}. Remove it from \`waitsForPart\` of build.mjs.`);
+        if (!edited.hasChanged()) return null;
+        return withMap(edited.append(`\nimport {part as standalonePart} from '${partsPath}';\n`), id);
+    },
+};
+await run(esm({'map-jr-gl-standalone': 'src/standalone.ts'}, {codeSplitting: false}), {__DEV__: 'true'}, [noColorsOnPage, partsOnPage, workerConst]);
+await run(esm({'map-jr-gl-maplibre-compat-standalone': 'src/maplibre-compat.ts'}, {codeSplitting: false}), {}, [noColorsOnPage, partsOnPage, workerConst]);
 // The worker's source is in each standalone file once: a second copy would add about 400 KB to the file (#2711).
 for (const f of ['map-jr-gl-standalone', 'map-jr-gl-maplibre-compat-standalone']) {
     const copies = readFileSync(`dist/${f}.js`, 'utf8').split(JSON.stringify(workerSrc).slice(1, 201)).length - 1;
