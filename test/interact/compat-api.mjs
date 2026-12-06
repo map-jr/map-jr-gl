@@ -1,8 +1,8 @@
 // The checks of the compat Map: options with no effect, on and off, easeTo and flyTo, Marker, setStyle, addControl,
 // toBlob, the images of the style, the textures of color ramps. test/interact.mjs runs them in each renderer, on the
 // page of the demo (see docs/development.md).
-import {browser, check, skip} from './setup.mjs';
-import {noWorkerRender} from '../launch.mjs';
+import {browser, check, skip, origin} from './setup.mjs';
+import {noWorkerRender, browserName} from '../launch.mjs';
 import {solidPNG} from '../png.mjs';
 
 export default async function compatApi({page, mode, canWorker, workerCan}) {
@@ -181,7 +181,10 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
     // A triggerRepaint() in each frame of the page draws a frame in each. With the worker renderer, WebKit drew about 5 of 6
     // (0.81 to 0.86 on an M4), because the animation frame that the engine asked for to send `idle` ran before the message
     // of the page (#3172). (The map is on the screen: a browser may not run the frames of a canvas outside the view.)
-    {
+    // The count runs in WebKit only: Chromium draws 122 of 121 with that fault too, and loses frames only when its runner
+    // is slow (#3356). The check after this one tests the cause in the other browsers.
+    if (browserName !== 'webkit') skip(`maplibre-compat (${mode}): a triggerRepaint() in each frame of the page renders a frame in each (#3172)`, `the count catches #3172 only in WebKit (#3356); in ${browserName} the next check tests its cause with the worker renderer`);
+    else {
         const r = await page.evaluate(async renderer => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:10'}));
@@ -197,6 +200,47 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         }, mode);
         check(`maplibre-compat (${mode}): a triggerRepaint() in each frame of the page renders a frame in each (#3172)`,
             r.frames > 30 && r.renders >= 0.93 * r.frames, JSON.stringify(r));
+    }
+    // The cause of #3172 itself: while the page calls triggerRepaint() in each of its frames, a frame of the worker engine
+    // does not ask for an animation frame at once to send `idle` (it asks 34 ms later, and the next frame that the page
+    // asks for sends it first). A page of its own wraps requestAnimationFrame in each worker and counts the calls made
+    // inside an animation frame: about 1 in each frame of the page with the fault, and 1 for the first frame of the run
+    // without it.
+    if (mode !== 'worker' || !canWorker) skip(`maplibre-compat (${mode}): while the page repaints in each frame, the worker engine asks for no animation frame at once to send idle (#3172)`, mode !== 'worker' ? 'the main renderer sends idle at once' : noWorkerRender);
+    else {
+        const own = await browser.newPage({viewport: {width: 1000, height: 700}});
+        try {
+            await own.addInitScript(() => {
+                const patch = `(() => { const raf = self.requestAnimationFrame; if (!raf) return; const bc = new BroadcastChannel('raf3172'); let depth = 0;
+                    self.requestAnimationFrame = function (cb) { if (depth) bc.postMessage(1); return raf.call(self, t => { depth++; try { cb(t); } finally { depth--; } }); }; })();`;
+                const Real = window.Worker;
+                window.Worker = function (url, opts) {
+                    const src = opts?.type === 'module' ? `${patch}\nawait import(${JSON.stringify(String(new URL(url, location.href)))});` : `${patch}\nimportScripts(${JSON.stringify(String(new URL(url, location.href)))});`;
+                    return new Real(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})), opts);
+                };
+                window.raf3172 = 0;
+                new BroadcastChannel('raf3172').onmessage = () => window.raf3172++;
+            });
+            await own.goto(`${origin}/style.json`);
+            const r = await own.evaluate(async () => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:10'}));
+                const m = new mod.Map({container: el, renderer: 'worker', center: [0, 0], zoom: 3, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}});
+                await new Promise(res => m.once('load', res)); await new Promise(res => { m.once('idle', res); setTimeout(res, 5000); });
+                await new Promise(res => setTimeout(res, 200));
+                const before = window.raf3172;
+                let frames = 0, renders = 0;
+                m.on('render', () => renders++);
+                await new Promise(res => { const t0 = performance.now(); const loop = () => { if (performance.now() - t0 > 2000) return res(); frames++; m.triggerRepaint(); requestAnimationFrame(loop); }; requestAnimationFrame(loop); });
+                await new Promise(res => setTimeout(res, 200));
+                const out = {frames, renders, renderer: m.renderer, atOnce: window.raf3172 - before};
+                m.remove(); el.remove();
+                return out;
+            });
+            check(`maplibre-compat (${mode}): while the page repaints in each frame, the worker engine asks for no animation frame at once to send idle (#3172)`,
+                r.renderer === 'worker' && r.frames > 30 && r.renders > 30 && r.atOnce <= 0.1 * r.frames, JSON.stringify(r));
+        } catch (e) { check(`maplibre-compat (${mode}): while the page repaints in each frame, the worker engine asks for no animation frame at once to send idle (#3172)`, false, String(e.message).split('\n')[0]); }
+        await own.close();
     }
     // The `idle` after a change that the page asks for once comes in the next frame after the frame that shows it, not
     // two frames later: the worker renderer waited 34 ms before it asked for that frame after any change, which made each
