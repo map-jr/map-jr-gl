@@ -394,6 +394,10 @@ export interface SVGScene {
 export const HILLSHADE = '\0hillshade:';
 /** How far (px) a point of a raster tile of a tilted view may be from its place on the screen before its cell is halved. */
 const FIT = 4;
+/** How far the clips of the two triangles of a cell reach past the cell, in the unit of the cell (see the raster tiles of a tilted view). */
+const EDGES = [0.03, 0.06, 0.12, 0.25, 0.5];
+/** How far (px) the point `f` on the screen is from the line through `o` and `e`. */
+const across = (o: number[], e: number[], f: number[]) => Math.abs((e[0] - o[0]) * (f[1] - o[1]) - (e[1] - o[1]) * (f[0] - o[0])) / (Math.hypot(e[0] - o[0], e[1] - o[1]) || 1);
 
 const padOf = (m: number[]) => +(1 / (Math.hypot(m[0], m[1]) * Q || 1)).toFixed(3);
 
@@ -452,7 +456,7 @@ export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
 export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
     const defs: string[] = [], body: string[] = [];
-    let usesTri = false;
+    const tiers = new Set<number>();
     // The sky above the horizon line (#3207): the horizon is `horizon()` pixels above the center along the up of the camera, and the
     // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
     let above = '', horizonPoly = '';
@@ -846,8 +850,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     // have alpha, which would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
                     const pad = L.type === 'raster' ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
                     // The image in the unit `u` by `v` for a tile (the pixels of the path, or with 3D terrain and on the globe a cell, see below).
-                    const image = (u: number, v: number, f: (n: number) => number | string) => `<image${tilt ? ` id="${id}"` : ''} href="${href}"${ox ? ` x="${f(ox * u)}" y="${f(oy * v)}"` : ''} width="${f((cx + pad * Q / EXTENT) * u)}" height="${f((cy + pad * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`;
-                    const img = ox ? image(EXTENT / Q, EXTENT / Q, num) : `<image${tilt ? ` id="${id}"` : ''} href="${href}" width="${EXTENT / Q + pad}" height="${EXTENT / Q + pad}" preserveAspectRatio="none"${pixelated}/>`;
+                    // (`px`, `py`: how far the image reaches past the right and the bottom edge of the tile, `pad` but in a tilted view, see below.)
+                    const image = (u: number, v: number, f: (n: number) => number | string, px = pad, py = pad) => `<image${tilt ? ` id="${id}"` : ''} href="${href}"${ox ? ` x="${f(ox * u)}" y="${f(oy * v)}"` : ''} width="${f((cx + px * Q / EXTENT) * u)}" height="${f((cy + py * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`;
+                    const img = (px = pad, py = pad) => ox ? image(EXTENT / Q, EXTENT / Q, num, px, py) : `<image${tilt ? ` id="${id}"` : ''} href="${href}" width="${+(EXTENT / Q + px).toFixed(3)}" height="${+(EXTENT / Q + py).toFixed(3)}" preserveAspectRatio="none"${pixelated}/>`;
                     let m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                     // The images of a hillshade have alpha, so they cannot overlap as raster tiles do, and the edge of a clip at a
                     // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
@@ -860,7 +865,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         });
                         m = [k[0][0], 0, 0, k[1][0], k[0][1], k[1][1]].map(v => +v.toFixed(6));
                     }
-                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})">${img}</g>`); continue; }
+                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})">${img()}</g>`); continue; }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in cells, each as two triangles with the
                     // map of their corners (see 3D terrain below), which use the image in <defs>. A rasterizer decodes the whole
                     // image again for each triangle (resvg and Takumi take about 3 ms for a tile of 512 px, whatever part of it
@@ -875,14 +880,28 @@ export function svgParts(s: SVGScene): SVGParts {
                     // past its `maxzoom` spans many screens, and a cell of 1/16 of the world there lies far under the sphere (#3420).
                     const [x0, y0, x1, y1] = it.clip, span = (x1 - x0) / EXTENT;
                     const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 128)))) : 8, w = (x1 - x0) / N, h = (y1 - y0) / N;
+                    // The screen points of a grid of 8 by 8 steps on the tile (without 3D terrain and the globe).
+                    const at = tri ? [] : Array.from({length: 81}, (_, k) => tr.projectTile(it.id, x0 + k % 9 * (x1 - x0) / 8, y0 + Math.floor(k / 9) * (y1 - y0) / 8));
+                    const p = (k: number, l: number) => at[l * 9 + k], near = tr.cameraDistance / 10;
+                    // A raster tile reaches a pixel under its neighbors on the screen. `pad` is a pixel at the scale of the center of
+                    // the view, and far from the camera a tile is shorter on the screen, where a quarter of a pixel let the background
+                    // show as a line along the edges of the tiles (#2569). So the image reaches a pixel past the right and the bottom
+                    // edge at the smallest scale of the last step of the grid on that side (at most a quarter of the tile).
+                    // (The step is measured across the edge: `across(o, e, f)` is how far `f` is from the line through `o` and `e`.)
+                    const [px, py] = [0, 1].map(d => {
+                        let s = Infinity;
+                        if (!tri && pad) for (let l = 0; l < 8; l++) {
+                            const o = d ? p(l, 8) : p(8, l), e = d ? p(l + 1, 8) : p(8, l + 1), f = d ? p(l, 7) : p(7, l);
+                            if (o[2] >= near && e[2] >= near && f[2] >= near) s = Math.min(s, across(o, e, f));
+                        }
+                        const u = (d ? y1 - y0 : x1 - x0) / Q;
+                        return s === Infinity ? pad : Math.min(u / 4, u / 8 / s);
+                    });
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
-                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img);
+                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img(px, py));
                     const zooms = tr.heightAt && !H ? sideZooms(s.items.get(key)!, it.id) : [];
                     let cells = '';
                     if (!tri) {
-                        // The screen points of a grid of 8 by 8 steps on the tile.
-                        const at = Array.from({length: 81}, (_, k) => tr.projectTile(it.id, x0 + k % 9 * (x1 - x0) / 8, y0 + Math.floor(k / 9) * (y1 - y0) / 8));
-                        const p = (k: number, l: number) => at[l * 9 + k], near = tr.cameraDistance / 10;
                         // The farthest that a point of the grid in the cell is from where the two triangles of the cell put it
                         // (Infinity when a point is behind the near plane).
                         const miss = (i: number, j: number, nx: number, ny: number) => {
@@ -907,13 +926,17 @@ export function svgParts(s: SVGScene): SVGParts {
                                 return;
                             }
                             const u = x0 + i * (x1 - x0) / 8, v = y0 + j * (y1 - y0) / 8, cw = nx * (x1 - x0) / 8, ch = ny * (y1 - y0) / 8;
+                            // The clips of the triangles reach past the cell by at least a pixel on the screen (`EDGES`), for the reason of
+                            // `px` above. (The images of a hillshade have alpha, and they keep the smallest clip, see 3D terrain below.)
+                            const side = Math.min(across(a, b, c), across(a, c, b), across(d, c, b), across(d, b, c)), lv = pad ? EDGES.findIndex(e => e * side >= 1) : 0;
+                            const tier = lv < 0 ? EDGES.length - 1 : lv;
+                            tiers.add(tier);
                             const put = `<use href="#${id}" transform="matrix(${+(Q / cw).toFixed(7)} 0 0 ${+(Q / ch).toFixed(7)} ${+(-u / cw).toFixed(5)} ${+(-v / ch).toFixed(5)})"/>`;
                             for (const [k, o, x, y] of [[0, a, b, c], [1, d, c, b]] as const) {
                                 const t = [x[0] - o[0], x[1] - o[1], y[0] - o[0], y[1] - o[1], o[0], o[1]];
                                 if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
-                                cells += `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`;
+                                cells += `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k}${tier || ''})">${put}</g>`;
                             }
-                            usesTri = true;
                         };
                         draw(0, 0, 8, 8);
                     } else for (let i = 0; i < N * N; i++) {
@@ -1143,7 +1166,12 @@ export function svgParts(s: SVGScene): SVGParts {
         if (tintAt >= 0) { if (body.length > tintAt) body.push('</g>'); else body.pop(); }
     }
     // The clips of the two triangles of a cell on 3D terrain (see above), 0.03 of the cell larger on their long side.
-    if (tr.heightAt || H || usesTri) defs.push('<clipPath id="t0"><path d="M-.03-.03H1.06L-.03 1.06z"/></clipPath>', '<clipPath id="t1"><path d="M1.03 1.03H-.06L1.03-.06z"/></clipPath>');
+    // A raster of a tilted view also has clips that reach farther past a small cell (`EDGES`).
+    if (tr.heightAt || H) tiers.add(0);
+    for (const k of tiers) {
+        const e = EDGES[k], n = k || '';
+        defs.push(`<clipPath id="t0${n}"><path d="M${num(-e)} ${num(-e)}H${num(1 + 2 * e)}L${num(-e)} ${num(1 + 2 * e)}z"/></clipPath>`, `<clipPath id="t1${n}"><path d="M${num(1 + e)} ${num(1 + e)}H${num(-2 * e)}L${num(1 + e)} ${num(-2 * e)}z"/></clipPath>`);
+    }
 
     const pathIds = new Map<string, string>();
     for (const [i, attrs, d] of lines) {
