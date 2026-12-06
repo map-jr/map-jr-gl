@@ -475,7 +475,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     // The same check and text as the map (E654, as E539 of the map); without it a style with no list "layers" fails with a TypeError.
     if (!Array.isArray((given as any)?.layers)) throw new Error('[map-jr-gl] E654 The style has no list "layers". Give a style object with "version", "sources" and "layers", or its URL.');
-    const full: any = withData(adds ? extended(given, o) : given, o.data, true, (id, type) => { throw dataTypeError(id, type); });
+    let full: any = withData(adds ? extended(given, o) : given, o.data, true, (id, type) => { throw dataTypeError(id, type); });
+    // The projection of the description (`renderFirstView`) takes the place of that of the style, for the cut of the GeoJSON too, as in the map.
+    const overProjection = (o as FirstViewOptionsBase).projection;
+    if (overProjection?.type != null) full = {...full, projection: overProjection};
     // A cache of its own: the data of a GeoJSON source is fetched again for each render, within the limits of that render (#3219).
     const style = await resolveStyle(full, request('source'), base, undefined, undefined, undefined, new WeakMap());
     // A custom encoding with a factor that is not finite is read as `mapbox`, as in the map (E590 there), with one warning for each source.
@@ -506,7 +509,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // turns into Mercator at the zoom of its stops (#3216). The flat projections are Mercator (E13208).
     // A projection of the options (`renderFirstView`) takes the place of that of the style, as in the map.
     tr.proj = projectionOf(full.projection?.type === 'identity' ? 'identity' : undefined);
-    const type = (o as FirstViewOptionsBase).projection?.type ?? full.projection?.type, text = JSON.stringify(type) ?? '';
+    const type = full.projection?.type, text = JSON.stringify(type) ?? '';
     // (Only the parts of globe.ts that the view, the tiles and the placement call: the rest draws with WebGL.)
     if (!flatName(type) && (tr.globeStops = globeStops(type))) tr.globe = {covering, fit: globeFit, frame, hidden, side, sphere, toLngLat: globeLngLat, toMerc, toScreen} as unknown as Transform['globe'];
     // A pitch that is not a number would leave the view with a pitch of NaN and draw nothing.

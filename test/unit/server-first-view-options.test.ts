@@ -58,3 +58,14 @@ test('renderFirstView returns the HTML and the URLs of the tiles that renderToSV
     assert.ok(first.tiles.length > 0 && first.tiles.every(t => t.startsWith('https://tiles.example.com/1/')), first.tiles.join());
     assert.deepEqual(first.tiles, (await renderToSVG(o)).tiles);
 });
+
+test('renderFirstView draws the projection of the description, not that of the style, for identity and Mercator (#3278)', async () => {
+    const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}};
+    const make = (projection?: object) => ({version: 8, ...(projection ? {projection} : {}), sources: {s: {type: 'geojson', data: square}}, layers: [{id: 'f', type: 'fill', source: 's', paint: {'fill-color': '#f00'}}]});
+    const path = async (styleProjection?: object, projection?: object) => ((await renderFirstView({style: make(styleProjection) as any, center: [0, 0], zoom: 3, width: 400, height: 300, projection} as any)).html.match(/<path[^>]* d="([^"]+)"/) ?? [])[1];
+    const mercator = await path(), identity = await path({type: 'identity'});
+    assert.ok(mercator && identity && mercator !== identity);
+    assert.equal(await path(undefined, {type: 'identity'}), identity);
+    assert.equal(await path({type: 'identity'}, {type: 'mercator'}), mercator);
+    assert.equal(await path({type: 'identity'}), identity);
+});
