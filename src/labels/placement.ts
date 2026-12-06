@@ -236,11 +236,13 @@ const turnFrame = (f: number[], to: number[], c: number, s: number) => { for (le
  * with the distance on a pitched map and follows the curve of the sphere on the globe (#2021).
  */
 function translateAt(tr: Transform, id: TileID, l: LabelSrc, ax: number, ay: number, t: unknown[]): [number, number] {
-    const [mx, my] = mapTranslate(t[0], t[1], tr.bearing), k = 2 ** id.z * EXTENT / tr.worldSize;
-    if (!mx && !my) return [0, 0];
-    const [px, py] = tr.projectTile(id, l.x + mx * k, l.y + my * k, liftOf(tr, id, l));
-    return [px - ax, py - ay];
+    const m = mapTranslate(t[0], t[1], tr.bearing), mx = m[0], my = m[1], k = 2 ** id.z * EXTENT / tr.worldSize;
+    if (!mx && !my) return NO_MOVE;
+    const p = tr.projectTile(id, l.x + mx * k, l.y + my * k, liftOf(tr, id, l));
+    return [p[0] - ax, p[1] - ay];
 }
+/** No offset, from `translateAt` and `moved`: a label is drawn in each frame, and most have no translate. Never written. */
+const NO_MOVE: [number, number] = [0, 0];
 /**
  * How far a translate that changed since the placement (`was`, now `t`) moves the label `p` whose anchor is at (ax, ay).
  * A transition of `text-translate` or `icon-translate` moves what is drawn in each frame, as MapLibre GL JS applies them
@@ -248,9 +250,9 @@ function translateAt(tr: Transform, id: TileID, l: LabelSrc, ax: number, ay: num
  */
 function moved(tr: Transform, p: Placed, ax: number, ay: number, was: unknown[] | undefined, t: unknown[] | undefined): [number, number] {
     const a = was?.[0] as number[] | undefined, b = t?.[0] as number[] | undefined;
-    if (!was || !t || was[1] === t[1] && a?.[0] === b?.[0] && a?.[1] === b?.[1]) return [0, 0];
-    const [x0, y0] = translateAt(tr, p.tile, p.src, ax, ay, was), [x1, y1] = translateAt(tr, p.tile, p.src, ax, ay, t);
-    return [x1 - x0, y1 - y0];
+    if (!was || !t || was[1] === t[1] && a?.[0] === b?.[0] && a?.[1] === b?.[1]) return NO_MOVE;
+    const p0 = translateAt(tr, p.tile, p.src, ax, ay, was), p1 = translateAt(tr, p.tile, p.src, ax, ay, t);
+    return [p1[0] - p0[0], p1[1] - p0[1]];
 }
 /**
  * Moves the drawn copy `d` of the placed label `p` with the camera between placements: its anchor is now at (ax, ay)
@@ -273,8 +275,8 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
     const rotate = !!turn && (!p.src.upright || (!p.shaped && !!p.icon && !p.src.icon!.upright));
     const tc = rotate ? Math.cos(turn) * k : k, ts = rotate ? Math.sin(turn) * k : 0, gc = rotate ? Math.cos(turn) : 1, gs = rotate ? Math.sin(turn) : 0;
     const ox = p.x - p.ax, oy = p.y - p.ay;
-    const [tx, ty] = moved(tr, p, ax, ay, p.tt, now[0]);
-    d.x = ax + ox * tc - oy * ts + tx; d.y = ay + ox * ts + oy * tc + ty; d.angle = p.angle + (rotate ? turn : 0);
+    const t = moved(tr, p, ax, ay, p.tt, now[0]);
+    d.x = ax + ox * tc - oy * ts + t[0]; d.y = ay + ox * ts + oy * tc + t[1]; d.angle = p.angle + (rotate ? turn : 0);
     const curve = p.curve, ground = p.ground, dc = d.curve, dg = d.ground;
     // (Ground text: the size above gives the length of the glyphs, and the triples of `ground` only their direction.)
     const cc = gc * kc, cs = gs * kc;
@@ -285,14 +287,18 @@ export function moveLabel(tr: Transform, p: Placed, d: Placed, ax: number, ay: n
         // (The icon's offset from the anchor grows as the icon does, which is not as its text does: see `fixedSize`.)
         const ix = p.icon.x - p.ax, iy = p.icon.y - p.ay;
         const ig = p.icon.fixedSize ? p.icon.frame ? (depth > 0 ? p.depth / depth : 1) : 1 : p.icon.frame ? flatGrow(tr, p.depth, depth) : grow;
-        const [mx, my] = moved(tr, p, ax, ay, p.icon.tt, now[1]);
-        d.icon.x = ax + (ix * gc - iy * gs) * ig + mx; d.icon.y = ay + (ix * gs + iy * gc) * ig + my; d.icon.angle = p.icon.angle + (rotate ? turn : 0);
+        const m = moved(tr, p, ax, ay, p.icon.tt, now[1]);
+        d.icon.x = ax + (ix * gc - iy * gs) * ig + m[0]; d.icon.y = ay + (ix * gs + iy * gc) * ig + m[1]; d.icon.angle = p.icon.angle + (rotate ? turn : 0);
         d.icon.w = p.icon.w * ig; d.icon.h = p.icon.h * ig;
         if (p.icon.frame && d.icon.frame && (rotate || turned)) turnFrame(p.icon.frame, d.icon.frame, gc, gs);
         // (A stretched icon: the odd entries of its pairs are screen pixels.)
-        for (const [from, to] of [[p.icon.gx, d.icon.gx], [p.icon.gy, d.icon.gy]]) if (from && to) for (let i = 1; i < from.length; i += 2) to[i] = from[i] * ig;
+        stretch(p.icon.gx, d.icon.gx, ig); stretch(p.icon.gy, d.icon.gy, ig);
     }
     return rotate;
+}
+/** The pairs of a stretched icon (`PlacedIcon.gx`, `gy`) of `from` in `to`, with the screen pixels (the odd entries) times `k`. */
+function stretch(from: number[] | undefined, to: number[] | undefined, k: number) {
+    if (from && to) for (let i = 1; i < from.length; i += 2) to[i] = from[i] * k;
 }
 /**
  * The corners of the icon of the placed label `p` on the ground of the globe, whose anchor is now at the distance
@@ -496,6 +502,22 @@ function anchorDistances(c: number[], spacing: number, length: number, glyph: nu
     return ds.length || continued ? ds : resample(total / 2);
 }
 
+/**
+ * The keys of each label (see `labelKey`), for the layer and the tile that it was last placed in. (The cache holds no state
+ * of a map: its key is a label of a tile, which belongs to one map.)
+ */
+const labelKeys = new WeakMap<LabelSrc, {layer: string; x: number; y: number; z: number; w: number; point?: string; line?: string}>();
+/**
+ * The key of the label `l` of the layer `layer` in the tile `id` (`Placed.key`), which stays the same from one placement
+ * to the next. Text that follows its line (`line`) has no name of an icon in its key. The text of a key is made once for
+ * each label: the placement of a moving map asks for it for each label in each frame (#3380).
+ */
+function labelKey(layer: string, l: LabelSrc, id: TileID, line: boolean): string {
+    let k = labelKeys.get(l);
+    if (!k || k.layer !== layer || k.x !== id.x || k.y !== id.y || k.z !== id.z || k.w !== id.w) labelKeys.set(l, k = {layer, x: id.x, y: id.y, z: id.z, w: id.w});
+    const n = 2 ** id.z, q = 2 ** 22, at = () => `${Math.round((id.x + l.x / EXTENT) / n * q)},${Math.round((id.y + l.y / EXTENT) / n * q)},${id.w}`;
+    return line ? k.line ??= `${layer}|${l.text}||${at()}` : k.point ??= `${layer}|${l.text}|${l.icon?.name ?? ''}|${at()}`;
+}
 /**
  * The labels at the anchors of the line labels of one tile layer, for one shaper (one map), with the `generation` of
  * the shaper that they were found at. `final` is false while a glyph file or an icon was missing.
@@ -724,7 +746,7 @@ export function* placing(
             for (const l of labels) {
                 if (pause && ++count % PAUSE_EVERY === 0 && pause()) yield;
                 if (l.x < it.clip[0] || l.y < it.clip[1] || l.x >= it.clip[2] || l.y >= it.clip[3]) continue;
-                const lift = liftOf(tr, it.id, l), [ax, ay, depth] = tr.projectTile(it.id, l.x, l.y, lift);
+                const lift = liftOf(tr, it.id, l), pa = tr.projectTile(it.id, l.x, l.y, lift), ax = pa[0], ay = pa[1], depth = pa[2];
                 // (`ox` and `oy`: how far the anchor is outside the grown view.)
                 const ox = Math.max(-margin - ax, ax - tr.width - margin), oy = Math.max(-margin - ay, ay - tr.height - margin), outside = ox > 0 || oy > 0;
                 if (outside && (l.angle !== null || ox > band || oy > band)) continue;
@@ -807,14 +829,13 @@ export function* placing(
                         // (`text-translate` moves the whole text and its boxes, as MapLibre GL JS moves each point of the line by it.)
                         const [mx, my] = translateAt(tr, it.id, l, ax, ay, tt);
                         if (mx || my) for (const b of curved.boxes) { b[0] += mx; b[1] += my; b[2] += mx; b[3] += my; }
-                        if (!l.overlap && curved.boxes.some(b => grid.hits(...b))) { for (const b of curved.boxes) rejected?.push([...b.slice(0, 4), 1]); continue; }
+                        if (!l.overlap && curved.boxes.some(b => grid.hitsBox(b))) { for (const b of curved.boxes) rejected?.push([...b.slice(0, 4), 1]); continue; }
                         // (Its boxes go into the grid after its icon is placed: as in MapLibre, an icon is not blocked by its own text.)
                         bentBoxes = l.ignore ? [] : curved.boxes;
-                        const n = 2 ** it.id.z, q = 2 ** 22;
-                        const key = `${L.id}|${l.text}||${Math.round((it.id.x + l.x / EXTENT) / n * q)},${Math.round((it.id.y + l.y / EXTENT) / n * q)},${it.id.w}`;
+                        const key = labelKey(L.id, l, it.id, true);
                         bent = {x: ax + mx, y: ay + my, angle: 0, size: (curved.ground ? size / persp / persp : size) * fit, shaped, src: l, curve: curved.curve, glyphsUp: up || undefined, ground: curved.ground, behind: behind || undefined, key, layer: L.id, tile: it.id, ax, ay, depth, opacity: 1, alpha, fixedSize: L.fixedSize || undefined, tt, boxes: curved.boxes};
                         // (No icon: the text is all. With an icon, the icon is found below, as for other text.)
-                        if (!meta) { for (const b of bentBoxes) grid.insert(...b); out.push(bent); continue; }
+                        if (!meta) { for (const b of bentBoxes) grid.insertBox(b); out.push(bent); continue; }
                     } else if (behind) continue;
                     else if (line && !l.upright) {
                         if (l.len * it.scale < w * 1.15) continue; // the road is shorter than its name at this zoom
@@ -898,12 +919,11 @@ export function* placing(
                     // Point labels from one tile are separate features, also when they have the same position.
                     if (!twin && !line && seen.near(l.text, ax, ay, 1, itemNo)) continue;
                 }
-                const n = 2 ** it.id.z, q = 2 ** 22;
-                const key = `${L.id}|${l.text}|${l.icon?.name ?? ''}|${Math.round((it.id.x + l.x / EXTENT) / n * q)},${Math.round((it.id.y + l.y / EXTENT) / n * q)},${it.id.w}`;
+                const key = labelKey(L.id, l, it.id, false);
                 const ic = meta && l.icon, iflat = (!!tr.pitch || tr.globeness > 0) && !!ic && ic.flat && ic.fit === 'none';
                 const isize = ic ? (L.p.iconSize.dd ? ic.size + (ic.size1 - ic.size) * ti : L.p.iconSize.eval(tr.zoom)) * (L.fixedSize ? 1 : iflat ? flatSize(tr, depth) : persp) : 0;
                 // Where the icon goes and its size, for text centered at (tx, ty).
-                const sprite = meta, move = ic ? translateAt(tr, it.id, l, ax, ay, itt) : [0, 0], icon0 = isize;
+                const sprite = meta, move = ic ? translateAt(tr, it.id, l, ax, ay, itt) : NO_MOVE, icon0 = isize;
                 // (`tw`, `th`: the size of the text; `isize`: the size of the icon. On the ground both have their size there.)
                 const iconAt = (fit: string, tx: number, ty: number, tw = w, th = h, isize = icon0) => {
                     const ic = l.icon!, meta = sprite!, w = tw, h = th;
@@ -991,10 +1011,10 @@ export function* placing(
                         if (vstart < n) [w, h] = i < vstart ? hd : vd;
                         const [dx, dy] = candidates[i], box = flatFrames ? quadBox(flatFrames[i], ax + dx, ay + dy, flatSizes[0], flatSizes[1], tpad) : boxAround(ax + dx, ay + dy, w, h, textAngle, tpad, bturn);
                         missed ??= box;
-                        if (!inView(box) || !overlap && grid.hits(...box)) continue;
+                        if (!inView(box) || !overlap && grid.hitsBox(box)) continue;
                         if (fitted && !overlap) {
                             const up = i >= vstart, f = fitAt(ic.fit, ax + dx, ay + dy, up);
-                            if (grid.hits(...(flat ? fittedBox(ic.fit, i) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn + (up ? Math.PI / 2 : 0), ipad!, bturn)))) continue;
+                            if (grid.hitsBox(flat ? fittedBox(ic.fit, i) : boxAround(f.ix, f.iy, f.iw, f.ih, ic.rotate * Math.PI / 180 + bturn + (up ? Math.PI / 2 : 0), ipad!, bturn))) continue;
                         }
                         textBox = box; tx = ax + dx; ty = ay + dy; chosen = i;
                         if (i >= vstart) shaped = vshaped!;
@@ -1083,7 +1103,7 @@ export function* placing(
                         const g = flatSize(tr, depth) / k, ux = held.bx - cx, uy = held.by - cy, bc = Math.cos(base + rot), bs = Math.sin(base + rot);
                         box = groundBox(iw * g, ih * g, (point ? dx : ux * bc + uy * bs) * g, (point ? dy : uy * bc - ux * bs) * g);
                     }
-                    if (inView(box) && (ic.overlap || !grid.hits(...box))) {
+                    if (inView(box) && (ic.overlap || !grid.hitsBox(box))) {
                         iconBox = box;
                         icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, rect: [meta.x, meta.y, meta.width, meta.height], custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
                     } else {
@@ -1106,12 +1126,12 @@ export function* placing(
                         for (const g of [icon.gx, icon.gy]) if (g) for (let i = 1; i < g.length; i += 2) g[i] /= persp;
                     }
                 }
-                if (bent) { bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (const b of bentBoxes) grid.insert(...b); if (iconBox && !l.icon!.ignore) grid.insert(...iconBox); out.push(bent); continue; }
-                if (unseen) { if (iconBox && !l.icon!.ignore) grid.insert(...iconBox); continue; }
+                if (bent) { bent.icon = icon; bent.iconBox = iconBox ?? undefined; for (const b of bentBoxes) grid.insertBox(b); if (iconBox && !l.icon!.ignore) grid.insertBox(iconBox); out.push(bent); continue; }
+                if (unseen) { if (iconBox && !l.icon!.ignore) grid.insertBox(iconBox); continue; }
                 if (!textBox && !icon) continue;
                 if (textBox && twinKey && !twin) twins.set(twinKey, {layer: L.id, group: L.group, box: textBox, x: tx, y: ty, justify, columns: !!vshaped && shaped === vshaped});
-                if (textBox && !l.ignore && !twin) grid.insert(...textBox);
-                if (iconBox && !l.icon!.ignore) grid.insert(...iconBox);
+                if (textBox && !l.ignore && !twin) grid.insertBox(textBox);
+                if (iconBox && !l.icon!.ignore) grid.insertBox(iconBox);
                 if (textBox && !line) seen.add(l.text, ax, ay, itemNo);
                 // Features with the same text at the same position keep separate keys, in their order in the tile.
                 const same = keys.get(key) ?? 0;
@@ -1180,7 +1200,7 @@ function followLine(
     if (Math.min(before, total - before) * it.scale * g * reach < (w - edge) * (flat || s) / s / 2 - 1e-3) return null;
     // The points of the line: on the screen, and in the tile (for lengths on the ground).
     let xs: number[] = [], ys: number[] = [], us: number[] = [], vs: number[] = [];
-    for (let i = 0; i < n; i++) { const u = path[i * 2], v = path[i * 2 + 1], [x, y] = tr.projectTile(it.id, u, v); xs.push(x); ys.push(y); us.push(u); vs.push(v); }
+    for (let i = 0; i < n; i++) { const u = path[i * 2], v = path[i * 2 + 1], p = tr.projectTile(it.id, u, v); xs.push(p[0]); ys.push(p[1]); us.push(u); vs.push(v); }
     let anchorIndex = l.pathIndex!;
     // Distances along the line. Flat text is measured on the ground, in pixels of the map without tilt: each glyph then
     // takes the length on the screen that its piece of ground has.
@@ -1220,10 +1240,12 @@ function followLine(
     // (The first glyph and the length of the longest run of glyphs in front of the horizon, and of the current run.)
     let seg = 1, pen = start, last = NaN, bx = 0, by = 0, from = 0, most = 0, run = 0;
     // (The turns between neighboring glyphs within the window of `text-max-angle`: where each is, and its angle.)
+    // (`turns` from `t0` on. Indexed loops and no array per glyph: this runs for each glyph of each label in each frame
+    // of a moving map, and an iterator makes an object for each step until the function is optimized, #3380.)
     const turns: number[] = [];
-    let bend = 0;
-    for (const advance of line.advances) {
-        const a = advance * size, mid = pen + a / 2;
+    let bend = 0, t0 = 0;
+    for (let i = 0; i < ad.length; i++) {
+        const a = ad[i] * size, mid = pen + a / 2;
         while (seg < n - 1 && cum[seg] < mid) seg++;
         const len = cum[seg] - cum[seg - 1] || 1, t = mid - cum[seg - 1];
         let upright: number[] | undefined;
@@ -1263,7 +1285,7 @@ function followLine(
         if (!Number.isNaN(last)) {
             let d = along - last; d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
             turns.push(mid, d); bend += d;
-            while (mid - turns[0] > 0.6 * EM * size) { bend -= turns[1]; turns.splice(0, 2); }
+            while (mid - turns[t0] > 0.6 * EM * size) { bend -= turns[t0 + 1]; t0 += 2; }
             if (bend > (l.maxAngle ?? 45) * Math.PI / 180) return null;
         }
         last = along;
@@ -1271,7 +1293,7 @@ function followLine(
         // (A glyph that stays upright (`up`) has its center on the line, moved across the line by `text-offset`, and its
         // baseline and its half advance on the axes of the screen.)
         // (On the ground its baseline and its half advance are on the axes of `upright`.)
-        const [gx, gy, hx, hy] = upright ?? [dx, dy, bx, by];
+        const gx = upright ? upright[0] : dx, gy = upright ? upright[1] : dy, hx = upright ? upright[2] : bx, hy = upright ? upright[3] : by;
         if (up && !k) curve.push(cx + bx * shift - a / 2 * fit - ax, cy + by * shift + drop * fit - ay, 0);
         else curve.push(cx + bx * shift + (hx * drop - gx * a / 2) * fit - ax, cy + by * shift + (hy * drop - gy * a / 2) * fit - ay, upright ? Math.atan2(gy, gx) : angle);
         if (k) ground.push(hidden ? 0 : Math.hypot(gx, gy), hx, hy);
