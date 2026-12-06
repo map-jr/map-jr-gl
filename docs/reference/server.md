@@ -557,6 +557,8 @@ above that zoom.
 - With a `sky` in the style, the render draws the atmosphere over the globe with the scattering of the map, its
   `atmosphere-blend` and the `position` and `anchor` of `light`. Without a `sky`, it draws no atmosphere, as the map.
 - With 3D terrain, each point is at the height of the ground on the sphere, as in a Mercator view.
+- A fill that reaches the north or south edge of the world (85.05°) goes on to the pole, as the map draws the caps of
+  the poles.
 
 These parts differ from the map:
 
@@ -566,10 +568,14 @@ These parts differ from the map:
 | The atmosphere in a view with pitch where the horizon passes behind the camera (from about zoom 6 at a pitch of 60) | Not drawn. |
 | The sky | Not drawn, because the render draws the atmosphere instead. The map draws the sky from the edge of the sphere with the opacity 1 - `atmosphere-blend`. |
 | Raster tiles | They end at 85.05° north and south, and the background shows past that. The map draws the edge of a tile on to the pole. |
-| A fill with `fill-outline-color` | The outline is also drawn along the horizon, where the render closes the fill. |
+| A fill with `fill-outline-color` | The outline is also drawn along the horizon, where the render closes the fill. Below zoom 2 and at the edge of the world it is also drawn where the render cuts the tile (see below). |
 | A line with a round or square `line-cap`, at the horizon | The cap reaches past the edge of the globe. |
 | From zoom 11 to 12 (`globe`) | The background fills the view, and there is no atmosphere. |
 | An `image` source | Left out with the warning `E2434`, because its corners are not a parallelogram on the sphere. |
+
+The render cuts a fill of a tile below zoom 2 in strips of a quarter of the world, and a fill in a tile at the north or
+south edge of the world at that edge, from which it goes on to the pole. A `fill-outline-color` is drawn along these
+cuts too.
 
 `node test/conformance/server-globe.mjs` compares the first view of a globe at zoom 1 and at zoom 5 with the map in
 Chromium.
