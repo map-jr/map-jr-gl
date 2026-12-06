@@ -5,7 +5,7 @@
 // noticeably between the two pictures, by the measure of the status of render.mjs (render-compare.mjs).
 //   node test/conformance/render-server.mjs [--filter=<regex>] [--list] [--save=<dir>] [--write [--lower=<id,id>]]
 // The run leaves out the fixtures whose features docs/reference/server.md lists under "What the server renderer does
-// not draw", the fixtures that are not a plain first view, and the fixtures with Arabic or CJK text, for which the browser has no font (render-server-rules.mjs has the lists, and the run
+// not draw", and the fixtures that are not a plain first view (render-server-rules.mjs has both lists, and the run
 // stops when the first list no longer agrees with the doc).
 // The run fails when a score is more than 0.5 points above its line in render-server.json (WORSE: lines), or when a
 // fixture that has a score errors. It prints a BETTER: line for a score that is more than 0.5 points below its line.

@@ -266,21 +266,20 @@ Both get the fonts of the render tests. Chromium gets a fontconfig configuration
 into `.cache/render-server-fonts`) whose only system font is the Latin part of Noto Sans Devanagari from the
 `@fontsource` package of the render tests, so that text does not fall back to the fonts of the machine and the scores
 are the same on each Linux machine. A character that the web fonts and that font do not have, such as CJK or Arabic,
-is drawn as the missing glyph, and the run leaves out the fixtures that have such text (`noFont`). Chromium loads no web font when fontconfig has no TrueType or OpenType font, so the run
+is drawn as the missing glyph. Chromium loads no web font when fontconfig has no TrueType or OpenType font, so the run
 converts the WOFF file of the package to TrueType. On macOS and Windows the configuration has no effect. The score of a fixture is the percent of pixels whose color differs noticeably
 between the two screenshots, by the measure of the status of the render tests (`shareDifferent` of
 `render-compare.mjs`). It does not compare with the expected images of MapLibre GL JS. A fixture whose server render or
 map fails has the score `error`. The run needs `pnpm build` and the checkout of the render tests, which the first run of
 either script downloads. It takes about 3.5 minutes for the 982 fixtures that it draws.
 
-The run leaves out three kinds of fixtures, and prints the count for each reason in a line that starts with
-`Left out, by reason:`. `test/conformance/render-server-rules.mjs` has the three lists:
+The run leaves out two kinds of fixtures, and prints the count for each reason in a line that starts with
+`Left out, by reason:`. `test/conformance/render-server-rules.mjs` has both lists:
 
 | List | What it leaves out |
 |---|---|
 | `notDrawn` | A fixture with a feature of the table "What the server renderer does not draw" of `docs/reference/server.md`. Each rule has the text of the first cell of its row. The run and a unit test stop when a rule names a row that the table does not have, or when a row has no rule and is not in `unruled`. |
 | `notFirstView` | A fixture with operations, a debug view (`debug`, `collisionDebug`, `showOverdrawInspector`, `showPadding`), a canvas of the harness (`addFakeCanvas`) or `reportWidth`. |
-| `noFont` | A fixture whose style has a letter of Arabic or of a CJK script, because the browser of the run has one Latin font only and draws that text as missing glyphs or without letters (#3315). |
 
 `test/conformance/render-server.json` has one score for each fixture, sorted by id. The run prints a line that starts
 with `WORSE:` and fails when a score is more than 0.5 points above its line, or when a fixture that has a number

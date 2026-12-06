@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 // @ts-expect-error (a plain module of the conformance tools, without types)
-import {leaveOut, docMismatches, unruled, notDrawn, noFont, compareScores, scoreLines, TOLERANCE} from '../../test/conformance/render-server-rules.mjs';
+import {leaveOut, docMismatches, unruled, notDrawn, compareScores, scoreLines, TOLERANCE} from '../../test/conformance/render-server-rules.mjs';
 
 const doc = readFileSync(new URL('../../docs/reference/server.md', import.meta.url), 'utf8');
 
@@ -12,16 +12,6 @@ test('each rule of the fixtures that the server does not draw names a row of the
     assert.deepEqual(docMismatches(doc, unruled), {missing: [], unknown: []});
     const changed = doc.replace('| `color-relief` and `heatmap` layers |', '| `color-relief` layers |');
     assert.deepEqual(docMismatches(changed, unruled), {missing: [notDrawn[0].row], unknown: ['`color-relief` layers']});
-});
-
-test('a fixture with Arabic or CJK text is left out, because the browser has no font for it (#3315)', () => {
-    const base = {version: 8, sources: {}, layers: []};
-    const text = (field: string) => ({...base, layers: [{id: 't', type: 'symbol', source: 's', layout: {'text-field': field}}]});
-    assert.equal(leaveOut(text('Hello')), null);
-    assert.equal(leaveOut(text('\u0645\u0631\u062d\u0628\u0627')), noFont[0].reason);
-    assert.equal(leaveOut(text('\u4f60\u597d')), noFont[0].reason);
-    assert.equal(leaveOut(text('\u30ab\u30bf\u30ab\u30ca')), noFont[0].reason);
-    assert.equal(leaveOut(text('\ud55c\uae00')), noFont[0].reason);
 });
 
 test('a fixture is left out for an operation, a debug view or a feature that the server does not draw', () => {
