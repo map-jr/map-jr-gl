@@ -1,6 +1,6 @@
 // A template ref on `MapJr` has the members of the map (#265, #1151).
 import {useTemplateRef} from 'vue';
-import {MapJr} from '@map-jr/map-jr-gl/vue';
+import {MapJr, type MapJrSSROptions} from '@map-jr/map-jr-gl/vue';
 import type {MapInstance, MapState, Readable} from '@map-jr/map-jr-gl';
 
 type Instance = InstanceType<typeof MapJr>;
@@ -34,3 +34,14 @@ export const fromSource: ShallowRef<QueriedFeature[]> = useMapSource('openmaptil
 export const wholeSource: QueriedFeature[] = useMapSource(ref('openmaptiles')).value;
 // @ts-expect-error: `layers` is an option of useMapFeatures; useMapSource takes `sourceLayers`
 useMapSource('openmaptiles', place, {layers: ['building']});
+
+// The options of `renderFirstView` that the prop `ssr` passes on are declared (#3390).
+export const ssr: MapJrSSROptions = {
+    fetch: (url, init) => fetch(url, init),
+    maxTiles: 500,
+    inlineImages: true,
+    decodeImage: () => ({width: 1, height: 1, data: new Uint8Array(4)}),
+    resolveImage: () => undefined,
+    layerFilter: id => id !== 'building',
+    highDensity: true,
+};

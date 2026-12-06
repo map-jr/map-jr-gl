@@ -698,7 +698,7 @@ Properties:
 
 Layers that the server renderer does not draw:
 
-- The layer types `heatmap`, `hillshade` and `color-relief`
+- The layer types `heatmap` and `color-relief`
 
 Other:
 

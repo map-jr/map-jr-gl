@@ -8,7 +8,10 @@ register('data:text/javascript,' + encodeURIComponent(
 const {calls} = await import(fake);
 const mod = (await import('../../src/nuxt.ts')).default;
 
-const nuxt = {options: {vite: {optimizeDeps: {exclude: ['other']}}}};
+// (A fake `nuxt` keeps the functions that the module gives to its hooks.)
+const hooks: Record<string, Function> = {};
+const hook = (name: string, fn: Function) => { hooks[name] = fn; };
+const nuxt = {options: {vite: {optimizeDeps: {exclude: ['other']}}}, hook};
 mod.setup({}, nuxt);
 
 test('components and composables are registered by package specifier', () => {
@@ -27,7 +30,7 @@ test('the composable is auto-imported as useMapJr, not useMap (#389)', () => {
 test('the package is excluded from the pre-bundling of Vite, and other entries are kept', () => {
     const ex = nuxt.options.vite.optimizeDeps.exclude;
     assert.ok(ex.includes('other') && ex.includes('@map-jr/map-jr-gl') && ex.includes('@map-jr/map-jr-gl/vue'));
-    const bare: any = {options: {}};
+    const bare: any = {options: {}, hook};
     mod.setup({}, bare);
     assert.ok(bare.options.vite.optimizeDeps.exclude.includes('@map-jr/map-jr-gl'));
 });
@@ -47,9 +50,9 @@ test('options of the module, such as the key mapJr of nuxt.config, give one warn
     const warn = console.warn, seen: string[] = [];
     console.warn = (...args: unknown[]) => { seen.push(args.join(' ')); };
     try {
-        mod.setup({}, {options: {}});
+        mod.setup({}, {options: {}, hook});
         assert.equal(seen.length, 0);
-        mod.setup({style: 'x'}, {options: {}});
+        mod.setup({style: 'x'}, {options: {}, hook});
     } finally { console.warn = warn; }
     assert.equal(seen.length, 1);
     assert.match(seen[0], /^\[map-jr-gl\] E1241 nuxt\.config: .*has no options, so it ignores "style"\./);
@@ -59,6 +62,29 @@ test('the production file dist/nuxt.js prints the short form of the warning in N
     const built = (await import('../../dist/nuxt.js')).default;
     const warn = console.warn, seen: string[] = [];
     console.warn = (...args: unknown[]) => { seen.push(args.join(' ')); };
-    try { built.setup({style: 'x'}, {options: {}}); } finally { console.warn = warn; }
+    try { built.setup({style: 'x'}, {options: {}, hook: () => {}}); } finally { console.warn = warn; }
     assert.deepEqual(seen, ['[map-jr-gl] E1241 https://map-jr.org/e/1241 keys="\\"style\\""']);
+});
+
+test('#map-jr-gl/rasteriser takes @takumi-rs/core on a Node.js preset and @takumi-rs/wasm on an edge preset (#3392)', () => {
+    const config: any = {};
+    hooks['nitro:config'](config);
+    assert.equal(config.modules.length, 1);
+    assert.match(config.typescript.tsConfig.compilerOptions.paths['#map-jr-gl/rasteriser'][0], /types\/nuxt-rasteriser-node\.d\.ts$/);
+    const nitro = (preset: string, node: boolean) => {
+        const n = {options: {preset, node, experimental: {} as Record<string, unknown>, virtual: {} as Record<string, () => string>}};
+        config.modules[0](n);
+        return {wasm: n.options.experimental.wasm, code: n.options.virtual['#map-jr-gl/rasteriser']()};
+    };
+    const node = nitro('node-server', true), edge = nitro('cloudflare-module', false);
+    assert.match(node.code, /^export \{getRasteriser\} from ".*nuxt-rasteriser-node\.js";$/);
+    assert.equal(node.wasm, undefined);
+    assert.match(edge.code, /^export \{getRasteriser\} from ".*nuxt-rasteriser-wasm\.js";$/);
+    assert.equal(edge.wasm, true);
+});
+
+test('dist/nuxt.js, a module of the build of Nuxt, imports no chunk of the library, such as the chunk of the map (#3392)', async () => {
+    const {readFile} = await import('node:fs/promises');
+    const code = await readFile(new URL('../../dist/nuxt.js', import.meta.url), 'utf8');
+    assert.deepEqual(code.match(/["']\.\/[^"']+["']/g) ?? [], []);
 });
