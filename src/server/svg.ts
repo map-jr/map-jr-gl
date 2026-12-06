@@ -679,13 +679,15 @@ export function svgParts(s: SVGScene): SVGParts {
         // map's shader (hue, saturation, contrast, brightness). One filter for each look, shared by the layers that have it. It is on one
         // group around the layer, in pixels of the view, with the view as its region: on a tile group, the region of the filter is the
         // whole tile in its transform, and a tile of zoom 6 at zoom 12 made a rasterizer filter 4,096 by 4,096 pixels and more (#3346).
-        // The matrix changes each pixel on its own and keeps its alpha, so it gives the same colors after the opacity of the tiles.
+        // The matrix also has `raster-opacity`, in its row of alpha. With the opacity on each tile, the pixel by which a tile reaches
+        // under its neighbors (`padOf`) was drawn twice, a darker line along the edges of tiles (#3358), and an opacity on the
+        // group of the layer, whose cells of a tilted view reach past the image, makes resvg 2 panic (#3350).
         let tint = '', tintAt = -1;
         if (L.type === 'raster') {
             const sat = p.saturation.eval(zoom), con = p.contrast.eval(zoom), lo = p.brightnessMin.eval(zoom), hi = p.brightnessMax.eval(zoom), h = p.hueRotate.eval(zoom) * Math.PI / 180;
             const c = con > 0 ? 1 / (1 - con) : 1 + con, u = sat > 0 ? 1 - 1 / (1.001 - sat) : -sat, sn = Math.sin(h) * Math.sqrt(3), cs = Math.cos(h);
             const a = [(2 * cs + 1) / 3, (-sn - cs + 1) / 3, (sn - cs + 1) / 3], k = c * (hi - lo), off = +(lo + (hi - lo) * (1 - c) / 2).toFixed(4);
-            const look = [0, 1, 2].map(r => [0, 1, 2].map(j => +(((1 - u) * a[(j - r + 3) % 3] + u / 3) * k).toFixed(4)).join(' ') + ` 0 ${off}`).join(' ') + ' 0 0 0 1 0';
+            const look = [0, 1, 2].map(r => [0, 1, 2].map(j => +(((1 - u) * a[(j - r + 3) % 3] + u / 3) * k).toFixed(4)).join(' ') + ` 0 ${off}`).join(' ') + ` 0 0 0 ${+opacity.toFixed(4)} 0`;
             if (look !== '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0') {
                 let id = filters.get(look);
                 if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="0" y="0" width="${tr.width}" height="${tr.height}"><feColorMatrix type="matrix" values="${look}"/></filter>`); }
@@ -717,7 +719,7 @@ export function svgParts(s: SVGScene): SVGParts {
             defs.push(`<image id="${id}" href="${escapeXML(pic.href)}" width="${nx}" height="${ny}" preserveAspectRatio="none"${pixelated}/>`);
             const at = (i: number, j: number) => onGlobe(tr, {z: 0, x: 0, y: 0, w: 0} as TileID, (x + ux * i / nx + vx * j / ny) * EXTENT, (y + uy * i / nx + vy * j / ny) * EXTENT, H);
             for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) cell(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), `<use href="#${id}" x="${-i}" y="${-j}"/>`);
-        } else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${alpha('opacity', opacity)}${pixelated}/>`);
+        } else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${pixelated}/>`);
         // A fill or line layer whose paths all have one opacity, and whose features do not blend with each other, draws its
         // paths opaque in the group of the layer, which has the opacity, and each tile reaches one pixel under its
         // neighbors (`wideClip`). The clips of two tiles then cover their shared edge, with no lighter line along it (#3321), and
@@ -746,7 +748,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         });
                         m = [k[0][0], 0, 0, k[1][0], k[0][1], k[1][1]].map(v => +v.toFixed(6));
                     }
-                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
+                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})">${img}</g>`); continue; }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in cells, each as two triangles with the
                     // map of their corners (see 3D terrain below), which use the image in <defs>. A rasterizer decodes the whole
                     // image again for each triangle (resvg and Takumi take about 3 ms for a tile of 512 px, whatever part of it
@@ -803,7 +805,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
                         cell(a, b, c, d, `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`);
                     }
-                    if (cells) body.push(`<g${alpha('opacity', opacity)}>${cells}</g>`);
+                    if (cells) body.push(cells);
                 }
                 continue;
             }
@@ -1003,7 +1005,7 @@ export function svgParts(s: SVGScene): SVGParts {
             }
         }
         // (From the farthest, so that a ridge near the camera hides the ground behind it, as the depth buffer of the map does.)
-        if (ground.length) body.push(`<g${alpha('opacity', opacity)}>${ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join('')}</g>`);
+        if (ground.length) body.push(ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join(''));
         if (wide != null && lineKeys.size < 2 && (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion')) {
             const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide), mark = marks[marks.length - 1];
             for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipIds.get(it)})`, `url(#${wideClip(it)})`);

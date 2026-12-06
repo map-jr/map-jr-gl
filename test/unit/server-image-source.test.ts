@@ -24,8 +24,10 @@ test('a raster layer on an image source draws the image at its coordinates, and 
     const {svg, warnings} = await render({...base, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
     assert.deepEqual(warnings, []);
     assert.match(svg, /fill="#123456"/);
-    const m = /<image href="https:\/\/example\.com\/photo\.png" width="1" height="1" preserveAspectRatio="none" transform="matrix\(([^)]*)\)" opacity="0\.5"\/>/.exec(svg);
+    const m = /<image href="https:\/\/example\.com\/photo\.png" width="1" height="1" preserveAspectRatio="none" transform="matrix\(([^)]*)\)"\/>/.exec(svg);
     assert.ok(m, svg);
+    // (The raster-opacity is in the color matrix of the layer, #3358.)
+    assert.match(svg, /<feColorMatrix type="matrix" values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0.5 0"\/>/);
     // At zoom 2 the world is 2048 px wide: 20 degrees of longitude are 113.78 px, centered on the middle of the 400 by 300 view.
     const [a, b, c, d, e, f] = m[1].split(' ').map(Number);
     assert.ok(Math.abs(a - 113.78) < 0.02 && b === 0 && c === 0 && d > 113 && d < 116, m[1]);
