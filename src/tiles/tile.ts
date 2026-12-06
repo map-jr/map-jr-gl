@@ -203,7 +203,11 @@ export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; da
 export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean;
     /** A part that the tile could not use (the cut for the globe): the message of its failure. */ fault?: string }
 /** A raster tile as the SVG backend sees it: just somewhere to load the image from. */
-export interface TileImage { href: string }
+export interface TileImage {
+    href: string;
+    /** The place (x, y) and the size (width, height) of the image, in tiles: the server's hillshade reaches past the tile (#3210). */
+    cover?: [number, number, number, number];
+}
 
 function pushColor(out: number[], c: RGBA, alpha: number) {
     out.push(Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255), Math.round(c[3] * alpha * 255));
@@ -218,6 +222,13 @@ export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index
 /** The code of fill-extrusion-rounded-corner-distance, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
 export const corners: {code?: typeof import('./round-corners.ts')} = {};
 
+/** `parts.map(each).join(sep)` without the array of `map`: the arrays of `map` are packed or holey to V8 by whether the
+ * caller runs optimized, and `buildTile` left its optimized code at `join` when it met the other kind (#3361). */
+const mapJoin = (parts: string[], each: (part: string, i: number) => string, sep: string) => {
+    let out = '';
+    for (let i = 0; i < parts.length; i++) out += (i ? sep : '') + each(parts[i], i);
+    return out;
+};
 /**
  * Whether the map draws the icons of a symbol layer at zoom `zs` from the buffers of the tile (`IconBatch`), as far as
  * the layer decides: its icons have one anchor, offset, alignment and color, and no order. `batchedIcon` decides for each icon.
@@ -318,7 +329,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 // An image that is an SVG template: the name gets the value of each slot of the template, from `params` of
                 // the `image` expression, or else from the property of the feature that has the name of the slot.
                 // (`coalesce` gives several names: each one is made in this way.)
-                const icon = String(p.icon.eval(zs, f) ?? ''), iconName = icon.split(IMAGE_OR).map(n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n), templates, f.properties)).join(IMAGE_OR);
+                const icon = String(p.icon.eval(zs, f) ?? ''), iconName = mapJoin(icon.split(IMAGE_OR), n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n), templates, f.properties), IMAGE_OR);
                 // (The same for the images inside `format` text.)
                 if (templates && text.includes(IMAGE_OPEN)) text = text.replace(IMAGE_IN_TEXT, (_, n) => IMAGE_OPEN + variantName(n, templates, f.properties) + IMAGE_CLOSE);
                 if (!text && !iconName) continue;
@@ -326,7 +337,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (tt === 'uppercase' || tt === 'lowercase') {
                     // (Image names inside the text are left as they are.)
                     const change = (t: string) => tt === 'uppercase' ? t.toUpperCase() : t.toLowerCase();
-                    text = text.split(/(\uE000[^\uE001]*\uE001)/).map((part, i) => i % 2 ? part : change(part)).join('');
+                    text = mapJoin(text.split(/(\uE000[^\uE001]*\uE001)/), (part, i) => i % 2 ? part : change(part), '');
                 }
                 // An opacity or a size that is the same for the whole layer is found again when labels are placed, at the zoom
                 // of the map: a tile is shown at zooms other than its own. Only a value for each feature is kept here.
@@ -437,11 +448,20 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         // (With an image or a dasharray for each feature, a feature that the filter drops still gives its batch a place
         // in the order of the batches, and ends a run, see below: the layer then reads each feature, so that its batches
         // are the same.)
-        if (L.only && !byPattern && !byDash && features.length > 32) { const all = features; features = places(byValue, vl, L.only).map(i => all[i]); }
+        // (The arrays of features below are filled with `push`, not made by `map`: in optimized code `map` gives an array that
+        // V8 counts as holey, and the code below, optimized for the packed arrays of the tile, left its optimized code each
+        // time it met one, #3361.)
+        if (L.only && !byPattern && !byDash && features.length > 32) {
+            const all = features, at = places(byValue, vl, L.only);
+            features = [];
+            for (let i = 0; i < at.length; i++) features.push(all[at[i]]);
+        }
         if (sortKey) {
             const keyed: {f: (typeof features)[number]; key: number; i: number}[] = [];
             for (let i = 0; i < features.length; i++) keyed.push({f: features[i], key: +sortKey.eval(zs, features[i]) || 0, i});
-            features = keyed.sort((a, b) => a.key - b.key || a.i - b.i).map(k => k.f);
+            keyed.sort((a, b) => a.key - b.key || a.i - b.i);
+            features = [];
+            for (let i = 0; i < keyed.length; i++) features.push(keyed[i].f);
         }
         if (seedKey && kind === 'fill' && Object.values(L.paint).some(v => v.includes(seedKey))) features = features.flatMap(seedParts);
         // fill-pattern, line-pattern and fill-extrusion-pattern with a value for each feature: the features of each image
@@ -480,7 +500,10 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             // The numbers of `Batch.feat`: `line-blur` and `line-gap-width` of each feature, and the change to the next zoom
             // of the properties that depend on the zoom and the feature.
             const moves = (q: Prop) => z1 > zs && q.dd && q.zoom, line = L.type === 'line';
-            const nextProps = line ? [p.offset, p.blur, p.gap] : circle ? [p.strokeWidth, p.blur] : [], deltas = nextProps.map(q => moves(q) ? [] as number[] : null);
+            // (Array literals, not `map`, which gives packed or holey arrays to V8 by whether this runs optimized, #3361.)
+            const delta = (q: Prop) => moves(q) ? [] as number[] : null;
+            const nextProps = line ? [p.offset, p.blur, p.gap] : circle ? [p.strokeWidth, p.blur] : [];
+            const deltas = line ? [delta(p.offset), delta(p.blur), delta(p.gap)] : circle ? [delta(p.strokeWidth), delta(p.blur)] : [];
             const feats = line ? [p.blur.dd ? [] as number[] : null, p.gap.dd ? [] as number[] : null, ...deltas] : deltas;
             const dz = (i: number, now: number, lo = -Infinity) => deltas[i]?.push(Math.max(lo, nextProps[i].eval(z1, ctx.f)) - now);
             const stroke1: number[] | null = ddStroke && (moves(p.strokeColor) || moves(p.strokeOpacity)) ? [] : null;

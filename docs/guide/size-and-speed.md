@@ -31,6 +31,23 @@ building outlines, no small roads) make a page of 245 KB into one of 115 KB. The
 [Server rendering](server-rendering.md#export-an-svg-in-the-browser) gives an SVG of 428 KB in 0.8 s in Chromium and
 0.4 s in WebKit; Firefox and Safari on a device are not tested.
 
+The server render draws a [`hillshade` layer](../reference/server.md#hillshade) as one PNG image for each elevation
+tile, embedded in the SVG as base64. `simplify` of the layer is the size of a shaded pixel in pixels of the view. It is
+1 by default in `renderToSVG` and `renderToImage`, and 3 in `renderFirstView`, whose bytes are in the page.
+
+The table gives the sizes for a view of 1024 by 768 pixels of Innsbruck at zoom 10 (center [11.4, 47.25]):
+the style Liberty of OpenFreeMap with a `hillshade` layer of the terrain tiles of `demotiles.maplibre.org`, with
+`hillshade-shadow-color: '#473B24'`. The view has 20 elevation tiles.
+
+| `simplify` | The hillshade images | The SVG of `renderToSVG` |
+|---|---:|---:|
+| 1 (default of `renderToSVG` and `renderToImage`) | 2,488 KB | 3,117 KB |
+| 2 | 722 KB | 1,350 KB |
+| 3 (default of `renderFirstView`) | 351 KB | 980 KB |
+| 4 | 206 KB | 834 KB |
+
+`simplify: 1` gives the full detail of the elevation tiles.
+
 ## Speed in browsers
 
 <!-- speed:start -->
