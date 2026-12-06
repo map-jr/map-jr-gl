@@ -831,10 +831,13 @@ const {html, tiles, resources} = await renderFirstView({
   height: 500,
 });
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-const media = (ratio?: number) =>
-  ratio
-    ? ` media="${ratio > 1 ? '(min-resolution: 1.01dppx)' : '(max-resolution: 1dppx)'}"`
-    : '';
+const media = (ratio?: number) => {
+  if (!ratio) return '';
+  const query = ratio > 1
+    ? '(min-resolution: 1.01dppx)'
+    : '(max-resolution: 1dppx)';
+  return ` media="${query}"`;
+};
 const link = (r: {url: string; pixelRatio?: number}) =>
   '<link rel="preload" as="fetch" crossorigin="anonymous"' +
   ` href="${attr(r.url)}"${media(r.pixelRatio)}>`;

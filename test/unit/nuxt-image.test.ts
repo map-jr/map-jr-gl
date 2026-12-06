@@ -1,0 +1,35 @@
+// <MapJrImage> of the module for Nuxt, rendered on a server without Nuxt (#3395). Run with: pnpm test:unit (after pnpm build)
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createSSRApp, h} from 'vue';
+import {renderToString} from 'vue/server-renderer';
+
+/** The HTML of a server render of the component, and the errors that it printed. */
+async function render(file: string, props: Record<string, unknown>) {
+    const {MapJrImage} = await import(file);
+    const error = console.error, warn = console.warn, seen: string[] = [];
+    console.error = (...args: unknown[]) => { seen.push(args.join(' ')); };
+    console.warn = () => {};
+    try {
+        return {html: await renderToString(createSSRApp({render: () => h(MapJrImage, props)})), errors: seen};
+    } finally { console.error = error; console.warn = warn; }
+}
+
+test('the image has src and srcset of the route for each pixel ratio, and its alt (#3395)', async () => {
+    const {html} = await render('../../dist/nuxt-image.js', {mapStyle: 'https://example.com/style.json', initialView: {center: [7.44, 46.95], zoom: 13}, alt: 'Map of Bern', width: 400, height: 300});
+    const key = /src="\/_map-jr\/([0-9a-f]{16})\.jpg"/.exec(html)?.[1];
+    assert.ok(key, html);
+    assert.ok(html.includes(`srcset="/_map-jr/${key}.jpg 1x, /_map-jr/${key}-2x.jpg 2x"`), html);
+    assert.match(html, /alt="Map of Bern"/);
+    assert.match(html, /width="400" height="300"/);
+});
+
+test('without "alt", the development build prints the error E3395, and the production build prints none (#3395)', async () => {
+    const props = {mapStyle: 'https://example.com/style.json', initialView: {center: [0, 0], zoom: 1}};
+    const dev = await render('../../dist/nuxt-image.dev.js', props);
+    assert.ok(dev.errors.some(e => /^\[map-jr-gl\] E3395 <MapJrImage>: the image has no "alt"\./.test(e)), dev.errors.join('\n'));
+    // (Without Nuxt the server render has no registry either: E13395.)
+    assert.ok(dev.errors.some(e => /^\[map-jr-gl\] E13395 /.test(e)), dev.errors.join('\n'));
+    const production = await render('../../dist/nuxt-image.js', props);
+    assert.deepEqual(production.errors.filter(e => e.includes('[map-jr-gl]')), []);
+});

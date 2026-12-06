@@ -195,6 +195,9 @@ MapLibre GL JS started from Mapbox GL JS (version 1.13 and earlier, BSD-3-Clause
   order, with other names); the notice is in `THIRD-PARTY-LICENSES.md`.
 - [@mapbox/point-geometry](https://github.com/mapbox/point-geometry) (ISC, Mapbox): the `Point` class of the
   compat entry has the names and results of its methods. The code in this library is new.
+- [nuxt-og-image](https://github.com/nuxt-modules/og-image) (MIT): the idea of `<MapJrImage>` of the module for Nuxt,
+  a component whose image a route of the server renders and `nuxt generate` writes as a file. The code in this library is
+  new and copies no file of nuxt-og-image.
 - [maplibre-contour](https://github.com/onthegomap/maplibre-contour) (BSD-3-Clause): the form of the `thresholds`
   option of a contour source is the same as in this plugin. The code in this library is new.
 - Šavrič, Patterson and Jenny, "The Equal Earth map projection", International Journal of Geographical Information

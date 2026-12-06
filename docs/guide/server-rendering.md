@@ -506,6 +506,9 @@ await writeFile('manhattan.webp', image);
 The result also has `attribution`, the credits of the sources as a list of HTML strings, as `renderToSVG` returns it.
 The image does not draw them, so show them next to the image in the page or the email.
 
+In Nuxt, the component [`MapJrImage`](../reference/nuxt.md#static-images-mapjrimage) of the module puts such an image
+into a page with its attribution, and the server renders and keeps the image.
+
 On Cloudflare Workers, use the WebAssembly build `@takumi-rs/wasm`, and initialize it once for each instance of the
 Worker. Wrangler imports a `.wasm` file as a `WebAssembly.Module` with its default rules:
 

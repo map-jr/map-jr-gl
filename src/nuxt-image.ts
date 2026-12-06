@@ -1,0 +1,133 @@
+/**
+ * `<MapJrImage>` of the module for Nuxt (#3395): a static image of a map as an `<img>`, which the route `/_map-jr/<hash>`
+ * of the module renders on the server with `renderToImage`. The module registers the component; an application does
+ * not import this file.
+ *
+ * In a server render of a page, the component writes its options under their hash into the storage of Nitro (through
+ * the Nitro plugin, src/nuxt-image-server.ts), and the route renders only a hash that is there. The page gets the
+ * attribution of the sources as HTML under the image.
+ */
+declare const __DEV__: boolean;
+import {defineComponent, getCurrentInstance, h, onMounted, onServerPrefetch, shallowRef, toRaw, useSSRContext, watch, type PropType} from 'vue';
+import {mistake} from './page/mistakes.ts';
+import type {AttributionOptions, InitialView, MapDescription, ViewInput} from './page/host.ts';
+import {imageKey, imagePath, type ImageEntry} from './nuxt-image-key.ts';
+
+export type {ImageEntry};
+
+
+/**
+ * A static image of a map, which the server renders with `renderToImage` (`@map-jr/map-jr-gl/server`). It is an `<img>`
+ * with `srcset` in a `<figure>`, and the attribution of the sources is HTML in a `<figcaption>` under the image.
+ *
+ * ```vue
+ * <MapJrImage map-style="https://styles.map-jr.org/1/elevation-zero.json" :initial-view="{center: [7.44, 46.95], zoom: 13}" alt="Map of the old town of Bern" />
+ * ```
+ */
+export const MapJrImage = defineComponent({
+    name: 'MapJrImage',
+    props: {
+        /** The text of the image for screen readers and when the image does not load. Required. */
+        alt: {type: String, required: true},
+        /** The style, as `style` of the description. */
+        mapStyle: {type: [String, Object] as PropType<MapDescription['style']>, required: true},
+        /** The view, as `view` of the description. It takes the place of `initialView`. */
+        view: Object as PropType<ViewInput | null>,
+        /** The view, as `initialView` of the description: `center` and `zoom`, or `bounds`. */
+        initialView: Object as PropType<InitialView | null>,
+        /** As `sources` of the description. */
+        sources: Object as PropType<MapDescription['sources']>,
+        /** As `layers` of the description. */
+        layers: Array as PropType<MapDescription['layers']>,
+        /** As `terrain` of the description. */
+        terrain: {type: Object as PropType<MapDescription['terrain']>, default: undefined},
+        /** As `images` of the description. */
+        images: Object as PropType<MapDescription['images']>,
+        /** As `sprite` of the description. */
+        sprite: Array as PropType<MapDescription['sprite']>,
+        /** As `data` of the description. */
+        data: Object as PropType<MapDescription['data']>,
+        /** As `fonts` of the description. */
+        fonts: Object as PropType<MapDescription['fonts']>,
+        /** As `fontFamily` of the description. */
+        fontFamily: String as PropType<string | null>,
+        /** As `colorScheme` of the description. The server renders `'auto'` as `'light'`. */
+        colorScheme: String as PropType<MapDescription['colorScheme']>,
+        /** As `globalState` of the description. */
+        globalState: Object as PropType<MapDescription['globalState']>,
+        /** As `maxPitch` of the description. */
+        maxPitch: Number as PropType<number | null>,
+        /** As `padding` of the description. */
+        padding: [Number, Object] as PropType<MapDescription['padding']>,
+        /** As `renderWorldCopies` of the description. */
+        renderWorldCopies: {type: Boolean as PropType<boolean | null>, default: undefined},
+        /** As `maxBounds` of the description. */
+        maxBounds: [Array, Object] as unknown as PropType<MapDescription['maxBounds']>,
+        /** As `centerElevation` of the description. */
+        centerElevation: Number as PropType<number | null>,
+        /** `false` shows no attribution. `customAttribution` adds credits after those of the sources. */
+        attribution: {type: [Boolean, Object] as PropType<false | AttributionOptions | null>, default: undefined},
+        /** The width of the image in CSS pixels. @default 800 */
+        width: {type: Number, default: 800},
+        /** The height of the image in CSS pixels. @default 500 */
+        height: {type: Number, default: 500},
+        /** The format of the image. @default 'jpeg' */
+        format: {type: String as PropType<'jpeg' | 'png' | 'webp'>, default: 'jpeg'},
+        /** The quality of a `'jpeg'` or `'webp'` image. @default 75 */
+        quality: {type: Number, default: 75},
+        /** The pixel ratios of the images of `srcset`. The first one is `src`. @default [1, 2] */
+        pixelRatios: {type: Array as PropType<number[]>, default: () => [1, 2]},
+    },
+    setup(props) {
+        // E3395: A `<MapJrImage>` has no `alt`. The image is shown, and a screen reader has no text for it. Write what the map shows.
+        if (__DEV__ && !props.alt) console.error(mistake(3395));
+        const instance = getCurrentInstance();
+        const base = ((instance?.appContext.config.globalProperties as any)?.$config?.app?.baseURL as string | undefined ?? '/').replace(/\/$/, '');
+        const raw = (v: unknown) => v && typeof v === 'object' ? toRaw(v) : v;
+        const entry = (): ImageEntry => ({
+            description: {style: raw(props.mapStyle), view: raw(props.view), initialView: raw(props.initialView), sources: raw(props.sources), layers: raw(props.layers), terrain: raw(props.terrain),
+                images: raw(props.images), sprite: raw(props.sprite), data: raw(props.data), fonts: raw(props.fonts), fontFamily: props.fontFamily, colorScheme: props.colorScheme, globalState: raw(props.globalState),
+                maxPitch: props.maxPitch, padding: raw(props.padding), renderWorldCopies: props.renderWorldCopies, maxBounds: raw(props.maxBounds), centerElevation: props.centerElevation, attribution: raw(props.attribution)},
+            width: props.width, height: props.height, format: props.format, quality: props.quality, pixelRatios: [...props.pixelRatios],
+        });
+        // The attribution as HTML. On the server the Nitro plugin gives it. In the browser it is read from the page that the server
+        // rendered, so that hydration finds no difference, and else from the route (`/_map-jr/<hash>.json`).
+        const credits = shallowRef((instance?.vnode.el as HTMLElement | null)?.querySelector?.('figcaption')?.innerHTML ?? '');
+        // @ts-ignore: `import.meta.env` is Vite's, and it must stay written out in full for Vite to replace it
+        const server = !import.meta.env || import.meta.env.SSR;
+        if (server) {
+            const context = useSSRContext() as {event?: {context?: {mapJrImage?: {register(key: string, entry: ImageEntry): Promise<string[]>}}}} | undefined;
+            onServerPrefetch(async () => {
+                const image = context?.event?.context?.mapJrImage;
+                // E13395: A server render of `<MapJrImage>` without the module for Nuxt, which keeps the registry of the images: the
+                // `<img>` points at a route that the server does not have.
+                if (!image) { if (__DEV__) console.error(mistake(13395)); return; }
+                const e = entry();
+                credits.value = (await image.register(imageKey(e), e)).join(' | ');
+            });
+        } else {
+            let asked = '';
+            const ask = async (key: string) => {
+                asked = key;
+                const res = await fetch(`${base}/_map-jr/${key}.json`).catch(() => undefined);
+                const json = res?.ok ? await res.json().catch(() => undefined) : undefined;
+                // (A newer key replaced this one while the request ran.)
+                if (asked === key) credits.value = Array.isArray(json?.attribution) ? json.attribution.join(' | ') : '';
+            };
+            onMounted(() => {
+                const first = imageKey(entry());
+                if (!instance?.vnode.el?.querySelector?.('img')?.getAttribute('src')?.includes(first)) ask(first);
+                else asked = first;
+            });
+            watch(() => imageKey(entry()), key => { if (key !== asked) ask(key); });
+        }
+        return () => {
+            const e = entry(), key = imageKey(e), url = (r: number) => base + imagePath(key, e.format, r);
+            return h('figure', {class: 'map-jr-image', style: 'margin:0'}, [
+                h('img', {src: url(e.pixelRatios[0] ?? 1), srcset: e.pixelRatios.map(r => `${url(r)} ${r}x`).join(', '), width: e.width, height: e.height, alt: props.alt, decoding: 'async', style: 'display:block;max-width:100%;height:auto'}),
+                // (The HTML comes from the Nitro plugin, which keeps only text and links of http and https; src/server/credits.ts.)
+                credits.value ? h('figcaption', {class: 'map-jr-image-attribution', style: 'font:11px/1.4 sans-serif;color:#555;padding:2px 0', innerHTML: credits.value}) : null,
+            ]);
+        };
+    },
+});

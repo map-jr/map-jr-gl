@@ -1,0 +1,113 @@
+/**
+ * The Nitro plugin of `<MapJrImage>` (#3395). The module for Nuxt (src/nuxt.ts) adds it to the server. It gives each request
+ * `event.context.mapJrImage`, through which the component registers its options in a server render, and it has what the
+ * route `/_map-jr/<hash>` (src/nuxt-image-route.ts) does.
+ *
+ * The registry is the storage `map-jr-image` of Nitro: under the hash, the options of the image and its attribution, and
+ * under `<hash>:<ratio>`, the bytes of each image that the route rendered.
+ */
+import {imagePath, type ImageEntry} from './nuxt-image-key.ts';
+import {cleanCredits} from './server/credits.ts';
+// @ts-ignore: the virtual module `#imports` of Nitro, in the server of the application
+import {appendResponseHeader, createError, getRequestHeader, setResponseHeader, useStorage} from '#imports';
+
+interface Saved extends ImageEntry { credits?: string[] }
+const STORAGE = 'map-jr-image';
+// (The fields of `firstViewOptions` that `renderToImage` does not read.)
+const NOT_IMAGE = ['attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
+
+// One image render at a time in a process, because each render that runs beside another adds about 60 MB (the section
+// "Memory" of docs/guide/server-rendering.md). The queue holds no state of a map.
+let queue: Promise<unknown> = Promise.resolve();
+const oneAtATime = <T>(render: () => Promise<T>): Promise<T> => {
+    const run = queue.then(render, render);
+    queue = run.catch(() => {});
+    return run;
+};
+
+/** The options of `renderToImage` for the description of an entry, without the rasterizer and the pixel ratio. */
+async function imageOptions(entry: Saved) {
+    // @ts-ignore: the package refers to itself, which the type check of this project does not resolve
+    const server = await import('@map-jr/map-jr-gl/server') as typeof import('./server.ts');
+    const o = server.firstViewOptions(entry.description as unknown as import('./page/host.ts').MapDescription, {width: entry.width, height: entry.height}) as unknown as Record<string, unknown>;
+    for (const key of NOT_IMAGE) delete o[key];
+    return {server, options: o as unknown as import('./server.ts').RenderOptions};
+}
+
+/** The credits for a page: those of the sources, cleaned, then `customAttribution`. `attribution: false` has none. */
+function pageCredits(entry: Saved, sources: string[]) {
+    const a = entry.description.attribution as false | AttributionOptions | undefined;
+    if (a === false) return [];
+    return [...new Set([...sources, ...[a?.customAttribution ?? []].flat()].map(c => cleanCredits(c.trim())).filter(Boolean))];
+}
+type AttributionOptions = import('./page/host.ts').AttributionOptions;
+
+/** The credits of an entry. A server render of the SVG finds those of the sources once, and the storage keeps them. */
+async function credits(key: string, entry: Saved): Promise<string[]> {
+    if (entry.credits) return entry.credits;
+    if (entry.description.attribution === false) return [];
+    try {
+        const {server, options} = await imageOptions(entry);
+        entry.credits = pageCredits(entry, (await server.renderToSVG(options)).attribution);
+        await useStorage(STORAGE).setItem(key, entry);
+        return entry.credits;
+    } catch (cause) {
+        // E23395: The server renders the SVG of a `<MapJrImage>` once to find the credits of its sources, and that render failed, for
+        // example because the style did not load. The page shows the image without the credits, and the next server render of the page
+        // tries again. The cause says what failed.
+        console.error(`[map-jr-gl] E23395 <MapJrImage>: the server render of the attribution failed, so the page shows the image without it. The cause: ${(cause as Error)?.message ?? cause}`);
+        return [];
+    }
+}
+
+/** Writes the options of an image into the registry, and returns its attribution as HTML. In `nuxt generate`, the image files are prerendered too. */
+async function register(event: any, key: string, entry: ImageEntry): Promise<string[]> {
+    const storage = useStorage(STORAGE);
+    let saved = await storage.getItem(key) as Saved | null;
+    if (!saved) await storage.setItem(key, saved = entry);
+    // (The prerenderer of Nitro sends this header with each request, and it reads the same header of the response for more routes,
+    // as `prerenderRoutes()` of Nuxt writes it.)
+    if (getRequestHeader(event, 'x-nitro-prerender')) {
+        const paths = [...saved.pixelRatios.map(r => imagePath(key, saved!.format, r)), `/_map-jr/${key}.json`];
+        appendResponseHeader(event, 'x-nitro-prerender', paths.map(encodeURIComponent).join(', '));
+    }
+    return credits(key, saved);
+}
+
+/** The route `/_map-jr/<hash>.<ext>`, `/_map-jr/<hash>-<ratio>x.<ext>` and `/_map-jr/<hash>.json`: only a hash that a page registered. */
+async function serve(event: any) {
+    const m = /^([0-9a-f]{16})(?:-(\d+(?:\.\d+)?)x)?\.(jpg|png|webp|json)$/.exec(String(event.path).split('?')[0].split('/').pop()!);
+    const storage = useStorage(STORAGE), key = m?.[1], entry = key && await storage.getItem(key) as Saved | null;
+    const ratio = Number(m?.[2] ?? 1), json = m?.[3] === 'json';
+    if (!entry || !json && (imagePath(key!, entry.format, ratio) !== `/_map-jr/${m![0]}` || !entry.pixelRatios.includes(ratio))) {
+        throw createError({statusCode: 404, statusMessage: 'Not Found'});
+    }
+    if (json) return {attribution: await credits(key!, entry)};
+    const id = `${key}:${ratio}`;
+    let image = await storage.getItemRaw(id) as Uint8Array | ArrayBuffer | null;
+    if (!image) image = await oneAtATime(async () => {
+        // (Another request rendered it while this one waited.)
+        const done = await storage.getItemRaw(id) as Uint8Array | null;
+        if (done) return done;
+        const {server, options} = await imageOptions(entry);
+        // @ts-ignore: the virtual module of src/nuxt.ts, which rejects with E3392 when the build of Takumi is not installed
+        const {getRasteriser} = await import('#map-jr-gl/image-rasteriser');
+        const made = await server.renderToImage({...options, format: entry.format, quality: entry.quality, pixelRatio: ratio, rasteriser: await getRasteriser()});
+        await storage.setItemRaw(id, made.image);
+        if (!entry.credits) await storage.setItem(key!, {...entry, credits: pageCredits(entry, made.attribution)});
+        return made.image;
+    });
+    setResponseHeader(event, 'content-type', 'image/' + entry.format);
+    setResponseHeader(event, 'cache-control', 'public, max-age=86400');
+    return image instanceof ArrayBuffer ? new Uint8Array(image) : image;
+}
+
+/**
+ * The plugin: each request gets the function that registers an image, for the component, and the function of the route.
+ * (The route reaches this file through the request, so that the server code is one file and the route has no chunk to share.)
+ */
+export default function mapJrImagePlugin(nitroApp: any) {
+    nitroApp.hooks.hook('request', (event: any) => {
+        event.context.mapJrImage = {register: (key: string, entry: ImageEntry) => register(event, key, entry), serve: () => serve(event)};
+    });
+}
