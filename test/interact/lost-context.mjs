@@ -5,13 +5,13 @@ import {noWorkerRender} from '../launch.mjs';
 
 export default async function lostContext({page, mode, workerCan}) {
     // A lost WebGL context (phones take it away to save memory): the map starts again with the same view and data,
-    // and a camera at rest stays at rest.
+    // and a camera at rest stays at rest. The map of the demo page is a compat map, so resize() before webglcontextrestored fires
+    // movestart and moveend once (#3159); the new engine's own report of the camera adds none (#3012).
     // The context can only be reached from the page when the engine is on the main thread.
     if (mode === 'main') {
         const lost = await page.evaluate(async () => {
             const m = window.map, before = m.getCanvas(), c = m.getCenter(), z = m.getZoom(), events = [];
             m.on('webglcontextlost', () => events.push('lost')); m.on('webglcontextrestored', () => events.push('restored'));
-            // (The camera does not move: the new engine's first report of it is no movement, #3012.)
             m.on('movestart', () => events.push('movestart')); m.on('moveend', () => events.push('moveend'));
             before.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
             for (let i = 0; i < 100 && !events.includes('restored'); i++) await new Promise(r => setTimeout(r, 100));
@@ -19,7 +19,21 @@ export default async function lostContext({page, mode, workerCan}) {
             const found = await m.queryRenderedFeatures();
             return {events, newCanvas: m.getCanvas() !== before && m.getCanvas().isConnected, same: Math.abs(m.getCenter().lng - c.lng) < 1e-9 && m.getZoom() === z, features: found.length, loaded: m.areTilesLoaded()};
         });
-        check(`[${mode}] a lost WebGL context: the map starts again on a new canvas with the same view, and fires no movestart or moveend (#3012)`, lost.events.join() === 'lost,restored' && lost.newCanvas && lost.same && lost.features > 100, JSON.stringify(lost));
+        check(`[${mode}] a lost WebGL context: the map starts again on a new canvas with the same view, and fires movestart and moveend once, from resize() (#3012, #3159)`, lost.events.join() === 'lost,movestart,moveend,restored' && lost.newCanvas && lost.same && lost.features > 100, JSON.stringify(lost));
+        // The compat entry calls resize() before webglcontextrestored, as MapLibre GL JS does (#3159).
+        const compat = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, center: [0, 0], zoom: 2, attributionControl: false, renderer: 'main'});
+            await new Promise(r => m.once('load', r));
+            const events = [];
+            for (const type of ['webglcontextlost', 'webglcontextrestored', 'movestart', 'move', 'resize', 'moveend']) m.on(type, () => events.push(type));
+            m.getCanvas().getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+            for (let i = 0; i < 100 && !events.includes('webglcontextrestored'); i++) await new Promise(r => setTimeout(r, 100));
+            m.remove(); el.remove();
+            return events;
+        });
+        check(`[${mode}] a lost WebGL context, compat entry: movestart, move, resize and moveend fire before webglcontextrestored (#3159)`, compat.join() === 'webglcontextlost,movestart,move,resize,moveend,webglcontextrestored', compat.join());
     }
 
     // A lost WebGL context during an `easeTo`: the new engine runs the animation for the time that is left, so the camera

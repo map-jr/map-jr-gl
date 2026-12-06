@@ -635,10 +635,13 @@ export class Map {
             this.templates.clear(); // (as after a fall back; #882)
             for (const [name, [source, options]] of this.imageInputs) await this.putImage(name, source, options);
             for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
-            if (!quiet) this.fire('webglcontextrestored');
+            if (!quiet) this.contextRestored();
             if (__DEV__) this.note('restart() ended', {renderer: this.renderer, drew: this.drew});
         } catch (error) { if (__DEV__) this.note('restart() failed', String(error)); if (quiet) this.drop('could not move to the main thread'); this.fire('error', {error}); } finally { this.restarting = false; }
     }
+
+    /** @internal Fires `webglcontextrestored` when a restart for a lost context has ended. The compat entry resizes first, as MapLibre GL JS does (#3159). */
+    protected contextRestored() { this.fire('webglcontextrestored'); }
 
     /**
      * @internal Moves the engine of a map that draws in a worker to this thread, as `restart` does after a lost context

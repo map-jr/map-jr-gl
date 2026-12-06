@@ -562,8 +562,8 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ### The move events of a lost WebGL context
 
-- **MapLibre GL JS:** At `webglcontextrestored` a map at rest fires `movestart`, `move`, `resize` and `moveend` before `webglcontextrestored`, because the handler calls `resize()`.
-- **This library:** A map at rest fires none of these events for the restart. An ease that runs at the loss fires one `moveend` at its end, as in MapLibre GL JS.
+- **MapLibre GL JS:** At `webglcontextrestored` the handler calls `resize()`, so a map at rest fires `movestart`, `move`, `resize` and `moveend` before `webglcontextrestored`, and a map that moves fires `resize`.
+- **This library:** The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) calls `resize()` before `webglcontextrestored` in the same way. The main API (`@map-jr/map-jr-gl`) fires only `webglcontextrestored`, and a map at rest fires no `movestart` or `moveend` for the restart. An ease that runs at the loss fires one `moveend` at its end, as in MapLibre GL JS.
 
 ### A query and `remove()`
 
