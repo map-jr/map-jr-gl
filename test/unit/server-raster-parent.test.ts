@@ -33,7 +33,9 @@ test('raster-opacity is on the group of the layer, and the tiles are opaque in i
     assert.match(await render({'raster-opacity': 0.5}, {pitch: 50}), /<g data-layer="r" opacity="0.5">/);
 });
 
-test('embedded tiles and tiles at minzoom get no parent', async () => {
+test('embedded tiles, tiles at minzoom and a tilted view get no parent', async () => {
+    const tilted = await render({}, {pitch: 50});
+    assert.equal(new Set(hrefs(tilted).map(t => t[0])).size, 1, tilted);
     const inline = hrefs(await render({}, {inlineImages: true}));
     assert.equal(inline.length, 0);
     const svg = await render({}, {}, 6);

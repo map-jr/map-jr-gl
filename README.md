@@ -78,7 +78,7 @@ Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/mapl
 | Example pages of the MapLibre documentation | 138 of 142 | — | 97.2% | [Example pages](docs/ecosystem.md#the-example-pages-of-maplibre-gl-js) |
 | MapLibre render tests, the same | 1611 of 1758 | 1758 of 1758 | 91.6% | [Render tests](docs/development.md#render-tests) |
 | MapLibre render tests, the same or near | 1755 of 1758 | 1758 of 1758 | 99.8% | [Render tests](docs/development.md#render-tests) |
-| Server render compared with the map | 742 of 984 | — | 75.4% | [Server render compared with the map](docs/reference/server.md#server-render-compared-with-the-map) |
+| Server render compared with the map | 743 of 984 | — | 75.5% | [Server render compared with the map](docs/reference/server.md#server-render-compared-with-the-map) |
 
 The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also passes, and the text "N more" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the exceptions that `test/conformance/spec.mjs` lists.
 

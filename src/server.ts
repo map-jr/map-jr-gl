@@ -632,8 +632,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // A linked raster tile can fail in the browser, where the map draws the parent tile in its place. The parent one zoom
         // lower is drawn under its linked children, one image for each parent, clipped to the box of its children, and the
         // browser shows it where a child does not load (#3319). The server requests neither. (Tiles that the server reads have
-        // the fallback of #3318 above.) Not on 3D terrain or the globe, where each tile is a hundred triangles or more.
-        if (src.type === 'raster' && !tr.heightAt && !tr.globeness) {
+        // the fallback of #3318 above.) Not in a tilted view, on 3D terrain or on the globe, where a tile is drawn in triangles,
+        // each of which a rasterizer decodes the image for (#3347), and the triangles of a parent are coarser than those of a tile.
+        if (src.type === 'raster' && !tr.pitch && !tr.heightAt && !tr.globeness) {
             const parents = new Map<string, RenderItem<TileImage>>(), h = EXTENT / 2;
             for (const it of list) {
                 const {z, x, y, w} = it.id;
