@@ -302,14 +302,14 @@ for (const {name, entry} of workerParts) {
 // The default build. The page loads map-jr-gl.js, which is small; it finds map-jr-gl-worker.js beside itself, and the
 // engine for main-thread rendering is a separate chunk that is only fetched if that path is taken.
 const esm = (input, extra = {}) => ({
-    rollupOptions: {input, external: ['vue', 'react', 'react-dom', '@nuxt/kit', '@map-jr/map-jr-gl/server'], preserveEntrySignatures: 'strict', output: {format: 'es', entryFileNames: '[name].js', chunkFileNames: 'map-jr-gl-[name]-[hash].js',
+    rollupOptions: {input, external: ['vue', 'react', 'react-dom', '@nuxt/kit', '@map-jr/map-jr-gl/server', /^node:/, /^@takumi-rs\//], preserveEntrySignatures: 'strict', output: {format: 'es', entryFileNames: '[name].js', chunkFileNames: 'map-jr-gl-[name]-[hash].js',
         // (The map and the styles of its controls are always loaded together: one file is smaller after gzip than two.)
         ...(extra.codeSplitting === false ? {} : {manualChunks: id => /^(map|controls|lnglat|markers|overlays)\.ts$/.test(srcBase(id)) ? 'map' : undefined}), ...extra}},
 });
 // Two entries in one build, so that they share their chunks: the main entry (the new API) and the entry that is a
 // replacement for MapLibre GL JS.
 // (The adapters for the frameworks are entries of the same build: they use the main entry's files. The framework itself is not in them.)
-const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', controls: 'src/control-specs.ts'};
+const entries = {'map-jr-gl': 'src/index.ts', 'map-jr-gl-maplibre-compat': 'src/maplibre-compat.ts', vue: 'src/vue.ts', react: 'src/react.ts', svelte: 'src/svelte.ts', element: 'src/element.ts', nuxt: 'src/nuxt.ts', 'nuxt-rasteriser-node': 'src/nuxt-rasteriser-node.ts', 'nuxt-rasteriser-wasm': 'src/nuxt-rasteriser-wasm.ts', controls: 'src/control-specs.ts'};
 // (The production files keep the code of each message and its link, and not its text: scripts/message-codes.mjs, #2148.)
 await run(esm(entries), undefined, [messageCodes, controlCss, noColorsOnPage]);
 // The development build of the same entries (`<name>.dev.js`, the `development` condition of package.json). It differs

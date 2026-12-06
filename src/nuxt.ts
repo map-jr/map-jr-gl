@@ -10,6 +10,13 @@
  */
 // @ts-ignore: the kit of Nuxt comes with the application, it is not a dependency of this library
 import {addComponent, addImports, defineNuxtModule} from '@nuxt/kit';
+// (The module runs in Node.js, and the types of Node.js are not in the tsconfig of the library.)
+// @ts-ignore
+import {createRequire} from 'node:module';
+// @ts-ignore
+import {dirname, join} from 'node:path';
+// @ts-ignore
+import {fileURLToPath} from 'node:url';
 
 // (The type is written out, so that the declaration of this file does not need the types of Nuxt: with them installed,
 // the compiler writes a declaration that names types it does not import.)
@@ -27,6 +34,48 @@ const nuxtModule: any = defineNuxtModule({
         for (const name of ['MapJr', 'MapOverlay', 'MapImage']) addComponent({name, export: name, filePath: vue});
         addImports(['useMapJr', 'useMapInstance', 'useMapFeatures', 'useMapSource'].map(name => ({name, from: vue})));
         addImports(['navigation', 'scale', 'fullscreen', 'geolocate', 'terrain', 'globe', 'colorScheme', 'styles', 'custom'].map(name => ({name, as: name + 'Control', from: controls})));
+
+        // The rasterizer of renderToImage for server code (#3392).
+        addRasteriser(nuxt);
     },
 });
 export default nuxtModule;
+
+/** The module that server code imports the rasterizer from: `import {getRasteriser} from '#map-jr-gl/rasteriser'`. */
+const RASTERISER = '#map-jr-gl/rasteriser';
+const here = dirname(fileURLToPath(import.meta.url));
+
+function addRasteriser(nuxt: any) {
+    nuxt.hook('nitro:config', (config: any) => {
+        // (A module of Nitro runs for each Nitro of the build, also for the one that prerenders the pages of `nuxt generate`,
+        // so each Nitro chooses the build of Takumi for its own preset.)
+        (config.modules ||= []).push(rasteriserForPreset);
+        // (Both files have the same types.)
+        const paths = (((config.typescript ||= {}).tsConfig ||= {}).compilerOptions ||= {}).paths ||= {};
+        paths[RASTERISER] = [join(here, 'types/nuxt-rasteriser-node.d.ts')];
+    });
+}
+
+/**
+ * Points `#map-jr-gl/rasteriser` at the build of Takumi for the preset of `nitro`. A preset without Node.js (`node: false`
+ * in Nitro: Cloudflare, Vercel Edge, Netlify Edge, Deno Deploy) takes `@takumi-rs/wasm`, and every other preset takes
+ * `@takumi-rs/core`. An application that does not import the module needs neither package.
+ */
+function rasteriserForPreset(nitro: any) {
+    const edge = nitro.options.node === false;
+    const [takumiPackage, file] = edge ? ['@takumi-rs/wasm', 'nuxt-rasteriser-wasm.js'] : ['@takumi-rs/core', 'nuxt-rasteriser-node.js'];
+    // (unwasm, the plugin of Nitro for WebAssembly, loads the `.wasm` file of Takumi as a WebAssembly.Module.)
+    if (edge) nitro.options.experimental.wasm = true;
+    // (A function: Nitro calls it only when server code imports the module, so the check below runs only then.)
+    nitro.options.virtual[RASTERISER] = () => {
+        try {
+            createRequire(join(here, file)).resolve(takumiPackage);
+        } catch {
+            // E3392: Server code imports `#map-jr-gl/rasteriser`, and the build of Takumi for the Nitro preset is not
+            // installed. A preset for an edge runtime needs `@takumi-rs/wasm`, and any other preset, `nuxt dev` and the
+            // prerendering of routes need `@takumi-rs/core`. Install the package that the message names, version 2.20 or later.
+            throw new Error(`[map-jr-gl] E3392 #map-jr-gl/rasteriser: the Nitro preset "${nitro.options.preset}" needs the package ${takumiPackage}, and it is not installed. Install it: npm install ${takumiPackage}`);
+        }
+        return `export {getRasteriser} from ${JSON.stringify(join(here, file))};`;
+    };
+}

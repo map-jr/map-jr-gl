@@ -98,6 +98,56 @@ const map = shallowRef(null);
 
 Without a `hydrate-*` prop, the template ref on `LazyMapJr` holds [the members of `MapJr`](vue.md#the-template-ref).
 
+## Images on the server: `#map-jr-gl/rasteriser`
+
+The module gives the server code of the application the rasterizer that
+[`renderToImage`](server.md#rendertoimage) needs. Import `getRasteriser` from `#map-jr-gl/rasteriser` in a file of
+`server/`:
+
+```ts
+// server/routes/manhattan.jpg.ts
+import {renderToImage} from '@map-jr/map-jr-gl/server';
+import {getRasteriser} from '#map-jr-gl/rasteriser';
+
+export default defineEventHandler(async event => {
+  const {image, contentType} = await renderToImage({
+    style: 'https://styles.map-jr.org/1/elevation-zero.json',
+    center: [-74.0065, 40.7085],
+    zoom: 14.3,
+    width: 800,
+    height: 500,
+    rasteriser: await getRasteriser(),
+  });
+  setResponseHeader(event, 'content-type', contentType);
+  return image;
+});
+```
+
+`getRasteriser()` returns a promise of a `Renderer` of Takumi. The first call creates it, and later calls return the
+same one: a Node.js server has one, and a Worker has one for each instance. The module chooses the build of Takumi by
+the Nitro preset, and the application installs that package. Both packages are optional peer dependencies of
+`@map-jr/map-jr-gl`, version 2.20 or later.
+
+| Nitro preset | Package |
+|---|---|
+| A preset for an edge runtime: `cloudflare-module`, `cloudflare-pages`, `cloudflare-durable`, `vercel-edge`, `netlify-edge`, `deno-deploy` | `@takumi-rs/wasm` |
+| Any other preset (`node-server`, `vercel`, `netlify`, `bun` and others), `nuxt dev`, and the prerendering of routes (`nuxt generate`) | `@takumi-rs/core` |
+
+```sh
+npm install @takumi-rs/core
+```
+
+- With an edge preset, the module turns on the support of Nitro for WebAssembly (`nitro.experimental.wasm`). The
+  WebAssembly file of Takumi then counts toward the size limit of the Worker.
+- With `@takumi-rs/wasm`, use `format: 'jpeg'` or `'png'`: see [Create an image](../guide/server-rendering.md#create-an-image).
+- When server code imports `#map-jr-gl/rasteriser` and the package for the preset is not installed, the build stops with
+  the error [E3392](messages.md#e3392), which names the package. An application that does not import
+  `#map-jr-gl/rasteriser` needs neither package.
+- An application whose routes are prerendered and also served by an edge preset needs both packages, because the
+  prerendering runs in Node.js.
+- The module adds the types of `#map-jr-gl/rasteriser` to the TypeScript configuration of the server
+  (`.nuxt/tsconfig.server.json`).
+
 ## Replace `MapJr` in a component test
 
 A test environment such as happy-dom or jsdom has no WebGL, so a component test replaces `MapJr` with a stub. The
@@ -149,4 +199,5 @@ Vitest without Nuxt, the `vi.mock` call is the same, and `mount` of `@vue/test-u
 
 - [Vue](vue.md) for the props, events and slots of the components.
 - [The `ssr` prop of `<MapJr>`](server.md#the-ssr-prop-of-mapjr) for the first view from the server.
+- [Create an image](../guide/server-rendering.md#create-an-image) for `renderToImage` outside Nuxt.
 - [Controls](../guide/controls.md) for the options of each control.
