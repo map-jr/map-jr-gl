@@ -224,3 +224,46 @@ test('translucent fill features that overlap have a path each on the globe, and 
     assert.ok(pts.length > 40, `${pts.length} points`);
     assert.deepEqual(pts.filter(p => Math.hypot(p[0] - cx, p[1] - cy) > r + 1), [], 'points outside the horizon');
 });
+
+/** The rings of path data (absolute `M` and `L`, relative `h`, `v` and `l`), times `k`. */
+function rings(d: string, k: number): number[][][] {
+    const out: number[][][] = [];
+    let x = 0, y = 0;
+    for (const [, c, a] of d.matchAll(/([MLhvlz])([^MLhvlz]*)/g)) {
+        const n = a.trim().split(/[ ,]+/).filter(Boolean).map(Number);
+        if (c === 'z') continue;
+        for (let i = 0; i < Math.max(1, n.length / (c === 'h' || c === 'v' ? 1 : 2)); i++) {
+            if (c === 'M' || c === 'L') [x, y] = n.slice(i * 2); else if (c === 'h') x += n[i]; else if (c === 'v') y += n[i]; else { x += n[i * 2]; y += n[i * 2 + 1]; }
+            if (c === 'M' && !i) out.push([]);
+            out.at(-1)!.push([x * k, y * k]);
+        }
+    }
+    return out;
+}
+/** The winding number of the rings about the point `p` (the rule `nonzero` of a fill and of a clip). */
+function winding(rs: number[][][], [px, py]: number[]): number {
+    let w = 0;
+    for (const r of rs) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+        const [ax, ay] = r[j], [bx, by] = r[i], s = (bx - ax) * (py - ay) - (px - ax) * (by - ay);
+        if (ay <= py && by > py && s > 0) w++; else if (ay > py && by <= py && s < 0) w--;
+    }
+    return w;
+}
+
+test('a fill that reaches the north pole covers the cap of the pole and the area around it on a globe of zoom 0 (#3366)', async () => {
+    const s = style('globe', [{type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: box(-180, 70, 180, 90)}}]);
+    s.layers[1].paint['fill-color'] = '#00f';
+    const {svg} = await renderToSVG({style: s, center: [0, 90], zoom: 0, width: 400, height: 400});
+    // (The group of each tile has a scale and a clip in its units, and paths of the fill in its units.)
+    const part = svg.slice(svg.indexOf('data-layer="land"')), groups = [...part.slice(0, part.indexOf('</g></g>') + 8).matchAll(/<g transform="matrix\(([\d.]+) 0 0 [\d.]+ 0 0\)" clip-path="url\(#(\w+)\)">(.*?)<\/g>/g)];
+    assert.ok(groups.length, 'a group of the layer');
+    // The pole is in the middle of the view, and 80° of latitude about 160 px from it (the globe is 944 px in radius here).
+    const R = 512 / (2 * Math.PI * Math.cos(85.051129 * Math.PI / 180)), d = R * Math.sin(10 * Math.PI / 180);
+    for (const [name, p] of [['the pole', [200, 200]], ['80° N 0°', [200, 200 + d]], ['80° N 180°', [200, 200 - d]], ['80° N 90° E', [200 + d, 200]], ['80° N 90° W', [200 - d, 200]]] as const) {
+        const hit = groups.some(([, scale, clip, inner]) => {
+            const clipD = new RegExp(`<clipPath id="${clip}"><path d="([^"]*)"`).exec(svg)![1], paths = [...inner.matchAll(/<path fill="#0000ff" d="([^"]*)"/g)].map(m => m[1]);
+            return winding(rings(clipD, +scale), p) !== 0 && paths.some(dd => winding(rings(dd, +scale), p) !== 0);
+        });
+        assert.ok(hit, `${name} (${p.map(Math.round)}) is filled`);
+    }
+});
