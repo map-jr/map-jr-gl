@@ -178,9 +178,9 @@ function scatter(r: number[], r0: number[], s: number[]): number[] {
 
 /**
  * The atmosphere around the globe, as `drawHalo` of globe.ts draws it over the map: only for a style with a `sky`, with
- * the blend of `atmosphere-blend`. The SVG has it as a radial gradient over the outline of the globe, whose colors are
- * those of the map at 8 directions from the middle of the globe, averaged, so the side of the sun is not lighter.
- * Returns the gradient for <defs> and the shape, or nothing.
+ * the blend of `atmosphere-blend`. The SVG has it as radial gradients over the outline of the globe, whose colors are
+ * those of the map at 8 directions from the middle of the globe, averaged on each side of the edge of the light.
+ * Returns the definitions for <defs> and the shapes, or nothing.
  */
 export function halo(tr: Transform, sky: Sky | undefined, light: Light | undefined, id: string): [string, string] | undefined {
     if (!sky || !tr.globeness) return;
@@ -197,15 +197,40 @@ export function halo(tr: Transform, sky: Sky | undefined, light: Light | undefin
     if (ring.some(c => c[2] < H.near)) return;
     const outline = H.front(ring, true)[0], xs = outline.filter((_, i) => !(i & 1)), ys = outline.filter((_, i) => i & 1);
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, rx = (Math.max(...xs) - cx) * 1.1, ry = (Math.max(...ys) - cy) * 1.1;
-    let stops = '';
-    for (const at of [0, 0.4, 0.6, 0.72, 0.8, 0.85, 0.88, 0.9, 0.91, 0.92, 0.93, 0.94, 0.96, 0.98, 1]) {
-        const c = [0, 0, 0, 0];
-        for (let k = 0; k < 8; k++) {
-            const px = cx + rx * at * Math.cos(k * Math.PI / 4), py = cy + ry * at * Math.sin(k * Math.PI / 4), r = [0, 1, 2].map(i => R[i] * px + R[3 + i] * py + R[6 + i]), l = Math.hypot(...r);
-            scatter(r.map(v => v / l), cam, s).forEach((v, i) => c[i] += v / 8);
+    /** The color of the atmosphere of the map at the screen point x, y (premultiplied r, g, b and alpha, before the blend). */
+    const air = (px: number, py: number) => { const r = [0, 1, 2].map(i => R[i] * px + R[3 + i] * py + R[6 + i]), l = Math.hypot(...r); return scatter(r.map(v => v / l), cam, s); };
+    const pt = (t: number, ph: number) => air(cx + rx * t * Math.cos(ph), cy + ry * t * Math.sin(ph));
+    // The side of the sun is lighter, and the light of the map ends at a sharp edge across the globe (#3364): the
+    // direction of the sun on the screen (the light of 8 points near the outline), and the edge along it, where the light
+    // inside the globe first reaches half of that at 0.5 of the radius on the side of the sun.
+    const lum = (c: number[]) => Math.max(c[0], c[1], c[2]);
+    let dx = 0, dy = 0, t0 = 2;
+    for (let k = 0; k < 8; k++) { const w = lum(pt(0.85, k * Math.PI / 4)); dx += w * Math.cos(k * Math.PI / 4); dy += w * Math.sin(k * Math.PI / 4); }
+    const ph = Math.atan2(dy, dx), half = lum(pt(0.5, ph)) / 2;
+    for (let i = -16, prev = lum(pt(-0.85, ph)); i <= 17 && half > 0.01 && prev < half; i++) { const v = lum(pt(i / 20, ph)); if (v >= half) t0 = (i - 1 + (half - prev) / (v - prev)) / 20; prev = v; }
+    // The map adds the color of the atmosphere (premultiplied, often above its alpha) to the map times 1 - alpha (#3364),
+    // which one gradient cannot do: a black gradient with the alpha darkens the map, and a second one adds the color
+    // with `plus-lighter` (its stops have the color divided by its largest channel and that channel as the opacity).
+    // Each side of the edge has its own two gradients, from the points of the side, and a clip of the half plane.
+    const stop = (at: number, c: number[], a: number) => `<stop offset="${at}" stop-color="#${c.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}"${a < 0.999 ? ` stop-opacity="${+a.toFixed(3)}"` : ''}/>`;
+    const ell = `<ellipse cx="${+cx.toFixed(1)}" cy="${+cy.toFixed(1)}" rx="${+rx.toFixed(1)}" ry="${+ry.toFixed(1)}"`;
+    let defs = '', body = '';
+    for (const side of t0 < 1 ? [1, -1] : [0]) {
+        let dark = '', lit = '';
+        for (const at of [0, 0.4, 0.6, 0.72, 0.8, 0.85, 0.88, 0.9, 0.91, 0.92, 0.93, 0.94, 0.96, 0.98, 1]) {
+            // (The points of the circle of this stop on this side, or the one on the axis nearest to the side.)
+            const c = [0, 0, 0, 0], on = [...Array(8)].map((_, k) => ph + k * Math.PI / 4).filter(a => (at * Math.cos(a - ph) - t0) * side >= 0);
+            if (!on.length) on.push(ph + (side < 0 ? Math.PI : 0));
+            for (const a of on) pt(at, a).forEach((v, i) => c[i] += v / on.length);
+            const m = Math.max(c[0], c[1], c[2], 1e-6);
+            dark += stop(at, [0, 0, 0], c[3] * blend);
+            lit += stop(at, c.slice(0, 3).map(v => v / m), m * blend);
         }
-        const a = c[3] * blend, hex = '#' + [0, 1, 2].map(i => Math.round(Math.min(1, c[i] / Math.max(c[3], 1e-6)) * 255).toString(16).padStart(2, '0')).join('');
-        stops += `<stop offset="${at}" stop-color="${hex}"${a < 0.999 ? ` stop-opacity="${+a.toFixed(3)}"` : ''}/>`;
+        const n = id + (side < 0 ? '-b' : ''), ux = Math.cos(ph) * rx, uy = Math.sin(ph) * ry, L = 4 * side;
+        const ex = cx + ux * t0, ey = cy + uy * t0, clip = side ? ` clip-path="url(#${n}-c)"` : '';
+        if (side) defs += `<clipPath id="${n}-c"><path d="M${[[ex - uy * L, ey + ux * L], [ex + (ux - uy) * L, ey + (uy + ux) * L], [ex + (ux + uy) * L, ey + (uy - ux) * L], [ex + uy * L, ey - ux * L]].map(q => q.map(v => +v.toFixed(1)).join(' ')).join('L')}z"/></clipPath>`;
+        defs += `<radialGradient id="${n}">${dark}</radialGradient><radialGradient id="${n}-l">${lit}</radialGradient>`;
+        body += `${ell} fill="url(#${n})"${clip}/>${ell} fill="url(#${n}-l)"${clip} style="mix-blend-mode:plus-lighter"/>`;
     }
-    return [`<radialGradient id="${id}">${stops}</radialGradient>`, `<ellipse cx="${+cx.toFixed(1)}" cy="${+cy.toFixed(1)}" rx="${+rx.toFixed(1)}" ry="${+ry.toFixed(1)}" fill="url(#${id})"/>`];
+    return [defs, body];
 }
