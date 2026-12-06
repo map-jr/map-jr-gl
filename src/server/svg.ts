@@ -291,6 +291,8 @@ export interface SVGScene {
  * add up to less than full coverage and a lighter line shows between them (#388). Each tile reaches half a pixel (in image units)
  * past its right and bottom edge, under the neighbor that is drawn later.
  */
+/** The key of `SVGScene.items` before the id of a `hillshade` layer, whose tiles are images that the server shades (#3210). */
+export const HILLSHADE = '\0hillshade:';
 /** How far (px) a point of a raster tile of a tilted view may be from its place on the screen before its cell is halved. */
 const FIT = 4;
 
@@ -373,9 +375,9 @@ export function svgParts(s: SVGScene): SVGParts {
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
     const lines: [number, string, string][] = [], seen = new Map<string, number>();
     const clipIds = new Map<RenderItem<TileIR | TileImage>, string>();
-    for (const list of s.items.values()) {
+    for (const [key, list] of s.items) {
         for (const it of list) {
-            const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, pad = 'href' in it.tile ? padOf(it.matrix) : 0;
+            const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, pad = 'href' in it.tile && !key.startsWith(HILLSHADE) ? padOf(it.matrix) : 0;
             clipIds.set(it, id);
             // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
             // globe it is also the part in front of the horizon, which can be more than one ring.)
@@ -629,8 +631,9 @@ export function svgParts(s: SVGScene): SVGParts {
         marks.push([L.id, body.length]);
         if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
-        if (L.type === 'hillshade' || L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
-        const p = L.p, opacity = p.opacity.dd ? 1 : p.opacity.eval(zoom);
+        if (L.type === 'heatmap' || L.type === 'color-relief') { s.skipped?.(L.id, L.type + ' layers'); continue; } // drawn by the client only for now
+        // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)
+        const p = L.p, opacity = !p.opacity || p.opacity.dd ? 1 : p.opacity.eval(zoom), image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
         if (L.type === 'line' && (p.pattern.dd || p.pattern.eval(zoom))) { s.skipped?.(L.id, 'line-pattern'); continue; } // a pattern along a line is not drawn in SVG output
         // (A fill or a fill-extrusion with an image pattern: the name of each batch, or of the layer.)
@@ -671,7 +674,7 @@ export function svgParts(s: SVGScene): SVGParts {
             if (lo <= 0) continue;
             marks[marks.length - 1][2] = alpha('opacity', lo) + (BLENDS.has(lb) ? ` style="mix-blend-mode:${lb}"` : '');
         }
-        const pixelated = L.type === 'raster' && (p.resampling.eval(zoom) ?? p.rasterResampling.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
+        const pixelated = image && (p.resampling.eval(zoom) ?? p.rasterResampling?.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
         // `raster-hue-rotate`, `-saturation`, `-contrast` and `-brightness-min`/`-max` are one color matrix, composed in the order of the
         // map's shader (hue, saturation, contrast, brightness). One filter for each look, shared by the layers that have it. It is on one
         // group around the layer, in pixels of the view, with the view as its region: on a tile group, the region of the filter is the
@@ -724,11 +727,27 @@ export function svgParts(s: SVGScene): SVGParts {
         let wide: string | null | undefined;
         const wideAt = body.length, wideLines = lines.length, tiles: [number, RenderItem<TileIR | TileImage>][] = [], lineKeys = new Set<string>();
         const one = (a: string) => { wide = wide === undefined || wide === a ? a : null; };
-                for (const it of s.items.get(L.source!) ?? []) {
+                for (const it of s.items.get(key) ?? []) {
             if ('href' in it.tile) {
-                if (L.type === 'raster') {
-                    const id = 'r' + defs.length, img = `<image${tilt ? ` id="${id}"` : ''} href="${escapeXML(it.tile.href)}" width="${EXTENT / Q + padOf(it.matrix)}" height="${EXTENT / Q + padOf(it.matrix)}" preserveAspectRatio="none"${pixelated}/>`;
-                    const m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
+                if (image) {
+                    // (A raster tile reaches a pixel under its neighbors, so that no hairline shows between them. The images of a hillshade
+                    // have alpha, which would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
+                    const pad = L.type === 'raster' ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
+                    // The image in the unit `u` by `v` for a tile (the pixels of the path, or with 3D terrain and on the globe a cell, see below).
+                    const image = (u: number, v: number, f: (n: number) => number | string) => `<image${tilt ? ` id="${id}"` : ''} href="${href}"${ox ? ` x="${f(ox * u)}" y="${f(oy * v)}"` : ''} width="${f((cx + pad * Q / EXTENT) * u)}" height="${f((cy + pad * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`;
+                    const img = ox ? image(EXTENT / Q, EXTENT / Q, num) : `<image${tilt ? ` id="${id}"` : ''} href="${href}" width="${EXTENT / Q + pad}" height="${EXTENT / Q + pad}" preserveAspectRatio="none"${pixelated}/>`;
+                    let m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
+                    // The images of a hillshade have alpha, so they cannot overlap as raster tiles do, and the edge of a clip at a
+                    // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
+                    // In a view without bearing, the part of the tile that the clip keeps goes onto whole pixels: the neighbors share
+                    // each rounded edge, and a device with 2 or 3 pixels for each pixel of the view draws no partial edge either.
+                    if (!pad && !tilt && !it.matrix[1] && !it.matrix[2]) {
+                        const [x0, y0, x1, y1] = it.clip.map(v => v / Q), k = [0, 1].map(d => {
+                            const a = it.matrix[d * 3] * Q, b = it.matrix[4 + d], lo = a * (d ? y0 : x0) + b, hi = a * (d ? y1 : x1) + b, f = (Math.round(hi) - Math.round(lo)) / (hi - lo);
+                            return [a * f, Math.round(lo) - a * f * (d ? y0 : x0)];
+                        });
+                        m = [k[0][0], 0, 0, k[1][0], k[0][1], k[1][1]].map(v => +v.toFixed(6));
+                    }
                     if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${alpha('opacity', opacity)}>${img}</g>`); continue; }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in cells, each as two triangles with the
                     // map of their corners (see 3D terrain below), which use the image in <defs>. A rasterizer decodes the whole
@@ -743,10 +762,10 @@ export function svgParts(s: SVGScene): SVGParts {
                     // across, down to the grid of the map (32 cells a side of a tile, `globeMesh`): the tile of a raster source
                     // past its `maxzoom` spans many screens, and a cell of 1/16 of the world there lies far under the sphere (#3420).
                     const [x0, y0, x1, y1] = it.clip, span = (x1 - x0) / EXTENT;
-                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 64)))) : 8, w = (x1 - x0) / N, h = (y1 - y0) / N, size = EXTENT / Q + padOf(it.matrix);
+                    const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 64)))) : 8, w = (x1 - x0) / N, h = (y1 - y0) / N;
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
-                    defs.push(tri ? img.replace(/ width="[^"]*" height="[^"]*"/, ` width="${num(size * Q / w)}" height="${num(size * Q / h)}"`) : img);
-                    const zooms = tr.heightAt && !H ? sideZooms(s.items.get(L.source!)!, it.id) : [];
+                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img);
+                    const zooms = tr.heightAt && !H ? sideZooms(s.items.get(key)!, it.id) : [];
                     let cells = '';
                     if (!tri) {
                         // The screen points of a grid of 8 by 8 steps on the tile.

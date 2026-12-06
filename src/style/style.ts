@@ -193,7 +193,11 @@ export interface SSROverrides {
     paint?: Record<string, unknown>;
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
-    /** Drop vertices closer together than this many pixels (default 0.6). */
+    /**
+     * Drop vertices closer together than this many pixels (default 0.6), or on a `hillshade` layer, the size of one shaded
+     * pixel in pixels of the view (default 1; 3 in `renderFirstView`). With `3`, a tile of 256 pixels that covers 256 pixels
+     * of the view is shaded at 86 pixels, which makes its image about a seventh of the size of `1` and blurs the relief.
+     */
     simplify?: number;
     /**
      * Drop features smaller than this many pixels (default 0.8). The tiles cut a road into many short pieces, and each

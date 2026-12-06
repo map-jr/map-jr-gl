@@ -395,6 +395,45 @@ The render rejects when a limit is reached, with a message that names the option
 of the style: the host of the style, of its TileJSON files, of its tiles and of its sprite. See
 [Limits for requests](../reference/server.md#limits-for-requests) for what each limit measures.
 
+### Cache the requests of the server in a Vue or Nuxt page
+
+The `ssr` prop of `<MapJr>` (`@map-jr/map-jr-gl/vue`) takes the same limits and a `fetch` function, which the render
+uses for each request. A page can pass a `fetch` that caches the style, the tiles and the glyphs. In Nuxt, write the
+function under `import.meta.server`, so that the client build drops it:
+
+```vue
+<script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+
+const cache = new Map();
+// The client build replaces `import.meta.server` with `false` and drops the
+// function.
+const ssr = import.meta.server
+  ? {
+      width: 800,
+      height: 500,
+      fetch: (url, init) => {
+        const key = String(url);
+        if (!cache.has(key)) cache.set(key, fetch(url, init));
+        return cache.get(key).then(response => response.clone());
+      },
+    }
+  : true;
+</script>
+
+<template>
+  <MapJr
+    map-style="https://styles.map-jr.org/1/elevation-zero.json"
+    :initial-view="{center: [-74.0065, 40.7085], zoom: 14.3}"
+    :ssr="ssr"
+  />
+</template>
+```
+
+The browser renders the SVG that came from the server and does not read `ssr` again. A key of `ssr` that the page
+does not list in [The `ssr` prop of `<MapJr>`](../reference/server.md#the-ssr-prop-of-mapjr) gets a warning with the
+code E3303 from the server render.
+
 ## Make the server render smaller
 
 The server render does not need all the detail of the live map, because the map draws over it a moment later. A
@@ -635,8 +674,8 @@ it. To have a marker in the first view, draw it with a symbol layer.
 
 ## What the server renderer does not draw
 
-The server renderer leaves out hillshade, color relief, heatmap layers, hollow lines, `line-pattern`, video and
-canvas sources, image sources in a view with pitch, and 3D terrain. It writes one warning for each layer that it leaves out. The live map draws them when it takes over. [What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw)
+The server renderer leaves out color relief and heatmap layers, `line-pattern`, video and canvas sources, and image
+sources in a view with pitch. It writes one warning for each layer that it leaves out. The live map draws them when it takes over. [What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw)
 lists each case and what the render shows instead.
 
 A view with `pitch` is drawn with the projection of the map, up to a pitch of 60. In the render, lines keep their
