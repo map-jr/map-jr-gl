@@ -152,7 +152,7 @@ What it costs:
 - The first view and `renderToSVG` of the same view differ. A test that compares them must pass the same values.
 - `docs/reference/server.md` (`SSROverrides`, `renderFirstView`), the guide `server-rendering.md` and the TSDoc of
   `SSROverrides` must give the default by entry.
-- The size of `server.js` grows by 47 bytes after gzip (120,974 to 121,021, measured with S3 in #3411).
+- The size of `server.js` grows by 42 bytes after gzip (121,547 to 121,589, measured with S3 in #3411).
 
 ## Screenshots
 
