@@ -56,6 +56,8 @@ export type Command =
     | {type: 'lod'; sources: string[]; lod: number[]}
     /** The debug drawing of the compat entry (`showCollisionBoxes` and the others; #3075). */
     | {type: 'debug'; on: Record<string, boolean>}
+    /** The time of `setNow` of the compat entry, or `null` when the time runs again: the animations of the map follow it (#3141). */
+    | {type: 'now'; at: number | null}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
         /** The data of the GeoJSON sources that are new or changed since the last style (the sources in `style` carry no data). */ data?: Record<string, unknown>;
         /** A whole new style (`setStyle` without `diff`): its paint values do not transition from the style before. */ instant?: boolean}
@@ -355,6 +357,10 @@ export class Engine {
     private wentIdle = false;
     /** When the previous frame began (performance.now()). */
     private lastFrameAt = 0;
+    /** The time of `setNow` of the compat entry: the animations and transitions take it in place of `performance.now()` (#3141). */
+    private frozen: number | null = null;
+    /** The time of the animations: `performance.now()`, or the time of `setNow`. */
+    private clock() { return this.frozen ?? performance.now(); }
     /** The view at the end of the movement under way, its tiles are requested early (#361). */
     private target: Transform | null = null;
     /** Tiles requested for a target that are on their way: they finish when a newer movement replaces it (#361). */
@@ -876,7 +882,7 @@ export class Engine {
         this.styleVersion++;
         this.states.g = style.state ?? {};
         compileFor(this.states);
-        const olds = new Map(this.layers.map(l => [l.id, l])), at = performance.now();
+        const olds = new Map(this.layers.map(l => [l.id, l])), at = this.clock();
         // (`rasterFade`: the `raster-fade-duration` of a raster layer that gives none, 300 ms in the compat entry and 0 in the main entry.)
         this.layers = style.layers.map(l => compileLayer(style.rasterFade && l.type === 'raster' && l.paint?.['raster-fade-duration'] === undefined ? {...l, paint: {...l.paint, 'raster-fade-duration': style.rasterFade}} : l)).filter((l): l is CompiledLayer => !!l);
         // (The page names in the attribution only the sources that a visible layer uses, #1032.)
@@ -884,7 +890,7 @@ export class Engine {
         // (A changed paint value of a layer that stays moves to the new value over its transition, #960.)
         if (before && !instant) {
             const json = new Map(style.layers.map(l => [l.id, l]));
-            for (const l of this.layers) { const was = olds.get(l.id); if (was) this.transitionEnd = Math.max(this.transitionEnd, transition(l, json.get(l.id)!, was, style.transition, at)); }
+            for (const l of this.layers) { const was = olds.get(l.id); if (was) this.transitionEnd = Math.max(this.transitionEnd, transition(l, json.get(l.id)!, was, style.transition, at, () => this.clock())); }
         }
         this.zoomBuilt = new Set(this.layers.filter(l => l.type === 'fill-extrusion' && Object.values(l.p).some((p: any) => p?.dd && p.zoom)).map(l => l.source));
         this.imageSources = Object.keys(style.sources).filter(name => /^raster/.test(style.sources[name].type) && this.layers.some(l => l.source === name && l.visible));
@@ -1146,7 +1152,7 @@ export class Engine {
                 const fly = c.fly && flight(tr, to, c.fly, c.duration, globe);
                 this.ease = {
                     from: [tr.mx, tr.my, z(tr), tr.bearing, tr.pitch, ...tr.padding, tr.roll], to: [to.mx, to.my, z(to), tr.bearing + db, to.pitch, ...(c.padding ?? tr.padding), tr.roll + short(to.roll - tr.roll)],
-                    start: performance.now(), duration: Math.max(1, fly ? fly[5] : c.duration), around: c.around, easing: c.easing, fly: fly && fly[2] ? fly : undefined,
+                    start: this.clock(), duration: Math.max(1, fly ? fly[5] : c.duration), around: c.around, easing: c.easing, fly: fly && fly[2] ? fly : undefined,
                     anchor: c.around ? tr.unproject(c.around[0], c.around[1]) : undefined, globe,
                     way: globe ? [tr.lng, tr.lat, ((to.lng - tr.lng) % 360 + 540) % 360 - 180, to.lat - tr.lat] : undefined,
                 };
@@ -1182,7 +1188,7 @@ export class Engine {
             case 'wheel': {
                 this.centreGiven = false;
                 this.fling = null; this.ease = null; this.target = null;
-                const now = performance.now(), w = this.wheel;
+                const now = this.clock(), w = this.wheel;
                 // A pause ends the gesture: later scrolling starts from the zoom actually on screen.
                 const fresh = !w || (w.doneAt !== undefined && now - w.doneAt > 200);
                 this.wheel = {...(fresh ? {} : w), delta: (fresh ? 0 : w!.delta) + c.delta, kind: c.kind, x: c.x, y: c.y, snap: c.snap, lastEvent: now, doneAt: undefined};
@@ -1204,7 +1210,7 @@ export class Engine {
                 this.grab = null;
                 // `bearing` (the compat entry's bearingSnap) turns the map to that bearing during the glide, as MapLibre GL JS does.
                 const turn = c.bearing === undefined ? 0 : c.bearing - tr.bearing;
-                this.fling = {dx: c.dx / dist * amount, dy: c.dy / dist * amount, start: performance.now(), duration: seconds * 1000, done: 0, turn, from: tr.bearing};
+                this.fling = {dx: c.dx / dist * amount, dy: c.dy / dist * amount, start: this.clock(), duration: seconds * 1000, done: 0, turn, from: tr.bearing};
                 const end = new Transform();
                 Object.assign(end, tr);
                 end.set(tr.panned(-this.fling.dx, -this.fling.dy), undefined, tr.bearing + turn);
@@ -1331,6 +1337,7 @@ export class Engine {
                 this.renderer.destroy();
                 return;
             case 'frames': this.reportFrames = c.on; break;
+            case 'now': this.frozen = c.at; break;
             case 'beforeFrames': this.preFrames = c.on; break;
             case 'ping':
                 // An engine that has drawn and has no frame planned answers in its next animation frame, with no new
@@ -1928,13 +1935,13 @@ export class Engine {
     /** The camera after the last call of `cameraUpdate`: as in MapLibre GL JS, the function runs only when the camera changed, so that a map whose function always changes the camera still goes idle (#1970). */
     private cameraUpdated?: number[];
     private frame(now: number) {
-        const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), skipPre = this.skipPreFrame;
+        const tr = this.tr, frameNo = ++this.frameNo, began = performance.now(), skipPre = this.skipPreFrame, frozen = this.frozen, clockAt = frozen ?? began;
         this.skipPreFrame = false;
         this.served = this.wants;
         // (A frame that comes after a pause starts a new run: one `triggerRepaint()` after the `idle` of a loop is not a loop; #3492.)
         this.repaintRun = this.repaintAsked ? (began - this.repaintAt < 40 ? this.repaintRun : 0) + 1 : 0; this.repaintAsked = false; this.repaintAt = began;
         // (After the last paint transition the layers get their new values back, and a frame does no work for them, #960.)
-        if (this.transitionEnd && began >= this.transitionEnd) { this.transitionEnd = 0; for (const l of this.layers) for (const k in l.p) l.p[k] = (l.p[k] as any).to ?? l.p[k]; }
+        if (this.transitionEnd && clockAt >= this.transitionEnd) { this.transitionEnd = 0; for (const l of this.layers) for (const k in l.p) l.p[k] = (l.p[k] as any).to ?? l.p[k]; }
         compileFor(this.states); // (the light of the style is compiled when it is drawn)
         if (this.lost || (tr.globeStops && !tr.globe)) return;
         // A map of size 0 (a container with `display: none`) needs no tiles and draws nothing. As in MapLibre GL JS, it is
@@ -1953,11 +1960,13 @@ export class Engine {
         // The page runs `render()` of its images before the frame (#2128). On the main renderer this is a call, and the new
         // pixels are in this frame, as in MapLibre GL JS. A worker does not wait for the page: its pixels come a frame later.
         if (this.preFrames && !skipPre) { this.inPreFrame = true; this.emit({type: 'beforeFrame', images: this.preImages = this.usedImages(frameNo - 1)}); this.inPreFrame = false; }
-        const dt = Math.min(100, now - this.lastTime || 16);
-        this.lastTime = now;
+        // The animations, the paint transitions and the fades of the labels run on the time of `setNow` while it is frozen
+        // (#3141): a frame at the same time moves them no further. The other waits of a frame keep the time of the frame.
+        const dt = Math.min(100, Math.max(0, (frozen ?? now) - this.lastTime) || (frozen === null ? 16 : 0));
+        this.lastTime = frozen ?? now;
         this.frameTime = began;
         if (tr.zoom !== this.zoomSeen) { if (!Number.isNaN(this.zoomSeen)) this.zoomMovedAt = began; this.zoomSeen = tr.zoom; }
-        const cameraAnimating = this.animate(now), animating = cameraAnimating;
+        const cameraAnimating = this.animate(frozen ?? now), animating = cameraAnimating;
         // (As in MapLibre GL JS, the camera that the function returns is the one that the frame draws, #1711.)
         const cameraNow = () => [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding];
         if (this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === cameraNow()[i])) {
@@ -2435,7 +2444,7 @@ export class Engine {
             this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
-        const busy = animating || fading || began < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && this.demLoading || centreWaits;
+        const busy = animating || fading || clockAt < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && this.demLoading || centreWaits;
         const idle = complete && !busy && !settling && !this.spritePending && !this.contourWait && !this.atlas.loading;
         // (The frame for the map at rest comes when the 200 ms are over, not 200 ms after this frame.)
         if (settling && !busy) setTimeout(() => this.repaint(), 200 - (began - this.cameraMovedAt));

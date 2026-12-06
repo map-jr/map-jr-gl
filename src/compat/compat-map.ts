@@ -14,6 +14,7 @@ import {absolute, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
 import {sides, toLngLat, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds} from '../geo/lnglat.ts';
+import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
 
 /**
@@ -535,6 +536,7 @@ export class Map extends CoreMap {
         if (this.mainThread && this.cameraUpdate) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
         for (const [id, lod] of Object.entries(this.lods)) this.post({type: 'lod', sources: [id], lod});
         if (Object.values(this.debugDraw).some(v => v)) this.post({type: 'debug', on: {...this.debugDraw}});
+        if (isTimeFrozen()) this.post({type: 'now', at: now()});
     }
     /** As in MapLibre GL JS, `fn(lngLat, zoom)` returns `{center, zoom}` and replaces the constraint of the camera; null restores it. */
     setTransformConstrain(fn?: ((lngLat: LngLat, zoom: number) => {center: LngLatLike; zoom: number}) | null) {
@@ -1084,7 +1086,9 @@ export class Map extends CoreMap {
     /** Returns the container of the map. MapLibre GL JS returns an element inside the container, which this library does not have. */
     getCanvasContainer() { return this.container; }
     /** Removes the map and its controls from the page, as in MapLibre GL JS. The tile workers of the page end 3 s after the last map was removed, where MapLibre GL JS ends its workers at once: a map that is created in that time uses them. */
-    remove() { super.remove(); this.getContainer().classList.remove('maplibregl-map'); }
+    remove() { super.remove(); this.unfollowClock(); this.getContainer().classList.remove('maplibregl-map'); }
+    /** The engine takes the time of `setNow` for its animations while the time is frozen (#3141). */
+    private unfollowClock = followClock(at => this.post({type: 'now', at}));
     /** Draws the map again in the next frame. */
     redraw() { this.triggerRepaint(); return this; }
     // react-map-gl and other wrappers read these private members of the MapLibre map. They are here only so that

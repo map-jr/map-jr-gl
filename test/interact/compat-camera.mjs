@@ -474,6 +474,41 @@ export default async function compatCamera({page, mode}) {
         // The times are at least the duration (the old defaults were 300 and 500 ms) and less than twice it, for a loaded machine.
         check('[main] maplibre-compat: zoomIn and zoomOut take 500 ms and resetNorth and resetNorthPitch 1000 ms by default, as in MapLibre GL JS (#1242)',
             [m1242.ml, m1242.compat].every(t => [500, 500, 1000, 1000].every((d, i) => t[i] >= d - 20 && t[i] < 2 * d)), JSON.stringify(m1242));
+        // #3141: while setNow freezes the time, an easeTo and a paint transition are drawn at that time in each frame, as in
+        // MapLibre GL JS (served at /ml/): nothing moves while the time stands, and each later time draws its part of both.
+        const m3141 = {};
+        for (const lib of ['ml', 'main', 'worker']) {
+            const red = async () => page.evaluate(async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, 0, 0); return c.getImageData(0, 0, 1, 1).data[0]; }, (await page.screenshot({clip: {x: 50, y: 40, width: 1, height: 1}})).toString('base64'));
+            // (A step sets the time, waits 400 ms of the browser and reads the longitude of the center and the red of the map.)
+            const step = async ms => {
+                await page.evaluate(async ms => { if (ms !== null) window.m3141lib.setNow(window.m3141t + ms); window.m3141.triggerRepaint(); await new Promise(r => setTimeout(r, 400)); }, ms);
+                return [await page.evaluate(() => +window.m3141.getCenter().lng.toFixed(2)), await red()];
+            };
+            const out = m3141[lib] = {};
+            try {
+                await page.evaluate(async lib => {
+                    const mod = window.m3141lib = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
+                    if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px;z-index:99999'}));
+                    const m = window.m3141 = new mod.Map({container: el, ...lib !== 'ml' && {renderer: lib}, attributionControl: false, center: [0, 0], zoom: 1,
+                        style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000', 'background-color-transition': {duration: 1000, delay: 0}}}]}});
+                    // (MapLibre GL JS can fire the first `idle` in the frame of `load`: the listener is added at once.)
+                    if (!await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); })) throw new Error('no first idle within 20 s');
+                    mod.setNow(window.m3141t = performance.now());
+                    m.easeTo({center: [40, 0], duration: 2000});
+                    m.setPaintProperty('bg', 'background-color', '#f00');
+                }, lib);
+                out.frozen = await step(null);
+                out.half = await step(500);
+                out.still = await step(null);
+                out.end = await step(2000);
+            } catch (e) { out.error = String(e); }
+            await page.evaluate(() => { window.m3141lib?.restoreNow(); const m = window.m3141; if (m) { const el = m.getContainer(); m.remove(); el.remove(); } window.m3141 = undefined; }).catch(() => {});
+        }
+        const near3141 = (a, b) => !!a && !!b && Math.abs(a[0] - b[0]) < 0.3 && Math.abs(a[1] - b[1]) <= 8;
+        check('[main] maplibre-compat: while setNow freezes the time, easeTo and a paint transition are drawn at that time in each frame, as in MapLibre GL JS, on both renderers (#3141)',
+            ['ml', 'main', 'worker'].every(k => { const r = m3141[k]; return r.frozen?.[0] === 0 && r.frozen[1] === 0 && r.half[0] > 1 && r.half[0] < 39 && r.half[1] > 60 && r.half[1] < 200 && near3141(r.still, r.half) && r.end?.[0] === 40 && r.end[1] === 255; })
+            && near3141(m3141.main.half, m3141.ml.half) && near3141(m3141.worker.half, m3141.ml.half), JSON.stringify(m3141));
         // #1724: the option bearingSnap sets the threshold of snapToNorth and of the end of a rotate drag and a pan, as in MapLibre GL JS (served at /ml/).
         const m1724 = {};
         for (const lib of ['ml', 'compat']) for (const snapAt of [0, 20]) {
