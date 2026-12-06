@@ -445,6 +445,12 @@ style sets changes for the server render in the metadata of a layer, under the k
 ignores this key. The styles of `https://styles.map-jr.org/1/` already hide the road labels, the points of interest,
 the buildings and the casings of the roads in the server render.
 
+`renderFirstView` (and so `renderElement` and the `ssr` prop) also draws coarser shapes than `renderToSVG` for any
+style: fill and fill-extrusion layers get `simplify: 3` and `minSize: 8`, and line layers get `simplify: 2`. On
+OpenFreeMap Liberty at 1024 by 768 pixels, this makes the first view 27% to 44% smaller after gzip (see
+[Size and speed](size-and-speed.md#download-size)). For more detail in a first view, set `simplify` and `minSize` of
+the layer lower, for example `overrides: {water: {simplify: 0.6, minSize: 0.8}}`.
+
 For a style that you do not write yourself, pass the same changes as `overrides`, by the id of the layer. The ids
 and the `map-jr:ssr` entries are in the `layers` of the style JSON, which the URL of the style returns. A value of
 `overrides` overrides the value of `map-jr:ssr` in the style. This render shows the road labels that the style hides:

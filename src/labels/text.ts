@@ -76,8 +76,12 @@ const COMPLEX = /[֐-ࣿऀ-႟ក-៿יִ-﷿ﹰ-﻿]/;
 const IDEOGRAPH = /[⺀-鿿가-힯豈-﫿＀-￯]/;
 const segmenter = typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (Intl as any).Segmenter(undefined, {granularity: 'grapheme'}) : null;
 
+// A character that can join the one before or after it in a grapheme: CR (with LF), marks (Extend, SpacingMark), format
+// characters (ZWJ, ZWNJ, Prepend), the Thai and Lao SARA AM, halfwidth voiced marks, Hangul jamo, and every character
+// outside the BMP (emoji, modifiers, regional indicators). A string without one splits into code points.
+const JOINS = /[\r\p{M}\p{Cf}\p{Cs}\p{Cn}\u0D4E\u0E33\u0EB3\uFF9E\uFF9F\u1100-\u11FF\uA960-\uA97F\uD7B0-\uD7FF\u{10000}-\u{10FFFF}]/u;
 export function graphemes(s: string): string[] {
-    return segmenter ? Array.from(segmenter.segment(s), (x: any) => x.segment) : Array.from(s);
+    return segmenter && JOINS.test(s) ? Array.from(segmenter.segment(s), (x: any) => x.segment) : Array.from(s);
 }
 
 // Vertical writing (`text-writing-mode`), as in MapLibre GL JS. UPRIGHT has the characters that stand upright in a
