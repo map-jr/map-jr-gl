@@ -402,20 +402,20 @@ uses for each request. A page can pass a `fetch` that caches the style, the tile
 function under `import.meta.server`, so that the client build drops it:
 
 ```vue
-<script setup lang="ts">
+<script setup>
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
-const cache = new Map<string, Promise<Response>>();
+const cache = new Map();
 // The client build replaces `import.meta.server` with `false` and drops the
 // function.
 const ssr = import.meta.server
   ? {
       width: 800,
       height: 500,
-      fetch: (url: RequestInfo | URL, init?: RequestInit) => {
+      fetch: (url, init) => {
         const key = String(url);
         if (!cache.has(key)) cache.set(key, fetch(url, init));
-        return cache.get(key)!.then(response => response.clone());
+        return cache.get(key).then(response => response.clone());
       },
     }
   : true;
@@ -496,6 +496,9 @@ const {image} = await renderToImage({
 });
 await writeFile('manhattan.webp', image);
 ```
+
+The result also has `attribution`, the credits of the sources as a list of HTML strings, as `renderToSVG` returns it.
+The image does not draw them, so show them next to the image in the page or the email.
 
 On Cloudflare Workers, use the WebAssembly build `@takumi-rs/wasm`, and initialize it once for each instance of the
 Worker. Wrangler imports a `.wasm` file as a `WebAssembly.Module` with its default rules:
@@ -681,8 +684,8 @@ it. To have a marker in the first view, draw it with a symbol layer.
 
 ## What the server renderer does not draw
 
-The server renderer leaves out hillshade, color relief, heatmap layers, hollow lines, `line-pattern`, video and
-canvas sources, image sources in a view with pitch, and 3D terrain. It writes one warning for each layer that it leaves out. The live map draws them when it takes over. [What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw)
+The server renderer leaves out color relief and heatmap layers, `line-pattern`, video and canvas sources, and image
+sources in a view with pitch. It writes one warning for each layer that it leaves out. The live map draws them when it takes over. [What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw)
 lists each case and what the render shows instead.
 
 A view with `pitch` is drawn with the projection of the map, up to a pitch of 60. In the render, lines keep their
