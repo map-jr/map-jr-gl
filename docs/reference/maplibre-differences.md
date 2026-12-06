@@ -124,7 +124,7 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 ### `setNow` and the clock of the map
 
 - **MapLibre GL JS:** `setNow(ms)` freezes the clock of the map, so each frame is deterministic, and `now()` and `isTimeFrozen()` follow it.
-- **This library:** `@map-jr/map-jr-gl/maplibre-compat` exports the four functions. Only `now()` and `isTimeFrozen()` follow the frozen time. The animations of the map keep running, and `setNow` warns once in the development build. A plugin that captures frames of a frozen map (such as `maplibre-gl-video-export`) does not get deterministic frames.
+- **This library:** `@map-jr/map-jr-gl/maplibre-compat` exports the four functions. The camera animations, the paint transitions and the fades of the labels follow the frozen time, as in MapLibre GL JS. The fade-in of a raster tile (`raster-fade-duration`) keeps the time of the browser, so a frame with a raster tile that has just arrived can differ between two captures.
 
 ### The attribution after a change of the global state
 

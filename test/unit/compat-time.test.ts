@@ -18,3 +18,16 @@ test('now follows the clock until setNow freezes it', () => {
     assert.equal(isTimeFrozen(), false);
     assert.ok(now() > 0);
 });
+
+test('a map that follows the clock gets the frozen time at once and each change, until it stops following (#3141)', async () => {
+    const {followClock} = await import('../../src/compat/clock.ts');
+    const seen: (number | null)[] = [];
+    setNow(100);
+    const stop = followClock(at => seen.push(at));
+    setNow(116.67);
+    restoreNow();
+    stop();
+    setNow(200);
+    restoreNow();
+    assert.deepEqual(seen, [100, 116.67, null]);
+});

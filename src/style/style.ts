@@ -357,8 +357,9 @@ function blend(a: any, b: any, t: number, color: boolean): any {
  * of the same layer before (`was`, compiled from `old`) goes from the old value to the new one, eased, over the
  * `duration` after the `delay` (ms) of its `*-transition`, or else of the style's `transition`, or else 300 and 0.
  * Values that a feature decides, texts, and lists of another length change at once. Gives the end of the last one (0 for none).
+ * `clock` gives the time of a frame (the time of `setNow` of the compat entry while it is frozen; #3141).
  */
-export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer, root: {duration?: number; delay?: number} | undefined, now: number): number {
+export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer, root: {duration?: number; delay?: number} | undefined, now: number, clock = () => performance.now()): number {
     let last = 0;
     if (was.type !== l.type) return last;
     for (const k in l.p) {
@@ -372,7 +373,7 @@ export function transition(l: CompiledLayer, json: LayerJSON, was: CompiledLayer
         // An outline color that the style did not set was the fill color (as in MapLibre GL JS), so it changes from that color.
         const start = k === 'outline' && l.type === 'fill' && !was.outlined && !was.p.color.dd ? was.p.color : from;
         l.p[k] = {dd: false, zoom: true, tokens: to.tokens, end, to, eval(zoom, f) {
-            const t = performance.now();
+            const t = clock();
             if (t >= end) return to.eval(zoom, f);
             const a = start.eval(zoom, f);
             return t < begin ? a : blend(a, to.eval(zoom, f), ease((t - begin) / span), kind === 'color' || kind === 'colorArray');

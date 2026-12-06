@@ -2475,6 +2475,8 @@ setTransformCameraUpdate: the function <bad>. The map ignores that result. Retur
 
 ## E11561
 
+Removed after 0.12.0.
+
 `Warning` `Compat entry`
 
 `Production build`
