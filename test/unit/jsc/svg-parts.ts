@@ -1,7 +1,7 @@
 // `svgParts` keeps its optimized code in JavaScriptCore, as `test/unit/svg-parts-deopt.test.ts` checks for V8 (#3372).
 // The case renders the map of that test with the server renderer until JavaScriptCore has compiled `svgParts`, then the
 // same map with a fill of #00f (a color of only 0 and 1, #3375) and a fill of `fill-opacity` 0.5 (#3402). JavaScriptCore
-// throws the code of `svgParts` away twice on `main` today, after 400 to 600 renders of the same map (`KNOWN` in run.mjs).
+// throws the code of `svgParts` away twice on `main` today, after 400 to 600 renders of the same map (#3490, `KNOWN` in run.mjs).
 import {renderToSVG} from '../../../src/server.ts';
 import {svgParts} from '../../../src/server/svg.ts';
 import {check, done, report} from './hooks.ts';

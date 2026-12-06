@@ -18,7 +18,7 @@ const JSC = process.env.JSC ?? '/System/Library/Frameworks/JavaScriptCore.framew
 // so that the fix of the issue removes its line.
 const KNOWN = {
     'build-tile buildTile': '#3480',
-    'svg-parts svgParts': 'the survey of #3481',
+    'svg-parts svgParts': '#3490',
 };
 
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(here, '../../..');
