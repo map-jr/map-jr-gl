@@ -556,6 +556,9 @@ above that zoom.
 - `bounds` fits the box on the globe, as `cameraForBounds` of the map does.
 - With a `sky` in the style, the render draws the atmosphere over the globe with the scattering of the map, its
   `atmosphere-blend` and the `position` and `anchor` of `light`. Without a `sky`, it draws no atmosphere, as the map.
+  The map adds the light of the atmosphere to the colors under it, so the SVG draws the light with
+  `mix-blend-mode: plus-lighter`. A viewer of SVG that does not support that blend mode draws the light with the
+  normal blend, which covers the colors under it more than the map does.
 - With 3D terrain, each point is at the height of the ground on the sphere, as in a Mercator view.
 - A fill that reaches the north or south edge of the world (85.05°) goes on to the pole, as the map draws the caps of
   the poles.
@@ -564,7 +567,7 @@ These parts differ from the map:
 
 | Part | What the render shows |
 |---|---|
-| The atmosphere | One radial gradient, with the colors of the map averaged around the globe. The map draws it lighter on the side of the sun. |
+| The atmosphere | Radial gradients with the colors of the map, averaged on each side of the edge of the sunlight, which is a straight line. The map draws the color of each pixel. |
 | The atmosphere in a view with pitch where the horizon passes behind the camera (from about zoom 6 at a pitch of 60) | Not drawn. |
 | The sky | Not drawn, because the render draws the atmosphere instead. The map draws the sky from the edge of the sphere with the opacity 1 - `atmosphere-blend`. |
 | Raster tiles | They end at 85.05° north and south, and the background shows past that. The map draws the edge of a tile on to the pole. |
