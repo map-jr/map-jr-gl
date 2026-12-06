@@ -522,7 +522,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const delta = (q: Prop) => moves(q) ? [] as number[] : null;
             const nextProps = line ? [p.offset, p.blur, p.gap] : circle ? [p.strokeWidth, p.blur] : [];
             const deltas = line ? [delta(p.offset), delta(p.blur), delta(p.gap)] : circle ? [delta(p.strokeWidth), delta(p.blur)] : [];
-            const feats = line ? [p.blur.dd ? [] as number[] : null, p.gap.dd ? [] as number[] : null, ...deltas] : deltas;
+            // (`line-blur` and `line-gap-width` have lists of their own and join `deltas` at the end: JavaScriptCore checked the
+            // kind of one array of all the lists, which differs between layers, and threw its optimized code away, #3480.)
+            const blurs = line && p.blur.dd ? [] as number[] : null, gaps = line && p.gap.dd ? [] as number[] : null;
             const dz = (i: number, now: number, lo = -Infinity) => deltas[i]?.push(Math.max(lo, nextProps[i].eval(z1, ctx.f)) - now);
             const stroke1: number[] | null = ddStroke && (moves(p.strokeColor) || moves(p.strokeOpacity)) ? [] : null;
             const edge1: number[] | null = ddEdge && (moves(p.outline) || moves(p.opacity)) ? [] : null;
@@ -533,7 +535,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 pushColor(out, extrude ? [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1] : c, op);
             };
             let grows = false;
-            const most = [0, 0, 0];
+            // (The largest width, gap and offset are numbers, not an array `[0, 0, 0]`: JavaScriptCore made that a
+            // copy-on-write array of integers, and its optimized code was thrown away when a write changed its kind, #3480.)
+            let most0 = 0, most1 = 0, most2 = 0;
             const progress: number[] | null = line && L.ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
             // fill-extrusion-rounded-corner-distance, in units of the tile.
@@ -577,14 +581,14 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (scalarProp?.dd) {
                     const now = scalarProp.eval(zs, f), then = scalarProp.eval(z1, f);
                     scalar.push(now); scalar1.push(then);
-                    most[0] = Math.max(most[0], now, then);
+                    most0 = Math.max(most0, now, then);
                     if (then !== now) grows = true;
                 }
                 if (line) {
                     const o = p.offset.dd ? p.offset.eval(zs, f) : 0, bl = p.blur.dd ? Math.max(0, p.blur.eval(zs, f)) : 0, g = p.gap.dd ? Math.max(0, p.gap.eval(zs, f)) : 0;
                     if (p.offset.dd) offset.push(o);
-                    most[1] = Math.max(most[1], g), most[2] = Math.max(most[2], Math.abs(o));
-                    feats[0]?.push(bl); feats[1]?.push(g);
+                    most1 = Math.max(most1, g), most2 = Math.max(most2, Math.abs(o));
+                    blurs?.push(bl); gaps?.push(g);
                     dz(0, o); dz(1, bl, 0); dz(2, g, 0);
                 }
                 if (ddStroke) pushColor(stroke, p.strokeColor.dd ? p.strokeColor.eval(zs, f) : WHITE, p.strokeOpacity.dd ? p.strokeOpacity.eval(zs, f) : 1);
@@ -612,12 +616,12 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (caps) batch.caps = Uint8Array.from(caps);
             if (scalarProp?.dd) batch[line ? 'width' : 'radius'] = Float32Array.from(scalar);
             if (scalarProp?.dd && grows) batch[line ? 'width1' : 'radius1'] = Float32Array.from(scalar1);
-            if (line && (scalarProp!.dd || p.gap.dd || p.offset.dd)) batch.most = most;
+            if (line && (scalarProp!.dd || p.gap.dd || p.offset.dd)) batch.most = [most0, most1, most2];
             if (offset.length) batch.offset = Float32Array.from(offset);
             if (ddStroke) batch.stroke = Uint8Array.from(stroke);
             if (ddSb) batch.sb = Float32Array.from(sb);
             if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
-            interleaveFeat(batch, feats);
+            interleaveFeat(batch, line ? [blurs, gaps, ...deltas] : deltas);
             if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (round > 0) batch.smooth = true; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
             if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);

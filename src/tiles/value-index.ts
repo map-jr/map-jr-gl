@@ -64,7 +64,9 @@ export function places(byValue: ValueIndex, vl: {features: {properties: Record<s
     if (!index) {
         // (The places of all the values are one array, in the order of the values and then of the tile, and each value has
         // its part of it, not a list of its own that grows by `push`, #3362.)
-        const fs = vl.features, slots = new Map<unknown, number>(), slot = new Uint32Array(fs.length), at: number[] = [0];
+        const fs = vl.features, slots = new Map<unknown, number>(), slot = new Uint32Array(fs.length), at: number[] = [];
+        // (Not the literal `[0]`, which JavaScriptCore makes a copy-on-write array: its first `push` threw away the optimized code, #3480.)
+        at.push(0);
         for (let i = 0; i < fs.length; i++) {
             const v = fs[i].properties[only.key];
             let s = slots.get(v);
