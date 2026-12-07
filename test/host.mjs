@@ -3314,6 +3314,18 @@ for (const renderer of renderers) {
         // (The wheel zoomed the map in and the drags moved it: later checks start from the view of before.)
         await page.evaluate(v => { const t = window.t; t.host.update(t.spec = {...t.spec, interactive: undefined}); t.host.moveTo({center: v.center, zoom: v.zoom, bearing: v.bearing, pitch: v.pitch, animate: false}); }, viewBefore);
         await page.waitForTimeout(800);
+        // A wrong `centerElevation`, `padding` or `renderWorldCopies` warns once and names the field (#3244).
+        const viewWarned = await page.evaluate(async () => {
+            const t = window.t, said = [], log = console.warn; console.warn = (...a) => { said.push(a.join(' ')); };
+            const spec0 = t.spec;
+            for (const bad of [{centerElevation: -1e7}, {padding: {left: NaN}}, {padding: -100}, {renderWorldCopies: 'false'}]) { t.host.update(t.spec = {...spec0, ...bad}); t.host.update(t.spec = spec0); }
+            t.host.update(t.spec = {...spec0, centerElevation: 100, padding: {left: 20}, renderWorldCopies: false}); t.host.update(t.spec = spec0);
+            await new Promise(r => setTimeout(r, 500));
+            console.warn = log;
+            return said.filter(w => w.startsWith('[map-jr-gl] E3244 '));
+        });
+        check(`[${renderer}] the development build warns for each wrong centerElevation, padding or renderWorldCopies, and not for a right one (#3244)`,
+            viewWarned.length === 4 && ['centerElevation: -10000000', 'padding: {"left":null}', 'padding: -100', 'renderWorldCopies: "false"'].every(m => viewWarned.some(w => w.includes(' ' + m + ' is not'))), JSON.stringify(viewWarned));
         // `cooperativeGestures` (#41): a plain wheel does not zoom and shows the hint; Ctrl + wheel zooms; update() turns it off.
         const zoomNow = () => page.evaluate(() => window.t.host.state.get().view.zoom);
         // (The library asks for ⌘ instead of Ctrl when the user agent says Mac, as MapLibre GL JS does.)
