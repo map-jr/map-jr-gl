@@ -526,7 +526,7 @@ export class Map extends CoreMap {
         return this;
     }
     /** The parameters of `setSourceTileLodParams` by source: a new engine gets them again (#1050). */
-    private lods: Record<string, number[]> = {};
+    private lods: Record<string, number[]> = Object.create(null);
     /** A new engine (after a lost context or a fall back) gets what the calls of this entry set: the constraint and the parameters of the tile cover; #1050. */
     protected override resend() {
         super.resend();
@@ -1110,8 +1110,7 @@ export class Map extends CoreMap {
             globe = (this.getProjection() as {type?: unknown} | undefined)?.type === 'globe';
         const subdivisionGranularity = globe ? {fill: g(128, 2), line: g(512, 0), tile: g(128, 32), stencil: g(128, 1), circle: 3}
             : {fill: g(0, 0), line: g(0, 0), tile: g(0, 0), stencil: g(0, 0), circle: 1};
-        const tileManagers: Record<string, {_source: {id: string; type: string; vectorLayerIds?: string[]}}> = {};
-        for (const [id, s] of Object.entries(this.resolved?.sources ?? {})) tileManagers[id] = {_source: {id, type: s.type, vectorLayerIds: s.layerIds}};
+        const tileManagers = Object.fromEntries(Object.entries(this.resolved?.sources ?? {}).map(([id, s]) => [id, {_source: {id, type: s.type, vectorLayerIds: s.layerIds}}]));
         return {_loaded: this.ready, projection: {subdivisionGranularity}, tileManagers, sourceCaches: tileManagers, updateImage: (name: string, image: Parameters<CoreMap['addImage']>[1]): void => { this.updateImage(name, image); }};
     }
     /** For wrappers that read the private `transform` of MapLibre GL JS: `center`, `zoom`, `bearing`, `pitch`, `roll`, `elevation` and `isPaddingEqual`, as a copy of the camera. */
