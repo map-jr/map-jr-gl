@@ -87,8 +87,17 @@ export function side(tr: Transform, mx: number, my: number, h = frame(tr).horizo
     return dot(sphere(mx, my), h) + h[3];
 }
 
-/** Whether the horizon hides a Mercator position (with a margin of `slack` radii). */
-export const hidden = (tr: Transform, mx: number, my: number, slack = 0) => side(tr, mx, my) < -slack;
+/**
+ * Whether the horizon hides a Mercator position (with a margin of `slack` radii), or the point `lift` m above 0 there
+ * (a label that `symbol-height-offset` lifts): the sphere hides that point when the line from the camera to it passes
+ * through the sphere, as MapLibre GL JS tests it (`isLineOfSightBlocked`).
+ */
+export const hidden = (tr: Transform, mx: number, my: number, slack = 0, lift = 0) => {
+    if (lift <= 0) return side(tr, mx, my) < -slack;
+    const c = frame(tr).cam, s = sphere(mx, my), k = 1 + lift / EARTH, d = [s[0] * k - c[0], s[1] * k - c[1], s[2] * k - c[2]];
+    const t = Math.min(1, Math.max(0, -dot(c, d) / dot(d, d)));
+    return Math.hypot(c[0] + t * d[0], c[1] + t * d[1], c[2] + t * d[2]) < 1;
+};
 
 /**
  * The bounds of what the globe shows [west, south, east, north], as MapLibre GL JS gives them: points along the
