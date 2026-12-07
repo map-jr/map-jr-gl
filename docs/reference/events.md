@@ -82,15 +82,18 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
 - `load` fires once, before the first `idle`.
 - `style.load` fires each time that a new style has loaded.
 - `remove` fires during [`destroy()`](map.md#destroy), before the pending queries reject.
-- `idle` waits for the tiles of the view. A tile whose request fails with a network error or an HTTP status 5xx
+- `idle` waits for the tiles of the view. A tile whose request fails with a network error or an HTTP status 408, 429 or 5xx
   is handled as follows:
   - It is requested again after 0.5 s, 1 s and 2 s. The first failure fires `error`, and the retries fire none. The
     message names the source and starts, for example, with
     `[map-jr-gl] E2106 The source "osm": E1163 the request for the tile <URL> failed: HTTP 500.`
+  - When the answer has a `Retry-After` header (a number of seconds or an HTTP date), the tile waits at least that
+    long before the next request, up to 60 s. A longer value counts as 60 s, so that a server cannot hold a tile for
+    longer. `idle` waits for such a retry, as for the others.
   - After the fourth failure, the map is idle without the tile. The tile is requested again every 15 s while the view
     needs it. These later requests run in the background: the map stays idle while they load, a failure fires no
     `error`, and a tile that arrives is drawn.
-  - A status 4xx other than 404, a rejection by a custom protocol, an error of `transformRequest` and a raster or
+  - A status 4xx other than 404, 408 and 429, a rejection by a custom protocol, an error of `transformRequest` and a raster or
     raster-dem tile whose image cannot be decoded are final: the tile is not requested again. A 404 is a tile that the server does
     not have, and it is not an error.
 - A glyph file (`glyphs` of the style) whose request fails is handled as follows:
