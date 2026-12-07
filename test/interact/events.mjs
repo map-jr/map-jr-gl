@@ -51,12 +51,16 @@ export default async function events({page, mode}) {
     await idle(page); // the camera must be at rest, or the centre legitimately changes underneath the comparison
     const centreBefore = await page.evaluate(() => window.map.getCenter());
     await page.setViewportSize({width: 820, height: 560});
-    await page.waitForTimeout(500);
+    // The canvas follows the container in CSS at once, but the map reads the new size in its ResizeObserver, as MapLibre
+    // GL JS does, and that runs in the next rendering step of the page, which a loaded runner can delay past 500 ms
+    // (#3054). The check waits for project() to use the new size; a map that never reads it fails below.
+    await page.waitForFunction(() => { const m = window.map, p = m.project(m.getCenter()); return Math.abs(p.x - 410) < 0.01 && Math.abs(p.y - 280) < 0.01; }, null, {polling: 50, timeout: 10000}).catch(() => {});
     const r = await page.evaluate(() => { const c = window.map.getCanvas(), b = c.getBoundingClientRect(), m = window.map.getContainer().getBoundingClientRect();
         return {css: [b.width, b.height, b.left, b.top], box: [m.width, m.height], mid: window.map.project(window.map.getCenter()), centre: window.map.getCenter()}; });
     check(`[${mode}] resize keeps the canvas matched to its container`, r.css[0] === 820 && r.css[1] === 560 && r.css[2] === 0 && r.css[3] === 0 && Math.abs(r.mid.x - 410) < 0.01 && Math.abs(r.mid.y - 280) < 0.01 && r.centre.lng === centreBefore.lng, JSON.stringify({css: r.css, mid: r.mid, before: centreBefore, after: r.centre}));
     await page.setViewportSize({width: 1000, height: 700});
-    await page.waitForTimeout(300);
+    // (The observer must have run before the next check counts the events of `resize`.)
+    await page.waitForFunction(() => { const m = window.map, p = m.project(m.getCenter()); return Math.abs(p.x - 500) < 0.01 && Math.abs(p.y - 350) < 0.01; }, null, {polling: 50, timeout: 10000}).catch(() => {});
     // resize() for the size that the canvas has draws no frame of its own. Five calls in one task fire `resize` five
     // times, and the frame that follows them is drawn once, with `idle` after it.
     await idle(page);
