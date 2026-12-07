@@ -553,6 +553,10 @@ export function svgParts(s: SVGScene): SVGParts {
     const R = 1 / (s.precision ?? (tilt ? 0.5 : 0.25)), T = R / Q, unit = (it: RenderItem<TileIR | TileImage>) => tilt ? T : it.scale * R;
     const defs: string[] = [], body: string[] = [];
     const tiers = new Set<number>();
+    // Whether the screen points `q` (the corners of a cell, with the distance from the camera) are all behind the near plane, or all
+    // past one edge of the view by more than 2 px. (A point behind the camera is on the other side of the screen, so each side is
+    // taken times the distance, which is the test of a plane of the view in clip space.)
+    const near = tr.cameraDistance / 10, off = (q: number[][]) => q.every(e => e[2] < near) || [0, 1].some(k => q.every(e => (e[k] + 2) * e[2] < 0) || q.every(e => (e[k] - (k ? tr.height : tr.width) - 2) * e[2] > 0));
     // The sky above the horizon line (#3207): the horizon is `horizon()` pixels above the center along the up of the camera, and the
     // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
     let above = '', horizonPoly = '';
@@ -936,9 +940,9 @@ export function svgParts(s: SVGScene): SVGParts {
         // triangle, so that no hairline of the background shows) keeps the triangle. A cell that reaches past the near plane is left out.
         // (The corners are rounded before the map is made, so that two triangles that share an edge have the same corners on it.)
         const cell = (a: number[], b: number[], c: number[], d: number[], put: string) => {
-            if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) return;
+            if (Math.min(a[2], b[2], c[2], d[2]) < near) return;
             // (On the globe a cell off the screen is left out: an overzoomed tile has many cells, see below.)
-            if (H && [0, 1].some(k => Math.max(a[k], b[k], c[k], d[k]) < -2 || Math.min(a[k], b[k], c[k], d[k]) > (k ? tr.height : tr.width) + 2)) return;
+            if (H && off([a, b, c, d])) return;
             for (const [k, o, p, q] of [[0, a, b, c], [1, d, c, b]] as const) {
                 if (o[3] && p[3] && q[3]) continue;
                 const [ox, oy, px, py, qx, qy] = [o[0], o[1], p[0], p[1], q[0], q[1]].map(v => +v.toFixed(1));
@@ -1015,17 +1019,22 @@ export function svgParts(s: SVGScene): SVGParts {
                     // shows), so a tile has as few cells as the view allows (#3347): a cell is halved, across the side whose halves
                     // fit better, until each point of a grid of 8 by 8 steps in it is within `FIT` px of its place. The halving
                     // stops at a quarter of the tile on each side, so a cell of that size can be farther off (up to 15 px at pitch 60,
-                    // measured; the cells of 4 by 4 were up to 26 px). A cell off the screen is left out, and so is a cell of that smallest size
-                    // that reaches past the near plane. With 3D terrain a tile has 8 by 8 cells, so that the image follows the ground.
+                    // measured; the cells of 4 by 4 were up to 26 px). A cell off the screen is left out. A cell of that size that
+                    // reaches past the near plane is halved further until each part is in front of it, which is drawn, or is 8 px
+                    // across at the scale of the center of the view (`fine`), which is left out. (The near plane is below the bottom
+                    // of the view at each pitch, by about 30 px of the ground at pitch 85. An overzoomed tile, whose cells are screens
+                    // wide, drew nothing near the camera when such a cell was left out; #3677.) A part is at least 1/16384 of the tile
+                    // on a side, because it draws the image of the whole tile at the scale of the tile over the part, and Takumi
+                    // stopped the process at a scale of 65,536 (measured). With 3D terrain and on the globe a tile has 8 by 8 cells or more,
+                    // and a cell that reaches past the near plane is cut in four in the same way.
                     // On the globe a tile is drawn in triangles as on 3D terrain, in cells of at most 1/16 of the world, and a
                     // corner that the horizon hides goes to the nearest point of the horizon (#3216). A cell is also at most 128 px
                     // across, down to the grid of the map (32 cells a side of a tile, `globeMesh`): the tile of a raster source
                     // past its `maxzoom` spans many screens, and a cell of 1/16 of the world there lies far under the sphere (#3420).
-                    const [x0, y0, x1, y1] = it.clip, span = (x1 - x0) / EXTENT;
+                    const [x0, y0, x1, y1] = it.clip, span = (x1 - x0) / EXTENT, fine = Math.max(1 / 2048, 64 * 2 ** it.id.z / tr.worldSize / span);
                     const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 128)))) : 8, w = (x1 - x0) / N, h = (y1 - y0) / N;
-                    // The screen points of a grid of 8 by 8 steps on the tile (without 3D terrain and the globe).
-                    const at = tri ? [] : Array.from({length: 81}, (_, k) => tr.projectTile(it.id, x0 + k % 9 * (x1 - x0) / 8, y0 + Math.floor(k / 9) * (y1 - y0) / 8));
-                    const p = (k: number, l: number) => at[l * 9 + k], near = tr.cameraDistance / 10;
+                    // The screen point of a point of a grid of 8 by 8 steps on the tile (without 3D terrain and the globe).
+                    const p = (k: number, l: number) => tr.projectTile(it.id, x0 + k * (x1 - x0) / 8, y0 + l * (y1 - y0) / 8);
                     // A raster tile reaches a pixel under its neighbors on the screen. `pad` is a pixel at the scale of the center of
                     // the view, and far from the camera a tile is shorter on the screen, where a quarter of a pixel let the background
                     // show as a line along the edges of the tiles (#2569). So the image reaches a pixel past the right and the bottom
@@ -1046,11 +1055,11 @@ export function svgParts(s: SVGScene): SVGParts {
                     let cells = '';
                     if (!tri) {
                         // The farthest that a point of the grid in the cell is from where the two triangles of the cell put it
-                        // (Infinity when a point is behind the near plane).
+                        // (Infinity when a point is behind the near plane). A cell smaller than a quarter of the tile has 2 by 2 steps.
                         const miss = (i: number, j: number, nx: number, ny: number) => {
-                            const [a, b, c, d] = [p(i, j), p(i + nx, j), p(i, j + ny), p(i + nx, j + ny)];
+                            const [a, b, c, d] = [p(i, j), p(i + nx, j), p(i, j + ny), p(i + nx, j + ny)], q = Math.min(1, nx / 2, ny / 2);
                             let most = 0;
-                            for (let l = 0; l <= ny; l++) for (let k = 0; k <= nx; k++) {
+                            for (let l = 0; l <= ny; l += q) for (let k = 0; k <= nx; k += q) {
                                 const e = p(i + k, j + l), s = k / nx, t = l / ny, [o, x, y, f, g] = s + t <= 1 ? [a, b, c, s, t] : [d, c, b, 1 - s, 1 - t];
                                 if (e[2] < near) return Infinity;
                                 most = Math.max(most, Math.hypot(o[0] + (x[0] - o[0]) * f + (y[0] - o[0]) * g - e[0], o[1] + (x[1] - o[1]) * f + (y[1] - o[1]) * g - e[1]));
@@ -1058,16 +1067,18 @@ export function svgParts(s: SVGScene): SVGParts {
                             return most;
                         };
                         const draw = (i: number, j: number, nx: number, ny: number): void => {
-                            const [a, b, c, d] = [p(i, j), p(i + nx, j), p(i, j + ny), p(i + nx, j + ny)];
-                            if ([a, b, c, d].every(e => e[0] < -2) || [a, b, c, d].every(e => e[0] > tr.width + 2) || [a, b, c, d].every(e => e[1] < -2) || [a, b, c, d].every(e => e[1] > tr.height + 2)) return;
-                            const err = miss(i, j, nx, ny);
-                            if (nx === 2 && ny === 2) { if (err === Infinity) return; }
-                            else if (err > FIT) {
-                                // The cell is halved across the side whose halves fit better.
-                                const across = nx > 2 && (ny === 2 || Math.max(miss(i, j, nx / 2, ny), miss(i + nx / 2, j, nx / 2, ny)) <= Math.max(miss(i, j, nx, ny / 2), miss(i, j + ny / 2, nx, ny / 2)));
+                            const q = [p(i, j), p(i + nx, j), p(i, j + ny), p(i + nx, j + ny)], [a, b, c, d] = q;
+                            if (off(q)) return;
+                            // (`lo`: the smallest side, in steps of the grid: 2, or `fine` for a cell of at most 2 by 2 steps that reaches
+                            // past the near plane. A part of such a cell that does not reach past it is drawn as it is.)
+                            const err = miss(i, j, nx, ny), lo = err === Infinity && nx * ny < 5 ? fine : 2;
+                            if (err > FIT && (nx > lo || ny > lo)) {
+                                // The cell is halved across the side whose halves fit better (or the longer side, past the near plane).
+                                const across = nx > lo && (ny <= lo || (lo < 2 ? nx >= ny : Math.max(miss(i, j, nx / 2, ny), miss(i + nx / 2, j, nx / 2, ny)) <= Math.max(miss(i, j, nx, ny / 2), miss(i, j + ny / 2, nx, ny / 2))));
                                 if (across) { draw(i, j, nx / 2, ny); draw(i + nx / 2, j, nx / 2, ny); } else { draw(i, j, nx, ny / 2); draw(i, j + ny / 2, nx, ny / 2); }
                                 return;
                             }
+                            if (err === Infinity) return;
                             const u = x0 + i * (x1 - x0) / 8, v = y0 + j * (y1 - y0) / 8, cw = nx * (x1 - x0) / 8, ch = ny * (y1 - y0) / 8;
                             // The clips of the triangles reach past the cell by at least a pixel on the screen (`EDGES`), for the reason of
                             // `px` above.
@@ -1082,9 +1093,15 @@ export function svgParts(s: SVGScene): SVGParts {
                             }
                         };
                         draw(0, 0, 8, 8);
-                    } else for (let i = 0; i < N * N; i++) {
-                        const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
-                        cell(a, b, c, d, `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`);
+                    } else {
+                        // A cell `f` of the size of a cell of the grid, at `u`, `v` (tile units). (A part of a cell has the image at the scale `1 / f`.)
+                        const part = (u: number, v: number, f: number): void => {
+                            const q = [[u, v], [u + w * f, v], [u, v + h * f], [u + w * f, v + h * f]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
+                            if (f < 1 && off(q)) return;
+                            if (f > fine && Math.min(...q.map(e => e[2])) < near) for (let k = 0; k < 4; k++) part(u + (k & 1) * w * f / 2, v + (k >> 1) * h * f / 2, f / 2);
+                            else cell(q[0], q[1], q[2], q[3], `<use href="#${id}"${f < 1 ? ` transform="scale(${1 / f})"` : ''} x="${num(-u / w)}" y="${num(-v / h)}"/>`);
+                        };
+                        for (let i = 0; i < N * N; i++) part(x0 + i % N * w, y0 + Math.floor(i / N) * h, 1);
                     }
                     if (cells) body.push(cells);
                 }
