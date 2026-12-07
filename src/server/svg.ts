@@ -497,8 +497,8 @@ export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
     const defs: string[] = [], body: string[] = [];
     const tiers = new Set<number>();
-    // The images of a hillshade have alpha, so the triangles of its cells on 3D terrain and the globe cannot overlap as those of a
-    // raster do: what two triangles draw twice is darker, and so was each edge of a cell (#3567). Edge to edge, the clip of each
+    // The images of a hillshade have alpha, so the triangles of its cells on 3D terrain, on the globe and in a tilted view cannot
+    // overlap as those of a raster do: what two triangles draw twice is darker, and so was each edge of a cell (#3567, #3579). Edge to edge, the clip of each
     // triangle covers the pixels of a shared edge in part, and the two parts let the background show as a light line (#3210).
     // So each triangle of a hillshade also has a mask without anti-aliasing (`crispEdges`), which takes each pixel whose center is
     // in the triangle: the two triangles of an edge, which have the same corners, take each pixel of it once. (Chromium and Takumi
@@ -1015,16 +1015,19 @@ export function svgParts(s: SVGScene): SVGParts {
                             }
                             const u = x0 + i * (x1 - x0) / 8, v = y0 + j * (y1 - y0) / 8, cw = nx * (x1 - x0) / 8, ch = ny * (y1 - y0) / 8;
                             // The clips of the triangles reach past the cell by at least a pixel on the screen (`EDGES`), for the reason of
-                            // `px` above. (The images of a hillshade have alpha, and they keep the smallest clip, which
-                            // draws each edge twice and darker: the mask of 3D terrain, see `seamless`, needs cells without T-junctions.)
+                            // `px` above. (The images of a hillshade have alpha and keep the smallest clip, where the two triangles of
+                            // an edge drew it twice and darker (#3579). So each triangle of a hillshade also has the mask of `seamless`,
+                            // with its corners rounded as on 3D terrain. Where a halved cell meets a whole one, the corner in the middle
+                            // of the long side is on that side but for the rounding: about 5 pixels of a view of 400 by 300 differ, measured.)
                             const side = Math.min(across(a, b, c), across(a, c, b), across(d, c, b), across(d, b, c)), lv = pad ? EDGES.findIndex(e => e * side >= 1) : 0;
                             const tier = lv < 0 ? EDGES.length - 1 : lv;
                             tiers.add(tier);
                             const put = `<use href="#${id}" transform="matrix(${+(Q / cw).toFixed(7)} 0 0 ${+(Q / ch).toFixed(7)} ${+(-u / cw).toFixed(5)} ${+(-v / ch).toFixed(5)})"/>`;
                             for (const [k, o, x, y] of [[0, a, b, c], [1, d, c, b]] as const) {
-                                const t = [x[0] - o[0], x[1] - o[1], y[0] - o[0], y[1] - o[1], o[0], o[1]];
-                                if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
-                                cells += `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k}${tier || ''})">${put}</g>`;
+                                const [ox, oy, xx, xy, yx, yy] = [o[0], o[1], x[0], x[1], y[0], y[1]].map(v => pad ? v : +v.toFixed(1));
+                                const t = [xx - ox, xy - oy, yx - ox, yy - oy, ox, oy];
+                                if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = ox - t[0] - t[2]; t[5] = oy - t[1] - t[3]; }
+                                cells += `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" ${pad ? `clip-path="url(#t${k}${tier || ''})"` : seamless(k, true)}>${put}</g>`;
                             }
                         };
                         draw(0, 0, 8, 8);

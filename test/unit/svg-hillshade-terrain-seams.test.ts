@@ -1,6 +1,7 @@
 // A hillshade on 3D terrain shows no line along the cells of the terrain grid (#3567). Each cell is two triangles, and the
 // images of a hillshade have alpha: clips that overlap drew each edge twice and darker, and clips that meet edge to edge let
-// the background show through a light line. The ground here is a plane, so the hillshade has one shade everywhere.
+// the background show through a light line. A tilted view without 3D terrain also draws each tile in cells (#3579). The ground
+// here is a plane, so the hillshade has one shade everywhere.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Renderer} from '@takumi-rs/core';
@@ -24,11 +25,11 @@ const options = {center: [7.2, 46] as [number, number], zoom: 11, pitch: 40, bea
 const renderer = new Renderer();
 const raw = {render: (source: string, o: Record<string, unknown>) => renderer.render(source, {...o, format: 'raw'})};
 
-test('svg: a hillshade on 3D terrain has no lighter or darker line along the cells of the terrain grid', async () => {
-    const px = (await renderToImage({...options, rasteriser: raw, format: 'png'})).image, w = options.width, h = options.height;
+// A pixel of a line is lighter or darker than both pixels 3 px away on either side along x or along y. (The edge of the ground
+// at the top left of the view with 3D terrain is a step, not a line.)
+const lines = async (o: typeof options) => {
+    const px = (await renderToImage({...o, rasteriser: raw, format: 'png'})).image, w = o.width, h = o.height;
     const g = (x: number, y: number) => px[(y * w + x) * 4];
-    // A pixel of a line is lighter or darker than both pixels 3 px away on either side along x or along y. (The edge of the
-    // ground at the top left of the view is a step, not a line.)
     let shaded = 0, lines = 0;
     for (let y = 3; y < h - 3; y++) for (let x = 3; x < w - 3; x++) {
         const v = g(x, y);
@@ -38,8 +39,22 @@ test('svg: a hillshade on 3D terrain has no lighter or darker line along the cel
         if (step > 2) lines++;
     }
     assert.ok(shaded > w * h * 0.9, `${shaded} pixels show the hillshade`);
+    return lines;
+};
+
+test('svg: a hillshade on 3D terrain has no lighter or darker line along the cells of the terrain grid', async () => {
     // (With clips that overlap, about 16000 pixels were on a line; edge to edge, about 7000.)
-    assert.ok(lines < 600, `${lines} pixels are on a line`);
+    const n = await lines(options);
+    assert.ok(n < 600, `${n} pixels are on a line`);
     const {svg} = await renderToSVG(options);
     assert.match(svg, /<mask id="tm0"[^>]*><path shape-rendering="crispEdges"/);
+});
+
+test('svg: a tilted hillshade without 3D terrain has no darker line along the cells (#3579)', async () => {
+    // A tilted view draws each tile in cells of two triangles, and where their clips overlapped, about 16500 pixels were on a line.
+    const tilted = {...options, pitch: 50, style: {version: 8, sources: options.style.sources, layers: options.style.layers}};
+    const n = await lines(tilted);
+    assert.ok(n < 100, `${n} pixels are on a line`);
+    const {svg} = await renderToSVG(tilted);
+    assert.match(svg, /clip-path="url\(#t0\)" mask="url\(#tm0\)"/);
 });
