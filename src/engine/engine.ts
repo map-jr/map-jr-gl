@@ -1,5 +1,5 @@
 import {heightsChanged} from '../geo/geo.ts';
-import {EXTENT, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {EXTENT, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, sizeT, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -105,7 +105,7 @@ export type Command =
     /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). */
     | {type: 'cameraUpdate'; fn: ((tr: Transform) => void) | null};
 export type EngineEvent =
-    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean;
+    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean;
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
         grab?: [number, number, number];
         /** The number of the last command that the engine has applied (see `seq` in map.ts). */
@@ -637,10 +637,15 @@ export class Engine {
     private heightAt = (mx: number, my: number): number => this.rawHeightAt(mx, my) * this.exaggeration;
     /** Height grids of the loaded elevation tiles, keyed "z/x/y"; mirrored to the page so it can project onto the ground too. */
     private heights = new Map<string, Float32Array>();
+    /**
+     * The level of the elevation tiles that the camera and the queries read: the level that the mesh of the ground tile at the
+     * center of the view reads (`demLevel`), so that they give the height of the surface that is drawn (#2946).
+     */
+    private demZoom(src: {minzoom: number; maxzoom: number}) { return demLevel({z: Math.floor(this.tr.zoom)}, src); }
     /** (`from`: the deepest level to read, which the mesh of a ground tile limits, see demLevel in terrain.ts; `unknown`: the result where no tile has heights.) */
     private rawHeightAt(mx: number, my: number, from?: number, unknown = this.rawElevation): number {
         const src = this.style.terrain && this.style.sources[this.style.terrain.source];
-        return src ? groundHeight(this.heights, mx, my, from ?? src.maxzoom, src.minzoom, unknown) : 0; // where nothing is known yet, level with the center; // always the most detailed data, so heights do not shift with zoom
+        return src ? groundHeight(this.heights, mx, my, from ?? this.demZoom(src), src.minzoom, unknown) : 0; // where nothing is known yet, level with the center
     }
 
     /**
@@ -733,10 +738,10 @@ export class Engine {
 
     /** The heights under a tile, for the GPU. */
     private demRef = (id: TileID) => this.demUnder(id);
-    /** (From the level that the mesh of the ground reads, see demLevel in terrain.ts, so that circles, symbols and extrusions stand on the drawn surface.) */
+    /** (From the level that the mesh of the ground reads, see `demLevel`, so that circles, symbols and extrusions stand on the drawn surface.) */
     private demUnder(id: TileID): DemRef | null {
         const source = this.style.terrain?.source, src = source && this.style.sources[source];
-        const z = src && this.terrainCode ? this.terrainCode.demLevel(id, src) : id.z;
+        const z = src && this.terrainCode ? demLevel(id, src) : id.z;
         const n = 2 ** id.z, found = this.demTile((id.x + 0.5) / n, (id.y + 0.5) / n, z);
         if (!found) return null;
         const k = 2 ** (id.z - found.z), gl = found.t.gl!;
@@ -782,8 +787,13 @@ export class Engine {
      */
     private demFirst(source: string, wanted: Set<string>, count = Infinity) {
         this.demLoading = !this.terrainFailed;
-        for (const t of this.viewCover(source).slice(0, count)) {
-            const key = source + '|' + t.key, have = this.tiles.get(key);
+        const src = this.style.sources[source];
+        // The tiles that the mesh of each ground tile reads (`demLevel`, as `terrainTiles` requests them), not those of the view
+        // level, which the mesh does not read (#2952).
+        for (const g of this.tr.tileCover(0, 22, TILE_SIZE).slice(0, Math.min(count, 96))) {
+            const z = demLevel(g, src);
+            if (z < src.minzoom) continue;
+            const x = g.x >> g.z - z, y = g.y >> g.z - z, t = {z, x, y, w: 0, key: `${z}/${x}/${y}`}, key = source + '|' + t.key, have = this.tiles.get(key);
             wanted.add(key);
             if (!have) this.request(source, t, key); else if ((have.used = this.frameNo, have.state === 'ok')) this.refresh(source, t, key, have);
         }
@@ -2040,14 +2050,14 @@ export class Engine {
                     if (this.centreGiven) {
                         // The center was set outright (jumpTo, the end of an animation, terrain switched on): it stays where
                         // it was put and takes the height of the ground there, as soon as that is known.
-                        // It waits for the detailed elevation tile of the view (one level above the map, as `viewCover` selects)
+                        // It waits for the elevation tile that the mesh reads (`demZoom`)
                         // while that is loading: a height from the coarse tile of the surroundings would fix the camera at
                         // another height for good, and the picture would depend on which tile arrived first, #820.
                         const d = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, 30), src = this.style.sources[terrain.source];
                         // (`demLoading` is that of the frame before: the frame in which the last elevation tile of the view has
                         // arrived is not idle, and the next frame places the center. Otherwise `idle` came with the center at
                         // sea level, and the far ground and its tiles came after it, #3056.)
-                        if (d && (d.z >= Math.min(src.maxzoom, Math.floor(tr.zoom) - 1) || !this.demLoading)) { tr.elevation = this.heightAt(tr.mx, tr.my); this.centreGiven = false; this.placedAt = now; }
+                        if (d && (d.z >= this.demZoom(src) || !this.demLoading)) { tr.elevation = this.heightAt(tr.mx, tr.my); this.centreGiven = false; this.placedAt = now; }
                         else centreWaits = !!d;
                     } else if (this.movedAt > this.placedAt && tr.recenterOnGround()) this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
                 }
@@ -2443,7 +2453,7 @@ export class Engine {
         if (cameraChanged || animating !== this.moving) {
             this.lastCamera = camera;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const busy = animating || fading || clockAt < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && this.demLoading || centreWaits;
