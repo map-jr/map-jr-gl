@@ -22,7 +22,6 @@ firefox|maplibre-compat and createMap: renderWorldCopies: false keeps the view |
 firefox|maplibre-compat: a custom layer between two style layers draws in its | #3008
 firefox|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #3018
 firefox|no check finished within 120 s after "[compat] a failed reload of an e | #3015
-firefox|no page errors | #2260
 firefox|on the globe a large icon on the ground far from the center has the wi | #2575
 firefox|queryRenderedFeatures finds text on a line along all of its glyphs and | #3016
 firefox|the first idle of a map does not wait a fifth of a second for a camera | #3022
