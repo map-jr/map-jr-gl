@@ -4,7 +4,7 @@ import {type Batch, type Geom, type TileImage, type TileIR, LINE_CAPS, batchedLa
 import type {Light, Sprite} from '../style/style.ts';
 import type {Sky} from '../style/resolve.ts';
 import type {Placed, RenderItem} from '../labels/placement.ts';
-import {lineMiddle, BASELINE, EM, type ShapedLine, type Glyph} from '../labels/text.ts';
+import {lineMiddle, BASELINE, EM, UPRIGHT, type ShapedLine, type Glyph} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
 import {cutGlobe, disc, halo, horizonOf, onGlobe} from './horizon.ts';
@@ -750,17 +750,19 @@ export function svgParts(s: SVGScene): SVGParts {
                         const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
                         if (name === undefined || ch.length !== 1) {
                             const at = gs ? look(gs[j]) : '';
-                            // An upright glyph is a horizontal <text> of its own, centered in the column on the baseline of its square
-                            // of one em, as the map draws it (see `columns` in gl.ts; #3389). In a vertical run the browser would
-                            // advance it by the vertical advance of its font, which is not one em in every font (#3474), and lay a
-                            // Latin letter on its side.
-                            // A vertical form of punctuation (U+FE10 to U+FE1F, U+FE30 to U+FE4F) stays a vertical run of its own,
-                            // whose vertical origin the browser puts VERTICAL_ORIGIN em above the map's baseline: with the fonts
-                            // of CI it was nearer the map's there than as a horizontal <text> (#3474).
+                            // An upright glyph is a <text> of its own at its place in the column, on the baseline of its square of one
+                            // em as the map draws it (see `columns` in gl.ts). In a run of several glyphs the browser would advance
+                            // each by the vertical advance of its font, which is not one em in every font (#3474).
+                            // A CJK glyph (ideograph, kana, vertical form of punctuation) is a vertical run of one glyph, whose
+                            // vertical origin the browser puts VERTICAL_ORIGIN em above the map's baseline. With the fonts of CI it
+                            // is nearer the map's glyph there than as horizontal text on the baseline (#3474: 9.9 against 11.7 in
+                            // `cjk-punctuation-vertical-mode`, and equal or better in the other vertical fixtures).
+                            // A Latin letter that the map stands upright, which the browser would lay on its side in a vertical
+                            // run, is horizontal text, centered in the column (#3389).
                             if (col.up[j]) {
                                 flush();
-                                const sc = gs?.[j].scale ?? 1, form = /[︐-︟︰-﹏]/.test(ch);
-                                body.push(`<text x="${num(cx)}" y="${num(base(j, sc) - (form ? VERTICAL_ORIGIN * l.size * sc : 0))}"${form ? ' writing-mode="vertical-rl" text-anchor="start"' : ''}${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
+                                const sc = gs?.[j].scale ?? 1, cjk = UPRIGHT.test(ch);
+                                body.push(`<text x="${num(cx)}" y="${num(base(j, sc) - (cjk ? VERTICAL_ORIGIN * l.size * sc : 0))}"${cjk ? ' writing-mode="vertical-rl" text-anchor="start"' : ''}${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
                                 return;
                             }
                             if (at !== cur) { flush(); cur = at; }
