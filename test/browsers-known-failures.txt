@@ -28,6 +28,9 @@ firefox|the first idle of a map does not wait a fifth of a second for a camera |
 firefox|the globe shows no pinholes along the seam between tiles of zoom 2 and | #2873
 firefox|the globe: a line north of 85.05° N or south of 85.05° S has the width | #3008
 firefox|the test of elevation tiles that expire was completed page.evaluate: T | #3015
+firefox|browser: the first view of a raster layer at pitch 60 shows no pixel | #3527
+firefox|browser: map-hover has {point, lngLat, features}, with the position | #3540
+firefox|browser: map-click bubbles to a listener on the document, added afte | #3540
 webkit|3D terrain: jumpTo with the camera inside a cone solves the pitch and | #2875
 webkit|3D terrain: the check of a building in the buffer of a tile ran (#2287 | #2875
 webkit|3D terrain: the check of idle and the tiles of the ground pictures ran | #2875
