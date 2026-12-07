@@ -22,10 +22,14 @@ const wide = {file: new URL('../public/home-first-paint-wide.svg', import.meta.u
 const smallDark = {file: new URL('../public/home-first-paint-dark.svg', import.meta.url), width: 1000, height: 1000};
 const wideDark = {file: new URL('../public/home-first-paint-wide-dark.svg', import.meta.url), width: 2560, height: 1600};
 const styleUrl = 'https://styles.map-jr.org/1/elevation-zero.json';
+// The raster layer of shaded relief is left out (#1424, #2266). Linked, its tile never loads in an SVG of a CSS background, and the inline
+// picture requests it also where it is hidden. Embedded with `inlineImages`, it adds about 25 KB (gzip) to each file, for a layer at
+// opacity 0.1 at this zoom.
+const overrides = {natural_earth: {hidden: true}};
 // (A render gives `markup`, the picture and the layer of controls, and `css`, the style sheet of the controls.)
 const render = async ({width, height}, controls, colorScheme = 'light') => renderFirstView({
     // The first view (`firstCamera` of app/utils/home-scenes.ts, with the first style of the demo "styles").
-    style: styleUrl, center: [8.33, 47.03], zoom: 10.6, width, height,
+    style: styleUrl, center: [8.33, 47.03], zoom: 10.6, width, height, overrides,
     colorScheme, timeout: 120000, requestTimeout: 30000, ...(controls && {controls: [navigation(), scale()]}),
 });
 // The SVG and the credits that come after it. The SVG is taken out of the box that the renderer puts around it, and its root gets the
@@ -50,10 +54,9 @@ if (!inline.svg.includes(`style="${place}"`)) throw new Error('[map-jr-gl site] 
 // The controls markup of a render: its style sheet and its layer. The compact form has a few more rules (the width of the credits).
 const layer = made => ({css: made.css ? made.css.split('\n') : [], html: split(made.markup).credits});
 const regular = layer(a), compact = layer(narrow), regularDark = layer(aDark), compactDark = layer(narrowDark);
-// The style sheet has the dark rules already (under `.map-jr-dark`), so the dark layers need no more rules than the light ones.
-const css = [...regular.css, ...compact.css.filter(line => !regular.css.includes(line))].join('\n');
-const sheetOf = layers => layers.flatMap(one => one.css).join('\n');
-if (sheetOf([regularDark, compactDark]) !== sheetOf([regular, compact])) throw new Error('[map-jr-gl site] first-paint: the style sheet of the dark controls differs from the light one.');
+// The renderer scopes each rule to the layer of its color scheme (a class `map-jr-k…` that differs between light and dark, #3231),
+// so the file has the rules of both schemes, each line once.
+const css = [...new Set([regular, compact, regularDark, compactDark].flatMap(one => one.css))].join('\n');
 // A picture without the root style and without the marker of the server renderer, for a background image.
 const file = made => split(made.markup).svg.replace(`style="${place}"`, '').replace(' data-map-jr-ssr=""', '');
 const centred = `position:absolute;left:50%;top:50%;width:${small.width}px;height:${small.height}px;margin:-${small.height / 2}px 0 0 -${small.width / 2}px;max-width:none`;
