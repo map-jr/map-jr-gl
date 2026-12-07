@@ -28,6 +28,18 @@ export interface TileID { z: number; x: number; y: number; w: number; key: strin
 export const tileOrder = (a: {id: TileID; tile: {z?: number}}, b: typeof a) => (b.tile.z ?? b.id.z) - (a.tile.z ?? a.id.z) || a.id.w - b.id.w || a.id.x - b.id.x || a.id.y - b.id.y;
 
 /**
+ * The level of the elevation tiles that shape a ground tile, as the TerrainTileManager of MapLibre GL JS chooses it: one
+ * level above the ground tile (its `deltaZoom`), within the zoom range of the source, also for a source whose images
+ * are wider than its `tileSize`. A ground tile then gets as many heights across as MapLibre GL JS gives it, which is half
+ * the width of the image of an elevation tile. Where the source has no tile at the level, a level above stands in.
+ * (#2725: one level deeper drew a spiky surface where MapLibre GL JS is smooth.) The camera, the queries and the first
+ * elevation requests use it too, for the ground tile at the zoom of the map (#2946, #2952).
+ */
+export function demLevel(id: {z: number}, src: {minzoom: number; maxzoom: number}) {
+    return Math.min(id.z, Math.max(src.minzoom, Math.min(id.z - 1, src.maxzoom)));
+}
+
+/**
  * With 3D terrain, heights are kept on the CPU as one square grid per elevation tile, with one sample for each pixel of
  * its image up to this many a side. A wider image gets cells that take the mean of the pixels that they cover.
  */
