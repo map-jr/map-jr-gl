@@ -1022,6 +1022,8 @@ export class Map {
             this.pending.delete(e.id);
             if (e.error) p?.reject(withCode(new Error(e.error))); else p?.resolve(e.value);
         } else if (e.type === 'imagemissing') {
+            // A name that the engine asked for under an earlier style, or while a new style is on its way, is not asked for again: the new style asks for its own names (#3290).
+            if (e.turn !== this.engineTurn || this.reloadPending) return;
             // A variant of an SVG template: the name has the values of the slots (see `buildTile`).
             // (Such a name is not a name of the style: the page hears nothing of it, also when the template is gone.)
             const [image, ...values] = e.name.split(VARIANT), template = this.templates.get(image);
@@ -1556,6 +1558,8 @@ export class Map {
     /** Terrain tiles have no skirts (`terrainSkirtLength: "none"` of the compat entry). */
     declare protected noSkirt?: boolean;
     private reloadPending = false;
+    /** The change that sent the style that the engine has (a whole style, with `reload`). */
+    private engineTurn?: number;
     /** The next resolve of the style uses `resolved` as it is, without requests (see `restyle`). */
     private reuse = false;
     /** The layer types of the style that were last reported as unsupported, joined, so that each new set warns one time (#1594). */
@@ -1606,6 +1610,7 @@ export class Map {
             this.warnUnsupported(style.unsupported);
             const reload = this.reloadPending;
             this.reloadPending = false;
+            if (reload) this.engineTurn = turn;
             if (Object.keys(this.globalState).length) style.state = {...style.state, ...this.globalState};
             // The data of a GeoJSON source goes to the engine only when it, or the options of the source, changed (#8).
             const sent = this.geoSent ??= geoOf(this.resolved), data: Record<string, unknown> = {}, sources: typeof style.sources = {};
@@ -1626,7 +1631,7 @@ export class Map {
             this.restyled = turn;
             this.checkProjection();
             if (this.toggled.size) style.layers = style.layers.map(l => this.toggled.has(l.id) ? {...l, keep: true} : l);
-            this.post({type: 'style', style: {...style, sources, rasterFade: this.rasterFade(), flat: flatSpec(style.projection?.type)}, reload, versions, data, instant: this.newStyle && this.instant});
+            this.post({type: 'style', style: {...style, sources, rasterFade: this.rasterFade(), flat: flatSpec(style.projection?.type)}, reload, versions, data, instant: this.newStyle && this.instant, turn});
             this.sendGeo();
             this.styleEvents(this.newStyle);
             this.newStyle = false;

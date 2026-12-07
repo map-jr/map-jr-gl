@@ -2411,6 +2411,32 @@ for (const renderer of renderers) {
             fallback['not-in-the-style'] === '#0af' && fallback.gone === '#a0f', JSON.stringify(fallback));
         check(`[${renderer}] coalesce of images with a template with params second requests the image of the style from a URL first and draws it, and draws the template when that image does not load (#2827)`,
             fallback['drop+template'] === '#0f0' && fallback['gone+template'] === '#f60' && requested.includes('/test-2827/drop.png'), JSON.stringify({fallback, requested}));
+        // (One request for each style that names an image: the style that replaced one asks for nothing that the old one named, #3290.)
+        check(`[${renderer}] each style that names an image of metadata["map-jr:images"] requests it once, and a style that replaces it requests nothing for the old one (#3290)`,
+            requested.join() === '/test-2827/gone.png,/test-2827/drop.png,/test-2827/gone.png', JSON.stringify(requested));
+        // #3290: a style that replaces another one asks for no image of the style before. The page is blocked for 250 ms after each
+        // change, so that what the engine asks for under the old style arrives after the change: `styleimagemissing` of the old
+        // style must not fire for the new one, which names no such image.
+        const stale = await page.evaluate(async () => {
+            const t = window.t, ghosts = [], off = t.host.listen('styleimagemissing', e => e.id === 'ghost-3290' && ghosts.push(e.id));
+            let after = 0;
+            for (let i = 0; i < 6; i++) {
+                const c = t.host.unproject({x: 450, y: 300}), spot = (image, n) => t.host.update(t.spec = {...t.spec, style: {...t.style, metadata: {...t.style.metadata, n},
+                    sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                    layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': image, 'icon-allow-overlap': true}}]}});
+                spot(['image', 'ghost-3290'], 2 * i);
+                await new Promise(r => setTimeout(r, 20 + i * 25));
+                spot('plate-3290', 2 * i + 1);
+                const end = performance.now() + 250, before = ghosts.length;
+                while (performance.now() < end);
+                await new Promise(r => setTimeout(r, 400));
+                after += ghosts.length - before;
+            }
+            off();
+            t.host.update(t.spec = {...t.spec, style: t.style});
+            return {after, all: ghosts.length};
+        });
+        check(`[${renderer}] a style that replaces another one does not ask for the images that the old style named (#3290)`, stale.after === 0, JSON.stringify(stale));
         // #3109: the template is drawn while the image of the style is held back. The image is released after the template
         // shows, and the icon must change to it (an icon buffer that drew a later name of a `coalesce` waits for the earlier ones).
         let release;
