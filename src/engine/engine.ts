@@ -2282,7 +2282,7 @@ export class Engine {
             let list = renderItems(tr, ideal, get);
             let fade = 0;
             for (const l of this.layers) if (l.type === 'raster' && l.source === source && l.visible) fade = Math.max(fade, l.p.fadeDuration.eval(tr.zoom));
-            if (fade > 0) list = this.fadeIn(tr, source, ideal, list, get, fade);
+            if (fade > 0 && !this.style.noFade?.includes(source)) list = this.fadeIn(tr, source, ideal, list, get, fade);
             items.set(source, list);
             all.push(...list);
         }
