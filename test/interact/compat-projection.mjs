@@ -524,4 +524,29 @@ export default async function compatProjection({page, mode}) {
         if (!out.renderer || out.renderer === 'worker') check('[worker] maplibre-compat: a page that sets the function of setTransformCameraUpdate again during the jump to its camera (in the function, at move, at moveend) gets one turn, and a new function after null turns the map at the next jump (#3253)',
             ['body', 'move', 'moveend'].every(k => near(again[k]?.[0], 1) && again[k][1] <= 3) && near(again.null?.[0], 1) && near(again.null[2], 2), JSON.stringify(again));
     }
+    // A `moveend` listener that jumps three more times, with a function that turns the map on each call: MapLibre GL
+    // JS 6.20 applies the function inside each jump and fires 4 `moveend` events, and ends at bearing 4. With the worker
+    // renderer the map applied it at each `moveend` with a jump of its own, and fired 11 events (#3266).
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            const warn = console.warn;
+            console.warn = () => {};
+            try {
+                await new Promise(res => m.once('load', res));
+                let ends = 0, jumps = 0;
+                m.setTransformCameraUpdate(tr => ({bearing: tr.bearing + 1}));
+                m.on('moveend', () => { ends++; if (jumps < 3) { jumps++; m.jumpTo({center: [jumps, jumps]}); } });
+                m.jumpTo({center: [0.5, 0.5]});
+                await new Promise(res => setTimeout(res, 1000));
+                return {renderer: m.renderer, ends, bearing: m.getBearing(), lng: m.getCenter().lng};
+            } finally { console.warn = warn; m.remove(); el.remove(); }
+        }, mode).catch(e => ({error: String(e)}));
+        // (With the main renderer the engine applies the function once in the frame after the four jumps, so the
+        // bearing is 1 there; only the count of the events is checked.)
+        check(`[${mode}] maplibre-compat: jumps from a moveend listener with a function of setTransformCameraUpdate fire one moveend each, as in MapLibre GL JS (#3266)`,
+            r.ends === 4 && r.lng === 3 && (r.renderer !== 'worker' || r.bearing === 4), JSON.stringify(r));
+    }
 }
