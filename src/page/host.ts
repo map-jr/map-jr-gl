@@ -1089,9 +1089,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `hoverState`: the feature that has the state `hover` from the map.
     let lit: {source: string; sourceLayer?: string; id: number | string} | undefined;
 
-    map.on('load', () => state.set({loaded: true, renderer: map.renderer as MapState['renderer']}));
+    map.on('load', () => state.set({loaded: true, renderer: map.renderer}));
     // (The map can move from the worker to the main thread after `load`: the new engine reports `idle`; #1840.)
-    map.on('idle', () => state.set({idle: true, ...(state.get().loaded && {renderer: map.renderer as MapState['renderer']})}));
+    map.on('idle', () => state.set({idle: true, ...(state.get().loaded && {renderer: map.renderer})}));
     map.on('error', e => {
         const error = e.error instanceof Error ? e.error : new Error(String(e.error));
         // (This listener takes the place of the report of the map itself: an error must not be lost in silence.)

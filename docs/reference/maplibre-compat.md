@@ -197,7 +197,7 @@ library" names a member that MapLibre GL JS does not have.
 | `touchPitch` (read only) | `InteractionHandler` | A drag up or down with two fingers tilts the map. |
 | `keyboard` (read only) | `InteractionHandler` | The arrow keys, `+` and `-` move, turn and zoom the map while it has the focus. |
 | `boxZoom` (read only) | `InteractionHandler` | Shift and drag draws a box, and the map zooms to it. |
-| `renderer` | `'worker' \| 'main'` | Only in this library: the thread that draws the map, `'worker'` or `'main'`. |
+| `renderer` | `'worker' \| 'main' \| undefined` | Only in this library: the thread that draws the map, `'worker'` or `'main'`, or `undefined` until the map has chosen it. |
 | `setPixelRatio` | `(ratio?: number \| null \| undefined) => Map` | Sets the number of canvas pixels for each CSS pixel. |
 | `setTransformRequest` | `(fn: RequestTransform \| null) => Map` | Sets or removes the function that changes each request (for example, to add a header). |
 | `setCursor` | `(cursor: string) => Map` | Only in this library: sets the CSS cursor over the map, such as `'pointer'` over something that the user can click. |

@@ -6,6 +6,21 @@ import {noWorkerRender, browserName} from '../launch.mjs';
 import {solidPNG} from '../png.mjs';
 
 export default async function compatApi({page, mode, canWorker, workerCan}) {
+    // Before the map has loaded, `map.renderer` of the compat entry is `undefined`, as `state.renderer` of the main API is (#1222).
+    {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const m = new mod.Map({container: el, center: [0, 0], zoom: 1, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+            const before = m.renderer;
+            await new Promise(res => { m.on('load', res); setTimeout(res, 15000); });
+            const out = {before: before === undefined ? 'undefined' : before, after: m.renderer};
+            m.remove(); el.remove();
+            return out;
+        });
+        check('maplibre-compat: map.renderer is undefined before the map has loaded and \'worker\' or \'main\' after (#1222)',
+            r.before === 'undefined' && (r.after === 'worker' || r.after === 'main'), JSON.stringify(r));
+    }
     // once('idle') inside a `load` listener that adds a source (#247): the idle comes after the source is loaded, and
     // a query then finds its feature, as in MapLibre GL JS.
     {
