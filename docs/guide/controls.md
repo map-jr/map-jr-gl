@@ -288,7 +288,7 @@ These functions are available. Each one also accepts `position`.
 
 | Function | Control | Options and their defaults |
 |---|---|---|
-| `navigation()` | Buttons to zoom in and out, and a compass that turns the map to the north | `showZoom: true`, `showCompass: true`, `visualizePitch: false` |
+| `navigation()` | Buttons to zoom in and out, and a compass that turns the map to the north | `showZoom: true`, `showCompass: true`, `visualizePitch: false`, `visualizeRoll: true` |
 | `scale()` | A scale bar | `maxWidth: 100` (CSS pixels), `unit: 'metric'` (or `'imperial'`, `'nautical'`) |
 | `fullscreen()` | A button that shows the map on the full screen | |
 | `geolocate()` | A button that moves the map to the position of the user | `zoom: 14`, `positionOptions`, `trackUserLocation: false`, `showUserLocation: true` |

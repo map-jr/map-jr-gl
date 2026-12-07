@@ -73,10 +73,13 @@ Creates buttons to zoom in and out, and a compass that turns the map to the nort
 navigation(options?: NavigationOptions): ControlSpec
 ```
 
-A click on the compass sets the bearing to 0, and with `visualizePitch: true` also the pitch. A drag sideways on the
+A click on the compass sets the bearing to 0, and with `visualizePitch: true` also the pitch and the roll. A drag sideways on the
 compass changes the bearing. With `visualizePitch: true`, the compass tilts with the pitch, and a drag up or down on
 it changes the pitch. The zoom in button is
 disabled at the largest zoom level of the map, and the zoom out button at the smallest.
+
+The compass turns with the roll of the camera as well as with the bearing, as in MapLibre GL JS. With
+`visualizeRoll: false`, it turns with the bearing only.
 
 ### `NavigationOptions`
 
@@ -86,6 +89,7 @@ disabled at the largest zoom level of the map, and the zoom out button at the sm
 | `showZoom` | `boolean` | `true` | Whether the control shows the buttons to zoom in and out. |
 | `showCompass` | `boolean` | `true` | Whether the control shows the compass. |
 | `visualizePitch` | `boolean` | `false` | Whether the compass shows and changes the pitch as well as the bearing. |
+| `visualizeRoll` | `boolean` | `true` | Whether the compass turns with the roll of the camera as well as with the bearing. |
 <!-- ref:NavigationOptions:end -->
 
 ## `scale()`

@@ -277,7 +277,7 @@ wrappers and plugins that run with this library, and their types.
 
 The library does not have these parts of MapLibre GL JS, among others:
 
-- A drag that rolls the map (`rollEnabled`) and the roll in the compass of `NavigationControl` (`visualizeRoll`).
+- A drag that rolls the map (`rollEnabled`).
 
 See [MapLibre differences](../reference/maplibre-differences.md) for the full list of differences and of everything that
 is not available, and [The compat entry](../reference/maplibre-compat.md) for every member of `Map`.
