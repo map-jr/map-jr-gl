@@ -3,6 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {joinLines} from '../../src/server/join-lines.ts';
+import {filterForm} from '../../src/server/filter-form.ts';
 import {renderToSVG} from '../../src/server.ts';
 
 /** A geometry of lines, each a list of points. */
@@ -139,6 +140,56 @@ test('server render: the line layers of one source and filter join as the strict
     assert.deepEqual(shared(await two({'line-join': 'round'}, round, ['!has', 'none'])), [0, 1]);
     // A dashed casing is not joined, and the round lines over it are not joined either.
     assert.deepEqual(shared(await two(round, round, undefined, {'line-dasharray': [2, 1]})), [2, 4]);
+});
+
+test('server render: a casing and its line whose filters differ only in form share one path (#3680)', async () => {
+    const two = async (casingFilter: unknown, lineFilter: unknown) => (await renderToSVG({
+        style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: pieces(4, 30, 20).map(coordinates => ({type: 'Feature', properties: {class: 'rail', ramp: 1}, geometry: {type: 'LineString', coordinates}}))}}}, layers: [
+            {id: 'casing', type: 'line', source: 'g', ...(casingFilter === undefined ? {} : {filter: casingFilter}), layout: {'line-join': 'round'}, paint: {'line-color': '#777777', 'line-width': 7}},
+            {id: 'l', type: 'line', source: 'g', ...(lineFilter === undefined ? {} : {filter: lineFilter}), layout: round, paint: {'line-color': '#ffffff', 'line-width': 5}},
+        ]} as any,
+        center: [100 * px, -100 * px], zoom: 10, width: 300, height: 300,
+    })).svg.match(/<use href="#p/g)?.length ?? 0;
+    const rail = ['==', ['get', 'class'], 'rail'], ramp = ['==', ['get', 'ramp'], 1];
+    // (As in the test above: shared, the two layers have 2 <use> elements; apart, none.)
+    assert.equal(await two(['all', rail, ramp], ['all', rail, ramp]), 2);
+    // The forms of OpenFreeMap Liberty: `match` of one value against `==`, and the conditions of `all` in another order.
+    assert.equal(await two(['match', ['get', 'class'], ['rail'], true, false], rail), 2);
+    assert.equal(await two(['all', rail, ramp], ['all', ramp, rail]), 2);
+    // A nested `all` (OpenFreeMap Positron), and no filter against `true`.
+    assert.equal(await two(['all', rail, ['all', ramp]], ['all', ramp, rail]), 2);
+    assert.equal(await two(undefined, true), 2);
+    // Filters that mean other things stay apart, even where every feature passes both.
+    assert.equal(await two(['all', rail, ramp], rail), 0);
+    assert.equal(await two(rail, ['==', ['get', 'class'], 'ramp']), 0);
+});
+
+test('filterForm: filters of one meaning have one form, and filters of other meanings have other forms (#3680)', () => {
+    const rail = ['==', ['get', 'class'], 'rail'], ramp = ['==', ['get', 'ramp'], 1];
+    const same = [
+        [['all', rail, ramp], ['all', ramp, rail]],
+        [['any', rail, ramp], ['any', ramp, ['any', rail]]],
+        [['all', rail, ['all', ramp, rail]], ['all', ramp, rail]],
+        [['match', ['get', 'class'], ['rail'], true, false], rail],
+        [['match', ['get', 'class'], 'rail', true, false], rail],
+        [undefined, true], [['all'], true], [['all', true, rail], rail],
+    ];
+    for (const [a, b] of same) assert.deepEqual(filterForm(a), filterForm(b), JSON.stringify([a, b]));
+    const other = [
+        [['all', rail, ramp], ['any', rail, ramp]],
+        [['all', rail, ramp], rail],
+        [['any', rail, ['all', ramp, rail]], ['any', ramp, rail]],
+        [['all', rail, ['any', ramp, rail]], ['all', ramp, rail]],
+        [['match', ['get', 'class'], ['rail', 'transit'], true, false], rail],
+        [['match', ['get', 'class'], ['rail'], false, true], rail],
+        [['match', ['get', 'class'], ['rail'], true, true], rail],
+        // A `match` of a constant is not the legacy `==`, which reads the property.
+        [['match', 'class', ['rail'], true, false], ['==', 'class', 'rail']],
+        [['<', ['get', 'a'], ['get', 'b']], ['<', ['get', 'b'], ['get', 'a']]],
+        [['==', 'class', 'rail'], rail],
+        [['any'], true], [['any', true, rail], rail], [false, true],
+    ];
+    for (const [a, b] of other) assert.notDeepEqual(filterForm(a), filterForm(b), JSON.stringify([a, b]));
 });
 
 test('server render: a dashed line layer that the render does not draw does not stop the joins of its group (#3660)', async () => {
