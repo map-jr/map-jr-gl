@@ -55,6 +55,20 @@ export default async function geojson({page, mode}) {
     await page.waitForFunction(() => window.leaves.length >= 3, null, {timeout: 5000}).catch(() => {});
     const leaves = await page.evaluate(() => window.leaves.join());
     check(`[${mode}] layer mouseleave fires when the pointer leaves the canvas`, atOnce === 'enter,leave:0' && leaves === 'enter,leave:0,enter', atOnce + ' / ' + leaves);
+    // A hover query that is in flight when the pointer leaves the canvas fires no mouseenter after it left (#3670).
+    await page.mouse.move(760, 90);
+    await page.waitForFunction(() => window.leaves.at(-1) === 'leave:1', null, {timeout: 5000}).catch(() => {});
+    await page.waitForTimeout(300); // (the query of the last move has answered)
+    const inFlight = await page.evaluate(async ([x, y]) => {
+        window.leaves = [];
+        const canvas = window.map.getCanvas(), r = canvas.getBoundingClientRect(), id = window.mouseId ?? 1;
+        // (In one task: the query of the move cannot answer before the pointer leaves.)
+        canvas.dispatchEvent(new PointerEvent('pointermove', {pointerId: id, pointerType: 'mouse', buttons: 0, clientX: r.left + x, clientY: r.top + y, bubbles: true}));
+        canvas.dispatchEvent(new PointerEvent('pointerleave', {pointerId: id, pointerType: 'mouse', bubbles: false}));
+        await new Promise(r => setTimeout(r, 800));
+        return window.leaves.join();
+    }, [gj.inside.x, gj.inside.y]);
+    check(`[${mode}] a hover query in flight when the pointer leaves the canvas fires no mouseenter`, inFlight === '', inFlight);
     // MapLibre's updateData: add, change and remove features of a GeoJSON source by their id.
     const diff = await page.evaluate(async () => {
         const m = window.map, source = m.getSource('zones'), point = (id, name, lng) => ({type: 'Feature', id, properties: {name}, geometry: {type: 'Point', coordinates: [lng, 40.7085]}});

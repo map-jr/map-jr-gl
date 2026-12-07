@@ -1125,6 +1125,8 @@ export class Map {
     /** The `mouseenter` and `mouseleave` listeners whose layers are under the pointer. */
     private hovered = new WeakSet<object>();
     private hoverBusy = false;
+    /** Counts the times that the pointer left the canvas: a hover query sent before the last time fires nothing. */
+    private leftCount = 0;
 
     private async dispatchLayerEvents(kind: 'click' | 'mousemove', data: Record<string, unknown>) {
         const point = data.point as {x: number; y: number};
@@ -1132,9 +1134,12 @@ export class Map {
         const listening = this.layerListeners.filter(l => wanted.includes(l.type)), layers = [...new Set(listening.flatMap(l => l.layers))];
         if (!layers.length || (kind === 'mousemove' && this.hoverBusy)) return;
         this.hoverBusy = kind === 'mousemove';
+        const left = this.leftCount;
         try {
             // One query for all the layers that have listeners. The features have the form of queryRenderedFeatures.
             const found = await this.queryLayers(point, {layers});
+            // (The pointer left the canvas while the query ran: its layers were left, and are not entered again; #3670.)
+            if (kind === 'mousemove' && left !== this.leftCount) return;
             // A listener hears the features of any of its layers (as in MapLibre GL JS, which takes an array of ids too).
             for (const l of listening) {
                 if (!this.layerListeners.includes(l)) continue; // (removed by a listener before it)
@@ -1169,7 +1174,10 @@ export class Map {
         // (A query that the removal of the map or the loss of the context rejects is not an error of the map.)
         if ((type === 'click' || type === 'mousemove') && this.layerListeners.length && data.point) this.dispatchLayerEvents(type, data).catch(error => this.removed || this.restarting || this.fire('error', {error}));
         // As in MapLibre GL JS, the pointer that leaves the canvas leaves the layers that it was over.
-        if (type === 'mouseout') for (const l of [...this.layerListeners]) if ((l.type === 'mouseleave' || l.type === 'mouseenter') && this.hovered.delete(l) && l.type === 'mouseleave') l.fn({type: 'mouseleave', target: this, ...data, features: []});
+        if (type === 'mouseout') {
+            this.leftCount++;
+            for (const l of [...this.layerListeners]) if ((l.type === 'mouseleave' || l.type === 'mouseenter') && this.hovered.delete(l) && l.type === 'mouseleave') l.fn({type: 'mouseleave', target: this, ...data, features: []});
+        }
     }
 
     // ---- camera ----
