@@ -405,8 +405,8 @@ export interface SVGScene {
      * and `ws` has the copies of the world that show it. Outside the globe, `tiles` are the tiles of the view whose cells draw it.
      */
     pictures?: Map<string, {href: string; m: number[][]; g?: number[]; ws?: number[]; tiles?: TileID[]} | string>;
-    /** The `hillshade` layers that the server drew into one image of the view (#3637), by id: the image, drawn over the whole view. */
-    views?: Map<string, string>;
+    /** The `hillshade` layers that the server drew into one image of the view (#3637), by id: the image and the part of the view that it covers (x, y, width, height, in pixels). */
+    views?: Map<string, {href: string; rect: number[]}>;
     labels: Placed[];
     /** The `sky` of the style: the gradient above the horizon of a view with pitch in Mercator (not the fog on the ground), and the atmosphere around the globe. */
     sky?: Record<string, unknown>;
@@ -845,7 +845,7 @@ export function svgParts(s: SVGScene): SVGParts {
             marks[marks.length - 1][2] = alpha('opacity', lo) + (BLENDS.has(lb) ? ` style="mix-blend-mode:${lb}"` : '');
         }
         const view = s.views?.get(L.id);
-        if (view) { body.push(`<image href="${escapeXML(view)}" width="${tr.width}" height="${tr.height}" preserveAspectRatio="none"/>`); continue; }
+        if (view) { const [x, y, w, h] = view.rect; body.push(`<image href="${escapeXML(view.href)}" width="${num(w)}" height="${num(h)}" x="${num(x)}" y="${num(y)}" preserveAspectRatio="none"/>`); continue; }
         const pixelated = image && (p.resampling.eval(zoom) ?? p.rasterResampling?.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
         // `raster-hue-rotate`, `-saturation`, `-contrast` and `-brightness-min`/`-max` are one color matrix, composed in the order of the
         // map's shader (hue, saturation, contrast, brightness). One filter for each look, shared by the layers that have it. It is on one

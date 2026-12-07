@@ -265,6 +265,22 @@ test('a hillshade tile that the view does not show gets no image (#3574)', async
     assert.deepEqual(sizes.map(({w, h}) => `${w} by ${h}`), Array(4).fill('258 by 131'));
 });
 
+test('in a tilted view, the image of the view does not sample past the part of an overzoomed tile that the server shades (#3637)', async () => {
+    // Each pixel of the elevation tile has its own height, so each shaded pixel is a block of a few pixels of the view with
+    // `resampling: 'nearest'`. A pixel of the view that samples past the part of the tile that the server shades repeats the
+    // pixel at the edge of the image: near the camera, a column of the view then kept one color over 100 px and more.
+    const noise = png(512, 512, (x, y) => terrarium(1000 + ((x * 7919 + y * 104729) ^ (x * y * 31)) % 97 * 3));
+    const dem = {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 10}};
+    for (const [zoom, bearing] of [[13.5, 0], [13.5, 15], [14, 15]]) {
+        const hills = {...style([{id: 'hills', type: 'hillshade', source: 'dem', paint: {resampling: 'nearest'}}]), sources: dem};
+        const svg = (await renderToSVG({center: [7.2, 46], zoom, pitch: 50, bearing, width: 600, height: 400, style: hills, fetch: (async () => new Response(noise as BodyInit)) as typeof fetch} as any)).svg;
+        const {w, h, data} = readPNG(new Uint8Array(images(svg)[0])), at = (x: number, y: number) => new DataView(data.buffer).getUint32((y * w + x) * 4);
+        let longest = 0;
+        for (let x = 0; x < w; x++) for (let y = 0, run = 0; y < h; y++) { run = y && at(x, y) === at(x, y - 1) && data[(y * w + x) * 4 + 3] ? run + 1 : 1; longest = Math.max(longest, run); }
+        assert.ok(longest < 60, `zoom ${zoom}, bearing ${bearing}: a column keeps one color over ${longest} px`);
+    }
+});
+
 test('in a tilted view and on 3D terrain, an overzoomed hillshade tile has an image of only the part that the view shows (#3573)', async () => {
     // The tile of zoom 10 of the test above, at zoom 14: the view has 300 by 200 pixels and the whole tile is 514 by 514.
     const big = png(512, 512, (x, y) => terrarium(1000 + 30 * Math.sin(x / 9) + 20 * Math.cos(y / 7)));

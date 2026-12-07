@@ -3,7 +3,7 @@ import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, demL
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
 import {encodePNG, shadeTile, tileImage} from './server/hillshade.ts';
-import {type Shaded, warpView} from './server/warp.ts';
+import {type Shaded, warpParts, warpView} from './server/warp.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
@@ -605,7 +605,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         return base64(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') ?? 'image/png');
     };
     let req = 0, sprite: Sprite | null = null;
-    const pictures: SVGScene['pictures'] = new Map(), views = new Map<string, string>();
+    const pictures: SVGScene['pictures'] = new Map(), views: SVGScene['views'] = new Map();
     const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
     const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
     // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those that
@@ -726,81 +726,41 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
         for (const L of src.type === 'raster-dem' ? shades : []) {
-            const parts = new Map<object, number[]>(), outside = new Map<object, number[]>();
+            const parts = new Map<object, number[]>(), shown: typeof list = [];
             // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view. Its
             // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
             // pixels on 256 pixels of the view then gives an image of 86 pixels.
             const step = (it: RenderItem<TileIR | TileImage>) => Math.max(1, Math.round((L.ssr?.simplify ?? (firstView ? 3 : 1)) * (it.tile as unknown as ElevationTile).width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z))));
             // The image has only the part of the tile that the view shows (#3568, #3573): an overzoomed tile spans many screens.
-            // In a flat view the corners of the view go through the inverse of the matrix of the tile. In a tilted view and on 3D
-            // terrain the part is the union of what the triangles of a grid of 8 by 8 cells of the tile (two for each cell, as
-            // `svgParts` draws them) show of the view and a margin around it. On 3D terrain the margin is 32 px, for the heights that
-            // the SVG takes at the edges of a tile (`edgeHeight`). Without 3D terrain the SVG draws cells of 2 by 2 steps of the grid,
-            // or larger cells that fit within `FIT`, so the margin is 4 px more than the farthest that a point of the grid is from
-            // where the cell of 2 by 2 steps around it puts it (and at least `FIT`). The part then grows by a quarter of a step on
-            // each side, because the clip of a triangle of the SVG reaches past its cell by 0.03 of the cell (`EDGES`). As the SVG
-            // does, the part leaves out a cell with a point closer to the camera than the near plane (on 3D terrain, half of it, for
-            // the heights at the edges). The part is cut at whole pixels of the image, with one more on each side, and in a tilted
-            // view at 16 pixels of the image: the less detailed copies that a browser makes of an image that is drawn smaller
-            // (mipmaps) then have the pixels that those of the whole tile have. On the globe the image has the whole tile. The
+            // In a flat view the corners of the view go through the inverse of the matrix of the tile. In a tilted view, on 3D
+            // terrain and on the globe the part is what the image of the view samples (`warpParts`), so that no pixel of it
+            // samples past the image (#3637). The part is cut at whole pixels of the image, with one more on each side. The
             // items of one tile (a copy of the world, the parts of an ancestor) share one image, of the union of their parts.
-            const near = tr.cameraDistance / 20;
-            for (const it of list) {
-                const t = it.tile as unknown as ElevationTile, f = step(it), [cx0, cy0, cx1, cy1] = it.clip, b = [Infinity, Infinity, -Infinity, -Infinity];
-                // A triangle (or parallelogram) whose corners are at (x, y), (x + w, y) and (x, y + h) of the tile and at `o`, `p`
-                // and `q` on the screen: the box of the tile that it shows of the view, with `m` px more on each side, goes into `b`.
-                const add = (o: number[], p: number[], q: number[], m: number, x: number, y: number, w: number, h: number) => {
-                    const ux = p[0] - o[0], uy = p[1] - o[1], vx = q[0] - o[0], vy = q[1] - o[1], det = ux * vy - uy * vx, sx = [-m, tr.width + m], sy = [-m, tr.height + m];
+            // An item that the view does not show gets no image (#3574).
+            // In a tilted view, on 3D terrain and on the globe the image of the view has 1.5 pixels for each shaded pixel and
+            // at most one for each pixel of the view, and only the rows and columns that the tiles draw.
+            const warp = tr.pitch || tr.heightAt || tr.globeness, k = Math.min(1, 1.5 / (L.ssr?.simplify ?? (firstView ? 3 : 1)));
+            const w = Math.max(1, Math.round(tr.width * k)), h = Math.max(1, Math.round(tr.height * k)), seen = warp && warpParts(tr, list, w, h);
+            list.forEach((it, n) => {
+                const t = it.tile as unknown as ElevationTile, f = step(it), [cx0, cy0, cx1, cy1] = it.clip;
+                let b = seen ? seen.parts[n]?.map(v => v * EXTENT) : undefined;
+                if (!seen) {
+                    // The box of the tile that the view shows: the parallelogram of the tile on the screen, cut by the view.
+                    const [ma, mb, mc, md, mx, my] = it.matrix, ux = ma * (cx1 - cx0), uy = mb * (cx1 - cx0), vx = mc * (cy1 - cy0), vy = md * (cy1 - cy0), det = ux * vy - uy * vx;
+                    const ox = ma * cx0 + mc * cy0 + mx, oy = mb * cx0 + md * cy0 + my;
                     let s0 = 0, s1 = 1, t0 = 0, t1 = 1;
-                    if (Math.min(o[2], p[2], q[2]) < near) return;
                     if (det) {
-                        const S = [0, 1, 2, 3].map(k => ((sx[k & 1] - o[0]) * vy - (sy[k >> 1] - o[1]) * vx) / det), T = [0, 1, 2, 3].map(k => ((sy[k >> 1] - o[1]) * ux - (sx[k & 1] - o[0]) * uy) / det);
+                        const S = [0, 1, 2, 3].map(k => (((k & 1) * tr.width - ox) * vy - ((k >> 1) * tr.height - oy) * vx) / det), T = [0, 1, 2, 3].map(k => (((k >> 1) * tr.height - oy) * ux - ((k & 1) * tr.width - ox) * uy) / det);
                         s0 = Math.max(0, Math.min(...S)); s1 = Math.min(1, Math.max(...S)); t0 = Math.max(0, Math.min(...T)); t1 = Math.min(1, Math.max(...T));
-                        if (s0 > s1 || t0 > t1 || m && [0, 1].some(d => Math.max(o[d], p[d], q[d]) < -m || Math.min(o[d], p[d], q[d]) > (d ? tr.height : tr.width) + m)) return;
                     }
-                    b[0] = Math.min(b[0], x + Math.min(s0 * w, s1 * w)); b[2] = Math.max(b[2], x + Math.max(s0 * w, s1 * w));
-                    b[1] = Math.min(b[1], y + Math.min(t0 * h, t1 * h)); b[3] = Math.max(b[3], y + Math.max(t0 * h, t1 * h));
-                };
-                if (tr.globeness) b.splice(0, 4, 0, 0, EXTENT, EXTENT);
-                else if (!tr.pitch && !tr.heightAt) {
-                    const [ma, mb, mc, md, mx, my] = it.matrix, on = (x: number, y: number) => [ma * x + mc * y + mx, mb * x + md * y + my, near];
-                    add(on(cx0, cy0), on(cx1, cy0), on(cx0, cy1), 0, cx0, cy0, cx1 - cx0, cy1 - cy0);
-                } else {
-                    const w = (cx1 - cx0) / 8, h = (cy1 - cy0) / 8, at = Array.from({length: 81}, (_, k) => tr.projectTile(it.id, cx0 + k % 9 * w, cy0 + Math.floor(k / 9) * h));
-                    for (let k = 0; k < 71; k++) if (k % 9 < 8) {
-                        const x = cx0 + k % 9 * w, y = cy0 + Math.floor(k / 9) * h;
-                        let m = 32;
-                        if (!tr.heightAt) {
-                            const o = k - k % 9 % 2 - Math.floor(k / 9) % 2 * 9, P = (i: number, j: number) => at[o + j * 9 + i], [a, r, c, d] = [P(0, 0), P(2, 0), P(0, 2), P(2, 2)];
-                            let e = 0;
-                            for (let l = 0; l < 9; l++) {
-                                const g = P(l % 3, Math.floor(l / 3)), s = l % 3 / 2, u = Math.floor(l / 3) / 2, [O, X, Y, F, G] = s + u <= 1 ? [a, r, c, s, u] : [d, c, r, 1 - s, 1 - u];
-                                e = g[2] < 2 * near ? Infinity : Math.max(e, Math.hypot(O[0] + (X[0] - O[0]) * F + (Y[0] - O[0]) * G - g[0], O[1] + (X[1] - O[1]) * F + (Y[1] - O[1]) * G - g[1]));
-                            }
-                            if (e === Infinity) continue;
-                            m = Math.max(4, e) + 4;
-                        }
-                        add(at[k], at[k + 1], at[k + 9], m, x, y, w, h);
-                        add(at[k + 10], at[k + 9], at[k + 1], m, x + w, y + h, -w, -h);
-                    }
-                    const R = 0.25;
-                    if (b[0] <= b[2]) { b[0] = Math.max(cx0, b[0] - R * w); b[1] = Math.max(cy0, b[1] - R * h); b[2] = Math.min(cx1, b[2] + R * w); b[3] = Math.min(cy1, b[3] + R * h); }
+                    if (s0 <= s1 && t0 <= t1) b = [cx0 + s0 * (cx1 - cx0), cy0 + t0 * (cy1 - cy0), cx0 + s1 * (cx1 - cx0), cy0 + t1 * (cy1 - cy0)];
                 }
-                const g = (tr.pitch || tr.heightAt ? 16 : 1) * f;
-                const lo = (c: number, size: number) => Math.min(size, Math.max(0, Math.floor((c / EXTENT * size - f) / g) * g)), hi = (c: number, size: number) => Math.min(size, Math.ceil((c / EXTENT * size + f) / g) * g);
+                if (!b || !(b[0] < b[2] && b[1] < b[3]) && !seen) return;
+                const lo = (c: number, size: number) => Math.min(size, Math.max(0, Math.floor(c / EXTENT * size / f - 1) * f)), hi = (c: number, size: number) => Math.min(size, Math.ceil(c / EXTENT * size / f + 1) * f);
                 const i0 = lo(b[0], t.width), j0 = lo(b[1], t.height), i1 = Math.max(i0, hi(b[2], t.width)), j1 = Math.max(j0, hi(b[3], t.height));
-                if (!(b[0] < b[2] && b[1] < b[3])) { outside.set(it, [i0, j0, i1, j1]); continue; }
                 const was = parts.get(t);
                 parts.set(t, was ? [Math.min(was[0], i0), Math.min(was[1], j0), Math.max(was[2], i1), Math.max(was[3], j1)] : [i0, j0, i1, j1]);
-            }
-            // An item that the view does not show gets no image (#3574). On 3D terrain the SVG puts the side of a tile that meets a
-            // less detailed tile on the grid of that tile (`sideZooms`), so a less detailed item next to one that the view shows
-            // stays, with the image of its border.
-            const shown = list.filter(it => {
-                if (!outside.has(it)) return true;
-                const next = tr.heightAt && list.some(o => !outside.has(o) && o.id.z > it.id.z && o.id.w === it.id.w && [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => Math.floor((o.id.x + dx) / 2 ** (o.id.z - it.id.z)) === it.id.x && Math.floor((o.id.y + dy) / 2 ** (o.id.z - it.id.z)) === it.id.y));
-                if (next && !parts.has(it.tile)) parts.set(it.tile, outside.get(it)!);
-                return next;
+                shown.push(it);
             });
             const shaded = new Map<object, Shaded>();
             const shade = (it: RenderItem<TileIR | TileImage>) => {
@@ -819,12 +779,11 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 return one;
             };
             // In a tilted view, on 3D terrain and on the globe the server draws the tiles through their cells into one image of
-            // the view (#3637), with 1.5 pixels for each shaded pixel and at most one for each pixel of the view. (A rasterizer
-            // smoothed the whole image of a tile again for each triangle of a cell, and two triangles drew their edge twice.)
-            if (tr.pitch || tr.heightAt || tr.globeness) {
-                const k = Math.min(1, 1.5 / (L.ssr?.simplify ?? (firstView ? 3 : 1))), w = Math.max(1, Math.round(tr.width * k)), h = Math.max(1, Math.round(tr.height * k));
-                const px = warpView(tr, shown.map(it => ({...it, tile: shade(it)})), w, h, L.p.resampling.eval(tr.zoom) === 'nearest');
-                views.set(L.id, base64(await encodePNG(w, h, px), 'image/png'));
+            // the view (#3637). (A rasterizer smoothed the whole image of a tile again for each triangle of a cell, and two
+            // triangles drew their edge twice.)
+            if (seen) {
+                const [x0, y0, x1, y1] = seen.rect, px = warpView(tr, shown.map(it => ({...it, tile: shade(it)})), list, w, seen.rect, L.p.resampling.eval(tr.zoom) === 'nearest');
+                if (x1 > x0) views.set(L.id, {href: base64(await encodePNG(x1 - x0, y1 - y0, px), 'image/png'), rect: [x0 * tr.width / w, y0 * tr.height / h, (x1 - x0) * tr.width / w, (y1 - y0) * tr.height / h]});
                 items.set(HILLSHADE + L.id, []);
                 continue;
             }
