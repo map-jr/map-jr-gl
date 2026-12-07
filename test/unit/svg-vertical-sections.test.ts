@@ -52,19 +52,30 @@ test('renderToSVG draws a Latin letter of a vertical column upright, one em belo
 });
 
 // The map draws an upright glyph of a column on the baseline of its square of one em, (10 + 0.38 * 24) / 24 em below the
-// top of the square, and the browser puts the vertical origin of a CJK glyph (0.88 em above its baseline) at the `y` of a
-// run of vertical text. The group of the labels has text-anchor "middle", which would center the run on its `y` (#3462).
-test('renderToSVG starts a run of vertical text where its first glyph has the baseline of the map (#3462)', () => {
+// top of the square, and one em below the glyph before it. In a run of several glyphs of `writing-mode="vertical-rl"` the
+// browser would advance each glyph by the vertical advance of its font, which is not one em in every font: the columns were
+// longer or shorter than the map's, and their glyphs ran into the next run (#3474). The browser puts the vertical origin of a
+// CJK glyph, 0.88 em above its baseline, at the `y` of a vertical run (#3462). The group of the labels has text-anchor
+// "middle", which would center a vertical run on its `y`.
+test('renderToSVG puts each upright glyph of a column on the baseline of the map, and a run on its side at its place (#3474)', () => {
     const tr = new Transform(); tr.width = 200; tr.height = 200; tr.set([0, 0], 2, 0, 0);
-    const shaped = shape(['format', '上下 ب', {}], false);
+    const shaped = shape(['format', '上（下 ب', {}], false);
     const src = {font, haloWidth: 0, halo: [0, 0, 0, 0], color: [0, 0, 0, 1], spacing: 0, justify: 0};
     const label = {x: 100, y: 100, angle: 0, size: 16, shaped, src, key: 'k', layer: 'l', tile: 't', ax: 100, ay: 100, depth: 1, opacity: 1};
     const svg = renderSVG({tr, layers: [], items: new Map(), labels: [label as any], images: new Map(), fontFamily: 'sans-serif'});
     const texts = [...svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map(([, at, t]) => ({t, at, y: +at.match(/ y="([^"]*)"/)![1]}));
-    const up = texts.find(e => e.t === '上下'), side = texts.find(e => e.t.includes('ب'));
-    assert.ok(up && side, 'the upright glyphs are one run, and the glyphs on their side another: ' + svg);
-    for (const e of [up, side]) assert.match(e.at, /writing-mode="vertical-rl" text-anchor="start"/, 'the run starts at its y');
+    // ("（" has its vertical form "︵" in a column.)
+    const up = ['上', '︵', '下'].map(ch => texts.find(e => e.t === ch)), side = texts.find(e => e.t.includes('ب'));
+    assert.ok(up.every(Boolean) && side, 'each upright glyph is a <text> of its own, and the glyphs on their side a run: ' + svg);
     const top = 100 - shaped.height / 2 * 16 / EM, baseline = top + (10 + EM * 0.38) * 16 / EM;
-    assert.ok(Math.abs(up.y + 0.88 * 16 - baseline) < 0.01, `the baseline of the first glyph is ${up.y + 0.88 * 16}, the map's ${baseline}`);
-    assert.ok(Math.abs(side.y - (top + shaped.columns![0].at[2] * 16 / EM)) < 0.01, `a glyph on its side starts at the top of its place: ${side.y}`);
+    up.forEach((e, i) => {
+        assert.match(e!.at, /writing-mode="vertical-rl" text-anchor="start"/, `"${e!.t}" is a vertical run that starts at its y`);
+        // (16 px is one em at the size 16.)
+        assert.ok(Math.abs(e!.y + 0.88 * 16 - (baseline + 16 * i)) < 0.01, `"${e!.t}" has its baseline at ${e!.y + 0.88 * 16}, the map's at ${baseline + 16 * i}`);
+    });
+    assert.match(side.at, /writing-mode="vertical-rl" text-anchor="start"/, 'the run starts at its y');
+    assert.ok(Math.abs(side.y - (top + shaped.columns![0].at[3] * 16 / EM)) < 0.01, `a glyph on its side starts at the top of its place: ${side.y}`);
+    // The space before the Arabic run is the gap that the map leaves; SVG would drop it without xml:space.
+    assert.equal(side.t[0], ' ', 'the run starts with its space: ' + side.t);
+    assert.match(side.at, /xml:space="preserve"/, 'the run keeps its space');
 });

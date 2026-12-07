@@ -62,7 +62,8 @@ test('a label along a line on a tilted map has the color and size of each sectio
 test('a vertical label has the color and size of each section', async () => {
     await loadColumns();
     const svg = drawAs(['format', '地図', {'text-color': '#ff0000', 'font-scale': 2}, '東京', {}], () => ({}), true);
-    assert.match(svg, /writing-mode="vertical-rl"[^>]*><tspan font-size="32" fill="#ff0000">地図<\/tspan><\/text>/, svg);
-    assert.match(svg, /writing-mode="vertical-rl"[^>]*><tspan font-size="16">東京<\/tspan><\/text>/, svg);
+    // (Each upright glyph of a column is a <text> of its own, #3474.)
+    for (const ch of '地図') assert.match(svg, new RegExp(`<tspan font-size="32" fill="#ff0000">${ch}</tspan></text>`), svg);
+    for (const ch of '東京') assert.match(svg, new RegExp(`<tspan font-size="16">${ch}</tspan></text>`), svg);
     assert.doesNotMatch(svg, /text-orientation/, svg);
 });

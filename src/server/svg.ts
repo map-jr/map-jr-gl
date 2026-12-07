@@ -23,7 +23,7 @@ const num = (v: number) => String(Math.round(v * 100) / 100);
 /**
  * How far above its baseline the vertical origin of an upright glyph is, in ems, in a CJK font: the top of its ideographic em
  * box (`sTypoAscender` 880 of 1000 in Noto Sans CJK and Source Han Sans, and the origin that their `vmtx` gives). The
- * browser puts it at the start of a run of vertical text (#3462).
+ * browser puts it at the `y` of a run of vertical text (#3462).
  */
 const VERTICAL_ORIGIN = 0.88;
 // The values of `*-layer-blend` of the style specification (other than `normal`); any other text is not written into the SVG.
@@ -737,31 +737,35 @@ export function svgParts(s: SVGScene): SVGParts {
                     const col = shaped.columns![i], top = l.y - shaped.height / 2 * k, cx = l.x + (shaped.width / 2 - col.mid) * k;
                     // An image of the column is drawn at its place, and the text between images is a run of its own, as in the browser.
                     // (A section of `format` with its own style is a run of its own too.)
-                    // The map draws an upright glyph on the baseline of its square of one em (see `columns` in gl.ts), and the
-                    // browser puts the vertical origin of a glyph at the start of a run of `writing-mode="vertical-rl"`, which in a
-                    // CJK font (Noto Sans CJK, Source Han Sans) is VERTICAL_ORIGIN em above its baseline. A run of upright glyphs
-                    // therefore starts that far above the map's baseline, and a run of glyphs on their side at the top of its place
-                    // (#3462). (`text-anchor` is "start", because the "middle" of the group would center the run on its start.)
-                    let run = '', from = 0, cur = '', upright = true;
+                    // A run of glyphs on their side (`writing-mode="vertical-rl"`) starts at the top of its place (#3462), and it
+                    // keeps a space at its start or end, which takes its place in the column as in the map (#3474).
+                    // (`text-anchor` is "start", because the "middle" of the group would center the run on its start.)
+                    let run = '', from = 0, cur = '';
                     const gs = rich(line), base = (j: number, sc: number) => top + (col.at[j] + (10 + EM * BASELINE) * sc - (27.5 - EM) * (sc - 1)) * k;
                     const flush = () => {
-                        const sc = gs?.[from].scale ?? 1, y = upright ? base(from, sc) - VERTICAL_ORIGIN * l.size * sc : top + col.at[from] * k;
-                        if (run) body.push(`<text x="${num(cx)}" y="${num(y)}" writing-mode="vertical-rl" text-anchor="start"${rot} ${common}>${span(cur, run)}</text>`);
+                        if (run) body.push(`<text x="${num(cx)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-anchor="start" xml:space="preserve"${rot} ${common}>${span(cur, run)}</text>`);
                         run = '';
                     };
                     line.chars.forEach((ch, j) => {
                         const name = shaped.images?.[ch.charCodeAt(0) - 0xE100], d = name ? s.images?.get(name) : undefined, r = name ? s.sprite?.icons[name] : undefined;
                         if (name === undefined || ch.length !== 1) {
                             const at = gs ? look(gs[j]) : '';
-                            // A letter that the map stands upright and that the browser would lay on its side in a vertical run
-                            // (Latin, digits) is a horizontal <text> of its own, centered in the column on the baseline of its
-                            // square of one em, as the map draws it (see `columns` in gl.ts; #3389).
-                            if (col.up[j] && !UPRIGHT.test(ch)) {
+                            // An upright glyph is a <text> of its own at its place in the column, on the baseline of its square of one
+                            // em as the map draws it (see `columns` in gl.ts). In a run of several glyphs the browser would advance
+                            // each by the vertical advance of its font, which is not one em in every font (#3474).
+                            // A CJK glyph (ideograph, kana, vertical form of punctuation) is a vertical run of one glyph, whose
+                            // vertical origin the browser puts VERTICAL_ORIGIN em above the map's baseline. With the fonts of CI it
+                            // is nearer the map's glyph there than as horizontal text on the baseline (#3474: 9.9 against 11.7 in
+                            // `cjk-punctuation-vertical-mode`, and equal or better in the other vertical fixtures).
+                            // A Latin letter that the map stands upright, which the browser would lay on its side in a vertical
+                            // run, is horizontal text, centered in the column (#3389).
+                            if (col.up[j]) {
                                 flush();
-                                body.push(`<text x="${num(cx)}" y="${num(base(j, gs?.[j].scale ?? 1))}"${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
+                                const sc = gs?.[j].scale ?? 1, cjk = UPRIGHT.test(ch);
+                                body.push(`<text x="${num(cx)}" y="${num(base(j, sc) - (cjk ? VERTICAL_ORIGIN * l.size * sc : 0))}"${cjk ? ' writing-mode="vertical-rl" text-anchor="start"' : ''}${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
                                 return;
                             }
-                            if (at !== cur || col.up[j] !== upright) { flush(); cur = at; upright = col.up[j]; }
+                            if (at !== cur) { flush(); cur = at; }
                             if (!run) from = j;
                             run += ch;
                             return;
