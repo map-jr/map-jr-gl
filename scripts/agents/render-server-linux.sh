@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the server-vs-map suite (test/conformance/render-server.mjs) in a Linux container that copies the job `render` of
-# CI: Ubuntu 26.04 (the image `ubuntu-latest` of GitHub since 2026-11), Node 22, pnpm of package.json, the Chromium of
+# CI: Ubuntu 26.04 (the image of `ubuntu-latest` on 2026-12-07), Node 22, pnpm of package.json, the Chromium of
 # Playwright with the system packages of `playwright install-deps`, and Noto Sans Khmer. On macOS the scores of text
 # fixtures differ from CI's, because Chromium on macOS draws text with Core Text and ignores the fonts.conf of the
 # suite; in the container it reads that file as CI does.
@@ -10,7 +10,8 @@
 # <filter>     the regex of --filter (required), for example 'vertical|writing-mode|cjk'.
 # --ref        the commit to score; without it, the working tree (tracked and untracked files that git does not ignore).
 # --arch       the platform of the container: arm64 (the default, native on an Apple Mac) or amd64 (as CI, emulated and
-#              slower).
+#              slower). On 2026-12-07 arm64 gave CI's score of each of the 29 fixtures of 'vertical|writing-mode|cjk' to
+#              0.1 points (queue run 47875330892).
 # --save=<dir> writes server.png and map.png of each fixture into <dir> on the host.
 # --write      runs with --write and copies the new test/conformance/render-server.json into the checkout.
 #
@@ -27,7 +28,7 @@ for a in "$@"; do
         --arch=*) arch=${a#--arch=} ;;
         --save=*) save=${a#--save=} ;;
         --write) write=1 ;;
-        -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "render-server-linux.sh: unknown option $a (see --help)" >&2; exit 2 ;;
         *) filter=$a ;;
     esac

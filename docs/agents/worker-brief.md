@@ -141,6 +141,13 @@ writing); this brief has the steps.
   background and go on with what does not need its result.
 - Headless Chromium draws WebGL in software. Playwright's WebKit draws on the GPU.
 - An iOS Simulator can open a page of your server: `xcrun simctl openurl booted http://localhost:<port>/…`.
+- The scores of `pnpm test:render-server` for text differ on macOS from CI's, because Chromium on macOS ignores the
+  `fonts.conf` of the suite. When your change can move the score of a fixture with text, or the job `render` of the
+  merge queue printed `WORSE:` for one, score it with `scripts/agents/render-server-linux.sh '<filter>'` (`--ref=<commit>`,
+  `--save=<dir>`, `--write`; `--help` prints them). It runs the suite in a container like the job `render` of CI
+  (Ubuntu 26.04, 4 CPUs) and gives CI's scores; start OrbStack first with `open -a OrbStack`. The first run builds the
+  image once (a few minutes), and a later run of 29 fixtures took 21 s. On 2026-12-07 it gave CI's score of each of
+  those fixtures to 0.1 points, so a line that it writes with `--write` is CI's line.
 
 ## Report (your final message; at most 12 lines, no preamble)
 
