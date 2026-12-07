@@ -184,6 +184,30 @@ export default async function images({page, mode}) {
     }, mode).catch(e => ({error: String(e)}));
     check(`[${mode}] a second addImage with an existing name replaces the image, calls onRemove of the old one and fires no error (#2234)`,
         JSON.stringify(again.log) === '["onAdd1","onRemove1","onAdd2"]' && again.errors?.length === 0 && again.red === 2, JSON.stringify(again));
+    // #3654: an image that finds no free place makes the map place its images again in a larger texture (#27). An icon of
+    // a layer with "icon-allow-overlap" shows its own image from the first frame after that, not the part of the texture
+    // where its image was before (for a tenth of a second after the first `idle`). The magenta icon covers the center;
+    // the larger cyan image takes the old place of the magenta one. The canvas is read in each `render` event.
+    const moved = await page.evaluate(async renderer => {
+        const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:200px'}));
+        const m = new mod.Map({container: el, renderer, attributionControl: false, center: [0, 0], zoom: 1, style: {version: 8, sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}, {id: 'icon', type: 'symbol', source: 'p', layout: {'icon-image': 'a', 'icon-allow-overlap': true}}]}});
+        const square = (n, rgb) => ({width: n, height: n, data: Uint8Array.from({length: n * n * 4}, (_, i) => i % 4 === 3 ? 255 : rgb[i % 4])});
+        const idle = what => new Promise((r, j) => { m.once('idle', r); setTimeout(() => j(new Error(`no idle within 30 s ${what}`)), 30000); });
+        const g = Object.assign(document.createElement('canvas'), {width: 200, height: 200}).getContext('2d', {willReadFrequently: true}), seen = [];
+        try {
+            await idle('at the start');
+            await m.addImage('a', square(100, [255, 0, 255]));
+            await idle('after the first image');
+            m.on('render', () => { g.drawImage(m.getCanvas(), 0, 0, 200, 200); seen.push(Array.from(g.getImageData(100, 100, 1, 1).data.slice(0, 3)).join()); });
+            await m.addImage('b', square(200, [0, 255, 255]));
+            await idle('after the second image');
+            return {renderer: m.renderer, seen: [...new Set(seen)]};
+        } finally { m.remove(); el.remove(); }
+    }, mode).catch(e => ({error: String(e.message)}));
+    check(`[${mode}] an icon shows its own image in each frame after the images move to a larger texture (#3654)`,
+        moved.seen?.length > 0 && moved.seen.every(c => c === '255,0,255'), JSON.stringify(moved));
     // #431: in a browser whose 2D canvas adds noise to getImageData (Helium, a Chromium browser), the pixels of an icon of
     // addImage and of getImage come through WebGL and are exact, and the glyphs of local fonts (a style without
     // "glyphs") read no pixels back. A page of its own flips the lowest bit of red, green and blue in each getImageData

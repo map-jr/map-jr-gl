@@ -2443,8 +2443,9 @@ export class Engine {
             // buffers are made again when no image came for a tenth of a second, and after a second at the latest.
             if (this.iconsRev !== this.iconsSeen) { this.iconsSeen = this.iconsRev; this.iconsLast = now; this.iconsSince ||= now; }
             // (Before the first `idle` the buffers do not wait: an image that a layer asked for is on the way to the first
-            // complete picture, and a wait of a tenth of a second would hold up `idle` (#628).)
-            if (!this.wentIdle || now - this.iconsLast >= 100 || now - this.iconsSince >= 1000) {
+            // complete picture, and a wait of a tenth of a second would hold up `idle` (#628). Nor do they wait when images
+            // moved or went (`iconsAll`): until then each icon would show the part of the texture where its image was, #3654.)
+            if (!this.wentIdle || this.iconsAll || now - this.iconsLast >= 100 || now - this.iconsSince >= 1000) {
                 this.iconsDone = this.iconsRev; this.iconsSince = 0;
                 // (A tile that waits for its rebuild has icons of the style before: they ask for no image, #3290.)
                 for (const [key, t] of this.tiles) if (t.gl?.icons) { this.quiet = this.outdated(key, t); this.renderer.refreshIcons(t.gl, this.iconsAll); }
