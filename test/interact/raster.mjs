@@ -499,12 +499,16 @@ export default async function raster({page, mode}) {
         const held = [], hold = r => { held.push(r); };
         let asked = 0;
         const count = r => { asked++; r.continue(); };
-        await page.evaluate(async mode => {
+        // (The check needs the first `idle`. Under load, a worker that shows no frame in its first 5 s counts as one
+        // without a WebGL context, and the map starts again on the main thread (#119): the first `idle` then came after 22
+        // and 28 s, and with a wait of 15 s the move came before it and requested no overview (#3581).)
+        const idle = await page.evaluate(async mode => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:400px'}));
             const m = new mod.Map({container: el, renderer: mode, style: '/style.json', center: [-74.0065, 40.7085], zoom: 14.3, attributionControl: false});
             window.moved = {m, el};
-            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const start = Date.now();
+            return await new Promise(r => { m.once('idle', () => r(Date.now() - start)); setTimeout(() => r(null), 60000); });
         }, mode);
         // (The view at -73.80 is in the overview tile 11/604/769; the start is in 11/602/769.)
         await page.route('**/tiles/14/**', hold);
@@ -515,6 +519,6 @@ export default async function raster({page, mode}) {
         await page.unroute('**/tiles/14/**', hold);
         for (const r of held) r.continue().catch(() => {});
         await page.evaluate(() => { const {m, el} = window.moved; m.remove(); el.remove(); });
-        check(`[${mode}] after the first idle, a move requests the new overview tile before the tiles of the view arrive`, asked > 0 && held.length > 0, `overview requests=${asked}, held tiles=${held.length}`);
+        check(`[${mode}] after the first idle, a move requests the new overview tile before the tiles of the view arrive`, idle !== null && asked > 0 && held.length > 0, `first idle after ${idle} ms, overview requests=${asked}, held tiles=${held.length}`);
     }
 }
