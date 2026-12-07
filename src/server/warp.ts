@@ -16,7 +16,7 @@ export interface Shaded {width: number; height: number; data: Uint8Array; cover:
  * Each pixel of the view (`w` by `h` pixels, the view scaled by `w / tr.width`) within `[x0, y0, x1, y1)` that a triangle of an item
  * of `list` covers: `put` gets the index of the item, the pixel, the distance of the point from the camera and the point of the
  * tile (`U`, `V`, in tiles). Each tile is drawn in the cells that the SVG draws a raster tile in on the globe (8 by 8 elsewhere),
- * each cell as two triangles. A cell that reaches past the near plane is left out. The point of the
+ * each cell as two triangles. A triangle is cut at the near plane, and the part in front of it is drawn (#3648). The point of the
  * tile follows the perspective of the triangle, as a GPU interpolates. `ids` are the tiles whose sides the cells on 3D terrain
  * follow (`sideZooms`).
  */
@@ -47,8 +47,17 @@ function cells(tr: Transform, list: RenderItem<unknown>[], ids: {id: TileID}[], 
         });
         for (let k = 0; k < N * N; k++) {
             const o = k + Math.floor(k / N), a = pts[o], b = pts[o + 1], c = pts[o + N + 1], d = pts[o + N + 2];
-            if (Math.min(a[2], b[2], c[2], d[2]) < near) continue;
-            for (const T of [[a, b, c], [d, c, b]]) if (!(T[0][3] && T[1][3] && T[2][3])) tri(n, T[0], T[1], T[2]);
+            for (const T of [[a, b, c], [d, c, b]]) {
+                if (T[0][3] && T[1][3] && T[2][3]) continue;
+                // The cut at the near plane: (x w, y w, w) and the point of the tile are linear along an edge in space.
+                const P: number[][] = [];
+                T.forEach((A, i) => {
+                    const B = T[(i + 1) % 3], t = (near - A[2]) / (B[2] - A[2]);
+                    if (A[2] >= near) P.push(A);
+                    if (A[2] >= near !== B[2] >= near) P.push(A.map((v, j) => j < 2 ? (v * A[2] + (B[j] * B[2] - v * A[2]) * t) / near : v + (B[j] - v) * t));
+                });
+                for (let m = 2; m < P.length; m++) tri(n, P[0], P[m - 1], P[m]);
+            }
         }
     });
 }

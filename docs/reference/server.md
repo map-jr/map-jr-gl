@@ -525,7 +525,7 @@ each pixel as the shader of the map does. The shading takes every paint property
 - With `pitch`, with 3D terrain and on the globe, the server draws each shaded tile into the image of the view
   through cells of the tile, each cell as two triangles. A tile has 8 by 8 cells, which follow the ground on 3D
   terrain. On the globe the cells are those of a raster tile, at most 1/16 of the world each. A cell that reaches past
-  the near plane of the map is left out.
+  the near plane of the map is cut there, and its part in front of the near plane is drawn.
   - Each pixel of the view takes the shaded tile with smoothing (or the nearest pixel with `resampling: 'nearest'`)
     at the point that the perspective of its cell puts there. Where two cells cover one pixel, the cell nearer to the
     camera draws it.

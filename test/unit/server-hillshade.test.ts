@@ -285,12 +285,28 @@ test('in a tilted view and on 3D terrain, an overzoomed hillshade tile has an im
     // The tile of zoom 10 of the test above, at zoom 14: the view has 300 by 200 pixels and the whole tile is 514 by 514.
     const big = png(512, 512, (x, y) => terrarium(1000 + 30 * Math.sin(x / 9) + 20 * Math.cos(y / 7)));
     const dem = {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 10}};
-    // (From pitch 30 on, the cells of this tile that the view shows reach past the near plane, and the SVG leaves them out.)
     for (const [pitch, terrain] of [[1, false], [20, false], [0, true], [20, true]] as const) {
         const hills = {...style([{id: 'hills', type: 'hillshade', source: 'dem'}], terrain ? {source: 'dem', exaggeration: 1} : undefined), sources: dem};
         const out = await renderToSVG({...view, zoom: 14, pitch, style: hills, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any);
         const sizes = images(out.svg).map(b => readPNG(new Uint8Array(b))), name = `pitch ${pitch}${terrain ? ' on 3D terrain' : ''}`;
         assert.ok(sizes.length > 0, name);
         for (const {w, h} of sizes) assert.ok(w * h < 2 * view.width * view.height, `${name}: ${w} by ${h}`);
+    }
+});
+
+test('in a tilted view over an overzoomed hillshade tile, the cells that reach past the near plane are cut there and drawn (#3648)', async () => {
+    // At zoom 14 a cell of the tile of zoom 10 is about 1000 px wide, and from pitch 30 on the cells under the camera reach
+    // past the near plane: the view had no hillshade there.
+    const big = png(512, 512, (x, y) => terrarium(1000 + 20 * x + 10 * y));
+    const dem = {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 10}};
+    for (const [pitch, terrain] of [[45, false], [60, false], [45, true]] as const) {
+        const hills = {...style([{id: 'hills', type: 'hillshade', source: 'dem'}], terrain ? {source: 'dem', exaggeration: 1} : undefined), sources: dem};
+        const svg = (await renderToSVG({...view, zoom: 14, pitch, bearing: 15, style: hills, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any)).svg;
+        const m = /<image href="data:image\/png;base64,([^"]+)"([^>]*)>/.exec(svg)!, name = `pitch ${pitch}${terrain ? ' on 3D terrain' : ''}`;
+        const {w, h, data} = readPNG(new Uint8Array(Buffer.from(m[1], 'base64'))), [x, y] = ['x', 'y'].map(k => +(new RegExp(` ${k}="([\\d.]+)"`).exec(m[2])?.[1] ?? 0));
+        // (Each pixel of the lower half of the view is in the image and has alpha.)
+        let shaded = 0;
+        for (let j = view.height / 2; j < view.height; j++) for (let i = 0; i < view.width; i++) if (i >= x && j >= y && i < x + w && j < y + h && data[((j - y) * w + i - x) * 4 + 3]) shaded++;
+        assert.equal(shaded, view.width * view.height / 2, name);
     }
 });
