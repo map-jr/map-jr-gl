@@ -3,6 +3,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Transform} from '../../src/geo/geo.ts';
+import * as globe from '../../src/geo/globe.ts';
 import {compileLayer} from '../../src/style/style.ts';
 import {buildTile} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
@@ -47,4 +48,47 @@ test('symbol-height-offset has no effect along a line (#1007)', () => {
         geometry: {type: 'LineString', coordinates: [[lngOf(tx), latOf(ty + 0.5)], [lngOf(tx + 1), latOf(ty + 0.5)]]}}]};
     const labels = buildTile(sliceGeoJSON(prepareGeoJSON(data as any), z, tx, ty), z, [layer], false).labels.p;
     assert.ok(labels.length && labels.every(l => l.lift === undefined));
+});
+
+/** How many labels are placed of a point at the center of a map at pitch 60 behind a ridge, lifted by `lift` times the height of the camera. */
+function behindRidge(lift?: number) {
+    const tr = new Transform();
+    tr.width = 800; tr.height = 600;
+    tr.set([lngOf(tx + 0.5), latOf(ty + 0.5)], z, 0, 60);
+    // The camera stands south of the center (bearing 0). The ridge is halfway, at 0.6 of the camera's height, so it
+    // hides the ground at the center from the camera, and not a point at 0.8 of the camera's height there.
+    const camH = tr.cameraDistance * Math.cos(Math.PI / 3) / tr.pixelsPerMetre, back = tr.cameraDistance * Math.sin(Math.PI / 3) / tr.worldSize, my0 = tr.my;
+    tr.heightAt = (_mx: number, my: number) => Math.abs(my - (my0 + back / 2)) < back * 0.05 ? camH * 0.6 : 0;
+    const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'x', ...lift === undefined ? {} : {'symbol-height-offset': lift * camH}}})!;
+    const data = {type: 'FeatureCollection', features: [{type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [lngOf(tx + 0.5), latOf(ty + 0.5)]}}]};
+    const labels = buildTile(sliceGeoJSON(prepareGeoJSON(data as any), z, tx, ty), z, [layer], false).labels;
+    return ((placeLabels as any)(tr, renderItems(tr, [id], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid()) as unknown[]).length;
+}
+
+test('a label that symbol-height-offset lifts above a ridge of 3D terrain is placed, as in MapLibre GL JS (#3129)', () => {
+    assert.equal(behindRidge(), 0, 'the ridge hides the label on the ground');
+    assert.equal(behindRidge(0.1), 0, 'the ridge hides a label that is lifted a little');
+    assert.equal(behindRidge(0.8), 1, 'the label lifted above the ridge is placed');
+});
+
+/** How many labels are placed of a point at `lat` on the globe at zoom 1 that looks at 0°, 0°, lifted by `lift` m (#3129). */
+function onGlobe(lat: number, lift?: number) {
+    const layer = compileLayer({id: 'p', type: 'symbol', source: 'g', layout: {'text-field': 'x', ...lift === undefined ? {} : {'symbol-height-offset': lift}}})!;
+    const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, lat]}} as any), 0, 0, 0);
+    const labels = buildTile(data, 0, [layer], false).labels;
+    const tr = new Transform();
+    tr.width = 512; tr.height = 512;
+    tr.globe = globe; tr.globeStops = [0, 1];
+    tr.set([0, 0], 1, 0, 0);
+    return (placeLabels as any)(tr, renderItems(tr, [{z: 0, x: 0, y: 0, w: 0, key: '0/0/0'}], () => ({labels})), [layer], new EstimateShaper(), new CollisionGrid()).length;
+}
+
+test('on the globe a label that symbol-height-offset lifts above the horizon is placed, as in MapLibre GL JS (#3129)', () => {
+    // The first whole latitude behind the horizon, where a point lifted by 1000 km is in front of it. 5° farther, a point
+    // lifted by 1 km is still behind it.
+    let lat = 50;
+    while (onGlobe(lat) && lat < 85) lat++;
+    assert.ok(lat < 85, 'a latitude is behind the horizon');
+    assert.equal(onGlobe(lat + 5, 1e3), 0, `the label at ${lat + 5}° lifted by 1 km stays behind the horizon`);
+    assert.equal(onGlobe(lat, 1e6), 1, `the label at ${lat}° lifted by 1000 km is placed`);
 });

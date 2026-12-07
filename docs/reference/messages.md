@@ -1829,6 +1829,14 @@ toBlob(): the browser could not encode the image as <mime>. <err>
 update(): this is the description object that the map already has, so a field that you changed in it has no effect. Write a new object for each change, for example map.update({...description, data: {...description.data, points}}), or call map.patch({...}).
 ```
 
+## E3244
+
+`Warning` `Main API` `Development build only`
+
+```text
+<field>: <why>
+```
+
 ## E10044
 
 `Error` `Both entries`

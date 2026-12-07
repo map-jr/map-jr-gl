@@ -549,13 +549,16 @@ export class Transform {
         return (a + b) / 2;
     }
 
-    /** With 3D terrain: whether the ground hides a point on the surface (a label behind a ridge, say) from the camera. */
-    occluded(mx: number, my: number): boolean {
+    /**
+     * With 3D terrain: whether the ground hides a point on the surface (a label behind a ridge, say) from the camera, or
+     * the point `h` m high there (a label that `symbol-height-offset` lifts).
+     */
+    occluded(mx: number, my: number, h = this.heightAt?.(mx, my) ?? 0): boolean {
         if (!this.heightAt || this.pitch < 1 || this.globeness) return false;
         const p = this.pitch * Math.PI / 180, d = this.cameraDistance, ws = this.worldSize, ppm = this.pixelsPerMetre, a = this.angle;
         // The camera sits back from the map center along the view direction, above the ground there.
         const back = d * Math.sin(p) / ws, camX = this.mx + Math.sin(a) * back, camY = this.my + Math.cos(a) * back;
-        const camH = this.elevation + d * Math.cos(p) / ppm, h = this.heightAt(mx, my), slack = (camH - this.elevation) * 0.008;
+        const camH = this.elevation + d * Math.cos(p) / ppm, slack = (camH - this.elevation) * 0.008;
         for (let i = 1; i < 40; i++) {
             const t = i / 40 * 0.98; // stop short of the point itself
             if (this.heightAt(camX + (mx - camX) * t, camY + (my - camY) * t) > camH + (h - camH) * t + slack) return true;
