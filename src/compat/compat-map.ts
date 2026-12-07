@@ -12,7 +12,7 @@ import {httpError, withCode} from '../tiles/requests.ts';
 import {defaults as loadDefaults} from '../page/loader.ts';
 import {absolute, LAYER_TYPES} from '../style/resolve.ts';
 import type {SpriteInput} from '../page/host.ts';
-import {sides, toLngLat, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
+import {Transform, sides, toLngLat, TILE_SIZE, FOV, EARTH_CIRCUMFERENCE, type LngLatLike} from '../geo/geo.ts';
 import {LngLat, LngLatBounds} from '../geo/lnglat.ts';
 import {followClock, isTimeFrozen, now} from './clock.ts';
 import type {SetClusterOptions, AddLayerObject, CustomLayerInterface, StyleImageInterface, GeoJSONFeature, MapGeoJSONFeature, MapEventType, MapLayerEventType, Source, MapOptions, EaseToOptions, StyleSwapOptions, FitBoundsOptions, QuerySourceFeatureOptions, FeatureIdentifier, StyleSpecification, Subscription} from './compat-types.ts';
@@ -387,8 +387,9 @@ export class Map extends CoreMap {
 
     /**
      * As in MapLibre GL JS, the map calls the function before a frame in which the camera changed and draws the camera
-     * that it returns, when the map draws on the main thread (`renderer: 'main'`). With the worker renderer the map does
-     * not apply what the function returns during a movement, goes to that camera when the movement ends, and warns once when the function changes the camera.
+     * that it returns, when the map draws on the main thread (`renderer: 'main'`). With the worker renderer a jump applies
+     * the function to its camera, as in MapLibre GL JS; during an animation or a gesture the map does not apply what the
+     * function returns, goes to that camera when the movement ends, and warns once when the function changes the camera.
      */
     setTransformCameraUpdate(fn?: ((tr: CameraLike) => CameraChanges | undefined) | null) {
         const had = !!this.cameraUpdate;
@@ -447,9 +448,10 @@ export class Map extends CoreMap {
      * With the worker renderer, the map goes to the camera that the function returns when a movement ends (#1962): a
      * controlled react-map-gl map whose `onMove` changed the camera calls `jumpTo` only while the map does not move.
      * The `moveend` of that jump does not call the function again: a function that changes the camera on each call
-     * would otherwise jump without end (#3253). Every other `moveend` applies the function, as MapLibre GL JS applies it
-     * at each change of the camera. The `moveend` takes what the function returned at the last `move` when the camera
-     * is the same, so that one `jumpTo` calls the function once before the map goes to the camera that it returns.
+     * would otherwise jump without end (#3253). Nor does the `moveend` of a jump of the page, which applied the function
+     * to its camera already (#3266). Every other `moveend` applies the function, as MapLibre GL JS applies it at each
+     * change of the camera. The `moveend` takes what the function returned at the last `move` when the camera is the
+     * same, so that the function runs once before the map goes to the camera that it returns.
      */
     private endCameraUpdate() {
         const fn = this.cameraUpdate, cam = () => { const c = this.getCenter(); return [c.lng, c.lat, this.getZoom(), this.getBearing(), this.getPitch()]; };
@@ -457,7 +459,7 @@ export class Map extends CoreMap {
         // (A `moveend` during the jump at another camera than the one before it is the `moveend` of the jump.)
         if (this.ending !== undefined) return void (same(this.ending) || (this.ending = null));
         this.target = this.called = undefined;
-        if (!fn || this.mainThread || same(target)) return;
+        if (!fn || this.mainThread || this.ownJump || same(target)) return;
         const [lng0, lat0, zoom, bearing, pitch] = now;
         let r: CameraChanges | undefined;
         if (same(called)) r = called![5] as CameraChanges | undefined;
@@ -468,9 +470,10 @@ export class Map extends CoreMap {
         // (The events of the jump fire during the call, or after it when this runs in a listener of the events of a
         // jump: then the next `moveend` at the camera of the jump is the one of the jump.)
         this.ending = now;
+        this.correcting = true;
         try { this.jumpTo({center: [lng, lat], zoom: r.zoom, bearing: r.bearing, pitch: r.pitch}); } finally {
             if (this.ending) this.target = cam();
-            this.ending = undefined;
+            this.ending = this.correcting = undefined;
         }
     }
     /** The camera of the jump of `endCameraUpdate` while its `moveend` has not fired yet. */
@@ -486,7 +489,7 @@ export class Map extends CoreMap {
     declare private recent?: {lng: number; lat: number; zoom: number; bearing: number; pitch: number}[];
     private checkCameraUpdate() {
         const fn = this.cameraUpdate, recent = this.recent!;
-        if (!fn) return;
+        if (!fn || this.ownJump) return;
         const center = this.getCenter(), now = {lng: center.lng, lat: center.lat, zoom: this.getZoom(), bearing: this.getBearing(), pitch: this.getPitch()};
         // (On the main thread the function already saw the camera of a frame before it changed it, and a second call
         // with the changed camera would replace that camera in react-map-gl.)
@@ -924,14 +927,30 @@ export class Map extends CoreMap {
         const ease = this.nested, data = ease ? this.moveData : eventData, cam = () => [this.tr.lng, this.tr.lat, this.tr.zoom, this.tr.bearing, this.tr.pitch, this.tr.roll], was = cam(), parts = ['start', '', 'end'];
         // (During a gesture, an ease ends and the gesture goes on, as in MapLibre GL JS, #2529.)
         if (!this.gesturing?.()) this.halt(); else this.endEase();
-        this.camera(eventData, () => super.jumpTo(this.snapped(o)));
+        const own = !!this.cameraUpdate && !this.mainThread && !this.correcting;
+        this.camera(eventData, () => super.jumpTo(own ? this.corrected(this.snapped(o)) : this.snapped(o)));
         const now = this.hushedAt = cam(), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
         this.hushed = this.jumped; this.seen = undefined;
         this.moveData = undefined;
-        this.moved((ease ? parts.flatMap((s, i) => i > 1 ? [...axes.map(a => a + s), 'moveend'] : ['move' + s, ...axes.map(a => a + s)]) : ['movestart', 'move', ...axes.flatMap(a => parts.map(s => a + s)), 'moveend']).map(t => [t, data]));
+        this.moved((ease ? parts.flatMap((s, i) => i > 1 ? [...axes.map(a => a + s), 'moveend'] : ['move' + s, ...axes.map(a => a + s)]) : ['movestart', 'move', ...axes.flatMap(a => parts.map(s => a + s)), 'moveend']).map(t => [t, data, own]));
         return this;
     }
+    /**
+     * With the worker renderer, the camera of a jump after the function of `setTransformCameraUpdate`, which MapLibre GL
+     * JS applies inside the jump: the jump fires one `moveend`, and its `move` and `moveend` do not call the function
+     * again (#3266).
+     */
+    private corrected(o: CameraInput): CameraInput {
+        const t = Object.assign(new Transform(), this.tr), fn = this.cameraUpdate!;
+        t.set(o.center, o.zoom, o.bearing, o.pitch, o.roll);
+        const r = this.cameraResult(() => fn({center: new LngLat(t.lng, t.lat), zoom: t.zoom, bearing: t.bearing, pitch: t.pitch, roll: t.roll, padding: o.padding === undefined ? this.getPadding() : o.padding, elevation: t.elevation}));
+        return r ? {...o, center: (r.center as LngLatLike | undefined) ?? o.center, zoom: r.zoom ?? o.zoom, bearing: r.bearing ?? o.bearing, pitch: r.pitch ?? o.pitch, roll: r.roll ?? o.roll} : o;
+    }
+    /** True while the jump of `endCameraUpdate` runs, whose camera the function returned already. */
+    declare private correcting?: boolean;
+    /** True while the events of a jump to which the function of `setTransformCameraUpdate` was applied fire. */
+    declare private ownJump?: boolean;
     /**
      * As in MapLibre GL JS, a movement that runs ends during the call, with its end events and no `move`, and a gesture
      * ends too: an ease during it fires its end events, then `dragend` fires. The reports of the engine up to
@@ -956,11 +975,11 @@ export class Map extends CoreMap {
         return true;
     }
     /** The events of jumps that wait: a jump from a listener of these events fires its own after them, as in MapLibre GL JS. */
-    private waiting?: [string, EventData | undefined][];
-    private moved(list: [string, EventData | undefined][]) {
+    private waiting?: [string, EventData | undefined, boolean?][];
+    private moved(list: [string, EventData | undefined, boolean?][]) {
         if (this.waiting) return void this.waiting.push(...list);
         this.waiting = list;
-        try { for (let e; (e = list.shift());) this.fire(e[0], {...e[1]}); } finally { this.waiting = undefined; }
+        try { for (let e; (e = list.shift());) { this.ownJump = e[2]; this.fire(e[0], {...e[1]}); } } finally { this.waiting = undefined; this.ownJump = false; }
     }
     /** As in MapLibre GL JS, `around` is a position: the core takes the screen point of it (`aroundPoint`), computed at the start. */
     private anchored<T extends {around?: LngLatLike}>(o: T): T {
