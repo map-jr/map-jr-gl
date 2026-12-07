@@ -311,8 +311,9 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch 
             }
             if (!res.body) return res;
             // (The limit of a request stops the reading as "maxBytes" does, and the request is aborted.)
-            // E13689: A glyph file of the style is larger than 1 MB after decompression, so the server stops reading it. The render does
-            // not reject: the warning E3689 gives this text as its reason, and the labels of the file have estimated widths.
+            // E13689: A glyph file of the style is larger than 1 MB after decompression, or its `Content-Length` header is larger, so the
+            // server stops reading it. When "maxBytes" is smaller than 1 MB, a larger file gives E60025 instead. The render does not reject:
+            // the warning E3689 gives this text as its reason, and the labels of the file have estimated widths.
             const large = () => (ac.abort(), new Error(limit === max ? `[map-jr-gl] E60025 server render: the response of ${show(first)} is larger than "maxBytes" (${max} bytes). Pass a larger "maxBytes", or leave the source out of the style.` : `[map-jr-gl] E13689 server render: the glyph file ${show(first)} is larger than ${limit} bytes, the most that the render reads of a glyph file.`));
             if (limit && +(res.headers.get('content-length') ?? 0) > limit) { void res.body.cancel(); throw large(); }
             const reader = res.body.getReader(), parts: Uint8Array[] = [];
@@ -946,9 +947,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             return 1;
         } catch (e) {
             // E3689: A glyph file of the style failed (an HTTP error, a refusal of `allowHosts`, a limit of the render, a file of more than
-            // 1 MB or one that is no glyph file). The render goes on, and the labels of its characters have estimated widths. The message
-            // is shown once for each host in the process, as a server whose `allowHosts` leaves out the host of the glyph files would
-            // otherwise warn at each render.
+            // 1 MB, or one that is no glyph file, has no glyph of its range or has an advance above 255). The render goes on, and the labels
+            // of its characters have estimated widths. The message is shown once for each host in the process, as a server whose
+            // `allowHosts` leaves out the host of the glyph files would otherwise warn at each render. After 100 hosts, the process shows
+            // no more of these messages.
             const host = url.split('/')[2], reason = (e as Error)?.message ?? e;
             if (!warnedGlyphs.has(host) && warnedGlyphs.size < 100) { warnedGlyphs.add(host); warn(`[map-jr-gl] E3689 server render: the glyph file ${show(url)} was not loaded, so its labels have estimated widths. Check "glyphs" and "allowHosts". The error: ${reason}`); }
         }

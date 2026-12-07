@@ -3163,7 +3163,7 @@ sources: the GeoJSON source "<source id>" has no "data", and "data" of the descr
 
 `Warning` `Server renderer`
 
-A glyph file of the style failed (an HTTP error, a refusal of `allowHosts`, a limit of the render, a file of more than 1 MB or one that is no glyph file). The render goes on, and the labels of its characters have estimated widths. The message is shown once for each host in the process, as a server whose `allowHosts` leaves out the host of the glyph files would otherwise warn at each render.
+A glyph file of the style failed (an HTTP error, a refusal of `allowHosts`, a limit of the render, a file of more than 1 MB, or one that is no glyph file, has no glyph of its range or has an advance above 255). The render goes on, and the labels of its characters have estimated widths. The message is shown once for each host in the process, as a server whose `allowHosts` leaves out the host of the glyph files would otherwise warn at each render. After 100 hosts, the process shows no more of these messages.
 
 ```text
 server render: the glyph file <url> was not loaded, so its labels have estimated widths. Check "glyphs" and "allowHosts". The error: <reason>
@@ -3173,7 +3173,7 @@ server render: the glyph file <url> was not loaded, so its labels have estimated
 
 `Error` `Server renderer`
 
-A glyph file of the style is larger than 1 MB after decompression, so the server stops reading it. The render does not reject: the warning E3689 gives this text as its reason, and the labels of the file have estimated widths.
+A glyph file of the style is larger than 1 MB after decompression, or its `Content-Length` header is larger, so the server stops reading it. When "maxBytes" is smaller than 1 MB, a larger file gives E60025 instead. The render does not reject: the warning E3689 gives this text as its reason, and the labels of the file have estimated widths.
 
 ```text
 server render: the glyph file <first> is larger than <limit> bytes, the most that the render reads of a glyph file.

@@ -266,28 +266,42 @@ glyph file. The fonts come from `font-faces` of the style and from `fonts` of th
 | `renderToSVG` | Writes no `@font-face`. A standalone SVG shows the labels in the fonts of the page that shows it, or in the fallback font of `fontFamily`. |
 | `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
 
-For a style with `glyphs`, the server requests the glyph files of the text of the view with `fetch`, within
+For a style with `glyphs`, each render requests the glyph files of the text of the view with `fetch`, within its own
 `allowHosts`, `timeout` and `requestTimeout`. It requests at most 32 glyph files in one render, and the labels of the
-other files of that render have estimated widths, with the warning E3689. It reads at most 1 MB of each file after
-decompression, or `maxBytes` when that is smaller, and it aborts the request of a larger file at that limit.
+other files of that render have estimated widths, with the warning E3689.
+
+The server reads at most 1 MB of each glyph file after decompression, or `maxBytes` when that is smaller. It aborts the
+request of a larger file at that limit. It also aborts a request whose `Content-Length` header is above the limit,
+before it reads the body.
 
 The process keeps the widths of the glyph files in a cache for each `fetch` function:
 
 - The cache keeps the 512 files that the renders read most recently. A later render of the same style with the same
-  `fetch` requests none of them again, and renders at the same time share the request of a file.
+  `fetch` requests none of them again. Renders at the same time each request a file that the cache does not have.
 - The renders without `fetch` share one cache.
 - A render with another `fetch` function reads no file that the first one loaded, because each `fetch` can answer a URL
   with a file of its own. A `fetch` that is a new function in each render therefore gets no cache.
-- A render reads no file of the cache from a host that its `allowHosts` leaves out.
+- A render reads no file of the cache whose request reached a host that its `allowHosts` leaves out, including a host
+  of a redirect.
 
-A glyph file that fails, or that is empty, cut short or not a glyph file, leaves the estimate below for its characters,
-and the next render requests it again. The server writes one warning for each host of such files.
+A glyph file that fails leaves the estimate below for its characters, and the next render requests it again. Besides a
+request that fails, a glyph file fails when it:
+
+- is empty, cut short or not a glyph file;
+- has glyphs of other ranges only;
+- has a glyph with an advance above 255.
+
+A file with a font stack and no glyph is the answer of a font with no glyph in the range. The cache keeps it, and its
+characters have estimated widths.
+
+The server writes one warning E3689 for each host of failed glyph files. It warns for the first 100 hosts in the
+process, and then writes no more E3689 warnings.
 
 The server takes the width of each character from the first row of this table that it matches:
 
 | Characters | Width |
 |---|---|
-| A character of a glyph file that loaded | The advance in the glyph file, as in the map |
+| A character of a glyph file that loaded, in a line with no character of Hebrew, Arabic, Thai, Lao, Tibetan, Myanmar, Khmer or a script of India | The advance in the glyph file, as in the map |
 | Letters, digits and signs of ASCII, and accented Latin letters, with no glyph file, when the first name of `text-font` has the family `system-ui` (such as `system-ui Bold`) | About the mean width of the character in San Francisco, Segoe UI and Roboto at weight 400 and 24 px; 3% more for weight 500 and 600, and 5% more for weight 700 or more |
 | Letters, digits and signs of ASCII, and accented Latin letters, with no glyph file, in any other font | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
 | Combining accents of Latin, vowel marks of Arabic, and bidi controls (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) | 0 em |
