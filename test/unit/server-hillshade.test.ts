@@ -152,8 +152,9 @@ test('with 3D terrain on the same source, the hillshade is drawn on the ground f
     assert.deepEqual(told, []);
     // (Each tile is requested once, for the ground and the hillshade.)
     assert.equal(new Set(urls).size, urls.length);
-    assert.ok(images(svg).length > 0);
-    assert.match(svg, /clip-path="url\(#t[01]\)"/);
+    // (The server draws the tiles on the ground into one image of the view, #3637.)
+    assert.equal(images(svg).length, 1);
+    assert.match(svg, /<image href="data:image\/png;base64,[^"]+" width="300" height="200"/);
 });
 
 test('an elevation tile of a hillshade follows the rule of a raster tile: 404 is empty, another status rejects', async () => {

@@ -508,31 +508,39 @@ and the map every 4.5 pixels.
 
 ## Hillshade
 
-The server renderer draws a `hillshade` layer as one PNG image for each elevation tile of its `raster-dem` source,
-embedded in the SVG as a data URI. It loads the tiles that the map loads for the layer, decodes them with the
-`encoding` of the source, and shades each pixel as the shader of the map does. The image takes every paint property of
-the layer: `hillshade-method`, `hillshade-illumination-direction`, `hillshade-illumination-altitude`,
-`hillshade-illumination-anchor` (with `viewport`, the light turns with `bearing`), `hillshade-exaggeration`,
-`hillshade-shadow-color`, `hillshade-highlight-color`, `hillshade-accent-color` and `resampling`.
+The server renderer draws a `hillshade` layer as PNG images embedded in the SVG as data URIs. In a flat view it has one
+image for each elevation tile of its `raster-dem` source. With `pitch`, with 3D terrain and on the globe it has one
+image of the whole view.
+
+The render loads the tiles that the map loads for the layer, decodes them with the `encoding` of the source, and shades
+each pixel as the shader of the map does. The shading takes every paint property of the layer: `hillshade-method`,
+`hillshade-illumination-direction`, `hillshade-illumination-altitude`, `hillshade-illumination-anchor` (with
+`viewport`, the light turns with `bearing`), `hillshade-exaggeration`, `hillshade-shadow-color`,
+`hillshade-highlight-color`, `hillshade-accent-color` and `resampling`.
 
 - An elevation tile follows the rule of a raster tile in the [table of errors](#rendertosvg): a tile that the server
   does not have (HTTP 404 or 204) is drawn as the part of its nearest ancestor, and another failure rejects. The tiles
   count against `maxTiles`. When the source is also that of 3D terrain, the layer has the tiles of the ground, each
   loaded once, and a tile that fails has the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
-- With 3D terrain and on the globe, the images are drawn on the ground in cells, as raster tiles are.
-- The images of a hillshade have alpha, so the tiles cannot overlap as raster tiles do. The edges of the tiles look like
-  this in each kind of view:
-  - Without `bearing` and `pitch`, the render puts the edges of the tiles on whole pixels, so that they meet without a
-    line.
-  - With a bearing and no pitch, a faint light line can show along the edges of the tiles.
-  - With pitch and without 3D terrain, a darker line can show along the edges of the cells.
-  - With 3D terrain and on the globe, each triangle of a cell has a mask without anti-aliasing, so that the cells meet
-    without a line, and the edge of the layer there has no anti-aliasing.
-- Each channel of the image is rounded to 32 levels (steps of 8 of 255), which changes a pixel by at most 4 of 255.
+- With `pitch`, with 3D terrain and on the globe, the server draws each shaded tile into the image of the view
+  through the cells of the tile, as the SVG draws raster tiles: 8 by 8 cells that follow the ground on 3D terrain,
+  and on the globe cells of at most 1/16 of the world.
+  - Each pixel of the view takes the shaded tile with smoothing (or the nearest pixel with `resampling: 'nearest'`)
+    at the point that the perspective of its cell puts there. Where two cells cover one pixel, the cell nearer to the
+    camera draws it.
+  - The cells and the tiles meet without a line. The edge of the layer at the near plane and at the horizon of the
+    globe has no anti-aliasing.
+- The image of the view has 1.5 pixels for each shaded pixel along each side (see `simplify` below) and at most one
+  for each pixel of the view: one in `renderToSVG` and `renderToImage`, and 0.5 in `renderFirstView` and
+  `renderElement`. The SVG scales it to the view with smoothing.
+- In a flat view the images of a hillshade have alpha, so the tiles cannot overlap as raster tiles do. Without
+  `bearing`, the render puts the edges of the tiles on whole pixels, so that they meet without a line. With a bearing,
+  a faint light line can show along the edges of the tiles.
+- Each channel of a shaded tile is rounded to 32 levels (steps of 8 of 255), which changes a pixel by at most 4 of 255.
   The rounding makes the image about 20% smaller than 64 levels.
-- An image has only a box around the part of its tile that the view shows, so a tile of a source past its `maxzoom`
-  gives a small image. A tile that the view does not show gets no image, except that on 3D terrain a less detailed tile next to a shown one keeps a
-  small image of its border. On the globe, an image is not cut to the view.
+- The server shades only a box around the part of a tile that the view shows, so a tile of a source past its
+  `maxzoom` gives a small image. A tile that the view does not show is not shaded, except that on 3D terrain a less
+  detailed tile next to a shown one is shaded along its border. On the globe, the whole tile is shaded.
 - An image is large, because a hillshade has fine detail that PNG does not compress well.
   [Size and speed](../guide/size-and-speed.md#download-size) gives the size of one tile and of a view.
 - [`simplify`](#overrides) of the layer (in `overrides` or `metadata["map-jr:ssr"]`) sets the size of one shaded pixel

@@ -91,7 +91,7 @@ function ringData(q: ArrayLike<number>, from: number, to: number, scale: number,
  * With 3D terrain: the zoom level of the coarsest raster tile of `items` that meets each side of the tile `id` (left, right, top, bottom),
  * or the zoom of `id` where no coarser tile meets that side.
  */
-function sideZooms(items: {id: TileID}[], id: TileID): number[] {
+export function sideZooms(items: {id: TileID}[], id: TileID): number[] {
     return [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([dx, dy]) => {
         let z = id.z;
         for (const o of items) {
@@ -107,7 +107,7 @@ function sideZooms(items: {id: TileID}[], id: TileID): number[] {
  * that meets a coarser tile (`zooms` from `sideZooms`) takes its height on the straight line between the points of the 8 by 8 grid of
  * the coarser tile, as the coarser tile is drawn, so that the two tiles meet on one line and leave no gap (#3305).
  */
-function edgeHeight(tr: Transform, id: TileID, zooms: number[], x: number, y: number): number | undefined {
+export function edgeHeight(tr: Transform, id: TileID, zooms: number[], x: number, y: number): number | undefined {
     const side = x <= 0 ? 0 : x >= EXTENT ? 1 : y <= 0 ? 2 : y >= EXTENT ? 3 : -1;
     if (side < 0 || zooms[side] >= id.z) return undefined;
     const n = 2 ** id.z, step = 2 ** (id.z - zooms[side]) / 8, vertical = side < 2, fix = side & 1;
@@ -405,6 +405,8 @@ export interface SVGScene {
      * and `ws` has the copies of the world that show it. Outside the globe, `tiles` are the tiles of the view whose cells draw it.
      */
     pictures?: Map<string, {href: string; m: number[][]; g?: number[]; ws?: number[]; tiles?: TileID[]} | string>;
+    /** The `hillshade` layers that the server drew into one image of the view (#3637), by id: the image, drawn over the whole view. */
+    views?: Map<string, string>;
     labels: Placed[];
     /** The `sky` of the style: the gradient above the horizon of a view with pitch in Mercator (not the fog on the ground), and the atmosphere around the globe. */
     sky?: Record<string, unknown>;
@@ -497,15 +499,6 @@ export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
     const defs: string[] = [], body: string[] = [];
     const tiers = new Set<number>();
-    // The images of a hillshade have alpha, so the triangles of its cells on 3D terrain and the globe cannot overlap as those of a
-    // raster do: what two triangles draw twice is darker, and so was each edge of a cell (#3567). Edge to edge, the clip of each
-    // triangle covers the pixels of a shared edge in part, and the two parts let the background show as a light line (#3210).
-    // So each triangle of a hillshade also has a mask without anti-aliasing (`crispEdges`), which takes each pixel whose center is
-    // in the triangle: the two triangles of an edge, which have the same corners, take each pixel of it once. (Chromium and Takumi
-    // draw a clip path with anti-aliasing whatever its `shape-rendering`. The clip stays, because Chromium took about 4 times as
-    // long to draw a mask alone, measured.)
-    let masked = false;
-    const seamless = (k: number, crisp: boolean) => `clip-path="url(#t${k})"` + (crisp ? (masked = true, ` mask="url(#tm${k})"`) : '');
     // The sky above the horizon line (#3207): the horizon is `horizon()` pixels above the center along the up of the camera, and the
     // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
     let above = '', horizonPoly = '';
@@ -851,6 +844,8 @@ export function svgParts(s: SVGScene): SVGParts {
             if (lo <= 0) continue;
             marks[marks.length - 1][2] = alpha('opacity', lo) + (BLENDS.has(lb) ? ` style="mix-blend-mode:${lb}"` : '');
         }
+        const view = s.views?.get(L.id);
+        if (view) { body.push(`<image href="${escapeXML(view)}" width="${tr.width}" height="${tr.height}" preserveAspectRatio="none"/>`); continue; }
         const pixelated = image && (p.resampling.eval(zoom) ?? p.rasterResampling?.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
         // `raster-hue-rotate`, `-saturation`, `-contrast` and `-brightness-min`/`-max` are one color matrix, composed in the order of the
         // map's shader (hue, saturation, contrast, brightness). One filter for each look, shared by the layers that have it. It is on one
@@ -878,9 +873,8 @@ export function svgParts(s: SVGScene): SVGParts {
         // the unit square, `put`: its image on the unit square) is two triangles, each with the map of its three corners (#3212): the
         // map of the triangle puts the unit square on the screen, and the clip `t0` or `t1` (in <defs>, a little larger than the
         // triangle, so that no hairline of the background shows) keeps the triangle. A cell that reaches past the near plane is left out.
-        // (The corners are rounded before the map is made, so that two triangles that share an edge have the same corners on it.
-        // A hillshade (`crisp`) also takes the mask `tm0` or `tm1` of its triangle, see `seamless`.)
-        const cell = (a: number[], b: number[], c: number[], d: number[], put: string, crisp = false) => {
+        // (The corners are rounded before the map is made, so that two triangles that share an edge have the same corners on it.)
+        const cell = (a: number[], b: number[], c: number[], d: number[], put: string) => {
             if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) return;
             // (On the globe a cell off the screen is left out: an overzoomed tile has many cells, see below.)
             if (H && [0, 1].some(k => Math.max(a[k], b[k], c[k], d[k]) < -2 || Math.min(a[k], b[k], c[k], d[k]) > (k ? tr.height : tr.width) + 2)) return;
@@ -890,7 +884,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 const t = [px - ox, py - oy, qx - ox, qy - oy, ox, oy];
                 // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
                 if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = ox - t[0] - t[2]; t[5] = oy - t[1] - t[3]; }
-                ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" ${seamless(k, crisp)}>${put}</g>`]);
+                ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`]);
             }
         };
         const pic = s.pictures?.get(L.source!);
@@ -1015,8 +1009,7 @@ export function svgParts(s: SVGScene): SVGParts {
                             }
                             const u = x0 + i * (x1 - x0) / 8, v = y0 + j * (y1 - y0) / 8, cw = nx * (x1 - x0) / 8, ch = ny * (y1 - y0) / 8;
                             // The clips of the triangles reach past the cell by at least a pixel on the screen (`EDGES`), for the reason of
-                            // `px` above. (The images of a hillshade have alpha, and they keep the smallest clip, which
-                            // draws each edge twice and darker: the mask of 3D terrain, see `seamless`, needs cells without T-junctions.)
+                            // `px` above.
                             const side = Math.min(across(a, b, c), across(a, c, b), across(d, c, b), across(d, b, c)), lv = pad ? EDGES.findIndex(e => e * side >= 1) : 0;
                             const tier = lv < 0 ? EDGES.length - 1 : lv;
                             tiers.add(tier);
@@ -1030,7 +1023,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         draw(0, 0, 8, 8);
                     } else for (let i = 0; i < N * N; i++) {
                         const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
-                        cell(a, b, c, d, `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`, !pad);
+                        cell(a, b, c, d, `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`);
                     }
                     if (cells) body.push(cells);
                 }
@@ -1287,7 +1280,6 @@ export function svgParts(s: SVGScene): SVGParts {
         defs.push(`<clipPath id="t0${n}"><path d="M${num(-e)} ${num(-e)}H${num(1 + 2 * e)}L${num(-e)} ${num(1 + 2 * e)}z"/></clipPath>`, `<clipPath id="t1${n}"><path d="M${num(1 + e)} ${num(1 + e)}H${num(-2 * e)}L${num(1 + e)} ${num(-2 * e)}z"/></clipPath>`);
     }
 
-    if (masked) defs.push(...['M0 0H1L0 1z', 'M1 1H0L1 0z'].map((d, k) => `<mask id="tm${k}" maskUnits="userSpaceOnUse" x="-.1" y="-.1" width="1.2" height="1.2" mask-type="alpha"><path shape-rendering="crispEdges" d="${d}"/></mask>`));
 
     const pathIds = new Map<string, string>();
     for (const [i, attrs, d] of lines) {

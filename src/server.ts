@@ -3,6 +3,7 @@ import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, demL
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
 import {encodePNG, shadeTile, tileImage} from './server/hillshade.ts';
+import {type Shaded, warpView} from './server/warp.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
@@ -604,7 +605,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         return base64(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') ?? 'image/png');
     };
     let req = 0, sprite: Sprite | null = null;
-    const pictures: SVGScene['pictures'] = new Map();
+    const pictures: SVGScene['pictures'] = new Map(), views = new Map<string, string>();
     const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
     const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
     // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those that
@@ -725,7 +726,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
         for (const L of src.type === 'raster-dem' ? shades : []) {
-            const pngs = new Map<object, Promise<TileImage>>(), parts = new Map<object, number[]>(), outside = new Map<object, number[]>();
+            const parts = new Map<object, number[]>(), outside = new Map<object, number[]>();
             // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view. Its
             // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
             // pixels on 256 pixels of the view then gives an image of 86 pixels.
@@ -801,9 +802,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 if (next && !parts.has(it.tile)) parts.set(it.tile, outside.get(it)!);
                 return next;
             });
-            const png = (it: RenderItem<TileIR | TileImage>) => {
+            const shaded = new Map<object, Shaded>();
+            const shade = (it: RenderItem<TileIR | TileImage>) => {
                 const t = it.tile as unknown as ElevationTile;
-                let one = pngs.get(t);
+                let one = shaded.get(t);
                 if (!one) {
                     const f = step(it), n = 2 ** it.id.z, [i0, j0, i1, j1] = parts.get(t)!;
                     const around = (dx: number, dy: number) => { const o = loaded.get(`${it.id.z}/${(it.id.x + dx + n) % n}/${it.id.y + dy}`) as unknown as ElevationTile | undefined; return o?.width === t.width && o.height === t.height ? o.pixels : undefined; };
@@ -812,8 +814,24 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                     // smoothing of the viewer then goes on across the edge, where an image that ends at the edge showed a step of a
                     // whole pixel of the image, and an image that f does not divide is not stretched against its neighbors.
                     const cw = i1 - i0, ch = j1 - j0, img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f, [i0, j0, cw, ch]), cw + 2 * f, ch + 2 * f, f);
-                    pngs.set(t, one = encodePNG(img.width, img.height, img.data).then(b => ({href: base64(b, 'image/png'), cover: [(i0 - f) / t.width, (j0 - f) / t.height, img.width * f / t.width, img.height * f / t.height]})));
+                    shaded.set(t, one = {...img, cover: [(i0 - f) / t.width, (j0 - f) / t.height, img.width * f / t.width, img.height * f / t.height]});
                 }
+                return one;
+            };
+            // In a tilted view, on 3D terrain and on the globe the server draws the tiles through their cells into one image of
+            // the view (#3637), with 1.5 pixels for each shaded pixel and at most one for each pixel of the view. (A rasterizer
+            // smoothed the whole image of a tile again for each triangle of a cell, and two triangles drew their edge twice.)
+            if (tr.pitch || tr.heightAt || tr.globeness) {
+                const k = Math.min(1, 1.5 / (L.ssr?.simplify ?? (firstView ? 3 : 1))), w = Math.max(1, Math.round(tr.width * k)), h = Math.max(1, Math.round(tr.height * k));
+                const px = warpView(tr, shown.map(it => ({...it, tile: shade(it)})), w, h, L.p.resampling.eval(tr.zoom) === 'nearest');
+                views.set(L.id, base64(await encodePNG(w, h, px), 'image/png'));
+                items.set(HILLSHADE + L.id, []);
+                continue;
+            }
+            const pngs = new Map<Shaded, Promise<TileImage>>(), png = (it: RenderItem<TileIR | TileImage>) => {
+                const img = shade(it);
+                let one = pngs.get(img);
+                if (!one) pngs.set(img, one = encodePNG(img.width, img.height, img.data).then(b => ({href: base64(b, 'image/png'), cover: img.cover})));
                 return one;
             };
             items.set(HILLSHADE + L.id, await Promise.all(shown.map(async it => ({...it, tile: await png(it)}))));
@@ -903,7 +921,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // `find` puts an image of `images` or of `resolveImage` into `images`, where the SVG takes it (#3191).
     for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).map(([k, b]) => k.split('\0')[0] === L.id ? b.pat : ''))]) if (v) pickImage(v, find);
     const parts = svgParts({
-        tr, layers, items, pictures, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
+        tr, layers, items, pictures, views, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
         rootAttrs, firstView,
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),

@@ -42,7 +42,8 @@ building outlines, no small roads) make a page of 245 KB into one of 115 KB. The
 0.4 s in WebKit; Firefox and Safari on a device are not tested.
 
 The server render draws a [`hillshade` layer](../reference/server.md#hillshade) as one PNG image for each elevation
-tile, embedded in the SVG as base64. `simplify` of the layer is the size of a shaded pixel in pixels of the view. It is
+tile in a flat view, and as one PNG image of the view with `pitch`, with 3D terrain and on the globe, embedded in the
+SVG as base64. `simplify` of the layer is the size of a shaded pixel in pixels of the view. It is
 1 by default in `renderToSVG` and `renderToImage`, and 3 in `renderFirstView`, whose bytes are in the page.
 
 The table gives the sizes for a view of 1024 by 768 pixels of Innsbruck at zoom 10 (center [11.4, 47.25]):
