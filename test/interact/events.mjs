@@ -30,10 +30,27 @@ export default async function events({page, mode}) {
     });
     check(`[${mode}] Popup offset as {x, y}, a Point or a point per anchor (#672)`, popOffset.every(([dx, dy]) => dx === 7 && dy === -5), JSON.stringify(popOffset));
 
-    // A PMTiles archive as a vector source, read by range requests.
+    // A PMTiles archive as a vector source. The page builds the archive and serves it from a blob: URL, so that the
+    // check needs no other host (#954). The archive has one tile 0/0/0 with one square over the whole tile, whose
+    // property NAME is "New York", in the layer "county_features".
     const pm = await page.evaluate(async () => {
-        const m = window.map;
-        m.addSource('admin', {type: 'vector', url: 'pmtiles://https://tiles.whatismyelevation.com/2025-state-county-zip.pmtiles'});
+        const m = window.map, text = s => [...new TextEncoder().encode(s)];
+        const varint = n => { const b = []; for (; n > 127; n = Math.floor(n / 128)) b.push(n % 128 | 128); b.push(n); return b; };
+        const field = (no, bytes) => [...varint(no * 8 + 2), ...varint(bytes.length), ...bytes];
+        // The square: MoveTo (0, 0), LineTo (4096, 0), (4096, 4096), (0, 4096), ClosePath, in zigzag deltas.
+        const geometry = [9, 0, 0, 26, ...varint(8192), 0, 0, ...varint(8192), ...varint(8191), 0, 15];
+        const feature = [...field(2, [0, 0]), 24, 3, ...field(4, geometry)];
+        const layer = [...field(1, text('county_features')), ...field(2, feature), ...field(3, text('NAME')), ...field(4, field(1, text('New York'))), 40, ...varint(4096), 120, 2];
+        const tile = field(3, layer);
+        // PMTiles version 3: the header (127 bytes), the root directory (one entry: tile 0, run 1, its length, offset 0),
+        // then the tile. Nothing is compressed, the type is MVT, and the zoom levels are 0 to 0.
+        const dir = [1, 0, 1, ...varint(tile.length), 1], file = new Uint8Array(127 + dir.length + tile.length), v = new DataView(file.buffer);
+        file.set(text('PMTiles')); file[7] = 3;
+        v.setUint32(8, 127, true); v.setUint32(16, dir.length, true); v.setUint32(56, 127 + dir.length, true); v.setUint32(64, tile.length, true);
+        file[97] = 1; file[98] = 1; file[99] = 1; file[100] = 0; file[101] = 0;
+        file.set(dir, 127); file.set(tile, 127 + dir.length);
+        window.pmURL = URL.createObjectURL(new Blob([file]));
+        m.addSource('admin', {type: 'vector', url: 'pmtiles://' + window.pmURL});
         m.addLayer({id: 'counties', type: 'line', source: 'admin', 'source-layer': 'county_features', paint: {'line-color': '#70c', 'line-width': 2}});
         // Adding the source first fetches the archive's header, so poll until the source answers queries.
         for (let i = 0; i < 40; i++) {
@@ -44,7 +61,7 @@ export default async function events({page, mode}) {
         return [];
     });
     check(`[${mode}] PMTiles archive source`, pm.includes('New York'), JSON.stringify(pm));
-    await page.evaluate(() => { window.map.removeLayer('counties'); window.map.removeSource('admin'); });
+    await page.evaluate(() => { window.map.removeLayer('counties'); window.map.removeSource('admin'); URL.revokeObjectURL(window.pmURL); });
     await idle(page);
 
     // Resizing: the canvas ends up exactly covering the container, with the map centre still in the middle.
