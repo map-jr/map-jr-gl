@@ -1392,7 +1392,8 @@ export class Engine {
     }
     /** Copies an image into the dynamic atlas shared by markers and runtime-added icons. */
     private addSprite(w: number, h: number, data: Uint8Array): [number, number, number, number] | null {
-        const at = this.space.take(w, h) ?? this.repack(w, h);
+        // (When the texture is full, the images stay as they are until one goes: placing all of them again for each further image takes hundreds of milliseconds, #642.)
+        const at = this.space.take(w, h) ?? (this.atlasFull ? null : this.repack(w, h));
         if (!at) {
             // (One message, not one for each image that follows.)
             if (!this.atlasFull) this.emit({type: 'error', message: '[map-jr-gl] E10121 The texture of the images is full, so this image and the images after it are not drawn. Use fewer or smaller images. (An SVG template is drawn one time for each different set of values.)'});
