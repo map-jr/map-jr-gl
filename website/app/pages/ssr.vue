@@ -117,10 +117,12 @@ const styleMenu = computed<DropdownMenuItem[][]>(() => [
 const placeId = ref(places[0]!.id);
 const center = ref<[number, number]>([...places[0]!.center]);
 const zoom = ref(places[0]!.zoom);
-// The live map follows `mapView`, and the render follows the map when it stops moving.
+// The live map starts at `mapView`, and the render follows the map when it stops moving. `mapView` follows the view
+// that the map reports, so that a map that is made again (after a style that failed) starts where the render is.
 let settle: ReturnType<typeof setTimeout> | undefined;
 const mapView = ref({center: [...places[0]!.center] as [number, number], zoom: places[0]!.zoom, bearing: 0, pitch: 0});
 const moving = ref(false);
+const liveMap = useTemplateRef<{state?: unknown; moveTo: (view: typeof mapView.value) => void}>('liveMap');
 
 function goTo(next: {center?: readonly number[]; zoom?: number}, id?: string) {
     // A place or a zoom chosen right after a drag wins over the drag.
@@ -129,7 +131,11 @@ function goTo(next: {center?: readonly number[]; zoom?: number}, id?: string) {
     if (id !== undefined) placeId.value = id;
     if (next.center) center.value = [wrapLng(next.center[0]!), Math.max(-85, Math.min(85, next.center[1]!))];
     if (next.zoom !== undefined) zoom.value = Math.min(18, Math.max(0, Math.round(next.zoom * 10) / 10));
-    mapView.value = {center: [...center.value], zoom: zoom.value, bearing: 0, pitch: 0};
+    const view = {center: [...center.value] as [number, number], zoom: zoom.value, bearing: 0, pitch: 0};
+    // The map does not apply a `view` that it reported before, such as a place that it showed before the visitor moved
+    // it (#3607), so the page moves a map that has started itself, and `onMapView` then sets `mapView`.
+    // (`state` is there once the map has started.)
+    if (liveMap.value?.state) liveMap.value.moveTo(view); else mapView.value = view;
 }
 // A change of the zoom keeps the place only while the view is near it.
 function zoomTo(next: number) {
@@ -143,16 +149,18 @@ const zoomMenu = computed<DropdownMenuItem[]>(() => zoomSteps.map(step => ({labe
 function wrapLng(lng: number) {
     return Number.isFinite(lng) ? ((lng + 180) % 360 + 360) % 360 - 180 : 0;
 }
-function onMapView(view: {center: [number, number]; zoom: number}) {
+function onMapView(view: {center: [number, number]; zoom: number; bearing: number; pitch: number}) {
     const same = () => Math.abs(view.zoom - zoom.value) < 1e-3 && Math.abs(view.center[0] - center.value[0]) < 1e-6 && Math.abs(view.center[1] - center.value[1]) < 1e-6;
-    if (same()) { clearTimeout(settle); moving.value = false; return; }
+    const keep = () => { mapView.value = {center: [...view.center], zoom: view.zoom, bearing: view.bearing, pitch: view.pitch}; };
+    if (same()) { clearTimeout(settle); moving.value = false; keep(); return; }
     moving.value = true;
     clearTimeout(settle);
     settle = setTimeout(() => {
         // A view that the render already has needs no render, so the first view shows again at once.
-        if (same()) { moving.value = false; return; }
+        if (same()) { moving.value = false; keep(); return; }
         center.value = [wrapLng(view.center[0]), view.center[1]];
         zoom.value = Math.min(18, Math.max(0, view.zoom));
+        keep();
         const place = places.find(item => item.id === placeId.value);
         if (place && (Math.abs(place.zoom - view.zoom) > 0.5 || Math.hypot(place.center[0] - view.center[0], place.center[1] - view.center[1]) > 360 / 2 ** view.zoom)) placeId.value = '';
     }, 500);
@@ -796,7 +804,7 @@ onBeforeUnmount(() => {
         >
           <ClientOnly>
             <MapJr
-              v-if="ready && styleJson" :map-style="styleInput" :view="mapView" :color-scheme="scheme" :cooperative-gestures="!wide"
+              v-if="ready && styleJson" ref="liveMap" :map-style="styleInput" :view="mapView" :color-scheme="scheme" :cooperative-gestures="!wide"
               class="absolute inset-0" @update:view="onMapView"
             />
           </ClientOnly>
