@@ -56,7 +56,7 @@ export type Command =
     | {type: 'lod'; sources: string[]; lod: number[]}
     /** The debug drawing of the compat entry (`showCollisionBoxes` and the others; #3075). */
     | {type: 'debug'; on: Record<string, boolean>}
-    /** The time of `setNow` of the compat entry, or `null` when the time runs again: the animations of the map follow it (#3141). */
+    /** The time of `setNow` of the compat entry (ms since 1970: `performance.timeOrigin` plus the time of the page), or `null` when the time runs again: the animations of the map follow it (#3141). */
     | {type: 'now'; at: number | null}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
         /** The data of the GeoJSON sources that are new or changed since the last style (the sources in `style` carry no data). */ data?: Record<string, unknown>;
@@ -188,7 +188,7 @@ function sourceSignature(style: ResolvedStyle, name: string, /** Gets the rules 
     return [source, text];
 }
 
-interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: Float32Array; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile arrived (`performance.now()`): a raster tile fades in from then (see `fadeIn`). */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean }
+interface TileState { state: 'loading' | 'ok' | 'error'; gl?: GLTile; /** Feature state changed, and the layers that read it are built again (see `rebuildState`). */ stateStale?: boolean; /** How many changes of feature state of the source the tile has (see `stateLog`): none when that is not known. */ stateSeen?: number; /** An image tile that the server does not have (404). */ missing?: boolean; /** A vector tile of a `sparse` source that the server does not have, cut from this ancestor (zoom, x and y) that it has, as in MapLibre GL JS (see `standIn`). */ from?: [number, number, number]; /** The zoom that the tile was built for (see `buildZoom`). */ band?: number; /** A number that changes each time the state or the content of the tile changes. */ rev?: number; /** Elevation tiles shaping 3D terrain: the lowest and highest ground on the tile, in meters. */ range?: [number, number]; /** An elevation tile: its heights, for when it shapes 3D terrain (see `ground`). */ dem?: {grid: Float32Array; lo: number; hi: number}; used: number; cancel(): void; /** A failed load: how many loads of this tile have failed, and when it is requested again. */ tries?: number; retryAt?: number; /** Built, and waiting for its turn to be uploaded: it is not canceled when it leaves the view. */ built?: boolean; /** Shown, but built from data that has since changed. */ stale?: boolean; rebuilding?: boolean; /** The tile worker that loaded the tile. */ backend?: number; /** When the tile arrived (`performance.now()`; none while `setNow` freezes the time, #3513): a raster tile fades in from then (see `fadeIn`) on the time of the map. */ at?: number; /** The rules of the style that the tile was built for (see `sourceSignature`). */ rules?: string; /** When the tile is out of date (`Date.now()`, see `expire`), and how many loads in a row came back out of date. */ expires?: number; late?: number; /** The last reload of the expired tile failed: the next failures in a row fire no `error` (#2072). */ reloadFailed?: boolean; /** The data of its source changed (`newData`): its next rebuild reports a `tileLoaded`, as a reload in MapLibre GL JS fires `sourcedata` (#2051). */ reload?: boolean; /** The `ETag` of the response of a vector tile: a reload of the expired tile with the same `ETag` (a 304) reports no `tileLoaded`, as in MapLibre GL JS (#2136). */ etag?: string; /** A tile that the engine requested for its overview and that no view has needed: its loads report no `tileLoaded`, as MapLibre GL JS does not load it (#2135). */ quiet?: boolean }
 /**
  * A label that is shown or fading. `drawn` is the copy of `placed` that the frames move with the map; it is made once
  * for each placement and changed in place in each frame, so that a frame makes no new object for a label (#692).
@@ -1337,7 +1337,7 @@ export class Engine {
                 this.renderer.destroy();
                 return;
             case 'frames': this.reportFrames = c.on; break;
-            case 'now': this.frozen = c.at; break;
+            case 'now': this.frozen = c.at === null ? null : c.at - performance.timeOrigin; break;
             case 'beforeFrames': this.preFrames = c.on; break;
             case 'ping':
                 // An engine that has drawn and has no frame planned answers in its next animation frame, with no new
@@ -1621,7 +1621,8 @@ export class Engine {
             t.state = 'ok';
             this.backfill(source, id, key, gl);
             this.expire(t, t.expires);
-            t.at = performance.now();
+            // (A tile that arrives while `setNow` freezes the time shows at once, as in MapLibre GL JS, whose fade of 0 at that time ends at once; #3513.)
+            t.at = this.frozen === null ? performance.now() : undefined;
             t.rev = ++this.tilesVersion;
             this.freshTiles.set(id.key, performance.now());
             // (A tile of the overview that no frame has drawn yet changes nothing in the image. From now on it ages like any other tile.)
@@ -2435,7 +2436,7 @@ export class Engine {
             const f = tr.globe!.frame(tr), x = Math.fround(tr.mx - Math.floor(tr.mx)), a = (x - 0.5) * 2 * Math.PI;
             globeScene = {m: Float32Array.from(f.m), horizon: f.horizon, cam: f.cam, rays: tr.globe!.rays(tr), t: globeness, cosLat: Math.cos(Math.min(Math.abs(tr.lat), 85.051129) * Math.PI / 180), lng: [x, Math.sin(a), Math.cos(a)], tiles: tr.tileCover(0, 5, TILE_SIZE)};
         }
-        const behind = hold || this.renderer.render({tr, layers: this.layers, items, labels, atlas: this.atlas, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode,
+        const behind = hold || this.renderer.render({tr, layers: this.layers, items, labels, atlas: this.atlas, clock: clockAt, icon: this.pattern, light: this.style.light, sky: globeScene && this.globeName !== 'globe' ? undefined : this.style.sky, moving: settling, globe: globeScene, layerCode: this.layerCode,
             // (Past the time limit and still unplaced: draw the ground flat, with its draped layers, rather than raise
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
@@ -2552,7 +2553,7 @@ export class Engine {
      * with `under`), and a tile at the edge of the view with none fades in over nothing. Another tile shows at once.
      */
     private fadeIn(tr: Transform, source: string, ideal: TileID[], list: RenderItem<GLTile>[], get: (k: string) => GLTile | undefined, fade: number) {
-        const keys = new Set(ideal.map(id => id.key)), now = performance.now(), out: RenderItem<GLTile>[] = [];
+        const keys = new Set(ideal.map(id => id.key)), now = this.clock(), out: RenderItem<GLTile>[] = [];
         // The edge: the tiles in the first or last row or column of the view, measured at the deepest level (MapLibre's getEdgeTiles).
         const z = Math.max(...ideal.map(id => id.z)), at = (id: TileID) => [(id.x + id.w * 2 ** id.z) * 2 ** (z - id.z), id.y * 2 ** (z - id.z)];
         const xs = ideal.map(id => at(id)[0]), ys = ideal.map(id => at(id)[1]);

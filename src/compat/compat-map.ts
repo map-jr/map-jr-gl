@@ -536,7 +536,7 @@ export class Map extends CoreMap {
         if (this.mainThread && this.cameraUpdate) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
         for (const [id, lod] of Object.entries(this.lods)) this.post({type: 'lod', sources: [id], lod});
         if (Object.values(this.debugDraw).some(v => v)) this.post({type: 'debug', on: {...this.debugDraw}});
-        if (isTimeFrozen()) this.post({type: 'now', at: now()});
+        if (isTimeFrozen()) this.tellNow(now());
     }
     /** As in MapLibre GL JS, `fn(lngLat, zoom)` returns `{center, zoom}` and replaces the constraint of the camera; null restores it. */
     setTransformConstrain(fn?: ((lngLat: LngLat, zoom: number) => {center: LngLatLike; zoom: number}) | null) {
@@ -1090,7 +1090,9 @@ export class Map extends CoreMap {
     /** Removes the map and its controls from the page, as in MapLibre GL JS. The tile workers of the page end 3 s after the last map was removed, where MapLibre GL JS ends its workers at once: a map that is created in that time uses them. */
     remove() { super.remove(); this.unfollowClock(); this.getContainer().classList.remove('maplibregl-map'); }
     /** The engine takes the time of `setNow` for its animations while the time is frozen (#3141). */
-    private unfollowClock = followClock(at => this.post({type: 'now', at}));
+    private unfollowClock = followClock(at => this.tellNow(at));
+    /** (The time goes as milliseconds since 1970: the clock of a worker that draws starts later than the clock of the page; #3513.) */
+    private tellNow(at: number | null) { this.post({type: 'now', at: at === null ? null : at + performance.timeOrigin}); }
     /** Draws the map again in the next frame. */
     redraw() { this.triggerRepaint(); return this; }
     // react-map-gl and other wrappers read these private members of the MapLibre map. They are here only so that

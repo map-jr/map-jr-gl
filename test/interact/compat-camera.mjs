@@ -2,6 +2,7 @@
 // coveringTiles, zoomIn, bearingSnap, zoomSnap, inertia, eventData. test/interact.mjs runs them in each renderer,
 // on the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
+import {solidPNG} from '../png.mjs';
 
 export default async function compatCamera({page, mode}) {
     if (mode === 'main') {
@@ -509,6 +510,46 @@ export default async function compatCamera({page, mode}) {
         check('[main] maplibre-compat: while setNow freezes the time, easeTo and a paint transition are drawn at that time in each frame, as in MapLibre GL JS, on both renderers (#3141)',
             ['ml', 'main', 'worker'].every(k => { const r = m3141[k]; return r.frozen?.[0] === 0 && r.frozen[1] === 0 && r.half[0] > 1 && r.half[0] < 39 && r.half[1] > 60 && r.half[1] < 200 && near3141(r.still, r.half) && r.end?.[0] === 40 && r.end[1] === 255; })
             && near3141(m3141.main.half, m3141.ml.half) && near3141(m3141.worker.half, m3141.ml.half), JSON.stringify(m3141));
+        // #3513: the fade-in of raster tiles (`raster-fade-duration`) runs on the time of setNow. A red tile that arrives while
+        // the time is frozen shows at once and stays, as in MapLibre GL JS (served at /ml/): its fade of 0 at the frozen time
+        // ends there. A tile that fades in when setNow freezes the time keeps its opacity until the time moves, and then
+        // fades by the step of the time. (MapLibre GL JS does not fade the first tiles of a source added at rest, so the
+        // second part runs in this library only.) The map and the tile of zoom 0 are black, the tiles of zoom 1 red, and the
+        // red of the middle of the map at zoom 1 is read.
+        await page.route(/\/t3513\//, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, /\/t3513\/0\//.test(route.request().url()) ? [0, 0, 0] : [255, 0, 0])}));
+        const m3513 = {};
+        for (const [lib, part] of [['ml', 'new'], ['main', 'new'], ['worker', 'new'], ['main', 'fading'], ['worker', 'fading']]) {
+            const red = async () => page.evaluate(async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, 0, 0); return c.getImageData(0, 0, 1, 1).data[0]; }, (await page.screenshot({clip: {x: 50, y: 40, width: 1, height: 1}})).toString('base64'));
+            // (A step sets the time, waits 400 ms of the browser and reads the red of the map.)
+            const step = async ms => { await page.evaluate(async ms => { if (ms !== null) window.m3513lib.setNow(window.m3513t + ms); window.m3513.triggerRepaint(); await new Promise(r => setTimeout(r, 400)); }, ms); return red(); };
+            const out = m3513[lib + ' ' + part] = {};
+            try {
+                await page.evaluate(async ([lib, part]) => {
+                    const mod = window.m3513lib = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
+                    if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px;z-index:99999'}));
+                    const m = window.m3513 = new mod.Map({container: el, ...lib !== 'ml' && {renderer: lib}, attributionControl: false, center: [0, 0], zoom: 1,
+                        style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#000'}}]}});
+                    if (!await new Promise(r => { m.once('idle', () => r(true)); setTimeout(() => r(false), 20000); })) throw new Error('no first idle within 20 s');
+                    if (part === 'new') mod.setNow(window.m3513t = performance.now());
+                    m.addSource('r', {type: 'raster', tiles: [location.origin + `/t3513/{z}/{x}/{y}.png?${lib}-${part}`], tileSize: 256});
+                    m.addLayer({id: 'r', type: 'raster', source: 'r', paint: {'raster-fade-duration': part === 'new' ? 1000 : 10000}});
+                }, [lib, part]);
+                if (part === 'fading') {
+                    // (The time is frozen once the tile has begun to show: over 10 s, it is far from the end.)
+                    for (let i = 0; i < 400 && (out.seen = await red()) <= 20; i++) await page.waitForTimeout(25);
+                    await page.evaluate(() => window.m3513lib.setNow(window.m3513t = performance.now()));
+                }
+                out.frozen = await step(null);
+                out.still = await step(null);
+                out.later = await step(500);
+                out.stillLater = await step(null);
+            } catch (e) { out.error = String(e); }
+            await page.evaluate(() => { window.m3513lib?.restoreNow(); const m = window.m3513; if (m) { const el = m.getContainer(); m.remove(); el.remove(); } window.m3513 = undefined; }).catch(() => {});
+        }
+        check('[main] maplibre-compat: while setNow freezes the time, a raster tile that arrives shows at once as in MapLibre GL JS, and a tile that fades in keeps its opacity until the time moves, on both renderers (#3513)',
+            ['ml new', 'main new', 'worker new'].every(k => { const r = m3513[k]; return [r.frozen, r.still, r.later, r.stillLater].every(v => v === m3513['ml new'].frozen) && r.frozen === 255; })
+            && ['main fading', 'worker fading'].every(k => { const r = m3513[k]; return r.frozen > 10 && r.frozen < 245 && Math.abs(r.still - r.frozen) <= 2 && r.later > r.still + 5 && Math.abs(r.stillLater - r.later) <= 2; }), JSON.stringify(m3513));
         // #1724: the option bearingSnap sets the threshold of snapToNorth and of the end of a rotate drag and a pan, as in MapLibre GL JS (served at /ml/).
         const m1724 = {};
         for (const lib of ['ml', 'compat']) for (const snapAt of [0, 20]) {
