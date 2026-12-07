@@ -100,6 +100,26 @@ test('the cache of glyph files keeps 512 files, and a render reads a file of the
     assert.equal(urls.length, 32, 'the files that were read least recently left the cache');
 });
 
+test('renders at the same time with one "fetch" share the request of a glyph file, and a failure reaches each and is not cached (#3689)', async () => {
+    const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
+    let calls = 0, fail = true;
+    const fetch = (async () => {
+        calls++;
+        await new Promise(r => setTimeout(r, 20));
+        return fail ? new Response('error', {status: 500}) : new Response(glyphFile(codes, () => 15));
+    }) as typeof globalThis.fetch;
+    const renders = () => Promise.all(Array.from({length: 10}, () => renderToSVG({style: style('glyphs-shared.test', text), ...view, fetch})));
+    console.warn = (m: string) => warned.push(m);
+    try {
+        for (const {svg} of await renders()) assert.ok(Math.abs(width(svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${width(svg)} px`);
+        assert.equal(calls, 1, 'one request for ten renders');
+        assert.equal(warned.length, 1, warned.join('\n'));
+        fail = false;
+        for (const {svg} of await renders()) assert.ok(Math.abs(width(svg) / (15 * text.length) - 1) <= 0.01, `${width(svg)} px`);
+        assert.equal(calls, 2, 'the failure was not cached, and ten renders made one request');
+    } finally { console.warn = warn; }
+});
+
 test('a render that needs more than 32 glyph files requests 32 and warns once (#3689)', async () => {
     const text = Array.from({length: 40}, (_, r) => String.fromCodePoint(r * 256 + 0x41)).join(''), urls: string[] = [], warned: string[] = [], warn = console.warn;
     const fetch = (async (url: string) => { urls.push(url); return new Response(glyphFile([Number(/\/(\d+)-/.exec(url)![1]) + 0x41], () => 20)); }) as typeof globalThis.fetch;
