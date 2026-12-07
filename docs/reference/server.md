@@ -585,6 +585,10 @@ The pieces make the SVG of a view with pitch larger: by about 4% (gzip) at zoom 
 A line with `line-gradient` has one width in every render function, the mean width of the line on the screen, and its
 dashes have one length. A circle with `circle-pitch-alignment: map` lies on the ground as an ellipse, as in the map.
 
+A cell of a raster tile that reaches past the near plane of the map is cut into smaller cells, and the render draws
+those in front of the near plane. This matters for a tile past the `maxzoom` of its source, whose cells can be wider
+than the view.
+
 A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`). On the globe it draws the atmosphere and no sky (see [The globe](#the-globe)).
 
 ### 3D terrain
