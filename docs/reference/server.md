@@ -75,6 +75,7 @@ The promise also rejects in these cases:
 - A [limit for requests](#limits-for-requests) is reached, or the value of a limit is not valid.
 - A key of `data` is the id of a source that is not a GeoJSON source.
 - `tileZoomOffset` is not a whole number.
+- `precision` is not a number from 0.01 to 10 (E3668).
 - `width` or `height` is not a finite number greater than 0, for example a string, `NaN`, `0` or a negative number.
   The message names the option.
 - The options have no `bounds` and lack `center`, `zoom` or both. This happens in JavaScript, or when TypeScript does
@@ -144,6 +145,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `allowHosts` | `string[]` | | The host names that the render can request, for example `['tiles.openfreemap.org']`, compared with the host of the URL without the port. |
 | `decodeImage` | `ImageDecoder` | | A function that decodes elevation tile images of another format than PNG and lossless WebP, such as lossy WebP. |
 | [`tileZoomOffset`](#tilezoomoffset) | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as a whole number. |
+| [`precision`](#precision) | `number` | 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe | The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. |
 <!-- ref:RenderOptions:end -->
 
 ### `style`
@@ -320,7 +322,7 @@ goes when the triangle that it makes with its two neighbors has an area under (`
 smallest triangle goes first. A spike or a zigzag is a thin triangle, so it goes before a corner of the outline.
 
 The first and the last point of each ring and line stay. With a `simplify` of 0 or less, only a vertex that rounds to
-the same point as the one before it goes.
+the same point of the grid of [`precision`](#precision) as the one before it goes.
 
 `minSize` tests each piece of a line on its own, and the tiles cut a road into many short pieces. A value of more
 than a few pixels on a line layer leaves gaps in the roads.
@@ -339,6 +341,28 @@ many tiles.
 - The style is evaluated at the zoom of the render, so the filters, the widths and the other values of the zoom are
   those of the live map.
 - The `tiles` of the result are the tiles of the zoom of the render, which the live map requests.
+
+### `precision`
+
+The points of fills and lines are written as whole numbers on a grid of `precision` pixels of the render, so a point
+moves by up to half of `precision` in each direction. A larger step gives shorter numbers. The default depends on the
+function:
+
+| Function | Default | The step on the screen |
+|---|---|---|
+| `renderFirstView`, `renderElement`, the `ssr` prop | `1` | one CSS pixel, when the element has the size of the render |
+| `renderToSVG`, `renderToImage` | `0.25` | a quarter of a CSS pixel, when the SVG is shown at its `width` and `height` |
+| `renderToSVG`, `renderToImage` with `pitch`, `terrain` or the globe | `0.5` | half a CSS pixel |
+
+The first view also drops vertices by its `simplify` of 2 pixels for lines and 3 for fills, which moves the outline
+by more than the step of 1 pixel.
+
+A first view that the page shows larger than the render shows the step larger by the same factor. This happens in an
+element that is larger than `width` by `height`, and with `bounds`, where the picture fills the element. Pass the size
+that the element has on most screens, or a smaller `precision`, for example `0.5` for an element twice as large.
+
+A view with pitch, 3D terrain and the globe round the points on the screen to the step. A value outside 0.01 to
+10 makes the render reject (E3668).
 
 ### `fetch`
 
@@ -1007,7 +1031,7 @@ the first view, and the console of the server has the error.
 | `attributes` | `Record<string, string>` | | More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. |
 <!-- ref:ElementRenderOptions:end -->
 
-`ElementRenderOptions` also accepts `overrides`, `layerFilter`, `tileZoomOffset`, `inlineImages`, `highDensity`,
+`ElementRenderOptions` also accepts `overrides`, `layerFilter`, `tileZoomOffset`, `precision`, `inlineImages`, `highDensity`,
 `label`, `resolveImage`, `fetch`, `decodeImage` and the [limits for requests](#limits-for-requests) of
 `RenderOptions`. The element always has the style `display:block;position:relative;overflow:hidden`, and the text of
 `attributes.style` follows it.
@@ -1105,6 +1129,7 @@ the first view, writes the error to the console of the server, and emits it as `
 | `maxBytes` | `number` | `0` | The largest body of one response in bytes, after decompression, as `maxBytes` of `renderToSVG`. |
 | `allowHosts` | `string[]` | | The host names that the render can request, as `allowHosts` of `renderToSVG`. |
 | `tileZoomOffset` | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. |
+| `precision` | `number` | `1` | The step in pixels to which the points of fills and lines are rounded, as `precision` of `renderFirstView`. |
 | `label` | `string` | the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'` | The `aria-label` of the SVG, as `label` of `renderToSVG`. |
 | `fetch` | `typeof fetch` | `globalThis.fetch` | The function that the render uses for its requests, as `fetch` of `renderToSVG`. |
 | `maxTiles` | `number` | `1000` | The most tiles that the view can need from one source, as `maxTiles` of `renderToSVG`. |

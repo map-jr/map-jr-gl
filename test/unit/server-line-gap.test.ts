@@ -19,7 +19,7 @@ const render = async (gap: unknown) => {
 };
 // (The view is four tiles, so a value is written once for each tile that has the line.)
 const uniq = (a: number[]) => [...new Set(a)].sort((x, y) => x - y);
-// (The width of a mask is in path units: the group scales them by 0.25 at this zoom, so a gap of 6 pixels is 24.)
+// (The width of a mask is in path units: with the `precision` of 0.25 pixel of renderToSVG, a gap of 6 pixels is 24; #3668.)
 const masks = (svg: string) => [...svg.matchAll(/<mask id="(m\d+)"[^>]*>.*?stroke-width="([^"]+)"/g)].map(m => [m[1], +m[2]] as const);
 const strokes = (svg: string) => [...svg.matchAll(/stroke="#0000ff" stroke-width="([^"]+)"[^>]*mask="url\(#(m\d+)\)"/g)].map(m => [+m[1], m[2]] as const);
 
