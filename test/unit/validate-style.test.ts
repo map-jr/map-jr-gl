@@ -78,6 +78,15 @@ const styles = [
         ...[['literal', ['top', [1, 2]]], ['literal', ['top', [1, 'a']]], ['literal', ['bogus', [1, 2]]], ['literal', [['top'], [1, 2]]], ['literal', ['top', [1, 2], 'left']], ['literal', []], ['literal', 'top'], ['literal', ['top', [1, 2, 3]]], ['literal', ['bottom-right', [0, 0], 'center', [1, 1]]]]
             .map((v, i) => ({id: 'o' + i, type: 'symbol', source: 'g', layout: {'text-variable-anchor-offset': v}})),
     ]},
+    // A constant coalesce folds to its first value that is not null, and a wrong value of it is reported (#3686).
+    {sources: {d: {type: 'raster-dem', url: 'https://example.com/d.json'}, g: {type: 'geojson', data: fc}}, layers: [
+        ...[['coalesce', 'nope', 'red'], ['coalesce', 'red', 'nope'], ['coalesce', null, 'nope'], ['coalesce', null, null], ['coalesce', ['literal', [1, 2]], 'red'], ['coalesce', ['get', 'c'], 'nope'], ['coalesce', 5, 'red']]
+            .map((v, i) => ({id: 'c' + i, type: 'circle', source: 'g', paint: {'circle-color': v}})),
+        ...[['coalesce', ['literal', ['red', 7]], 'red'], ['coalesce', 'nope', ['literal', ['red', '#000']]], ['coalesce', 'red', 'blue']]
+            .map((v, i) => ({id: 'h' + i, type: 'hillshade', source: 'd', paint: {'hillshade-shadow-color': v}})),
+        ...[['coalesce', 'abc', 1], ['coalesce', null, '2'], ['coalesce', true, 1]].map((v, i) => ({id: 'n' + i, type: 'circle', source: 'g', paint: {'circle-radius': v}})),
+        ...[['coalesce', ['literal', ['bogus', [1, 2]]], ['literal', ['top', [1, 2]]]]].map((v, i) => ({id: 'o' + i, type: 'symbol', source: 'g', layout: {'text-variable-anchor-offset': v}})),
+    ]},
     // The value of each stop of a function of icon-image, text-field and text-variable-anchor-offset.
     {sources: {g: {type: 'geojson', data: fc}}, layers: [
         ...['icon-image', 'text-field'].flatMap(k => [true, null, 5, 'x', '', ['a'], [], [1], ['get', 'x'], ['literal', 'x'], ['image', 'a'], ['format', 'a']]

@@ -256,7 +256,9 @@ const forms: Record<string, (e: any[], x: Ctx) => N | null> = {
             if (!a) return null;
             out ??= a.t; kids.push(a);
         }
-        return node(x.want && kids.some(a => subtype(x.want!, a.t)) ? 'value' : out!, kids);
+        const n = node(x.want && kids.some(a => subtype(x.want!, a.t)) ? 'value' : out!, kids);
+        // (Known values fold to the first that is not null, so that a coercion after it reports a wrong value.)
+        return kids.every(a => a.known) ? {...n, known: true, v: kids.map(a => a.v).find(v => v !== null) ?? null} : n;
     },
     step(e, x) {
         if (e.length - 1 < 4) return fail(x, `Expected at least 4 arguments, but found only ${e.length - 1}.`);
