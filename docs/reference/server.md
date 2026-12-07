@@ -302,7 +302,12 @@ the estimate for each of its characters, because the map draws such a line with 
 The first view of `renderFirstView`, `renderElement` and the `ssr` prop draws the labels in a font of the page, which
 is wider or narrower than the glyph files. So each straight line of two or more characters whose widths all come from
 glyph files has the SVG attribute `textLength`, with the width that the map draws, letter spacing included. The
-browser spreads the characters of the line to that width, and the label keeps its width when the map takes over.
+browser changes the space between the characters of the line to reach that width, and the label keeps its width when the
+map takes over.
+
+When the font of the page is narrower than the glyph files, the browser spreads the characters. When it is much wider,
+the browser moves the characters closer, and they can overlap. For example, a label "Philadelphia" at 18 px with the
+glyph files of Open Sans Semibold, drawn in Courier New, has characters that overlap by up to 2.6 px.
 
 These lines keep the width of the font of the page:
 

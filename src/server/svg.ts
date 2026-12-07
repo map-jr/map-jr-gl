@@ -851,7 +851,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     // In the first view, a line of two or more glyphs whose advances all come from the glyph files of the map has the
                     // width that the map draws (`textLength`, with the letter spacing; #3688): the browser spreads the difference from its
                     // own font evenly between the glyphs, as `letter-spacing` would, which the line then leaves out (Chromium and Firefox
-                    // count it after the last glyph too, and WebKit does not).
+                    // count it after the last glyph too, and WebKit does not). A difference below 0 moves the glyphs closer, and a font of
+                    // the page that is much wider than the glyph files makes them overlap.
                     const fit = s.firstView && line.exact && line.chars.length > 1;
                     body.push(`<text x="${num(x)}" y="${num(y)}"${line.rtl ? ' direction="rtl"' : ''}${rot}${fit ? ` textLength="${num(line.width * k)}"` : ''} ${fit ? own.slice(0, own.length - spacing.length) : own}>${sections(line)}</text>`);
                 });
