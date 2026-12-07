@@ -3,10 +3,8 @@
 # library need CORS.
 /lib/*
   Access-Control-Allow-Origin: *
-# The wide and the dark first paints of the home page (scripts/first-paint.mjs). The file changes only when the script writes it again.
+# The wide first paints of the home page, light and dark (scripts/first-paint.mjs). The file changes only when the script writes it again.
 /home-first-paint-wide.svg
   Cache-Control: public, max-age=86400
 /home-first-paint-wide-dark.svg
-  Cache-Control: public, max-age=86400
-/home-first-paint-dark.svg
   Cache-Control: public, max-age=86400
