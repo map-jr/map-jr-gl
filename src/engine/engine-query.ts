@@ -248,7 +248,8 @@ function underIcon(this: any, L: CompiledLayer, q: FoundFeature, box: number[], 
     // (`groundIconBox`), which differs by a few pixels from the box that placement keeps: #2336.)
     for (const t of own) if (t.icon && !t.line && t.m && groundIcon(L, f, z)) {
         const img = imageNamed.call(this, String(L.p.icon.eval(z, f) ?? '').trim().split(VARIANT)[0]);
-        if (!img) { if (touches(t.box, box)) return true; continue; }
+        // (An icon that `icon-text-fit` stretches around text is found on the box that placement made on the ground (#2505): its size is not the size of the image. #3036.)
+        if (!img || L.p.iconFit.eval(z, f) !== 'none') { if (touches(t.box, box)) return true; continue; }
         const depth = tr.pitch || tr.globeness ? tr.projectTile({z: 0, x: 0, y: 0, w: 0, key: ''}, t.m[0] * EXTENT, t.m[1] * EXTENT)[2] : 0;
         const [x0, y0, x1, y1] = groundIconBox.call(this, L, f, img.width / img.pixelRatio, img.height / img.pixelRatio, L.p.iconRotate.eval(z, f) * Math.PI / 180, t.m[0], t.m[1], depth, L.p.textAlign.eval(z, f) === 'map'), [mx, my] = this.iconMove(L, t.m[0], t.m[1], t.x, t.y);
         if (touches([x0 + mx, y0 + my, x1 + mx, y1 + my], box)) return true;

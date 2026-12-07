@@ -370,6 +370,36 @@ export default async function labelQueries({page, mode}) {
         });
         check('[main] queryRenderedFeatures tests the collision boxes of placement: a fitted icon, the feature of a label, translated line text, with both renderers (#2586)',
             ['main', 'worker'].every(r => placedBoxes[r].join() === 'F,F,a,L,-'), JSON.stringify(placedBoxes));
+        // A label at pitch 60 with `text-pitch-alignment: map` and an image of 20 x 10 that `icon-text-fit: both` with a padding of 30
+        // stretches around the text "A" is found on the box of the fitted icon, as MapLibre GL JS finds it, and not only on the box of the
+        // image: on a grid of points, the points where each library finds it differ by a few at most, and a point 25 px left of the
+        // label (outside the image, inside the fitted icon) is found (#3036).
+        const fittedGround = (lib, renderer) => page.evaluate(async ([lib, renderer]) => {
+            const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.js');
+            if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:400px;height:400px'}));
+            const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 3, pitch: 60, fadeDuration: 0, attributionControl: false, style: {version: 8,
+                sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 't', type: 'symbol', source: 'p', layout: {'text-field': 'A', 'icon-image': 'a', 'icon-text-fit': 'both', 'icon-text-fit-padding': [30, 30, 30, 30], 'text-pitch-alignment': 'map', 'text-rotation-alignment': 'map'}}]}});
+            m.addImage('a', {width: 20, height: 10, data: new Uint8Array(20 * 10 * 4).fill(255)});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
+            const c = m.project([0, 0]), found = [];
+            let side = false;
+            for (let dy = -60; dy <= 60; dy += 4) for (let dx = -60; dx <= 60; dx += 4) {
+                const hit = (await m.queryRenderedFeatures([c.x + dx, c.y + dy], {layers: ['t']})).length > 0;
+                if (hit) found.push(dx + ',' + dy);
+                if (hit && dx === -24 && dy === 0) side = true;
+            }
+            m.remove(); el.remove();
+            return {n: found.length, found, side};
+        }, [lib, renderer]).catch(e => String(e));
+        const fittedMl = await fittedGround('ml', 'main');
+        for (const renderer of ['main', 'worker']) {
+            const ours = await fittedGround('ours', renderer);
+            const diff = typeof ours === 'object' && typeof fittedMl === 'object' ? ours.found.filter(x => !fittedMl.found.includes(x)).length + fittedMl.found.filter(x => !ours.found.includes(x)).length : -1;
+            check(`[main] queryRenderedFeatures finds a fitted icon at pitch 60 on the box of icon-text-fit, as MapLibre GL JS does, with renderer ${renderer} (#3036)`,
+                typeof fittedMl === 'object' && fittedMl.side && ours.side && fittedMl.n > 20 && diff >= 0 && diff <= 0.15 * fittedMl.n, JSON.stringify({ml: [fittedMl.n, fittedMl.side], ours: [ours.n, ours.side], diff}));
+        }
         // Of two icons without text whose boxes collide, the hidden one is not found, at its own point or over the whole
         // view: MapLibre GL JS finds only placed symbols (#2181).
         const hiddenIcons = await page.evaluate(async () => {
