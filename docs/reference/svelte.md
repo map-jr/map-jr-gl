@@ -131,6 +131,9 @@ The entry has no option for server rendering. [`renderFirstView`](server.md#rend
 shows how a page uses it. Pass the description of `mapJr` to `firstViewOptions` as it is: with `colorScheme: 'auto'`, its
 [`darkModeSelector`](description.md#darkmodeselector) then gives the first view and the map the same scheme.
 
+To render the first view flat while the map keeps its 3D terrain, pass `terrain: null` in the second argument:
+`firstViewOptions(description, {terrain: null})`. Without it, the first view takes the `terrain` of the description.
+
 ## See also
 
 - [The description](description.md) for every field of `description`.

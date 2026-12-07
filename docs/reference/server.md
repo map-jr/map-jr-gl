@@ -922,6 +922,7 @@ render and does not check the style.
 |---|---|---|---|
 | `width`, `height` | `number` | `800`, `500` | The size in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | the attribution of the sources | The credits as HTML. `attribution: false` of the description still shows none. |
+| `terrain` | `object \| null` | `terrain` of the description | The 3D terrain of the first view, as `terrain` of [`renderFirstView`](#renderfirstview). `null` renders the first view flat, while the map keeps the terrain of the description. |
 
 ## `renderElement`
 
@@ -964,6 +965,7 @@ the first view, and the console of the server has the error.
 | `width` | `number` | `800` | The width in CSS pixels that the element has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | | The credits to show, when the server must not take them from the sources of the style. |
+| `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the terrain of the description. When it is absent, the first view takes the `terrain` of the description. |
 | `attributes` | `Record<string, string>` | | More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. |
 <!-- ref:ElementRenderOptions:end -->
 
@@ -1075,6 +1077,10 @@ the first view, writes the error to the console of the server, and emits it as `
 <!-- ref:MapJrSSROptions:end -->
 
 The prop `:attribution="false"` overrides `attribution` and shows none.
+
+With `ssr: {terrain: null}`, the first view is flat, and the map keeps the 3D terrain of the prop `terrain`. A flat first view
+loads no elevation tiles, so the server answers sooner and sends a smaller page. A first view with pitch can then show
+a ridge a little away from where the map draws it.
 
 The render uses the props `map-style`, `initial-view`, `view`, `sources`, `layers`, `terrain`, `sprite`, `data`,
 `images`, `font-family`, `color-scheme`, `dark-mode-selector`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`, `max-pitch`,
