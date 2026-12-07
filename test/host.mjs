@@ -660,21 +660,28 @@ for (const renderer of renderers) {
         check(`[${renderer}] a style URL that fails: onError has the URL and the status, the state has no "error", and no promise is left rejected`, /Style \/no-such-style\.json: HTTP 404/.test(badStyle.message ?? '') && badStyle.inState === false && !errors.length, JSON.stringify({badStyle, errors}));
 
         // The first `idle` does not wait for a camera that has just stopped (#436): the first camera of a map is not a
-        // movement. A map with a background only is idle less than a fifth of a second after `createMap`. The
-        // shortest of three starts is read, so that a slow moment of the machine does not decide the result.
+        // movement. The time from the first frame to the first `idle` of a map with a background only is compared with
+        // the time from the first frame after a `moveTo` to the next `idle`, which has the wait of 200 ms for a camera
+        // that has stopped. The first is less than half of the second, on a fast machine and on a slow one alike: the
+        // time of the start of the map (the engine, the WebGL context) is not in either (#3022). With the fault, the two
+        // are about equal. The shortest of three maps is read, so that a slow moment of the machine does not decide.
         const firstIdle = await page.evaluate(async renderer => {
-            const t = window.t, times = [];
+            const t = window.t, first = [], moved = [];
             for (let i = 0; i < 3; i++) {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
-                const began = performance.now();
                 const host = t.lib.createMap(el, {style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abc'}}]}, renderer, attribution: false});
-                const idle = await new Promise(r => { if (host.state.get().idle) r(performance.now()); else host.state.subscribe(s => s.idle, v => v && r(performance.now())); });
-                times.push(Math.round(idle - began));
+                let frame = 0;
+                host.listen('render', () => { frame ||= performance.now(); });
+                const idle = () => new Promise(r => { const stop = host.listen('idle', () => { stop(); r(performance.now()); }); });
+                first.push(Math.round(await idle() - frame));
+                frame = 0;
+                host.moveTo({center: [10, 10], zoom: 3});
+                moved.push(Math.round(await idle() - frame));
                 host.destroy(); el.remove();
             }
-            return times;
+            return {first, moved};
         }, renderer);
-        check(`[${renderer}] the first idle of a map does not wait a fifth of a second for a camera that has just stopped (#436)`, Math.min(...firstIdle) < 200, JSON.stringify(firstIdle));
+        check(`[${renderer}] the first idle of a map does not wait a fifth of a second for a camera that has just stopped (#436)`, Math.min(...firstIdle.first) < Math.min(...firstIdle.moved) / 2, JSON.stringify(firstIdle));
 
         // `idle` does not come in the callback of the map's ResizeObserver (#751). The engine on the main thread draws the
         // new size at once in that callback; code that runs on `idle` and changes the layout there (here, a new map) made
