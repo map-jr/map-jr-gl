@@ -3,6 +3,7 @@
 // package gets it.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {normalizePath} from 'vite';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 /** The entries of the package as the built files in dist/. */
@@ -29,7 +30,9 @@ export const examplesAsFunctions = {
         return {code: `${imports.join('\n')}\nexport default async function () {\n${body}\nreturn map;\n}\n`, map: null};
     },
 };
-const svelteEntry = path.join(root, '../dist/svelte.js'), svelteShim = path.join(root, '../examples/harness/svelte.js');
+// (The shim's id has forward slashes, as Vite gives the import `./svelte.js` of examples/harness/mount.js: an id with
+// backslashes on Windows would be a second copy of the module, whose `made` the harness never sees; #3542.)
+const svelteEntry = path.join(root, '../dist/svelte.js'), svelteShim = normalizePath(path.join(root, '../examples/harness/svelte.js'));
 /**
  * Compiles the Svelte forms of the examples (examples/<id>.svelte) with svelte/compiler, a development dependency. An
  * import of `@map-jr/map-jr-gl/svelte` in such a file gets examples/harness/svelte.js, which keeps the map that the

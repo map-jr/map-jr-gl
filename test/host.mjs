@@ -2799,10 +2799,11 @@ for (const renderer of renderers) {
                 for (const [dx, dy] of places) out.push((await t.host.queryFeatures({x: 450 + dx, y: 300 + dy}, {layers: ['spot-icon']})).length);
                 return out.join('');
             };
-            // Above the point, below it, at the side inside the icon, and at the side outside it.
+            // Above the point, below it, at the side inside the icon, and at the side outside it. Each point is 5 px or more
+            // from the edge of the box with its padding (the large icon reaches 44 or 45 px to the side, by the width; #3622).
             const places = [[0, -32], [0, 32], [15, -20], [30, -20]];
             const out = {bottom: await found({'icon-anchor': 'bottom', 'icon-ignore-placement': true}, places), top: await found({'icon-anchor': 'top', 'icon-ignore-placement': true}, places),
-                placed: await found({'icon-anchor': 'bottom', 'symbol-sort-key': 1}, places), large: await found({'icon-anchor': 'bottom', 'icon-size': 2}, [[0, -70], [35, -40], [45, -40]])};
+                placed: await found({'icon-anchor': 'bottom', 'symbol-sort-key': 1}, places), large: await found({'icon-anchor': 'bottom', 'icon-size': 2}, [[0, -70], [35, -40], [55, -40]])};
             // Each feature is tested with its own icon: a small icon (a quarter of the size, 10 pixels) beside a large one
             // (four times the size) is found on its own picture only. Two icons at one place: the one that is drawn on top is first.
             const right = t.host.unproject({x: 650, y: 300}), at = (id, coordinates, s) => ({type: 'Feature', id, properties: {s}, geometry: {type: 'Point', coordinates}});
@@ -3200,23 +3201,25 @@ for (const renderer of renderers) {
                     {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'b', 'icon-allow-overlap': true}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false, images: {b: big}}};
                 window.sized.host = window.t.lib.createMap(el, window.sized.spec);
             }, {renderer, big: svg(40, '#00f')});
-            const [cx, cy] = await page.evaluate(() => { const r = document.getElementById('sized').getBoundingClientRect(); return [Math.round(r.width / 2), Math.round(r.height / 2)]; });
-            const want = n => [cx - n, cx + n - 1 + (n === 4), cy - n, cy + n - 1 + (n === 4)].join();
-            const big = await seen(want(20));
+            // (The exact center: in a container of odd width it is on half a pixel, and the icon of `s` pixels covers the
+            // pixels from the rounded left edge to the one before the rounded right edge; #3482.)
+            const [cx, cy] = await page.evaluate(() => { const r = document.getElementById('sized').getBoundingClientRect(); return [r.width / 2, r.height / 2]; });
+            const want = s => [Math.round(cx - s / 2), Math.round(cx + s / 2) - 1, Math.round(cy - s / 2), Math.round(cy + s / 2) - 1].join();
+            const big = await seen(want(40));
             await page.evaluate(small => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: {b: small}}); }, svg(9, '#00f'));
-            const small = await seen(want(4));
+            const small = await seen(want(9));
             // An SVG file from a URL with only a viewBox has the size of its viewBox, as an SVG given as text has (#2828),
             // in `images` and in metadata["map-jr:images"]; the browser alone draws it at 150 × 150.
             const boxed = (s, c) => 'data:image/svg+xml,' + encodeURIComponent(`<!-- a comment --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${s} ${s}"><rect width="${s}" height="${s}" fill="${c}"/></svg>`);
             await page.evaluate(url => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: {b: url}}); }, boxed(40, '#00f'));
-            const fromUrl = await seen(want(20));
+            const fromUrl = await seen(want(40));
             await page.evaluate(url => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: undefined, style: {...s.spec.style, metadata: {'map-jr:images': {b: url}}}}); }, boxed(9, '#00f'));
-            const fromStyle = await seen(want(4));
+            const fromStyle = await seen(want(9));
             await page.evaluate(() => { window.sized.host.destroy(); document.getElementById('sized').remove(); });
             check(`[${renderer}] an SVG image without a viewBox has the size of its width and height: 40×40 is not cropped, and 9×9 after it is centred on its anchor`,
-                big === want(20) && small === want(4), JSON.stringify({big, small}));
+                big === want(40) && small === want(9), JSON.stringify({big, small}));
             check(`[${renderer}] an SVG file from a URL with only a viewBox has the size of its viewBox in images and in metadata["map-jr:images"] (#2828)`,
-                fromUrl === want(20) && fromStyle === want(4), JSON.stringify({fromUrl, fromStyle}));
+                fromUrl === want(40) && fromStyle === want(9), JSON.stringify({fromUrl, fromStyle}));
         }
 
         // 5. The features under the pointer, and a click.
