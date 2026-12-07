@@ -194,10 +194,13 @@ export interface SSROverrides {
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
     /**
-     * Drop vertices closer than this many pixels (default 0.6; in `renderFirstView` 3 for fills and 2 for lines), or the
+     * The detail of fills and lines in pixels (default 0.6; in `renderFirstView` 3 for fills and 2 for lines), or the
      * size of a shaded pixel on a `hillshade` layer (default 1; 3 in `renderFirstView`). Fills include fill-extrusion
-     * layers. With `3`, a tile of 256 pixels that covers 256 pixels of the view is shaded at 86 pixels, which makes its
-     * image about a seventh of the size of `1` and blurs the relief.
+     * layers. A vertex of a fill or a line goes when the triangle that it makes with its two neighbors has an area under
+     * (`simplify` / 2)² square pixels, the smallest triangle first (the method of Visvalingam), so that spikes and zigzags
+     * go and corners stay. The first and the last point of each ring and line stay. With `3`, a tile of 256 pixels that
+     * covers 256 pixels of the view is shaded at 86 pixels, which makes its image about a seventh of the size of `1` and
+     * blurs the relief.
      */
     simplify?: number;
     /**

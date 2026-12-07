@@ -62,6 +62,9 @@ function ringPath(pts: number[], close: boolean, box: number[], minSize: number,
     return d;
 }
 
+// The work arrays of `ringData`, which grow to the longest ring. (They hold nothing between two calls.)
+let nx = new Int32Array(0), pv = nx, hv = nx, ar = new Float64Array(0), hk = ar;
+
 /** The path data of the points `q[from..to)` (`x, y` pairs) times `scale`, in path units, as `pathData` describes it. */
 function ringData(q: ArrayLike<number>, from: number, to: number, scale: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap): string {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -70,10 +73,47 @@ function ringData(q: ArrayLike<number>, from: number, to: number, scale: number,
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
     if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) return '';
+    // The method of Visvalingam (#3636): the vertex whose triangle with its neighbors has the smallest area goes, again and again,
+    // while that area is under (tol / 2)². A spike or a zigzag is a thin triangle, so it goes before a corner of the outline. The
+    // first and the last point stay. `N` links the vertices that are left, and a heap orders them by `A`, twice the area in the
+    // units of `q` (an entry whose key is no longer the area of its vertex is skipped).
+    const m = (to - from) / 2, lim = tol * tol / scale / scale / 2;
+    if (nx.length < m) { nx = new Int32Array(m * 2); pv = new Int32Array(m * 2); ar = new Float64Array(m * 2); hv = new Int32Array(m * 6); hk = new Float64Array(m * 6); }
+    // (Locals: a module variable is slower to read.)
+    const N = nx, V = pv, A = ar, H = hv, K = hk;
+    const tri = (i: number) => Math.abs((q[from + V[i] * 2] - q[from + i * 2]) * (q[from + N[i] * 2 + 1] - q[from + i * 2 + 1]) - (q[from + N[i] * 2] - q[from + i * 2]) * (q[from + V[i] * 2 + 1] - q[from + i * 2 + 1]));
+    let h = 0;
+    // (Only a vertex under the limit goes into the heap: the area of one over it changes only when a neighbor goes, and then
+    // the vertex is pushed again.)
+    const push = (i: number, v: number) => {
+        A[i] = v;
+        if (v >= lim) return;
+        let c = h++;
+        for (let p; c && K[p = c - 1 >> 1] > v; c = p) { H[c] = H[p]; K[c] = K[p]; }
+        H[c] = i; K[c] = v;
+    };
+    for (let i = 0; i < m; i++) { N[i] = i + 1; V[i] = i - 1; }
+    for (let i = 1; i < m - 1; i++) push(i, tri(i));
+    while (h) {
+        const i = H[0], k = K[0], lv = H[--h], lk = K[h];
+        let c = 0;
+        for (let l; (l = c * 2 + 1) < h; c = l) {
+            if (l + 1 < h && K[l + 1] < K[l]) l++;
+            if (K[l] >= lk) break;
+            H[c] = H[l]; K[c] = K[l];
+        }
+        H[c] = lv; K[c] = lk;
+        if (k !== A[i]) continue;
+        // (The area of a neighbor does not fall below that of the vertex that goes, so that the order stays.)
+        const a = V[i], b = N[i];
+        N[a] = b; V[b] = a; A[i] = -1;
+        if (a) push(a, Math.max(tri(a), k));
+        if (b < m - 1) push(b, Math.max(tri(b), k));
+    }
     let px = 0, py = 0, ring = '', n = 0, len = 0, sx = 0, sy = 0, ax = 0, ay = 0, bx = 0, by = 0;
-    for (let i = from; i < to; i += 2) {
+    for (let i = from; i < to; i = from + N[(i - from) / 2] * 2) {
         const x = Math.round(q[i] * scale), y = Math.round(q[i + 1] * scale);
-        if (i === from) { ring = `M${x} ${y}`; n = 1; } else if (i === to - 2 ? (x !== px || y !== py) : Math.abs(x - px) + Math.abs(y - py) > tol) {
+        if (i === from) { ring = `M${x} ${y}`; n = 1; } else if (x !== px || y !== py) {
             const dx = x - px, dy = y - py;
             ring += dy === 0 ? `h${dx}` : dx === 0 ? `v${dy}` : `l${dx} ${dy}`;
             if (n++ === 1) { sx = px; sy = py; ax = x; ay = y; }
