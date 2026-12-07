@@ -965,7 +965,7 @@ the first view, and the console of the server has the error.
 | `width` | `number` | `800` | The width in CSS pixels that the element has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | | The credits to show, when the server must not take them from the sources of the style. |
-| `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the terrain of the description. When it is absent, the first view takes the `terrain` of the description. |
+| `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. |
 | `attributes` | `Record<string, string>` | | More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. |
 <!-- ref:ElementRenderOptions:end -->
 
@@ -1057,6 +1057,7 @@ the first view, writes the error to the console of the server, and emits it as `
 <!-- ref:MapJrSSROptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
+| `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. |
 | `width` | `number` | `800` | The width in CSS pixels that the map has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the map has on most screens. |
 | `overrides` | `false \| Record<string, `[`SSROverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer, as `overrides` of `renderToSVG`. |
