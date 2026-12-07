@@ -45,9 +45,9 @@ test('renderFirstView: fills get simplify 3 and minSize 8, lines simplify 2; ren
 test('renderFirstView: simplify and minSize of the layer come before the defaults of a first view (#3412)', async () => {
     const full = (await renderToSVG({style: styleWith(), ...view})).svg;
     const own = {simplify: 0.6, minSize: 0.8};
-    // By `map-jr:ssr` of the layer, and by `overrides`: the geometry of renderToSVG.
-    const bySSR = (await renderFirstView({style: styleWith({fill: own, line: own}), ...view})).html;
-    const byOverrides = (await renderFirstView({style: styleWith(), ...view, overrides: {fill: own, line: own}})).html;
+    // By `map-jr:ssr` of the layer, and by `overrides`: the geometry of renderToSVG (at its `precision` of 0.25 pixel, #3668).
+    const bySSR = (await renderFirstView({style: styleWith({fill: own, line: own}), ...view, precision: 0.25})).html;
+    const byOverrides = (await renderFirstView({style: styleWith(), ...view, overrides: {fill: own, line: own}, precision: 0.25})).html;
     assert.deepEqual(shapes(bySSR), shapes(full));
     assert.deepEqual(shapes(byOverrides), shapes(full));
 });

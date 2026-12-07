@@ -223,6 +223,13 @@ export interface RenderOptionsBase {
      * @default 0
      */
     tileZoomOffset?: number;
+    /**
+     * The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. A larger step writes
+     * fewer bytes, and a point moves by up to half of it. A page that shows a first view larger than `width` by `height` (an
+     * element that is larger, or `bounds`) shows the step larger by the same factor.
+     * @default 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe
+     */
+    precision?: number;
 }
 /** The result of `renderToSVG`. */
 export interface RenderResult {
@@ -374,11 +381,11 @@ const warnedOptions = new Set<string>();
 // the unit test "server-unknown-options": add a member to both.
 const RENDER_OPTIONS = ['style', 'colorScheme', 'globalState', 'center', 'zoom', 'bearing', 'pitch', 'maxPitch', 'roll', 'bounds', 'padding', 'fitMaxZoom', 'viewPadding', 'renderWorldCopies', 'maxBounds', 'centerElevation',
     'width', 'height', 'images', 'fontFamily', 'fonts', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'sources', 'layers', 'sprite', 'terrain', 'data', 'fetch', 'timeout', 'requestTimeout',
-    'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset'];
+    'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision'];
 const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'locale', 'nonce', 'minZoom', 'maxZoom', 'projection', 'attributionOptions', 'darkModeSelector'];
 // ("inlineImages" is not an option of `renderToImage`, but it has its own warning, E1582.)
 const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio'];
-const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset',
+const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset', 'precision',
     'width', 'height', 'attribution', 'terrain', 'attributes'];
 // Objects that a render function made from options that were already checked, so that the inner call does not warn again.
 const checkedOptions = new WeakSet<object>();
@@ -466,6 +473,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (typeof size === 'number' && size > MAX_SIZE && size < Infinity) throw new Error(`[map-jr-gl] E3500 server render: "${name}" is ${size}, which is above the limit of ${MAX_SIZE} pixels. Pass a ${name} of at most ${MAX_SIZE}.`);
         throw new Error(`[map-jr-gl] E1670 server render: "${name}" is ${typeof size === 'string' ? JSON.stringify(size) : String(size)}. Pass the ${name} in CSS pixels as a number greater than 0, for example ${name}: ${name === 'width' ? 800 : 500}.`);
     }
+    if (o.precision !== undefined && !(typeof o.precision == 'number' && o.precision >= 0.01 && o.precision <= 10)) throw new Error(`[map-jr-gl] E3668 server render: "precision" is ${typeof o.precision == 'string' ? JSON.stringify(o.precision) : String(o.precision)}. Pass a step in pixels from 0.01 to 10, for example precision: 0.5.`);
     const dz = o.tileZoomOffset ?? 0;
     if (!Number.isInteger(dz)) throw new Error(`[map-jr-gl] E985 tileZoomOffset: ${dz} is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.`);
     const limited = limitedFetch(o, o.fetch ?? ((...a) => fetch(...a))), fetchFn = shared ? sharedFetch(limited, shared) : limited;
@@ -881,7 +889,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).map(([k, b]) => k.split('\0')[0] === L.id ? b.pat : ''))]) if (v) pickImage(v, find);
     const parts = svgParts({
         tr, layers, items, pictures, views, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
-        rootAttrs, firstView,
+        rootAttrs, firstView, precision: o.precision ?? (firstView ? 1 : undefined),
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
     });

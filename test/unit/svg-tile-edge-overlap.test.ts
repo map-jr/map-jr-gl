@@ -16,9 +16,9 @@ test('svg: a fill of one opacity across tiles is opaque in a layer group with th
     assert.match(g, /^<g data-layer="f" opacity="0.5">/);
     assert.doesNotMatch(g, /fill-opacity/);
     assert.doesNotMatch(g, /url\(#c\d+\)/);
-    // A tile of zoom 2.3 is 512 * 2^0.3 = 630 pixels, so one pixel is 4096 / 630 / 2 = 3.25 path units.
-    const [, w, h] = /<clipPath id="w\d+"><rect x="0" y="0" width="([\d.]+)" height="([\d.]+)"/.exec(svg)!;
-    assert.ok(Math.abs(+w - 2048 - 3.25) < 0.01 && Math.abs(+h - 2048 - 3.25) < 0.01, `${w} ${h}`);
+    // A tile of zoom 2.3 is 512 * 2^0.3 = 630.35 pixels, and a pixel is 4 path units (the `precision` of 0.25 pixel; #3668).
+    const [, w, h] = /<clipPath id="w\d+"><rect x="0" y="0" width="([\d.]+)" height="([\d.]+)"/.exec(svg)!, tile = 512 * 2 ** 0.3 * 4;
+    assert.ok(Math.abs(+w - tile - 4) < 0.01 && Math.abs(+h - tile - 4) < 0.01, `${w} ${h}`);
 });
 
 test('svg: the opacity of the layer group is the product of fill-opacity and the opacity of the layer', async () => {

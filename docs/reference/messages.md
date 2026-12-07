@@ -2797,6 +2797,18 @@ sources.<source id>.geometrySeed: <written> is not true, false or the name of a 
 sources.<source id>.geometrySeed: the source has the type "<source type>", and only a source of the type "vector" gives its polygons, lines and points a seed, so the option has no effect. Remove it.
 ```
 
+## E3668
+
+`Error` `Server renderer`
+
+```text
+server render: "precision" is <precision>. Pass a step in pixels from 0.01 to 10, for example precision: 0.5.
+```
+
+```text
+server render: "precision" is <precision>. Pass a step in pixels from 0.01 to 10, for example precision: 0.5.
+```
+
 ## E269
 
 `Error` `Both entries`
