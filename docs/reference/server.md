@@ -506,8 +506,10 @@ the layer: `hillshade-method`, `hillshade-illumination-direction`, `hillshade-il
   loaded once, and a tile that fails has the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
 - With 3D terrain and on the globe, the images are drawn on the ground in cells, as raster tiles are.
 - The images of a hillshade have alpha, so the tiles cannot overlap as raster tiles do. In a view without `bearing` and
-  `pitch`, the render puts the edges of the tiles on whole pixels, so that they meet without a line. With a bearing,
-  a pitch, 3D terrain or the globe, a faint light line can show along the edges of the tiles and of the cells.
+  `pitch`, the render puts the edges of the tiles on whole pixels, so that they meet without a line. With a bearing
+  and no pitch, a faint light line can show along the edges of the tiles. In a view with pitch and without 3D terrain, a
+  darker line can show along the edges of the cells. With 3D terrain and on the globe, each triangle of a cell has a mask
+  without anti-aliasing, so that the cells meet without a line, and the edge of the layer there has no anti-aliasing.
 - Each channel of the image is rounded to 32 levels (steps of 8 of 255), which changes a pixel by at most 4 of 255.
   The rounding makes the image about 20% smaller than 64 levels.
 - An image is large, because a hillshade has fine detail that PNG does not compress well.

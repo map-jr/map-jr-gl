@@ -496,6 +496,15 @@ export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
     const defs: string[] = [], body: string[] = [];
     const tiers = new Set<number>();
+    // The images of a hillshade have alpha, so the triangles of its cells on 3D terrain and the globe cannot overlap as those of a
+    // raster do: what two triangles draw twice is darker, and so was each edge of a cell (#3567). Edge to edge, the clip of each
+    // triangle covers the pixels of a shared edge in part, and the two parts let the background show as a light line (#3210).
+    // So each triangle of a hillshade also has a mask without anti-aliasing (`crispEdges`), which takes each pixel whose center is
+    // in the triangle: the two triangles of an edge, which have the same corners, take each pixel of it once. (Chromium and Takumi
+    // draw a clip path with anti-aliasing whatever its `shape-rendering`. The clip stays, because Chromium took about 4 times as
+    // long to draw a mask alone, measured.)
+    let masked = false;
+    const seamless = (k: number, crisp: boolean) => `clip-path="url(#t${k})"` + (crisp ? (masked = true, ` mask="url(#tm${k})"`) : '');
     // The sky above the horizon line (#3207): the horizon is `horizon()` pixels above the center along the up of the camera, and the
     // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
     let above = '', horizonPoly = '';
@@ -868,16 +877,19 @@ export function svgParts(s: SVGScene): SVGParts {
         // the unit square, `put`: its image on the unit square) is two triangles, each with the map of its three corners (#3212): the
         // map of the triangle puts the unit square on the screen, and the clip `t0` or `t1` (in <defs>, a little larger than the
         // triangle, so that no hairline of the background shows) keeps the triangle. A cell that reaches past the near plane is left out.
-        const cell = (a: number[], b: number[], c: number[], d: number[], put: string) => {
+        // (The corners are rounded before the map is made, so that two triangles that share an edge have the same corners on it.
+        // A hillshade (`crisp`) also takes the mask `tm0` or `tm1` of its triangle, see `seamless`.)
+        const cell = (a: number[], b: number[], c: number[], d: number[], put: string, crisp = false) => {
             if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) return;
             // (On the globe a cell off the screen is left out: an overzoomed tile has many cells, see below.)
             if (H && [0, 1].some(k => Math.max(a[k], b[k], c[k], d[k]) < -2 || Math.min(a[k], b[k], c[k], d[k]) > (k ? tr.height : tr.width) + 2)) return;
             for (const [k, o, p, q] of [[0, a, b, c], [1, d, c, b]] as const) {
                 if (o[3] && p[3] && q[3]) continue;
-                const t = [p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], o[0], o[1]];
+                const [ox, oy, px, py, qx, qy] = [o[0], o[1], p[0], p[1], q[0], q[1]].map(v => +v.toFixed(1));
+                const t = [px - ox, py - oy, qx - ox, qy - oy, ox, oy];
                 // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
-                if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
-                ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`]);
+                if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = ox - t[0] - t[2]; t[5] = oy - t[1] - t[3]; }
+                ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" ${seamless(k, crisp)}>${put}</g>`]);
             }
         };
         const pic = s.pictures?.get(L.source!);
@@ -980,7 +992,8 @@ export function svgParts(s: SVGScene): SVGParts {
                             }
                             const u = x0 + i * (x1 - x0) / 8, v = y0 + j * (y1 - y0) / 8, cw = nx * (x1 - x0) / 8, ch = ny * (y1 - y0) / 8;
                             // The clips of the triangles reach past the cell by at least a pixel on the screen (`EDGES`), for the reason of
-                            // `px` above. (The images of a hillshade have alpha, and they keep the smallest clip, see 3D terrain below.)
+                            // `px` above. (The images of a hillshade have alpha, and they keep the smallest clip, which
+                            // draws each edge twice and darker: the mask of 3D terrain, see `seamless`, needs cells without T-junctions.)
                             const side = Math.min(across(a, b, c), across(a, c, b), across(d, c, b), across(d, b, c)), lv = pad ? EDGES.findIndex(e => e * side >= 1) : 0;
                             const tier = lv < 0 ? EDGES.length - 1 : lv;
                             tiers.add(tier);
@@ -994,7 +1007,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         draw(0, 0, 8, 8);
                     } else for (let i = 0; i < N * N; i++) {
                         const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
-                        cell(a, b, c, d, `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`);
+                        cell(a, b, c, d, `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`, !pad);
                     }
                     if (cells) body.push(cells);
                 }
@@ -1250,6 +1263,8 @@ export function svgParts(s: SVGScene): SVGParts {
         const e = EDGES[k], n = k || '';
         defs.push(`<clipPath id="t0${n}"><path d="M${num(-e)} ${num(-e)}H${num(1 + 2 * e)}L${num(-e)} ${num(1 + 2 * e)}z"/></clipPath>`, `<clipPath id="t1${n}"><path d="M${num(1 + e)} ${num(1 + e)}H${num(-2 * e)}L${num(1 + e)} ${num(-2 * e)}z"/></clipPath>`);
     }
+
+    if (masked) defs.push(...['M0 0H1L0 1z', 'M1 1H0L1 0z'].map((d, k) => `<mask id="tm${k}" maskUnits="userSpaceOnUse" x="-.1" y="-.1" width="1.2" height="1.2" mask-type="alpha"><path shape-rendering="crispEdges" d="${d}"/></mask>`));
 
     const pathIds = new Map<string, string>();
     for (const [i, attrs, d] of lines) {
