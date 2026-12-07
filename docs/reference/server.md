@@ -198,11 +198,11 @@ name, as in the map. The server draws it as follows:
 - The URL of an image whose answer is an SVG (its `content-type` is `image/svg+xml`, or its text starts with `<svg` or
   `<?xml`) is drawn as an SVG document given as text. The size comes from `width` and `height` or from the `viewBox`,
   the slots of a template are filled, and the markup is cleaned.
-- The server fetches a URL when the size is missing, with `inlineImages`, or when the path ends in `.svg` or `.svgz`.
-  The request counts against the [limits for requests](#limits-for-requests). An SVG answer of more than 200,000 bytes
-  is not drawn and gets the warning E1300.
-- A URL of another name with a size, without `inlineImages`, is linked without a request. An SVG that it answers is
-  drawn by the browser and is not a template.
+- The server fetches a URL when the size is missing, with `inlineImages`, or when the path ends in `.svg` or `.svgz`
+  (a `data:image/svg` URL included). The request counts against the [limits for requests](#limits-for-requests). An answer of `image/svg+xml` of more
+  than 200,000 bytes is not drawn and gets the warning E1300.
+- A URL with a size, without `inlineImages`, and whose path does not end in `.svg` or `.svgz` is linked without a
+  request. If it answers with an SVG, the browser draws it, and it is not a template.
 - Any other image is not drawn, and the sprite image of its name is not drawn either. For a URL that answers with a
   status that is not successful, or an image that does not decode, the server writes the warning E1300. A network
   failure or a [limit for requests](#limits-for-requests) rejects the render, as the table of
