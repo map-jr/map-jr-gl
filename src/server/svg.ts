@@ -62,6 +62,11 @@ function ringPath(pts: number[], close: boolean, box: number[], minSize: number,
     return d;
 }
 
+// DRAFT #3658/#3659 (globals of the measurement, not for merge): `dropSink` gets each closed ring that minSize drops, and
+// `areaStats` sums the areas of the rings of the layers whose id starts with `globalThis.__l3659`.
+let dropSink: ((a: number, cx: number, cy: number) => void) | null = null;
+let areaStats: {total: number; dropped: number; squares: number} | null = null;
+
 // The work arrays of `ringData`, which grow to the longest ring. (They hold nothing between two calls.)
 let nx = new Int32Array(0), pv = nx, hv = nx, ar = new Float64Array(0), hk = ar;
 
@@ -72,7 +77,19 @@ function ringData(q: ArrayLike<number>, from: number, to: number, scale: number,
         const x = q[i] * scale, y = q[i + 1] * scale;
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
-    if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) return '';
+    if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3]) return '';
+    // DRAFT #3659: the signed area of the ring (path units²), for the area mode of minSize and for the statistics of the measurement.
+    let sa = 0;
+    if (close && (dropSink || areaStats)) {
+        for (let i = from, j = to - 2; i < to; j = i, i += 2) sa += (q[j] * scale) * (q[i + 1] * scale) - (q[i] * scale) * (q[j + 1] * scale);
+        sa /= 2;
+        if (areaStats) areaStats.total += sa;
+    }
+    if (x1 - x0 < minSize && y1 - y0 < minSize) {
+        if (areaStats && close) areaStats.dropped += sa;
+        if (dropSink && close) dropSink(sa, (x0 + x1) / 2, (y0 + y1) / 2);
+        return '';
+    }
     // The method of Visvalingam (#3636): the vertex whose triangle with its neighbors has the smallest area goes, again and again,
     // while that area is under (tol / 2)². A spike or a zigzag is a thin triangle, so it goes before a corner of the outline. The
     // first and the last point stay. `N` links the vertices that are left, and a heap orders them by `A`, twice the area in the
@@ -463,6 +480,8 @@ export interface SVGScene {
     light?: Light;
     /** A first view (`renderFirstView`): fills and lines get the coarser defaults of `simplify` and `minSize` (#3412). */
     firstView?: boolean;
+    /** DRAFT #3658: a factor of minSize and simplify of the fill and line layers. */
+    reduce?: number;
 }
 
 /**
@@ -1157,7 +1176,32 @@ export function svgParts(s: SVGScene): SVGParts {
                 // The defaults of a first view, whose bytes are in the page, drop more than those of `renderToSVG` (the owner's decision
                 // in #3412): fills (and fill-extrusion) 3 and 8 pixels, lines 2 pixels. A value of the layer comes first.
                 const fv = s.firstView, line = L.type === 'line';
-                const minSize = (L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * unitsPerPx, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * unitsPerPx;
+                // DRAFT #3658: `s.reduce` multiplies minSize and simplify of fill and line layers (the search of the byte target).
+                const kr = (L.type === 'fill' || line) ? s.reduce ?? 1 : 1;
+                const minSize = (L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * unitsPerPx * kr, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * unitsPerPx * kr;
+                // DRAFT #3659: with `globalThis.__sq3659` (the side of a square, pixels; 0 = minSize), the rings of a fill that minSize drops
+                // add up their areas in cells of 4 sides, by the key (paint) of their feature, and a square of that side is drawn
+                // at the weighted center of the cell each time the sum reaches its area. A rest of half a square or more draws one at the end.
+                const G = globalThis as any, lcPrefix: string | undefined = G.__l3659, stat = lcPrefix !== undefined && L.id.startsWith(lcPrefix) && b.type === 'fill' ? G.__st3659 : null;
+                const sqPx = G.__sq3659, area = sqPx !== undefined && sqPx !== null && (lcPrefix === undefined || L.id.startsWith(lcPrefix)) && L.type === 'fill' && b.type === 'fill' && minSize > 0;
+                // (A negative value -s: a ring of at least s² pixels becomes a square of its own area at its center, and smaller ones add up to squares of side s.)
+                const side = area ? (Math.abs(sqPx) || minSize / unitsPerPx) * unitsPerPx : 0, T = side * side, C = side * 4, own1 = sqPx < 0;
+                const cells = new Map<string, {a: number; x: number; y: number; k: string}>();
+                const square = (c: {x: number; y: number; k: string}, w: number) => {
+                    const S = Math.max(1, Math.round(w)), x = Math.round(c.x - S / 2), y = Math.round(c.y - S / 2), d = `M${x} ${y}h${S}v${S}h${-S}z`;
+                    groups.set(c.k, (groups.get(c.k) ?? '') + d);
+                    if (stat) stat.squares += S * S;
+                };
+                let sinkKey = '';
+                const sink = area ? (a: number, cx: number, cy: number) => {
+                    if (own1 && a >= T) { square({x: cx, y: cy, k: sinkKey}, Math.sqrt(a)); return; }
+                    const ck = Math.floor(cx / C) + ',' + Math.floor(cy / C) + '\n' + sinkKey;
+                    let c = cells.get(ck);
+                    if (!c) cells.set(ck, c = {a: 0, x: 0, y: 0, k: sinkKey});
+                    c.x = (c.x * c.a + cx * a) / (c.a + a || 1); c.y = (c.y * c.a + cy * a) / (c.a + a || 1); c.a += a;
+                    while (c.a >= T) { square(c, side); c.a -= T; }
+                } : null;
+                areaStats = stat;
                 const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close, undefined, hide) : undefined;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
                 // paths of each line are written (`gp`) before the next line, so that a line is drawn over the lines before it,
@@ -1260,7 +1304,9 @@ export function svgParts(s: SVGScene): SVGParts {
                         const [pat, da, wt, sk] = look(kt, kd);
                         const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}` : sk(col, grp ? 1 : a) + da + (grp ? '' : lc);
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
+                        sinkKey = key.split('\n')[0]; dropSink = fill ? sink : null;
                         const d = pieces && !single ? pathData({...b, geom}, 0, fill, box, minSize, tol, cap, off, P) : pathData(b, f, fill, box, minSize, tol, cap, off, P);
+                        dropSink = null;
                         const add = (k: string, d: string) => { if (!d) return; if (grp) fg += `<path ${k} vector-effect="non-scaling-stroke" d="${d}"/>`; else groups.set(k, (groups.get(k) ?? '') + d); };
                         add(key, d);
                         if (cap?.e) { add(sk(col, grp ? 1 : a), cap.e); lineKeys.add('cap'); }
@@ -1272,6 +1318,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false, undefined, hide)) : '', ok = `fill="none"${outline}`;
                     if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
                 }
+                for (const c of cells.values()) if (c.a >= T / 2) square(c, side);
+                areaStats = null;
                 if (!groups.size && !gp.length) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : [+(a * Q).toFixed(6), +(bb * Q).toFixed(6), +(c * Q).toFixed(6), +(dd * Q).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
                 // fill-translate and line-translate move the group (and its clip) by pixels of the screen.

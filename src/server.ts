@@ -847,12 +847,16 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pat`):
     // `find` puts an image of `images` or of `resolveImage` into `images`, where the SVG takes it (#3191).
     for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).map(([k, b]) => k.split('\0')[0] === L.id ? b.pat : ''))]) if (v) pickImage(v, find);
-    const parts = svgParts({
+    // DRAFT #3658: with `globalThis.__t3658` (gzip bytes), the SVG is written again with a larger factor of minSize and simplify of
+    // the fill and line layers (`reduce`) until it fits; the tiles are decoded once. `globalThis.__r3658` gets the passes.
+    const target: number | undefined = (globalThis as any).__t3658;
+    const scene = (reduce: number) => svgParts({
         tr, layers, items, pictures, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
-        rootAttrs, firstView,
+        rootAttrs, firstView, reduce,
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
     });
+    const parts = target ? await fitBytes(scene, target) : scene((globalThis as any).__k3658 ?? 1);
     // The files other than tiles that the map in the browser loads late for this view (#3394): the glyph files of the text of the view,
     // and the sprite at both pixel ratios. (Preload links for the style and the TileJSON files did not make the map idle sooner.)
     const resources: FirstViewResource[] = [];
@@ -862,6 +866,50 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     // (The credits are those of `getAttributions` of the map: only the sources that a visible layer uses at this zoom, so that they do not change when the map takes over.)
     return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing}};
+}
+
+/** DRAFT #3658: the gzip bytes of a text (CompressionStream, as a worker of Cloudflare or Node.js has it). */
+async function gzipBytes(text: string) {
+    const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+    return (await new Response(stream).arrayBuffer()).byteLength;
+}
+
+/**
+ * DRAFT #3658: the parts of the SVG with the smallest factor `k` of minSize and simplify whose gzip fits `target`. The first pass is
+ * k = 1, the second k = 1000 (the bytes that no factor removes); then a secant in log k against log(bytes - floor) aims at 97% of
+ * the target, at most 8 passes, and the largest output that fits wins (or the smallest of all, when none fits).
+ */
+async function fitBytes(scene: (k: number) => SVGParts, target: number): Promise<SVGParts> {
+    const log: {k: number; bytes: number}[] = [];
+    const pass = async (k: number) => { const parts = scene(k), bytes = await gzipBytes(joinSVG(parts)); log.push({k, bytes}); return {k, bytes, parts}; };
+    const first = await pass(1);
+    let best = first, done = first.bytes <= target;
+    if (!done) {
+        const floor = await pass(1000);
+        if (floor.bytes > target) { best = floor; done = true; }
+        else {
+            const aim = target * 0.97, F = floor.bytes - 1, over = [first];
+            // log(bytes - floor) against log k: the k where the line through two passes reaches the aim.
+            const at = (p: {k: number; bytes: number}, q: {k: number; bytes: number}) => {
+                const a = Math.log(p.bytes - F), c = Math.log(q.bytes - F), t = (Math.log(aim - F) - a) / (c - a || 1e-9);
+                return Math.exp(Math.log(p.k) + t * (Math.log(q.k) - Math.log(p.k)));
+            };
+            let hi = floor, k = at(first, floor === first ? first : {k: Math.E, bytes: F + (first.bytes - F) / Math.E});
+            best = floor;
+            while (log.length < 8) {
+                const lo = over[over.length - 1];
+                k = Math.min(Math.max(k, lo.k * 1.02), hi === floor ? lo.k * 8 : hi.k / 1.02);
+                const r = await pass(k);
+                if (r.bytes <= target) { hi = r; best = r; if (r.bytes >= target * 0.94) break; } else over.push(r);
+                if (hi !== floor && hi.k / over[over.length - 1].k < 1.04) break;
+                // Between the two passes that bracket the target, or on from the last two passes over it.
+                k = hi !== floor ? at(over[over.length - 1], hi) : at(over[over.length - 2], over[over.length - 1]);
+                if (!(k > 0 && isFinite(k))) k = Math.sqrt(over[over.length - 1].k * hi.k);
+            }
+        }
+    }
+    (globalThis as any).__r3658 = {k: best.k, bytes: best.bytes, passes: log.length, log};
+    return best.parts;
 }
 
 /**
