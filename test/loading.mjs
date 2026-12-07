@@ -280,9 +280,13 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
         const host = lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), {style: bg, attribution: false, onError: e => errors.push(e.message)});
         const idle = () => new Promise(res => { host.state.subscribe(s => s.idle, v => v && res(true)); setTimeout(() => res(false), 15000); });
         await idle();
+        // The state may be `idle` before and after the update with no change in between, so the wait is for the tiles of
+        // the new source (`sourcedata` with `isSourceLoaded`), and then for `idle` to be true.
+        const loaded = new Promise(res => { host.listen('sourcedata', e => { if (e.sourceId === 'sq' && e.isSourceLoaded) res(true); }); setTimeout(() => res(false), 15000); });
         host.update({style: gj, attribution: false});
-        await new Promise(res => setTimeout(res, 50));
-        return {idle: await idle(), errors};
+        const drawn = await loaded;
+        const ok = drawn && (host.state.get().idle || await idle());
+        return {idle: !!ok, errors};
     });
     await new Promise(res => setTimeout(res, 300));
     check('parts of the worker (#1856): a GeoJSON style set later with two tile workers requests the part once, from the page', r.idle && !r.errors.length && parts.length === 1, JSON.stringify({...r, requests: parts.length}));
