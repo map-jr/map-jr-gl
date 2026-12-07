@@ -468,9 +468,9 @@ void main() {
 #ifdef GLOBE
   vec2 u = unpole(a_pos), ap = clamp(u / ${EXTENT}.0, 0.0, 1.0);
 #else
-  // A tile reaches u_pad past its edges (its outer texels repeat there), and FS_CLIP_SCREEN gives each pixel of the edge to one
-  // of the two tiles: two quads that end at the same edge, each placed by its own matrix, left holes between them on a
-  // pitched map (#2470). An image source has no pad.
+  // On a pitched map a tile reaches u_pad past its edges (its outer texels repeat there), and FS_CLIP_SCREEN gives each pixel
+  // of the edge to one of the two tiles: two quads that end at the same edge, each placed by its own matrix, left holes
+  // between them (#2470). An image source, and any tile of a map with no pitch, has no pad.
   vec2 ap = a_pos * (1.0 + 2.0 * u_pad) - u_pad;
 #endif
   // A point of the picture is the mix of the corners divided by their weights, so that the grid of the globe follows the
@@ -1576,11 +1576,13 @@ export class GLRenderer {
                         m = m.slice(); m[12] += m[0] * x + m[4] * y; m[13] += m[1] * x + m[5] * y;
                     }
                     this.placeTile(u, it.id, m);
-                    // Each pixel belongs to the tile under it on the screen, in the units of the first tile drawn (`ref`; see
-                    // FS_CLIP_SCREEN and u_pad in the raster shader). On the globe v_tile decides. (Hillshade and color-relief have no
-                    // u_screen yet, and v_tile decides for them too.)
-                    if (raster && !ref) { ref = it; gl.uniformMatrix3fv(u.u_screen, false, this.globe ? NO_SCREEN : screenToTile(m, target)); gl.uniform1f(u.u_pad, it.corners ? 0 : 1 / 256); }
-                    gl.uniform4fv(u.u_clip, this.globe || !ref ? it.clip : clipIn(ref.id, it.id, it.clip, this.clip));
+                    // On a pitched map each pixel belongs to the tile under it on the screen, in the units of the first tile drawn
+                    // (`ref`; see FS_CLIP_SCREEN and u_pad in the raster shader). On a map with no pitch and on the globe v_tile decides,
+                    // and the quads end at the edges: there the quads meet, and a quad that reached past its edge changed the level
+                    // of the mipmap of whole tiles that are drawn at 0.71 of their size (debug/tile-raster). (Hillshade and color-relief
+                    // have no u_screen yet, and v_tile decides for them too.)
+                    if (raster && !ref) { ref = it; const flat = this.globe || !tr.pitch; gl.uniformMatrix3fv(u.u_screen, false, flat ? NO_SCREEN : screenToTile(m, target)); gl.uniform1f(u.u_pad, flat || it.corners ? 0 : 1 / 256); }
+                    gl.uniform4fv(u.u_clip, this.globe || !tr.pitch || !ref ? it.clip : clipIn(ref.id, it.id, it.clip, this.clip));
                     if (it.tile.lat) gl.uniform2fv(u.u_latrange, it.tile.lat);
                     const q = it.corners ? cornerWeights(it.corners) : ONES;
                     if (L.type === 'raster') { gl.uniform2fv(u.u_corners, it.corners ?? SQUARE); gl.uniform4fv(u.u_q, (q ?? ONES).slice(0, 4)); gl.uniform1f(u.u_blend, (q ?? ONES)[4]); gl.uniform3fv(u.u_fold, q ? FLAT : foldOf(it.corners!)); }
