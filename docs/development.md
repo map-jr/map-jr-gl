@@ -633,6 +633,7 @@ GitLab.com shared runners, or CircleCI cloud, as self-hosted runners are not cur
 | Variable | Moves | Falls back to | Example value |
 |---|---|---|---|
 | `LINUX_RUNNER` | each job of `CI` and `Docs site`, the Linux rows of `Browsers`, and its job `publish` | `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-8x16` |
+| `BROWSER_RUNNER` | the job `browser-interact-main` of `CI`, the longest job (about 21 minutes) | `LINUX_RUNNER`, then `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-4x8` |
 | `MACOS_RUNNER` | the macOS rows of `Browsers` and its job `safari` | `macos-latest` | `nscloud-macos-sequoia-arm64-6x14` |
 | `WINDOWS_RUNNER` | the Windows rows of `Browsers` | `windows-latest` | `nscloud-windows-2022-amd64-4x8` |
 
