@@ -146,15 +146,16 @@ To change the features of a GeoJSON source, set them in [`data`](#data). A chang
 
 ### `geometrySeed`
 
-`geometrySeed` is an option of a `vector` source that gives each polygon a number of its own, the seed. A layer reads
-the seed to draw the polygons of one feature in different colors. Use it where the tiles merge many buildings or
-fields into one feature, which has one id and one set of properties.
+`geometrySeed` is an option of a `vector` source that gives each polygon, line and point of a feature a number of its
+own, the seed. A layer reads the seed to draw the parts of one feature in different colors or sizes. Use it where the
+tiles merge many buildings or fields into one feature, which has one id and one set of properties, or where one
+`MultiPoint` feature holds many points, such as the dots of a dot-density map or the trees of a park.
 
 | Value | Result |
 |---|---|
-| `true` | Each polygon has the seed as the property `$seed`. |
-| A name, such as `'tone'` | Each polygon has the seed as the property of that name. Use a name when the features have a property `$seed` of their own. |
-| `false` or not set | The polygons have no seed. This is the default. |
+| `true` | Each polygon, line and point has the seed as the property `$seed`. |
+| A name, such as `'tone'` | Each polygon, line and point has the seed as the property of that name. Use a name when the features have a property `$seed` of their own. |
+| `false` or not set | The features have no seed. This is the default. |
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -198,19 +199,39 @@ createMap('map', {
 - **The value.** The seed is a whole number from 0 to 4294967295. The remainder of a division (`%`) selects one of a
   few values, and two different divisors give two choices that do not depend on each other, for example one for the
   color and one for the height.
-- **Where a layer can read it.** The data-driven paint properties of a `fill` or `fill-extrusion` layer read the seed:
-  `fill-color`, `fill-opacity`, `fill-outline-color`, `fill-pattern`, `fill-extrusion-color`,
-  `fill-extrusion-height`, `fill-extrusion-base` and `fill-extrusion-pattern`. In a filter, in a layout property
-  and in a layer of another type, the property has no value. The features of a query do not have it.
-- **What stays the same.** A polygon keeps its seed while the map moves, in each tile that shows a part of it, and
-  at each zoom above the `maxzoom` of the source. Below that zoom, each zoom level has tiles of its own, and a
-  polygon can have another seed at each level.
-- **Two polygons can have the same seed.** The seed is not an id. Feature state and queries work on the whole
-  feature, as without the option.
+- **Where a layer can read it.** The parts of a feature that get a seed are the polygons of a `Polygon` or
+  `MultiPolygon`, the lines of a `LineString` or `MultiLineString`, and the points of a `Point` or `MultiPoint`.
+  These properties read the seed:
+
+  | Layer type | Properties |
+  |---|---|
+  | `fill`, `fill-extrusion`, `line`, `circle`, `heatmap` | The data-driven paint properties, such as `fill-color`, `fill-extrusion-height`, `line-color`, `line-width`, `circle-color`, `circle-radius` and `heatmap-weight`. |
+  | `symbol` | The data-driven layout and paint properties, such as `icon-image`, `icon-size`, `icon-rotate`, `text-field`, `text-size`, `symbol-sort-key`, `icon-color` and `text-color`. |
+
+  A layer that reads the seed draws each part of a feature on its own, so a `symbol` layer places a label at each
+  polygon of a `MultiPolygon`. A filter, and a layout property of the other layer types (such as `line-cap` or
+  `fill-sort-key`), read the whole feature, which has no seed. The features of a query do not have it.
+- **What stays the same.** A polygon, a line or a point keeps its seed while the map moves, in each tile that shows
+  a part of it, and at each zoom above the `maxzoom` of the source. Below that zoom, each zoom level has tiles of its
+  own, and a part can have another seed at each level. A point has the same seed in each tile that has it.
+- **Two parts can have the same seed.** The seed is not an id. Feature state and queries work on the whole feature,
+  as without the option.
 - **A large polygon on the edge of a tile.** Each tile has its own piece of such a polygon. The pieces get different
   seeds when the polygon has no corner within 1/64 of the width of the tile from that edge, or when it is wider than
-  a tile. A small polygon, such as a house, is not affected. The tiles need a buffer of at least 1/64 of their width
-  (64 of 4096 units), which the tiles of OpenMapTiles have.
+  a tile. A small polygon, such as a house, is not affected.
+- **A line near the edge of a tile.** A wide line in the buffer of a tile is drawn into that tile, so the seed of a
+  line counts only its points within 1/64 of the width of the tile on either side of the edge, which both tiles
+  have. Such a line keeps one color across the edge, also when it ends just before the edge. The pieces of a line
+  get different seeds in these cases:
+  - The line has no point within 1/64 of the width of the tile on either side of the edge, for example a long
+    straight line that crosses the edge.
+  - The line comes near two edges of a tile, such as a line that bends around a corner, or a line longer than a
+    tile.
+  - The tiles cut the line where it leaves the buffer, and it comes back into the tile. The line is then two lines
+    in the tile, each with a seed of its own. A line that goes into the buffer and back without a cut stays one
+    line.
+- **The buffer of the tiles.** The tiles need a buffer of at least 1/64 of their width (64 of 4096 units), which the
+  tiles of OpenMapTiles have.
 - **In MapLibre GL JS.** MapLibre GL JS accepts the option on a `vector` source and does not read it. With
   `['coalesce', ['get', '$seed'], ['id'], 0]`, as in the example, the same style draws there by the id of the
   feature.

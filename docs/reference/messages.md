@@ -2778,7 +2778,7 @@ styles(): "<key>" is not an option of an entry, so it has no effect. To give an 
 `Warning` `Main API` `Development build only`
 
 ```text
-sources.<source id>.geometrySeed: <written> is not true, false or the name of a property, so the polygons of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".
+sources.<source id>.geometrySeed: <written> is not true, false or the name of a property, so the features of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".
 ```
 
 ## E12967
@@ -2786,7 +2786,7 @@ sources.<source id>.geometrySeed: <written> is not true, false or the name of a 
 `Warning` `Main API` `Development build only`
 
 ```text
-<where>: ["get", "<property>"] has no value here. "<property>" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.
+<where>: ["get", "<property>"] has no value here. "<property>" is the seed that "geometrySeed" of the source gives each polygon, line and point, and a filter or a layout property of a layer other than "symbol" does not read it. Move the expression to a paint property, or to a layout property of a "symbol" layer.
 ```
 
 ## E22967
@@ -2794,7 +2794,7 @@ sources.<source id>.geometrySeed: <written> is not true, false or the name of a 
 `Warning` `Main API` `Development build only`
 
 ```text
-sources.<source id>.geometrySeed: the source has the type "<source type>", and only a source of the type "vector" gives its polygons a seed, so the option has no effect. Remove it.
+sources.<source id>.geometrySeed: the source has the type "<source type>", and only a source of the type "vector" gives its polygons, lines and points a seed, so the option has no effect. Remove it.
 ```
 
 ## E269

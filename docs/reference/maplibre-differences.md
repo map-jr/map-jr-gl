@@ -77,7 +77,7 @@ Unlike maplibre-contour, it leaves out a tile whose lines would cross the cells 
 ### The source property `geometrySeed`
 
 - **MapLibre GL JS:** A paint value comes from the id and the properties of a feature, so all polygons of one feature look the same. Tiles that merge many buildings into one feature draw them in one color.
-- **This library (both entries):** `geometrySeed: true` on a `vector` source gives each polygon a number of its own as the property `$seed`, which the paint properties of a `fill` or `fill-extrusion` layer read. MapLibre GL JS accepts the option and does not read it. See [`geometrySeed`](description.md#geometryseed).
+- **This library (both entries):** `geometrySeed: true` on a `vector` source gives each polygon, line and point of a feature a number of its own as the property `$seed`, which the paint properties of a layer and the layout properties of a `symbol` layer read. MapLibre GL JS accepts the option and does not read it. See [`geometrySeed`](description.md#geometryseed).
 
 ### PMTiles
 
