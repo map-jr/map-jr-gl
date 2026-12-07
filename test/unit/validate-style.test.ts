@@ -169,3 +169,27 @@ test('a legacy filter mixed into an expression is one console warning with the t
     assert.deepEqual(errors, []);
     assert.deepEqual(warned, ['[map-jr-gl] E2555 layers[0].filter[1]: Mixing deprecated filter syntax with expression syntax is not supported. Convert ["has","$id"] to expression syntax. The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.']);
 });
+
+// The structure of a function (#2554): the order and the key type of the stops, an object as a stop key, and a missing "property".
+const functionStyles = [{sources: {g: {type: 'geojson', data: fc}}, layers: [
+    ...[
+        {stops: [[5, 1], [0, 2]]}, {stops: [['a', 1], [1, 2]]}, {stops: [[{a: 1}, 1]]}, {stops: [[null, 1]]}, {stops: [[true, 1]]}, {property: 'p', stops: [['a', 1], ['b', 2]]},
+        {type: 'categorical', stops: [['a', 1], ['b', 2]]}, {type: 'categorical', stops: [['a', 1], ['a', 2]]}, {type: 'categorical', property: 'p', stops: [['a', 1], ['a', 2], [1.5, 1]]},
+        {type: 'identity'}, {type: 'identity', property: 'p', stops: [[0, 1]]}, {type: 'exponential'}, {type: 'exponential', property: 'p', stops: []}, {property: 'p', stops: [[0, 1], [1, 2]]},
+        {stops: [[0, 1], 5, [1], [1, 2, 3]]}, {stops: 5}, {stops: [[{zoom: 0, value: 0}, 1], [{zoom: 1, value: 0}, 2]]},
+        {property: 'p', stops: [[{zoom: 5, value: 0}, 1], [{zoom: 1, value: 0}, 2], [{zoom: 5, value: 1}, 2], [{zoom: 5, value: 0}, 2]]},
+        {property: 'p', stops: [[{zoom: 0, value: 0}, 1], [{zoom: 'a', value: 0}, 1], [{value: 0}, 1], [{zoom: 1}, 1], [3, 1], [{zoom: 2, value: 0, x: 1}, 1]]},
+        {stops: [[0, 1], [1, 2]], default: ['get', 'x']}, {stops: [[0, 1], [1, 2]], property: 'p', default: 3},
+    ].map((v, i) => ({id: 'c' + i, type: 'circle', source: 'g', paint: {'circle-radius': v}})),
+    {id: 'z', type: 'fill', source: 'g', paint: {'fill-opacity': {property: 'p', stops: [[0, 1]]}, 'fill-color': {type: 'exponential', stops: [[0, 'red']]}}},
+    {id: 'y', type: 'line', source: 'g', layout: {'line-cap': {property: 'p', stops: [[0, 'butt']]}}, paint: {'line-width': {type: 'identity', property: 'w'}}},
+]}];
+test('the texts of the structure of a function are those of MapLibre GL JS', () => {
+    for (const s of functionStyles) {
+        const ours: string[] = [];
+        validateStyle(s, (where, why) => ours.push(`${where}: ${why}`));
+        const theirs = validateStyleMin({version: 8, ...s}).map(e => e.message);
+        assert.ok(ours.length > 20);
+        assert.deepEqual(ours.sort(), theirs.sort());
+    }
+});
