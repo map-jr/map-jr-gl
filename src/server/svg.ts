@@ -765,10 +765,12 @@ export function svgParts(s: SVGScene): SVGParts {
                 };
                 const halo = src.haloWidth > 0 && src.halo[3] > 0
                     ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
+                // (`letter-spacing` comes last, so that a line with `textLength` can leave it out; `tail` is the rest after `font-size`.)
+                const spacing = src.spacing ? ` letter-spacing="${num(src.spacing * l.size)}"` : '';
                 const common = `font-size="${num(l.size)}"${list ? ` font-family="${escapeXML(`${list}, ${s.fontFamily}`)}"` : ''}${weight !== '400' ? ` font-weight="${weight}"` : ''}${style ? ` font-style="${style}"` : ''}` +
-                    `${src.spacing ? ` letter-spacing="${num(src.spacing * l.size)}"` : ''} fill="${hex(src.color)}"${alpha('fill-opacity', src.color[3] * (l.alpha ?? 1))}${halo}`;
+                    ` fill="${hex(src.color)}"${alpha('fill-opacity', src.color[3] * (l.alpha ?? 1))}${halo}${spacing}`;
                 // A blurred halo (`text-halo-blur`) is a blurred copy of the text in the halo color under the text, as the map draws it.
-                const blur = halo ? at(L?.p.haloBlur, src.haloBlur) : 0, start = body.length, tail = common.slice(common.indexOf('"', 11) + 1);
+                const blur = halo ? at(L?.p.haloBlur, src.haloBlur) : 0, start = body.length, tail = common.slice(common.indexOf('"', 11) + 1, common.length - spacing.length);
                 const soften = () => {
                     if (!(blur > 0)) return;
                     const out = body.splice(start), plain = tail.replace(halo, ''), a = alpha('fill-opacity', src.halo[3] * (l.alpha ?? 1));
@@ -846,7 +848,12 @@ export function svgParts(s: SVGScene): SVGParts {
                     // Rich text: the line takes the size of its largest section, and each section is a <tspan> with its own size, color and font.
                     const own = line.scale && line.scale !== 1 ? common.replace(/^font-size="[^"]*"/, `font-size="${num(l.size * line.scale)}"`) : common;
                     // A line of a right-to-left paragraph is written from right to left, as the map draws it (#3464).
-                    body.push(`<text x="${num(x)}" y="${num(y)}"${line.rtl ? ' direction="rtl"' : ''}${rot} ${own}>${sections(line)}</text>`);
+                    // In the first view, a line of two or more glyphs whose advances all come from the glyph files of the map has the
+                    // width that the map draws (`textLength`, with the letter spacing; #3688): the browser spreads the difference from its
+                    // own font evenly between the glyphs, as `letter-spacing` would, which the line then leaves out (Chromium and Firefox
+                    // count it after the last glyph too, and WebKit does not).
+                    const fit = s.firstView && line.exact && line.chars.length > 1;
+                    body.push(`<text x="${num(x)}" y="${num(y)}"${line.rtl ? ' direction="rtl"' : ''}${rot}${fit ? ` textLength="${num(line.width * k)}"` : ''} ${fit ? own.slice(0, own.length - spacing.length) : own}>${sections(line)}</text>`);
                 });
                 soften();
             }
