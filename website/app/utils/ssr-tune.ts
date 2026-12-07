@@ -186,6 +186,20 @@ export function bytesByLayer(html: string): {layers: Map<string, number>; other:
 }
 const decodeAttribute = (value: string) => value.replace(/&(amp|lt|gt|quot|#39|apos);/g, (_, name: string) => ({amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'"})[name]!);
 
+/**
+ * The images that a first view links by URL (raster tiles, the images of `image` sources and the icon sheet), each
+ * once. The browser loads them after the HTML, and the map loads the same tiles.
+ */
+export function linkedImages(html: string): string[] {
+    return [...new Set([...html.matchAll(/<image\b[^>]*?\shref="(https?:[^"]+)"/g)].map(match => decodeAttribute(match[1]!)))];
+}
+
+/** The keys of `Change` that a layer of a type uses: `simplify` and `minSize` change only shapes and a hillshade. */
+export function keysOf(type: string): ('minzoom' | 'simplify' | 'minSize')[] {
+    if (type === 'hillshade') return ['minzoom', 'simplify'];
+    return type === 'raster' || type === 'background' ? ['minzoom'] : ['minzoom', 'simplify', 'minSize'];
+}
+
 /** The ids of the layers that a warning of the render names, by the code of the warning. */
 export function layersOfWarnings(warnings: string[]): Map<string, Set<string>> {
     const result = new Map<string, Set<string>>();
@@ -284,7 +298,7 @@ export function toCode(value: unknown, indent = ''): string {
     return String(value);
 }
 
-export type CodeOptions = {style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change> | false; detail?: DetailLevel; scheme?: 'light' | 'dark'; flat?: boolean};
+export type CodeOptions = {embed?: boolean; style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change> | false; detail?: DetailLevel; scheme?: 'light' | 'dark'; flat?: boolean};
 
 const round = (value: number, places: number) => Number(value.toFixed(places));
 
@@ -342,6 +356,7 @@ export function codeOf(form: 'vue' | 'server', options: CodeOptions): string {
     const lines = (fields: string[]) => fields.map(field => `  ${field},`).join('\n');
     const ssr = [`width: ${options.width}`, `height: ${options.height}`];
     if (options.tileZoomOffset) ssr.push(`tileZoomOffset: ${options.tileZoomOffset}`);
+    if (options.embed) ssr.push('inlineImages: true');
     const dark = options.scheme === 'dark';
     if (hasOverrides) ssr.push(`overrides: ${value}`);
     if (form === 'vue') {
@@ -466,4 +481,4 @@ export async function gzipBytes(value: string): Promise<number> {
 }
 
 /** A number of bytes as text, such as "12.3 KB". */
-export const formatBytes = (bytes: number) => bytes < 1000 ? `${bytes} B` : `${(bytes / 1000).toFixed(bytes < 100_000 ? 1 : 0)} KB`;
+export const formatBytes = (bytes: number) => bytes < 1000 ? `${bytes} B` : bytes < 1_000_000 ? `${(bytes / 1000).toFixed(bytes < 100_000 ? 1 : 0)} KB` : `${(bytes / 1_000_000).toFixed(bytes < 10_000_000 ? 2 : 1)} MB`;

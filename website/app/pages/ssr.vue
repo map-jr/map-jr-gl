@@ -16,7 +16,7 @@ import type {DropdownMenuItem} from '@nuxt/ui';
 import {
     bytesByLayer, changeKeys, codeOf, detailLevels, effective, firstViewDefault, formatBytes, gzipBytes, layersOf,
     layersOfWarnings, overridesOf, places, presetStyles, styleWithChanges, suggest, suggestedLevel, suggestedOffset, suggestionKinds, tileOffsets,
-    withDetail, zoomSteps, ignoring, type Change, type ChangeKey, type DetailLevel, type LayerInfo, type Suggestion, type SuggestionKind,
+    withDetail, zoomSteps, ignoring, linkedImages, keysOf, type Change, type ChangeKey, type DetailLevel, type LayerInfo, type Suggestion, type SuggestionKind,
 } from '~/utils/ssr-tune';
 
 useSeoMeta({title: 'Tune the first view', description: 'Tune the server render of a style: preview the first view, measure its size at many places and zooms, and copy the overrides to your map.'});
@@ -165,6 +165,8 @@ const height = ref(500);
 const tileZoomOffset = ref(0);
 // The first view without the 3D terrain of the style (`terrain: null`), while the map keeps it.
 const flat = ref(false);
+// The first view with its raster tiles, the images of `image` sources and the icon sheet embedded (`inlineImages`).
+const embed = ref(false);
 const hasTerrain = computed(() => {
     const terrain = (styleJson.value as {terrain?: {exaggeration?: unknown}} | undefined)?.terrain;
     return !!terrain && typeof terrain === 'object' && (terrain.exaggeration === undefined || Number(terrain.exaggeration) > 0);
@@ -190,7 +192,7 @@ const changes = ref<Record<string, Change>>({});
 const merged = computed(() => withDetail(layers.value, changes.value, detail.value));
 const overrides = computed(() => overridesOf(layers.value, merged.value));
 const changedCount = computed(() => Object.keys(overrides.value).length);
-const anyChange = computed(() => changedCount.value > 0 || tileZoomOffset.value > 0 || flat.value || ignored.value.size > 0);
+const anyChange = computed(() => changedCount.value > 0 || tileZoomOffset.value > 0 || flat.value || embed.value || ignored.value.size > 0);
 // The changes of the visitor alone, without those that undo `map-jr:ssr` of the style.
 const ownOverrides = computed(() => ignored.value.size ? overridesOf(layers.value.map(layer => layer.ignored ? {...layer, ignored: undefined} : layer), merged.value) : overrides.value);
 const changeSummary = computed(() => {
@@ -201,6 +203,7 @@ const changeSummary = computed(() => {
     if (own > 0) parts.push(`${own} ${own === 1 ? 'layer' : 'layers'}`);
     if (tileZoomOffset.value) parts.push(`tile zoom −${tileZoomOffset.value}`);
     if (flat.value) parts.push('flat');
+    if (embed.value) parts.push('images embedded');
     return parts.length === 1 && own > 0 ? `${parts[0]} changed` : parts.join(' · ') || 'No changes yet';
 });
 
@@ -229,6 +232,7 @@ function resetAll() {
     detail.value = 'style';
     tileZoomOffset.value = 0;
     flat.value = false;
+    embed.value = false;
 }
 function apply(list: Suggestion[]) {
     const all = {...changes.value};
@@ -243,7 +247,7 @@ const numberOf = (event: Event) => {
 // --- The renders -------------------------------------------------------------------------------------------------
 
 // `requests` counts the requests of the server for the render (the style, the TileJSON, the tiles and the sprite).
-type Render = {html: string; bytes: number; gzip: number; layers: Map<string, number>; requests: number; ms: number; warnings: string[]};
+type Render = {html: string; bytes: number; gzip: number; layers: Map<string, number>; links: string[]; requests: number; ms: number; warnings: string[]};
 const base = shallowRef<Render>();
 const mine = shallowRef<Render>();
 const rendering = ref(false);
@@ -252,7 +256,7 @@ const renderError = ref('');
 let server: typeof import('@map-jr/map-jr-gl/server') | undefined;
 // One render at a time: the page reads the warnings of a render from the console while it runs.
 let queue: Promise<unknown> = Promise.resolve();
-type RenderInput = {style: unknown; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; scheme: 'light' | 'dark'; flat?: boolean; overrides?: Record<string, Change>};
+type RenderInput = {style: unknown; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; scheme: 'light' | 'dark'; flat?: boolean; embed?: boolean; overrides?: Record<string, Change>};
 function render(options: RenderInput): Promise<Render> {
     const run = async () => {
         server ??= await import('@map-jr/map-jr-gl/server');
@@ -270,12 +274,13 @@ function render(options: RenderInput): Promise<Render> {
                 style: options.style, center: options.center, zoom: options.zoom, width: options.width, height: options.height,
                 colorScheme: options.scheme, tileZoomOffset: options.tileZoomOffset, overrides: options.overrides, fetch: counted,
                 ...options.flat ? {terrain: null} : {},
+                ...options.embed ? {inlineImages: true} : {},
                 // As the `ssr` prop of the Vue component renders it: the attribution in the look of the map, folded to a button up to
                 // 640 pixels, as the map folds it.
                 controls: [],
             });
             const ms = performance.now() - start;
-            return {html: result.html, bytes: new Blob([result.html]).size, gzip: await gzipBytes(result.html), layers: bytesByLayer(result.html).layers, requests, ms, warnings};
+            return {html: result.html, bytes: new Blob([result.html]).size, gzip: await gzipBytes(result.html), layers: bytesByLayer(result.html).layers, links: linkedImages(result.html), requests, ms, warnings};
         } finally {
             console.warn = warn;
         }
@@ -286,7 +291,7 @@ function render(options: RenderInput): Promise<Render> {
 }
 const viewOptions = (): RenderInput => ({
     style: styleInput.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value,
-    tileZoomOffset: tileZoomOffset.value, scheme: scheme.value, flat: flat.value,
+    tileZoomOffset: tileZoomOffset.value, scheme: scheme.value, flat: flat.value, embed: embed.value,
 });
 const withOverrides = (options: RenderInput, own: Record<string, Change>) => Object.keys(own).length ? {...options, overrides: own} : options;
 
@@ -297,6 +302,8 @@ const levelSizes = ref<(number | undefined)[]>([]);
 const offsetSizes = ref<({gzip: number; requests: number} | undefined)[]>([]);
 // The first view with the 3D terrain of the style and flat (`terrain: null`), with the other changes.
 const terrainSizes = ref<({gzip: number; requests: number; ms: number} | undefined)[]>([]);
+// The first view with linked images and with embedded images (`inlineImages`), with the other changes.
+const embedSizes = ref<({gzip: number; links: number; requests: number} | undefined)[]>([]);
 
 // A newer request replaces an older one: after each `await`, the page checks that its request is still the newest.
 let renderRequest = 0;
@@ -309,12 +316,12 @@ async function renderAll(baseToo: boolean) {
         const options = viewOptions();
         if (baseToo || !base.value) {
             // The style as it is: no overrides, and the tiles of the zoom of the render.
-            const result = await render({...options, tileZoomOffset: 0, flat: false});
+            const result = await render({...options, tileZoomOffset: 0, flat: false, embed: false});
             if (request !== renderRequest) return;
             base.value = result;
         }
         const own = overrides.value;
-        const result = Object.keys(own).length || options.tileZoomOffset || options.flat ? await render(withOverrides(options, own)) : base.value!;
+        const result = Object.keys(own).length || options.tileZoomOffset || options.flat || options.embed ? await render(withOverrides(options, own)) : base.value!;
         if (request !== renderRequest) return;
         mine.value = result;
         moving.value = false;
@@ -334,7 +341,7 @@ async function measureLevels(request: number) {
     levelSizes.value = [...sizes];
     for (const [index, level] of detailLevels.entries()) {
         const own = overridesOf(layers.value, withDetail(layers.value, changes.value, level.id));
-        const known = level.id === detail.value ? mine.value : !Object.keys(own).length && !options.tileZoomOffset && !options.flat ? base.value : undefined;
+        const known = level.id === detail.value ? mine.value : !Object.keys(own).length && !options.tileZoomOffset && !options.flat && !options.embed ? base.value : undefined;
         const result = known ?? await render(withOverrides(options, own));
         if (request !== renderRequest) return;
         sizes[index] = result.gzip;
@@ -344,13 +351,24 @@ async function measureLevels(request: number) {
     offsetSizes.value = [...offsets];
     for (const [index, offset] of tileOffsets.entries()) {
         const own = overrides.value;
-        const known = offset === options.tileZoomOffset ? mine.value : !Object.keys(own).length && !offset && !options.flat ? base.value : undefined;
+        const known = offset === options.tileZoomOffset ? mine.value : !Object.keys(own).length && !offset && !options.flat && !options.embed ? base.value : undefined;
         const result = known ?? await render(withOverrides({...options, tileZoomOffset: offset}, own));
         if (request !== renderRequest) return;
         offsets[index] = {gzip: result.gzip, requests: result.requests};
         offsetSizes.value = [...offsets];
     }
-    if (!hasTerrain.value) return;
+    if (hasTerrain.value) await measureTerrain(request, options);
+    if (request !== renderRequest || !mine.value?.links.length && !options.embed) return;
+    const embeds: ({gzip: number; links: number; requests: number} | undefined)[] = [undefined, undefined];
+    embedSizes.value = [...embeds];
+    for (const [index, value] of [false, true].entries()) {
+        const result = (value === !!options.embed ? mine.value : undefined) ?? await render(withOverrides({...options, embed: value}, overrides.value));
+        if (request !== renderRequest) return;
+        embeds[index] = {gzip: result.gzip, links: result.links.length, requests: result.requests};
+        embedSizes.value = [...embeds];
+    }
+}
+async function measureTerrain(request: number, options: RenderInput) {
     const flats: ({gzip: number; requests: number; ms: number} | undefined)[] = [undefined, undefined];
     terrainSizes.value = [...flats];
     for (const [index, value] of [false, true].entries()) {
@@ -376,11 +394,12 @@ const later = (baseToo: boolean) => {
     levelSizes.value = [];
     offsetSizes.value = [];
     terrainSizes.value = [];
+    embedSizes.value = [];
     timer = setTimeout(() => { const both = pendingBase; pendingBase = false; renderAll(both); }, 250);
 };
 // The style is not in this list: a new style loads first, and its layers start the render (the watch of `styleJson`).
 watch(() => [center.value[0], center.value[1], zoom.value, width.value, height.value, scheme.value], () => later(true));
-watch([tileZoomOffset, flat], () => later(false));
+watch([tileZoomOffset, flat, embed], () => later(false));
 // A link with "ignore=all" ignores `map-jr:ssr` of every layer of the style, which is known once the style loads.
 let ignoreAllOnLoad = false;
 watch(styleJson, () => {
@@ -493,9 +512,9 @@ async function checkEveryPlace() {
     for (const [index, place] of places.entries()) {
         const options = {...viewOptions(), center: [...place.center] as [number, number], zoom: place.zoom};
         try {
-            const before = await render({...options, tileZoomOffset: 0, flat: false});
+            const before = await render({...options, tileZoomOffset: 0, flat: false, embed: false});
             if (request !== surveyRequest) return;
-            const after = Object.keys(overrides.value).length || options.tileZoomOffset || options.flat ? await render(withOverrides(options, overrides.value)) : before;
+            const after = Object.keys(overrides.value).length || options.tileZoomOffset || options.flat || options.embed ? await render(withOverrides(options, overrides.value)) : before;
             if (request !== surveyRequest) return;
             survey.value[index] = {before: before.gzip, after: after.gzip};
         } catch (error) {
@@ -542,7 +561,7 @@ const codeOverrides = computed(() => {
     return ignoresAll.value && !Object.keys(ownOverrides.value).length ? false : overrides.value;
 });
 const code = computed(() => {
-    const options = {style: pasted.value ? 'https://example.com/your-style.json' : styleUrl.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value, tileZoomOffset: tileZoomOffset.value, overrides: codeOverrides.value, detail: detail.value, scheme: scheme.value, flat: flat.value};
+    const options = {style: pasted.value ? 'https://example.com/your-style.json' : styleUrl.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value, tileZoomOffset: tileZoomOffset.value, overrides: codeOverrides.value, detail: detail.value, scheme: scheme.value, flat: flat.value, embed: embed.value};
     if (form.value === 'style') {
         const entries = Object.entries(overrides.value);
         if (!entries.length) return '// No changes yet. Each changed layer gets "map-jr:ssr" in its metadata.';
@@ -606,6 +625,7 @@ async function writeAddress() {
     if (width.value !== 800 || height.value !== 500) params.set('size', `${width.value}x${height.value}`);
     if (tileZoomOffset.value) params.set('offset', String(tileZoomOffset.value));
     if (flat.value) params.set('terrain', 'flat');
+    if (embed.value) params.set('images', 'embed');
     if (scheme.value === 'dark') params.set('scheme', 'dark');
     if (detail.value !== 'style') params.set('detail', detail.value);
     if (Object.keys(changes.value).length) params.set('changes', await pack(JSON.stringify(changes.value)));
@@ -613,7 +633,7 @@ async function writeAddress() {
     else if (ignored.value.size) params.set('ignore', await pack(JSON.stringify([...ignored.value])));
     history.replaceState(history.state, '', '#' + params.toString().replace(/%2F/g, '/').replace(/%3A/g, ':'));
 }
-watch([styleUrl, center, zoom, width, height, tileZoomOffset, flat, scheme, detail, changes, ignored], () => {
+watch([styleUrl, center, zoom, width, height, tileZoomOffset, flat, embed, scheme, detail, changes, ignored], () => {
     clearTimeout(addressTimer);
     addressTimer = setTimeout(writeAddress, 600);
 }, {deep: true});
@@ -632,6 +652,7 @@ async function readAddress() {
     const offset = Number(params.get('offset'));
     if ([1, 2, 3].includes(offset)) tileZoomOffset.value = offset;
     if (params.get('terrain') === 'flat') flat.value = true;
+    if (params.get('images') === 'embed') embed.value = true;
     if (params.get('scheme') === 'dark') scheme.value = 'dark';
     const level = detailLevels.find(item => item.id === params.get('detail'));
     if (level) detail.value = level.id;
@@ -749,7 +770,7 @@ onBeforeUnmount(() => {
             <span v-else class="figure-text rounded-sm bg-warning/15 px-1.5 text-sm text-warning">{{ saved > -1 ? `+${Math.round(-saved * 100)}%` : `${(1 - saved).toFixed(1)}×` }}</span>
           </template>
         </div>
-        <span class="hidden text-xs text-dimmed sm:inline">{{ mine ? `${formatBytes(mine.bytes)} raw · ${mine.requests} requests · ${Math.round(mine.ms)} ms` : '' }}</span>
+        <span class="hidden text-xs text-dimmed sm:inline">{{ mine ? `${formatBytes(mine.bytes)} raw · ${mine.requests} requests · ${Math.round(mine.ms)} ms` : '' }}<template v-if="mine?.links.length"> · <span class="underline decoration-dotted" :title="`The browser loads ${mine.links.length} linked ${mine.links.length === 1 ? 'image' : 'images'} after the HTML: raster tiles and the icon sheet, which the map loads too. Their bytes are not in the size.`">{{ mine.links.length }} linked {{ mine.links.length === 1 ? 'image' : 'images' }}</span></template></span>
         <UIcon v-if="rendering" name="i-lucide-loader-circle" class="size-4 animate-spin text-dimmed" aria-label="Rendering" />
         <div class="ms-auto flex rounded-sm border border-muted p-0.5" role="group" aria-label="What the preview shows">
           <button
@@ -913,6 +934,23 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="flat" class="mt-2 text-xs text-dimmed"><code>terrain: null</code> of <code>renderFirstView</code>. The <code>ssr</code> prop has no such option yet (#3569).</p>
           </template>
+          <template v-if="embed || mine?.links.length">
+            <h3 class="mt-5 text-sm font-semibold text-highlighted">Linked images</h3>
+            <p class="mb-3 text-xs text-muted">The first view links its raster tiles and the icon sheet by URL, and the browser loads them after the HTML, as the map does. Embedded, they are in the HTML, which needs no more requests but is larger.</p>
+            <div class="grid grid-cols-2 gap-1" role="radiogroup" aria-label="Linked or embedded images">
+              <button
+                v-for="(value, index) in [false, true]" :key="String(value)" type="button" role="radio" :aria-checked="embed === value"
+                class="rounded-sm border px-1 py-2 text-center transition-colors"
+                :class="embed === value ? 'border-primary bg-primary/10' : 'border-muted hover:border-accented'"
+                @click="embed = value"
+              >
+                <span class="block text-sm font-medium text-highlighted">{{ value ? 'Embedded' : 'Linked' }}</span>
+                <span class="figure-text block text-xs text-muted">{{ embedSizes[index] ? formatBytes(embedSizes[index]!.gzip) : '…' }}</span>
+                <span class="figure-text block text-[11px] text-dimmed">{{ embedSizes[index] ? `${embedSizes[index]!.links} linked ${embedSizes[index]!.links === 1 ? 'image' : 'images'}` : '' }}</span>
+              </button>
+            </div>
+            <p class="mt-2 text-xs text-dimmed"><code>inlineImages: {{ embed }}</code></p>
+          </template>
         </div>
 
         <!-- 3. Layers -->
@@ -968,7 +1006,7 @@ onBeforeUnmount(() => {
                   {{ row.layer.type }}<template v-if="row.layer.sourceLayer"> · source layer <code class="bg-transparent p-0">{{ row.layer.sourceLayer }}</code></template><template v-if="row.styled"> · the style sets <code class="bg-transparent p-0">{{ JSON.stringify(row.layer.style) }}</code></template><template v-if="row.layer.ignored"> · the page ignores <code class="bg-transparent p-0">{{ JSON.stringify(row.layer.ignored) }}</code> of the style</template>
                 </p>
                 <div class="grid grid-cols-3 gap-2">
-                  <label v-for="key in (['minzoom', 'simplify', 'minSize'] as const)" :key="key" class="space-y-1">
+                  <label v-for="key in keysOf(row.layer.type)" :key="key" class="space-y-1">
                     <span class="block text-xs text-muted">{{ fieldLabels[key] }}</span>
                     <input
                       type="number" inputmode="decimal" min="0" max="200" step="any" :value="changes[row.layer.id]?.[key] ?? ''" :placeholder="placeholder(row.layer, key)"
