@@ -1,5 +1,5 @@
 import {heightsChanged} from '../geo/geo.ts';
-import {EXTENT, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {aboveSeaLevel, EXTENT, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, sizeT, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
@@ -2614,16 +2614,3 @@ export class Engine {
     }
 }
 
-/**
- * Keeps the camera at or above sea level, as `_raiseCameraByPitchAndZoom` of MapLibre GL JS does without terrain (#1851):
- * a camera under altitude 0 (a pitch above 90, or a center below 0) rises to it over the same point, and the pitch and
- * the zoom are solved again with the same center. MapLibre GL JS does this on every camera update, during a gesture or
- * an animation too.
- */
-function aboveSeaLevel(tr: Transform) {
-    const ppm = tr.pixelsPerMetre, d = tr.cameraDistance, p = tr.pitch * Math.PI / 180;
-    if (d * Math.cos(p) / ppm + tr.elevation >= 0) return;
-    const across = d * Math.sin(p) / ppm, up = -tr.elevation;
-    tr.pitch = Math.atan2(across, up) * 180 / Math.PI;
-    tr.zoom = Math.max(tr.minZoom, tr.zoom + Math.log2(d / ppm / Math.hypot(across, up)));
-}
