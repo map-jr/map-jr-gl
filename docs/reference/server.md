@@ -324,8 +324,30 @@ smallest triangle goes first. A spike or a zigzag is a thin triangle, so it goes
 The first and the last point of each ring and line stay. With a `simplify` of 0 or less, only a vertex that rounds to
 the same point of the grid of [`precision`](#precision) as the one before it goes.
 
-`minSize` tests each piece of a line on its own, and the tiles cut a road into many short pieces. A value of more
-than a few pixels on a line layer leaves gaps in the roads.
+Before `minSize` and `simplify`, the lines of one tile and one layer that have the same paint and share an end point
+are joined into one line, and a line is reversed where that makes the ends meet. Where more than two lines meet, the
+line goes on along the one that turns least. `minSize` then tests each joined line, so the short pieces of a long road
+stay.
+
+Lines are joined in a view without pitch and in a first view (`renderFirstView`, `renderElement` and the `ssr` prop),
+also with pitch. Some lines are not joined:
+
+- `renderToSVG` and `renderToImage` with `pitch` draw each line in pieces of their own width, and they join no lines.
+- A line with `line-dasharray`, `line-offset` or `line-gradient` is not joined, because the map starts the dashes, the
+  offset and the gradient again for each line.
+- A line of round caps and round joins is joined at a turn of up to 90°. A sharper turn is not joined, so two equal
+  lines, or a line that goes back along another, stay two lines.
+- With another `line-cap` or `line-join`, two lines are joined only where the outline of the join is at most half a
+  pixel from that of the two caps that the map draws, so at a slight turn. With butt caps and a width of 4 pixels, that
+  is a turn of up to 14°. Where the width depends on the feature, the turn is that of a width of 16 pixels (3.6° with
+  butt caps).
+- The line layers of one source, source layer and `filter` are joined as the strictest of them allows, so that a
+  casing and the line above it keep one shared path. When one of them is dashed, none of them is joined. Only the
+  layers that the render draws count: a layer with `visibility: "none"`, one outside its `minzoom` and `maxzoom`, and
+  one that `overrides` hides do not.
+- At a point where more than eight lines end, no line is joined.
+- Lines of two tiles are not joined. A road that crosses the edge of a tile is two lines there, and a `minSize` of more
+  than a few pixels can leave out a short piece at the edge of a tile.
 
 ### `tileZoomOffset`
 
