@@ -60,7 +60,7 @@ export type Command =
     | {type: 'now'; at: number | null}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
         /** The data of the GeoJSON sources that are new or changed since the last style (the sources in `style` carry no data). */ data?: Record<string, unknown>;
-        /** A whole new style (`setStyle` without `diff`): its paint values do not transition from the style before. */ instant?: boolean}
+        /** A whole new style (`setStyle` without `diff`): its paint values do not transition from the style before. */ instant?: boolean; /** The number of the change that the page resolved: `imagemissing` carries the number of the style that it asked for (#3290). */ turn?: number}
     /**
      * The images that are SVG templates: the slots of each one by name. `changed` has the names whose template is new,
      * other or gone: their variants are dropped and asked for again. `rebuild`: the slots are different, so tiles are built again.
@@ -137,7 +137,7 @@ export type EngineEvent =
     | {type: 'resized'; width: number; height: number; dpr: number; /** The size of the drawing buffer, which the browser can clamp (#950). */ buffer: [number, number]}
     | {type: 'result'; id: number; value?: unknown; error?: string}
     /** `later`: a name after the first of a `coalesce` of images, which the page gives when it is an image of the style (#2827). */
-    | {type: 'imagemissing'; name: string; later?: boolean}
+    | {type: 'imagemissing'; name: string; later?: boolean; turn?: number}
     | {type: 'error'; message: string; source?: string; /** The projection of `addProjection` whose GLSL does not compile: the page forgets it too. */ flat?: string; /** For a failed request: its HTTP status (0 when it got no response) and URL. */ status?: number; url?: string; /** A glyph file that failed: the compat entry warns instead of firing `error` (#2951). */ glyphs?: boolean}
     /** After `tileReport`: a step of a tile (`req`, `ans`, `up`, `miss`, `fail`, `drop`, `rebuild`), or, with `kind` `frame`, the tile slots of the view in a frame. `t`: the engine's clock, in ms. */
     | {type: 'tile'; key: string | string[]; kind: string; t: number; error?: string}
@@ -672,11 +672,11 @@ export class Engine {
         this.most.set(gl, r);
         return gl;
     }
-    private upload(tile: TileGL, wanted: () => boolean): Promise<GLTile> {
+    private upload(tile: TileGL, wanted: () => boolean, outdated?: () => boolean): Promise<GLTile> {
         let bytes = 0;
         for (const b of Object.values(tile.layers)) for (const v of Object.values(b)) if (ArrayBuffer.isView(v)) bytes += v.byteLength;
         // (A tile that is no longer wanted when its turn comes is not sent.)
-        return this.paced(bytes, () => wanted() ? this.sized(tile, this.renderer.createTile(tile)) : emptyTile());
+        return this.paced(bytes, () => { if (!wanted()) return emptyTile(); this.quiet = !!outdated?.(); try { return this.sized(tile, this.renderer.createTile(tile)); } finally { this.quiet = false; } });
     }
     /**
      * Does a piece of GPU upload work in its turn, so that one frame never has too much of it. `drop` frees what the
@@ -834,6 +834,8 @@ export class Engine {
      */
     /** The sources with `encoding: 'custom'` whose factors got the message of `setStyle`. */
     private toldEncoding = new Set<string>();
+    /** The `turn` of the last whole style that the page sent (see `imagemissing`). */
+    private styleTurn?: number;
 
     private setStyle(style: ResolvedStyle, reload: boolean, data?: Record<string, unknown>, instant?: boolean) {
         // (A new style can have an image that the style before did not have: the engine asks the page again, #628.)
@@ -1087,6 +1089,10 @@ export class Engine {
     private imageOf(name: string) {
         return this.images.get(name) ?? (this.sprite && Object.hasOwn(this.sprite.icons, name) && !this.style?.own?.includes(name) ? this.sprite.icons[name] : undefined);
     }
+    /** The images that the engine looks up are not asked for (see `refreshIcons`). */
+    private quiet = false;
+    /** A tile that was built for the rules before the present ones, or waits for a build: its icons name the images of the style before. */
+    private outdated = (key: string, t: TileState, building = false) => !!(t.stale || t.stateStale || !building && t.rebuilding) || t.rules !== this.sourceSigs.get(key.slice(0, key.lastIndexOf('|')))?.[1];
     private icon = (name: string) => {
         // (One name that the map has: the placement asks this for each label in each frame of a moving map, and the steps
         // below make lists and functions, #3380. They find the same image and ask for nothing.)
@@ -1104,9 +1110,9 @@ export class Engine {
         // one that is drawn, and with none drawn the names after the first. The page gives an image of the style for them
         // and fires no `styleimagemissing`, as MapLibre GL JS asks only for the name that it draws; #2827.)
         const k = all.indexOf(name);
-        if (this.sprite || !this.spriteUrl) all.forEach((n, i) => {
+        if (!this.quiet && (this.sprite || !this.spriteUrl)) all.forEach((n, i) => {
             const loud = !found && i === k, key = loud ? n : IMAGE_OR + n;
-            if ((loud || (i < k || !found && !k) && i !== k && !have(n)) && !this.missing.has(key)) { this.missing.add(key); this.emit({type: 'imagemissing', name: n, later: !loud}); }
+            if ((loud || (i < k || !found && !k) && i !== k && !have(n)) && !this.missing.has(key)) { this.missing.add(key); this.emit({type: 'imagemissing', name: n, later: !loud, turn: this.styleTurn}); }
         });
         return found;
     };
@@ -1252,6 +1258,7 @@ export class Engine {
                 // "__proto__" is a key like any other only in an object without one, #3577.)
                 this.versions = Object.setPrototypeOf(c.versions ?? {}, null);
                 Object.setPrototypeOf(c.style.sources, null);
+                if (c.reload) this.styleTurn = c.turn;
                 this.setStyle(c.style, c.reload, c.data ?? {}, c.instant);
                 // The tiles that the changed style needs are asked for now, not in the next frame: a page can show a
                 // layer for a moment only (to load one layer after another), and a frame can come later than that.
@@ -1611,7 +1618,7 @@ export class Engine {
         else if (isGeometrySource(src)) {
             const backend = this.backends[t.backend = src.type === 'geojson' ? this.geoHome(source) : this.nextBackend++ % this.backends.length], req = this.nextReq++;
             t.cancel = () => backend.cancel(req);
-            load = backend.load(this.build(req, source, id, t)).then(tile => (t.built = true, t.expires = tile.expires, t.etag = tile.etag, t.missing = src.sparse && tile.empty, tile.fault && this.emit({type: 'error', message: tile.fault, source}), this.tapTile(key, 'ans'), t.used < 0 || this.askImages(tile), this.upload(tile, () => this.tiles.get(key) === t)));
+            load = backend.load(this.build(req, source, id, t)).then(tile => (t.built = true, t.expires = tile.expires, t.etag = tile.etag, t.missing = src.sparse && tile.empty, tile.fault && this.emit({type: 'error', message: tile.fault, source}), this.tapTile(key, 'ans'), t.used < 0 || this.outdated(key, t) || this.askImages(tile), this.upload(tile, () => this.tiles.get(key) === t, () => this.outdated(key, t))));
         } else {
             // Elevation tiles are decoded in a tile worker, which also reads the heights that 3D terrain needs: this thread
             // only sends the finished pixels to the GPU. (Reading pixels back here made the map hitch as tiles arrived.)
@@ -1834,7 +1841,8 @@ export class Engine {
                 // where the reload of the tile loads from the server first, #2936).
                 if (fresh && t.from) { if (src.sparse && tile.empty) return st.expires = this.tiles.get(source + '|' + t.from.join('/'))?.expires, null; t.from = undefined; }
                 t.missing = src.sparse && tile.empty;
-                return this.sized(tile, this.renderer.createTile(tile));
+                this.quiet = !!(t.stale || t.stateStale);
+                try { return this.sized(tile, this.renderer.createTile(tile)); } finally { this.quiet = false; }
             })
         ).then(gl => {
             t.rebuilding = false;
@@ -2432,7 +2440,9 @@ export class Engine {
             // complete picture, and a wait of a tenth of a second would hold up `idle` (#628).)
             if (!this.wentIdle || now - this.iconsLast >= 100 || now - this.iconsSince >= 1000) {
                 this.iconsDone = this.iconsRev; this.iconsSince = 0;
-                for (const t of this.tiles.values()) if (t.gl?.icons) this.renderer.refreshIcons(t.gl, this.iconsAll);
+                // (A tile that waits for its rebuild has icons of the style before: they ask for no image, #3290.)
+                for (const [key, t] of this.tiles) if (t.gl?.icons) { this.quiet = this.outdated(key, t); this.renderer.refreshIcons(t.gl, this.iconsAll); }
+                this.quiet = false;
                 this.iconsAll = false;
             }
         }
@@ -2595,7 +2605,7 @@ export class Engine {
             for (const it of items.get(L.source!) ?? []) {
                 const b = it.tile.icons?.[L.id]?.src;
                 if (!b?.avoid) continue;
-                const images = b.names.map(this.icon), t = sizeT(L.p.iconSize, it.tile.z ?? it.id.z, zoom), pad = L.p.iconPadding.eval(zoom), fixed = L.p.iconSize.dd ? 1 : L.p.iconSize.eval(zoom), turn = L.p.iconRotate.dd ? 0 : L.p.iconRotate.eval(zoom) * Math.PI / 180;
+                const key = L.source + '|' + it.id.key, old = this.tiles.get(key), images = b.names.map(n => { this.quiet = !old || this.outdated(key, old); try { return this.icon(n); } finally { this.quiet = false; } }), t = sizeT(L.p.iconSize, it.tile.z ?? it.id.z, zoom), pad = L.p.iconPadding.eval(zoom), fixed = L.p.iconSize.dd ? 1 : L.p.iconSize.eval(zoom), turn = L.p.iconRotate.dd ? 0 : L.p.iconRotate.eval(zoom) * Math.PI / 180;
                 for (let i = 0; i < b.name.length; i++) {
                     const m = images[b.name[i]], x = b.pos[i * 2], y = b.pos[i * 2 + 1];
                     if (!m || x < it.clip[0] || y < it.clip[1] || x >= it.clip[2] || y >= it.clip[3]) continue;
