@@ -2397,6 +2397,14 @@ patch(): the description has no "style". Do not set "style" to undefined.
 <where>: <reason> The map draws it, but MapLibre GL JS rejects the style. Write ["zoom"] only as the input of one ["step", ["zoom"], ...] or ["interpolate", ..., ["zoom"], ...] at the top of the expression (or as the result of a top-level "let", or as one argument of a top-level "coalesce"), and put the other parts in its outputs.
 ```
 
+## E3557
+
+`Error` `Server renderer`
+
+```text
+server render: "<option name>" is <given>, which is not a finite number. Pass <example>.
+```
+
 ## E1258
 
 `Warning` `Main API` `Development build only`

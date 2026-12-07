@@ -335,7 +335,12 @@ export class Transform {
     set(center: LngLatLike | undefined, zoom?: number, bearing?: number, pitch?: number, roll?: number) {
         if (pitch !== undefined) this.pitch = clamp(pitch, this.minPitch, Math.min(MAX_PITCH, this.maxPitch));
         const lat0 = this.lat;
-        if (center) [this.lng, this.lat] = toLngLat(center);
+        if (center) {
+            [this.lng, this.lat] = toLngLat(center);
+            // A longitude of many worlds keeps no fraction of a degree, and the tile cover would never reach its end (#3557). The
+            // same place in the first world is the same view, and a longitude within a million degrees stays as it is given.
+            if (Math.abs(this.lng) > 1e6) this.lng = ((this.lng + 180) % 360 + 360) % 360 - 180;
+        }
         // On the globe a new center without a zoom keeps the size of the globe on the screen, and the zoom changes
         // with the latitude instead, as in MapLibre GL JS. (`constrain` applies the floor of the zoom after it has kept
         // a flat world in view, which can move the center back and the zoom with it; #2816.)
