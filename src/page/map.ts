@@ -2577,7 +2577,7 @@ export class Map {
         // Touch gestures, matching MapLibre's set: one-finger pan, pinch to zoom and (past a threshold) rotate,
         // two fingers moving vertically together to tilt, double-tap to zoom in, two-finger tap to zoom out, and
         // double-tap-then-drag to zoom with one hand.
-        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; zooming?: boolean; startDist?: number; minDist?: number; seen?: Set<number>; moveDist?: number; moveAngle?: number; lastDist?: number; lastAngle?: number; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean} | null = null;
+        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; zooming?: boolean; startDist?: number; minDist?: number; seen?: Set<number>; moveDist?: number; moveAngle?: number; lastDist?: number; lastAngle?: number; tm?: number[]; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean} | null = null;
         let lastTap = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
         // With `cooperativeGestures`, a touch that stays one finger is blocked and reported (the hint). The report waits
         // 150 ms from the first finger, because a hand puts its two fingers down one after the other (iOS, #1687), and a
@@ -2675,7 +2675,7 @@ export class Map {
                 g.travel += Math.abs(dx) + Math.abs(dy);
                 // (The move that crosses a threshold applies the change of the whole touch move, which arrives as one event for
                 // each finger here: `moveDist` and `moveAngle` are where the fingers were before the first of those events.)
-                if ((g.seen ??= new Set()).has(e.pointerId) || !g.seen.size) { g.seen.clear(); g.moveDist = g.lastDist ?? g.dist; g.moveAngle = g.lastAngle ?? g.angle; }
+                if ((g.seen ??= new Set()).has(e.pointerId) || !g.seen.size) { g.seen.clear(); g.moveDist = g.lastDist ?? g.dist; g.moveAngle = g.lastAngle ?? g.angle; g.tm = [1, 0, 0, 0, 0, 0]; }
                 g.seen.add(e.pointerId);
                 // Decide what the gesture is once both fingers have moved (events arrive one finger at a time).
                 const moved2 = (k: 0 | 1) => Math.hypot((k ? f.b : f.a).x - g.start[k].x, (k ? f.b : f.a).y - g.start[k].y);
@@ -2713,7 +2713,16 @@ export class Map {
                     // move of the second finger brings the center back (#2810).
                     this.touchZoomRotate.active = true; this.dragPan.active = this.dragPan.isEnabled();
                     g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
-                    if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) this.post({type: 'pan', dx: f.mid.x - g.mid.x, dy: f.mid.y - g.mid.y, x: f.mid.x, y: f.mid.y});
+                    // (MapLibre GL JS applies a touch move once, around the center of both fingers where they are now. Here the
+                    // fingers of one touch move arrive one at a time, and the zoom and the turn of the first go around a center
+                    // that only one finger has moved. `tm` is the change of the screen that the events of this touch move have
+                    // applied so far (x → A·x + B, with A and B complex, and the pan that MapLibre GL JS would apply): the pan of
+                    // each event puts the point that MapLibre GL JS keeps under the center of the fingers, so that a pinch or a
+                    // turn around the center of the map does not move it; #3547.)
+                    const t = g.tm!, zoomed = pinchZ;
+                    if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) { t[4] += f.mid.x - g.mid.x; t[5] += f.mid.y - g.mid.y; }
+                    const ax = f.mid.x - t[4], ay = f.mid.y - t[5], dx = f.mid.x - (t[0] * ax - t[1] * ay + t[2]), dy = f.mid.y - (t[1] * ax + t[0] * ay + t[3]);
+                    if (g.panning || Math.abs(dx) + Math.abs(dy) > 1e-6) this.post({type: 'pan', dx, dy, x: f.mid.x, y: f.mid.y});
                     // (As in MapLibre GL JS, each axis starts once its own threshold is crossed, measured from the start of the
                     // gesture: 0.1 zoom levels for the zoom, and 25 px of arc at the smallest distance of the fingers for the turn.
                     // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
@@ -2728,7 +2737,10 @@ export class Map {
                         total = Math.atan2(Math.sin(total), Math.cos(total));
                         g.rotating = Math.abs(total) * g.minDist / 2 >= 25;
                     }
-                    if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; }
+                    if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; } else turn = 0;
+                    // (A' = k·A and B' = mid + k·(B + pan − mid), with k the zoom and the turn of this event as a complex factor.)
+                    const s = 2 ** (pinchZ - zoomed), kr = s * Math.cos(turn), ki = s * Math.sin(turn), bx = t[2] + dx - f.mid.x, by = t[3] + dy - f.mid.y;
+                    [t[0], t[1], t[2], t[3]] = [kr * t[0] - ki * t[1], ki * t[0] + kr * t[1], f.mid.x + kr * bx - ki * by, f.mid.y + ki * bx + kr * by];
                 }
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }

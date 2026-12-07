@@ -238,13 +238,18 @@ export default async function cameraEvents({page, mode}) {
                     await page.waitForTimeout(400);
                     await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
                     await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getBearing(), m.getZoom()]); if (m.isMoving() || s !== window.slowSeen) { window.slowSeen = s; window.slowQuiet = performance.now(); } return performance.now() - window.slowQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
-                    return page.evaluate(() => { const m = window.gestureMap, out = {bearing: m.getBearing(), zoom: m.getZoom(), zoomEvents: window.zoomEvents}; m.getContainer().remove(); m.remove(); return out; });
+                    return page.evaluate(() => { const m = window.gestureMap, c = m.project([10, 45]), out = {bearing: m.getBearing(), zoom: m.getZoom(), zoomEvents: window.zoomEvents, slip: Math.hypot(c.x - 200, c.y - 200)}; m.getContainer().remove(); m.remove(); return out; });
                 };
                 const near = (a, b, tol) => Math.abs(a - b) <= tol;
                 const ours = await slow('ours', 20, 4, 0).catch(e => ({error: String(e)})), ml = await slow('ml', 20, 4, 0).catch(e => ({error: String(e)}));
                 check(`[${mode}] a pure pinch turn of 20 steps of 4 degrees turns as far as in MapLibre GL JS and fires no zoom event (#2679, #2680)`, near(ours.bearing, ml.bearing, 0.5) && Math.abs(ml.bearing) > 40 && ours.zoomEvents === ml.zoomEvents && ours.zoom === ml.zoom, JSON.stringify({ours, ml}));
                 const z = await slow('ours', 20, 0, 0.012).catch(e => ({error: String(e)})), zml = await slow('ml', 20, 0, 0.012).catch(e => ({error: String(e)}));
                 check(`[${mode}] a slow pinch zoom of 20 steps of 1.2 percent starts at 0.1 zoom levels and ends at the zoom of MapLibre GL JS (#2680)`, near(z.zoom, zml.zoom, 0.01) && zml.zoom > 4.2 && near(z.bearing, 0, 0.01) && near(zml.bearing, 0, 0.01), JSON.stringify({z, zml}));
+                // A pinch and a turn around the center of the map keep the center where it is, as MapLibre GL JS does (`slip` is
+                // 0 there): the fingers of one touch move arrive one at a time here, and the first of them must not move it (#3547).
+                // (The check does not ask for the `slip` of MapLibre GL JS: in some runs Chromium splits its touch move too.)
+                const zt = await slow('ours', 20, 3, 0.03).catch(e => ({error: String(e)})), ztml = await slow('ml', 20, 3, 0.03).catch(e => ({error: String(e)}));
+                check(`[${mode}] a pinch and a pure turn around the center of the map keep the center within 0.5 px, as in MapLibre GL JS (#3547)`, ours.slip < 0.5 && zt.slip < 0.5 && zt.zoom > 4.5 && Math.abs(zt.bearing) > 30 && near(zt.zoom, ztml.zoom, 0.01) && near(zt.bearing, ztml.bearing, 0.5), JSON.stringify({turn: [ours.slip, ml.slip], pinch: {zt, ztml}}));
             }
             {
                 const fast = await flick(0, 5, false).catch(e => ({error: String(e)})), still = await flick(0, 5, true).catch(e => ({error: String(e)}));
