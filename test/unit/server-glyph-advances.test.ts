@@ -160,11 +160,15 @@ test('a render that needs more than 32 glyph files requests 32 and warns once (#
     } finally { console.warn = warn; }
 });
 
-test('an empty or truncated glyph file is a failure: it warns, keeps the estimate and is not cached (#3689)', async () => {
+test('an empty or truncated glyph file, or one with no glyph of its range, is a failure: it warns, keeps the estimate and is not cached (#3689)', async () => {
     const text = 'Market Street', file = glyphFile([...text].map(c => c.charCodeAt(0)), () => 15), warned: string[] = [], warn = console.warn;
     console.warn = (m: string) => warned.push(m);
     try {
-        for (const [name, body] of [['empty', new Uint8Array(0)], ['truncated', file.subarray(0, file.length >> 1)], ['cut at 10 bytes', file.subarray(0, 10)]] as const) {
+        const codes = [...text].map(c => c.charCodeAt(0));
+        for (const [name, body] of [
+            ['empty', new Uint8Array(0)], ['truncated', file.subarray(0, file.length >> 1)], ['cut at 10 bytes', file.subarray(0, 10)],
+            ['empty font stack', new Uint8Array([10, 0])], ['other range', glyphFile(codes.map(c => c + 256), () => 15)], ['ids past 65535', glyphFile(codes.map(c => c + 65536), () => 15)],
+        ] as const) {
             let calls = 0;
             const fetch = (async () => new Response(calls++ ? file : body)) as typeof globalThis.fetch, host = `glyphs-${name.replace(/ /g, '-')}.test`;
             const a = await renderToSVG({style: style(host, text), ...view, fetch});

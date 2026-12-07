@@ -932,9 +932,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             const res = await request('glyphs')(url, undefined, GLYPH_BYTES), bytes = new Uint8Array(await res.arrayBuffer()), advances: number[] = [];
             // (Only the glyphs of the range of the file: the map reads no other. An advance above 255 px at 24 px makes the file a failure:
             // no font has one, and a label of such widths would take the placement seconds or more.)
-            for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) {
+            const all = readGlyphs(bytes, true);
+            for (const [code, g] of all) if (code >> 8 === f[1]) {
                 if (!((advances[code & 255] = g[7] ?? 0) < 256)) throw Error(`the advance of a glyph is ${g[7]}, more than 255`);
             }
+            // (A file of a font with no glyph in the range has a font stack with no glyph. A file with glyphs of other ranges only is
+            // another file.)
+            if (all.size && !advances.length) throw Error('the file has no glyph of its range');
             f[2] = advances;
             // (A response that the request of the other color scheme of `renderFirstView` gave has no `urls`, and is not cached again.)
             if (res.urls) { glyphs.delete(url); glyphs.set(url, [advances, res.urls]); }
