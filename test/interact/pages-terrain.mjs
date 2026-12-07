@@ -14,7 +14,7 @@ export default async function pagesTerrain() {
         await page.close();
         if (!has) {
             const reason = 'no OffscreenCanvas in the page or in workers';
-            for (const name of ['the camera above the ground (#1480, #1486, #1489)', 'getBounds at a high pitch (#898)']) skip(`[main] 3D terrain: ${name}`, reason);
+            for (const name of ['the camera above the ground (#1480, #1486, #1489)', 'the near plane with a roll (#3549)', 'getBounds at a high pitch (#898)']) skip(`[main] 3D terrain: ${name}`, reason);
             for (const mode of renderers) for (const name of ['a building in the buffer of a tile (#2287)', 'the ground past the edge of an elevation tile (#2319)', 'the walls of a building on a slope (#2341)', 'idle and the tiles of the ground pictures (#1493)', 'the center at the first idle (#3056)']) skip(`[${mode}] 3D terrain: ${name}`, reason);
             return;
         }
@@ -80,6 +80,50 @@ export default async function pagesTerrain() {
             const cone = await snap();
             check('[main] 3D terrain: jumpTo with the camera inside a cone solves the pitch and the zoom as MapLibre GL JS does (64.349, 12.9003; #1486)', Math.abs(cone[0] - 12.9003) < 0.05 && Math.abs(cone[1] - 64.349) < 1, JSON.stringify(cone));
         } catch (e) { check('[main] 3D terrain: the checks of the camera above the ground ran (#1480)', false, String(e.message).split('\n')[0]); }
+        await page.close();
+    }
+    // 3D terrain: the near clipping plane turns with the roll (#3549). A wall 416 m high stands from 20 to 400 m in front
+    // of a camera at zoom 15 and pitch 80, which is 435 m above the ground. At a roll of 0 the lowest points of the near
+    // plane are at 418 m and the camera stays; at a roll of 30 a corner of the plane is at 413 m and the camera rises.
+    // MapLibre GL JS 6.20 gives the same (pitch 80, and 79.925 at the roll of 30, with the elevation tiles loaded).
+    {
+        const page = await browser.newPage({viewport: {width: 1000, height: 800}});
+        await page.goto(origin + '/?renderer=main&nomarkers');
+        await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
+        try {
+            const pitches = await page.evaluate(async () => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+                const Z = 15, P = 80, h = 700, H = 416, ppm = 512 * 2 ** Z / 40075016.686;
+                const camLat = -1.5 * h * Math.sin(P * Math.PI / 180) / ppm / 111319.49;
+                const latAt = (z, y, j) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + j / 256) / 2 ** z))) * 180 / Math.PI;
+                const wall = lat => { const m = (lat - camLat) * 111319.49; return m > 20 && m < 400 ? H : 0; };
+                mod.addProtocol('dem3549', async request => {
+                    const [z, , y] = request.url.split('://')[1].split('/').map(Number), c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
+                    for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
+                        const q = Math.round((wall(latAt(z, y, j + 0.5)) + 32768) * 256), k = (j * 256 + i) * 4;
+                        img.data[k] = q >> 16; img.data[k + 1] = (q >> 8) & 255; img.data[k + 2] = q & 255; img.data[k + 3] = 255;
+                    }
+                    g.putImageData(img, 0, 0);
+                    return {data: await (await c.convertToBlob({type: 'image/png'})).arrayBuffer()};
+                });
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['dem3549://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, maxzoom: 15}},
+                    terrain: {source: 'dem'}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+                const out = [];
+                for (const roll of [0, 30]) {
+                    const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: `position:fixed;left:0;top:0;width:900px;height:${h}px;z-index:9`}));
+                    const map = new mod.Map({container: el, style, center: [0, 0], zoom: Z - 3, pitch: 0, maxPitch: 85, attributionControl: false, renderer: 'main'});
+                    await new Promise(r => map.once('idle', r));
+                    map.jumpTo({center: [0, 0], zoom: Z, pitch: P, bearing: 0, roll});
+                    await new Promise(r => map.once('idle', r));
+                    await new Promise(r => setTimeout(r, 400));
+                    if (map.isMoving() || !map.areTilesLoaded()) await new Promise(r => map.once('idle', r));
+                    out.push(+map.getPitch().toFixed(3));
+                    map.remove(); el.remove();
+                }
+                return out;
+            });
+            check('[main] 3D terrain: a roll turns the near plane, so ground near a rolled camera lifts it as in MapLibre GL JS (80, 79.925; #3549)', pitches[0] === 80 && Math.abs(pitches[1] - 79.925) < 0.03, JSON.stringify(pitches));
+        } catch (e) { check('[main] 3D terrain: the check of the near plane with a roll ran (#3549)', false, String(e.message).split('\n')[0]); }
         await page.close();
     }
     // 3D terrain: getBounds at a high pitch has the far ground at the top of the screen, as in MapLibre GL JS 6.17 (served at
