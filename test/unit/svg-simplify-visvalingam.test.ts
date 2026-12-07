@@ -34,3 +34,9 @@ test('simplify drops a spike of a line and of a fill, and keeps the corners (#36
     assert.equal(segments(svg, 'stroke="#00ff00"'), 2, 'the line with a corner keeps the corner and drops the bend of 0.2 pixels');
     assert.equal(segments(svg, 'fill="#ff0000"'), 4, 'the square with a spike keeps its four corners');
 });
+
+test('a simplify of 0 or less keeps the spike, and a negative value is not taken as positive (#3636)', async () => {
+    const at = async (simplify: number) => segments((await renderToSVG({style, center: [0, 0], zoom: 10, width: 300, height: 300, overrides: {line: {simplify}}} as any)).svg, 'stroke="#0000ff"');
+    assert.equal(await at(0), 4, 'simplify 0 keeps every vertex of the line with a spike');
+    assert.equal(await at(-3), 4, 'simplify -3 keeps every vertex, as 0 does');
+});

@@ -74,10 +74,10 @@ function ringData(q: ArrayLike<number>, from: number, to: number, scale: number,
     }
     if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) return '';
     // The method of Visvalingam (#3636): the vertex whose triangle with its neighbors has the smallest area goes, again and again,
-    // while that area is under (tol / 2)². A spike or a zigzag is a thin triangle, so it goes before a corner of the outline. The
+    // while that area is under (tol / 2)² (with a `tol` of 0 or less, none goes). A spike or a zigzag is a thin triangle, so it goes before a corner of the outline. The
     // first and the last point stay. `N` links the vertices that are left, and a heap orders them by `A`, twice the area in the
     // units of `q` (an entry whose key is no longer the area of its vertex is skipped).
-    const m = (to - from) / 2, lim = tol * tol / scale / scale / 2;
+    const m = (to - from) / 2, lim = tol > 0 ? tol * tol / scale / scale / 2 : 0;
     if (nx.length < m) { nx = new Int32Array(m * 2); pv = new Int32Array(m * 2); ar = new Float64Array(m * 2); hv = new Int32Array(m * 6); hk = new Float64Array(m * 6); }
     // (Locals: a module variable is slower to read.)
     const N = nx, V = pv, A = ar, H = hv, K = hk;

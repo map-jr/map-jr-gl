@@ -194,13 +194,13 @@ export interface SSROverrides {
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
     /**
-     * The detail of fills and lines in pixels (default 0.6; in `renderFirstView` 3 for fills and 2 for lines), or the
-     * size of a shaded pixel on a `hillshade` layer (default 1; 3 in `renderFirstView`). Fills include fill-extrusion
-     * layers. A vertex of a fill or a line goes when the triangle that it makes with its two neighbors has an area under
-     * (`simplify` / 2)² square pixels, the smallest triangle first (the method of Visvalingam), so that spikes and zigzags
-     * go and corners stay. The first and the last point of each ring and line stay. With `3`, a tile of 256 pixels that
-     * covers 256 pixels of the view is shaded at 86 pixels, which makes its image about a seventh of the size of `1` and
-     * blurs the relief.
+     * How much of fills and lines to drop, in pixels (default 0.6; in `renderFirstView` 3 for fills, 2 for lines), or
+     * the size of a shaded pixel of a `hillshade` layer (default 1; 3 in `renderFirstView`). With `3`, a tile of 256
+     * pixels that covers 256 pixels of the view is shaded at 86 pixels, which makes its image about a seventh of the size
+     * of `1` and blurs the relief. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
+     * vertices: a vertex goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)²
+     * square pixels, so that spikes and zigzags go and corners stay. The first and the last point of each ring and line
+     * stay. With a value of 0 or less, only a vertex that rounds to the same point as the one before it goes.
      */
     simplify?: number;
     /**
