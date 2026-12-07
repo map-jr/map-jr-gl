@@ -25,30 +25,31 @@ test('the server estimates the width of Latin text within 5 % of the width that 
     }
 });
 
-// The widths in px at 100 px of 20 names in the fonts of `system-ui`, as Chromium measures them with `measureText` of a 2D canvas on
-// GitHub's runners (2026-12-07, the first comment of #3687): San Francisco on macOS, Segoe UI on Windows, and Roboto (the package
-// `fonts-roboto`) on Ubuntu, whose weight 600 is its bold file and is left out.
+// The widths of 20 names in the fonts of `system-ui` at 24 px, the size at which the map measures every label, in hundredths of an em,
+// as Chromium measures them with `measureText` of a 2D canvas (2026-12-07): San Francisco on macOS, and Segoe UI on Windows and Roboto
+// (the package `fonts-roboto`) on GitHub's Ubuntu runner, whose weight 600 is its bold file and is left out. San Francisco is wider
+// in em at a smaller size; Segoe UI and Roboto are not.
 const systemNames = ['New York', 'Zürich', 'Philadelphia', 'San Francisco', 'Rittenhouse Square', 'Brooklyn Bridge', 'Schuylkill Expressway', 'WASHINGTON', 'UNITED STATES', 'Lake Michigan',
     'Market Street', 'I 95', 'Reykjavík', 'São Paulo', '1234 m', 'Upper New York Bay', 'Pennsylvania', 'Fairmount Park', 'East River', 'NORTH ATLANTIC OCEAN'];
 const systemFonts: Record<string, number[]> = {
-    'San Francisco 400': [398, 270, 510, 589, 818, 659, 915, 639, 696, 607, 561, 163, 394, 413, 321, 859, 548, 623, 411, 1149],
+    'San Francisco 400': [409, 277, 524, 606, 842, 680, 941, 650, 712, 623, 579, 167, 405, 425, 328, 884, 564, 643, 425, 1172],
     'Segoe UI 400': [416, 275, 538, 597, 861, 702, 934, 644, 683, 635, 596, 162, 404, 433, 329, 901, 563, 662, 424, 1151],
     'Roboto 400': [423, 280, 545, 627, 868, 698, 970, 648, 719, 645, 600, 164, 413, 449, 337, 900, 585, 680, 441, 1166],
-    'San Francisco 600': [418, 285, 542, 622, 870, 700, 975, 658, 717, 638, 599, 170, 421, 436, 335, 901, 585, 665, 437, 1184],
+    'San Francisco 600': [429, 293, 557, 638, 893, 720, 1001, 669, 734, 654, 616, 174, 432, 447, 342, 925, 599, 683, 450, 1207],
     'Segoe UI 600': [431, 285, 557, 613, 886, 728, 970, 665, 706, 653, 615, 168, 424, 446, 325, 930, 583, 688, 439, 1187],
-    'San Francisco 700': [429, 293, 559, 639, 897, 721, 1006, 667, 728, 655, 618, 173, 434, 447, 342, 922, 603, 685, 450, 1201],
+    'San Francisco 700': [439, 301, 573, 655, 919, 741, 1031, 679, 745, 670, 635, 178, 445, 458, 349, 945, 617, 704, 462, 1224],
     'Segoe UI 700': [449, 298, 581, 634, 919, 763, 1015, 689, 735, 678, 643, 174, 447, 461, 349, 966, 609, 720, 458, 1228],
     'Roboto 700': [428, 287, 557, 633, 884, 717, 993, 653, 731, 655, 616, 169, 431, 453, 341, 914, 598, 691, 451, 1184],
 };
 
-test('a label of the font system-ui gets the widths of the system fonts, within 3% on average (#3687)', () => {
+test('a label of the font system-ui gets the widths of the system fonts at 24 px, within 3% on average (#3687)', () => {
     const names: Record<number, string> = {400: 'system-ui Regular', 600: 'system-ui Semibold', 700: 'system-ui Bold'};
     for (const [key, widths] of Object.entries(systemFonts)) {
         const weight = Number(key.slice(-3)), font = `${weight}|system-ui|${names[weight]}`;
         const errors = systemNames.map((s, i) => widths[i] / (new EstimateShaper().shape(s, font, 100, 0, 1.2, 100).width * 100 / EM) - 1);
         const mean = errors.reduce((a, e) => a + Math.abs(e), 0) / errors.length;
         assert.ok(mean <= 0.03, `${key}: the estimate is off by ${(mean * 100).toFixed(1)}% on average (${errors.map(e => (e * 100).toFixed(1)).join(', ')})`);
-        errors.forEach((e, i) => assert.ok(Math.abs(e) <= 0.07, `${key}, "${systemNames[i]}": off by ${(e * 100).toFixed(1)}%`));
+        errors.forEach((e, i) => assert.ok(Math.abs(e) <= 0.05, `${key}, "${systemNames[i]}": off by ${(e * 100).toFixed(1)}%`));
     }
 });
 

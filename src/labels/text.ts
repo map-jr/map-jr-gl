@@ -440,11 +440,12 @@ abstract class BaseShaper implements Shaper {
 const ADVANCES = 'BBFLJPMACCIJBDBEJJJJJJJJJJBBJJJFRKLKMIHMNCBKIRNOJOKIINJRJIJDEDJGCIKHKIDIKBBIBRKJKKFGEKHOIHGEIEJ';
 /**
  * The same for the family `system-ui` at weight 400: 99.5% of the mean of San Francisco (macOS), Segoe UI (Windows) and
- * Roboto, as Chromium measures them. Weight 500 and 600 take these widths times 1.03, and weight 700 and more times 1.06.
- * On 20 place and street names, a label is on average within 3% of each of the three fonts at each weight, and at worst
- * within 6% (#3687).
+ * Roboto, as Chromium measures them at 24 px. Weight 500 and 600 take these widths times 1.03, and weight 700 and more
+ * times 1.05. The map measures every label at 24 px (`GlyphAtlas`), and San Francisco is wider in em at a smaller size
+ * (about 5% at 16 px and 9% at 12 px), so the table is of 24 px. On 20 place and street names, a label is on average
+ * within 2% of each of the three fonts at 24 px at each weight, and at worst within 5% (#3687).
  */
-const SYSTEM_ADVANCES = 'BBEJJOMADDFKAEBEJHIIJIJIJJAAJKJGRKJLLIHMMBGJHQMMJMJJJLKRKJJCECJGEHJHJHDJIBAHAPIIJJDGDIHMGGGDBDL';
+const SYSTEM_ADVANCES = 'BCEJJOMADDFKAEBEJHIJJIJIJJBAJKJGRKJLLIIMMBGKHQMMJMKJJLKRKJJCECJGEHJHJIDJIBBHBPIJJJDGDIHNGHGDBDL';
 
 /** Server-side shaper: no font access, so widths are estimated. Good enough for collision; the browser draws the actual text. */
 export class EstimateShaper extends BaseShaper {
@@ -454,7 +455,7 @@ export class EstimateShaper extends BaseShaper {
         // the glyph files of "Open Sans Semibold" that the render tests of MapLibre GL JS use have them, and the map draws
         // with those files (#3339). The family `system-ui` has a table of its own, which a heavier weight scales (#3687).
         const heavy = /[7-9]00/.test(font), system = /\|system-ui(\||$)/i.test(font), table = system ? SYSTEM_ADVANCES : ADVANCES;
-        const k = !system ? 1 : heavy ? 1.06 : /[56]00/.test(font) ? 1.03 : 1;
+        const k = !system ? 1 : heavy ? 1.05 : /[56]00/.test(font) ? 1.03 : 1;
         const bold = heavy && !system ? EM / 24 : 0, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
         let scale = 1, largest = 0, own: TextStyle | undefined;
         // In a column of a paragraph that starts with a right-to-left letter, the runs go in the order that the map gives them (`runs`; #3465).
