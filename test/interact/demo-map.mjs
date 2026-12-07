@@ -78,9 +78,15 @@ export default async function demoMap({page, mode, workerCan}) {
     check(`[${mode}] marker click reports the marker`, clicked === '3', String(clicked));
 
     // Rotation and animated camera.
-    await page.evaluate(() => window.map.easeTo({bearing: 40, zoom: 15, duration: 300}));
-    await page.waitForTimeout(900);
-    const cam = await page.evaluate(() => [window.map.getBearing(), window.map.getZoom()]);
+    // (The camera is read at the `moveend` of the ease. On a loaded runner the frames of the ease can end later than a
+    // fixed wait: with CPU_THROTTLE=4 the worker renderer had the camera of the middle of the ease, or of its start, 900 ms
+    // after the call; #3613.)
+    const cam = await page.evaluate(() => new Promise(done => {
+        const m = window.map, read = () => done([m.getBearing(), m.getZoom()]);
+        m.easeTo({bearing: 40, zoom: 15, duration: 300});
+        m.once('moveend', read);
+        setTimeout(read, 20000);
+    }));
     check(`[${mode}] easeTo reaches target`, Math.abs(cam[0] - 40) < 0.01 && Math.abs(cam[1] - 15) < 0.01, JSON.stringify(cam));
 
     // Frames produced while the page's own thread is blocked for a second, mid-animation.
