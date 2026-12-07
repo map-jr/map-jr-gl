@@ -89,7 +89,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.browser == 'true'
     name: browser-${{ matrix.part }}
-    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    # BROWSER_RUNNER moves only the longest part, interact-main, to another runner, so that it does not hold one of the
+    # places of the account on GitHub for 21 minutes (see "The runners of the workflows" in docs/development.md).
+    runs-on: ${{ (matrix.part == 'interact-main' && vars.BROWSER_RUNNER) || vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
