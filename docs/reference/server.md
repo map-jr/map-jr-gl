@@ -78,8 +78,8 @@ The promise also rejects in these cases:
   The message names the option.
 - The options have no `bounds` and lack `center`, `zoom` or both. This happens in JavaScript, or when TypeScript does
   not check the options.
-- `center` has a longitude or a latitude that is not a finite number, `zoom` is not a finite number, or `bounds` has a
-  value that is not a finite number ([E3557](messages.md#e3557)). The message names the option.
+- `center` has a longitude or a latitude that is not a finite number, `zoom`, `bearing` or `roll` is not a finite number,
+  or `bounds` has a value that is not a finite number ([E3557](messages.md#e3557)). The message names the option.
 
 A field of the options that the function does not read, such as `overlay` or a misspelled `allowHost`, has no effect. Each render function
 warns once for each such field with [E3303](messages.md#e3303), and names the documented option for a near miss.

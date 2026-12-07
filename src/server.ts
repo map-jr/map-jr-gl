@@ -456,6 +456,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (!Number.isFinite(lng) || !Number.isFinite(lat)) throw bad('center', JSON.stringify(c), 'a longitude and a latitude in degrees, for example center: [-74.0065, 40.7085]');
         if (!Number.isFinite(o.zoom)) throw bad('zoom', String(o.zoom), 'a zoom level as a number, for example zoom: 14');
     } else if (!box(o.bounds).every(Number.isFinite)) throw bad('bounds', JSON.stringify(box(o.bounds)), 'four numbers in degrees, [west, south, east, north], for example bounds: [-74.3, 40.5, -73.7, 40.9]');
+    // A bearing or a roll that is not finite gives a view of NaN (#3571). A pitch of NaN has its own warning (E395).
+    for (const name of ['bearing', 'roll'] as const) if (o[name] != null && !Number.isFinite(o[name])) throw bad(name, String(o[name]), `an angle in degrees, for example ${name}: 30`);
     // The size is written into the markup as it is: a string could add attributes, and NaN gives a size of NaN (#1668).
     for (const name of ['width', 'height'] as const) {
         const size: unknown = o[name];
