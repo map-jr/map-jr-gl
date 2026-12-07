@@ -1828,7 +1828,7 @@ export class Engine {
                 // where the reload of the tile loads from the server first, #2936).
                 if (fresh && t.from) { if (src.sparse && tile.empty) return st.expires = this.tiles.get(source + '|' + t.from.join('/'))?.expires, null; t.from = undefined; }
                 t.missing = src.sparse && tile.empty;
-                this.quiet = this.outdated(key, t, true);
+                this.quiet = !!(t.stale || t.stateStale);
                 try { return this.sized(tile, this.renderer.createTile(tile)); } finally { this.quiet = false; }
             })
         ).then(gl => {
