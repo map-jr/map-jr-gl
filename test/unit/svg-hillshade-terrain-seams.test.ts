@@ -79,6 +79,11 @@ test('svg: a tilted hillshade without terrain is one image of the view, with no 
 
 test('svg: a hillshade on the globe is one image of the view', async () => {
     assert.deepEqual(await parts(globe), {images: 1, uses: 0, masks: 0, view: ['400 by 300']});
+    // The image has only the rows and the columns of the view that the globe covers, and one more on each side: a globe of
+    // zoom 1 in a view of 1000 by 1000 px is about 400 px wide. (The image had 1000 by 1000 px, 8 bytes each while it was drawn.)
+    const {svg} = await renderToSVG({...globe, zoom: 1, pitch: 0, width: 1000, height: 1000} as any);
+    const [w, h, x, y] = / width="([\d.]+)" height="([\d.]+)" x="([\d.]+)" y="([\d.]+)"/.exec(svg.slice(svg.indexOf('<image href="data:image/png')))!.slice(1).map(Number);
+    assert.ok(w < 450 && h < 450 && Math.abs(x + w / 2 - 500) < 2 && Math.abs(y + h / 2 - 500) < 2, `${w} by ${h} at ${x}, ${y}`);
 });
 
 test('svg: the image of the view has a pixel for each pixel of the view, and half as many on each side in a first view', async () => {
