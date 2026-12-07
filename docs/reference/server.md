@@ -265,7 +265,8 @@ The estimate counts these widths for each character:
 
 | Characters | Width in the estimate |
 |---|---|
-| Letters, digits and signs of ASCII, and accented Latin letters | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
+| Letters, digits and signs of ASCII, and accented Latin letters, when the first name of `text-font` has the family `system-ui` (such as `system-ui Bold`) | About the mean width of the character in San Francisco, Segoe UI and Roboto at weight 400; 3% more for weight 500 and 600, and 6% more for weight 700 or more |
+| Letters, digits and signs of ASCII, and accented Latin letters, in any other font | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
 | Combining accents of Latin, vowel marks of Arabic, and bidi controls (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) | 0 em |
 | Ideographs, kana, Hangul, fullwidth forms, and the vertical forms of CJK punctuation | 1 em |
 | Arabic letters that join only the letter before them (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) | 0.3 em |

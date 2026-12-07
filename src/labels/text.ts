@@ -438,6 +438,13 @@ abstract class BaseShaper implements Shaper {
  * at weight 400 (the font of most styles), as Chromium measures them (#3339).
  */
 const ADVANCES = 'BBFLJPMACCIJBDBEJJJJJJJJJJBBJJJFRKLKMIHMNCBKIRNOJOKIINJRJIJDEDJGCIKHKIDIKBBIBRKJKKFGEKHOIHGEIEJ';
+/**
+ * The same for the family `system-ui` at weight 400: 99.5% of the mean of San Francisco (macOS), Segoe UI (Windows) and
+ * Roboto, as Chromium measures them. Weight 500 and 600 take these widths times 1.03, and weight 700 and more times 1.06.
+ * On 20 place and street names, a label is on average within 3% of each of the three fonts at each weight, and at worst
+ * within 6% (#3687).
+ */
+const SYSTEM_ADVANCES = 'BBEJJOMADDFKAEBEJHIIJIJIJJAAJKJGRKJLLIHMMBGJHQMMJMJJJLKRKJJCECJGEHJHJHDJIBAHAPIIJJDGDIHMGGGDBDL';
 
 /** Server-side shaper: no font access, so widths are estimated. Good enough for collision; the browser draws the actual text. */
 export class EstimateShaper extends BaseShaper {
@@ -445,8 +452,10 @@ export class EstimateShaper extends BaseShaper {
         let w = 0, n = 0;
         // Each glyph of Open Sans is about 1 px (at 24 px) wider in bold than in regular. Semibold keeps the widths of regular:
         // the glyph files of "Open Sans Semibold" that the render tests of MapLibre GL JS use have them, and the map draws
-        // with those files (#3339).
-        const bold = /[7-9]00/.test(font) ? EM / 24 : 0, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
+        // with those files (#3339). The family `system-ui` has a table of its own, which a heavier weight scales (#3687).
+        const heavy = /[7-9]00/.test(font), system = /\|system-ui(\||$)/i.test(font), table = system ? SYSTEM_ADVANCES : ADVANCES;
+        const k = !system ? 1 : heavy ? 1.06 : /[56]00/.test(font) ? 1.03 : 1;
+        const bold = heavy && !system ? EM / 24 : 0, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
         let scale = 1, largest = 0, own: TextStyle | undefined;
         // In a column of a paragraph that starts with a right-to-left letter, the runs go in the order that the map gives them (`runs`; #3465).
         for (const ch of this.upright && this.rtl ? columnsCode!.runs(text, true).join('') : text) {
@@ -459,7 +468,7 @@ export class EstimateShaper extends BaseShaper {
             // letter before it (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) takes 0.3 em, about its width in Noto Sans
             // Arabic (#3463). Any other character takes 0.54 em, which is also about the joined width of the other Arabic letters.
             const c = ch.normalize('NFD').charCodeAt(0) - 32;
-            const image = this.imageGlyph(ch), a = scale * (image?.advance ?? (IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) ? 0 : c >= 0 && c < 95 ? (ADVANCES.charCodeAt(c) - 60) * EM / 24 : EM * (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54)));
+            const image = this.imageGlyph(ch), a = scale * (image?.advance ?? (IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54)));
             const wide = a && !image ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
             glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font});
