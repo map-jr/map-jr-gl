@@ -214,13 +214,24 @@ createMap('map', {
 - **What stays the same.** A polygon, a line or a point keeps its seed while the map moves, in each tile that shows
   a part of it, and at each zoom above the `maxzoom` of the source. Below that zoom, each zoom level has tiles of its
   own, and a part can have another seed at each level. A point has the same seed in each tile that has it.
-- **Two polygons can have the same seed.** The seed is not an id. Feature state and queries work on the whole
-  feature, as without the option.
-- **A large polygon or a long line on the edge of a tile.** Each tile has its own piece of such a polygon or line.
-  The pieces get different seeds when the polygon or line has no corner within 1/64 of the width of the tile from
-  that edge, or when it is wider than a tile. A line that leaves the tile and comes back is two pieces in the tile,
-  each with a seed of its own. A small polygon, such as a house, is not affected. The tiles need a buffer of at least 1/64 of their width
-  (64 of 4096 units), which the tiles of OpenMapTiles have.
+- **Two parts can have the same seed.** The seed is not an id. Feature state and queries work on the whole feature,
+  as without the option.
+- **A large polygon on the edge of a tile.** Each tile has its own piece of such a polygon. The pieces get different
+  seeds when the polygon has no corner within 1/64 of the width of the tile from that edge, or when it is wider than
+  a tile. A small polygon, such as a house, is not affected.
+- **A line near the edge of a tile.** A wide line in the buffer of a tile is drawn into that tile, so the seed of a
+  line counts only its points within 1/64 of the width of the tile on either side of the edge, which both tiles
+  have. Such a line keeps one color across the edge, also when it ends just before the edge. The pieces of a line
+  get different seeds in these cases:
+  - The line has no point within 1/64 of the width of the tile on either side of the edge, for example a long
+    straight line that crosses the edge.
+  - The line comes near two edges of a tile, such as a line that bends around a corner, or a line longer than a
+    tile.
+  - The tiles cut the line where it leaves the buffer, and it comes back into the tile. The line is then two lines
+    in the tile, each with a seed of its own. A line that goes into the buffer and back without a cut stays one
+    line.
+- **The buffer of the tiles.** The tiles need a buffer of at least 1/64 of their width (64 of 4096 units), which the
+  tiles of OpenMapTiles have.
 - **In MapLibre GL JS.** MapLibre GL JS accepts the option on a `vector` source and does not read it. With
   `['coalesce', ['get', '$seed'], ['id'], 0]`, as in the example, the same style draws there by the id of the
   feature.

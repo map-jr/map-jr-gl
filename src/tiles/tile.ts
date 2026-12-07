@@ -277,7 +277,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         for (let r = g.r0, start = g.p0, outer = 0; r < g.r1; start = g.ringEnds[r++]) {
             const end = g.ringEnds[r], sign = f.type === 3 ? Math.sign(ringArea(c as any, start, end)) : 1;
             if (sign && sign === (outer ||= sign)) {
-                geomCache.set(parts[parts.push({type: f.type, id: f.id, index: f.index, properties, whole: f, seed: ringSeed(c, start, end, seed!.at), geometry: () => 0}) - 1], part = {coords: [], ringEnds: [], p0: 0, r0: 0, r1: 0});
+                geomCache.set(parts[parts.push({type: f.type, id: f.id, index: f.index, properties, whole: f, seed: ringSeed(c, start, end, seed!.at, f.type === 2), geometry: () => 0}) - 1], part = {coords: [], ringEnds: [], p0: 0, r0: 0, r1: 0});
             }
             if (!part) continue;
             for (let i = start * 2; i < end * 2; i++) part.coords.push(c[i]);
@@ -725,8 +725,12 @@ export function anchors(c: number[], start: number, end: number, type: number, a
  * The seed of a polygon, a line or a point, for `geometrySeed` of a vector source (#2967, #2989): a whole number from
  * 0 to 2^32 - 1 that is the same for the polygon in each tile that shows it, and at each zoom that shows the same
  * tile. `c` has the points of the outer ring (or of the line, or the point) from `start` to `end`, in tile units, and
- * `at` is the tile (zoom, x and y). A line follows the same rules as a polygon, and a point is its place alone, so that
- * a point in the buffer of a tile has the seed that it has in its own tile.
+ * `at` is the tile (zoom, x and y). A point is its place alone, so that a point in the buffer of a tile has the seed
+ * that it has in its own tile. A line (`line`) follows the rules below with one change, because a wide line in the
+ * buffer of a tile is drawn into the tile: a line with a point closer to an edge than 1/64 of the tile, on either side
+ * of it, counts only its points in that band, also when the line lies within the tile, because the next tile has only
+ * those. Only the first such edge counts, left or right before top or bottom, so the pieces of a line near a corner
+ * can differ.
  *
  * The seed is made from the place in the world of the smallest point of the ring (by x, then y). A polygon that lies
  * within the tile is whole in the tile, and its largest point goes into the seed too, so that two polygons that share
@@ -737,10 +741,12 @@ export function anchors(c: number[], start: number, end: number, type: number, a
  * also differ with a narrower buffer, and for a polygon that reaches past two opposite edges of a tile. The place is
  * taken modulo the width of the world, so the tiles on both sides of the antimeridian agree.
  */
-export function ringSeed(c: ArrayLike<number>, start: number, end: number, at: number[]): number {
+export function ringSeed(c: ArrayLike<number>, start: number, end: number, at: number[], line?: boolean): number {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = start; i < end; i++) { const x = c[i * 2], y = c[i * 2 + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    const ex = x0 < 0 ? 0 : x1 > EXTENT ? EXTENT : NaN, ey = y0 < 0 ? 0 : y1 > EXTENT ? EXTENT : NaN, inside = ex !== ex && ey !== ey && end - start > 1;
+    // (A line counts the band on each side of an edge, and only one edge: see above.)
+    const b = line ? EXTENT / 64 : 0, ex = x0 < b ? 0 : x1 > EXTENT - b ? EXTENT : NaN, ey = line && ex === ex ? NaN : y0 < b ? 0 : y1 > EXTENT - b ? EXTENT : NaN;
+    const both = line || ex !== ex && ey !== ey && end - start > 1;
     let lo = -1, hi = -1;
     for (const near of [true, false]) {
         for (let i = start; i < end; i++) {
@@ -754,7 +760,7 @@ export function ringSeed(c: ArrayLike<number>, start: number, end: number, at: n
     // (The place in units of a tile of zoom 20: a point of a tile of a lower zoom is a whole number there.)
     const k = 2 ** (20 - at[0]);
     let h = 1;
-    for (const v of [(at[1] * EXTENT + c[lo * 2]) * k, (at[2] * EXTENT + c[lo * 2 + 1]) * k, inside ? (at[1] * EXTENT + c[hi * 2]) * k : 0, inside ? (at[2] * EXTENT + c[hi * 2 + 1]) * k : 0]) {
+    for (const v of [(at[1] * EXTENT + c[lo * 2]) * k, (at[2] * EXTENT + c[lo * 2 + 1]) * k, both ? (at[1] * EXTENT + c[hi * 2]) * k : 0, both ? (at[2] * EXTENT + c[hi * 2 + 1]) * k : 0]) {
         h = Math.imul(h ^ Math.round(v), 0x9E3779B1);
         h ^= h >>> 15;
     }
