@@ -67,7 +67,8 @@ export function layersOf(style: unknown): LayerInfo[] {
     const seen = new Set<string>();
     for (const layer of layers.slice(0, 5000)) {
         const id = text(layer?.id);
-        if (!id || seen.has(id)) continue;
+        // The page keeps the changes in objects keyed by the id, where "__proto__" would set the prototype.
+        if (!id || id === '__proto__' || seen.has(id)) continue;
         seen.add(id);
         const ssr = layer?.metadata?.['map-jr:ssr'];
         result.push({
@@ -217,9 +218,13 @@ export function suggest({layers, changes, bytes, share, warnings, zoom}: {
     return result;
 }
 
+// An id of a layer comes from the style, so a string is escaped to stay one line of code, also inside <script>.
+const escapes: Record<string, string> = {'\\': '\\\\', "'": "\\'", '\n': '\\n', '\r': '\\r', '\t': '\\t'};
+const escape = (character: string) => escapes[character] ?? `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`;
+
 /** A value of JavaScript as code: keys without quotes where they can go without, and strings with single quotes. */
 export function toCode(value: unknown, indent = ''): string {
-    if (typeof value === 'string') return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+    if (typeof value === 'string') return `'${value.replace(/[\\'\u0000-\u001f<>\u2028\u2029\u007f]/g, escape)}'`;
     if (Array.isArray(value)) return `[${value.map(item => toCode(item, indent)).join(', ')}]`;
     if (value && typeof value === 'object') {
         const entries = Object.entries(value);
@@ -233,7 +238,7 @@ export function toCode(value: unknown, indent = ''): string {
     return String(value);
 }
 
-export type CodeOptions = {style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change>; detail?: DetailLevel};
+export type CodeOptions = {style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change>; detail?: DetailLevel; scheme?: 'light' | 'dark'};
 
 const round = (value: number, places: number) => Number(value.toFixed(places));
 
@@ -290,6 +295,7 @@ export function codeOf(form: 'vue' | 'server', options: CodeOptions): string {
     const lines = (fields: string[]) => fields.map(field => `  ${field},`).join('\n');
     const ssr = [`width: ${options.width}`, `height: ${options.height}`];
     if (options.tileZoomOffset) ssr.push(`tileZoomOffset: ${options.tileZoomOffset}`);
+    const dark = options.scheme === 'dark';
     if (hasOverrides) ssr.push(`overrides: ${value}`);
     if (form === 'vue') {
         return `<script setup>
@@ -303,8 +309,8 @@ ${lines(ssr)}
 <template>
   <div style="height: ${options.height}px">
     <MapJr
-      map-style="${options.style.replace(/"/g, '&quot;')}"
-      :initial-view="{center: ${center}, zoom: ${zoom}}"
+      map-style="${options.style.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"
+${dark ? '      color-scheme="dark"\n' : ''}      :initial-view="{center: ${center}, zoom: ${zoom}}"
       :ssr="ssr"
     />
   </div>
@@ -314,7 +320,7 @@ ${lines(ssr)}
     return `import {renderFirstView} from '@map-jr/map-jr-gl/server';
 
 ${declarations}const {html} = await renderFirstView({
-${lines([`style: ${toCode(options.style)}`, `center: ${center}`, `zoom: ${zoom}`, ...ssr])}
+${lines([`style: ${toCode(options.style)}`, `center: ${center}`, `zoom: ${zoom}`, ...dark ? [`colorScheme: 'dark'`] : [], ...ssr])}
 });
 `;
 }
@@ -370,18 +376,35 @@ export function withDetail(layers: LayerInfo[], changes: Record<string, Change>,
 
 /**
  * The level that the page suggests from the size of each level in a view (gzip, in the order of `detailLevels`): the
- * lightest level that still saves at least 8% of the size of "As styled" against the level before it. The page never
- * suggests "Minimal", which can leave out lakes and parks that a reader sees.
+ * lightest level that still saves at least 8% of the size of "As styled" against the level before it, up to `lightest`.
+ * The page never suggests "Minimal", which can leave out lakes and parks that a reader sees, and with tiles of a lower
+ * zoom it suggests at most "Lighter", because "Light" on coarser tiles leaves out islands.
  */
-export function suggestedLevel(sizes: (number | undefined)[]): DetailLevel | undefined {
+export function suggestedLevel(sizes: (number | undefined)[], lightest: DetailLevel = 'light'): DetailLevel | undefined {
     const first = sizes[0];
     if (!first || sizes.some(size => size === undefined)) return undefined;
     let chosen: DetailLevel = 'style';
-    for (let index = 1; index < Math.min(sizes.length, 3); index++) {
+    const last = detailLevels.findIndex(level => level.id === lightest);
+    for (let index = 1; index <= last && index < sizes.length; index++) {
         if ((sizes[index - 1]! - sizes[index]!) / first < 0.08) break;
         chosen = detailLevels[index]!.id;
     }
     return chosen;
+}
+
+/** The values of `tileZoomOffset` that the page offers: the zoom levels below the zoom of the render. */
+export const tileOffsets = [0, 1, 2, 3] as const;
+
+/**
+ * The `tileZoomOffset` that the page suggests from the size of the first view at each offset (gzip, in the order of
+ * `tileOffsets`): 1 when it saves at least 10% of the size at 0, else 0. The page suggests no more than 1: with tiles of
+ * two levels lower, a view loses most of its labels and the shape of coasts and islands (Liberty at the Stockholm
+ * archipelago and in Manhattan, 2026-12-07).
+ */
+export function suggestedOffset(sizes: (number | undefined)[]): number | undefined {
+    const [first, second] = sizes;
+    if (!first || second === undefined) return undefined;
+    return (first - second) / first >= 0.1 ? 1 : 0;
 }
 
 /** The bytes of a text after gzip, as a server sends it. */

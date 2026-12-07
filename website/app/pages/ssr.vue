@@ -15,7 +15,7 @@
 import type {DropdownMenuItem} from '@nuxt/ui';
 import {
     bytesByLayer, changeKeys, codeOf, detailLevels, effective, firstViewDefault, formatBytes, gzipBytes, layersOf,
-    layersOfWarnings, overridesOf, places, presetStyles, styleWithChanges, suggest, suggestedLevel, suggestionKinds,
+    layersOfWarnings, overridesOf, places, presetStyles, styleWithChanges, suggest, suggestedLevel, suggestedOffset, suggestionKinds, tileOffsets,
     withDetail, zoomSteps, type Change, type ChangeKey, type DetailLevel, type LayerInfo, type Suggestion, type SuggestionKind,
 } from '~/utils/ssr-tune';
 
@@ -106,12 +106,16 @@ const placeId = ref(places[0]!.id);
 const center = ref<[number, number]>([...places[0]!.center]);
 const zoom = ref(places[0]!.zoom);
 // The live map follows `mapView`, and the render follows the map when it stops moving.
+let settle: ReturnType<typeof setTimeout> | undefined;
 const mapView = ref({center: [...places[0]!.center] as [number, number], zoom: places[0]!.zoom, bearing: 0, pitch: 0});
 const moving = ref(false);
 
 function goTo(next: {center?: readonly number[]; zoom?: number}, id?: string) {
+    // A place or a zoom chosen right after a drag wins over the drag.
+    clearTimeout(settle);
+    moving.value = false;
     if (id !== undefined) placeId.value = id;
-    if (next.center) center.value = [next.center[0]!, next.center[1]!];
+    if (next.center) center.value = [wrapLng(next.center[0]!), Math.max(-85, Math.min(85, next.center[1]!))];
     if (next.zoom !== undefined) zoom.value = Math.min(18, Math.max(0, Math.round(next.zoom * 10) / 10));
     mapView.value = {center: [...center.value], zoom: zoom.value, bearing: 0, pitch: 0};
 }
@@ -123,17 +127,20 @@ function zoomTo(next: number) {
 }
 const zoomMenu = computed<DropdownMenuItem[]>(() => zoomSteps.map(step => ({label: `${step.label} · z${step.zoom}`, onSelect: () => zoomTo(step.zoom)})));
 
-let settle: ReturnType<typeof setTimeout> | undefined;
+// The render takes the longitude in -180 to 180: a longitude far outside, from a link, would make it work for ever.
+function wrapLng(lng: number) {
+    return Number.isFinite(lng) ? ((lng + 180) % 360 + 360) % 360 - 180 : 0;
+}
 function onMapView(view: {center: [number, number]; zoom: number}) {
     const same = () => Math.abs(view.zoom - zoom.value) < 1e-3 && Math.abs(view.center[0] - center.value[0]) < 1e-6 && Math.abs(view.center[1] - center.value[1]) < 1e-6;
-    if (same()) return;
+    if (same()) { clearTimeout(settle); moving.value = false; return; }
     moving.value = true;
     clearTimeout(settle);
     settle = setTimeout(() => {
         // A view that the render already has needs no render, so the first view shows again at once.
         if (same()) { moving.value = false; return; }
-        center.value = [view.center[0], view.center[1]];
-        zoom.value = view.zoom;
+        center.value = [wrapLng(view.center[0]), view.center[1]];
+        zoom.value = Math.min(18, Math.max(0, view.zoom));
         const place = places.find(item => item.id === placeId.value);
         if (place && (Math.abs(place.zoom - view.zoom) > 0.5 || Math.hypot(place.center[0] - view.center[0], place.center[1] - view.center[1]) > 360 / 2 ** view.zoom)) placeId.value = '';
     }, 500);
@@ -165,6 +172,13 @@ const changes = ref<Record<string, Change>>({});
 const merged = computed(() => withDetail(layers.value, changes.value, detail.value));
 const overrides = computed(() => overridesOf(layers.value, merged.value));
 const changedCount = computed(() => Object.keys(overrides.value).length);
+const anyChange = computed(() => changedCount.value > 0 || tileZoomOffset.value > 0);
+const changeSummary = computed(() => {
+    const parts: string[] = [];
+    if (changedCount.value) parts.push(`${changedCount.value} ${changedCount.value === 1 ? 'layer' : 'layers'}`);
+    if (tileZoomOffset.value) parts.push(`tile zoom −${tileZoomOffset.value}`);
+    return parts.length === 1 && changedCount.value ? `${parts[0]} changed` : parts.join(' · ') || 'No changes yet';
+});
 
 function setChange(id: string, key: ChangeKey, value: Change[ChangeKey] | undefined) {
     const next = {...changes.value[id]};
@@ -174,6 +188,11 @@ function setChange(id: string, key: ChangeKey, value: Change[ChangeKey] | undefi
     if (Object.keys(next).length) all[id] = next; else delete all[id];
     changes.value = all;
 }
+// A layer that returns to how the style has it keeps no change, so that it does not count as one.
+function toggleHidden(layer: LayerInfo) {
+    const next = !effective(layer, merged.value, 'hidden');
+    setChange(layer.id, 'hidden', next === !!layer.style.hidden ? undefined : next);
+}
 function resetLayer(id: string) {
     const all = {...changes.value};
     delete all[id];
@@ -182,6 +201,7 @@ function resetLayer(id: string) {
 function resetAll() {
     changes.value = {};
     detail.value = 'style';
+    tileZoomOffset.value = 0;
 }
 function apply(list: Suggestion[]) {
     const all = {...changes.value};
@@ -195,7 +215,8 @@ const numberOf = (event: Event) => {
 
 // --- The renders -------------------------------------------------------------------------------------------------
 
-type Render = {html: string; bytes: number; gzip: number; layers: Map<string, number>; tiles: number; ms: number; warnings: string[]};
+// `requests` counts the requests of the server for the render (the style, the TileJSON, the tiles and the sprite).
+type Render = {html: string; bytes: number; gzip: number; layers: Map<string, number>; requests: number; ms: number; warnings: string[]};
 const base = shallowRef<Render>();
 const mine = shallowRef<Render>();
 const rendering = ref(false);
@@ -210,15 +231,20 @@ function render(options: RenderInput): Promise<Render> {
         server ??= await import('@map-jr/map-jr-gl/server');
         const warnings: string[] = [];
         const warn = console.warn;
-        console.warn = (...parts: unknown[]) => { warnings.push(parts.map(String).join(' ')); };
+        console.warn = (...parts: unknown[]) => {
+            const text = parts.map(String).join(' ');
+            if (text.startsWith('[map-jr-gl]')) warnings.push(text); else warn.apply(console, parts);
+        };
         const start = performance.now();
+        let requests = 0;
+        const counted: typeof fetch = (input, init) => { requests++; return fetch(input, init); };
         try {
             const result = await server.renderFirstView({
                 style: options.style, center: options.center, zoom: options.zoom, width: options.width, height: options.height,
-                colorScheme: options.scheme, tileZoomOffset: options.tileZoomOffset, overrides: options.overrides, maxTiles: 400,
+                colorScheme: options.scheme, tileZoomOffset: options.tileZoomOffset, overrides: options.overrides, fetch: counted,
             });
             const ms = performance.now() - start;
-            return {html: result.html, bytes: new Blob([result.html]).size, gzip: await gzipBytes(result.html), layers: bytesByLayer(result.html).layers, tiles: result.tiles.length, ms, warnings};
+            return {html: result.html, bytes: new Blob([result.html]).size, gzip: await gzipBytes(result.html), layers: bytesByLayer(result.html).layers, requests, ms, warnings};
         } finally {
             console.warn = warn;
         }
@@ -236,6 +262,8 @@ const withOverrides = (options: RenderInput, own: Record<string, Change>) => Obj
 // The size of each level of detail in this view, with the changes of the visitor. The page measures them after the
 // render of the preview, and a newer render stops the measure.
 const levelSizes = ref<(number | undefined)[]>([]);
+// The size and the number of requests of the first view at each `tileZoomOffset`, with the other changes.
+const offsetSizes = ref<({gzip: number; requests: number} | undefined)[]>([]);
 
 // A newer request replaces an older one: after each `await`, the page checks that its request is still the newest.
 let renderRequest = 0;
@@ -247,12 +275,13 @@ async function renderAll(baseToo: boolean) {
     try {
         const options = viewOptions();
         if (baseToo || !base.value) {
-            const result = await render(options);
+            // The style as it is: no overrides, and the tiles of the zoom of the render.
+            const result = await render({...options, tileZoomOffset: 0});
             if (request !== renderRequest) return;
             base.value = result;
         }
         const own = overrides.value;
-        const result = Object.keys(own).length ? await render({...options, overrides: own}) : base.value!;
+        const result = Object.keys(own).length || options.tileZoomOffset ? await render(withOverrides(options, own)) : base.value!;
         if (request !== renderRequest) return;
         mine.value = result;
         moving.value = false;
@@ -272,25 +301,43 @@ async function measureLevels(request: number) {
     levelSizes.value = [...sizes];
     for (const [index, level] of detailLevels.entries()) {
         const own = overridesOf(layers.value, withDetail(layers.value, changes.value, level.id));
-        const known = level.id === detail.value ? mine.value : !Object.keys(own).length ? base.value : undefined;
+        const known = level.id === detail.value ? mine.value : !Object.keys(own).length && !options.tileZoomOffset ? base.value : undefined;
         const result = known ?? await render(withOverrides(options, own));
         if (request !== renderRequest) return;
         sizes[index] = result.gzip;
         levelSizes.value = [...sizes];
     }
+    const offsets: ({gzip: number; requests: number} | undefined)[] = tileOffsets.map(() => undefined);
+    offsetSizes.value = [...offsets];
+    for (const [index, offset] of tileOffsets.entries()) {
+        const own = overrides.value;
+        const known = offset === options.tileZoomOffset ? mine.value : !Object.keys(own).length && !offset ? base.value : undefined;
+        const result = known ?? await render(withOverrides({...options, tileZoomOffset: offset}, own));
+        if (request !== renderRequest) return;
+        offsets[index] = {gzip: result.gzip, requests: result.requests};
+        offsetSizes.value = [...offsets];
+    }
 }
-const suggestedDetail = computed(() => suggestedLevel(levelSizes.value));
+const suggestedTiles = computed(() => suggestedOffset(offsetSizes.value.map(size => size?.gzip)));
+// With tiles of a lower zoom, in use or suggested, the suggested detail is at most "Lighter". The page suggests a level
+// only once it knows the suggested offset, so that the suggestion does not change under the pointer.
+const suggestedDetail = computed(() => suggestedTiles.value === undefined ? undefined : suggestedLevel(levelSizes.value, tileZoomOffset.value || suggestedTiles.value ? 'lighter' : 'light'));
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+// A render of the view without changes that waits is not lost when a change of the settings comes in.
+let pendingBase = false;
 const later = (baseToo: boolean) => {
     clearTimeout(timer);
-    // The sizes of the levels are for one view and one style.
-    if (baseToo) levelSizes.value = [];
-    timer = setTimeout(() => renderAll(baseToo), 250);
+    pendingBase ||= baseToo;
+    // The sizes of the levels and the offsets are for one view, one style and one set of changes.
+    levelSizes.value = [];
+    offsetSizes.value = [];
+    timer = setTimeout(() => { const both = pendingBase; pendingBase = false; renderAll(both); }, 250);
 };
 // The style is not in this list: a new style loads first, and its layers start the render (the watch of `styleJson`).
-watch(() => [center.value[0], center.value[1], zoom.value, width.value, height.value, tileZoomOffset.value, scheme.value], () => later(true));
-watch(styleJson, () => { base.value = mine.value = undefined; levelSizes.value = []; later(true); });
+watch(() => [center.value[0], center.value[1], zoom.value, width.value, height.value, scheme.value], () => later(true));
+watch(tileZoomOffset, () => later(false));
+watch(styleJson, () => { base.value = mine.value = undefined; later(true); });
 watch(overrides, () => later(false), {deep: true});
 watch(styleInput, loadStyle);
 
@@ -327,11 +374,18 @@ const detailSuggestion = computed(() => {
     if (!id || detailIndex(id) <= detailIndex(detail.value)) return undefined;
     return {id, label: detailLevels[detailIndex(id)]!.label, from: levelSizes.value[detailIndex(detail.value)], to: levelSizes.value[detailIndex(id)]};
 });
-const anySuggestion = computed(() => !!base.value && (suggestions.value.length > 0 || !!detailSuggestion.value));
+const tilesSuggestion = computed(() => {
+    const offset = suggestedTiles.value;
+    if (offset === undefined || offset <= tileZoomOffset.value) return undefined;
+    return {offset, from: offsetSizes.value[tileZoomOffset.value], to: offsetSizes.value[offset]};
+});
+const anySuggestion = computed(() => !!base.value && (suggestions.value.length > 0 || !!detailSuggestion.value || !!tilesSuggestion.value));
 function applyAll() {
     const level = detailSuggestion.value?.id;
+    const offset = tilesSuggestion.value?.offset;
     apply(suggestions.value);
     if (level) detail.value = level;
+    if (offset !== undefined) tileZoomOffset.value = offset;
 }
 const openGroup = ref<string>();
 const changeLabel = (change: Change) => Object.entries(change).map(([key, value]) => key === 'hidden' ? (value ? 'hide' : 'show') : `${key} ${value}`).join(', ');
@@ -384,9 +438,9 @@ async function checkEveryPlace() {
     for (const [index, place] of places.entries()) {
         const options = {...viewOptions(), center: [...place.center] as [number, number], zoom: place.zoom};
         try {
-            const before = await render(options);
+            const before = await render({...options, tileZoomOffset: 0});
             if (request !== surveyRequest) return;
-            const after = Object.keys(overrides.value).length ? await render({...options, overrides: overrides.value}) : before;
+            const after = Object.keys(overrides.value).length || options.tileZoomOffset ? await render(withOverrides(options, overrides.value)) : before;
             if (request !== surveyRequest) return;
             survey.value[index] = {before: before.gzip, after: after.gzip};
         } catch (error) {
@@ -429,7 +483,7 @@ const codeOpen = ref(false);
 const form = ref<'vue' | 'server' | 'style'>('vue');
 const forms = [{id: 'vue', label: 'Vue'}, {id: 'server', label: 'Server'}, {id: 'style', label: 'Style'}] as const;
 const code = computed(() => {
-    const options = {style: pasted.value ? 'https://example.com/your-style.json' : styleUrl.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value, tileZoomOffset: tileZoomOffset.value, overrides: overrides.value, detail: detail.value};
+    const options = {style: pasted.value ? 'https://example.com/your-style.json' : styleUrl.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value, tileZoomOffset: tileZoomOffset.value, overrides: overrides.value, detail: detail.value, scheme: scheme.value};
     if (form.value === 'style') {
         const entries = Object.entries(overrides.value);
         if (!entries.length) return '// No changes yet. Each changed layer gets "map-jr:ssr" in its metadata.';
@@ -467,11 +521,22 @@ async function pack(text: string): Promise<string> {
     for (const byte of bytes) binary += String.fromCharCode(byte);
     return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+// The address comes from anyone: the packed text and the text that it unpacks to are bounded, so that a small link
+// cannot unpack to a large text.
 async function unpack(packed: string): Promise<string> {
+    if (packed.length > 100_000) throw new Error('the changes are too long');
     const bytes = Uint8Array.from(atob(packed.replace(/-/g, '+').replace(/_/g, '/')), character => character.charCodeAt(0));
-    const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
-    if (text.length > 200_000) throw new Error('the changes are too long');
-    return text;
+    const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const parts: Uint8Array[] = [];
+    let length = 0;
+    for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        length += value.length;
+        if (length > 200_000) { reader.cancel().catch(() => undefined); throw new Error('the changes are too long'); }
+        parts.push(value);
+    }
+    return new TextDecoder().decode(await new Blob(parts).arrayBuffer());
 }
 let addressTimer: ReturnType<typeof setTimeout> | undefined;
 async function writeAddress() {
@@ -496,7 +561,7 @@ async function readAddress() {
     const style = params.get('style');
     if (style && /^https?:\/\//i.test(style)) styleUrl.value = style.slice(0, 2000);
     const [z, lat, lng] = (params.get('view') ?? '').split('/').map(Number);
-    if ([z, lat, lng].every(Number.isFinite) && z! >= 0 && z! <= 22 && Math.abs(lat!) <= 85) {
+    if ([z, lat, lng].every(Number.isFinite) && z! >= 0 && z! <= 18 && Math.abs(lat!) <= 85 && Math.abs(lng!) <= 1e4) {
         const id = places.find(place => Math.abs(place.zoom - z!) < 0.01 && Math.abs(place.center[0] - lng!) < 1e-4 && Math.abs(place.center[1] - lat!) < 1e-4)?.id ?? '';
         goTo({center: [lng!, lat!], zoom: z!}, id);
     }
@@ -518,7 +583,7 @@ async function readAddress() {
                     const value = (change as Record<string, unknown>)?.[key];
                     if (key === 'hidden' ? typeof value === 'boolean' : typeof value === 'number' && Number.isFinite(value)) (entry as Record<string, unknown>)[key] = value;
                 }
-                if (Object.keys(entry).length) clean[id.slice(0, 200)] = entry;
+                if (Object.keys(entry).length && id !== '__proto__') clean[id.slice(0, 200)] = entry;
             }
             changes.value = clean;
         } catch {
@@ -610,7 +675,7 @@ onBeforeUnmount(() => {
             <span class="figure-text rounded-sm bg-success/15 px-1.5 text-sm text-success">−{{ Math.round(saved * 100) }}%</span>
           </template>
         </div>
-        <span class="hidden text-xs text-dimmed sm:inline">{{ mine ? `${formatBytes(mine.bytes)} raw · ${mine.tiles} tiles · ${Math.round(mine.ms)} ms` : '' }}</span>
+        <span class="hidden text-xs text-dimmed sm:inline">{{ mine ? `${formatBytes(mine.bytes)} raw · ${mine.requests} requests · ${Math.round(mine.ms)} ms` : '' }}</span>
         <UIcon v-if="rendering" name="i-lucide-loader-circle" class="size-4 animate-spin text-dimmed" aria-label="Rendering" />
         <div class="ms-auto flex rounded-sm border border-muted p-0.5" role="group" aria-label="What the preview shows">
           <button
@@ -692,6 +757,14 @@ onBeforeUnmount(() => {
               </span>
               <UButton size="xs" color="neutral" variant="outline" @click="detail = detailSuggestion.id">Apply</UButton>
             </li>
+            <li v-if="tilesSuggestion" class="flex items-center gap-2 px-3 py-2">
+              <UIcon name="i-lucide-grid-2x2" class="size-4 shrink-0 text-dimmed" />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-medium text-highlighted">Tile zoom: {{ tilesSuggestion.offset }} {{ tilesSuggestion.offset === 1 ? 'level' : 'levels' }} lower</span>
+                <span class="block text-xs text-muted">Fewer, coarser tiles<template v-if="tilesSuggestion.from && tilesSuggestion.to">: {{ formatBytes(tilesSuggestion.to.gzip) }} and {{ tilesSuggestion.to.requests }} requests instead of {{ formatBytes(tilesSuggestion.from.gzip) }} and {{ tilesSuggestion.from.requests }} here</template>.</span>
+              </span>
+              <UButton size="xs" color="neutral" variant="outline" @click="tileZoomOffset = tilesSuggestion.offset">Apply</UButton>
+            </li>
             <li v-for="group in suggestionGroups" :key="group.kind">
               <div class="flex items-center gap-2 px-3 py-2">
                 <button type="button" class="flex min-w-0 flex-1 items-center gap-2 text-start" :aria-expanded="openGroup === group.kind" @click="openGroup = openGroup === group.kind ? undefined : group.kind">
@@ -715,7 +788,7 @@ onBeforeUnmount(() => {
           </ul>
         </div>
 
-        <!-- 2. Detail -->
+        <!-- 2. Detail and tile zoom -->
         <div class="px-4 py-4">
           <h2 class="text-sm font-semibold text-highlighted">Detail</h2>
           <p class="mb-3 text-xs text-muted">How much detail every fill and line layer keeps. The sizes are for this view.</p>
@@ -732,6 +805,23 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <p class="mt-2 text-xs text-dimmed">{{ detailLevels.find(level => level.id === detail)?.text }}</p>
+
+          <h3 class="mt-5 text-sm font-semibold text-highlighted">Tile zoom</h3>
+          <p class="mb-3 text-xs text-muted">The server can build the first view from vector tiles of a lower zoom: it loads fewer tiles and draws coarser shapes and fewer labels. The map loads its own tiles.</p>
+          <div class="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Zoom of the tiles of the first view">
+            <button
+              v-for="(offset, index) in tileOffsets" :key="offset" type="button" role="radio" :aria-checked="tileZoomOffset === offset"
+              class="relative rounded-sm border px-1 py-2 text-center transition-colors"
+              :class="tileZoomOffset === offset ? 'border-primary bg-primary/10' : 'border-muted hover:border-accented'"
+              @click="tileZoomOffset = offset"
+            >
+              <span class="block text-sm font-medium text-highlighted">{{ offset ? `−${offset}` : 'Same' }}</span>
+              <span class="figure-text block text-xs text-muted">{{ offsetSizes[index] ? formatBytes(offsetSizes[index]!.gzip) : '…' }}</span>
+              <span class="figure-text block text-[11px] text-dimmed">{{ offsetSizes[index] ? `${offsetSizes[index]!.requests} requests` : '' }}</span>
+              <span v-if="suggestedTiles === offset && offset !== 0" class="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-primary px-1.5 text-[10px] font-medium leading-4 text-inverted">Suggested</span>
+            </button>
+          </div>
+          <p class="mt-2 text-xs text-dimmed"><code>tileZoomOffset: {{ tileZoomOffset }}</code><template v-if="tileZoomOffset">: vector tiles {{ tileZoomOffset }} {{ tileZoomOffset === 1 ? 'level' : 'levels' }} below the zoom of the view, within the zooms of the source.</template><template v-else>: the tiles of the zoom of the view.</template></p>
         </div>
 
         <!-- 3. Layers -->
@@ -765,8 +855,8 @@ onBeforeUnmount(() => {
                 </button>
                 <UButton
                   size="sm" color="neutral" variant="ghost" :icon="row.hidden ? 'i-lucide-eye-off' : 'i-lucide-eye'"
-                  :class="row.hidden ? 'text-dimmed' : ''" :aria-pressed="row.hidden" :aria-label="`Hide ${row.layer.id} in the first view`"
-                  @click="setChange(row.layer.id, 'hidden', !row.hidden)"
+                  :class="row.hidden ? 'text-dimmed' : ''" :aria-pressed="row.hidden" :aria-label="`${row.hidden ? 'Show' : 'Hide'} ${row.layer.id} in the first view`"
+                  @click="toggleHidden(row.layer)"
                 />
               </div>
               <div v-if="openLayer === row.layer.id" class="mb-3 space-y-2 rounded-sm bg-elevated p-3">
@@ -829,7 +919,7 @@ onBeforeUnmount(() => {
           <summary class="flex cursor-pointer list-none items-center gap-2 text-sm font-semibold text-highlighted">
             <UIcon name="i-lucide-chevron-right" class="size-4 text-dimmed transition-transform group-open:rotate-90" />
             Render settings
-            <span class="ms-auto text-xs font-normal text-dimmed">{{ width }} × {{ height }}<template v-if="tileZoomOffset"> · offset {{ tileZoomOffset }}</template><template v-if="scheme === 'dark'"> · dark</template></span>
+            <span class="ms-auto text-xs font-normal text-dimmed">{{ width }} × {{ height }}<template v-if="scheme === 'dark'"> · dark</template></span>
           </summary>
           <div class="mt-3 space-y-3">
             <div>
@@ -853,19 +943,12 @@ onBeforeUnmount(() => {
                 <input v-model.number.lazy="height" type="number" inputmode="numeric" min="100" max="4096" step="10" class="w-full rounded-sm border border-accented bg-default px-2 py-1">
               </label>
               <label class="space-y-1">
-                <span class="block text-xs text-muted">Tiles from lower zooms</span>
-                <select v-model.number="tileZoomOffset" class="w-full rounded-sm border border-accented bg-default px-2 py-1">
-                  <option :value="0">None</option><option :value="1">1 level</option><option :value="2">2 levels</option><option :value="3">3 levels</option>
-                </select>
-              </label>
-              <label class="space-y-1">
                 <span class="block text-xs text-muted">Color scheme</span>
                 <select v-model="scheme" class="w-full rounded-sm border border-accented bg-default px-2 py-1">
                   <option value="light">Light</option><option value="dark">Dark</option>
                 </select>
               </label>
             </div>
-            <p class="text-xs text-dimmed">Tiles from lower zooms (<code>tileZoomOffset</code>) load fewer tiles and draw coarser shapes and fewer labels.</p>
           </div>
         </details>
       </div>
@@ -873,10 +956,10 @@ onBeforeUnmount(() => {
       <!-- The bar of the code -->
       <div class="fixed inset-x-0 bottom-0 z-30 flex items-center gap-2 border-t border-muted bg-default/95 px-4 py-3 backdrop-blur lg:sticky">
         <div class="min-w-0 text-sm">
-          <span class="block text-highlighted">{{ changedCount ? `${changedCount} ${changedCount === 1 ? 'layer' : 'layers'} changed` : 'No changes yet' }}</span>
+          <span class="block truncate text-highlighted">{{ changeSummary }}</span>
           <span v-if="base && mine" class="figure-text block text-xs text-muted">{{ formatBytes(base.gzip) }} → {{ formatBytes(mine.gzip) }} gzip</span>
         </div>
-        <UButton v-if="changedCount" size="sm" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" aria-label="Reset all changes" @click="resetAll" />
+        <UButton v-if="anyChange" size="sm" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" aria-label="Reset all changes" @click="resetAll" />
         <UButton class="ms-auto" icon="i-lucide-code-xml" @click="codeOpen = true">Get the code</UButton>
       </div>
     </section>
@@ -903,6 +986,7 @@ onBeforeUnmount(() => {
             <template v-else-if="form === 'server'"><code>renderFirstView</code> from <code>@map-jr/map-jr-gl/server</code>. Put <code>html</code> into the element of the map before the page script runs.</template>
             <template v-else>For a style that you write: <code>map-jr:ssr</code> in the metadata of a layer has the same effect as <code>overrides</code>, and MapLibre GL JS ignores it.</template>
           </p>
+          <p v-if="pasted && form !== 'style'" class="text-sm text-warning">Your style was pasted, so the code has a placeholder URL. Replace <code>https://example.com/your-style.json</code> with the URL of your style, or pass the style object.</p>
           <pre class="max-h-[55vh] overflow-auto rounded-sm border border-muted bg-elevated p-3 text-xs"><code>{{ code }}</code></pre>
         </div>
       </template>
