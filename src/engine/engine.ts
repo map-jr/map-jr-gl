@@ -2053,7 +2053,7 @@ export class Engine {
                         // It waits for the elevation tile that the mesh reads (`demZoom`)
                         // while that is loading: a height from the coarse tile of the surroundings would fix the camera at
                         // another height for good, and the picture would depend on which tile arrived first, #820.
-                        const d = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, 30), src = this.style.sources[terrain.source];
+                        const src = this.style.sources[terrain.source], d = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, this.demZoom(src));
                         // (`demLoading` is that of the frame before: the frame in which the last elevation tile of the view has
                         // arrived is not idle, and the next frame places the center. Otherwise `idle` came with the center at
                         // sea level, and the far ground and its tiles came after it, #3056.)

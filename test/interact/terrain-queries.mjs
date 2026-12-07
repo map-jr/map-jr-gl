@@ -48,7 +48,7 @@ export default async function terrainQueries({page, mode, decodes}) {
     // #2946, #2952: the camera, the queries and the first elevation requests use the level that the mesh of the ground draws
     // from (one level above the ground tile). The terrain has ridges of about 2 pixels of a tile of level 11, so that each level
     // has other heights. At zoom 12.5 and pitch 60, the height at the center is that of the bilinear read of the tile of level 11
-    // (not of a deeper level), and no elevation tile of a level above 12 is requested: the nearest ground tiles are of level 13 and read level 12, and the tiles of the level of the view (13 there) that `demFirst` asked for before are not read.
+    // (not of a deeper level), the center has that height when the map is idle and not 0 (the elevation tiles of level 11 and the levels above it (coarser ones) come 800 ms late), and no elevation tile of a level above 12 is requested: the nearest ground tiles are of level 13 and read level 12, and the tiles of the level of the view (13 there) that `demFirst` asked for before are not read.
     if (!decodes) skip(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`, 'no OffscreenCanvas in the page or in workers');
     else {
         // The code of 3D terrain arrives 1.5 s late, so that the requests that the map makes before it has it (`demFirst`) are the same in each run.
@@ -65,6 +65,8 @@ export default async function terrainQueries({page, mode, decodes}) {
             mod.addProtocol(proto, async p => {
                 const [z, x, y] = p.url.split('://')[1].split('/').map(Number), c = new OffscreenCanvas(256, 256), g = c.getContext('2d'), img = g.createImageData(256, 256);
                 asked.set(z, (asked.get(z) ?? 0) + 1);
+                // The tiles that the mesh reads come after the deeper ones, so that the center must wait for them (#820, #3056, #2946).
+                if (z <= 11) await new Promise(r => setTimeout(r, 800));
                 for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
                     const q = Math.round((f(lngAt(z, x, i + 0.5), latAt(z, y, j + 0.5)) + 32768) * 256), k = (j * 256 + i) * 4;
                     img.data[k] = q >> 16; img.data[k + 1] = (q >> 8) & 255; img.data[k + 2] = q & 255; img.data[k + 3] = 255;
@@ -78,6 +80,7 @@ export default async function terrainQueries({page, mode, decodes}) {
             const center = [8.3, 46.8], map = new mod.Map({container: el, style, center, zoom: 12.5, pitch: 60, renderer, attributionControl: false});
             try {
                 await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads"')), 30000); });
+                const atIdle = map.getCenterElevation();
                 // The bilinear read of the tile of level 11 at the center, as the mesh reads it.
                 const n = 2 ** 11, mx = (center[0] + 180) / 360, my = (1 - Math.log(Math.tan(Math.PI / 4 + center[1] * Math.PI / 360)) / Math.PI) / 2;
                 const tx = Math.floor(mx * n), ty = Math.floor(my * n), fx = (mx * n - tx) * 256 - 0.5, fy = (my * n - ty) * 256 - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0;
@@ -86,12 +89,12 @@ export default async function terrainQueries({page, mode, decodes}) {
                 // The height reaches the value that is wanted (the elevation tile of level 11 is loaded) for up to 10 s.
                 let got = null;
                 for (let t = 0; t < 50; t++) { got = map.queryTerrainElevation(center); if (got !== null && Math.abs(got - want) < 0.05) break; await new Promise(r => setTimeout(r, 200)); }
-                return {got, want, requests: [...asked.values()].reduce((a, b) => a + b, 0), levels: Object.fromEntries([...asked].sort((a, b) => a[0] - b[0]))};
+                return {got, want, atIdle, requests: [...asked.values()].reduce((a, b) => a + b, 0), levels: Object.fromEntries([...asked].sort((a, b) => a[0] - b[0]))};
             } finally { map.remove(); el.remove(); }
         }, mode);
         await fresh.close();
         check(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`,
-            r.got !== null && Math.abs(r.got - r.want) < 0.05 && Math.max(...Object.keys(r.levels)) <= 12, JSON.stringify(r));
+            r.got !== null && Math.abs(r.got - r.want) < 0.05 && Math.abs(r.atIdle - r.want) < 0.5 && Math.max(...Object.keys(r.levels)) <= 12, JSON.stringify(r));
     }
     // #1430: on the globe with 3D terrain, project() gives the place where a circle is drawn, and queryRenderedFeatures
     // finds it there. The ground is 3000 m everywhere (before, project() took the place at sea level, 15 px off).
