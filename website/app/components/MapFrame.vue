@@ -4,7 +4,8 @@
 
   With the forms "main", "compat" and "element", a new `code` runs in a new document, and the frame takes the height of
   its document. With the form "description", the frame fills its parent, keeps its map, and sends each new `code` to
-  the map, which changes to the new description. The frame starts when it comes near the screen.
+  the map, which changes to the new description. Code that makes its own map (it has no default export) runs once in
+  that frame, and the next code runs in a new frame. The frame starts when it comes near the screen.
   `data-map-state` is "idle" when the map of the form "description" is drawn and ready (the checks read it).
 -->
 <script setup lang="ts">
@@ -21,9 +22,14 @@ const srcdoc = ref('');
 const height = ref(520);
 const state = ref<'waiting' | 'loading' | 'idle'>('waiting');
 const messages = ref<FrameMessage[]>([]);
+// The code of the form "description" made its own map (`createMap` in the code), so the next code needs a new frame.
+let own = false;
+const generation = ref(0);
 const described = computed(() => props.form === 'description');
 
 function run() {
+    own = false;
+    generation.value++;
     messages.value = [];
     state.value = 'loading';
     srcdoc.value = frameDocument({form: props.form, code: described.value ? '' : props.code, library: new URL('/lib/', location.href).href, scheme: scheme(), view: props.view});
@@ -36,7 +42,8 @@ function onMessage(event: MessageEvent) {
     if (data.mapFrame === 'size' && !described.value) height.value = Math.max(100, Math.min(Number(data.height) || 0, 2000));
     if (data.mapFrame === 'state') state.value = data.state === 'idle' ? 'idle' : 'loading';
     if (data.mapFrame === 'view') emit('view', data.view);
-    if (data.mapFrame === 'clear') messages.value = messages.value.filter(message => message.source !== data.source);
+    if (data.mapFrame === 'clear') messages.value = data.match ? messages.value.filter(message => !message.text.includes(data.match)) : [];
+    if (data.mapFrame === 'own') own = true;
     if (data.mapFrame === 'message') {
         const message: FrameMessage = {level: data.level === 'warn' ? 'warn' : 'error', text: String(data.text).slice(0, 1000), line: Number(data.line) || undefined, source: data.source === 'code' ? 'code' : 'console'};
         if (messages.value.some(old => old.text === message.text && old.line === message.line)) return;
@@ -52,7 +59,7 @@ function onLoad() {
 watch(() => colorMode.value, () => send({mapFrame: 'scheme', scheme: scheme()}));
 watch(() => props.code, code => {
     if (!srcdoc.value) return;
-    if (described.value) send({mapFrame: 'description', code});
+    if (described.value && !own) send({mapFrame: 'description', code});
     else run();
 });
 
@@ -76,7 +83,7 @@ defineExpose({run});
 <template>
   <div ref="root" class="map-frame flex min-h-0 flex-col" :data-map-state="state">
     <iframe
-      v-if="srcdoc" ref="frame" :srcdoc="srcdoc" :title="title"
+      v-if="srcdoc" ref="frame" :key="generation" :srcdoc="srcdoc" :title="title"
       sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" allow="fullscreen; geolocation"
       class="block w-full min-h-0 border-0" :class="described ? 'flex-1' : ''" :style="described ? undefined : {height: height + 'px'}"
       @load="onLoad"

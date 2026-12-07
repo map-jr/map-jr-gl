@@ -704,6 +704,35 @@ try {
             check(`${engine}: /play: a copied address shows the same code`, text.trim() === changed, text.slice(0, 80));
             const view = new URLSearchParams(new URL(second.url()).hash.slice(1)).get('view');
             check(`${engine}: /play: a copied address shows the same view`, view === '7/48.9/2.4/20/30', view);
+            // A module that makes its own map runs without an error (#2455), and a module with no description and no map still
+            // gets the message. Each run shows only its own errors (#3546): an error of an earlier run goes when the code changes.
+            const background = color => `{version: 8, sources: {}, layers: [{id: 'b', type: 'background', paint: {'background-color': '${color}'}}]}`;
+            const ownMap = color => `import {createMap} from '@map-jr/map-jr-gl';\n\ncreateMap(document.getElementById('map'), {style: ${background(color)}, initialView: {center: [0, 0], zoom: 1}});`;
+            const described = `export default {style: ${background('#ccc')}, initialView: {center: [0, 0], zoom: 1}};`;
+            const playLog = () => page.locator('.map-frame [role="log"]').allTextContents().then(texts => texts.join(' | ').trim());
+            // Waits until the map of the frame is there, then for the messages that the code sends right after it ran.
+            const settled = async () => { await shown(playFrame.locator('#map canvas').first()); await page.waitForTimeout(1500); };
+            await replace(playEditor, ownMap('#cc0000'));
+            await settled();
+            check(`${engine}: /play: code that makes its own map shows no error`, await playLog() === '', await playLog());
+            await replace(playEditor, ownMap('#0000cc'));
+            await settled();
+            const maps = await playFrame.locator('#map canvas').count();
+            check(`${engine}: /play: changed code that makes its own map runs in a new frame with one map and no error`, maps === 1 && await playLog() === '', `${maps} canvases, ${await playLog()}`);
+            await replace(playEditor, 'export const answer = 42;');
+            await until(async () => (await playLog()).includes('exports no description'));
+            check(`${engine}: /play: code with no description and no map gets the message`, (await playLog()).includes('exports no description'), await playLog());
+            await replace(playEditor, described);
+            await settled();
+            check(`${engine}: /play: the message of the earlier code is gone after the code is corrected`, await playLog() === '', await playLog());
+            for (const [name, broken] of [['a syntax error', 'export default {style: '], ['a thrown error', "throw new Error('boom');\nexport default {};"], ['a rejected description', 'export default {style: 5};'], ['a message on the console', `console.error('late');\n${described}`]]) {
+                await replace(playEditor, broken);
+                await until(async () => (await playLog()) !== '');
+                const shownError = await playLog();
+                await replace(playEditor, described);
+                await settled();
+                check(`${engine}: /play: after ${name} and the corrected code, no error is shown`, shownError !== '' && await playLog() === '', `${shownError.slice(0, 80)} -> ${await playLog()}`);
+            }
             // The examples are one menu, and it fits a phone (#1339). Each item puts its code into the editor.
             const examplesButton = page.getByRole('button', {name: 'Examples', exact: true});
             const menuItems = page.getByRole('menuitem');
