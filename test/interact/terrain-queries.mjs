@@ -96,6 +96,32 @@ export default async function terrainQueries({page, mode, decodes}) {
         check(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`,
             r.got !== null && Math.abs(r.got - r.want) < 0.05 && Math.abs(r.atIdle - r.want) < 0.5 && Math.max(...Object.keys(r.levels)) <= 12, JSON.stringify(r));
     }
+    // #2954: below the `minzoom` of the terrain source (zoom 3, minzoom 5) no elevation tile is requested and the ground is
+    // flat, so the map is idle as soon as its other tiles are drawn. Before, it waited 3 s for a center height that never came.
+    // The time to idle of the map with terrain is compared with that of the same map without terrain, made just before it.
+    {
+        const r = await page.evaluate(async renderer => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), asked = [];
+            mod.addProtocol('below' + renderer, async p => { asked.push(p.url); return {data: new ArrayBuffer(0)}; });
+            const idleAfter = async terrain => {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:500px;z-index:60'}));
+                const style = {version: 8, sources: {dem: {type: 'raster-dem', tiles: ['below' + renderer + '://{z}/{x}/{y}'], encoding: 'terrarium', tileSize: 256, minzoom: 5, maxzoom: 12},
+                    p: {type: 'geojson', data: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}}}, ...terrain ? {terrain: {source: 'dem'}} : {},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'f', type: 'fill', source: 'p', paint: {'fill-color': '#0a0'}}]};
+                const t0 = performance.now(), map = new mod.Map({container: el, style, center: [0, 0], zoom: 3, pitch: 40, renderer, attributionControl: false});
+                try {
+                    await new Promise((r, j) => { map.once('idle', r); setTimeout(() => j(new Error('no idle within 30 s before the check "3D terrain below the minzoom of its source: idle comes as soon as without terrain"')), 30000); });
+                    return {ms: Math.round(performance.now() - t0), elevation: map.getCenterElevation()};
+                } finally { map.remove(); el.remove(); }
+            };
+            // (The first map with terrain loads the code of 3D terrain, which this check does not measure.)
+            await idleAfter(true);
+            const flat = await idleAfter(false), withTerrain = await idleAfter(true);
+            return {flat: flat.ms, terrain: withTerrain.ms, elevation: withTerrain.elevation, asked: asked.length};
+        }, mode);
+        check(`[${mode}] 3D terrain below the minzoom of its source: idle comes as soon as without terrain, and the center is at sea level (#2954)`,
+            r.terrain < r.flat + 1500 && r.elevation === 0 && r.asked === 0, JSON.stringify(r));
+    }
     // #1430: on the globe with 3D terrain, project() gives the place where a circle is drawn, and queryRenderedFeatures
     // finds it there. The ground is 3000 m everywhere (before, project() took the place at sea level, 15 px off).
     {
