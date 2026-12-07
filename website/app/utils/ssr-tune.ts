@@ -4,8 +4,15 @@
 // the functions also run in Node.
 
 /** The changes of one layer for the server render, as `SSROverrides` of the reference (the keys that the page edits). */
-export type Change = {hidden?: boolean; minzoom?: number; simplify?: number; minSize?: number};
-export type ChangeKey = keyof Change;
+/**
+ * A change of one layer. The visitor edits the first four keys. The others only undo a key of `map-jr:ssr` of the style
+ * (see `withoutStyle`): `filter: null` removes its filter, and an empty `paint` or `layout` removes its paint or layout.
+ */
+export type Change = {
+    hidden?: boolean; minzoom?: number; simplify?: number; minSize?: number;
+    filter?: null; maxzoom?: number; paint?: Record<string, never>; layout?: Record<string, never>;
+};
+export type ChangeKey = 'hidden' | 'minzoom' | 'simplify' | 'minSize';
 export const changeKeys: ChangeKey[] = ['hidden', 'minzoom', 'simplify', 'minSize'];
 
 export type LayerInfo = {
@@ -16,8 +23,10 @@ export type LayerInfo = {
     /** The `minzoom` and `maxzoom` of the layer in the style. */
     minzoom?: number;
     maxzoom?: number;
-    /** The `map-jr:ssr` of the layer in the style. */
+    /** The `map-jr:ssr` of the layer in the style, or `{}` while the page ignores it. */
     style: Change & Record<string, unknown>;
+    /** The `map-jr:ssr` of the layer in the style while the page ignores it. */
+    ignored?: Record<string, unknown>;
 };
 
 /** A kind of place and its view. The page renders each place at `zoom`, and the visitor can change the zoom. */
@@ -90,6 +99,29 @@ export function firstViewDefault(type: string, key: 'simplify' | 'minSize'): num
     return type === 'fill' || type === 'fill-extrusion' ? 8 : 0.8;
 }
 
+/**
+ * The change that undoes `map-jr:ssr` of the style for one layer: each key that the style sets goes back to the value
+ * that the first view uses for a layer without it. The render of the result is the same as with `overrides: false`
+ * for that layer, because a key of `overrides` replaces the same key of `map-jr:ssr`.
+ */
+export function withoutStyle(layer: LayerInfo, style: Record<string, unknown>): Change {
+    const change: Change = {};
+    if ('hidden' in style) change.hidden = false;
+    if ('filter' in style) change.filter = null;
+    if ('minzoom' in style) change.minzoom = layer.minzoom ?? 0;
+    if ('maxzoom' in style) change.maxzoom = layer.maxzoom ?? 24;
+    if ('simplify' in style) change.simplify = firstViewDefault(layer.type, 'simplify');
+    if ('minSize' in style) change.minSize = firstViewDefault(layer.type, 'minSize');
+    if ('paint' in style) change.paint = {};
+    if ('layout' in style) change.layout = {};
+    return change;
+}
+
+/** The layers, where the page ignores `map-jr:ssr` of the style for the layers of `ids`. */
+export function ignoring(layers: LayerInfo[], ids: ReadonlySet<string>): LayerInfo[] {
+    return ids.size ? layers.map(layer => ids.has(layer.id) && Object.keys(layer.style).length ? {...layer, style: {}, ignored: layer.style} : layer) : layers;
+}
+
 /** The value of a key that the render uses: the change of the visitor, else `map-jr:ssr` of the style. */
 export function effective(layer: LayerInfo, changes: Record<string, Change>, key: ChangeKey): Change[ChangeKey] {
     const own = changes[layer.id]?.[key];
@@ -104,8 +136,10 @@ export function overridesOf(layers: LayerInfo[], changes: Record<string, Change>
     const result: Record<string, Change> = {};
     for (const layer of layers) {
         const own = changes[layer.id];
-        if (!own) continue;
-        const entry: Change = {};
+        // A layer whose `map-jr:ssr` the page ignores gets the change that undoes it, under the changes of the visitor.
+        const reset = layer.ignored ? withoutStyle(layer, layer.ignored) : undefined;
+        if (!own) { if (reset) result[layer.id] = reset; continue; }
+        const entry: Change = {...reset};
         for (const key of changeKeys) {
             const value = own[key];
             if (value === undefined) continue;
@@ -162,7 +196,7 @@ export const suggestionKinds = {
     'poi': {label: 'Points of interest', reason: 'Points of interest are many small icons and labels, and the map adds them a moment later.'},
     'housenumber': {label: 'House numbers', reason: 'House numbers are many labels that a reader does not need in the first moment.'},
     'road-labels': {label: 'Road labels and shields', reason: 'The server measures labels with an estimate, so road labels are often placed differently than on the map.'},
-    'casing': {label: 'Casings and outlines', reason: 'A casing draws each road a second time under the road.'},
+    'casing': {label: 'Casings and outlines', reason: 'Without casings, the roads of the first view have no outline until the map draws. The render writes the path of a road once and draws its casing from the same path, so a casing costs less than its road: the size of each layer shows what it saves here.'},
     'building': {label: 'Buildings', reason: 'Buildings are the largest part of a city view, and the map draws them a moment later.'},
     'minor-roads': {label: 'Small roads and paths', reason: 'Small roads and paths are dense in a city. The first view shows them from zoom 15.'},
     'large': {label: 'Large label layers in this view', reason: 'Each of these label layers is a tenth or more of the SVG here. The first view leaves them out up to the next zoom.'},
@@ -238,7 +272,7 @@ export function toCode(value: unknown, indent = ''): string {
     return String(value);
 }
 
-export type CodeOptions = {style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change>; detail?: DetailLevel; scheme?: 'light' | 'dark'};
+export type CodeOptions = {style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change> | false; detail?: DetailLevel; scheme?: 'light' | 'dark'};
 
 const round = (value: number, places: number) => Number(value.toFixed(places));
 
@@ -263,12 +297,13 @@ export function overridesCode(overrides: Record<string, Change>, detail: DetailL
     const preset = detailLevels.find(level => level.id === detail);
     const groups = [
         {name: 'hidden', values: {hidden: true} as Change, ids: [] as string[], label: 'The layers that the first view leaves out.'},
+        {name: 'shown', values: {hidden: false} as Change, ids: [] as string[], label: 'The layers that the style hides in the first view, and the first view shows.'},
         ...preset?.fill ? [
             {name: 'fills', values: preset.fill as Change, ids: [] as string[], label: `The fill layers that take the detail "${preset.label}".`},
             {name: 'lines', values: preset.line as Change, ids: [] as string[], label: `The line layers that take the detail "${preset.label}".`},
         ] : [],
     ];
-    const equal = (a: Change, b: Change) => Object.keys(a).length === Object.keys(b).length && changeKeys.every(field => a[field] === b[field]);
+    const equal = (a: Change, b: Change) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
     const inner = indent + '  ';
     const key = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name) ? name : toCode(name);
     const entries: string[] = [];
@@ -290,8 +325,8 @@ export function overridesCode(overrides: Record<string, Change>, detail: DetailL
 export function codeOf(form: 'vue' | 'server', options: CodeOptions): string {
     const center = toCode([round(options.center[0], 5), round(options.center[1], 5)]);
     const zoom = round(options.zoom, 2);
-    const hasOverrides = Object.keys(options.overrides).length > 0;
-    const {value, declarations} = overridesCode(options.overrides, options.detail, '  ');
+    const hasOverrides = options.overrides === false || Object.keys(options.overrides).length > 0;
+    const {value, declarations} = options.overrides === false ? {value: 'false', declarations: ''} : overridesCode(options.overrides, options.detail, '  ');
     const lines = (fields: string[]) => fields.map(field => `  ${field},`).join('\n');
     const ssr = [`width: ${options.width}`, `height: ${options.height}`];
     if (options.tileZoomOffset) ssr.push(`tileZoomOffset: ${options.tileZoomOffset}`);
@@ -336,7 +371,12 @@ export function styleWithChanges(style: unknown, overrides: Record<string, Chang
         if (!change) continue;
         const metadata = layer.metadata && typeof layer.metadata === 'object' ? layer.metadata : {};
         const before = metadata['map-jr:ssr'];
-        layer.metadata = {...metadata, 'map-jr:ssr': {...(before && typeof before === 'object' ? before : {}), ...change}};
+        const ssr: Record<string, unknown> = {...(before && typeof before === 'object' ? before : {}), ...change};
+        // A change that undoes a key of the style (see `withoutStyle`) leaves the key out of the style.
+        if (ssr.hidden === false) delete ssr.hidden;
+        if (ssr.filter === null) delete ssr.filter;
+        for (const key of ['paint', 'layout']) if (ssr[key] && typeof ssr[key] === 'object' && !Object.keys(ssr[key] as object).length) delete ssr[key];
+        layer.metadata = {...metadata, 'map-jr:ssr': ssr};
     }
     return copy;
 }

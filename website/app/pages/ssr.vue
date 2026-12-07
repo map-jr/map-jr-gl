@@ -16,7 +16,7 @@ import type {DropdownMenuItem} from '@nuxt/ui';
 import {
     bytesByLayer, changeKeys, codeOf, detailLevels, effective, firstViewDefault, formatBytes, gzipBytes, layersOf,
     layersOfWarnings, overridesOf, places, presetStyles, styleWithChanges, suggest, suggestedLevel, suggestedOffset, suggestionKinds, tileOffsets,
-    withDetail, zoomSteps, type Change, type ChangeKey, type DetailLevel, type LayerInfo, type Suggestion, type SuggestionKind,
+    withDetail, zoomSteps, ignoring, type Change, type ChangeKey, type DetailLevel, type LayerInfo, type Suggestion, type SuggestionKind,
 } from '~/utils/ssr-tune';
 
 useSeoMeta({title: 'Tune the first view', description: 'Tune the server render of a style: preview the first view, measure its size at many places and zooms, and copy the overrides to your map.'});
@@ -33,7 +33,17 @@ const styleError = ref('');
 const styleDialog = ref(false);
 const urlField = ref('');
 const pasteText = ref('');
-const layers = computed<LayerInfo[]>(() => layersOf(styleJson.value));
+const allLayers = computed<LayerInfo[]>(() => layersOf(styleJson.value));
+// The layers whose `map-jr:ssr` in the style the page ignores. Their changes undo each key of it (see `withoutStyle`).
+const ignored = shallowRef<ReadonlySet<string>>(new Set());
+const layers = computed<LayerInfo[]>(() => ignoring(allLayers.value, ignored.value));
+const styledIds = computed(() => allLayers.value.filter(layer => Object.keys(layer.style).length).map(layer => layer.id));
+const ignoresAll = computed(() => styledIds.value.length > 0 && styledIds.value.every(id => ignored.value.has(id)));
+function ignore(ids: string[], on: boolean) {
+    const next = new Set(ignored.value);
+    for (const id of ids) if (on) next.add(id); else next.delete(id);
+    ignored.value = next;
+}
 const styleInput = computed<unknown>(() => pasted.value ?? styleUrl.value);
 const styleName = computed(() => {
     if (pasted.value) {
@@ -73,6 +83,7 @@ function useUrl(url: string) {
     pasted.value = undefined;
     styleUrl.value = trimmed;
     changes.value = {};
+    ignored.value = new Set();
     return true;
 }
 function submitStyle() {
@@ -83,6 +94,7 @@ function submitStyle() {
             if (!Array.isArray(json?.layers)) throw new Error('it has no "layers"');
             pasted.value = json;
             changes.value = {};
+            ignored.value = new Set();
             styleDialog.value = false;
         } catch (error) {
             styleError.value = `The JSON is not a style (${error instanceof Error ? error.message : error}).`;
@@ -172,12 +184,17 @@ const changes = ref<Record<string, Change>>({});
 const merged = computed(() => withDetail(layers.value, changes.value, detail.value));
 const overrides = computed(() => overridesOf(layers.value, merged.value));
 const changedCount = computed(() => Object.keys(overrides.value).length);
-const anyChange = computed(() => changedCount.value > 0 || tileZoomOffset.value > 0);
+const anyChange = computed(() => changedCount.value > 0 || tileZoomOffset.value > 0 || ignored.value.size > 0);
+// The changes of the visitor alone, without those that undo `map-jr:ssr` of the style.
+const ownOverrides = computed(() => ignored.value.size ? overridesOf(layers.value.map(layer => layer.ignored ? {...layer, ignored: undefined} : layer), merged.value) : overrides.value);
 const changeSummary = computed(() => {
     const parts: string[] = [];
-    if (changedCount.value) parts.push(`${changedCount.value} ${changedCount.value === 1 ? 'layer' : 'layers'}`);
+    const own = Object.keys(ownOverrides.value).length;
+    if (ignoresAll.value) parts.push('map-jr:ssr ignored');
+    else if (ignored.value.size) parts.push(`map-jr:ssr ignored on ${ignored.value.size}`);
+    if (own > 0) parts.push(`${own} ${own === 1 ? 'layer' : 'layers'}`);
     if (tileZoomOffset.value) parts.push(`tile zoom −${tileZoomOffset.value}`);
-    return parts.length === 1 && changedCount.value ? `${parts[0]} changed` : parts.join(' · ') || 'No changes yet';
+    return parts.length === 1 && own > 0 ? `${parts[0]} changed` : parts.join(' · ') || 'No changes yet';
 });
 
 function setChange(id: string, key: ChangeKey, value: Change[ChangeKey] | undefined) {
@@ -194,12 +211,14 @@ function toggleHidden(layer: LayerInfo) {
     setChange(layer.id, 'hidden', next === !!layer.style.hidden ? undefined : next);
 }
 function resetLayer(id: string) {
+    ignore([id], false);
     const all = {...changes.value};
     delete all[id];
     changes.value = all;
 }
 function resetAll() {
     changes.value = {};
+    ignored.value = new Set();
     detail.value = 'style';
     tileZoomOffset.value = 0;
 }
@@ -337,7 +356,13 @@ const later = (baseToo: boolean) => {
 // The style is not in this list: a new style loads first, and its layers start the render (the watch of `styleJson`).
 watch(() => [center.value[0], center.value[1], zoom.value, width.value, height.value, scheme.value], () => later(true));
 watch(tileZoomOffset, () => later(false));
-watch(styleJson, () => { base.value = mine.value = undefined; later(true); });
+// A link with "ignore=all" ignores `map-jr:ssr` of every layer of the style, which is known once the style loads.
+let ignoreAllOnLoad = false;
+watch(styleJson, () => {
+    if (ignoreAllOnLoad && styledIds.value.length) { ignoreAllOnLoad = false; ignored.value = new Set(styledIds.value); }
+    base.value = mine.value = undefined;
+    later(true);
+});
 watch(overrides, () => later(false), {deep: true});
 watch(styleInput, loadStyle);
 
@@ -407,11 +432,11 @@ const rows = computed(() => {
             after: mine.value?.layers.get(layer.id) ?? 0,
             largest,
             share: (mine.value?.layers.get(layer.id) ?? 0) / total,
-            own: !!changes.value[layer.id],
+            own: !!changes.value[layer.id] || !!layer.ignored,
             hidden: !!effective(layer, merged.value, 'hidden'),
             styled: Object.keys(layer.style).length > 0,
         }))
-        .filter(row => (showAll.value || word || row.before > 0 || row.after > 0 || row.own) && (!word || row.layer.id.toLowerCase().includes(word) || row.layer.sourceLayer?.toLowerCase().includes(word)))
+        .filter(row => (showAll.value || word || row.before > 0 || row.after > 0 || changes.value[row.layer.id]) && (!word || row.layer.id.toLowerCase().includes(word) || row.layer.sourceLayer?.toLowerCase().includes(word)))
         .sort((a, b) => b.before - a.before || b.after - a.after);
 });
 const quietLayers = computed(() => layers.value.length - rows.value.length);
@@ -486,8 +511,12 @@ const frameDoc = computed(() => mine.value
 const codeOpen = ref(false);
 const form = ref<'vue' | 'server' | 'style'>('vue');
 const forms = [{id: 'vue', label: 'Vue'}, {id: 'server', label: 'Server'}, {id: 'style', label: 'Style'}] as const;
+// With every `map-jr:ssr` of the style ignored and no other change, the code says so with `overrides: false`.
+const codeOverrides = computed(() => {
+    return ignoresAll.value && !Object.keys(ownOverrides.value).length ? false : overrides.value;
+});
 const code = computed(() => {
-    const options = {style: pasted.value ? 'https://example.com/your-style.json' : styleUrl.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value, tileZoomOffset: tileZoomOffset.value, overrides: overrides.value, detail: detail.value, scheme: scheme.value};
+    const options = {style: pasted.value ? 'https://example.com/your-style.json' : styleUrl.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value, tileZoomOffset: tileZoomOffset.value, overrides: codeOverrides.value, detail: detail.value, scheme: scheme.value};
     if (form.value === 'style') {
         const entries = Object.entries(overrides.value);
         if (!entries.length) return '// No changes yet. Each changed layer gets "map-jr:ssr" in its metadata.';
@@ -553,9 +582,11 @@ async function writeAddress() {
     if (scheme.value === 'dark') params.set('scheme', 'dark');
     if (detail.value !== 'style') params.set('detail', detail.value);
     if (Object.keys(changes.value).length) params.set('changes', await pack(JSON.stringify(changes.value)));
+    if (ignoresAll.value) params.set('ignore', 'all');
+    else if (ignored.value.size) params.set('ignore', await pack(JSON.stringify([...ignored.value])));
     history.replaceState(history.state, '', '#' + params.toString().replace(/%2F/g, '/').replace(/%3A/g, ':'));
 }
-watch([styleUrl, center, zoom, width, height, tileZoomOffset, scheme, detail, changes], () => {
+watch([styleUrl, center, zoom, width, height, tileZoomOffset, scheme, detail, changes, ignored], () => {
     clearTimeout(addressTimer);
     addressTimer = setTimeout(writeAddress, 600);
 }, {deep: true});
@@ -592,6 +623,16 @@ async function readAddress() {
             changes.value = clean;
         } catch {
             toast.add({title: 'The changes in the address could not be read', color: 'error'});
+        }
+    }
+    const ignore = params.get('ignore');
+    if (ignore === 'all') ignoreAllOnLoad = true;
+    else if (ignore) {
+        try {
+            const ids: unknown = JSON.parse(await unpack(ignore));
+            if (Array.isArray(ids)) ignored.value = new Set(ids.slice(0, 5000).filter((id): id is string => typeof id === 'string').map(id => id.slice(0, 200)));
+        } catch {
+            toast.add({title: 'The ignored layers in the address could not be read', color: 'error'});
         }
     }
 }
@@ -676,7 +717,8 @@ onBeforeUnmount(() => {
           <span class="hidden text-xs text-dimmed sm:inline">gzip</span>
           <template v-if="base && mine && base.gzip !== mine.gzip">
             <span class="figure-text hidden text-sm text-dimmed line-through sm:inline">{{ formatBytes(base.gzip) }}</span>
-            <span class="figure-text rounded-sm bg-success/15 px-1.5 text-sm text-success">−{{ Math.round(saved * 100) }}%</span>
+            <span v-if="saved > 0" class="figure-text rounded-sm bg-success/15 px-1.5 text-sm text-success">−{{ Math.round(saved * 100) }}%</span>
+            <span v-else class="figure-text rounded-sm bg-warning/15 px-1.5 text-sm text-warning">{{ saved > -1 ? `+${Math.round(-saved * 100)}%` : `${(1 - saved).toFixed(1)}×` }}</span>
           </template>
         </div>
         <span class="hidden text-xs text-dimmed sm:inline">{{ mine ? `${formatBytes(mine.bytes)} raw · ${mine.requests} requests · ${Math.round(mine.ms)} ms` : '' }}</span>
@@ -834,6 +876,13 @@ onBeforeUnmount(() => {
             <h2 class="me-auto text-sm font-semibold text-highlighted">Layers in this view</h2>
             <span class="text-xs text-dimmed">{{ rows.length }} of {{ layers.length }}</span>
           </div>
+          <div v-if="styledIds.length" class="mb-2 flex items-center gap-2 rounded-sm bg-elevated px-3 py-2 text-xs text-muted">
+            <span class="me-auto">
+              <template v-if="ignoresAll">The page ignores <code class="bg-transparent p-0">map-jr:ssr</code> of the style on {{ styledIds.length }} {{ styledIds.length === 1 ? 'layer' : 'layers' }}.</template>
+              <template v-else>The style sets <code class="bg-transparent p-0">map-jr:ssr</code> on {{ styledIds.length }} {{ styledIds.length === 1 ? 'layer' : 'layers' }}<template v-if="ignored.size">, and the page ignores it on {{ ignored.size }}</template>.</template>
+            </span>
+            <UButton size="xs" color="neutral" variant="outline" class="shrink-0" @click="ignore(styledIds, !ignoresAll)">{{ ignoresAll ? 'Use them' : 'Ignore all' }}</UButton>
+          </div>
           <UInput v-model="filter" size="sm" icon="i-lucide-search" placeholder="Filter by layer or source layer" class="mb-2 w-full" aria-label="Filter the layers" />
           <p class="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dimmed">
             <span class="flex items-center gap-1"><span class="inline-block h-1 w-3 rounded-full bg-primary" />with your changes</span>
@@ -871,7 +920,7 @@ onBeforeUnmount(() => {
               </div>
               <div v-if="openLayer === row.layer.id" class="mb-3 space-y-2 rounded-sm bg-elevated p-3">
                 <p class="text-xs break-all text-muted">
-                  {{ row.layer.type }}<template v-if="row.layer.sourceLayer"> · source layer <code class="bg-transparent p-0">{{ row.layer.sourceLayer }}</code></template><template v-if="row.styled"> · the style sets <code class="bg-transparent p-0">{{ JSON.stringify(row.layer.style) }}</code></template>
+                  {{ row.layer.type }}<template v-if="row.layer.sourceLayer"> · source layer <code class="bg-transparent p-0">{{ row.layer.sourceLayer }}</code></template><template v-if="row.styled"> · the style sets <code class="bg-transparent p-0">{{ JSON.stringify(row.layer.style) }}</code></template><template v-if="row.layer.ignored"> · the page ignores <code class="bg-transparent p-0">{{ JSON.stringify(row.layer.ignored) }}</code> of the style</template>
                 </p>
                 <div class="grid grid-cols-3 gap-2">
                   <label v-for="key in (['minzoom', 'simplify', 'minSize'] as const)" :key="key" class="space-y-1">
@@ -885,7 +934,8 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs text-dimmed">An empty field uses the value in gray.</span>
-                  <UButton v-if="changes[row.layer.id]" size="xs" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" @click="resetLayer(row.layer.id)">Reset</UButton>
+                  <UButton v-if="row.styled || row.layer.ignored" class="ms-auto" size="xs" color="neutral" variant="outline" @click="ignore([row.layer.id], !row.layer.ignored)">{{ row.layer.ignored ? 'Use the style' : 'Ignore the style' }}</UButton>
+                  <UButton v-if="changes[row.layer.id] || row.layer.ignored" size="xs" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" @click="resetLayer(row.layer.id)">Reset</UButton>
                 </div>
               </div>
             </li>
