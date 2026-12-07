@@ -252,6 +252,18 @@ test('an overzoomed hillshade tile has an image of only the part that the view s
     for (let j = 0; j < 34; j++) assert.deepEqual(part.subarray(j * 44 * 4, (j + 1) * 44 * 4), whole.subarray(((60 + j) * 516 + 100) * 4, ((60 + j) * 516 + 144) * 4), `row ${j}`);
 });
 
+test('a hillshade tile that the view does not show gets no image (#3574)', async () => {
+    // A view of 512 by 256 pixels at zoom 11 on the middle of the tile 11/1080/728: its sides are the edges of the tiles of
+    // zoom 12 at x 2159 to 2161, and the render also has the tiles 2162 next to its right side, of which it shows nothing.
+    const n = 2 ** 11, center = [1080.5 / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * 728.5 / n))) * 180 / Math.PI];
+    const big = png(256, 256, (x, y) => terrarium(1000 + 30 * Math.sin(x / 9) + 20 * Math.cos(y / 7)));
+    const out = await renderToSVG({center, zoom: 11, width: 512, height: 256, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any);
+    const sizes = images(out.svg).map(b => readPNG(new Uint8Array(b)));
+    // (The view shows the whole width of the four tiles at x 2160 and 2161, and half of their height. Each image has one more
+    // pixel on each side.)
+    assert.deepEqual(sizes.map(({w, h}) => `${w} by ${h}`), Array(4).fill('258 by 131'));
+});
+
 test('in a tilted view and on 3D terrain, an overzoomed hillshade tile has an image of only the part that the view shows (#3573)', async () => {
     // The tile of zoom 10 of the test above, at zoom 14: the view has 300 by 200 pixels and the whole tile is 514 by 514.
     const big = png(512, 512, (x, y) => terrarium(1000 + 30 * Math.sin(x / 9) + 20 * Math.cos(y / 7)));

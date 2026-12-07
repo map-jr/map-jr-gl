@@ -725,7 +725,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
         for (const L of src.type === 'raster-dem' ? shades : []) {
-            const pngs = new Map<object, Promise<TileImage>>(), parts = new Map<object, number[]>();
+            const pngs = new Map<object, Promise<TileImage>>(), parts = new Map<object, number[]>(), outside = new Map<object, number[]>();
             // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view. Its
             // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
             // pixels on 256 pixels of the view then gives an image of 86 pixels.
@@ -788,9 +788,19 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 const g = (tr.pitch || tr.heightAt ? 16 : 1) * f;
                 const lo = (c: number, size: number) => Math.min(size, Math.max(0, Math.floor((c / EXTENT * size - f) / g) * g)), hi = (c: number, size: number) => Math.min(size, Math.ceil((c / EXTENT * size + f) / g) * g);
                 const i0 = lo(b[0], t.width), j0 = lo(b[1], t.height), i1 = Math.max(i0, hi(b[2], t.width)), j1 = Math.max(j0, hi(b[3], t.height));
+                if (!(b[0] < b[2] && b[1] < b[3])) { outside.set(it, [i0, j0, i1, j1]); continue; }
                 const was = parts.get(t);
                 parts.set(t, was ? [Math.min(was[0], i0), Math.min(was[1], j0), Math.max(was[2], i1), Math.max(was[3], j1)] : [i0, j0, i1, j1]);
             }
+            // An item that the view does not show gets no image (#3574). On 3D terrain the SVG puts the side of a tile that meets a
+            // less detailed tile on the grid of that tile (`sideZooms`), so a less detailed item next to one that the view shows
+            // stays, with the image of its border.
+            const shown = list.filter(it => {
+                if (!outside.has(it)) return true;
+                const next = tr.heightAt && list.some(o => !outside.has(o) && o.id.z > it.id.z && o.id.w === it.id.w && [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => Math.floor((o.id.x + dx) / 2 ** (o.id.z - it.id.z)) === it.id.x && Math.floor((o.id.y + dy) / 2 ** (o.id.z - it.id.z)) === it.id.y));
+                if (next && !parts.has(it.tile)) parts.set(it.tile, outside.get(it)!);
+                return next;
+            });
             const png = (it: RenderItem<TileIR | TileImage>) => {
                 const t = it.tile as unknown as ElevationTile;
                 let one = pngs.get(t);
@@ -806,7 +816,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 }
                 return one;
             };
-            items.set(HILLSHADE + L.id, await Promise.all(list.map(async it => ({...it, tile: await png(it)}))));
+            items.set(HILLSHADE + L.id, await Promise.all(shown.map(async it => ({...it, tile: await png(it)}))));
         }
         if (!shades.length) items.set(source, list);
         if (!pixels) all.push(...list as RenderItem<TileIR>[]);
