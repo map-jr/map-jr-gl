@@ -85,7 +85,10 @@ const sizes = [
     // 3D terrain (#3212) and the globe (#3216) included. It is 128 KB since the owner's decision of 2026-12-06 in #3210, which
     // draws hillshade layers as images that the server shades. It is 132 KB since the owner's decision of 2026-12-07 in
     // #2255 (the night's coordination), for the fixes of the server render that went over 128 KB (#3568).
-    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 132],
+    // It is 140 KB since the owner's decision of 2026-12-07 in #2255 (the row Mac day), for the width table of system-ui (#3687),
+    // the step in pixels (#3668), the joined lines (#3660), the raster cells of tilted views (#3677, #3683), the advances of
+    // the glyph files (#3689) and textLength in the first view (#3688), which together need about 2 KB.
+    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 140],
 ];
 let ok = true;
 for (const [name, kb, budget] of sizes) {
