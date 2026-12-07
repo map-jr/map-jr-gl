@@ -314,8 +314,8 @@ export class Map {
     private heights = new globalThis.Map<string, Float32Array>();
     private pending = new globalThis.Map<number, {resolve(v: any): void; reject(e: Error): void; result?: Promise<unknown>; sent?: Command}>();
     private nextQuery = 1;
-    /** Only in this library: the thread that draws the map, `'worker'` or `'main'`. */
-    renderer: 'worker' | 'main' = 'main';
+    /** Only in this library: the thread that draws the map, `'worker'` or `'main'`, or `undefined` until the map has chosen it. */
+    renderer: 'worker' | 'main' | undefined;
     /** The page asked for `renderer: 'worker'` by name. Only then does a fall back to the main thread warn (#792). */
     private askedWorker: boolean;
 
