@@ -1056,7 +1056,7 @@ export async function renderFirstView(o: FirstViewOptions): Promise<FirstViewRes
     const raw = o.attribution === false ? false : [o.attribution ?? made.attribution].flat();
     const {tiles} = made;
     if (o.controls) {
-        const parts = controlsParts({controls: o.controls, ...made.view, width: o.width, colorScheme: o.colorScheme ?? 'light', locale: o.locale, nonce: o.nonce, minZoom: o.minZoom, maxZoom: o.maxZoom,
+        const parts = controlsParts({controls: o.controls, ...made.view, colorScheme: o.colorScheme ?? 'light', locale: o.locale, nonce: o.nonce, minZoom: o.minZoom, maxZoom: o.maxZoom,
             projection: o.projection, terrain: !!o.terrain, credits: raw, attribution: o.attributionOptions, darkModeSelector: selector});
         return result(made.svg + parts.markup, parts.css);
     }
