@@ -44,6 +44,14 @@ const styles = [
         {id: 'a', type: 'raster', source: 'v'}, {id: 'b', type: 'fill', source: 'r'}, {id: 'c', type: 'line', source: 'd'},
         {id: 'd', type: 'hillshade', source: 'v', 'source-layer': 'x'}, {id: 'e', type: 'hillshade', source: 'd'}, {id: 'f', type: 'raster', source: 'r', paint: {'raster-opacity': 0.5, 'raster-fade-duration': -1}},
     ]},
+    // A line-gradient needs a GeoJSON source with lineMetrics (#3625).
+    {sources: {g: {type: 'geojson', data: fc}, m: {type: 'geojson', data: fc, lineMetrics: true}, f: {type: 'geojson', data: fc, lineMetrics: false}, v: {type: 'vector', url: 'https://example.com/v.json'}}, layers: [
+        {id: 'a', type: 'line', source: 'g', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
+        {id: 'b', type: 'line', source: 'm', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
+        {id: 'c', type: 'line', source: 'f', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
+        {id: 'd', type: 'line', source: 'v', 'source-layer': 'x', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
+        {id: 'e', type: 'line', source: 'g', paint: {'line-color': 'red'}},
+    ]},
     // Step 3: the types of expressions, wrong arguments, unknown operators, and data expressions where the property takes none.
     {sources: {g: {type: 'geojson', data: fc}}, layers: [
         {id: 'a', type: 'line', source: 'g', layout: {'line-cap': ['get', 'cap'], 'line-join': ['feature-state', 'j'], 'line-sort-key': ['+', ['get', 'k'], 1]},
@@ -62,6 +70,13 @@ const styles = [
         ...[5, true, ['a', 'b'], [{'text-color': 'red'}], 'a', ['literal', 5], ['format', 'a'], ['get', 'n']].map((v, i) => ({id: 't' + i, type: 'symbol', source: 'g', layout: {'text-field': v}})),
         ...['x', 5, [], ['top'], ['top', 1], ['top', [1, 2]], ['bogus', [1, 2]], ['top', [1, 'a']], ['top', [1, 2, 3]], ['top', [1, 2], 'left'], ['top', [1, 2], 'left', [0, 1]], ['literal', ['top', [1, 2]]], ['interpolate', ['linear'], ['zoom'], 0, ['literal', ['top', [1, 2]]], 5, ['literal', ['top', [2, 3]]]]]
             .map((v, i) => ({id: 'v' + i, type: 'symbol', source: 'g', layout: {'text-variable-anchor-offset': v}})),
+    ]},
+    // A literal that is no array of colors or collection of anchor offsets (#3626).
+    {sources: {d: {type: 'raster-dem', url: 'https://example.com/d.json'}, g: {type: 'geojson', data: fc}}, layers: [
+        ...[['literal', ['red', 7]], ['literal', ['red', 'nope']], ['literal', 'nope'], ['literal', []], ['literal', ['red', '#000']], ['literal', 'red'], ['literal', [[255, 0, 0]]], ['to-color', 'red']]
+            .map((v, i) => ({id: 'h' + i, type: 'hillshade', source: 'd', paint: {'hillshade-shadow-color': v}})),
+        ...[['literal', ['top', [1, 2]]], ['literal', ['top', [1, 'a']]], ['literal', ['bogus', [1, 2]]], ['literal', [['top'], [1, 2]]], ['literal', ['top', [1, 2], 'left']], ['literal', []], ['literal', 'top'], ['literal', ['top', [1, 2, 3]]], ['literal', ['bottom-right', [0, 0], 'center', [1, 1]]]]
+            .map((v, i) => ({id: 'o' + i, type: 'symbol', source: 'g', layout: {'text-variable-anchor-offset': v}})),
     ]},
     // The value of each stop of a function of icon-image, text-field and text-variable-anchor-offset.
     {sources: {g: {type: 'geojson', data: fc}}, layers: [

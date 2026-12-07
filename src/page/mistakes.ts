@@ -283,13 +283,14 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
         if (l.type === undefined && l.ref === undefined) found(where, 'either "type" or "ref" is required');
         if (l.type !== undefined && l.type !== 'custom' && !types.includes(l.type)) checkValue(where + '.type', l.type, 'e' + types, found);
         if (l.type !== undefined && l.type !== 'background' && l.type !== 'custom') {
-            const s = style?.sources?.[l.source]?.type, requires = (what: string) => found(where, `layer "${l.id}" requires a ${what} source`);
+            const src = style?.sources?.[l.source], s = src?.type, requires = (what: string) => found(where, `layer "${l.id}" requires a ${what} source`);
             if (l.source === undefined) need(where, l, 'source');
             else if (s === 'vector' && l.type === 'raster') requires('raster');
             else if (s !== undefined && s !== 'raster-dem' && (l.type === 'hillshade' || l.type === 'color-relief')) requires('raster-dem');
             else if (s === 'raster' && l.type !== 'raster') requires('vector');
             else if (s === 'vector' && l['source-layer'] === undefined) found(where, `layer "${l.id}" must specify a "source-layer"`);
             else if (s === 'raster-dem' && l.type !== 'hillshade' && l.type !== 'color-relief') found(where, `raster-dem source can only be used with layer type 'hillshade' or 'color-relief'.`);
+            else if (src && l.type === 'line' && l.paint?.['line-gradient'] && (s !== 'geojson' || !src.lineMetrics)) found(where, `layer "${l.id}" specifies a line-gradient, which requires a GeoJSON source with \`lineMetrics\` enabled.`);
         }
         need(where, l, 'id');
         for (const k of ['minzoom', 'maxzoom']) if (l[k] !== undefined) checkValue(`${where}.${k}`, l[k], '!n0,24', found);
