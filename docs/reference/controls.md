@@ -73,7 +73,7 @@ Creates buttons to zoom in and out, and a compass that turns the map to the nort
 navigation(options?: NavigationOptions): ControlSpec
 ```
 
-A click on the compass sets the bearing to 0, and with `visualizePitch: true` also the pitch. A drag sideways on the
+A click on the compass sets the bearing to 0, and with `visualizePitch: true` also the pitch and the roll. A drag sideways on the
 compass changes the bearing. With `visualizePitch: true`, the compass tilts with the pitch, and a drag up or down on
 it changes the pitch. The zoom in button is
 disabled at the largest zoom level of the map, and the zoom out button at the smallest.

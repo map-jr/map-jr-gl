@@ -153,7 +153,7 @@ export interface NavigationOptions {
      */
     showCompass?: boolean;
     /**
-     * Whether the compass shows and changes the pitch as well as the bearing.
+     * Whether the compass shows and changes the pitch as well as the bearing. A click on the compass then also sets the pitch and the roll to 0.
      * @default false
      */
     visualizePitch?: boolean;
