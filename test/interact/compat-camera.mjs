@@ -1126,36 +1126,44 @@ export default async function compatCamera({page, mode}) {
         // whose moves are more than 60 ms apart. (The distance is how far the map goes after `dragend`, in pixels.) With the
         // worker renderer, the camera of the page at `dragend` was a frame or two behind the drag, and the map seemed to
         // glide twice as far (#2151).
-        const m479 = {};
-        for (let run = 0; run < 3; run++) for (const lib of ['ml', 'compat']) for (const [gap, step] of [[16, 30], [80, 40]]) {
-            await page.evaluate(async ([lib, renderer]) => {
-                const mod = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
-                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+        // The distance is compared with the formula of MapLibre GL JS, and not with a map of MapLibre GL JS, whose own
+        // distance went from 5 to 211 px between runs on the runners, because it depends on where the frames fall (#3018).
+        // Each move is 800 px, so that the speed of the release is above the limit of 1400 px/s however the frames fall
+        // (up to 170 ms between the last two samples). The glide is then 1400² / (2 * 2500 * 0.3) px (the deceleration 2500
+        // px/s² and the linearity 0.3 of MapLibre GL JS). The fast drag has one move in each frame, and the slow one a move
+        // each 70 ms. The release comes with the last move. Before #479 the slow one had no inertia, and before #2151 the
+        // worker renderer glided from a camera a frame or two behind the drag, which adds a move of 800 px.
+        const m479 = {}, glide = 1400 ** 2 / (2 * 2500 * 0.3);
+        for (const gap of [16, 70]) {
+            m479[gap] = await page.evaluate(async ([renderer, gap]) => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
-                const m = window.m479 = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
-                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const m = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 6});
+                await new Promise(r => m.loaded() ? r() : m.once('load', r));
                 await new Promise(r => setTimeout(r, 300));
-                m.once('dragend', () => { window.at479 = m.project([10, 45]).x; });
-            }, [lib, mode]);
-            await page.mouse.move(20, 150); await page.mouse.down();
-            for (let i = 1; i <= 8; i++) { if (i > 1) await page.waitForTimeout(gap); await page.mouse.move(20 + i * step, 150); }
-            await page.mouse.up();
-            const d = await page.evaluate(async () => {
-                const m = window.m479;
-                await new Promise(r => setTimeout(r, 2000));
-                const d = Math.round(m.project([10, 45]).x - window.at479);
-                const el = m.getContainer(); m.remove(); el.remove();
+                let at;
+                m.once('dragend', () => { at = m.project([10, 45]).x; });
+                const c = m.getCanvas(), send = (type, x) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 150, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true}));
+                send('pointerdown', 20);
+                for (let i = 1; i <= 8; i++) {
+                    await (gap === 16 ? new Promise(r => requestAnimationFrame(r)) : new Promise(r => setTimeout(r, gap)));
+                    send('pointermove', 20 + i * 800);
+                }
+                send('pointerup', 20 + 8 * 800);
+                // (The glide lasts 1.9 s. It has ended when the camera has not changed for 300 ms.)
+                let seen, quiet = performance.now();
+                for (const until = performance.now() + 10000; performance.now() < until && (m.isMoving() || performance.now() - quiet < 300); ) {
+                    await new Promise(r => setTimeout(r, 20));
+                    const x = m.project([10, 45]).x;
+                    if (x !== seen) { seen = x; quiet = performance.now(); }
+                }
+                const d = at === undefined ? null : Math.round(m.project([10, 45]).x - at);
+                m.remove(); el.remove();
                 return d;
-            });
-            m479[lib + gap] = Math.max(m479[lib + gap] ?? -Infinity, d);
+            }, [mode, gap]);
         }
-        // (A loaded machine delays frames and shortens the inertia of a drag: each drag runs three times, and the longest
-        // inertia counts. After the fast drag the distances agree within a fifth or 3 px. After the slow drag the inertia
-        // is a few pixels and depends on where the frames fall, so it only has to be within a factor of 2. Before #479 the
-        // fast one went about 1.7 times as far here, and the slow one had none.)
-        const near479 = g => g === 16 ? Math.abs(m479['compat' + g] - m479['ml' + g]) <= Math.max(3, m479['ml' + g] / 5) : m479['compat' + g] >= m479['ml' + g] / 2 && m479['compat' + g] <= m479['ml' + g] * 2;
         check(`[${mode}] maplibre-compat: the inertia of a fast and of a slow pan goes as far as in MapLibre GL JS (#479, #2151)`,
-            [16, 80].every(g => m479['ml' + g] > 3 && near479(g)), JSON.stringify(m479));
+            [16, 70].every(g => Math.abs(m479[g] - glide) < 3), JSON.stringify({...m479, glide: Math.round(glide)}));
         // #3010: WebKit gives the last move and the release in one frame. At `dragend` the camera has that move, as in
         // MapLibre GL JS: with the main renderer it lacked it, and the inertia measured from there went 40 px further.
         const last3010 = await page.evaluate(async renderer => {
