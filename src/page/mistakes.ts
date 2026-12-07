@@ -298,20 +298,28 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
             const v = l[g][k], c = values[`${g} ${l.type} ${k}`], e = values[`${g}= ${l.type} ${k}`], at = `${where}.${g}.${k}`;
             // (An expression of a property that takes one gets the type check of src/style/expr-check.ts, step 3 of #1748.)
             // (An expression too deep for the stack is left to the map, which reports what it cannot draw.)
-            // (A value of a property of an image, formatted text or anchor offsets is checked whatever it is, as MapLibre does: a number for `icon-image`, an array that is not an expression for `text-field`, or an odd array for `text-variable-anchor-offset`. The value of each stop of a function is checked for these three too. The structure of a function is checked by `functionStructure`.)
-            if (e && v !== null && typeof v === 'object' && !Array.isArray(v)) functionStructure(at, v, e.split(' ').pop()!, found);
-            const isExpression = Array.isArray(v) && typeof v[0] === 'string' && operators.split(' ').includes(v[0]);
-            if (e && 'ifv'.includes(e[0]) && Array.isArray(v?.stops) && !Array.isArray(v)) v.stops.forEach((stop: any, j: number) => { if (Array.isArray(stop) && stop.length === 2) stopValue(`${at}.stops[${j}][1]`, stop[1], e, values['layout symbol text-anchor'], found); });
-            if (e && 'ifv'.includes(e[0]) && Array.isArray(v?.stops) && !Array.isArray(v) && v.default !== undefined && (typeof v.default !== 'object' || v.default === null)) stopValue(`${at}.default`, v.default, e, values['layout symbol text-anchor'], found);
-            if (e && e[0] === 'v' && !isExpression) { if (v !== null && (typeof v !== 'object' || Array.isArray(v))) anchorOffsets(at, v, values['layout symbol text-anchor'], found); }
-            else if (e && ('if'.includes(e[0]) ? Array.isArray(v) || (v !== null && typeof v !== 'object') : isExpression)) { try { for (const r of expressionErrors(v, e, g === 'layout')) found(at + r.key, r.error); } catch { /* see above */ } }
-            else if (c) checkValue(at, v, c, found);
+            // (A value of a property of an image, formatted text or anchor offsets is checked whatever it is, as MapLibre does: a number for `icon-image`, an array that is not an expression for `text-field`, or an odd array for `text-variable-anchor-offset`.)
+            // (A function gets the check of its structure (`functionStructure`), and the value of each stop and its `default` get the check of the property, as in MapLibre's `validateFunction` (#3551). An expression is an error in a stop and is checked in `default`, and a stop or a `default` that is an object is checked as a function.)
+            // (MapLibre checks the type of an expression in `default`, but not whether the property takes data or zoom expressions. A null is checked as a value for these three properties and in a stop or `default`, as in MapLibre.)
+            const value = (at: string, v: any, nested?: 'stop' | 'default'): void => {
+                const isExpression = Array.isArray(v) && typeof v[0] === 'string' && operators.split(' ').includes(v[0]);
+                if (nested === 'stop' && isExpression) return found(at, 'expressions are not allowed in function stops.');
+                if (e && v !== null && typeof v === 'object' && !Array.isArray(v)) {
+                    functionStructure(at, v, e.split(' ').pop()!, found);
+                    if (Array.isArray(v.stops)) v.stops.forEach((s: any, j: number) => { if (Array.isArray(s) && s.length === 2) value(`${at}.stops[${j}][1]`, s[1], 'stop'); });
+                    if (v.default !== undefined) value(at + '.default', v.default, 'default');
+                }
+                else if (e && e[0] === 'v' && !isExpression) anchorOffsets(at, v, values['layout symbol text-anchor'], found);
+                else if (e && ('if'.includes(e[0]) || isExpression)) for (const r of expressionErrors(v, nested === 'default' ? e.replace(/\S*$/, f => 'dz' + f.replace(/[^i]/g, '')) : e, g === 'layout')) found(at + r.key, r.error);
+                else if (c) checkValue(at, v, c, found);
+            };
+            try { value(at, v); } catch { /* see above */ }
             if (g === 'layout' && k === 'text-font' && Array.isArray(v) && operators.split(' ').includes(v[0]) && !outputDefined(v) && !(e && expressionErrors(v, e, true).some(r => !r.error.startsWith('"feature-state"')))) found(at, 'Invalid data expression for "text-font". Output values must be contained as literals within the expression.');
         }
         if (l.filter !== undefined) validateFilter(where + '.filter', l.filter, found);
     });
 }
-/** MapLibre's `validateFunction` for the structure of the function `f` at `where` (#2554): the type, `property` and `stops`, and the order, the length and the key of each stop. `flags` are those of the property in src/style/style-spec-values.ts (d: data, z: zoom, i: interpolate). The value of a stop is left to `stopValue`. */
+/** MapLibre's `validateFunction` for the structure of the function `f` at `where` (#2554): the type, `property` and `stops`, and the order, the length and the key of each stop. `flags` are those of the property in src/style/style-spec-values.ts (d: data, z: zoom, i: interpolate). The values of the stops and `default` are left to `validateStyle`. */
 function functionStructure(where: string, f: any, flags: string, found: (where: string, why: string) => void) {
     const kind = (x: unknown) => x === null ? 'null' : Array.isArray(x) ? 'array' : typeof x, type = f.type, categorical = type === 'categorical', zoom = !categorical && f.property === undefined, stops = f.stops;
     const both = kind(stops) === 'array' && kind(stops[0]) === 'array' && kind(stops[0][0]) === 'object';
@@ -357,13 +365,6 @@ function functionStructure(where: string, f: any, flags: string, found: (where: 
         domain(`${key}[0].value`, z.value);
     });
     if (!stops.length) found(at, 'array must have at least one stop');
-}
-/** The value `v` of one stop of a function of `icon-image`, `text-field` or `text-variable-anchor-offset` (the code `e` of src/style/style-spec-values.ts): an expression is an error there, and the other values get the check of the property. */
-function stopValue(where: string, v: any, e: string, anchors: string, found: (where: string, why: string) => void) {
-    if (v !== null && typeof v === 'object' && !Array.isArray(v)) return;
-    if (Array.isArray(v) && typeof v[0] === 'string' && operators.split(' ').includes(v[0])) return found(where, 'expressions are not allowed in function stops.');
-    if (e[0] === 'v') anchorOffsets(where, v, anchors, found);
-    else try { for (const r of expressionErrors(v, e, true)) found(where + r.key, r.error); } catch { /* too deep for the stack */ }
 }
 /** MapLibre's `validateVariableAnchorOffsetCollection`: the value `v` of `text-variable-anchor-offset` that is not an expression is a non-empty array of an even length, with an anchor and an offset of two numbers in turn. `anchors` is the code of the enum of `text-anchor`. */
 function anchorOffsets(where: string, v: any, anchors: string, found: (where: string, why: string) => void) {

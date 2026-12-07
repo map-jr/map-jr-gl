@@ -38,7 +38,8 @@ These differences change the code of most applications:
   `rollEnabled` has no effect.
 - The map has only the private members that wrappers read, such as `map.transform` (a copy of the camera), and not the others, such as `map.painter`. See [Private members that wrappers read](maplibre-differences.md#private-members-that-wrappers-read).
 - The production build does not validate the style. The development build checks the required fields of the layers
-  and sources, the types of the values (the values of sources included) and the types of expressions, and fires
+  and sources, the types of the values (the values of sources and the stops and `default` of functions included), the structure of
+  functions and the types of expressions, and fires
   `error` with the text of MapLibre GL JS; the map option `validateStyle: false` turns that check off. A property that the library does not read has
   no effect: see
   [The style is not validated](../migrate/from-maplibre.md#the-style-is-not-validated).
