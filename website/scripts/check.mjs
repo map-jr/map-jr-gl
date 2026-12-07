@@ -1215,10 +1215,11 @@ try {
                 const wrongScheme = frames.filter(frame => frame.page !== expect || (frame.first && frame.paint !== expect));
                 check(`${label}: the first paint has the colors of the page in every frame`, frames.length > 5 && wrongScheme.length === 0,
                     `${frames.length} frames, ${wrongScheme.length} wrong (${[...new Set(wrongScheme.map(frame => `page ${frame.page}, paint ${frame.paint}`))].join('; ')})`);
-                // The page fetches the pictures of its scheme only. The inline picture of the light scheme is part of the HTML.
+                // The page fetches the wide picture of its scheme only. The inline picture of a small window is part of the HTML and has
+                // both schemes (#3630), so a small window fetches no picture file.
                 const fetchedPictures = (await page.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname))).filter(path => path.startsWith('/home-first-paint'));
                 const small = width <= 1000 && height <= 1060;
-                const picture = scheme => scheme === 'dark' ? [small ? '/home-first-paint-dark.svg' : '/home-first-paint-wide-dark.svg'] : small ? [] : ['/home-first-paint-wide.svg'];
+                const picture = scheme => small ? [] : [scheme === 'dark' ? '/home-first-paint-wide-dark.svg' : '/home-first-paint-wide.svg'];
                 // A stored choice that differs from the system has the preload of the system's picture too: the preload reads the media query and not the class.
                 const wanted = [...new Set([...picture(expect), ...picture(system)])].sort();
                 check(`${label}: it fetches ${wanted.join(' ') || 'no picture file'}`, [...new Set(fetchedPictures)].sort().join(' ') === wanted.join(' '), [...new Set(fetchedPictures)].join(' ') || 'none');
