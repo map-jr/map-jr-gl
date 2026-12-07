@@ -2058,11 +2058,14 @@ export class Engine {
                         // It waits for the elevation tile that the mesh reads (`demZoom`)
                         // while that is loading: a height from the coarse tile of the surroundings would fix the camera at
                         // another height for good, and the picture would depend on which tile arrived first, #820.
-                        const src = this.style.sources[terrain.source], d = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, this.demZoom(src));
+                        const src = this.style.sources[terrain.source], dz = this.demZoom(src), d = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, dz);
                         // (`demLoading` is that of the frame before: the frame in which the last elevation tile of the view has
                         // arrived is not idle, and the next frame places the center. Otherwise `idle` came with the center at
                         // sea level, and the far ground and its tiles came after it, #3056.)
-                        if (d && (d.z >= this.demZoom(src) || !this.demLoading)) { tr.elevation = this.heightAt(tr.mx, tr.my); this.centreGiven = false; this.placedAt = now; }
+                        // Below the `minzoom` of the source the mesh reads no elevation tile and none is requested: the ground
+                        // is flat at sea level, as in MapLibre GL JS, and the center is placed there at once (#2954).
+                        if (dz < src.minzoom) { tr.elevation = 0; this.centreGiven = false; this.placedAt = now; }
+                        else if (d && (d.z >= dz || !this.demLoading)) { tr.elevation = this.heightAt(tr.mx, tr.my); this.centreGiven = false; this.placedAt = now; }
                         else centreWaits = !!d;
                     } else if (this.movedAt > this.placedAt && tr.recenterOnGround()) this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
                 }
