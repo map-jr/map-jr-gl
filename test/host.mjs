@@ -3201,23 +3201,25 @@ for (const renderer of renderers) {
                     {id: 'i', type: 'symbol', source: 'p', layout: {'icon-image': 'b', 'icon-allow-overlap': true}}]}, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false, images: {b: big}}};
                 window.sized.host = window.t.lib.createMap(el, window.sized.spec);
             }, {renderer, big: svg(40, '#00f')});
-            const [cx, cy] = await page.evaluate(() => { const r = document.getElementById('sized').getBoundingClientRect(); return [Math.round(r.width / 2), Math.round(r.height / 2)]; });
-            const want = n => [cx - n, cx + n - 1 + (n === 4), cy - n, cy + n - 1 + (n === 4)].join();
-            const big = await seen(want(20));
+            // (The exact center: in a container of odd width it is on half a pixel, and the icon of `s` pixels covers the
+            // pixels from the rounded left edge to the one before the rounded right edge; #3482.)
+            const [cx, cy] = await page.evaluate(() => { const r = document.getElementById('sized').getBoundingClientRect(); return [r.width / 2, r.height / 2]; });
+            const want = s => [Math.round(cx - s / 2), Math.round(cx + s / 2) - 1, Math.round(cy - s / 2), Math.round(cy + s / 2) - 1].join();
+            const big = await seen(want(40));
             await page.evaluate(small => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: {b: small}}); }, svg(9, '#00f'));
-            const small = await seen(want(4));
+            const small = await seen(want(9));
             // An SVG file from a URL with only a viewBox has the size of its viewBox, as an SVG given as text has (#2828),
             // in `images` and in metadata["map-jr:images"]; the browser alone draws it at 150 × 150.
             const boxed = (s, c) => 'data:image/svg+xml,' + encodeURIComponent(`<!-- a comment --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${s} ${s}"><rect width="${s}" height="${s}" fill="${c}"/></svg>`);
             await page.evaluate(url => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: {b: url}}); }, boxed(40, '#00f'));
-            const fromUrl = await seen(want(20));
+            const fromUrl = await seen(want(40));
             await page.evaluate(url => { const s = window.sized; s.host.update(s.spec = {...s.spec, images: undefined, style: {...s.spec.style, metadata: {'map-jr:images': {b: url}}}}); }, boxed(9, '#00f'));
-            const fromStyle = await seen(want(4));
+            const fromStyle = await seen(want(9));
             await page.evaluate(() => { window.sized.host.destroy(); document.getElementById('sized').remove(); });
             check(`[${renderer}] an SVG image without a viewBox has the size of its width and height: 40×40 is not cropped, and 9×9 after it is centred on its anchor`,
-                big === want(20) && small === want(4), JSON.stringify({big, small}));
+                big === want(40) && small === want(9), JSON.stringify({big, small}));
             check(`[${renderer}] an SVG file from a URL with only a viewBox has the size of its viewBox in images and in metadata["map-jr:images"] (#2828)`,
-                fromUrl === want(20) && fromStyle === want(4), JSON.stringify({fromUrl, fromStyle}));
+                fromUrl === want(40) && fromStyle === want(9), JSON.stringify({fromUrl, fromStyle}));
         }
 
         // 5. The features under the pointer, and a click.
