@@ -86,15 +86,30 @@ test('the cache of glyph files keeps 512 files, and a render reads a file of the
     assert.equal(urls.length, 32);
     await render(0);
     assert.equal(urls.length, 32, 'the second render of the same style requests no glyph file');
-    // 15 more renders fill the cache (16 times 32 files); a 17th puts the first files out.
+    // 15 more renders fill the cache (16 times 32 files).
     for (let i = 1; i < 16; i++) await render(i);
     urls.length = 0;
     await render(0);
     assert.equal(urls.length, 0, 'the cache keeps 512 files');
+    // The files of style 0 were read last, so a 17th style puts out the files that were read least recently: those of style 1.
     await render(16);
     urls.length = 0;
     await render(0);
-    assert.equal(urls.length, 32, 'the files that came first left the cache');
+    assert.equal(urls.length, 0, 'the files that a render read stay');
+    await render(1);
+    assert.equal(urls.length, 32, 'the files that were read least recently left the cache');
+});
+
+test('a render that needs more than 32 glyph files requests 32 and warns once (#3689)', async () => {
+    const text = Array.from({length: 40}, (_, r) => String.fromCodePoint(r * 256 + 0x41)).join(''), urls: string[] = [], warned: string[] = [], warn = console.warn;
+    const fetch = (async (url: string) => { urls.push(url); return new Response(glyphFile([Number(/\/(\d+)-/.exec(url)![1]) + 0x41], () => 20)); }) as typeof globalThis.fetch;
+    console.warn = (m: string) => warned.push(m);
+    try {
+        await renderToSVG({style: style('glyphs-limit.test', text), ...view, fetch});
+        assert.equal(urls.length, 32);
+        assert.equal(warned.length, 1, warned.join('\n'));
+        assert.match(warned[0], /^\[map-jr-gl\] E3689 .*glyphs-limit\.test.*at most 32 glyph files/);
+    } finally { console.warn = warn; }
 });
 
 test('an empty or truncated glyph file is a failure: it warns, keeps the estimate and is not cached (#3689)', async () => {

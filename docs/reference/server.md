@@ -266,19 +266,19 @@ glyph file. The fonts come from `font-faces` of the style and from `fonts` of th
 | `renderToSVG` | Writes no `@font-face`. A standalone SVG shows the labels in the fonts of the page that shows it, or in the fallback font of `fontFamily`. |
 | `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
 
-For a style with `glyphs`, the server requests the glyph files of the text of the view with `fetch`, within `allowHosts`,
-`timeout` and `requestTimeout`. It requests at most 32 glyph files in one render. It reads at most 1 MB of each file after
+For a style with `glyphs`, the server requests the glyph files of the text of the view with `fetch`, within
+`allowHosts`, `timeout` and `requestTimeout`. It requests at most 32 glyph files in one render, and the labels of the
+other files of that render have estimated widths, with the warning E3689. It reads at most 1 MB of each file after
 decompression, or `maxBytes` when that is smaller, and it aborts the request of a larger file at that limit.
 
-The process keeps the widths of the last 512 glyph files that loaded for each `fetch` function, so a later render of the
-same style with the same `fetch` requests none of them again. The renders without `fetch` share one cache. A render with
-another `fetch` function reads no file that the first one loaded, because each `fetch` can answer a URL with a file of its
-own. A `fetch` that is a new function in each render therefore gets no cache. A render reads no file of the cache from a host
-that its `allowHosts` leaves out.
+The process keeps the widths of the 512 glyph files that the renders read most recently for each `fetch` function, so a
+later render of the same style with the same `fetch` requests none of them again. The renders without `fetch` share one
+cache. A render with another `fetch` function reads no file that the first one loaded, because each `fetch` can answer a
+URL with a file of its own. A `fetch` that is a new function in each render therefore gets no cache. A render reads no
+file of the cache from a host that its `allowHosts` leaves out.
 
-A glyph file that fails, or that is empty, cut short or not a glyph file, leaves the estimate below for its characters, and
-the next render requests it again. The server
-writes one warning for each host of such files.
+A glyph file that fails, or that is empty, cut short or not a glyph file, leaves the estimate below for its characters,
+and the next render requests it again. The server writes one warning for each host of such files.
 
 The server takes the width of each character from the first row of this table that it matches:
 

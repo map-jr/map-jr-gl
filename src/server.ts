@@ -390,7 +390,8 @@ let warnedProjection = false, warnedExtrusion = false;
 // none of it, because that "fetch" can answer the same URL with another file (another tenant). A render reads no file of a host that
 // its "allowHosts" refuses. The cache holds no state of a map: only the files that loaded, so that a render reads no failure of
 // another render, and only their advances (at most 256 numbers each), not their bitmaps. At most GLYPH_FILES files for each "fetch"
-// (about 1 MB); the file that came first goes first. A render requests at most GLYPH_FILES_RENDER files of GLYPH_BYTES each.
+// (about 1 MB); the file that a render read least recently goes first, so that a style with many font stacks puts out the files of a
+// style that is rendered often only after GLYPH_FILES other files. A render requests at most GLYPH_FILES_RENDER files of GLYPH_BYTES each.
 const glyphCaches = new WeakMap<object, Map<string, number[]>>(), GLYPH_FILES = 512, GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
 // The hosts of glyph files that warned E3689, each once per process (at most 100), and no state of a map.
 const warnedGlyphs = new Set<string>();
@@ -899,7 +900,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
     const key = o.fetch ?? glyphCaches, glyphs = glyphCaches.get(key) ?? new Map(), hosts = o.allowHosts?.map(h => h.toLowerCase());
     glyphCaches.set(key, glyphs);
-    const shaper = new NotingShaper(style.glyphs, url => { try { checkHost(hosts, url); return glyphs.get(url); } catch { /* refused: no file of the cache */ } });
+    // (A file that a render reads goes to the end of the cache, so the cache puts out the file that was read least recently.)
+    const shaper = new NotingShaper(style.glyphs, url => {
+        try { checkHost(hosts, url); } catch { return; /* refused: no file of the cache */ }
+        const one = glyphs.get(url);
+        if (one) { glyphs.delete(url); glyphs.set(url, one); }
+        return one;
+    });
     if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
     const place = () => placeLabels(tr, all, layers, shaper, new CollisionGrid(), name => {
@@ -911,9 +918,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The labels are placed with the advances of the glyph files that the map draws with (#3689). The first placement notes the files
     // of the text, with the advances that the cache has; the files that it does not have are requested, at most GLYPH_FILES_RENDER, and
     // the labels are placed again. A file that fails keeps the estimate for its characters, and the render goes on.
-    const got = await Promise.all([...shaper.files.values()].filter(f => f[3] && !f[2]).slice(0, GLYPH_FILES_RENDER).map(async f => {
+    const got = await Promise.all([...shaper.files.values()].filter(f => f[3] && !f[2]).map(async (f, i) => {
         const url = f[3]!, advances: number[] = [];
         try {
+            if (i >= GLYPH_FILES_RENDER) throw Error(`the render requests at most ${GLYPH_FILES_RENDER} glyph files`);
             // (A glyph file is read up to 1 MB of its decoded bytes, and a smaller "maxBytes" holds; the files of the usual fonts are below
             // 100 KB. The reading stops at the limit.)
             const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer());
