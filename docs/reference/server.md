@@ -597,7 +597,7 @@ labels of the first view are where the map draws them when it takes over. These 
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
 | Lines | In `renderToSVG` and `renderToImage`, the width changes in steps of about 9%. In a first view, a solid line has one width. The map changes it smoothly (see below the table). |
-| Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch. For 3D terrain, see below. |
+| Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it (see below the table). For 3D terrain, see below. |
 | `image` sources | Drawn on the tiles that a `raster` source of 512 px has in the view, with 8 by 8 cells of two triangles for each tile. A cell that the image does not reach is left out. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
 
@@ -612,9 +612,12 @@ The pieces make the SVG of a view with pitch larger: by about 4% (gzip) at zoom 
 A line with `line-gradient` has one width in every render function, the mean width of the line on the screen, and its
 dashes have one length. A circle with `circle-pitch-alignment: map` lies on the ground as an ellipse, as in the map.
 
-A cell of a raster tile that reaches past the near plane of the map is cut into smaller cells, and the render draws
-those in front of the near plane. This matters for a tile past the `maxzoom` of its source, whose cells can be wider
-than the view.
+A raster tile is cut into smaller cells until each is within about 4 px of where the map draws it, also for a tile past
+the `maxzoom` of its source, whose image can be many times wider than the view. A tile has at most 1,025 cells, and a
+tile that needs more is drawn farther off: a view of 4096 by 4096 px at pitch 85 needs about 660.
+
+A cell that reaches past the near plane of the map is cut into smaller cells, and the render draws those in front of
+the near plane.
 
 A part is at least 1/16384 of its tile on a side, so a tile more than about 14 levels past its `maxzoom` can leave the
 bottom of the view empty. An `image` source on the globe is not cut, and its cells that reach past the
