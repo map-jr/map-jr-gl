@@ -65,6 +65,9 @@ function ringPath(pts: number[], close: boolean, box: number[], minSize: number,
 // DRAFT #3658/#3659 (globals of the measurement, not for merge): `dropSink` gets each closed ring that minSize drops, and
 // `areaStats` sums the areas of the rings of the layers whose id starts with `globalThis.__l3659`.
 let dropSink: ((a: number, cx: number, cy: number) => void) | null = null;
+// DRAFT #3658: the largest side of a ring in view of the current tile and layer (path units). `ringSink` gets the larger side
+// (pixels, `ringPx` pixels for each path unit) and the characters of each ring that is written.
+let extMax = 0, ringSink: number[] | null = null, ringPx = 1;
 let areaStats: {total: number; dropped: number; squares: number} | null = null;
 
 // The work arrays of `ringData`, which grow to the longest ring. (They hold nothing between two calls.)
@@ -78,6 +81,7 @@ function ringData(q: ArrayLike<number>, from: number, to: number, scale: number,
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
     if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3]) return '';
+    extMax = Math.max(extMax, x1 - x0, y1 - y0);
     // DRAFT #3659: the signed area of the ring (path units²), for the area mode of minSize and for the statistics of the measurement.
     let sa = 0;
     if (close && (dropSink || areaStats)) {
@@ -141,7 +145,9 @@ function ringData(q: ArrayLike<number>, from: number, to: number, scale: number,
         px = x; py = y;
     }
     if (cap && n >= 2 && !close) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
-    return n >= (close ? 3 : 2) ? (close ? ring + 'z' : ring) : '';
+    const out = n >= (close ? 3 : 2) ? (close ? ring + 'z' : ring) : '';
+    if (ringSink && out) ringSink.push(Math.max(x1 - x0, y1 - y0) * ringPx, out.length);
+    return out;
 }
 
 /**
@@ -480,8 +486,16 @@ export interface SVGScene {
     light?: Light;
     /** A first view (`renderFirstView`): fills and lines get the coarser defaults of `simplify` and `minSize` (#3412). */
     firstView?: boolean;
-    /** DRAFT #3658: a factor of minSize and simplify of the fill and line layers. */
-    reduce?: number;
+    /**
+     * DRAFT #3658: for each fill and line layer, `[simplify factor, minSize factor, minSize floor in pixels]`; `undefined` keeps the
+     * values. `extents` (when given) gets the largest side of a ring of each layer, in pixels, before minSize.
+     */
+    tune?: (id: string) => number[] | undefined;
+    extents?: Map<string, number>;
+    /** DRAFT #3658: gets the characters of each layer (with the shared path data of a line in `<defs>` at its first use). */
+    sizes?: Map<string, number>;
+    /** DRAFT #3658: gets, for each fill and line layer, pairs of the larger side (pixels) and the characters of each ring written. */
+    rings?: Map<string, number[]>;
 }
 
 /**
@@ -1176,9 +1190,11 @@ export function svgParts(s: SVGScene): SVGParts {
                 // The defaults of a first view, whose bytes are in the page, drop more than those of `renderToSVG` (the owner's decision
                 // in #3412): fills (and fill-extrusion) 3 and 8 pixels, lines 2 pixels. A value of the layer comes first.
                 const fv = s.firstView, line = L.type === 'line';
-                // DRAFT #3658: `s.reduce` multiplies minSize and simplify of fill and line layers (the search of the byte target).
-                const kr = (L.type === 'fill' || line) ? s.reduce ?? 1 : 1;
-                const minSize = (L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * unitsPerPx * kr, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * unitsPerPx * kr;
+                // DRAFT #3658: `s.tune` gives factors of simplify and minSize of a fill or line layer, and a floor of minSize in pixels.
+                const tn = (L.type === 'fill' || line) && s.tune?.(L.id) || [1, 1, 0];
+                const minSize = Math.max((L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * tn[1], tn[2] ?? 0) * unitsPerPx, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * tn[0] * unitsPerPx;
+                extMax = 0; ringPx = 1 / unitsPerPx;
+                if (s.rings) { let r = s.rings.get(L.id); if (!r) s.rings.set(L.id, r = []); ringSink = r; }
                 // DRAFT #3659: with `globalThis.__sq3659` (the side of a square, pixels; 0 = minSize), the rings of a fill that minSize drops
                 // add up their areas in cells of 4 sides, by the key (paint) of their feature, and a square of that side is drawn
                 // at the weighted center of the cell each time the sum reaches its area. A rest of half a square or more draws one at the end.
@@ -1319,6 +1335,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
                 }
                 for (const c of cells.values()) if (c.a >= T / 2) square(c, side);
+                if (s.extents && extMax) s.extents.set(L.id, Math.max(s.extents.get(L.id) ?? 0, extMax / unitsPerPx));
+                ringSink = null;
                 areaStats = null;
                 if (!groups.size && !gp.length) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : [+(a * Q).toFixed(6), +(bb * Q).toFixed(6), +(c * Q).toFixed(6), +(dd * Q).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
@@ -1377,11 +1395,11 @@ export function svgParts(s: SVGScene): SVGParts {
 
     if (masked) defs.push(...['M0 0H1L0 1z', 'M1 1H0L1 0z'].map((d, k) => `<mask id="tm${k}" maskUnits="userSpaceOnUse" x="-.1" y="-.1" width="1.2" height="1.2" mask-type="alpha"><path shape-rendering="crispEdges" d="${d}"/></mask>`));
 
-    const pathIds = new Map<string, string>();
+    const pathIds = new Map<string, string>(), shared: number[] = [];
     for (const [i, attrs, d] of lines) {
         if (seen.get(d)! < 2) { body[i] = `<path ${attrs} vector-effect="non-scaling-stroke" d="${d}"/>`; continue; }
         let id = pathIds.get(d);
-        if (!id) { pathIds.set(d, id = 'p' + pathIds.size); defs.push(`<path id="${id}" vector-effect="non-scaling-stroke" d="${d}"/>`); }
+        if (!id) { pathIds.set(d, id = 'p' + pathIds.size); defs.push(`<path id="${id}" vector-effect="non-scaling-stroke" d="${d}"/>`); shared[i] = d.length; }
         body[i] = `<use href="#${id}" ${attrs}/>`;
     }
     // Each style layer that drew something is a group with its id in `data-layer`. It is not an `id`: the ids of one
@@ -1392,6 +1410,7 @@ export function svgParts(s: SVGScene): SVGParts {
     marks.forEach(([layer, at, extra], k) => {
         const end = marks[k + 1]?.[1];
         if (end === undefined || end === at) return;
+        if (s.sizes) { let n = 0; for (let i = at; i < end; i++) n += body[i].length + (shared[i] ?? 0); s.sizes.set(layer, n); }
         body[at] = `<g data-layer="${escapeXML(layer)}"${extra ?? ''}>${body[at]}`;
         body[end - 1] += '</g>';
     });
