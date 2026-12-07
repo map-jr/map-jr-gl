@@ -763,8 +763,11 @@ export class GlyphAtlas extends BaseShaper {
     }
 }
 
-/** Reads a glyph file: for each glyph a record of its fields by number (1 id, 3 width, 4 height, 5 left, 6 top, 7 advance) and its bitmap. */
-export function readGlyphs(bytes: Uint8Array) {
+/**
+ * Reads a glyph file: for each glyph a record of its fields by number (1 id, 3 width, 4 height, 5 left, 6 top, 7 advance) and its bitmap.
+ * With `whole`, a file that is empty, does not start with a font stack or ends inside a message throws (the server render, #3689).
+ */
+export function readGlyphs(bytes: Uint8Array, whole?: boolean) {
     const out = new Map<number, {bitmap?: Uint8Array; [field: number]: number}>(), file = new Pbf(bytes);
     while (file.pos < file.end) {
         const tag = file.varint();
@@ -783,5 +786,6 @@ export function readGlyphs(bytes: Uint8Array) {
             out.set(glyph[1], glyph);
         }
     }
+    if (whole && (bytes[0] !== 10 || file.pos > file.end)) throw Error('the file is empty, cut short or no glyph file');
     return out;
 }

@@ -276,7 +276,8 @@ another `fetch` function reads no file that the first one loaded, because each `
 own. A `fetch` that is a new function in each render therefore gets no cache. A render reads no file of the cache from a host
 that its `allowHosts` leaves out.
 
-A glyph file that fails leaves the estimate below for its characters, and the next render requests it again. The server
+A glyph file that fails, or that is empty, cut short or not a glyph file, leaves the estimate below for its characters, and
+the next render requests it again. The server
 writes one warning for each host of such files.
 
 The server takes the width of each character from the first row of this table that it matches:

@@ -97,6 +97,35 @@ test('the cache of glyph files keeps 512 files, and a render reads a file of the
     assert.equal(urls.length, 32, 'the files that came first left the cache');
 });
 
+test('an empty or truncated glyph file is a failure: it warns, keeps the estimate and is not cached (#3689)', async () => {
+    const text = 'Market Street', file = glyphFile([...text].map(c => c.charCodeAt(0)), () => 15), warned: string[] = [], warn = console.warn;
+    console.warn = (m: string) => warned.push(m);
+    try {
+        for (const [name, body] of [['empty', new Uint8Array(0)], ['truncated', file.subarray(0, file.length >> 1)], ['cut at 10 bytes', file.subarray(0, 10)]] as const) {
+            let calls = 0;
+            const fetch = (async () => new Response(calls++ ? file : body)) as typeof globalThis.fetch, host = `glyphs-${name.replace(/ /g, '-')}.test`;
+            const a = await renderToSVG({style: style(host, text), ...view, fetch});
+            assert.ok(Math.abs(width(a.svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${name}: ${width(a.svg)} px`);
+            assert.equal(warned.filter(m => m.startsWith('[map-jr-gl] E3689') && m.includes(host)).length, 1, `${name}: ${warned.join('\n')}`);
+            const b = await renderToSVG({style: style(host, text), ...view, fetch});
+            assert.equal(calls, 2, `${name}: the next render requests the file again`);
+            assert.ok(Math.abs(width(b.svg) / (15 * text.length) - 1) <= 0.01, `${name}: ${width(b.svg)} px`);
+        }
+    } finally { console.warn = warn; }
+});
+
+test('a glyph file of a range in which the font has no glyph is cached and does not warn (#3689)', async () => {
+    const warned: string[] = [], warn = console.warn;
+    let calls = 0;
+    const fetch = (async () => { calls++; return new Response(glyphFile([], () => 0)); }) as typeof globalThis.fetch;
+    console.warn = (m: string) => warned.push(m);
+    try {
+        for (let n = 0; n < 2; n++) await renderToSVG({style: style('glyphs-no-glyph.test', 'Market Street'), ...view, fetch});
+        assert.equal(calls, 1);
+        assert.deepEqual(warned, []);
+    } finally { console.warn = warn; }
+});
+
 test('a render reads no glyph file that another "fetch" loaded, nor one of a host that its "allowHosts" leaves out (#3689)', async () => {
     const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
     // Tenant A's `fetch` answers the URL of the glyph files of tenant B with advances of 60.

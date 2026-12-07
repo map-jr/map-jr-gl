@@ -918,7 +918,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // 100 KB. The reading stops at the limit.)
             const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer());
             // (Only the glyphs of the range of the file: the map reads no other.)
-            for (const [code, g] of readGlyphs(bytes)) if (code >> 8 === f[1]) advances[code & 255] = g[7] ?? 0;
+            for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) advances[code & 255] = g[7] ?? 0;
             glyphs.set(url, f[2] = advances);
             if (glyphs.size > GLYPH_FILES) glyphs.delete(glyphs.keys().next().value!);
             return 1;
