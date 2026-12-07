@@ -706,10 +706,11 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
         for (const L of src.type === 'raster-dem' ? shades : []) {
+            // (One image for each item, and not for each tile: the part of a tile that the view shows depends on the item, #3568.)
             const pngs = new Map<object, Promise<TileImage>>();
             const png = (it: RenderItem<TileIR | TileImage>) => {
                 const t = it.tile as unknown as ElevationTile;
-                let one = pngs.get(t);
+                let one = pngs.get(it);
                 if (!one) {
                     // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view. Its
                     // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
@@ -720,8 +721,19 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                     // the neighbor tile. The SVG draws it at that size, from one pixel before the tile, and clips it to the tile: the
                     // smoothing of the viewer then goes on across the edge, where an image that ends at the edge showed a step of a
                     // whole pixel of the image, and an image that f does not divide is not stretched against its neighbors.
-                    const img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f), t.width + 2 * f, t.height + 2 * f, f);
-                    pngs.set(t, one = encodePNG(img.width, img.height, img.data).then(b => ({href: base64(b, 'image/png'), cover: [-f / t.width, -f / t.height, img.width * f / t.width, img.height * f / t.height]})));
+                    // In a flat view the image has only the part of the tile that the view shows (#3568): an overzoomed tile spans many
+                    // screens. The corners of the view go through the inverse of the matrix of the tile, and the part is cut at whole
+                    // pixels of the image, with one more on each side. A tilted view and the globe keep the whole tile.
+                    const [ma, mb, mc, md, mx, my] = it.matrix, det = ma * md - mb * mc;
+                    let i0 = 0, j0 = 0, i1 = t.width, j1 = t.height;
+                    if (!tr.pitch && !tr.heightAt && !tr.globeness && det) {
+                        const sx = [0, tr.width, tr.width, 0], sy = [0, 0, tr.height, tr.height];
+                        const u = sx.map((x, k) => ((x - mx) * md - (sy[k] - my) * mc) / det), v = sx.map((x, k) => ((sy[k] - my) * ma - (x - mx) * mb) / det);
+                        const [cx0, cy0, cx1, cy1] = it.clip, lo = (a: number[], c: number, size: number) => Math.max(0, Math.floor(Math.max(Math.min(...a), c) / EXTENT * size / f) * f - f), hi = (a: number[], c: number, size: number) => Math.min(size, Math.ceil(Math.min(Math.max(...a), c) / EXTENT * size / f) * f + f);
+                        i0 = Math.min(lo(u, cx0, t.width), t.width); j0 = Math.min(lo(v, cy0, t.height), t.height); i1 = Math.max(i0, hi(u, cx1, t.width)); j1 = Math.max(j0, hi(v, cy1, t.height));
+                    }
+                    const cw = i1 - i0, ch = j1 - j0, img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f, [i0, j0, cw, ch]), cw + 2 * f, ch + 2 * f, f);
+                    pngs.set(it, one = encodePNG(img.width, img.height, img.data).then(b => ({href: base64(b, 'image/png'), cover: [(i0 - f) / t.width, (j0 - f) / t.height, img.width * f / t.width, img.height * f / t.height]})));
                 }
                 return one;
             };
