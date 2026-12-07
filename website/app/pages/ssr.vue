@@ -495,13 +495,14 @@ const rows = computed(() => {
 const quietLayers = computed(() => layers.value.length - rows.value.length);
 // The value that an empty field stands for: the level of detail, the style, or the default of the first view.
 const percent = (share: number) => share >= 0.995 ? '100%' : share >= 0.01 ? `${Math.round(share * 100)}%` : share > 0 ? '<1%' : '';
-function placeholder(layer: LayerInfo, key: 'minzoom' | 'simplify' | 'minSize') {
+function placeholder(layer: LayerInfo, key: 'minzoom' | 'maxzoom' | 'simplify' | 'minSize') {
     const value = withDetail([layer], {}, detail.value)[layer.id]?.[key] ?? layer.style[key];
     if (typeof value === 'number') return String(value);
     if (key === 'minzoom') return layer.minzoom !== undefined ? String(layer.minzoom) : '0';
+    if (key === 'maxzoom') return layer.maxzoom !== undefined ? String(layer.maxzoom) : '24';
     return layer.type === 'fill' || layer.type === 'fill-extrusion' || layer.type === 'line' || layer.type === 'hillshade' ? String(firstViewDefault(layer.type, key)) : '–';
 }
-const fieldLabels = {minzoom: 'Min zoom', simplify: 'Simplify (px)', minSize: 'Min size (px)'} as const;
+const fieldLabels = {minzoom: 'Min zoom', maxzoom: 'Max zoom', simplify: 'Simplify (px)', minSize: 'Min size (px)'} as const;
 const typeIcon: Record<string, string> = {
     fill: 'i-lucide-square', line: 'i-lucide-minus', symbol: 'i-lucide-type', circle: 'i-lucide-circle',
     'fill-extrusion': 'i-lucide-box', raster: 'i-lucide-image', hillshade: 'i-lucide-mountain', background: 'i-lucide-paint-bucket',
@@ -1017,7 +1018,7 @@ onBeforeUnmount(() => {
                 <p class="text-xs break-all text-muted">
                   {{ row.layer.type }}<template v-if="row.layer.sourceLayer"> · source layer <code class="bg-transparent p-0">{{ row.layer.sourceLayer }}</code></template><template v-if="row.styled"> · the style sets <code class="bg-transparent p-0">{{ JSON.stringify(row.layer.style) }}</code></template><template v-if="row.layer.ignored"> · the page ignores <code class="bg-transparent p-0">{{ JSON.stringify(row.layer.ignored) }}</code> of the style</template>
                 </p>
-                <div class="grid grid-cols-3 gap-2">
+                <div class="grid grid-cols-2 gap-2">
                   <label v-for="key in keysOf(row.layer.type)" :key="key" class="space-y-1">
                     <span class="block text-xs text-muted">{{ fieldLabels[key] }}</span>
                     <input
