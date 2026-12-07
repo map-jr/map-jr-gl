@@ -2,7 +2,8 @@
 // `gl.readPixels` as the harness of MapLibre GL JS does (test/integration/render/render.test.ts of its checkout), and
 // this module measures that image in two ways:
 //   - `diff`: the share of pixels whose color differs noticeably when both images lie on white. The status of a test
-//     (match, near, differ) in render-tests.json comes from it.
+//     (match, near, differ) in render-tests.json comes from it and from `cluster` (see `statusOf`).
+//   - `cluster`: the size in pixels of the largest solid area of differing pixels, which a missing feature leaves (#3530).
 //   - `maplibreDiff`: the share of pixels that pixelmatch 8 counts, with the test's `threshold`, as MapLibre GL JS's
 //     harness counts them (anti-aliased pixels are not counted). A test passes by MapLibre's criterion when this share
 //     is at most the test's `allowed`.
@@ -60,34 +61,85 @@ function onWhite(d) {
     return out;
 }
 
-/** The share of pixels of two opaque images whose perceptual (YIQ) color distance is above `threshold`, as pixelmatch measures it, counting every pixel. */
-export function shareDifferent(a, b, threshold) {
-    let bad = 0;
+/** For each pixel of two opaque images, 1 when the perceptual (YIQ) color distance is above `threshold`, as pixelmatch measures it, and 0 otherwise. */
+function differentPixels(a, b, threshold) {
+    const out = new Uint8Array(a.length / 4);
     for (let i = 0; i < a.length; i += 4) {
         const dr = a[i] - b[i], dg = a[i + 1] - b[i + 1], db = a[i + 2] - b[i + 2];
         const y = dr * 0.29889531 + dg * 0.58662247 + db * 0.11448223, ii = dr * 0.59597799 - dg * 0.2741761 - db * 0.32180189, q = dr * 0.21147017 - dg * 0.52261711 + db * 0.31114694;
-        if (0.5053 * y * y + 0.299 * ii * ii + 0.1957 * q * q > 35215 * threshold * threshold) bad++;
+        if (0.5053 * y * y + 0.299 * ii * ii + 0.1957 * q * q > 35215 * threshold * threshold) out[i / 4] = 1;
     }
+    return out;
+}
+
+/** The share of pixels of two opaque images whose perceptual (YIQ) color distance is above `threshold`, as pixelmatch measures it, counting every pixel. */
+export function shareDifferent(a, b, threshold) {
+    let bad = 0;
+    for (const d of differentPixels(a, b, threshold)) bad += d;
     return bad / (a.length / 4);
 }
+
+/**
+ * The size of the largest solid area of differing pixels (`mask`, one byte for each pixel): the count of the largest
+ * 8-connected group of pixels that differ together with their eight neighbors. A feature that is drawn one pixel off
+ * differs along its edges only and gives a small count, and a feature that is missing gives a count near its area (#3530).
+ */
+export function largestCluster(mask, width, height) {
+    const solid = new Uint8Array(mask.length);
+    for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+        const p = y * width + x;
+        solid[p] = mask[p - width - 1] & mask[p - width] & mask[p - width + 1] & mask[p - 1] & mask[p] & mask[p + 1] & mask[p + width - 1] & mask[p + width] & mask[p + width + 1];
+    }
+    let largest = 0;
+    const stack = [];
+    for (let s = 0; s < solid.length; s++) {
+        if (solid[s] !== 1) continue;
+        let n = 0;
+        solid[s] = 2; stack.push(s);
+        while (stack.length) {
+            const p = stack.pop(), x = p % width;
+            n++;
+            for (let dy = -width; dy <= width; dy += width) for (let dx = x > 0 ? -1 : 0; dx <= (x < width - 1 ? 1 : 0); dx++) {
+                const q = p + dy + dx;
+                if (q >= 0 && q < solid.length && solid[q] === 1) { solid[q] = 2; stack.push(q); }
+            }
+        }
+        largest = Math.max(largest, n);
+    }
+    return largest;
+}
+
+/** The largest solid area of differing pixels (`cluster`) that a test can have and still match (#3530). */
+export const CLUSTER = 200;
+
+/**
+ * The status of a test in render-tests.json: `match` when 1% of the pixels or less differ and no solid area of 200
+ * differing pixels or more is left (a missing symbol, circle or part of a model), `near` when 5% or less differ, and
+ * `differ` above that.
+ */
+export const statusOf = (diff, cluster) => diff <= 0.01 && cluster < CLUSTER ? 'match' : diff <= 0.05 ? 'near' : 'differ';
 
 /**
  * Compares the pixels that a test drew with each of its expected images and keeps the smallest difference of each kind.
  * `premultiplied` is the drawing buffer as `gl.readPixels` gives it with the rows flipped (top row first),
  * `expected` the files of the expected images (PNG). `meta` is `metadata.test` of the style. An expected image of
  * another size than the drawing buffer gives the share 1 for both kinds, as pixelmatch fails on it in MapLibre's harness.
- * Returns `{diff, maplibreDiff, pass, actual}`, where `actual` is the unassociated image (for --save).
+ * `cluster` is the largest solid area of differing pixels against the expected image with the smallest `diff`.
+ * Returns `{diff, cluster, maplibreDiff, pass, actual}`, where `actual` is the unassociated image (for --save).
  */
 export function compareImages(premultiplied, width, height, expected, meta = {}) {
     const actual = unpremultiply(premultiplied), white = premultipliedOnWhite(premultiplied);
-    let diff = 1, maplibreDiff = 1;
+    let diff = 1, cluster = width * height, maplibreDiff = 1;
     for (const file of expected) {
         const png = PNG.sync.read(file);
         if (png.width !== width || png.height !== height) continue;
-        diff = Math.min(diff, shareDifferent(white, onWhite(png.data), 0.1285));
+        const mask = differentPixels(white, onWhite(png.data), 0.1285);
+        let bad = 0;
+        for (const d of mask) bad += d;
+        if (bad / mask.length < diff) { diff = bad / mask.length; cluster = largestCluster(mask, width, height); }
         maplibreDiff = Math.min(maplibreDiff, pixelmatch(actual, png.data, null, width, height, {threshold: meta.threshold ?? THRESHOLD}) / (width * height));
     }
-    return {diff, maplibreDiff, pass: maplibreDiff <= (meta.allowed ?? ALLOWED), actual};
+    return {diff, cluster, maplibreDiff, pass: maplibreDiff <= (meta.allowed ?? ALLOWED), actual};
 }
 
 /**

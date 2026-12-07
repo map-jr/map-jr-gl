@@ -2,6 +2,8 @@
 // The status of each test is in render-tests.json; `pnpm status` computes the totals from that file. The labels for
 // tests that differ by a decision are in render-expectations/, one file for each label (see "Render tests" in docs/development.md).
 //   node test/conformance/render.mjs [--filter=<regex>] [--limit=<n>] [--list] [--save=<dir>] [--write [--lower=<id,id>]] [--maplibre]
+// A test matches when 1% of its pixels or less differ and no solid area of 200 differing pixels or more is left, which a
+// missing symbol leaves (#3530); it is near at 5% or less, and differs above that.
 // The run reads the pixels of each test with gl.readPixels, as MapLibre GL JS's harness does. It prints how many tests
 // pass by MapLibre's criterion (pixelmatch with the test's "threshold", at most the test's "allowed" share of pixels).
 // --maplibre runs MapLibre GL JS (the version in node_modules) in the same harness instead of this library, and prints
@@ -24,7 +26,7 @@ import path from 'node:path';
 import {chromiumOptions, isPinnedBuild, pinnedRevision} from '../launch.mjs';
 import {root, fixtureSet, listTests, serveFixtures, ensureFonts} from './render-fixtures.mjs';
 import {summarize, loadExpectations, report, changes, skipReason, compareWithTracked, linesToWrite} from './render-summary.mjs';
-import {compareImages, evidenceImages, encodePng, flipRows, passLines} from './render-compare.mjs';
+import {compareImages, evidenceImages, encodePng, flipRows, passLines, statusOf, CLUSTER} from './render-compare.mjs';
 
 // An option that this script does not know, or --list without --filter, stops here instead of starting the full run of
 // about ten minutes (#1048). --help prints the comment above.
@@ -217,9 +219,9 @@ async function worker(queue) {
             // Compare against each accepted image and keep the best of each measure (see render-compare.mjs). The size of
             // the comparison is the size of the drawing buffer, which is the size of the test times its pixel ratio.
             const {width: w, height: h} = outcome.shot, pixels = flipRows(new Uint8Array(Buffer.from(outcome.shot.pixels, 'base64')), w, h);
-            const {diff, maplibreDiff, pass, actual} = compareImages(pixels, w, h, expected, meta);
-            const status = diff <= 0.01 ? 'match' : diff <= 0.05 ? 'near' : 'differ';
-            results.push({id, status, diff, maplibreDiff, pass, errors: outcome.errors});
+            const {diff, cluster, maplibreDiff, pass, actual} = compareImages(pixels, w, h, expected, meta);
+            const status = statusOf(diff, cluster);
+            results.push({id, status, diff, cluster, maplibreDiff, pass, errors: outcome.errors});
             if (status === 'match') evidence.delete(id); else evidence.set(id, {actual, w, h, expected});
             if (saveDir) { mkdirSync(path.join(saveDir, id), {recursive: true}); writeFileSync(path.join(saveDir, id, 'actual.png'), encodePng(actual, w, h)); }
         } catch (err) {
@@ -275,7 +277,7 @@ if (engine === 'maplibre-gl') {
 }
 // The tests whose status is not the one in the tracked file. A test near a limit can change with the machine.
 if (existsSync(perTest)) for (const line of changes(committed, summary.tests)) console.log(line);
-if (process.argv.includes('--list')) for (const r of results.filter(r => r.status !== 'match' && r.status !== 'skipped')) console.log(`${r.status.padEnd(6)} ${r.id} ${r.diff !== undefined ? (r.diff * 100).toFixed(1) + '%' : r.why}${r.maplibreDiff !== undefined ? ` (by MapLibre's criterion ${(r.maplibreDiff * 100).toFixed(3)}%, ${r.pass ? 'pass' : 'fail'})` : ''}${r.errors?.length ? ' [' + r.errors[0].slice(0, 80) + ']' : ''}`);
+if (process.argv.includes('--list')) for (const r of results.filter(r => r.status !== 'match' && r.status !== 'skipped')) console.log(`${r.status.padEnd(6)} ${r.id} ${r.diff !== undefined ? (r.diff * 100).toFixed(1) + '%' : r.why}${r.cluster >= CLUSTER ? ` (a solid area of ${r.cluster} differing pixels)` : ''}${r.maplibreDiff !== undefined ? ` (by MapLibre's criterion ${(r.maplibreDiff * 100).toFixed(3)}%, ${r.pass ? 'pass' : 'fail'})` : ''}${r.errors?.length ? ' [' + r.errors[0].slice(0, 80) + ']' : ''}`);
 // The floor is the count of lines "match" of the tracked file, and each test is held to its own line (#1915).
 const verdict = compareWithTracked(committed, summary.tests, !filter && limit === Infinity);
 for (const line of verdict.lines) (line.startsWith('FAIL') ? console.error : console.log)(line);
@@ -285,7 +287,7 @@ const worseDir = path.join(root, '.cache/render-worse');
 rmSync(worseDir, {recursive: true, force: true});
 for (const {id} of verdict.worse) {
     const r = results.find(t => t.id === id), e = evidence.get(r.id.split('/').join(path.sep));
-    console.log(`  ${id}: ${r.diff !== undefined ? (r.diff * 100).toFixed(2) + '% of pixels differ' : r.why}${r.maplibreDiff !== undefined ? ` (by MapLibre's criterion ${(r.maplibreDiff * 100).toFixed(3)}%)` : ''}${r.errors?.length ? `; map error: ${r.errors[0].slice(0, 200)}` : ''}`);
+    console.log(`  ${id}: ${r.diff !== undefined ? (r.diff * 100).toFixed(2) + '% of pixels differ' : r.why}${r.cluster >= CLUSTER ? `, a solid area of ${r.cluster} pixels differs` : ''}${r.maplibreDiff !== undefined ? ` (by MapLibre's criterion ${(r.maplibreDiff * 100).toFixed(3)}%)` : ''}${r.errors?.length ? `; map error: ${r.errors[0].slice(0, 200)}` : ''}`);
     const images = e && evidenceImages(e.actual, e.w, e.h, e.expected);
     if (e) { mkdirSync(path.join(worseDir, id), {recursive: true}); writeFileSync(path.join(worseDir, id, 'actual.png'), encodePng(e.actual, e.w, e.h)); }
     if (images) { writeFileSync(path.join(worseDir, id, 'expected.png'), images.expected); writeFileSync(path.join(worseDir, id, 'diff.png'), images.diff); }
