@@ -45,7 +45,7 @@ class MLTFeature implements TileFeature {
  * the same way). A layer with no features is left out.
  */
 export function decodeMLT(bytes: Uint8Array, promoteId?: string | Record<string, string>): TileLayers {
-    const layers: TileLayers = {};
+    const layers: TileLayers = Object.create(null);
     for (const table of decodeTile(bytes)) {
         const features = table.getFeatures().map(f => new MLTFeature(f, table.extent));
         if (promoteId != null) {

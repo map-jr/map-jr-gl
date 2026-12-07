@@ -220,7 +220,7 @@ export async function resolveStyle(style: any, fetchFn: typeof fetch = (...a) =>
         style = {...style, sources: Object.fromEntries(Object.entries(style.sources ?? {}).filter(([, s]) => isObject(s))), layers: style.layers.filter(isObject)};
     }
     // The sources are asked for at the same time: each TileJSON, GeoJSON file or archive header is a request of its own.
-    const sources: Record<string, SourceInfo> = {}, raws = Object.entries<any>(style.sources ?? {});
+    const sources: Record<string, SourceInfo> = Object.create(null), raws = Object.entries<any>(style.sources ?? {});
     const made = await Promise.all(raws.map(async ([name, raw]): Promise<SourceInfo | undefined> => {
         if (raw.type === 'geojson') {
             let data = raw.data;

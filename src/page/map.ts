@@ -19,7 +19,12 @@ import {AttributionControl, CONTROL_CSS, LAST_CSS, adoptClasses, cls, type Contr
 // The warnings of the engine workers, each once on the page, as each thread warns once (expr.ts, #1141).
 // The layers with `ref` of a style take the keys of the layer that they name, after `transformStyle` as in MapLibre GL JS,
 // and not only when the style is resolved: a later `setLayoutProperty` of such a layer changes its own layout (#1814).
-const deref = (style: any) => { if (Array.isArray(style?.layers)) style.layers = derefLayers(style.layers); return style; };
+// (The sources of the style are found by their id, which can be "constructor" or "__proto__": their object has no prototype, #3577.)
+const deref = (style: any) => {
+    if (Array.isArray(style?.layers)) style.layers = derefLayers(style.layers);
+    if (Object.getPrototypeOf(style?.sources ?? 0) === Object.prototype) style.sources = Object.assign(Object.create(null), style.sources);
+    return style;
+};
 const pageWarned = new Set<string>();
 const pageWarn = (msg: string) => {
     if (pageWarned.size > 200 || pageWarned.has(msg)) return;
@@ -1593,7 +1598,7 @@ export class Map {
     private resolveRestyle() {
         const turn = this.restyles;
         // A source whose rules changed is not loaded until the engine says so. The other sources keep their state.
-        const texts: Record<string, string> = {}, was = this.sourceRules, versions: Record<string, number> = {};
+        const texts: Record<string, string> = Object.create(null), was = this.sourceRules, versions: Record<string, number> = Object.create(null);
         for (const l of this.rawStyle.layers ?? []) if (l.source) texts[l.source] = (texts[l.source] ?? '') + JSON.stringify(layerRules(l, this.toggled.has(l.id)));
         this.sourceRules = new globalThis.Map();
         for (const [id, src] of Object.entries<any>(this.rawStyle.sources ?? {})) {
@@ -1612,7 +1617,7 @@ export class Map {
             this.reloadPending = false;
             if (Object.keys(this.globalState).length) style.state = {...style.state, ...this.globalState};
             // The data of a GeoJSON source goes to the engine only when it, or the options of the source, changed (#8).
-            const sent = this.geoSent ??= geoOf(this.resolved), data: Record<string, unknown> = {}, sources: typeof style.sources = {};
+            const sent = this.geoSent ??= geoOf(this.resolved), data: Record<string, unknown> = Object.create(null), sources: typeof style.sources = Object.create(null);
             for (const name of [...sent.keys()]) if (style.sources[name]?.type !== 'geojson') sent.delete(name);
             for (const [name, src] of Object.entries(style.sources)) {
                 if (src.type !== 'geojson') { sources[name] = src; continue; }
@@ -1737,7 +1742,7 @@ export class Map {
     }
     getStyle() { return this.rawStyle ? plain(this.rawStyle) : undefined; }
     // ---- feature state ----
-    protected featureStates: Record<string, Record<string, Record<string, unknown>>> = {};
+    protected featureStates: Record<string, Record<string, Record<string, unknown>>> = Object.create(null);
     private warnedTextId = false;
     /** Sends the states of the features in `keys` that changed; `null` for a feature that has no state any more. */
     private sendFeatureState(source: string, keys: string[]) {
@@ -1842,7 +1847,9 @@ export class Map {
         // (An `idle` of the engine was dropped while the style loaded, and a style that changes nothing below sends no command: a repaint brings `idle` again.)
         this.styleLoading = false; this.post({type: 'repaint'});
         this.styleBase = typeof style === 'string' ? new URL(style, location.href).href : location.href;
-        next = deref(options?.transformStyle?.(this.rawStyle, next) ?? next);
+        // (The style before is a copy whose `sources` is an ordinary object, as MapLibre GL JS gives a copy: the map keeps
+        // its sources in an object without a prototype, see `deref`.)
+        next = deref(options?.transformStyle?.({...this.rawStyle, sources: {...this.rawStyle.sources}}, next) ?? next);
         // (With `diff`, as in MapLibre GL JS 6.17: a style that differs from this one only in the camera changes nothing
         // and fires no event. Any other style fires `style.load`.)
         if (options?.diff && sameStyle(this.rawStyle, next)) return;

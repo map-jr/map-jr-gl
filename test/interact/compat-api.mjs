@@ -446,6 +446,28 @@ export default async function compatApi({page, mode, canWorker, workerCan}) {
         check(`[${mode}] setStyle two times, the first answer last: the last style is the style, in getStyle, the layers and the pixels`, ok(later), JSON.stringify({...later, shot: later.shot.equals(wanted)}));
         check(`[${mode}] setStyle before the style of the constructor has come: the new style takes its place`, ok(first), JSON.stringify({...first, shot: first.shot.equals(wanted)}));
     }
+    // #3577: the style before that `transformStyle` gets has ordinary objects, as in MapLibre GL JS, although the map
+    // keeps its sources in an object without a prototype.
+    {
+        const r = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'}));
+            const empty = {type: 'geojson', data: {type: 'FeatureCollection', features: []}};
+            const m = new mod.Map({container: el, style: {version: 8, sources: {a: empty}, layers: []}, renderer: mode, attributionControl: false});
+            await new Promise(res => { m.once('load', res); setTimeout(res, 10000); });
+            const out = {};
+            m.setStyle({version: 8, sources: {b: empty}, layers: []}, {transformStyle: (prev, next) => {
+                try { out.has = prev.sources.hasOwnProperty('a'); out.text = `${prev.sources}`; } catch (e) { out.error = e.message; }
+                return {...next, sources: {...prev.sources, ...next.sources}};
+            }});
+            await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+            out.sources = Object.keys(m.getStyle().sources).join();
+            m.remove(); el.remove();
+            return out;
+        }, mode);
+        check(`[${mode}] the style before that transformStyle gets has a sources object with the methods of an object (#3577)`,
+            r.has === true && r.text === '[object Object]' && !r.error && r.sources === 'a,b', JSON.stringify(r));
+    }
     // #259: addControl with a value that is not a control fires `error` and returns the map, as in MapLibre GL JS.
     // A position that does not exist throws.
     {

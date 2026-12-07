@@ -337,7 +337,7 @@ function clipLine(pts: number[], lo: number, hi: number, ranges?: number[], dist
  */
 export function cutLayers(layers: Record<string, {features: SlicedFeature[]}>, from: number[], to: number[]): Record<string, {features: SlicedFeature[]}> {
     const s = 2 ** (to[0] - from[0]), ox = (to[1] - from[1] * s) * EXTENT, oy = (to[2] - from[2] * s) * EXTENT, lo = -DEFAULT_BUFFER, hi = EXTENT + DEFAULT_BUFFER;
-    const out: Record<string, {features: SlicedFeature[]}> = {};
+    const out: Record<string, {features: SlicedFeature[]}> = Object.create(null);
     for (const name in layers) {
         const features: SlicedFeature[] = [];
         for (const f of layers[name].features) {
