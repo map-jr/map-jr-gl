@@ -15,16 +15,20 @@ async function withServer(handler: http.RequestListener, run: (base: string, hit
 }
 
 test('a request that does not answer is tried again and then answers an empty tile, with a warning', async () => {
-    const warnings: string[] = [], warn = console.warn;
+    const warnings: string[] = [], warn = console.warn, realFetch = globalThis.fetch;
     console.warn = (m: string) => { warnings.push(m); };
+    // The tries are counted at fetch, not at the server: the server runs in this process, and under load the timeout
+    // of 100 ms can abort a try before the server has seen it (#3145).
+    let tries = 0;
+    globalThis.fetch = (...a: Parameters<typeof fetch>) => { tries++; return realFetch(...a); };
     try {
-        await withServer(() => { /* never answers */ }, async (base, hits) => {
+        await withServer(() => { /* never answers */ }, async base => {
             const res = await makeFetchRetry({tries: 2, delay: 10, timeout: 100})(base + '/14/1/2.pbf');
             assert.equal(res.status, 200);
             assert.equal((await res.arrayBuffer()).byteLength, 0);
-            assert.equal(hits(), 2);
+            assert.equal(tries, 2);
         });
-    } finally { console.warn = warn; }
+    } finally { console.warn = warn; globalThis.fetch = realFetch; }
     assert.equal(warnings.length, 2);
     assert.match(warnings[1], /failed after 2 tries \(no answer within 100 ms\); going on without it/);
 });
@@ -65,7 +69,9 @@ test('a render with a tile that never answers finishes without the tile', async 
 
 test('a 404 answer is returned as it is, without a retry', async () => {
     await withServer((_q, r) => { r.statusCode = 404; r.end(); }, async (base, hits) => {
-        const res = await makeFetchRetry({tries: 3, delay: 10, timeout: 100})(base + '/t');
+        // The server answers at once, so the timeout is long: under load, a 404 that takes more than 100 ms would be
+        // aborted and tried again (#3145).
+        const res = await makeFetchRetry({tries: 3, delay: 10, timeout: 10000})(base + '/t');
         assert.equal(res.status, 404);
         assert.equal(hits(), 1);
     });
