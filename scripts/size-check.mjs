@@ -83,8 +83,9 @@ const sizes = [
     // of 2026-12-02 in #1047, which placed labels whose box reaches into the view from outside it.
     // It is 120 KB since the owner's decision of 2026-12-05 in #3187, for the gaps of the server render that #3187 lists,
     // 3D terrain (#3212) and the globe (#3216) included. It is 128 KB since the owner's decision of 2026-12-06 in #3210, which
-    // draws hillshade layers as images that the server shades.
-    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 128],
+    // draws hillshade layers as images that the server shades. It is 132 KB since the owner's decision of 2026-12-07 in
+    // #2255 (the night's coordination), for the fixes of the server render that went over 128 KB (#3568).
+    ['server.js (' + [...withStaticImports('server.js')].length + ' files)', gz(withStaticImports('server.js')), 132],
 ];
 let ok = true;
 for (const [name, kb, budget] of sizes) {
