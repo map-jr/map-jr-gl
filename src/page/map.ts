@@ -677,6 +677,8 @@ export class Map {
     /** The number of the last `ping` that the engine has answered. */
     private pong = 0;
     private lostAt = 0;
+    /** The engine reported that a part of the worker did not load (E31846): it can draw nothing, and that error is the reason (#2026). */
+    private partFailed = false;
     private watchTurn = 0;
     /**
      * Watches a new engine. With `limit`, the engine must show for that many seconds that it draws: it reports its first
@@ -732,7 +734,8 @@ export class Map {
         this.lostAt = now;
         if (__DEV__) this.note('decision', drew || worker || !this.retried ? toMain ? 'restart on the main thread' : 'restart with the same renderer' : 'error, no restart');
         if (drew || worker || !this.retried) {
-            if (toMain) this.fellBack('the WebGL context was lost');
+            if (toMain && !this.partFailed) this.fellBack('the WebGL context was lost');
+            this.partFailed = false;
             this.restart(toMain);
         } else {
             this.watchTurn++;
@@ -1034,6 +1037,7 @@ export class Map {
         }
         else if (e.type === 'error' && e.flat) { flats.delete(e.flat); this.projectionWarned.add('name'); void this.globeReady(); this.restyle(false); this.fire('error', {error: new Error(e.message)}); }
         else if (e.type === 'error') {
+            if (e.message.includes('E31846')) this.partFailed = true;
             const error = Object.assign(new Error(e.message), e.status == null ? {} : {status: e.status, url: e.url});
             if (e.glyphs) this.glyphsFailed(error); else this.fire('error', {error, ...e.source && {sourceId: e.source}});
         }

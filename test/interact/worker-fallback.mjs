@@ -220,6 +220,30 @@ export default async function workerFallback({page, mode, workerCan}) {
         check('[worker] a worker without WebGL2, renderer \'worker\' and an engine chunk that takes 6 seconds: one engine on the main thread, one warning, and no webglcontextlost',
             late.renderer === 'main' && late.seen.includes('idle') && !late.seen.includes('webglcontextlost') && !late.seen.includes('error') && late.warnings === 1 && late.canvases === 1, JSON.stringify(late));
     }
+    // The globe part of the worker does not load (#2026): the map fires the error that names the part, and it moves to
+    // the main thread without a second warning that names a lost WebGL context.
+    if (mode === 'worker' && !workerCan) skip('[worker] a globe part that does not load: one error that names the part, no warning about a lost context (#2026)', noWorkerRender);
+    else if (mode === 'worker') {
+        const partContext = await page.context().browser().newContext({viewport: page.viewportSize()}), partPage = await partContext.newPage();
+        await partPage.route(/map-jr-gl-worker-globe\.js/, r => r.abort());
+        await partPage.goto(page.url());
+        const part = await partPage.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const errors = [], warnings = [], warn = console.warn;
+            console.warn = (...a) => warnings.push(a.join(' '));
+            const m = new mod.Map({container: el, renderer: 'worker', style: {version: 8, projection: {type: 'globe'}, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [0, 0], zoom: 1, attributionControl: false});
+            m.on('error', e => errors.push(e.error.message));
+            // (The watch of a worker takes 5 seconds: the map has moved to the main thread, or not at all, after 9.)
+            await new Promise(r => setTimeout(r, 9000));
+            console.warn = warn;
+            const out = {renderer: m.renderer, errors: errors.filter(t => t.includes('E31846')).length, lost: warnings.filter(w => /E798 /.test(w) && /context was lost/.test(w)).length};
+            m.remove(); el.remove();
+            return out;
+        });
+        await partContext.close();
+        check('[worker] a globe part that does not load: one error that names the part, no warning about a lost context (#2026)', part.errors === 1 && part.lost === 0, JSON.stringify(part));
+    }
     // A worker whose WebGL context is lost (#78). In each case the map must go to the main thread and warn once.
     // - `now`: each worker loses the context directly after the start, before its first frame or just after it.
     // - `quiet`: the first worker loses the context after some frames, so the map starts a second worker. That one gets
