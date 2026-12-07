@@ -25,13 +25,13 @@ vec4 toClip(vec2 t) { return u_matrix * vec4(t, 0.0, 1.0); }
 #define shown(c) true
 #endif
 `;
-export const FS_CLIP = 'if (v_tile.x < u_clip.x || v_tile.y < u_clip.y || v_tile.x > u_clip.z || v_tile.y > u_clip.w) discard;';
+const FS_CLIP = 'if (v_tile.x < u_clip.x || v_tile.y < u_clip.y || v_tile.x > u_clip.z || v_tile.y > u_clip.w) discard;';
 // On a flat map the tile of a pixel comes from its place on the screen (u_screen takes it to the units of one tile of the
 // layer, and u_clip is in those units), as the stencil of MapLibre GL JS does: each pixel then belongs to one tile
 // exactly. Two neighbor tiles that both draw across their edge would otherwise both keep or both drop some pixels of the
 // edge, because each interpolates its v_tile with its own error (#2443, #2464). On the globe u_screen is zero, and v_tile
 // decides.
-const FS_CLIP_SCREEN = `{ vec3 g = u_screen * vec3(gl_FragCoord.xy, 1.0); vec2 p = g.xy / g.z;
+export const FS_CLIP_SCREEN = `{ vec3 g = u_screen * vec3(gl_FragCoord.xy, 1.0); vec2 p = g.xy / g.z;
   if (u_screen[2] == vec3(0.0)) { ${FS_CLIP} } else if (p.x < u_clip.x || p.y < u_clip.y || p.x >= u_clip.z || p.y >= u_clip.w) discard; }`;
 
 // Ground height from an elevation tile, for vertex shaders. `u_demRect` is the part of the elevation image under this
@@ -1584,9 +1584,9 @@ export class GLRenderer {
                     // On a pitched map each pixel belongs to the tile under it on the screen, in the units of the first tile drawn
                     // (`ref`; see FS_CLIP_SCREEN and u_pad in the raster shader). On a map with no pitch and on the globe v_tile decides,
                     // and the quads end at the edges: there the quads meet, and a quad that reached past its edge changed the level
-                    // of the mipmap of whole tiles that are drawn at 0.71 of their size (debug/tile-raster). (Hillshade and color-relief
-                    // have no u_screen yet, and v_tile decides for them too.)
-                    if (raster && !ref) { ref = it; const flat = this.globe || !tr.pitch; gl.uniformMatrix3fv(u.u_screen, false, flat ? NO_SCREEN : screenToTile(m, target)); gl.uniform1f(u.u_pad, flat || it.corners ? 0 : 1 / 256); }
+                    // of the mipmap of whole tiles that are drawn at 0.71 of their size (debug/tile-raster). Hillshade and color-relief
+                    // do the same (VS_DEM in layers-more.ts, #3580).
+                    if (!ref) { ref = it; const flat = this.globe || !tr.pitch; gl.uniformMatrix3fv(u.u_screen, false, flat ? NO_SCREEN : screenToTile(m, target)); gl.uniform1f(u.u_pad, flat || it.corners ? 0 : 1 / 256); }
                     gl.uniform4fv(u.u_clip, this.globe || !tr.pitch || !ref ? it.clip : clipIn(ref.id, it.id, it.clip, this.clip));
                     if (it.tile.lat) gl.uniform2fv(u.u_latrange, it.tile.lat);
                     const q = it.corners ? cornerWeights(it.corners) : ONES;
