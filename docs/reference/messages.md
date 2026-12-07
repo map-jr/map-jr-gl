@@ -2118,6 +2118,10 @@ The video source "<id>" could not load any of its "urls". Check the URLs, and th
 `Error` `Compat entry` `Development build only`
 
 ```text
+<where>: <why> The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.
+```
+
+```text
 <where>: <why>. The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.
 ```
 
