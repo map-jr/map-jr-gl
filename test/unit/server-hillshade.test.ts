@@ -107,6 +107,8 @@ const style = (layers: object[], terrain?: object) => ({
     layers, ...terrain && {terrain},
 });
 const view = {center: [10, 46] as [number, number], zoom: 10, width: 300, height: 200};
+// A view of two tiles of zoom 11 side by side, a pixel short of each outer edge, so that the image of each is the whole tile (the part of a tile outside the view is not encoded, #3568).
+const whole = {center: [10.01953125, 46.01222384063236] as [number, number], zoom: 10, width: 510, height: 254};
 const tile = png(16, 16, (x, y) => terrarium(1000 + 30 * Math.sin(x / 2) + 20 * y));
 const images = (svg: string) => [...svg.matchAll(/<image[^>]* href="data:image\/png;base64,([^"]+)"/g)].map(m => Buffer.from(m[1], 'base64'));
 
@@ -120,7 +122,7 @@ async function render(options: object) {
 }
 
 test('a hillshade layer is drawn as an image for each elevation tile, without the warning E2434', async () => {
-    const {svg, told, urls} = await render({style: style([{id: 'hills', type: 'hillshade', source: 'dem'}])});
+    const {svg, told, urls} = await render({style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), ...whole});
     assert.deepEqual(told, []);
     assert.deepEqual(urls.sort(), ['https://dem.test/11/1080/728.png', 'https://dem.test/11/1081/728.png']);
     const pngs = images(svg);
@@ -164,7 +166,7 @@ test('an elevation tile of a hillshade follows the rule of a raster tile: 404 is
 test('"simplify" of a hillshade layer is the size of a shaded pixel in pixels of the view, and the edges of the image stay those of the tile', async () => {
     const big = png(256, 256, (x, y) => terrarium(1000 + 30 * Math.sin(x / 9) + 20 * Math.cos(y / 7)));
     const sized = async (simplify?: number) => {
-        const out = await renderToSVG({...view, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), ...simplify && {overrides: {hills: {simplify}}}, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any);
+        const out = await renderToSVG({...whole, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), ...simplify && {overrides: {hills: {simplify}}}, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any);
         return images(out.svg).map(b => readPNG(new Uint8Array(b)));
     };
     // (A tile of zoom 11 covers 256 pixels of the view at zoom 10. The image has one more pixel on each side, shaded from the
@@ -178,7 +180,7 @@ test('"simplify" of a hillshade layer is the size of a shaded pixel in pixels of
     assert.ok(four.data.length * 8 < one.data.length);
     // The default of renderFirstView is 3, because its bytes are in the page (the owner's decision in #3210), and a simplify
     // of the layer applies there too.
-    const first = async (overrides?: object) => images((await renderFirstView({...view, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), overrides, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any)).html).map(b => readPNG(new Uint8Array(b)).w);
+    const first = async (overrides?: object) => images((await renderFirstView({...whole, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), overrides, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any)).html).map(b => readPNG(new Uint8Array(b)).w);
     assert.deepEqual([...new Set(await first())], [88]);
     assert.deepEqual([...new Set(await first({hills: {simplify: 1}}))], [258]);
     // Each pixel is the mean of a square of 4 by 4 pixels of the tile, on a grid that starts at the edge of the tile. (The
@@ -233,4 +235,19 @@ test('with a simplify that does not divide the tile, the shading goes on across 
     const edge = tiles[1].e, step = Math.max(...Array.from({length: 60}, (_, k) => Math.abs(at(tiles[0], edge - 70 + k) - at(tiles[0], edge - 69 + k))));
     // Across the edge, the alpha changes by no more than between two pixels inside the tile.
     assert.ok(Math.abs(at(tiles[0], edge - 0.5) - at(tiles[1], edge + 0.5)) <= step, `${at(tiles[0], edge - 0.5)} | ${at(tiles[1], edge + 0.5)}, step ${step}`);
+});
+
+test('an overzoomed hillshade tile has an image of only the part that the view shows (#3568)', async () => {
+    // A tile of zoom 10 at zoom 14 spans 4096 pixels of the view, and the view has 300 by 200.
+    const big = png(512, 512, (x, y) => terrarium(1000 + 30 * Math.sin(x / 9) + 20 * Math.cos(y / 7)));
+    const hills = {...style([{id: 'hills', type: 'hillshade', source: 'dem'}]), sources: {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 10}}};
+    const out = await renderToSVG({...view, zoom: 14, style: hills, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any);
+    const sizes = images(out.svg).map(b => readPNG(new Uint8Array(b)));
+    assert.ok(sizes.length > 0);
+    // (The whole tile is 514 by 514 pixels. The view needs about 40 by 30 of them, and the image has a border.)
+    for (const {w, h} of sizes) assert.ok(w * h < 2 * view.width * view.height, `${w} by ${h}`);
+    // The pixels of a part are those that the whole tile has there.
+    const px = (await decodePNG(big)).data, whole = shadeTile(layer(), 14, 0, MERCATOR, 10, 300, 512, 512, px, 'terrarium', undefined, 2);
+    const part = shadeTile(layer(), 14, 0, MERCATOR, 10, 300, 512, 512, px, 'terrarium', undefined, 2, [100, 60, 40, 30]);
+    for (let j = 0; j < 34; j++) assert.deepEqual(part.subarray(j * 44 * 4, (j + 1) * 44 * 4), whole.subarray(((60 + j) * 516 + 100) * 4, ((60 + j) * 516 + 144) * 4), `row ${j}`);
 });
