@@ -83,7 +83,7 @@ const render = async (ls: number[][][], layout: object, paint: object = {}, ssr?
 const subpaths = (svg: string) => (/<g data-layer="l"[^>]*>(.*?)<\/g><\/g>/.exec(svg)?.[1] ?? '').match(/d="[^"]*"/g)?.join('').match(/M/g)?.length ?? 0;
 const round = {'line-cap': 'round', 'line-join': 'round'};
 
-test('server render: the pieces of a line of round caps and joins are one line at any turn (#3660)', async () => {
+test('server render: the pieces of a line of round caps and joins are one line at a turn of up to 90° (#3660)', async () => {
     assert.equal(subpaths(await render(pieces(4, 30, 40), round)), 1);
 });
 
@@ -104,6 +104,28 @@ test('server render: butt caps join only where the turn moves the outline by at 
     // A width of 4 px: a notch of 4 * sin(turn / 2) px, half a pixel at 14.4°.
     assert.equal(subpaths(await render(pieces(4, 30, 5), {'line-join': 'miter'})), 1);
     assert.equal(subpaths(await render(pieces(4, 30, 40), {'line-join': 'round'})), 4);
+});
+
+test('server render: the line layers of one source and filter join as the strictest of them, so they keep a shared path (#3660)', async () => {
+    const two = async (casing: object, line: object, filter?: unknown, dashed = {}, turn = 20) => (await renderToSVG({
+        style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: pieces(4, 30, turn).map(coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}}))}}}, layers: [
+            {id: 'casing', type: 'line', source: 'g', layout: casing, paint: {'line-color': '#777777', 'line-width': 7, ...dashed}},
+            {id: 'l', type: 'line', source: 'g', ...(filter ? {filter} : {}), layout: line, paint: {'line-color': '#ffffff', 'line-width': 5}},
+        ]} as any,
+        center: [100 * px, -100 * px], zoom: 10, width: 300, height: 300,
+    })).svg;
+    /** The number of <use> elements and the subpaths of the layer `l`. */
+    const shared = (svg: string) => [(svg.match(/<use href="#p/g) ?? []).length, subpaths(svg.replace(/<use href="#(p\d+)"[^>]*\/>/g, (_, id) => `<path d="${new RegExp(`id="${id}"[^>]* d="([^"]*)"`).exec(svg)![1]}"/>`))];
+    // Round lines over a casing of butt caps 7 px wide (11.6°): neither joins at 20°, and the two layers share one path.
+    assert.deepEqual(shared(await two({'line-join': 'round'}, round)), [2, 4]);
+    // Butt caps of 7 and 5 px: at 14° the line of 5 px would join (up to 16.3°) and the casing not (up to 11.6°).
+    assert.deepEqual(shared(await two({'line-join': 'round'}, {'line-join': 'round'}, undefined, {}, 14)), [2, 4]);
+    // Both round: both join.
+    assert.deepEqual(shared(await two(round, round)), [2, 1]);
+    // Another filter: the round lines join on their own, and nothing is shared.
+    assert.deepEqual(shared(await two({'line-join': 'round'}, round, ['!has', 'none'])), [0, 1]);
+    // A dashed casing is not joined, and the round lines over it are not joined either.
+    assert.deepEqual(shared(await two(round, round, undefined, {'line-dasharray': [2, 1]})), [2, 4]);
 });
 
 test('server render: a dashed line or a line with an offset is not joined (#3660)', async () => {

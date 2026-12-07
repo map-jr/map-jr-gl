@@ -887,9 +887,25 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pat`):
     // `find` puts an image of `images` or of `resolveImage` into `images`, where the SVG takes it (#3191).
     for (const L of patterned) for (const v of [L.p.pattern.dd ? '' : L.p.pattern.eval(tr.zoom), ...all.flatMap(it => Object.entries(it.tile.layers).map(([k, b]) => k.split('\0')[0] === L.id ? b.pat : ''))]) if (v) pickImage(v, find);
+    // The cosine of the sharpest turn at which each line layer joins the pieces of its lines (#3660). Round caps with round
+    // joins draw the same at any turn, and other caps and joins where the outline moves by at most half a pixel: a butt or
+    // square cap leaves a notch `w * sin(turn / 2)` wide, and another join on round caps moves the outline by
+    // `w / 2 * (1 / cos(turn / 2) - 1)`. `w` is the width of the line, and 16 pixels where it depends on the feature. A turn
+    // of more than 90° is not joined, because `simplify` drops the tip where a line turns back, and a dashed line is not
+    // joined. The line layers of one source, source layer and filter draw the same lines, and two of them share one path
+    // where their lines look the same, so each joins as the strictest of them.
+    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], l.filter, l.metadata?.['map-jr:and-filter']])])), strictest = new Map<string, number>();
+    for (const {id, p} of layers) {
+        const k = lineGroup.get(id), z = tr.zoom;
+        if (k === undefined) continue;
+        const gap = p.gap.dd ? 0 : p.gap.eval(z) as number, w = p.width.dd || p.gap.dd ? 16 : (gap > 0 ? gap + 2 * (p.width.eval(z) as number) : p.width.eval(z) as number);
+        const cos = p.dash.dd || p.dash.eval(z) ? 2 : p.cap.eval(z) !== 'round' ? 1 - 1 / (2 * w * w) : p.join.dd || p.join.eval(z) !== 'round' ? 2 * (w / (w + 1)) ** 2 - 1 : 0;
+        strictest.set(k, Math.max(strictest.get(k) ?? 0, cos));
+    }
     const parts = svgParts({
         tr, layers, items, pictures, views, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
         rootAttrs, firstView, precision: o.precision ?? (firstView ? 1 : undefined),
+        joins: new Map([...lineGroup].map(([id, k]) => [id, strictest.get(k) ?? 2])),
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
     });
