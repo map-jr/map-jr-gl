@@ -157,7 +157,13 @@ A map that loses the network keeps what it has loaded. Each kind of file behaves
 | Worker file | The map draws on the main thread when it can load the renderer from the page script, and otherwise it does not start. See [When a worker cannot start](#when-a-worker-cannot-start). |
 
 After a failed request, the map requests a tile again 0.5 s, 1 s and 2 s later, and then every 15 s while the view needs
-the tile. A response with the status 5xx is retried in the same way as a lost connection. A response with the status 404
+the tile. A response with the status 408, 429 or 5xx is retried in the same way as a lost connection.
+
+When the response
+has a `Retry-After` header, the map waits at least that long before the next request, and at most 60 s. A page on another
+origin reads the header only when the tile server lists it in `Access-Control-Expose-Headers`.
+
+A response with the status 404
 is not an error: the map treats the tile as empty and does not request it again.
 
 A tile that fails is reported once to `onError` of `@map-jr/map-jr-gl` and to the `error` event of

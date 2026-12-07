@@ -10,6 +10,8 @@ type Fetch = typeof fetch;
  */
 declare const __DEV__: boolean;
 export interface TileFetchState { missing?: boolean; expires?: number; etag?: string }
+/** The longest wait that a `Retry-After` header can ask for before a tile is requested again (ms): a server cannot hold a tile for longer. */
+const MAX_RETRY_AFTER = 60000;
 export const PM_PREFIX = 'pmtiles://';
 
 /**
@@ -42,7 +44,10 @@ export async function fetchTile(url: string, fetchFn: Fetch = (...a) => fetch(..
     // (An `ETag` of more than 256 characters counts as none: the tile reloads in full, and the page keeps no long string.)
     const etag = res.headers?.get('etag');
     if (state) state.etag = etag && etag.length <= 256 ? etag : undefined;
-    // (A status 5xx is worth another request: the engine requests a tile of the view again, see `finalFailure`.)
-    if (!res.ok) throw Object.assign(res.status < 500 ? httpError('tile', url, res.status) : requestError('tile', url, __DEV__ ? `HTTP ${res.status}. The tile server answered with an error. Check the server; the map requests a tile that the view needs again.` : `HTTP ${res.status}`, undefined, res.status), {final: res.status < 500});
+    // A status 5xx, 408 and 429 are worth another request: the engine requests a tile of the view again, see `finalFailure`. `retryAfter` is the wait that the header `Retry-After` asks for, capped (#1637).
+    if (!res.ok) {
+        const retry = res.status >= 500 || res.status === 408 || res.status === 429, ra = retry ? res.headers?.get('retry-after') : null, at = ra ? (/^\d+$/.test(ra) ? +ra * 1e3 : Date.parse(ra) - Date.now()) : NaN;
+        throw Object.assign(!retry ? httpError('tile', url, res.status) : requestError('tile', url, __DEV__ ? `HTTP ${res.status}. The tile server answered with an error. Check the server; the map requests a tile that the view needs again.` : `HTTP ${res.status}`, undefined, res.status), {final: !retry, retryAfter: at > 0 ? Math.min(at, MAX_RETRY_AFTER) : undefined});
+    }
     return res.image ?? new Uint8Array(await res.arrayBuffer());
 }

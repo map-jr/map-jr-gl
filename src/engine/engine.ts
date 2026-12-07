@@ -1639,10 +1639,10 @@ export class Engine {
             if (!t.tries) this.emit({type: 'error', message: tileMessage(source, err), source, ...failed(err)});
             // A failed request (a lost connection, an HTTP status 5xx) is made again while the view needs the tile:
             // after 0.5 s, 1 s and 2 s. Without this, one failed request left a hole in the map until the tile left the view (#360).
-            // A status 4xx or a rejection by a protocol would fail again, so it is final (#652).
+            // A status 4xx other than 408 and 429, or a rejection by a protocol, would fail again, so it is final (#652). A `Retry-After` of the answer lengthens the wait (#1637).
             // After those, it is requested every 15 s while the view needs it, in the background (see `background`): an
             // overview tile that failed four times stood in for nothing until the source changed (#686).
-            if (!finalFailure(err)) { const wait = t.tries! < TILE_RETRIES ? 500 * 2 ** t.tries! : TILE_RETRY_LATER; t.retryAt = performance.now() + wait; setTimeout(() => this.repaint(), wait); }
+            if (!finalFailure(err)) { const wait = Math.max(t.tries! < TILE_RETRIES ? 500 * 2 ** t.tries! : TILE_RETRY_LATER, err.retryAfter ?? 0); t.retryAt = performance.now() + wait; setTimeout(() => this.repaint(), wait); }
             this.repaint();
         });
     }
