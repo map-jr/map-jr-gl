@@ -58,9 +58,10 @@ test('without compact, the credits have the full and the folded form, and a cont
     const forms = [...layer(html).matchAll(/<div class="map-jr-ctrl maplibregl-ctrl map-jr-ctrl-attrib maplibregl-ctrl-attrib ?([^"]*)"/g)].map(m => m[1]);
     assert.deepEqual(forms, ['map-jr-ssr-w', 'map-jr-compact maplibregl-compact map-jr-compact-show maplibregl-compact-show map-jr-ssr-n']);
     assert.match(layer(html), /map-jr-ssr-n"><button[^>]*aria-expanded="true">i<\/button>/);
-    assert.ok(html.includes('.map-jr-ssr-n{display:none}@container (width<=640px){.map-jr-ssr-n{display:flex}.map-jr-ssr-w{display:none}'));
+    assert.ok(html.includes('.map-jr-ssr-n{display:none}@container (width<640.5px){.map-jr-ssr-n{display:flex}.map-jr-ssr-w{display:none}'));
     assert.ok(html.includes('.map-jr-ssr-layer{position:absolute;inset:0;pointer-events:none;container-type:inline-size}'));
-    assert.ok(html.includes(':has(.map-jr-compact:not(.map-jr-ssr-n)) :where(.map-jr-ctrl-scale)'), 'the hidden folded form does not move the scale');
+    // The rule of the map that lifts the scale beside folded credits also sees the hidden folded form: a wider layer puts the scale back.
+    assert.ok(html.includes('@container (width>=640.5px){@supports (backdrop-filter:blur(1px)){.map-jr-ssr-layer .map-jr-ctrl-scale{margin-bottom:-10px;'));
     // `compact` forces one form, as on the map.
     for (const compact of [true, false]) {
         const one = layer(controlsMarkup(base({credits: ['Credits'], attribution: {compact}})));

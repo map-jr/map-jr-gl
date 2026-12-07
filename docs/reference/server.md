@@ -812,10 +812,11 @@ Without `controls`, the HTML has the credits in a plain box and no controls. Wit
 - The markup of the attribution and the controls, in the corners and the look of the map, and the style sheet of the
   controls. The markup has no `style` attribute.
 - The scale with the length that it has at the center of the view, and the compass with the bearing of the view.
-- The attribution in the form that the map shows at the width of the element: folded to a button in an element
-  640 CSS pixels wide or narrower, and in full in a wider one. The HTML has both forms, and a container query shows
-  one, so the form does not depend on `width`. With `attributionOptions.compact`, the HTML has only the form that it
-  sets.
+- The attribution in the form that the map shows at the width of the element. It is folded to a button when the
+  width of the element, rounded to a whole CSS pixel, is 640 or less (an element narrower than 640.5 pixels), and in
+  full otherwise. The HTML has both forms, and a container query shows one, so the form does not depend on `width`.
+  A browser without container queries shows the full form, at most as wide as the window less 30 pixels. With
+  `attributionOptions.compact`, the HTML has only the form that it sets.
 - The attribute `data-map-jr-ssr` on the SVG, the style sheet and the markup. The map removes them together when it
   takes over. Until then the controls of the map are hidden, and they are in the same places as the markup.
 

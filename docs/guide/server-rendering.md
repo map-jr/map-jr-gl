@@ -293,8 +293,8 @@ Without the helper, pass these fields to `renderFirstView` by hand.
   hidden. The map fires `error` for a style that does not load, and the page can listen for it and remove the markup. A control from `custom()` is left out, because
   the server cannot draw an element that the page makes.
 - The attribution has the form that the map shows at the width of the element, whatever `width` the server renders
-  at: folded to a button in an element 640 CSS pixels wide or narrower, and in full in a wider one. A browser
-  without container queries shows the full form until the map takes over.
+  at: folded to a button in an element narrower than 640.5 CSS pixels, and in full in a wider one. The reference of
+  [`renderFirstView`](../reference/server.md#renderfirstview) has the exact rule.
 - With `colorScheme: 'auto'`, the style sheet follows the color scheme of the browser, or `darkModeSelector` when the
   options have it, and the control `colorScheme()` has both icons, of which the browser shows one. The picture has
   both schemes (see [Follow the color scheme of the browser](#follow-the-color-scheme-of-the-browser)). The map in the

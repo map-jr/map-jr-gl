@@ -820,6 +820,31 @@ try {
     })();
     check('browser: a first view rendered at 1000 pixels shows the folded credits in an element of 390 pixels, and the full credits in one of 1000 pixels (#3646)',
         /^folded:\d+$/.test(forms[0]) && /^full:\d+$/.test(forms[1]) && +forms[0].split(':')[1] < 360, JSON.stringify(forms));
+    // From the first view to the idle map, the credits and the scale stay where they are: above 640 pixels (the map's rule of folded credits must
+    // not see the hidden folded form), at a width a fraction above 640 (the map compares the rounded width), and at 390 pixels.
+    const still = {};
+    for (const w of [1000, 640.4, 640.5, 390]) {
+        const html = await renderElement(desc, {width: 1000, height: 300, attributes: {id: 'a', style: `width:${w}px;height:300px`}});
+        pages['/credits-frames'] = `${html}<script type="module">
+  const a = document.querySelector('map-jr'), seen = window.seen = new Set();
+  const box = sel => [...a.querySelectorAll(sel)].filter(e => getComputedStyle(e).visibility === 'visible' && e.getClientRects().length).map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); }).join(';');
+  const watch = () => { seen.add(box('.map-jr-ctrl-attrib') + ' | ' + box('.map-jr-ctrl-scale') + (a.querySelector('svg[data-map-jr-ssr]') ? '' : ' live')); requestAnimationFrame(watch); };
+  watch();
+  a.addEventListener('map-idle', () => { window.idle = true; });
+  const {${controlNames.replace(/\(.*?\)/g, '')}} = await import('/dist/controls.js');
+  a.controls = [${controlNames}];
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`;
+        page = await open('/credits-frames');
+        await page.waitForFunction(() => window.idle, null, {timeout: 60000});
+        await page.waitForTimeout(300);
+        still[w] = await page.evaluate(() => [...new Set([...window.seen].map(s => s.replace(' live', '')))]);
+        await page.close();
+    }
+    delete pages['/credits-frames'];
+    check('browser: the credits and the scale of a first view rendered at 1000 pixels do not move when the map takes over, at 1000, 640.4, 640.5 and 390 pixels (#3646)',
+        Object.values(still).every(s => s.length === 1 && !s[0].startsWith(' |') && !s[0].includes(';')), JSON.stringify(still));
     check('browser: in every frame the server picture is shown with the canvas hidden, or the canvas is shown with no picture: the canvas never draws over the picture',
         frames.some(f => f.svg) && frames.some(f => !f.svg) && frames.every(f => f.svg ? !f.canvas || f.hidden : f.canvas && !f.hidden), JSON.stringify({svg: frames.filter(f => f.svg).length, none: frames.filter(f => !f.svg).length, bad: frames.filter(f => f.svg ? f.canvas && !f.hidden : !f.canvas || f.hidden).length}));
     check('browser: the map removes the first view with its style sheet, and its own controls remain', !state.svg && !state.style && state.buttons >= 7 && !page.errors.length, JSON.stringify({...state, frames: undefined, errors: page.errors}));
