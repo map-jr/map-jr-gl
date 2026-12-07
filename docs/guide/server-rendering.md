@@ -471,6 +471,11 @@ const {svg} = await renderToSVG({
 `overrides: false` renders the style with no server change, with every layer and label of the live map. See
 [`overrides`](../reference/server.md#overrides) for each key.
 
+The page [Tune the first view](https://map-jr.org/ssr) of the site renders the first view of a style in your browser
+and gives the bytes of each layer, at several kinds of places and zooms. It suggests changes for the layers of the
+style, and you copy the result as the `ssr` prop of `MapJr`, as the options of `renderFirstView` or as `map-jr:ssr`
+for the layers of the style.
+
 `tileZoomOffset: 2` builds the render from vector tiles of two zoom levels lower. The server then loads fewer tiles,
 and the render has coarser shapes and fewer labels. Use it for a first view, not for an image that must look like the
 live map. See [`tileZoomOffset`](../reference/server.md#tilezoomoffset).

@@ -145,7 +145,7 @@ export default defineNuxtConfig({
             crawlLinks: true,
             failOnError: true,
             // The section pages exist also while their folders of docs/ are empty and nothing links to a page in them.
-            routes: ['/', '/play', ...nav.filter(section => section.folder).map(section => '/' + section.folder)],
+            routes: ['/', '/play', '/ssr', ...nav.filter(section => section.folder).map(section => '/' + section.folder)],
         },
     },
     hooks: {
