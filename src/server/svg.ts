@@ -7,6 +7,8 @@ import type {Placed, RenderItem} from '../labels/placement.ts';
 import {lineMiddle, BASELINE, EM, UPRIGHT, type ShapedLine, type Glyph} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
+import {type Ring, joinShared, outward, peucker, visvalingam} from './join.ts';
+import {unionRings} from './union.ts';
 import {cutGlobe, disc, halo, horizonOf, onGlobe} from './horizon.ts';
 import {cssFamilies, splitFontKey} from '../style/resolve.ts';
 import {type RGBA, IMAGE_OR, colorT, paintT, compileProp} from '../style/expr.ts';
@@ -1119,6 +1121,9 @@ export function svgParts(s: SVGScene): SVGParts {
                 const fv = s.firstView, line = L.type === 'line';
                 const minSize = (L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * unitsPerPx, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * unitsPerPx;
                 const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close, undefined, hide) : undefined;
+                (globalThis as any).__h3636?.(L, it, b, unitsPerPx, minSize, tol, box);
+                // #3636: the method of the experiment, and the rings of each paint of the tile that it joins.
+                const M = (globalThis as any).__m3636 as string | undefined, J = M && fill && L.type === 'fill' && !P && !patterned && L.id.startsWith((globalThis as any).__l3636 ?? '') ? new Map<string, Ring[]>() : null;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
                 // paths of each line are written (`gp`) before the next line, so that a line is drawn over the lines before it,
                 // as in the map.
@@ -1206,7 +1211,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // A translucent feature of a fill layer whose box overlaps another keeps a path of its own, so that it darkens
                     // where they overlap, as the map blends each feature (#3311). A fill-extrusion layer keeps one path: the map draws
                     // each pixel of its layer once (stencil). `\n` and the feature end the key and are cut off below.
-                    const own = fill && a < 1 && L.type === 'fill' && (lap ??= overlaps(b))[f];
+                    const own = fill && a < 1 && L.type === 'fill' && !(J && M !== 'd' && M !== 'e') && (lap ??= overlaps(b))[f];
                     if (own || outline) wide = null;
                     one(num(a));
                     // (Where `cut` cuts the rings of the tile in strips or at the edge of the world, the outline is a path of its own
@@ -1220,6 +1225,20 @@ export function svgParts(s: SVGScene): SVGParts {
                         const [pat, da, wt, sk] = look(kt, kd);
                         const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}` : sk(col, grp ? 1 : a) + da + (grp ? '' : lc);
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
+                        if (J) {
+                            const {coords, ringEnds, featEnds} = b.geom, kk = b.geom.half ? 0.5 / Q : 1 / Q, list = J.get(key) ?? [];
+                            if (!J.has(key)) { J.set(key, list); groups.set(key, groups.get(key) ?? ''); }
+                            let s0 = 0;
+                            for (let r = f ? featEnds[f - 1] : 0; r < featEnds[f]; r++) {
+                                const pts: number[] = [];
+                                for (let i = r ? ringEnds[r - 1] : 0; i < ringEnds[r]; i++) pts.push(coords[i * 2] * kk, coords[i * 2 + 1] * kk);
+                                let ar = 0;
+                                for (let i = 0, j = pts.length - 2; i < pts.length; j = i, i += 2) ar += pts[j] * pts[i + 1] - pts[i] * pts[j + 1];
+                                s0 ||= Math.sign(ar);
+                                list.push({pts, s: s0});
+                            }
+                            continue;
+                        }
                         const d = pieces && !single ? pathData({...b, geom}, 0, fill, box, minSize, tol, cap, off, P) : pathData(b, f, fill, box, minSize, tol, cap, off, P);
                         const add = (k: string, d: string) => { if (!d) return; if (grp) fg += `<path ${k} vector-effect="non-scaling-stroke" d="${d}"/>`; else groups.set(k, (groups.get(k) ?? '') + d); };
                         add(key, d);
@@ -1231,6 +1250,11 @@ export function svgParts(s: SVGScene): SVGParts {
                     // (The outline after the fill, so that it is drawn over it. A ring is an open line there, closed by its first point.)
                     const o = apart ? pathData(b, f, false, box, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false, undefined, hide)) : '', ok = `fill="none"${outline}`;
                     if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
+                }
+                if (J) for (const [key, rings] of J) {
+                    const w = (q: number[], ms: number, tl: number) => ringData(q, 0, q.length, 1, true, box, ms, tl);
+                    const fn = M === 'z' ? (r: Ring[], ms: number, tl: number, wr: typeof w) => r.map(x => wr(x.pts, ms, tl)).join('') : M === 'a' ? joinShared : M === 'b' ? outward : M === 'c' ? unionRings : M === 'e' ? (r: Ring[], ms: number, tl: number, wr: typeof w) => visvalingam(r, ms, tl, wr, (globalThis as any).__f3636 ?? 1) : (r: Ring[], ms: number, tl: number, wr: typeof w) => peucker(r, ms, tl, wr, (globalThis as any).__f3636 ?? 0.5);
+                    groups.set(key, groups.get(key)! + fn(rings, minSize, tol, w));
                 }
                 if (!groups.size && !gp.length) continue;
                 const m = tilt ? [1 / Q, 0, 0, 1 / Q, 0, 0] : [+(a * Q).toFixed(6), +(bb * Q).toFixed(6), +(c * Q).toFixed(6), +(dd * Q).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
