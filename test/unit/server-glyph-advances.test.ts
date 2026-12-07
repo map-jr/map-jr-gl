@@ -174,6 +174,27 @@ test('an empty or truncated glyph file is a failure: it warns, keeps the estimat
     } finally { console.warn = warn; }
 });
 
+test('a glyph file with an advance above 255 is a failure: it warns, keeps the estimate and is not cached (#3689)', async () => {
+    const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
+    // The last body is a file of one glyph, "M", with the advance as the varint of 10 bytes of -1 (about 1.8e19), which held the
+    // event loop before the bound.
+    const bodies = [glyphFile(codes, () => 256), glyphFile(codes, () => 2 ** 32 - 1),
+        new Uint8Array([10, 26, 10, 9, ...new TextEncoder().encode('Test Sans'), 26, 13, 8, 77, 56, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1])];
+    console.warn = (m: string) => warned.push(m);
+    try {
+        for (const [i, body] of bodies.entries()) {
+            let calls = 0;
+            const fetch = (async () => { calls++; return new Response(body); }) as typeof globalThis.fetch, host = `glyphs-advance-${i}.test`;
+            for (let n = 0; n < 2; n++) {
+                const {svg} = await renderToSVG({style: style(host, text), ...view, fetch});
+                assert.ok(Math.abs(width(svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `body ${i}: ${width(svg)} px`);
+            }
+            assert.equal(calls, 2, `body ${i}: the file is not cached`);
+            assert.match(warned.filter(m => m.includes(host)).join('\n'), /^\[map-jr-gl\] E3689 .*more than 255$/);
+        }
+    } finally { console.warn = warn; }
+});
+
 test('a glyph file of a range in which the font has no glyph is cached and does not warn (#3689)', async () => {
     const warned: string[] = [], warn = console.warn;
     let calls = 0;

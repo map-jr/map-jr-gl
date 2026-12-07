@@ -927,8 +927,11 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // 100 KB. The reading stops at the limit. Each render makes its own request, within its own limits of time: a request that
             // another render waits for would keep the limits of that render, and a host could stall every render of the file with it.)
             const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer()), advances: number[] = [];
-            // (Only the glyphs of the range of the file: the map reads no other.)
-            for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) advances[code & 255] = g[7] ?? 0;
+            // (Only the glyphs of the range of the file: the map reads no other. An advance above 255 px at 24 px makes the file a failure:
+            // no font has one, and a label of such widths would take the placement seconds or more.)
+            for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) {
+                if (!((advances[code & 255] = g[7] ?? 0) < 256)) throw Error(`the advance of a glyph is ${g[7]}, more than 255`);
+            }
             glyphs.delete(url); glyphs.set(url, f[2] = advances);
             if (glyphs.size > GLYPH_FILES) glyphs.delete(glyphs.keys().next().value!);
             return 1;
