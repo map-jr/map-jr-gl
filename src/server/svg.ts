@@ -7,6 +7,7 @@ import type {Placed, RenderItem} from '../labels/placement.ts';
 import {lineMiddle, BASELINE, EM, UPRIGHT, type ShapedLine, type Glyph} from '../labels/text.ts';
 import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
+import {joinLines} from './join-lines.ts';
 import {cutGlobe, disc, halo, horizonOf, onGlobe} from './horizon.ts';
 import {cssFamilies, splitFontKey} from '../style/resolve.ts';
 import {type RGBA, IMAGE_OR, colorT, paintT, compileProp} from '../style/expr.ts';
@@ -135,6 +136,19 @@ function ringData(q: ArrayLike<number>, from: number, to: number, scale: number,
     if (cap && n >= 2 && !close) cap.e += capEnds(cap, sx, sy, ax, ay, bx, by, px, py, len);
     return n >= (close ? 3 : 2) ? (close ? ring + 'z' : ring) : '';
 }
+
+/**
+ * Whether two pieces of a line of `w` pixels that meet at a turn of the cosine `cos` are drawn as one line (#3660). The map draws
+ * each piece with its caps, and one line has a join there: the two look the same with round caps and round joins, and
+ * otherwise where the outline moves by at most half a pixel. A butt or square cap leaves a notch or a corner as wide as
+ * `w` times the sine of half the turn, and a miter or bevel join on round caps moves the outline by up to `w / 2` times
+ * (1 / cosine of half the turn - 1).
+ */
+const fits = (cap: string | undefined, join: string | undefined, w: number) => (cos: number) => {
+    if (cap === 'round' && join === 'round') return true;
+    const c = Math.sqrt(Math.max(0, (1 + cos) / 2)), s = Math.sqrt(Math.max(0, (1 - cos) / 2));
+    return cap === 'round' ? w / 2 * (1 / c - 1) <= 0.5 : w * s <= 0.5;
+};
 
 /**
  * With 3D terrain: the zoom level of the coarsest raster tile of `items` that meets each side of the tile `id` (left, right, top, bottom),
@@ -1096,6 +1110,14 @@ export function svgParts(s: SVGScene): SVGParts {
                 const n = b.geom.featEnds.length;
                 // Features that end up looking identical share one <path>.
                 const groups = new Map<string, string>(); let lap: Uint8Array | undefined;
+                // The lines of each look that are joined where they meet, before `minSize` and `simplify` (#3660). A look keeps its
+                // place among the paths of the tile from its first line.
+                const joins = new Map<string, {rings: number[]; fits: (cos: number) => boolean}>();
+                const gather = (key: string, f: number, cap: string | undefined, w: number) => {
+                    let j = joins.get(key);
+                    if (!j) { joins.set(key, j = {rings: [], fits: fits(cap, b.join, w)}); if (!groups.has(key)) groups.set(key, ''); }
+                    for (let r = f ? b.geom.featEnds[f - 1] : 0; r < b.geom.featEnds[f]; r++) j.rings.push(r);
+                };
                 // A value for each feature moves toward its value at the next zoom (`color1`, `width1`, `radius1`) as the map blends it (#2920).
                 const moves = b.color1 || b.width1 || b.radius1 || b.edge1 || b.stroke1 || b.featMask, tz = moves ? it.tile.z ?? it.id.z : zoom;
                 const [tc, ta] = moves ? colorT(p.color, p.opacity, tz, zoom) : [0, 0], tw = moves ? paintT(p.width ?? p.radius ?? p.color, tz, zoom) : 0;
@@ -1274,7 +1296,9 @@ export function svgParts(s: SVGScene): SVGParts {
                         const [pat, da, wt, sk] = look(kt, kd);
                         const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}` : sk(col, grp ? 1 : a) + da + (grp ? '' : lc);
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
-                        const d = pieces && !single ? pathData({...b, geom}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
+                        // (A solid line without an offset is joined to the lines of its look below: `joins`.)
+                        const d = !fill && !dash && !off && !grp && (!pieces || single) ? (gather(key, f, fc, gapOf(f) > 0 ? gapOf(f) + 2 * wt : wt), '')
+                            : pieces && !single ? pathData({...b, geom}, 0, fill, box, pu, minSize, tol, cap, off, P) : pathData(b, f, fill, box, pu, minSize, tol, cap, off, P);
                         const add = (k: string, d: string) => { if (!d) return; if (grp) fg += `<path ${k} vector-effect="non-scaling-stroke" d="${d}"/>`; else groups.set(k, (groups.get(k) ?? '') + d); };
                         add(key, d);
                         if (cap?.e) { add(sk(col, grp ? 1 : a), cap.e); lineKeys.add('cap'); }
@@ -1286,6 +1310,8 @@ export function svgParts(s: SVGScene): SVGParts {
                     const o = apart ? pathData(b, f, false, box, pu, minSize, tol, undefined, off, pts => cut(tr, it.id, [...pts, pts[0], pts[1]], false, undefined, hide)) : '', ok = `fill="none"${outline}`;
                     if (o) groups.set(ok, (groups.get(ok) ?? '') + o);
                 }
+                // (A look whose lines are all off the screen or under `minSize` writes nothing, as without the joins.)
+                for (const [key, j] of joins) { const d = groups.get(key)! + pathData({...b, geom: joinLines(b.geom, j.rings, j.fits)}, 0, false, box, pu, minSize, tol, undefined, 0, P); if (d) groups.set(key, d); else groups.delete(key); }
                 if (!groups.size && !gp.length) continue;
                 const m = tilt ? [1 / R, 0, 0, 1 / R, 0, 0] : [+(a / pu).toFixed(6), +(bb / pu).toFixed(6), +(c / pu).toFixed(6), +(dd / pu).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
                 // fill-translate and line-translate move the group (and its clip) by pixels of the screen.
