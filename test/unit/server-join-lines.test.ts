@@ -50,6 +50,18 @@ test('joinLines: a line does not turn back by more than 90°, so equal pieces an
     assert.equal(joinLines(geom([[[0, 0], [50, 0]], [[50, 0], [50, 40]]]), [0, 1], yes).ringEnds.length, 1);
 });
 
+test('joinLines: the turn is measured from the nearest point that is not the meeting point, so a repeated point hides no U-turn (#3660)', () => {
+    // Before, a step of length 0 gave a cosine of 0, which passed as a turn of 90°.
+    assert.equal(joinLines(geom([[[0, 0], [50, 0], [50, 0]], [[50, 0], [0, 0]]]), [0, 1], yes).ringEnds.length, 2);
+    assert.equal(joinLines(geom([[[0, 0], [50, 0]], [[50, 0], [50, 0], [0, 0]]]), [0, 1], yes).ringEnds.length, 2);
+    assert.equal(joinLines(geom([[[0, 0], [50, 0], [50, 0]], [[0, 0], [50, 0]]]), [0, 1], yes).ringEnds.length, 2);
+    assert.equal(joinLines(geom([[[0, 0], [0, 0], [50, 0]], [[50, 0], [20, 0]]]), [0, 1], yes).ringEnds.length, 2);
+    // A repeated point on a straight line still joins, with the cosine of the real turn.
+    const seen: number[] = [];
+    assert.deepEqual(lines(joinLines(geom([[[0, 0], [50, 0], [50, 0]], [[50, 0], [50, 0], [100, 0]]]), [0, 1], cos => (seen.push(cos), true))), [[[0, 0], [50, 0], [50, 0], [50, 0], [100, 0]]]);
+    assert.deepEqual(seen, [1]);
+});
+
 test('joinLines: no line goes on at a point where more than 8 pieces end, so a hub of many lines takes linear time (#3660)', () => {
     /** `n` lines from (0, 0) out in every direction. */
     const star = (n: number) => geom(Array.from({length: n}, (_, i) => [[0, 0], [Math.round(4000 * Math.cos(i * 2 * Math.PI / n)), Math.round(4000 * Math.sin(i * 2 * Math.PI / n))]]));
