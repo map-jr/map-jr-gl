@@ -5,15 +5,15 @@
 
 /** The changes of one layer for the server render, as `SSROverrides` of the reference (the keys that the page edits). */
 /**
- * A change of one layer. The visitor edits the first four keys. The others only undo a key of `map-jr:ssr` of the style
+ * A change of one layer. The visitor edits the first five keys. The others only undo a key of `map-jr:ssr` of the style
  * (see `withoutStyle`): `filter: null` removes its filter, and an empty `paint` or `layout` removes its paint or layout.
  */
 export type Change = {
-    hidden?: boolean; minzoom?: number; simplify?: number; minSize?: number;
-    filter?: null; maxzoom?: number; paint?: Record<string, never>; layout?: Record<string, never>;
+    hidden?: boolean; minzoom?: number; maxzoom?: number; simplify?: number; minSize?: number;
+    filter?: null; paint?: Record<string, never>; layout?: Record<string, never>;
 };
-export type ChangeKey = 'hidden' | 'minzoom' | 'simplify' | 'minSize';
-export const changeKeys: ChangeKey[] = ['hidden', 'minzoom', 'simplify', 'minSize'];
+export type ChangeKey = 'hidden' | 'minzoom' | 'maxzoom' | 'simplify' | 'minSize';
+export const changeKeys: ChangeKey[] = ['hidden', 'minzoom', 'maxzoom', 'simplify', 'minSize'];
 
 export type LayerInfo = {
     id: string;
@@ -195,9 +195,9 @@ export function linkedImages(html: string): string[] {
 }
 
 /** The keys of `Change` that a layer of a type uses: `simplify` and `minSize` change only shapes and a hillshade. */
-export function keysOf(type: string): ('minzoom' | 'simplify' | 'minSize')[] {
-    if (type === 'hillshade') return ['minzoom', 'simplify'];
-    return type === 'raster' || type === 'background' ? ['minzoom'] : ['minzoom', 'simplify', 'minSize'];
+export function keysOf(type: string): ('minzoom' | 'maxzoom' | 'simplify' | 'minSize')[] {
+    if (type === 'hillshade') return ['minzoom', 'maxzoom', 'simplify'];
+    return type === 'raster' || type === 'background' ? ['minzoom', 'maxzoom'] : ['minzoom', 'maxzoom', 'simplify', 'minSize'];
 }
 
 /** The ids of the layers that a warning of the render names, by the code of the warning. */
