@@ -6,7 +6,7 @@
  * terrain.ts).
  */
 import {EXTENT, TILE_SIZE, type Transform} from '../geo/geo.ts';
-import {SHADERS, VS_COMMON, FS_CLIP, TERRAIN_GLSL, type GLTile, type Scene} from './gl.ts';
+import {SHADERS, VS_COMMON, FS_CLIP_SCREEN, TERRAIN_GLSL, type GLTile, type Scene} from './gl.ts';
 import type {CompiledLayer} from '../style/style.ts';
 import {paintT} from '../style/expr.ts';
 import {LIGHTS, hillshadeLights} from '../style/hillshade-lights.ts';
@@ -17,11 +17,13 @@ const HEAT_SCALE = 4;
 
 // The vertex shader of the layers that color an elevation tile (`hillshade`, `color-relief`).
 const VS_DEM = `${VS_COMMON}
-layout(location=0) in vec2 a_pos; out vec2 v_uv; out vec2 v_tile;
+layout(location=0) in vec2 a_pos; uniform float u_pad; out vec2 v_uv; out vec2 v_tile;
 #ifdef GLOBE
 void main() { vec2 u = unpole(a_pos); v_uv = clamp(u / ${EXTENT}.0, 0.0, 1.0); v_tile = v_uv * ${EXTENT}.0; gl_Position = toClip(isPole(a_pos) ? vec2(v_tile.x, a_pos.y) : v_tile + u - clamp(u, 0.0, ${EXTENT}.0)); }
 #else
-void main() { v_uv = a_pos; v_tile = a_pos * ${EXTENT}.0; gl_Position = toClip(v_tile); }
+// On a pitched map a tile reaches u_pad past its edges, and FS_CLIP_SCREEN gives each pixel of the edge to one tile, as
+// for a raster layer (#2470, #3580). The texture repeats its outer texels there.
+void main() { v_uv = a_pos * (1.0 + 2.0 * u_pad) - u_pad; v_tile = v_uv * ${EXTENT}.0; gl_Position = toClip(v_tile); }
 #endif`;
 
 /** Adds the programs of this part to `SHADERS`. `part()` calls it once the module has loaded, so that no order of evaluation matters (#3284). */
@@ -58,11 +60,11 @@ void main() { o = texture(u_ramp, vec2(clamp(texture(u_heat, v_uv).r, 0.0, 1.0),
     // 3 `basic` and `multidirectional`) and the number of lights; `u_sun` has the direction and the altitude of each
     // light in radians. The methods are those of MapLibre GL JS; `basic` is `multidirectional` with one light.
     hillshade: [VS_DEM, `
-uniform sampler2D u_image; uniform vec4 u_clip; uniform vec2 u_latrange; uniform vec3 u_light; uniform vec2 u_sun[${LIGHTS}];
+uniform sampler2D u_image; uniform vec4 u_clip; uniform mat3 u_screen; uniform vec2 u_latrange; uniform vec3 u_light; uniform vec2 u_sun[${LIGHTS}];
 uniform vec4 u_shadow[${LIGHTS}]; uniform vec4 u_highlight[${LIGHTS}]; uniform vec4 u_accent; in vec2 v_uv; in vec2 v_tile; out vec4 o;
 const float PI = 3.141592653589793;
 void main() {
-  ${FS_CLIP}
+  ${FS_CLIP_SCREEN}
   // Slopes are divided by cos(latitude) to undo the mercator projection's stretching.
   float scaleFactor = cos(radians((u_latrange.x - u_latrange.y) * (1.0 - v_uv.y) + u_latrange.y));
   vec2 deriv = (texture(u_image, v_uv).rg - 128.0 / 255.0) * 8.0 / scaleFactor;
@@ -96,11 +98,11 @@ void main() {
     // gives the elevation between its pixels.) Two stops of the same elevation have one color in `u_ramp`,
     // and the shader does not divide by their distance of zero. (A ramp of one stop arrives here as two stops.)
     'color-relief': [VS_DEM, `
-uniform sampler2D u_image; uniform sampler2D u_ramp; uniform highp sampler2D u_stops; uniform vec4 u_clip; uniform vec4 u_unpack; uniform float u_opacity;
+uniform sampler2D u_image; uniform sampler2D u_ramp; uniform highp sampler2D u_stops; uniform vec4 u_clip; uniform mat3 u_screen; uniform vec4 u_unpack; uniform float u_opacity;
 in vec2 v_uv; in vec2 v_tile; out vec4 o;
 float stop(int i) { return texelFetch(u_stops, ivec2(i, 0), 0).r; }
 void main() {
-  ${FS_CLIP}
+  ${FS_CLIP_SCREEN}
   // (The elevation image has a border of 2 pixels, as in MapLibre GL JS; see padDem.)
   vec2 size = vec2(textureSize(u_image, 0));
   float e = dot(texture(u_image, (v_uv * (size - 4.0) + 2.0) / size).rgb * 255.0, u_unpack.rgb) - u_unpack.a;

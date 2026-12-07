@@ -69,8 +69,9 @@ export function isPinnedBuild(executablePath, revision, env = process.env) {
 export function launch() {
     const type = require('playwright')[browserName];
     // A Linux machine without a GPU needs Chromium's software renderer for WebGL. On macOS and Windows the browser
-    // uses the GPU of the machine, if there is one.
-    const args = browserName !== 'chromium' ? [] : os.platform() === 'linux'
+    // uses the GPU of the machine, if there is one; SWIFTSHADER=1 takes the software renderer there too, as CI draws
+    // (a check of pixels at the edges of tiles can pass on a GPU and fail in software GL, #3580).
+    const args = browserName !== 'chromium' ? [] : os.platform() === 'linux' || process.env.SWIFTSHADER
         ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : ['--ignore-gpu-blocklist', '--enable-gpu'];
     // Firefox without a GPU refuses WebGL unless it is told to use its software renderer.
     const firefoxUserPrefs = {'webgl.force-enabled': true, 'webgl.disable-fail-if-major-performance-caveat': true, 'webgl.enable-webgl2': true, 'gfx.webrender.software': true};

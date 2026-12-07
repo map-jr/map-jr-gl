@@ -104,10 +104,11 @@ writing); this brief has the steps.
   `git fetch origin main && git show origin/main:scripts/agents/merge-main.mjs | MERGE_MAIN_RUN=1 node --input-type=module -`.
   After a merge, a rebase or a
   force-push, check that `git diff origin/main...HEAD -- src` has only your lines.
-- Three switches help to reproduce faults in Chromium: `CPU_THROTTLE=<rate>` (in `test/host.mjs` and
+- Four switches help to reproduce faults in Chromium: `CPU_THROTTLE=<rate>` (in `test/host.mjs` and
   `test/interact/setup.mjs`) slows the page as a loaded CI runner does, `NO_WORKER_WEBGL=1` (in `test/launch.mjs`)
   takes WebGL away from workers, as in WebKit on Linux and Windows, and `NO_OFFSCREENCANVAS=1` (in `test/launch.mjs`)
-  removes `OffscreenCanvas` from the page and the workers, as in WebKit on Windows.
+  removes `OffscreenCanvas` from the page and the workers, as in WebKit on Windows, and `SWIFTSHADER=1` (in
+  `test/launch.mjs`) draws WebGL in software on macOS and Windows, as CI does on Linux.
 - `node test/conformance/render.mjs --help` prints its options. An argument that it does not know, or `--list`
   without `--filter`, stops it with that text.
 - `gh pr edit` fails on this repository; change the body of your pull request with
