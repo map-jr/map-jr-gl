@@ -2557,7 +2557,7 @@ export class Map {
         // Touch gestures, matching MapLibre's set: one-finger pan, pinch to zoom and (past a threshold) rotate,
         // two fingers moving vertically together to tilt, double-tap to zoom in, two-finger tap to zoom out, and
         // double-tap-then-drag to zoom with one hand.
-        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean} | null = null;
+        let gesture: {mode: 'undecided' | 'pinch' | 'pitch'; dist: number; angle: number; startAngle: number; rotating: boolean; mid: {x: number; y: number}; sum: {x: number; y: number}; panning?: boolean; zooming?: boolean; startDist?: number; minDist?: number; seen?: Set<number>; moveDist?: number; moveAngle?: number; lastDist?: number; lastAngle?: number; start: {x: number; y: number}[]; t0: number; travel: number; three?: boolean} | null = null;
         let lastTap = {t: 0, x: 0, y: 0}, tapDrag: {x: number; y: number; zoomed: boolean} | null = null, suppressClick = false, lastPointerType = 'mouse';
         // With `cooperativeGestures`, a touch that stays one finger is blocked and reported (the hint). The report waits
         // 150 ms from the first finger, because a hand puts its two fingers down one after the other (iOS, #1687), and a
@@ -2653,6 +2653,10 @@ export class Map {
             if (gesture && (pointers.size === 2 || (pointers.size === 3 && gesture.three && this.gated))) {
                 const g = gesture, f = twoFingers();
                 g.travel += Math.abs(dx) + Math.abs(dy);
+                // (The move that crosses a threshold applies the change of the whole touch move, which arrives as one event for
+                // each finger here: `moveDist` and `moveAngle` are where the fingers were before the first of those events.)
+                if ((g.seen ??= new Set()).has(e.pointerId) || !g.seen.size) { g.seen.clear(); g.moveDist = g.lastDist ?? g.dist; g.moveAngle = g.lastAngle ?? g.angle; }
+                g.seen.add(e.pointerId);
                 // Decide what the gesture is once both fingers have moved (events arrive one finger at a time).
                 const moved2 = (k: 0 | 1) => Math.hypot((k ? f.b : f.a).x - g.start[k].x, (k ? f.b : f.a).y - g.start[k].y);
                 if (g.mode === 'undecided' && g.travel > 8 && ((moved2(0) > 3 && moved2(1) > 3) || g.travel > 40)) {
@@ -2690,18 +2694,25 @@ export class Map {
                     this.touchZoomRotate.active = true; this.dragPan.active = this.dragPan.isEnabled();
                     g.sum.x += f.mid.x - g.mid.x; g.sum.y += f.mid.y - g.mid.y;
                     if (g.panning ||= Math.hypot(g.sum.x, g.sum.y) >= 3) this.post({type: 'pan', dx: f.mid.x - g.mid.x, dy: f.mid.y - g.mid.y, x: f.mid.x, y: f.mid.y});
-                    if (f.dist > 0 && g.dist > 0) { const delta = Math.log2(f.dist / g.dist); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
-                    let turn = f.angle - g.angle;
+                    // (As in MapLibre GL JS, each axis starts once its own threshold is crossed, measured from the start of the
+                    // gesture: 0.1 zoom levels for the zoom, and 25 px of arc at the smallest distance of the fingers for the turn.
+                    // The move that crosses the threshold applies its own change, and the moves before it apply none; #2679, #2680.)
+                    g.startDist ??= g.dist; g.minDist = Math.min(g.minDist ?? g.startDist, f.dist);
+                    const zoomFrom = g.zooming ? g.dist : g.moveDist!;
+                    if (!g.zooming && f.dist > 0 && g.startDist > 0) g.zooming = Math.abs(Math.log2(f.dist / g.startDist)) >= 0.1;
+                    if (g.zooming && f.dist > 0 && zoomFrom > 0) { const delta = Math.log2(f.dist / zoomFrom); pinchZ = Math.max(this.tr.minZoom, Math.min(this.tr.maxZoom, pinchZ + delta)); this.post({type: 'zoom', delta, x: f.mid.x, y: f.mid.y}); }
+                    let turn = f.angle - (g.rotating ? g.angle : g.moveAngle!);
                     turn = Math.atan2(Math.sin(turn), Math.cos(turn));
                     if (!g.rotating) {
-                        // Ignore small twists, which every pinch has: rotation starts once the fingers have swept about 25px of arc.
                         let total = f.angle - g.startAngle;
                         total = Math.atan2(Math.sin(total), Math.cos(total));
-                        g.rotating = Math.abs(total) * f.dist / 2 > 25;
-                    } else if (this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; }
+                        g.rotating = Math.abs(total) * g.minDist / 2 >= 25;
+                    }
+                    if (g.rotating && this.touchZoomRotate.rotation) { const c = {type: 'rotate' as const, delta: -turn * 180 / Math.PI, x: f.mid.x, y: f.mid.y}; pinchB += c.delta; this.post(c); this.turned = (c as {seq?: number}).seq!; }
                 }
                 // Until the gesture is decided, keep measuring from where it began so no movement is lost.
                 if (g.mode !== 'undecided') { g.dist = f.dist; g.angle = f.angle; g.mid = f.mid; }
+                g.lastDist = f.dist; g.lastAngle = f.angle;
             } else if (tapDrag && pointers.size === 1) {
                 // Second tap held and dragged: down zooms in, up zooms out, around where the taps landed.
                 if (moved > 6) { tapDrag.zoomed = this.touchZoomRotate.active = true; this.post({type: 'zoom', delta: dy * 0.01, x: tapDrag.x, y: tapDrag.y}); }
