@@ -726,6 +726,8 @@ export class Transform {
      */
     panned(sx: number, sy: number): [number, number] {
         if (!this.globeness) return this.unprojectFlat(this.cx + sx, this.cy + sy);
+        // A flat projection moves by the pixels of the gesture, as a drag does: the place under (cx + sx, cy + sy) comes to the center (#2976).
+        if (this.flat) { const t = Object.assign(new Transform(), this); this.globe!.drag(t, this.cx + sx, this.cy + sy, this.cx, this.cy); return [t.lng, t.lat]; }
         [sx, sy] = this.rolled(sx, sy, true);
         const a = this.angle, east = Math.cos(a) * sx + Math.sin(a) * sy, south = -Math.sin(a) * sx + Math.cos(a) * sy;
         // Degrees per pixel at the center, and the speed of longitude: 1 / cos(latitude), or with the latitude capped at
