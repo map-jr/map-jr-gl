@@ -2799,10 +2799,11 @@ for (const renderer of renderers) {
                 for (const [dx, dy] of places) out.push((await t.host.queryFeatures({x: 450 + dx, y: 300 + dy}, {layers: ['spot-icon']})).length);
                 return out.join('');
             };
-            // Above the point, below it, at the side inside the icon, and at the side outside it.
+            // Above the point, below it, at the side inside the icon, and at the side outside it. Each point is 5 px or more
+            // from the edge of the box with its padding (the large icon reaches 44 or 45 px to the side, by the width; #3622).
             const places = [[0, -32], [0, 32], [15, -20], [30, -20]];
             const out = {bottom: await found({'icon-anchor': 'bottom', 'icon-ignore-placement': true}, places), top: await found({'icon-anchor': 'top', 'icon-ignore-placement': true}, places),
-                placed: await found({'icon-anchor': 'bottom', 'symbol-sort-key': 1}, places), large: await found({'icon-anchor': 'bottom', 'icon-size': 2}, [[0, -70], [35, -40], [45, -40]])};
+                placed: await found({'icon-anchor': 'bottom', 'symbol-sort-key': 1}, places), large: await found({'icon-anchor': 'bottom', 'icon-size': 2}, [[0, -70], [35, -40], [55, -40]])};
             // Each feature is tested with its own icon: a small icon (a quarter of the size, 10 pixels) beside a large one
             // (four times the size) is found on its own picture only. Two icons at one place: the one that is drawn on top is first.
             const right = t.host.unproject({x: 650, y: 300}), at = (id, coordinates, s) => ({type: 'Feature', id, properties: {s}, geometry: {type: 'Point', coordinates}});
