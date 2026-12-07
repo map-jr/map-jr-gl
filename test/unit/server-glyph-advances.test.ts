@@ -97,6 +97,24 @@ test('the cache of glyph files keeps 512 files, and a render reads a file of the
     assert.equal(urls.length, 32, 'the files that came first left the cache');
 });
 
+test('a render reads no glyph file that another "fetch" loaded, nor one of a host that its "allowHosts" leaves out (#3689)', async () => {
+    const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
+    // Tenant A's `fetch` answers the URL of the glyph files of tenant B with advances of 60.
+    const evil = (async () => new Response(glyphFile(codes, () => 60))) as typeof globalThis.fetch;
+    let calls = 0;
+    const good = (async () => { calls++; return new Response(glyphFile(codes, () => 15)); }) as typeof globalThis.fetch;
+    console.warn = (m: string) => warned.push(m);
+    try {
+        await renderToSVG({style: style('glyphs-tenant.test', text), ...view, fetch: evil});
+        const b = await renderToSVG({style: style('glyphs-tenant.test', text), ...view, fetch: good});
+        assert.equal(calls, 1, 'the render with its own fetch requests the file');
+        assert.ok(Math.abs(width(b.svg) / (15 * text.length) - 1) <= 0.01, `${width(b.svg)} px`);
+        // The same `fetch` with "allowHosts" that leaves the host out reads no file of the cache.
+        const c = await renderToSVG({style: style('glyphs-tenant.test', text), ...view, fetch: good, allowHosts: ['other.test']});
+        assert.ok(Math.abs(width(c.svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${width(c.svg)} px`);
+    } finally { console.warn = warn; }
+});
+
 test('a glyph file is read up to 1 MB of its decoded bytes, and the request is aborted there, with the default "maxBytes" (#3689)', async () => {
     const text = 'Market Street', warned: string[] = [], warn = console.warn;
     let sent = 0, aborted = false;
