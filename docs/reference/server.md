@@ -352,9 +352,7 @@ function:
 | `renderToSVG`, `renderToImage` with `pitch`, `terrain` or the globe | `0.5` | half a CSS pixel |
 
 The first view also drops vertices by its `simplify` of 2 pixels for lines and 3 for fills, which moves the outline
-by more than the step of 1 pixel. On the `Elevation Zero` style at 2560 by 1600 pixels, the step of 1 pixel made the
-first view 11 % to 20 % smaller than the step of 0.25 to 0.5 pixel before. Screenshots at 1:1, and of a render of
-1000 pixels shown at 2000, showed no difference to the eye.
+by more than the step of 1 pixel.
 
 A first view that the page shows larger than the render shows the step larger by the same factor. This happens in an
 element that is larger than `width` by `height`, and with `bounds`, where the picture fills the element. Pass the size
