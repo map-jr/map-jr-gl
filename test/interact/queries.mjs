@@ -734,11 +734,18 @@ export default async function queries({page, mode}) {
             const counts = [];
             for (let t = 0; t < 20 && !(counts.length >= 4 && counts.at(-1) === counts.at(-4)); t++) { await new Promise(r => setTimeout(r, 500)); counts.push(idles); }
             m.off('idle', ask);
-            return counts;
+            // Then the array that each question gives at once is the kept answer: it has as many features as the
+            // promise. Without kept answers, each array is empty, and the count also stops growing in the worker
+            // renderer, so the count alone cannot tell the two apart (#1836).
+            const points = Array.from({length: 30}, (_, i) => [(i * 7) % c.clientWidth, (i * 13) % c.clientHeight]);
+            const now = points.map(p => m.queryRenderedFeatures(p).length);
+            const later = (await Promise.all(points.map(p => m.queryRenderedFeatures(p)))).map(f => f.length);
+            return {counts, atOnce: now.join(), awaited: later.join()};
         });
         await own.close();
         // The count must stop growing within 10 seconds: four samples in a row (1.5 seconds) are equal.
-        check(`[${mode}] queryRenderedFeatures: 30 different questions on idle do not make the map fire idle without end`, many.at(-1) === many.at(-4), JSON.stringify(many));
+        check(`[${mode}] queryRenderedFeatures: 30 different questions on idle do not make the map fire idle without end, and then answer at once`,
+            many.counts.at(-1) === many.counts.at(-4) && many.atOnce === many.awaited && many.awaited.split(',').some(n => +n > 0), JSON.stringify(many));
     }
     // react-map-gl 8 drives `onMouseEnter` and `cursor` with `queryRenderedFeatures(e.point, {layers})`, read at once in
     // its `mousemove` listener (#195). One move of the mouse onto features of tiles must reach the enter state.

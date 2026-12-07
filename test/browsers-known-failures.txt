@@ -9,7 +9,6 @@ chromium|maplibre-compat: cooperativeGestures: two fingers that move in paralle 
 chromium|maplibre-compat: fitBounds flies with a duration from speed, and eases | #3017
 chromium|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #3018
 chromium|on the globe a large icon on the ground far from the center has the wi | #2575
-chromium|queryRenderedFeatures finds text on a line along all of its glyphs and | #3016
 firefox|3D terrain: a drag moves the map over ground whose elevation has not a | #3011
 firefox|a color and an opacity that read the zoom and the feature blend each a | #3009
 firefox|a lost WebGL context during an easeTo and a restart slower than the ea | #3012
@@ -23,7 +22,6 @@ firefox|maplibre-compat: a custom layer between two style layers draws in its | 
 firefox|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #3018
 firefox|no check finished within 120 s after "[compat] a failed reload of an e | #3015
 firefox|on the globe a large icon on the ground far from the center has the wi | #2575
-firefox|queryRenderedFeatures finds text on a line along all of its glyphs and | #3016
 firefox|the first idle of a map does not wait a fifth of a second for a camera | #3022
 firefox|the globe shows no pinholes along the seam between tiles of zoom 2 and | #2873
 firefox|the globe: a line north of 85.05° N or south of 85.05° S has the width | #3008
@@ -53,7 +51,6 @@ webkit|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | 
 webkit|on the globe a large icon on the ground far from the center has the wi | #2575
 webkit|queryElevation reads the raster-dem source that the option source name | #2875
 webkit|queryElevation without a raster-dem source rejects with a [map-jr-gl] | #2875
-webkit|queryRenderedFeatures finds text on a line along all of its glyphs and | #3016
 webkit|text along a line on the ground at pitch 85 has the soft glyph edges o | #2875
 webkit|the globe shows no pinholes along the seam between tiles of zoom 2 and | #2873
 webkit|the parts of the worker: a map with 3D terrain loads the part dem (its | #2875
