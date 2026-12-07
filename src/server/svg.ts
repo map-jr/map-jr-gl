@@ -400,10 +400,11 @@ export interface SVGScene {
     items: Map<string, RenderItem<TileIR | TileImage>[]>;
     /**
      * The image, video and canvas sources by id: the image with a map from the unit square to the screen for each copy of
-     * the world that shows it, or what the SVG does not draw (for the warning of `skipped`). On the globe `m` is empty and `g` has
-     * the Mercator point of the first corner and the steps from it to the second and the fourth corner.
+     * the world that shows it, or what the SVG does not draw (for the warning of `skipped`). On the globe, on 3D terrain and with
+     * pitch `m` is empty, `g` has the Mercator point of the first corner and the steps from it to the second and the fourth corner,
+     * and `ws` has the copies of the world that show it.
      */
-    pictures?: Map<string, {href: string; m: number[][]; g?: number[]} | string>;
+    pictures?: Map<string, {href: string; m: number[][]; g?: number[]; ws?: number[]} | string>;
     labels: Placed[];
     /** The `sky` of the style: the gradient above the horizon of a view with pitch in Mercator (not the fog on the ground), and the atmosphere around the globe. */
     sky?: Record<string, unknown>;
@@ -894,12 +895,30 @@ export function svgParts(s: SVGScene): SVGParts {
         };
         const pic = s.pictures?.get(L.source!);
         if (typeof pic === 'string') s.skipped?.(L.id, pic);
-        else if (pic?.g && H) {
-            // An image source on the globe is drawn in cells of at most 1/16 of the world on a side, as a raster tile is (#3365).
-            const [x, y, ux, uy, vx, vy] = pic.g, nx = Math.min(64, Math.ceil(Math.hypot(ux, uy) * 16)) || 1, ny = Math.min(64, Math.ceil(Math.hypot(vx, vy) * 16)) || 1, id = 'r' + defs.length;
-            defs.push(`<image id="${id}" href="${escapeXML(pic.href)}" width="${nx}" height="${ny}" preserveAspectRatio="none"${pixelated}/>`);
-            const at = (i: number, j: number) => onGlobe(tr, {z: 0, x: 0, y: 0, w: 0} as TileID, (x + ux * i / nx + vx * j / ny) * EXTENT, (y + uy * i / nx + vy * j / ny) * EXTENT, H);
-            for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) cell(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), `<use href="#${id}" x="${-i}" y="${-j}"/>`);
+        else if (pic?.g) {
+            // An image source on the globe is drawn in cells of at most 1/16 of the world on a side, as a raster tile is (#3365). On 3D
+            // terrain and with pitch a cell is at most 1/8 of a tile of the zoom on a side, as the cells of a raster tile on terrain, so that
+            // it follows the ground and the perspective, and only the part of the image over the tiles of the view is drawn (`box`, in Mercator; #3608). A side has at most 64 cells.
+            const [x, y, ux, uy, vx, vy] = pic.g, f = H ? 16 : 8 * 2 ** Math.floor(zoom), det = ux * vy - uy * vx;
+            tiers.add(0);
+            let box: number[] | undefined;
+            if (!H) try {
+                box = tr.tileCover(Math.floor(zoom), Math.floor(zoom)).reduce((b, t) => { const k = 2 ** -t.z, l = (t.x + t.w * 2 ** t.z) * k; return [Math.min(b[0], l), Math.min(b[1], t.y * k), Math.max(b[2], l + k), Math.max(b[3], t.y * k + k)]; }, [Infinity, Infinity, -Infinity, -Infinity]);
+            } catch { /* (The whole image.) */ }
+            for (const w of pic.ws!) {
+                // The part of the image that is drawn, from `u0`, `v0` to `u1`, `v1` (1 is the second and the fourth corner).
+                const uv = box ? [0, 2].flatMap(i => [1, 3].map(j => { const dx = box[i] - x - w, dy = box[j] - y; return [(dx * vy - dy * vx) / det, (ux * dy - uy * dx) / det]; })) : [[0, 0], [1, 1]];
+                const [u0, v0] = [0, 1].map(k => Math.max(0, Math.min(...uv.map(p => p[k])))), [u1, v1] = [0, 1].map(k => Math.min(1, Math.max(...uv.map(p => p[k]))));
+                if (!(u0 < u1 && v0 < v1)) continue;
+                const nx = Math.min(64, Math.ceil(Math.hypot(ux, uy) * (u1 - u0) * f)) || 1, ny = Math.min(64, Math.ceil(Math.hypot(vx, vy) * (v1 - v0) * f)) || 1;
+                const iw = nx / (u1 - u0), ih = ny / (v1 - v0), id = 'r' + defs.length;
+                defs.push(`<image id="${id}" href="${escapeXML(pic.href)}" width="${num(iw)}" height="${num(ih)}" preserveAspectRatio="none"${pixelated}/>`);
+                const at = (i: number, j: number) => {
+                    const u = u0 + (u1 - u0) * i / nx, v = v0 + (v1 - v0) * j / ny, t = {z: 0, x: 0, y: 0, w} as TileID, px = (x + ux * u + vx * v) * EXTENT, py = (y + uy * u + vy * v) * EXTENT;
+                    return H ? onGlobe(tr, t, px, py, H) : tr.projectTile(t, px, py);
+                };
+                for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) cell(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), `<use href="#${id}" x="${num(-u0 * iw - i)}" y="${num(-v0 * ih - j)}"/>`);
+            }
         } else if (pic) for (const m of pic.m) body.push(`<image href="${escapeXML(pic.href)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(v => +v.toFixed(2)).join(' ')})"${pixelated}/>`);
         // A fill or line layer whose paths all have one opacity, and whose features do not blend with each other, draws its
         // paths opaque in the group of the layer, which has the opacity, and each tile reaches one pixel under its

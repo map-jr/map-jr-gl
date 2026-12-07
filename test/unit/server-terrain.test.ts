@@ -150,6 +150,23 @@ test('the raster cells on 3D terrain are triangles that meet without a gap', asy
     assert.match((await renderToSVG({...view, style: gray, fetch: demFetch})).svg, /<g filter="url\(#f\d+\)"><g transform="matrix\([^)]*\)" clip-path="url\(#t[01]\)">/);
 });
 
+test('an image source on 3D terrain whose corners have different heights is drawn in cells on the ground, without E2434 (#3608)', async () => {
+    // The first corner of the image is at the top of the mountain (600 m) and the others are near sea level. Without pitch the
+    // corners are then not a parallelogram on the screen: the first is about 24 px farther from the center than on flat ground.
+    const photo = {...style, sources: {dem: style.sources.dem, pic: {type: 'image', url: 'https://img.test/photo.png', coordinates: [peak, [10.006, peak[1]], [10.006, 46.002], [10, 46.002]]}}, layers: [{id: 'photo', type: 'raster', source: 'pic'}]};
+    const flat = await renderToSVG({...view, pitch: 0, style: photo, terrain: null, fetch: demFetch});
+    const m = /<image href="https:\/\/img\.test\/photo\.png" width="1" height="1" preserveAspectRatio="none" transform="matrix\(([^)]*)\)"/.exec(flat.svg)!;
+    const [, , , , x0, y0] = m[1].split(' ').map(Number);
+    const {result, told} = await warnings(() => renderToSVG({...view, pitch: 0, style: photo, fetch: demFetch}));
+    assert.deepEqual(told, []);
+    assert.match(result.svg, /<image id="r\d+" href="https:\/\/img\.test\/photo\.png"/);
+    const tris = triangles(result.svg), points = tris.flat();
+    assert.ok(tris.length >= 8, `${tris.length} triangles`);
+    // The corner of the cells nearest the first corner of the image is raised by the mountain, away from the center (200, 200).
+    const top = points.reduce((a, p) => Math.hypot(p[0] - x0, p[1] - y0) < Math.hypot(a[0] - x0, a[1] - y0) ? p : a);
+    assert.ok(top[1] < y0 - 10, `the first corner at ${top} on terrain, ${x0},${y0} flat`);
+});
+
 test('the raster cells on 3D terrain are drawn from the farthest, so that near ground covers far ground', async () => {
     // Flat ground seen from the north (bearing 180): the cells of a tile come nearest first in the tile, and the farther
     // ground is higher on the screen. Drawn from the farthest, the triangles go down the screen.

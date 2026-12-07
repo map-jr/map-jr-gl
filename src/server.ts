@@ -654,22 +654,20 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const shades = layers.filter(l => l.source === source && l.type === 'hillshade' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom);
         if (src.type === 'raster-dem' && !shades.length) return;
         if (src.coordinates) {
-            // An image source is drawn with the map of its first, second and fourth corners ([top left, top right, bottom right, bottom
-            // left]). Where the third corner is more than a pixel away from where that map puts it (a view with pitch in Mercator, corners that
-            // are not a parallelogram), the layer is left out with the warning E2434, as are video and canvas sources, whose frames only the page has.
-            // (The copies of the world are those that the map draws, see `pictureItems` of the engine.)
+            // An image source is drawn when its corners ([top left, top right, bottom right, bottom left]) are a parallelogram in Mercator: the
+            // third corner is within a pixel of where the map of the other three puts it. Otherwise the layer is left out with the warning E2434,
+            // as are video and canvas sources, whose frames only the page has. A flat view without pitch draws the image with the map of its
+            // first, second and fourth corners on the screen. On the globe, on 3D terrain and with pitch the image is drawn in cells, as a
+            // raster tile is (#3365, #3608): `g` is the Mercator point of the first corner and the steps from it to the second and the fourth.
+            // (The copies of the world are those that the map draws, see `pictureItems` of the engine: `ws`, the offsets of the world.)
             const lngs = src.coordinates.map(c => c[0]), reach = 360 * Math.max(tr.width, tr.height) / tr.worldSize, w = Math.floor(tr.mx), at = tr.lng - 360 * w;
-            const ms = (tr.copies ? [-1, 0, 1] : [0]).filter(k => Math.max(...lngs) + k * 360 > at - reach && Math.min(...lngs) + k * 360 < at + reach).map(k => {
-                const [a, b, c, d] = src.coordinates!.map(([lng, lat]) => tr.projectTile({z: 0, x: 0, y: 0, w: w + k} as TileID, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT));
-                return Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) > 1 ? null : [b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]];
-            });
-            // On the globe the image is drawn in cells, as a raster tile is, when its corners are a parallelogram in Mercator (#3365):
-            // `g` is the Mercator point of the first corner and the steps from it to the second and the fourth.
-            const [a, b, c, d] = src.coordinates.map(([lng, lat]) => [tr.proj.x(lng, lat), tr.proj.y(lng, lat)]), globe = tr.globeness > 0;
-            const skew = globe ? Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) * tr.worldSize > 1 : ms.includes(null);
-            const href = src.type !== 'image' || skew || !o.inlineImages || !globe && !ms.length ? src.url! : await dataURI('image', src.url!, true);
+            const ws = (tr.copies ? [-1, 0, 1] : [0]).filter(k => Math.max(...lngs) + k * 360 > at - reach && Math.min(...lngs) + k * 360 < at + reach).map(k => w + k);
+            const [a, b, c, d] = src.coordinates.map(([lng, lat]) => [tr.proj.x(lng, lat), tr.proj.y(lng, lat)]), globe = tr.globeness > 0, cells = globe || !!tr.heightAt || tr.pitch > 0;
+            const skew = Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) * tr.worldSize > 1;
+            const href = src.type !== 'image' || skew || !o.inlineImages || !globe && !ws.length ? src.url! : await dataURI('image', src.url!, true);
             if (href === '') return warn(`[map-jr-gl] E3203 server render: the image source "${source}" is not drawn, because the request for ${show(src.url!)} found no image (HTTP 404 or 204). Check the "url" of the source.`);
-            pictures.set(source, src.type !== 'image' ? src.type + ' sources' : skew ? (globe ? 'image sources on the globe whose corners are not a parallelogram' : 'image sources that are not a parallelogram on the screen, as in a view with pitch') : globe ? {href, m: [], g: [a[0], a[1], b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1]]} : {href, m: ms as number[][]});
+            pictures.set(source, src.type !== 'image' ? src.type + ' sources' : skew ? 'image sources whose corners are not a parallelogram in Mercator' : cells ? {href, m: [], g: [a[0], a[1], b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1]], ws: globe ? [0] : ws}
+                : {href, m: ws.map(k => { const [p, q, , r] = src.coordinates!.map(([lng, lat]) => tr.projectTile({z: 0, x: 0, y: 0, w: k} as TileID, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT)); return [q[0] - p[0], q[1] - p[1], r[0] - p[0], r[1] - p[1], p[0], p[1]]; })});
             return;
         }
         // A first view leaves out a raster layer of a PMTiles archive with the warning E2434, and requests nothing of the archive for it,

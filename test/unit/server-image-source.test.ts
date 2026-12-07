@@ -90,15 +90,28 @@ test('an image source on the globe is drawn in cells on the globe, as the map dr
 test('an image source on the globe whose corners are not a parallelogram in Mercator is left out with the warning E2434', async () => {
     const {svg, warnings} = await render({...base, zoom: 1, style: {...styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: [[-10, 10], [10, 10], [20, -10], [-10, -10]]}), projection: {type: 'globe'}}});
     assert.equal(warnings.length, 1, warnings.join('\n'));
-    assert.match(warnings[0], /E2434 .*"photo".*does not draw image sources on the globe whose corners are not a parallelogram\./);
+    assert.match(warnings[0], /E2434 .*"photo".*does not draw image sources whose corners are not a parallelogram in Mercator\./);
     assert.doesNotMatch(svg, /example\.com/);
 });
 
-test('a video source, a canvas source and an image source in a tilted view are left out with the warning E2434', async () => {
+test('an image source in a view with pitch is drawn in cells, only over the tiles of the view (#3608)', async () => {
+    // At zoom 2 and pitch 50 the image (20 by 20 degrees) is 1/18 of the world: at most 1/8 of a tile of zoom 2 for each cell makes 2 by 2 cells.
+    const {svg, warnings} = await render({...base, pitch: 50, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
+    assert.deepEqual(warnings, []);
+    assert.match(svg, /<image id="r\d+" href="https:\/\/example\.com\/photo\.png" width="2" height="2" preserveAspectRatio="none"\/>/);
+    assert.equal([...svg.matchAll(/clip-path="url\(#t[01]\)"><use href="#r\d+"/g)].length, 8);
+    // A large image at a high zoom: only the cells over the tiles of the view, of at most 1/8 of a tile of zoom 12 on a side.
+    const big = await render({...base, zoom: 12, pitch: 50, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
+    assert.deepEqual(big.warnings, []);
+    const n = [...big.svg.matchAll(/clip-path="url\(#t[01]\)"><use href="#r\d+"/g)].length;
+    assert.ok(n > 20 && n < 2000, String(n));
+});
+
+test('a video source, a canvas source and an image source whose corners are not a parallelogram are left out with the warning E2434', async () => {
     const cases: [object, object, RegExp][] = [
         [{type: 'video', urls: ['https://example.com/clip.mp4'], coordinates: corners}, {}, /does not draw video sources\./],
         [{type: 'canvas', canvas: 'c', coordinates: corners}, {}, /does not draw canvas sources\./],
-        [{type: 'image', url: 'https://example.com/photo.png', coordinates: corners}, {pitch: 50}, /does not draw image sources that are not a parallelogram on the screen/],
+        [{type: 'image', url: 'https://example.com/photo.png', coordinates: [[-10, 10], [10, 10], [20, -10], [-10, -10]]}, {pitch: 50}, /does not draw image sources whose corners are not a parallelogram in Mercator\./],
     ];
     for (const [source, view, kind] of cases) {
         const {svg, warnings} = await render({...base, ...view, style: styleWith(source)});
