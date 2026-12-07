@@ -71,6 +71,13 @@ const styles = [
         ...['x', 5, [], ['top'], ['top', 1], ['top', [1, 2]], ['bogus', [1, 2]], ['top', [1, 'a']], ['top', [1, 2, 3]], ['top', [1, 2], 'left'], ['top', [1, 2], 'left', [0, 1]], ['literal', ['top', [1, 2]]], ['interpolate', ['linear'], ['zoom'], 0, ['literal', ['top', [1, 2]]], 5, ['literal', ['top', [2, 3]]]]]
             .map((v, i) => ({id: 'v' + i, type: 'symbol', source: 'g', layout: {'text-variable-anchor-offset': v}})),
     ]},
+    // A literal that is no array of colors or collection of anchor offsets (#3626).
+    {sources: {d: {type: 'raster-dem', url: 'https://example.com/d.json'}, g: {type: 'geojson', data: fc}}, layers: [
+        ...[['literal', ['red', 7]], ['literal', ['red', 'nope']], ['literal', 'nope'], ['literal', []], ['literal', ['red', '#000']], ['literal', 'red'], ['literal', [[255, 0, 0]]], ['to-color', 'red']]
+            .map((v, i) => ({id: 'h' + i, type: 'hillshade', source: 'd', paint: {'hillshade-shadow-color': v}})),
+        ...[['literal', ['top', [1, 2]]], ['literal', ['top', [1, 'a']]], ['literal', ['bogus', [1, 2]]], ['literal', [['top'], [1, 2]]], ['literal', ['top', [1, 2], 'left']], ['literal', []], ['literal', 'top'], ['literal', ['top', [1, 2, 3]]], ['literal', ['bottom-right', [0, 0], 'center', [1, 1]]]]
+            .map((v, i) => ({id: 'o' + i, type: 'symbol', source: 'g', layout: {'text-variable-anchor-offset': v}})),
+    ]},
     // The value of each stop of a function of icon-image, text-field and text-variable-anchor-offset.
     {sources: {g: {type: 'geojson', data: fc}}, layers: [
         ...['icon-image', 'text-field'].flatMap(k => [true, null, 5, 'x', '', ['a'], [], [1], ['get', 'x'], ['literal', 'x'], ['image', 'a'], ['format', 'a']]

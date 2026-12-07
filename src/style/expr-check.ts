@@ -69,8 +69,13 @@ const annotate = (x: Ctx, t: T, kids: N[], a: boolean): N | null => {
         for (const v of vs) { if (v === null) return literal(t, 0); if (!isNaN(Number(v))) return literal(t, Number(v)); }
         return fail(x, `Could not convert ${JSON.stringify(last)} to number.`);
     }
-    if (t === 'color' && !vs.some(v => Array.isArray(v) || typeof v === 'string' && parseColor(v)))
-        return fail(x, `Could not parse color from value '${typeof last === 'string' ? last : JSON.stringify(last)}'`);
+    const color = (v: unknown) => typeof v === 'string' && parseColor(v);
+    // (MapLibre's `ColorArray.parse` and `VariableAnchorOffsetCollection.parse`.)
+    if (t === 'color' && !vs.some(v => Array.isArray(v) || color(v))
+        || t === 'colorArray' && !vs.some(v => color(v) || Array.isArray(v) && v.every(color))
+        || t === 'variableAnchorOffsetCollection' && !vs.some(v => Array.isArray(v) && v.length && !(v.length % 2)
+            && v.every((a, i) => i % 2 ? Array.isArray(a) && a.length === 2 && a.every(n => typeof n === 'number') : typeof a === 'string' && /^(center|left|right|top|bottom|(top|bottom)-(left|right))$/.test(a))))
+        return fail(x, `Could not parse ${t} from value '${typeof last === 'string' ? last : JSON.stringify(last)}'`);
     return {...n, lit: true};
 };
 
