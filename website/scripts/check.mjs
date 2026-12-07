@@ -1367,7 +1367,56 @@ try {
         }
     });
 
-    await runGroup('28 screenshots', async () => {
+    // /ssr: after a place is picked, the live map shows the place that the page shows as chosen, also a place that the map
+    // showed before the visitor moved it (#3607). The style is a background only, from this check, so that the map needs
+    // no other host.
+    await runGroup('28 /ssr: the map follows the place', async () => {
+        const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+        await context.route('https://styles.map-jr.org/1/elevation-zero.json', route => route.fulfill({contentType: 'application/json',
+            body: JSON.stringify({version: 8, sources: {}, layers: [{id: 'background', type: 'background', paint: {'background-color': '#ddd'}}]})}));
+        const page = await context.newPage();
+        try {
+            await page.goto(base + '/ssr', {waitUntil: 'load'});
+            // The view of the live map, from the component `MapJr` in the tree of Vue that starts at the vnode of the element of
+            // the app (a production build of Vue has no other handle).
+            const mapView = () => page.evaluate(() => {
+                const find = vnode => {
+                    if (!vnode || typeof vnode !== 'object') return undefined;
+                    if (vnode.component) return vnode.component.type?.name === 'MapJr' ? vnode.component : find(vnode.component.subTree);
+                    if (vnode.suspense) return find(vnode.suspense.activeBranch);
+                    if (Array.isArray(vnode.children)) for (const child of vnode.children) { const found = find(child); if (found) return found; }
+                    return undefined;
+                };
+                const view = find(document.querySelector('#__nuxt')?._vnode)?.exposed?.state?.get?.().view;
+                return view ? {lng: view.center[0], lat: view.center[1], zoom: view.zoom} : null;
+            });
+            const pick = label => page.locator(`[role=group][aria-label=Places] button[title^="${label},"]`).click();
+            const at = (view, [lng, lat], zoom) => !!view && Math.abs(view.lng - lng) < 1e-4 && Math.abs(view.lat - lat) < 1e-4 && Math.abs(view.zoom - zoom) < 1e-3;
+            const paris = [[2.3488, 48.8534], 15], manhattan = [[-74.0065, 40.7085], 14.3];
+            await until(async () => at(await mapView(), ...manhattan), 30000);
+            check('/ssr: the live map starts at Manhattan', at(await mapView(), ...manhattan), JSON.stringify(await mapView()));
+            await pick('Paris');
+            await until(async () => at(await mapView(), ...paris));
+            check('/ssr: a pick of Paris moves the map', at(await mapView(), ...paris), JSON.stringify(await mapView()));
+            const box = await page.locator('canvas').first().boundingBox();
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+            await page.mouse.down();
+            for (let step = 1; step <= 10; step++) await page.mouse.move(box.x + box.width / 2 - 30 * step, box.y + box.height / 2 + 10 * step);
+            await page.mouse.up();
+            await until(async () => !at(await mapView(), ...paris));
+            // The render follows the map 0.5 s after it stops.
+            await page.waitForTimeout(1000);
+            for (const [label, place] of [['Paris', paris], ['Manhattan', manhattan]]) {
+                await pick(label);
+                await until(async () => at(await mapView(), ...place));
+                check(`/ssr: after a drag, a pick of ${label} (shown before) moves the map there`, at(await mapView(), ...place), JSON.stringify(await mapView()));
+            }
+        } finally {
+            await context.close();
+        }
+    });
+
+    await runGroup('29 screenshots', async () => {
         if (screenshots) {
             for (const [name, path] of [['home', '/'], ['docs', docsPage]]) {
                 for (const scheme of ['light', 'dark']) {
