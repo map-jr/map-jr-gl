@@ -12,27 +12,30 @@ const renderer = new Renderer();
 const raw = {render: (source: string, o: Record<string, unknown>) => renderer.render(source, {...o, format: 'raw'})};
 // The image of each tile has 64 by 64 marks of 4 px, one every 16 px, each with its own color (blue 200).
 const tile = rgbaPNG(1024, 1024, (x: number, y: number) => x % 16 < 4 && y % 16 < 4 ? [(x >> 4) * 4, (y >> 4) * 4, 200, 255] : [0, 0, 0, 255]);
-const fetch = (async () => new Response(tile, {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
+const black = rgbaPNG(16, 16, () => [0, 0, 0, 255]);
+// Only the tile 10/530/360 has the marks, so that each color is one mark.
+const fetch = (async (url: string) => new Response(url.endsWith('/10/530/360.png') ? tile : black, {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
 const lngLat = (X: number, Y: number) => [X * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * Y))) * 180 / Math.PI];
-const W = 512, H = 384;
 
-/** The center of the pixels of each color of a mark, by the key `r * 256 + g`. */
-function marks(px: Uint8Array) {
-    const sums = new Map<number, number[]>();
+/** The center of the pixels of each color of a mark, by the key `r * 256 + g`. A mark that touches the edge of the view or a white
+ * pixel (the background, where a cell is left out) is left out, because only a part of it shows. */
+function marks(px: Uint8Array, W: number, H: number) {
+    const sums = new Map<number, number[]>(), cut = new Set<number>();
     for (let i = 0; i < W * H; i++) if (px[i * 4 + 2] === 200) {
-        const s = sums.get(px[i * 4] * 256 + px[i * 4 + 1]) ?? [0, 0, 0];
-        s[0] += i % W + 0.5; s[1] += Math.floor(i / W) + 0.5; s[2]++;
-        sums.set(px[i * 4] * 256 + px[i * 4 + 1], s);
+        const key = px[i * 4] * 256 + px[i * 4 + 1], x = i % W, y = Math.floor(i / W), s = sums.get(key) ?? [0, 0, 0];
+        if (!x || !y || x === W - 1 || y === H - 1 || [i - 1, i + 1, i - W, i + W].some(n => px[n * 4 + 1] > 200 && px[n * 4 + 2] > 200 && px[n * 4] > 200)) cut.add(key);
+        s[0] += x + 0.5; s[1] += y + 0.5; s[2]++;
+        sums.set(key, s);
     }
-    return new Map([...sums].filter(([, s]) => s[2] >= 3).map(([k, s]) => [k, [s[0] / s[2], s[1] / s[2]]]));
+    return new Map([...sums].filter(([k, s]) => s[2] >= 3 && !cut.has(k)).map(([k, s]) => [k, [s[0] / s[2], s[1] / s[2]]]));
 }
 
-test('svg: in a tilted view, the image of an overzoomed raster tile is drawn at its place (#3683)', async () => {
-    // The view is at zoom 14 and pitch 45 over the center of the tile 10/530/360 of a source whose maxzoom is 10.
-    const view = {center: lngLat(530.5 / 1024, 360.5 / 1024), zoom: 14, pitch: 45, width: W, height: H, fetch, format: 'png', rasteriser: raw};
+/** How far (px) each mark of the tile 10/530/360 that shows is from its place, at `zoom` and `pitch` over the center of the tile. */
+async function offsets(zoom: number, pitch: number, W = 512, H = 384) {
+    const view = {center: lngLat(530.5 / 1024, 360.5 / 1024), zoom, pitch, maxPitch: 85, width: W, height: H, fetch, format: 'png', rasteriser: raw};
     const style = {version: 8, sources: {r: {type: 'raster', tiles: ['https://r.test/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 10}},
         layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'r', type: 'raster', source: 'r', paint: {'raster-resampling': 'nearest'}}]};
-    const drawn = marks((await renderToImage({...view, style} as any)).image);
+    const drawn = marks((await renderToImage({...view, style} as any)).image, W, H);
     // The places of the marks: a circle of the color of each mark at the center of the mark.
     const features = [...drawn.keys()].map(key => {
         const k = key >> 10, l = (key & 255) >> 2, c = [(k * 16 + 2) / 1024, (l * 16 + 2) / 1024];
@@ -40,9 +43,23 @@ test('svg: in a tilted view, the image of an overzoomed raster tile is drawn at 
     });
     const circles = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
         layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-color': ['get', 'c'], 'circle-radius': 3, 'circle-pitch-scale': 'viewport'}}]};
-    const places = marks((await renderToImage({...view, style: circles} as any)).image);
-    const offsets = [...drawn].flatMap(([k, p]) => places.has(k) ? [Math.hypot(p[0] - places.get(k)![0], p[1] - places.get(k)![1])] : []).sort((a, b) => a - b);
-    assert.ok(offsets.length >= 10, `${offsets.length} marks found`);
-    const median = offsets[offsets.length >> 1];
-    assert.ok(median < 2, `the marks are drawn ${median.toFixed(1)} px from their place (median of ${offsets.length})`);
+    const places = marks((await renderToImage({...view, style: circles} as any)).image, W, H);
+    return [...drawn].flatMap(([k, p]) => places.has(k) ? [Math.hypot(p[0] - places.get(k)![0], p[1] - places.get(k)![1])] : []).sort((a, b) => a - b);
+}
+
+test('svg: in a tilted view, the image of an overzoomed raster tile is drawn at its place (#3683)', async () => {
+    // The view is at zoom 14 and pitch 45 over the center of the tile 10/530/360 of a source whose maxzoom is 10.
+    const d = await offsets(14, 45);
+    assert.ok(d.length >= 10, `${d.length} marks found`);
+    assert.ok(d[d.length >> 1] < 2, `the marks are drawn ${d[d.length >> 1].toFixed(1)} px from their place (median of ${d.length})`);
+});
+
+// A tile is halved at most 1024 times. The halving went depth-first, so in a view of 4096 by 4096 px at pitch 85 the last cells
+// took no halving and were drawn far from their place (measured: up to 108 px for a mark that shows whole). The cell farthest off is now halved first, and a
+// cell that is still far off when the halvings end is left out.
+test('svg: when the halvings of a tile run out, no cell of an overzoomed raster tile is drawn far from its place (#3683)', async () => {
+    const d = await offsets(15, 85, 4096, 4096);
+    assert.ok(d.length >= 500, `${d.length} marks found`);
+    // (Measured: at most 25.5 px with this change, 108.6 px before it, of the marks that show whole.)
+    assert.ok(d[d.length - 1] < 40, `a mark is drawn ${d[d.length - 1].toFixed(1)} px from its place`);
 });

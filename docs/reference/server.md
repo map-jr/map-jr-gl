@@ -597,7 +597,7 @@ labels of the first view are where the map draws them when it takes over. These 
 |---|---|
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
 | Lines | In `renderToSVG` and `renderToImage`, the width changes in steps of about 9%. In a first view, a solid line has one width. The map changes it smoothly (see below the table). |
-| Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it (see below the table). For 3D terrain, see below. |
+| Raster tiles | Drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch (see below the table). For 3D terrain, see below. |
 | `image` sources | Drawn on the tiles that a `raster` source of 512 px has in the view, with 8 by 8 cells of two triangles for each tile. A cell that the image does not reach is left out. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
 
@@ -612,15 +612,20 @@ The pieces make the SVG of a view with pitch larger: by about 4% (gzip) at zoom 
 A line with `line-gradient` has one width in every render function, the mean width of the line on the screen, and its
 dashes have one length. A circle with `circle-pitch-alignment: map` lies on the ground as an ellipse, as in the map.
 
-A raster tile is cut into smaller cells until each is within about 4 px of where the map draws it, also for a tile past
-the `maxzoom` of its source, whose image can be many times wider than the view. A tile has at most 1,025 cells, and a
-tile that needs more is drawn farther off: a view of 4096 by 4096 px at pitch 85 needs about 660.
+A raster tile is cut into cells of at least a quarter of the tile on a side, and a cell can be up to about 15 px off
+at pitch 60. A tile past the `maxzoom` of its source, whose image can be many times wider than the view, is cut further,
+until each cell is within about 4 px of where the map draws it.
+
+A tile is halved at most 1024 times, where the cells
+farthest off are halved first. A cell that is still far off when the halvings end is left out, and the background shows
+there. At zoom 15 over a source of `maxzoom` 10, a view of 4096 by 4096 px at pitch 85 leaves out 17 of the 920 cells
+of its nearest tile.
 
 A cell that reaches past the near plane of the map is cut into smaller cells, and the render draws those in front of
 the near plane.
 
-A part is at least 1/16384 of its tile on a side, so a tile more than about 14 levels past its `maxzoom` can leave the
-bottom of the view empty. An `image` source on the globe is not cut, and its cells that reach past the
+A part is at least 1/16384 of its tile on a side, so a tile more than about 14 levels past its `maxzoom`
+can leave the bottom of the view empty. An `image` source on the globe is not cut, and its cells that reach past the
 near plane are left out.
 
 A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`). On the globe it draws the atmosphere and no sky (see [The globe](#the-globe)).
