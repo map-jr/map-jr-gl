@@ -4,7 +4,7 @@
 // others of the renderer, which make the pictures of the ground tiles and draw the mesh. Each is called with
 // `fn.call(this, ...)` and reads the members of its class: the build gives each `this.name` the same short name in
 // every file (scripts/private-names.mjs).
-import {EXTENT, TILE_SIZE, Transform, clamp, latFromMerc, lngFromMerc, touches, type TileID} from '../geo/geo.ts';
+import {EXTENT, TILE_SIZE, Transform, clamp, demLevel, latFromMerc, lngFromMerc, touches, type TileID} from '../geo/geo.ts';
 import {SHADERS, VS_COMMON, opaque, skyValues, type GLTile, type Scene, type TerrainTile} from './gl.ts';
 import {renderItems, type RenderItem} from '../labels/placement.ts';
 import type {CompiledLayer} from '../style/style.ts';
@@ -47,17 +47,6 @@ export function groundChanged(this: any, id: TileID, version: number) {
 
 /** The cells of the terrain mesh across a tile: 128, as in MapLibre GL JS, so that draped lines sit where they do there (#2723). */
 const M = 128;
-
-/**
- * The level of the elevation tiles that shape a ground tile, as the TerrainTileManager of MapLibre GL JS chooses it: one
- * level above the ground tile (its `deltaZoom`), within the zoom range of the source, also for a source whose images
- * are wider than its `tileSize`. A ground tile then gets as many heights across as MapLibre GL JS gives it, which is half
- * the width of the image of an elevation tile. Where the source has no tile at the level, a level above stands in.
- * (#2725: one level deeper drew a spiky surface where MapLibre GL JS is smooth.)
- */
-export function demLevel(id: TileID, src: {minzoom: number; maxzoom: number}) {
-    return Math.min(id.z, Math.max(src.minzoom, Math.min(id.z - 1, src.maxzoom)));
-}
 
 /**
  * Heights at the 129 x 129 corners of a ground tile's mesh. Nearly all of them lie inside one elevation tile's grid

@@ -51,8 +51,9 @@ frame, loses it twice in 10 seconds, or draws nothing in the 5 seconds after its
 then writes a warning, as at the start: see [When a worker cannot start](loading.md#when-a-worker-cannot-start).
 
 To read the renderer that the map uses, read `map.state.get().renderer` in `@map-jr/map-jr-gl`, or `map.renderer` in
-`@map-jr/map-jr-gl/maplibre-compat`. Read it after the map has loaded: before that, `state.renderer` is `undefined`
-and `map.renderer` is `'main'`.
+`@map-jr/map-jr-gl/maplibre-compat`. The state has the value once the map has loaded, and `undefined` before. The
+compat `map.renderer` is `undefined` until the map has chosen the renderer, which happens after the constructor returns
+and before the map loads.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';

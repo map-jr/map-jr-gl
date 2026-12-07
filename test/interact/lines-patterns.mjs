@@ -253,7 +253,7 @@ export default async function linesPatterns({page, mode}) {
             r.every(v => v.inside > 10000 && !v.holes && !v.twice), JSON.stringify(r));
     }
     // #1450: a removed image source frees its picture and its texture. The probe counts live textures that hold a 3x5
-    // image (only the pictures of this check do), on the main thread.
+    // image (only the pictures of this check do), on the main thread. The last sources have ids that every object has (#3577).
     if (mode === 'main') {
         const r = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
@@ -269,11 +269,12 @@ export default async function linesPatterns({page, mode}) {
                 const idle = () => new Promise(res => { m.once('idle', res); m.triggerRepaint(); setTimeout(res, 10000); });
                 await idle();
                 let most = 0;
-                for (let i = 0; i < 20; i++) {
-                    m.addSource(`pic${i}`, {type: 'image', url: `${url}#${i}`, coordinates: [[-10, 10], [10, 10], [10, -10], [-10, -10]]});
-                    m.addLayer({id: `pic${i}`, type: 'raster', source: `pic${i}`});
+                const ids = [...Array.from({length: 20}, (_, i) => `pic${i}`), 'toString', 'constructor', '__proto__'];
+                for (const [i, id] of ids.entries()) {
+                    m.addSource(id, {type: 'image', url: `${url}#${i}`, coordinates: [[-10, 10], [10, 10], [10, -10], [-10, -10]]});
+                    m.addLayer({id, type: 'raster', source: id});
                     await idle(); most = Math.max(most, live.size);
-                    m.removeLayer(`pic${i}`); m.removeSource(`pic${i}`);
+                    m.removeLayer(id); m.removeSource(id);
                     await idle();
                 }
                 const out = {renderer: m.renderer, most, left: live.size};
@@ -281,7 +282,7 @@ export default async function linesPatterns({page, mode}) {
                 return out;
             } finally { Object.assign(P, {bindTexture: bind, texImage2D: img, deleteTexture: del}); }
         });
-        check('[main] a removed image source frees its picture and its texture: 20 sources added and removed leave no texture (#1450)',
+        check('[main] a removed image source frees its picture and its texture: 23 sources added and removed, the last "toString", "constructor" and "__proto__", leave no texture (#1450, #3577)',
             r.renderer === 'main' && r.most === 1 && r.left === 0, JSON.stringify(r));
     }
     // #46: an image added with `sdf: true` is a signed distance field, and `icon-color` recolours it, as in MapLibre GL JS.

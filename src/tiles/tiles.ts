@@ -66,9 +66,9 @@ export class TileBuilder {
     decodeImage?: ImageDecoder;
     /** Tells the builder how each contour source derives its lines. */
     /** `ids`: the `promoteId` of each vector source that has one. `mlt`: the vector sources of MapLibre Tiles (`encoding: 'mlt'`). `seeds`: the property of `geometrySeed` of each vector source that has one. */
-    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = ids; this.mlt = new Set(mlt); this.seeds = seeds; this.asked.clear(); }
-    private seeds: Record<string, string> = {};
-    private ids: Record<string, string | Record<string, string>> = {};
+    setContours(sources: Record<string, ContourConfig>, ids: Record<string, string | Record<string, string>> = {}, mlt: string[] = [], seeds: Record<string, string> = {}) { this.contours = new Map(Object.entries(sources)); this.ids = Object.setPrototypeOf(ids, null); this.mlt = new Set(mlt); this.seeds = Object.setPrototypeOf(seeds, null); this.asked.clear(); }
+    private seeds: Record<string, string> = Object.create(null);
+    private ids: Record<string, string | Record<string, string>> = Object.create(null);
     private mlt = new Set<string>();
 
     /**
@@ -209,7 +209,7 @@ export class TileBuilder {
     setFetch(fetchFn: typeof fetch) { this.fetchFn = withTimeout(fetchFn); }
 
     /** The global state and the feature state of the map of this builder. */
-    private states: MapStates = {g: {}, f: {}};
+    private states: MapStates = {g: {}, f: Object.create(null)};
     setFeatureState(source: string, states: FeatureStates, replace?: boolean) { mergeFeatureState(this.states.f, source, states, replace); }
     /** The slots of each image that is an SVG template, by the name of the image. */
     private templates: Record<string, string[]> = {};
@@ -244,7 +244,7 @@ export class TileBuilder {
             layers = layers.filter(L => req.state!.layers.includes(L.id));
             // (The features of the tile whose state changed: none means that the tile would be built as it is.)
             const changed = req.state.changed && new Set(req.state.changed);
-            if (changed && !layers.some(L => Object.hasOwn(data, L.sourceLayer ?? GEOJSON_LAYER) && data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: {}, same: true};
+            if (changed && !layers.some(L => Object.hasOwn(data, L.sourceLayer ?? GEOJSON_LAYER) && data[L.sourceLayer ?? GEOJSON_LAYER]?.features.some(f => changed.has(`${L.sourceLayer ?? ''}|${f.id}`)))) return {layers: {}, labels: Object.create(null), same: true};
         }
         const seed = this.seeds[req.source];
         return buildTile(data, req.z, layers, req.overscaled, this.states.f, this.templates, req.direct, req.maxZoom, seed && req.at ? {name: seed, at: req.at} : undefined);
@@ -265,7 +265,7 @@ export class TileBuilder {
                 this.loading.set(key, p);
                 try { bytes = await p; } finally { if (this.loading.get(key) === p) this.loading.delete(key); }
             }
-            if (!bytes) return {layers: {}, labels: {}, expires: st.expires, etag: st.etag, empty: st.missing || req.url.startsWith(PM_PREFIX) || undefined};
+            if (!bytes) return {layers: {}, labels: Object.create(null), expires: st.expires, etag: st.etag, empty: st.missing || req.url.startsWith(PM_PREFIX) || undefined};
             if (bytes.length) {
                 await this.imagesFirst();
                 // (A request that was canceled in the wait is not built.)
@@ -274,7 +274,7 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
-            return {...bytes.length ? this.build((req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, await this.decoderFor(req.source))).layers, req) : {layers: {}, labels: {}}, expires: st.expires, etag: st.etag};
+            return {...bytes.length ? this.build((req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, await this.decoderFor(req.source))).layers, req) : {layers: {}, labels: Object.create(null)}, expires: st.expires, etag: st.etag};
         } finally {
             this.aborts.delete(req.id);
         }
@@ -364,7 +364,7 @@ export class TileBuilder {
         let entry = this.asked.get(key);
         this.asked.delete(key);
         // (An entry is for the bytes that were fetched last, and for the `promoteId` of the sources: `setContours` drops all.)
-        if (entry?.bytes !== bytes) entry = {bytes, layers: decode(bytes, this.ids[source]), boxes: {}};
+        if (entry?.bytes !== bytes) entry = {bytes, layers: decode(bytes, this.ids[source]), boxes: Object.create(null)};
         // (The entry that was asked last is the last of the map; the one asked longest ago goes.)
         this.asked.set(key, entry);
         if (this.asked.size > ASKED_TILES) this.asked.delete(this.asked.keys().next().value!);

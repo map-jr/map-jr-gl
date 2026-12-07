@@ -1089,9 +1089,9 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
     // `hoverState`: the feature that has the state `hover` from the map.
     let lit: {source: string; sourceLayer?: string; id: number | string} | undefined;
 
-    map.on('load', () => state.set({loaded: true, renderer: map.renderer as MapState['renderer']}));
+    map.on('load', () => state.set({loaded: true, renderer: map.renderer}));
     // (The map can move from the worker to the main thread after `load`: the new engine reports `idle`; #1840.)
-    map.on('idle', () => state.set({idle: true, ...(state.get().loaded && {renderer: map.renderer as MapState['renderer']})}));
+    map.on('idle', () => state.set({idle: true, ...(state.get().loaded && {renderer: map.renderer})}));
     map.on('error', e => {
         const error = e.error instanceof Error ? e.error : new Error(String(e.error));
         // (This listener takes the place of the report of the map itself: an error must not be lost in silence.)
@@ -1185,12 +1185,12 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         // (A new order, a new layer before one that stays, or another `before`: the layers of `layers` are added again
         // in their order, with the rule of `extended()`, as the style would have them (#859).)
         const moved = ids(is, was) !== ids(was, is) || is.some((l, i) => !kept.includes(l) && i < is.indexOf(kept[kept.length - 1])) || kept.some(l => differ(l.before, was.find(x => x.id === l.id)!.before));
-        for (const id in ns) if (id in os ? differ(ns[id], os[id]) : map.getSource(id)) return false;
+        for (const id in ns) if (Object.hasOwn(os, id) ? differ(ns[id], os[id]) : map.getSource(id)) return false;
         for (const id in {...ns, ...os}) if (Object.hasOwn(baseSources, id)) return false;
         for (const l of kept) { const w = was.find(x => x.id === l.id)!; if (Object.keys({...l, ...w}).some(k => !keys.includes(k) && differ((l as Record<string, unknown>)[k], (w as Record<string, unknown>)[k]))) return false; }
         for (const w of was) if (!kept.some(l => l.id === w.id)) map.removeLayer(w.id);
-        for (const id in os) if (!(id in ns)) { sent.delete(id); map.removeSource(id); }
-        for (const id in ns) if (!(id in os)) { sent.delete(id); map.addSource(id, ns[id].type === 'geojson' && (ns[id] as {data?: unknown}).data == null && wantedData && id in wantedData ? {...ns[id], data: {type: 'FeatureCollection', features: []}} : ns[id]); }
+        for (const id in os) if (!Object.hasOwn(ns, id)) { sent.delete(id); map.removeSource(id); }
+        for (const id in ns) if (!Object.hasOwn(os, id)) { sent.delete(id); map.addSource(id, ns[id].type === 'geojson' && (ns[id] as {data?: unknown}).data == null && wantedData && Object.hasOwn(wantedData, id) ? {...ns[id], data: {type: 'FeatureCollection', features: []}} : ns[id]); }
         if (moved) for (const l of kept) map.removeLayer(l.id);
         else for (const l of kept) {
             const w = was.find(x => x.id === l.id)!;
@@ -1287,7 +1287,7 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         if (styled && before) for (const id in next.data) {
             const s = map.getSource(id) as {type?: string} | undefined;
             if (!s) { madeData.add(id); map.addSource(id, {type: 'geojson', data: {type: 'FeatureCollection', features: []}}); }
-            else if (!(id in (before.data ?? {})) && s.type !== 'geojson') typeError(id, s.type!);
+            else if (!Object.hasOwn(before.data ?? {}, id) && s.type !== 'geojson') typeError(id, s.type!);
         }
         // (After a new style the data waits for the `styledata` event: the engine must have the new style first.)
         const restyled = !!before && (map.styleFailed && !styled || differ(next.style, before.style) && !(styled && editStyle(next.style, before.style, differ)) || (['sources', 'layers', 'terrain'] as const).some(k => differ(next[k], before[k])) && !(styled && edit(parts(next), parts(before), differ)) || differ(next.sprite, before.sprite) && !styled);
@@ -1439,15 +1439,15 @@ export function makeMap(container: HTMLElement | string, given: MapDescription, 
         patch(part) {
             const next: any = {...now, ...part};
             for (const k in part) if ((part as any)[k] === undefined) delete next[k];
-            // (`data` is merged by key, and a key that is `null` is removed, #1160.)
+            // (`data` is merged by key, and a key that is `null` is removed, #1160. A spread keeps a key such as "__proto__", #3577.)
             if (part.data && typeof part.data === 'object') {
-                next.data = {...now.data};
-                for (const id in part.data) if (part.data[id] == null) delete next.data[id]; else next.data[id] = part.data[id];
+                next.data = {...now.data, ...part.data};
+                for (const id in part.data) if (part.data[id] == null) delete next.data[id];
             }
             // (`images` is merged by key in the same way, #1196.)
             if (part.images && typeof part.images === 'object') {
-                next.images = {...now.images};
-                for (const id in part.images) if (part.images[id] == null) delete next.images[id]; else next.images[id] = part.images[id];
+                next.images = {...now.images, ...part.images};
+                for (const id in part.images) if (part.images[id] == null) delete next.images[id];
             }
             complete(next, 'patch', 'Do not set "style" to undefined.');
             if (alive) apply(next, now);

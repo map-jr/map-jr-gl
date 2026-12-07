@@ -1624,6 +1624,26 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a GeoJSON line with longitudes past 180° is drawn past the antimeridian`, pastAntimeridian === 1, JSON.stringify(pastAntimeridian));
 
+        // 3d. A source or a layer whose id is a name that every object has ("__proto__", "constructor", "toString") is drawn
+        // as any other, and so is a property of that name, which a feature has only when it gives it (#3577).
+        const protoIds = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})), errors = [];
+            const square = (w, e) => ({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[w, -30], [e, -30], [e, 30], [w, 30], [w, -30]]]}});
+            const style = {version: 8, sources: JSON.parse('{"__proto__": {"type": "geojson"}, "constructor": {"type": "geojson"}}'), layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: '__proto__', type: 'fill', source: '__proto__', paint: {'fill-color': '#00f'}}, {id: 'toString', type: 'fill', source: 'constructor', paint: {'fill-color': ['case', ['has', 'constructor'], '#f00', '#0f0']}}]};
+            style.sources.__proto__.data = square(-60, -5); style.sources.constructor.data = square(5, 60);
+            const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false, onError: e => errors.push(String(e.message ?? e))});
+            const b = await Promise.race([host.toBlob(), new Promise(r => setTimeout(() => r(null), 10000))]);
+            const bmp = b && await createImageBitmap(b), c = b && Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            c?.drawImage(bmp, 0, 0);
+            const px = x => c ? Array.from(c.getImageData(Math.round(x * bmp.width), Math.round(bmp.height / 2), 1, 1).data.slice(0, 3)).join() : null;
+            const found = (await host.queryFeatures({x: 60, y: 75})).map(f => f.layer.id + '/' + f.source).join();
+            host.destroy(); el.remove();
+            return {west: px(0.3), east: px(0.7), found, errors};
+        }, renderer);
+        check(`[${renderer}] a source and a layer with the id "__proto__", "constructor" or "toString" are drawn, and ["has", "constructor"] is false for a feature without it (#3577)`,
+            protoIds.west === '0,0,255' && protoIds.east === '0,255,0' && protoIds.found === '__proto__/__proto__' && !protoIds.errors.length, JSON.stringify(protoIds));
+
         // 3e. toBlob gives the drawn map as an image in both renderers (#44): the buffer of the main renderer can be cleared after each frame.
         const blob = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
@@ -5816,14 +5836,15 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
 }
 
 // An image inside a text (`['image', …]` in `text-field`) takes `text-opacity`, in the map and in the first view from the
-// server, as in MapLibre GL JS (#3223). A blue image is the whole text on white, so its pixel is blue at full opacity and
-// light blue at 0.3 ([178, 178, 255] on white).
-{
+// server, as in MapLibre GL JS: a value of the layer (#3223) and a value for each feature (#3515). A blue image is the
+// whole text on white, so its pixel is blue at full opacity and light blue at 0.3 ([178, 178, 255] on white).
+for (const [of, opacity, issue] of [['its layer', 0.3, 3223], ['its feature', ['get', 'o'], 3515]]) {
     const page = await browser.newPage({viewport: {width: 200, height: 100}});
     try {
         const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20"><rect width="20" height="20" fill="#0000ff"/></svg>';
         const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
-            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'label', type: 'symbol', source: 'p', layout: {'text-field': ['format', ['image', 'dot'], {}], 'text-allow-overlap': true}, paint: {'text-opacity': 0.3}}]};
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'label', type: 'symbol', source: 'p', layout: {'text-field': ['format', ['image', 'dot'], {}], 'text-allow-overlap': true}, paint: {'text-opacity': opacity}}]};
+        style.sources.p.data.properties.o = 0.3;
         const pixel = async () => page.evaluate(async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, 0, 0); return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)]; }, (await page.screenshot({clip: {x: 100, y: 50, width: 1, height: 1}})).toString('base64'));
         const near = (got, want) => got.every((v, i) => Math.abs(v - want[i]) <= 20);
         const {html} = await (await import('../dist/server.js')).renderFirstView({style, center: [0, 0], zoom: 0, width: 200, height: 100, attribution: false, images: {dot: svg}});
@@ -5842,9 +5863,9 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
             for (let i = 0; i < 40 && !near(got = await pixel(), [178, 178, 255]); i++) await page.waitForTimeout(150);
             maps[renderer] = got;
         }
-        check('first view: an image inside a text is drawn at the text-opacity of its layer (#3223)', near(first, [178, 178, 255]), JSON.stringify(first));
-        for (const [renderer, got] of Object.entries(maps)) check(`[${renderer}] an image inside a text is drawn at the text-opacity of its layer (#3223)`, near(got, [178, 178, 255]), JSON.stringify(got));
-    } catch (e) { check('an image inside a text with text-opacity: the test run was completed', false, String(e.message).split('\n')[0]); }
+        check(`first view: an image inside a text is drawn at the text-opacity of ${of} (#${issue})`, near(first, [178, 178, 255]), JSON.stringify(first));
+        for (const [renderer, got] of Object.entries(maps)) check(`[${renderer}] an image inside a text is drawn at the text-opacity of ${of} (#${issue})`, near(got, [178, 178, 255]), JSON.stringify(got));
+    } catch (e) { check(`an image inside a text with the text-opacity of ${of}: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 

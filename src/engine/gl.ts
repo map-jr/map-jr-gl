@@ -685,6 +685,11 @@ interface GLBuffers {
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). */ grid?: boolean;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
 }
+/**
+ * A tile with nothing to draw. The batches, the labels and the icons of a tile are found by the id of their layer, which
+ * a style gives: their objects have no prototype, so that "constructor" or "__proto__" is an id like any other (#3577).
+ */
+export const emptyTile = (): GLTile => ({labels: Object.create(null), batches: Object.create(null)});
 export interface GLTile {
     /** Distinguishes this tile's contents from any other's, including an earlier build of the same tile. */
     uid?: number;
@@ -930,7 +935,7 @@ export class GLRenderer {
     }
 
     createTile(t: TileGL): GLTile {
-        const gl = this.gl, batches: Record<string, GLBuffers> = {};
+        const gl = this.gl, batches: Record<string, GLBuffers> = Object.create(null);
         for (const id in t.layers) {
             const b = t.layers[id], bufs: WebGLBuffer[] = [];
             const vao = gl.createVertexArray()!;
@@ -1044,7 +1049,7 @@ export class GLRenderer {
                 gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
                 gl.enableVertexAttribArray(2 + i); gl.vertexAttribPointer(2 + i, size, gl.FLOAT, false, 0, 0);
             });
-            (icons ??= {})[id] = {src, vao, vertices, index, bufs, counts: [0, 0], angle: NaN, fresh: true};
+            (icons ??= Object.create(null) as Record<string, IconBuffers>)[id] = {src, vao, vertices, index, bufs, counts: [0, 0], angle: NaN, fresh: true};
             this.fillIcons(icons[id]);
         }
         gl.bindVertexArray(null);
@@ -1219,7 +1224,7 @@ export class GLRenderer {
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
         if (into) return into;
         if (mip) { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST); }
-        const tile: GLTile = {uid: ++this.uids, labels: {}, batches: {}, tex, mip};
+        const tile: GLTile = {...emptyTile(), uid: ++this.uids, tex, mip};
         if (dem) {
             const n = 2 ** id.z, P = this.proj, slopes = this.newTexture(), u = this.ready('demPrepare');
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -2338,8 +2343,9 @@ export class GLRenderer {
                 const l = labels[j], shaped = l.shaped;
                 if (!shaped || l.curve || l.opacity <= 0) continue;
                 // (On the ground of a tilted map the images use the frame of their label, as its glyphs do. While the map
-                // moves, the images of a label with an icon move with its text and its icon, as the icon does above.)
-                const glide = !!s?.moving && !!l.icon, fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? l.alpha ?? 1) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
+                // moves, the images of a label with an icon move with its text and its icon, as the icon does above. An image
+                // takes `text-opacity`, also a value for each feature (`LabelSrc.op`), as in MapLibre GL JS; #3515.)
+                const glide = !!s?.moving && !!l.icon, fade = Math.min(1, l.opacity) * Math.min(1, (this.paint.get(l.layer) ?? NO_PAINT)[4] ?? (l.alpha ?? 1) * (l.src.op ?? 1)) * 0.999, near = !glide && nearest(l.layer, true), k = l.size / EM, fr = l.frame, cos = fr ? fr[0] : Math.cos(l.angle), sin = fr ? fr[1] : Math.sin(l.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, flat = l.angle === 0 && !fr && !glide;
                 // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels.
                 const quad = (img: NonNullable<ReturnType<typeof lookup>>, cx: number, cy: number, w: number, h: number) => {
                     const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;

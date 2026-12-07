@@ -27,7 +27,7 @@ export const VARIANT = '\u001f';
  */
 export const variantName = (name: string, templates: Record<string, string[]> | undefined, properties: Record<string, unknown> = {}) => {
     const [image, ...given] = name.split(VARIANT), slots = templates && Object.hasOwn(templates, image) ? templates[image] : undefined;
-    return slots ? [image, ...slots.map(s => given.find(g => g.startsWith(s + '='))?.slice(s.length + 1) ?? String(properties[s] ?? '').replaceAll(VARIANT, ''))].join(VARIANT) : image;
+    return slots ? [image, ...slots.map(s => given.find(g => g.startsWith(s + '='))?.slice(s.length + 1) ?? String((Object.hasOwn(properties, s) ? properties[s] : null) ?? '').replaceAll(VARIANT, ''))].join(VARIANT) : image;
 };
 
 /** The index after a DOCTYPE that starts at `i` (with its internal subset in brackets), or 0 when it does not end. */

@@ -146,8 +146,8 @@ test one status:
 
 | Status | Meaning |
 |---|---|
-| `match` | 1% of the pixels or less are different from the expected image. |
-| `near` | More than 1% and at most 5% of the pixels are different. |
+| `match` | 1% of the pixels or less are different from the expected image, and no solid area of 200 pixels or more is different. |
+| `near` | At most 5% of the pixels are different, and the test is not a `match`. |
 | `differ` | More than 5% of the pixels are different. |
 | `error` | The test did not end in 8 seconds plus the time of its own waits, or the test threw an error. A method of an operation that the map does not have is such an error. |
 | `skipped` | The run cannot do the test, and does not draw it. The test has the operation `pauseTiles`, or it compares a part of the canvas only (`reportWidth` or `reportHeight`), or its `setStyle` loads a style with tiles of the package `@mapbox/mvt-fixtures` and the run could not download that package. |
@@ -176,15 +176,17 @@ A test with `metadata.test.pixelRatio` runs in a page that has this device pixel
 `pixelRatio`. The run compares at the size of the expected image, which is the size of the test times the pixel
 ratio. A test with `metadata.test.antialias` gets that value in `canvasContextAttributes.antialias`.
 
-The run measures the pixels in two ways (`test/conformance/render-compare.mjs`):
+The run measures the pixels in three ways (`test/conformance/render-compare.mjs`):
 
 | Measure | How it counts |
 |---|---|
 | The status | The image and the expected image lie on white, and each pixel whose color differs noticeably counts (the color distance of pixelmatch at 0.1285). The share of those pixels gives `match`, `near` or `differ`. |
+| The solid area | Of the pixels that differ for the status, the run keeps those whose eight neighbors differ too, and counts the largest connected group of them. A feature that is drawn one pixel off differs along its edges and leaves almost none, and a missing symbol leaves about its area. A test with a solid area of 200 pixels or more is not a `match`, even when 1% of the pixels or less differ (#3530). |
 | MapLibre's criterion | pixelmatch 8 compares the colors with their alpha at the test's `threshold` (0.1285 by default) and does not count anti-aliased pixels. The test passes when the share of pixels that it counts is at most the test's `allowed` (0.00025 by default), as in MapLibre's harness. |
 
 The run prints the count of the tests that pass by MapLibre's criterion in a line that starts with
-`By MapLibre's criterion`. With `--list`, each line also has the share by MapLibre's criterion. A run with
+`By MapLibre's criterion`. With `--list`, each line also has the share by MapLibre's criterion, and the size of the
+solid area when it is 200 pixels or more. A run with
 `--maplibre` draws the same tests with MapLibre GL JS (the version in `node_modules`, 6.20) in the same harness. The
 tests come from the same checkout (MapLibre GL JS 6.17.0, the commit `a5b3ed02` of `maplibre-checkout.mjs`). It runs with the
 map options of MapLibre's harness and the glyph files of the tests, and prints its count by the same criterion. That

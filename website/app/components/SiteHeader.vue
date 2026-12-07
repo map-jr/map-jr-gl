@@ -9,7 +9,7 @@ const {start} = await useDocs();
 
 const inSection = (path: string) => route.path === path || route.path.startsWith(path + '/');
 const items = computed<NavigationMenuItem[]>(() => {
-    const other = ['/recipes', '/reference', '/styles', '/play'].some(inSection);
+    const other = ['/recipes', '/reference', '/styles', '/play', '/ssr'].some(inSection);
     return [
         {label: 'Docs', to: start.value, active: route.path !== '/' && !other},
         {label: 'Recipes', to: '/recipes', active: inSection('/recipes')},

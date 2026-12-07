@@ -226,6 +226,27 @@ export default async function cameraEvents({page, mode}) {
                 check(`[${mode}] a pinch that turns moves the center of the map around the fingers and not around its own center (#2678)`, Math.hypot(...(turned.center || [0, 0])) > 0.5 && turned.slip < 3, JSON.stringify(turned));
             }
             {
+                // Each axis of a pinch starts at its own threshold, measured from the start of the gesture, and the move that crosses
+                // it applies its own change, as in MapLibre GL JS (#2679, #2680). The fingers rest before they lift, so that no inertia
+                // changes the result. A pure turn does not zoom, and a slow turn loses the same part of its first 25 px of arc.
+                const slow = async (lib, steps, turn, grow) => {
+                    await setup(lib);
+                    const at = i => { const a = i * turn * Math.PI / 180, d = 60 * (1 + grow) ** i; return [{x: 200 - d * Math.cos(a), y: 200 - d * Math.sin(a), id: 1}, {x: 200 + d * Math.cos(a), y: 200 + d * Math.sin(a), id: 2}]; };
+                    await page.evaluate(() => { window.zoomEvents = 0; window.gestureMap.on('zoom', () => window.zoomEvents++); });
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: at(0)});
+                    for (let i = 1; i <= steps; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: at(i)}); await frames(1); }
+                    await page.waitForTimeout(400);
+                    await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                    await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getBearing(), m.getZoom()]); if (m.isMoving() || s !== window.slowSeen) { window.slowSeen = s; window.slowQuiet = performance.now(); } return performance.now() - window.slowQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
+                    return page.evaluate(() => { const m = window.gestureMap, out = {bearing: m.getBearing(), zoom: m.getZoom(), zoomEvents: window.zoomEvents}; m.getContainer().remove(); m.remove(); return out; });
+                };
+                const near = (a, b, tol) => Math.abs(a - b) <= tol;
+                const ours = await slow('ours', 20, 4, 0).catch(e => ({error: String(e)})), ml = await slow('ml', 20, 4, 0).catch(e => ({error: String(e)}));
+                check(`[${mode}] a pure pinch turn of 20 steps of 4 degrees turns as far as in MapLibre GL JS and fires no zoom event (#2679, #2680)`, near(ours.bearing, ml.bearing, 0.5) && Math.abs(ml.bearing) > 40 && ours.zoomEvents === ml.zoomEvents && ours.zoom === ml.zoom, JSON.stringify({ours, ml}));
+                const z = await slow('ours', 20, 0, 0.012).catch(e => ({error: String(e)})), zml = await slow('ml', 20, 0, 0.012).catch(e => ({error: String(e)}));
+                check(`[${mode}] a slow pinch zoom of 20 steps of 1.2 percent starts at 0.1 zoom levels and ends at the zoom of MapLibre GL JS (#2680)`, near(z.zoom, zml.zoom, 0.01) && zml.zoom > 4.2 && near(z.bearing, 0, 0.01) && near(zml.bearing, 0, 0.01), JSON.stringify({z, zml}));
+            }
+            {
                 const fast = await flick(0, 5, false).catch(e => ({error: String(e)})), still = await flick(0, 5, true).catch(e => ({error: String(e)}));
                 check(`[${mode}] a pinch released while its center moves goes on moving in its direction, and one released after a pause does not (#2650)`, fast.inertia?.[1] * fast.gesture[1] > 0.005 && Math.abs(fast.inertia[0]) < 1e-6 && Math.abs(still.inertia?.[1]) < 1e-3, JSON.stringify({fast, still}));
             }

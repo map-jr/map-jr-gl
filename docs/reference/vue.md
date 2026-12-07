@@ -227,6 +227,8 @@ has drawn its first frame. See [The `ssr` prop of `<MapJr>`](server.md#the-ssr-p
 the props that the server render uses. Without `ssr`, the server renders an empty element, and the map starts in it
 in the browser.
 
+To render the first view flat while the map keeps its [`terrain`](#terrain), set `ssr: {terrain: null}`.
+
 ### Events
 
 | Event | Value | When |

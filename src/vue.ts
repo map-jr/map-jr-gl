@@ -263,6 +263,11 @@ export const MapImage = defineComponent(<P extends string>(props: MapImageProps<
  */
 /** The options of the prop `ssr` of `MapJr`: how the server renders the first view as SVG. */
 export interface MapJrSSROptions {
+    /**
+     * 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the
+     * prop `terrain`. When it is absent, the first view takes the prop `terrain`.
+     */
+    terrain?: object | null;
     /** The width in CSS pixels that the map has on most screens. @default 800 */
     width?: number;
     /** The height in CSS pixels that the map has on most screens. @default 500 */
