@@ -109,13 +109,13 @@ export const fontsMistake = (faces: unknown): string => {
     return shown.length > 80 ? shown.slice(0, 77) + '...' : shown;
 };
 
-texts[2967] = (sourceId, written) => `sources.${sourceId}.geometrySeed: ${written} is not true, false or the name of a property, so the polygons of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".`;
-texts[22967] = (sourceId, sourceType) => `sources.${sourceId}.geometrySeed: the source has the type "${sourceType}", and only a source of the type "vector" gives its polygons a seed, so the option has no effect. Remove it.`;
-texts[12967] = (where, property) => `${where}: ["get", "${property}"] has no value here. "${property}" is the seed that "geometrySeed" of the source gives each polygon, and only the paint properties of a "fill" or "fill-extrusion" layer read it. Move the expression to such a paint property.`;
+texts[2967] = (sourceId, written) => `sources.${sourceId}.geometrySeed: ${written} is not true, false or the name of a property, so the features of the source get no seed. Write "geometrySeed": true for the property "$seed", or the name of a property, such as "geometrySeed": "tone".`;
+texts[22967] = (sourceId, sourceType) => `sources.${sourceId}.geometrySeed: the source has the type "${sourceType}", and only a source of the type "vector" gives its polygons, lines and points a seed, so the option has no effect. Remove it.`;
+texts[12967] = (where, property) => `${where}: ["get", "${property}"] has no value here. "${property}" is the seed that "geometrySeed" of the source gives each polygon, line and point, and a filter or a layout property of a layer other than "symbol" does not read it. Move the expression to a paint property, or to a layout property of a "symbol" layer.`;
 /**
  * Calls `found` with the code of a message and its two parts for each mistake with `geometrySeed` of a source (#2967):
  * a value that is not a boolean or a name, a source that is not a vector source, and a layer that reads the property
- * where it has no value (a filter, a layout property, or a layer that is not `fill` or `fill-extrusion`).
+ * where it has no value (a filter, or a layout property of a layer that is not a symbol layer).
  */
 function seedMistakes(style: {sources?: Record<string, any>; layers?: any[]} | undefined, found: (code: number, a: string, b: string) => void) {
     for (const [id, s] of Object.entries(style?.sources ?? {})) {
@@ -126,8 +126,7 @@ function seedMistakes(style: {sources?: Record<string, any>; layers?: any[]} | u
         const name = v === true ? '$seed' : v, reads = (o: unknown) => o != null && JSON.stringify(o).includes(`["get",${JSON.stringify(name)}]`);
         for (const l of style?.layers ?? []) {
             if (l?.source !== id) continue;
-            const fill = l.type === 'fill' || l.type === 'fill-extrusion';
-            for (const g of fill ? ['filter', 'layout'] : ['filter', 'layout', 'paint']) if (reads(l[g])) found(12967, `layers.${l.id}.${g}`, name);
+            for (const g of l.type === 'symbol' ? ['filter'] : ['filter', 'layout']) if (reads(l[g])) found(12967, `layers.${l.id}.${g}`, name);
         }
     }
 }

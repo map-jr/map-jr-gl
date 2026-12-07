@@ -260,24 +260,24 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         }
         return g;
     };
-    // `geometrySeed` of the source (#2967): each polygon of a feature as a feature of its own, with the seed of the polygon.
-    // A `fill` or `fill-extrusion` layer whose paint reads the property `seed.name` is built from these, so that each of
-    // its paint values is found for each polygon. The polygons of a feature share one copy of its properties, and
-    // `seedOf` writes the seed of a polygon into the copy before a paint value of that polygon is found: a tile with
-    // many polygons and many properties then costs one copy for each feature. The filter and the sort key read the
-    // feature (`whole`), which has no seed. Two layers share the polygons of a feature.
+    // `geometrySeed` of the source (#2967, #2989): each polygon, line or point of a feature as a feature of its own, with
+    // its seed. A layer whose paint (or, for a symbol layer, whose layout) reads the property `seed.name` is built from
+    // these, so that each of its values is found for each part. The parts of a feature share one copy of its properties,
+    // and `seedOf` writes the seed of a part into the copy before a value of that part is found: a tile with many parts
+    // and many properties then costs one copy for each feature. The filter, and the sort key of a layer that is not a
+    // symbol layer, read the feature (`whole`), which has no seed. Two layers share the parts of a feature.
     const seeded = new Map<TileFeature, TileFeature[]>(), seedKey = seed && JSON.stringify(seed.name);
     const seedParts = (f: TileFeature): TileFeature[] => {
         let parts = seeded.get(f);
-        if (parts || f.type !== 3) return parts ?? [f];
+        if (parts) return parts;
         seeded.set(f, parts = []);
         const g = geometry(f), c = g.coords, properties = {...f.properties};
         let part: Geometry | undefined;
-        // (An outer ring turns as the first ring of the feature does, and the rings after it that turn the other way are its holes: see `eachPolygon`.)
+        // (Each ring of a point or a line is a part. An outer ring turns as the first ring of the feature does, and the rings after it that turn the other way are its holes: see `eachPolygon`.)
         for (let r = g.r0, start = g.p0, outer = 0; r < g.r1; start = g.ringEnds[r++]) {
-            const end = g.ringEnds[r], sign = Math.sign(ringArea(c as any, start, end));
+            const end = g.ringEnds[r], sign = f.type === 3 ? Math.sign(ringArea(c as any, start, end)) : 1;
             if (sign && sign === (outer ||= sign)) {
-                geomCache.set(parts[parts.push({type: 3, id: f.id, index: f.index, properties, whole: f, seed: ringSeed(c, start, end, seed!.at), geometry: () => 0}) - 1], part = {coords: [], ringEnds: [], p0: 0, r0: 0, r1: 0});
+                geomCache.set(parts[parts.push({type: f.type, id: f.id, index: f.index, properties, whole: f, seed: ringSeed(c, start, end, seed!.at), geometry: () => 0}) - 1], part = {coords: [], ringEnds: [], p0: 0, r0: 0, r1: 0});
             }
             if (!part) continue;
             for (let i = start * 2; i < end * 2; i++) part.coords.push(c[i]);
@@ -341,84 +341,92 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const iconNames = new Map<string, number>(), iconName: number[] = [], iconPos: number[] = [], iconRotate: number[] = [], iconSize: number[] = [], iconAlpha: number[] = [];
             let iconAvoid: boolean | undefined;
             const all = vl.features, some = L.only && all.length > 32 ? places(byValue, vl, L.only) : null;
+            // (A layer whose layout or paint reads the seed makes the labels of each part of a feature: see `seedParts`.)
+            const parted = seedKey && (L.group!.includes(seedKey) || Object.values(L.paint).some(v => v.includes(seedKey)));
             for (let n = 0, count = some ? some.length : all.length; n < count; n++) {
-                const at = some ? some[n] : n, f = all[at];
-                ctx.f = f;
-                f.state = f.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${f.id}`];
+                const at = some ? some[n] : n, whole = all[at], state = whole.id === undefined ? undefined : states?.[L.source!]?.[`${L.sourceLayer ?? ''}|${whole.id}`];
+                ctx.f = whole;
+                whole.state = state;
                 if (L.filter && !L.filter(ctx)) continue;
-                // A `{name}` token stands for a property of the feature only in a constant and in a zoom function, as in
-                // MapLibre GL JS. The result of a property function or of an expression keeps its braces.
-                const tokens = (q: Prop, x: unknown) => { const v = String(x ?? ''); return (q.tokens ? v.replace(/\{([^}]+)\}/g, (_, k) => own(f.properties, k) ?? '') : v).trim(); };
-                let text = tokens(p.field, p.field.eval(zs, f));
-                // An image that is an SVG template: the name gets the value of each slot of the template, from `params` of
-                // the `image` expression, or else from the property of the feature that has the name of the slot.
-                // (`coalesce` gives several names: each one is made in this way.)
-                const icon = String(p.icon.eval(zs, f) ?? ''), iconName = mapJoin(icon.split(IMAGE_OR), n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n), templates, f.properties), IMAGE_OR);
-                // (The same for the images inside `format` text.)
-                if (templates && text.includes(IMAGE_OPEN)) text = text.replace(IMAGE_IN_TEXT, (_, n) => IMAGE_OPEN + variantName(n, templates, f.properties) + IMAGE_CLOSE);
-                if (!text && !iconName) continue;
-                const tt = p.transform.eval(zs, f);
-                if (tt === 'uppercase' || tt === 'lowercase') {
-                    // (Image names inside the text are left as they are.)
-                    const change = (t: string) => tt === 'uppercase' ? t.toUpperCase() : t.toLowerCase();
-                    text = mapJoin(text.split(/(\uE000[^\uE001]*\uE001)/), (part, i) => i % 2 ? part : change(part), '');
-                }
-                // An opacity or a size that is the same for the whole layer is found again when labels are placed, at the zoom
-                // of the map: a tile is shown at zooms other than its own. Only a value for each feature is kept here.
-                const color = p.color.eval(zs, f) as RGBA, op = p.opacity.dd ? p.opacity.eval(zs, f) : 1, haloColor = p.haloColor.eval(zs, f) as RGBA;
-                const placement = p.placement.eval(zs, f), along = placement !== 'point';
-                // `text-rotation-alignment` and `icon-rotation-alignment`: `auto` is `map` along a line and `viewport` at a point.
-                // (The flag is named for the usual case at a point: the symbol stays upright when the map turns.)
-                const turns = (alignment: unknown) => along ? alignment === 'viewport' : alignment !== 'map';
-                // `text-pitch-alignment` and `icon-pitch-alignment`: `auto` is `map` when the rotation alignment is `map`, and
-                // else `viewport`, as in MapLibre GL JS (`viewport-glyph` along a line too; #2914).
-                const flat = (pitch: unknown, alignment: unknown) => pitch === 'map' || (pitch !== 'viewport' && alignment !== 'viewport-glyph' && !turns(alignment));
-                const base = {
-                    text, at, ...lifts && !along ? {lift: +p.lift.eval(zs, f) || 0, liftAbs} : {}, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
-                    color: [color[0], color[1], color[2], color[3] * op] as RGBA,
-                    halo: [haloColor[0], haloColor[1], haloColor[2], haloColor[3] * op] as RGBA, haloWidth: p.haloWidth.eval(zs, f), haloBlur: p.haloBlur.eval(zs, f), rotate: p.rotate.eval(zs, f) * Math.PI / 180, justify: justification(p.justify.eval(zs, f), p.anchor.eval(zs, f)), font: fontKey(p.font.eval(zs, f)),
-                    maxWidth: p.maxWidth.eval(zs, f), spacing: CURSIVE.test(text) ? 0 : p.spacing.eval(zs, f), offset: p.offset.eval(zs, f), anchor: p.anchor.eval(zs, f),
-                    padding: p.padding.eval(zs, f), overlap: overlaps(p.overlapMode.eval(zs, f), p.overlap.eval(zs, f)), lineHeight: p.lineHeight.eval(zs, f),
-                    upright: turns(p.textAlign.eval(zs, f)), flat: flat(p.textPitch.eval(zs, f), p.textAlign.eval(zs, f)), keepUpright: p.keepUpright.eval(zs, f) !== false, textOptional: !!p.textOptional.eval(zs, f), ignore: !!p.ignore.eval(zs, f),
-                    varAnchor: p.varAnchor.eval(zs, f), radial: p.radial.eval(zs, f), writing: along ? undefined : vertical(p.writing.eval(zs, f)), varOffset: p.varOffset.eval(zs, f), maxAngle: p.maxAngle.eval(zs, f), justifyAuto: p.justify.eval(zs, f) === 'auto',
-                    icon: iconName ? {
-                        name: iconName, size: p.iconSize.eval(zs, f), size1: p.iconSize.eval(z1, f), opacity: p.iconOpacity.dd ? p.iconOpacity.eval(zs, f) : 1, anchor: p.iconAnchor.eval(zs, f), color: p.iconColor.eval(zs, f), halo: p.iconHalo.eval(zs, f), haloWidth: p.iconHaloWidth.eval(zs, f), haloBlur: p.iconHaloBlur.eval(zs, f), offset: p.iconOffset.eval(zs, f), rotate: p.iconRotate.eval(zs, f),
-                        fit: p.iconFit.eval(zs, f), fitPad: p.iconFitPad.eval(zs, f), overlap: overlaps(p.iconOverlapMode.eval(zs, f), p.iconOverlap.eval(zs, f)), ignore: !!p.iconIgnore.eval(zs, f), padding: p.iconPadding.eval(zs, f),
-                        optional: !!p.iconOptional.eval(zs, f), upright: turns(p.iconAlign.eval(zs, f)), flat: flat(p.iconPitch.eval(zs, f), p.iconAlign.eval(zs, f)), keepUpright: p.iconKeepUpright.eval(zs, f) === true, area: f.type !== 1 || undefined,
-                    } : undefined,
-                };
-                // symbol-spacing is in pixels; tiles are EXTENT units across TILE_SIZE pixels.
-                const g = geometry(f), spacing = p.symbolSpacing.eval(zs, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zs, f) || 0 : 0;
-                let start = g.p0;
-                for (let r = g.r0; r < g.r1; r++) {
-                    const end = g.ringEnds[r], ring = g.coords.slice(start * 2, end * 2);
-                    // A ring of a polygon comes without its closing edge. As in MapLibre GL JS, a label along it follows the whole ring (#3091).
-                    if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
-                    const piece: Piece = {base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key};
-                    pieces.push(piece);
-                    // A road often comes as several short lines, each too short for its name. As in MapLibre, lines with
-                    // the same text that meet end to end are joined to one line before the labels are made.
-                    if (placement === 'line' && text && f.type === 2 && piece.ring.length > 3) {
-                        const r = piece.ring, n = r.length, from = `${text}|${r[0]},${r[1]}`, to = `${text}|${r[n - 2]},${r[n - 1]}`;
-                        const before = ends.get(from), after = starts.get(to);
-                        if (before && after && before !== after) {
-                            before.ring = before.ring.concat(r.slice(2), after.ring.slice(2));
-                            ends.delete(from); starts.delete(to);
-                            const an = after.ring.length;
-                            ends.set(`${text}|${after.ring[an - 2]},${after.ring[an - 1]}`, before);
-                            piece.ring = after.ring = [];
-                        } else if (before) {
-                            before.ring = before.ring.concat(r.slice(2));
-                            ends.delete(from); ends.set(to, before);
-                            piece.ring = [];
-                        } else if (after) {
-                            after.ring = r.concat(after.ring.slice(2));
-                            starts.delete(to); starts.set(from, after);
-                            piece.ring = [];
-                        } else { starts.set(from, piece); ends.set(to, piece); }
+                const parts = parted ? seedParts(whole) : null;
+                for (let j = 0, nj = parts ? parts.length : 1; j < nj; j++) {
+                    const f = parts ? parts[j] : whole;
+                    f.state = state;
+                    seedOf(f);
+                    // A `{name}` token stands for a property of the feature only in a constant and in a zoom function, as in
+                    // MapLibre GL JS. The result of a property function or of an expression keeps its braces.
+                    const tokens = (q: Prop, x: unknown) => { const v = String(x ?? ''); return (q.tokens ? v.replace(/\{([^}]+)\}/g, (_, k) => own(f.properties, k) ?? '') : v).trim(); };
+                    let text = tokens(p.field, p.field.eval(zs, f));
+                    // An image that is an SVG template: the name gets the value of each slot of the template, from `params` of
+                    // the `image` expression, or else from the property of the feature that has the name of the slot.
+                    // (`coalesce` gives several names: each one is made in this way.)
+                    const icon = String(p.icon.eval(zs, f) ?? ''), iconName = mapJoin(icon.split(IMAGE_OR), n => variantName(n.includes(VARIANT) ? n : tokens(p.icon, n), templates, f.properties), IMAGE_OR);
+                    // (The same for the images inside `format` text.)
+                    if (templates && text.includes(IMAGE_OPEN)) text = text.replace(IMAGE_IN_TEXT, (_, n) => IMAGE_OPEN + variantName(n, templates, f.properties) + IMAGE_CLOSE);
+                    if (!text && !iconName) continue;
+                    const tt = p.transform.eval(zs, f);
+                    if (tt === 'uppercase' || tt === 'lowercase') {
+                        // (Image names inside the text are left as they are.)
+                        const change = (t: string) => tt === 'uppercase' ? t.toUpperCase() : t.toLowerCase();
+                        text = mapJoin(text.split(/(\uE000[^\uE001]*\uE001)/), (part, i) => i % 2 ? part : change(part), '');
                     }
-                    start = end;
-                    if (f.type === 3 && !along) break; // one label per polygon: outer ring only
+                    // An opacity or a size that is the same for the whole layer is found again when labels are placed, at the zoom
+                    // of the map: a tile is shown at zooms other than its own. Only a value for each feature is kept here.
+                    const color = p.color.eval(zs, f) as RGBA, op = p.opacity.dd ? p.opacity.eval(zs, f) : 1, haloColor = p.haloColor.eval(zs, f) as RGBA;
+                    const placement = p.placement.eval(zs, f), along = placement !== 'point';
+                    // `text-rotation-alignment` and `icon-rotation-alignment`: `auto` is `map` along a line and `viewport` at a point.
+                    // (The flag is named for the usual case at a point: the symbol stays upright when the map turns.)
+                    const turns = (alignment: unknown) => along ? alignment === 'viewport' : alignment !== 'map';
+                    // `text-pitch-alignment` and `icon-pitch-alignment`: `auto` is `map` when the rotation alignment is `map`, and
+                    // else `viewport`, as in MapLibre GL JS (`viewport-glyph` along a line too; #2914).
+                    const flat = (pitch: unknown, alignment: unknown) => pitch === 'map' || (pitch !== 'viewport' && alignment !== 'viewport-glyph' && !turns(alignment));
+                    const base = {
+                        text, at, ...lifts && !along ? {lift: +p.lift.eval(zs, f) || 0, liftAbs} : {}, size0: p.size.eval(zs, f), size1: p.size.eval(z1, f), op,
+                        color: [color[0], color[1], color[2], color[3] * op] as RGBA,
+                        halo: [haloColor[0], haloColor[1], haloColor[2], haloColor[3] * op] as RGBA, haloWidth: p.haloWidth.eval(zs, f), haloBlur: p.haloBlur.eval(zs, f), rotate: p.rotate.eval(zs, f) * Math.PI / 180, justify: justification(p.justify.eval(zs, f), p.anchor.eval(zs, f)), font: fontKey(p.font.eval(zs, f)),
+                        maxWidth: p.maxWidth.eval(zs, f), spacing: CURSIVE.test(text) ? 0 : p.spacing.eval(zs, f), offset: p.offset.eval(zs, f), anchor: p.anchor.eval(zs, f),
+                        padding: p.padding.eval(zs, f), overlap: overlaps(p.overlapMode.eval(zs, f), p.overlap.eval(zs, f)), lineHeight: p.lineHeight.eval(zs, f),
+                        upright: turns(p.textAlign.eval(zs, f)), flat: flat(p.textPitch.eval(zs, f), p.textAlign.eval(zs, f)), keepUpright: p.keepUpright.eval(zs, f) !== false, textOptional: !!p.textOptional.eval(zs, f), ignore: !!p.ignore.eval(zs, f),
+                        varAnchor: p.varAnchor.eval(zs, f), radial: p.radial.eval(zs, f), writing: along ? undefined : vertical(p.writing.eval(zs, f)), varOffset: p.varOffset.eval(zs, f), maxAngle: p.maxAngle.eval(zs, f), justifyAuto: p.justify.eval(zs, f) === 'auto',
+                        icon: iconName ? {
+                            name: iconName, size: p.iconSize.eval(zs, f), size1: p.iconSize.eval(z1, f), opacity: p.iconOpacity.dd ? p.iconOpacity.eval(zs, f) : 1, anchor: p.iconAnchor.eval(zs, f), color: p.iconColor.eval(zs, f), halo: p.iconHalo.eval(zs, f), haloWidth: p.iconHaloWidth.eval(zs, f), haloBlur: p.iconHaloBlur.eval(zs, f), offset: p.iconOffset.eval(zs, f), rotate: p.iconRotate.eval(zs, f),
+                            fit: p.iconFit.eval(zs, f), fitPad: p.iconFitPad.eval(zs, f), overlap: overlaps(p.iconOverlapMode.eval(zs, f), p.iconOverlap.eval(zs, f)), ignore: !!p.iconIgnore.eval(zs, f), padding: p.iconPadding.eval(zs, f),
+                            optional: !!p.iconOptional.eval(zs, f), upright: turns(p.iconAlign.eval(zs, f)), flat: flat(p.iconPitch.eval(zs, f), p.iconAlign.eval(zs, f)), keepUpright: p.iconKeepUpright.eval(zs, f) === true, area: f.type !== 1 || undefined,
+                        } : undefined,
+                    };
+                    // symbol-spacing is in pixels; tiles are EXTENT units across TILE_SIZE pixels.
+                    const g = geometry(f), spacing = p.symbolSpacing.eval(zs, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zs, f) || 0 : 0;
+                    let start = g.p0;
+                    for (let r = g.r0; r < g.r1; r++) {
+                        const end = g.ringEnds[r], ring = g.coords.slice(start * 2, end * 2);
+                        // A ring of a polygon comes without its closing edge. As in MapLibre GL JS, a label along it follows the whole ring (#3091).
+                        if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
+                        const piece: Piece = {base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key};
+                        pieces.push(piece);
+                        // A road often comes as several short lines, each too short for its name. As in MapLibre, lines with
+                        // the same text that meet end to end are joined to one line before the labels are made.
+                        if (placement === 'line' && text && f.type === 2 && piece.ring.length > 3) {
+                            const r = piece.ring, n = r.length, from = `${text}|${r[0]},${r[1]}`, to = `${text}|${r[n - 2]},${r[n - 1]}`;
+                            const before = ends.get(from), after = starts.get(to);
+                            if (before && after && before !== after) {
+                                before.ring = before.ring.concat(r.slice(2), after.ring.slice(2));
+                                ends.delete(from); starts.delete(to);
+                                const an = after.ring.length;
+                                ends.set(`${text}|${after.ring[an - 2]},${after.ring[an - 1]}`, before);
+                                piece.ring = after.ring = [];
+                            } else if (before) {
+                                before.ring = before.ring.concat(r.slice(2));
+                                ends.delete(from); ends.set(to, before);
+                                piece.ring = [];
+                            } else if (after) {
+                                after.ring = r.concat(after.ring.slice(2));
+                                starts.delete(to); starts.set(from, after);
+                                piece.ring = [];
+                            } else { starts.set(from, piece); ends.set(to, piece); }
+                        }
+                        start = end;
+                        if (f.type === 3 && !along) break; // one label per polygon: outer ring only
+                    }
                 }
             }
             for (const {base, ring, type, along, spacing, key} of pieces) {
@@ -487,7 +495,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             features = [];
             for (let i = 0; i < keyed.length; i++) features.push(keyed[i].f);
         }
-        if (seedKey && kind === 'fill' && Object.values(L.paint).some(v => v.includes(seedKey))) features = features.flatMap(seedParts);
+        if (seedKey && Object.values(L.paint).some(v => v.includes(seedKey))) features = features.flatMap(seedParts);
         // fill-pattern, line-pattern and fill-extrusion-pattern with a value for each feature: the features of each image
         // are a batch of their own, drawn with that image (a feature with no image is not drawn, as in MapLibre GL JS).
         // A line-dasharray with a value for each feature (and no such pattern, which replaces the dashes) makes a batch for
@@ -714,9 +722,11 @@ export function anchors(c: number[], start: number, end: number, type: number, a
 }
 
 /**
- * The seed of a polygon, for `geometrySeed` of a vector source (#2967): a whole number from 0 to 2^32 - 1 that is the
- * same for the polygon in each tile that shows it, and at each zoom that shows the same tile. `c` has the points of
- * the outer ring from `start` to `end`, in tile units, and `at` is the tile (zoom, x and y).
+ * The seed of a polygon, a line or a point, for `geometrySeed` of a vector source (#2967, #2989): a whole number from
+ * 0 to 2^32 - 1 that is the same for the polygon in each tile that shows it, and at each zoom that shows the same
+ * tile. `c` has the points of the outer ring (or of the line, or the point) from `start` to `end`, in tile units, and
+ * `at` is the tile (zoom, x and y). A line follows the same rules as a polygon, and a point is its place alone, so that
+ * a point in the buffer of a tile has the seed that it has in its own tile.
  *
  * The seed is made from the place in the world of the smallest point of the ring (by x, then y). A polygon that lies
  * within the tile is whole in the tile, and its largest point goes into the seed too, so that two polygons that share
@@ -730,7 +740,7 @@ export function anchors(c: number[], start: number, end: number, type: number, a
 export function ringSeed(c: ArrayLike<number>, start: number, end: number, at: number[]): number {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = start; i < end; i++) { const x = c[i * 2], y = c[i * 2 + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    const ex = x0 < 0 ? 0 : x1 > EXTENT ? EXTENT : NaN, ey = y0 < 0 ? 0 : y1 > EXTENT ? EXTENT : NaN, inside = ex !== ex && ey !== ey;
+    const ex = x0 < 0 ? 0 : x1 > EXTENT ? EXTENT : NaN, ey = y0 < 0 ? 0 : y1 > EXTENT ? EXTENT : NaN, inside = ex !== ex && ey !== ey && end - start > 1;
     let lo = -1, hi = -1;
     for (const near of [true, false]) {
         for (let i = start; i < end; i++) {
