@@ -527,30 +527,48 @@ for (const renderer of renderers) {
             && order.inserted.order === 'o-c,o-b,o-a' && order.inserted.top === 'o-a' && order.loads === 0 && order.gone === '', JSON.stringify(order));
         // A new order of the layers of the style object changes only the draw order: no tile is built or loaded again (#961).
         const reorder = await page.evaluate(async renderer => {
-            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), steps = {}, style = t.style;
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.style;
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px'}));
             const spec = {style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer, attribution: false};
             const host = t.lib.createMap(el, spec), map = host._map;
-            const idle = async () => { await wait(100); for (let i = 0; i < 200 && !host.state.get().idle; i++) await wait(50); };
-            await idle(); await wait(500); await idle();
+            // The report is on from the start, so that the check knows each tile that is on its way. The overview tiles
+            // (three levels above the view) are requested after the first `idle` and load while the map stays idle (#326,
+            // #360): under load they came after the reorder and counted as its work (#3589). `settled` waits until the
+            // map is idle, the overview has been requested, and no requested tile is still on its way.
+            let steps = {};
+            const pending = new Set(), keys = e => [].concat(e.key), z = key => +key.slice(key.lastIndexOf('|') + 1).split('/')[0];
+            let overview = false;
+            map._tileReport(true);
+            map.on('tile', e => {
+                if (e.kind === 'frame') return;
+                steps[e.kind] = (steps[e.kind] ?? 0) + 1;
+                for (const key of keys(e)) {
+                    if (e.kind === 'req') { pending.add(key); if (z(key) < Math.floor(map.getZoom())) overview = true; } else if (e.kind !== 'ans') pending.delete(key);
+                }
+            });
+            const settled = async (more = () => true) => {
+                for (let i = 0; i < 600; i++) { if (host.state.get().idle && overview && !pending.size && more()) return true; await wait(50); }
+                return false;
+            };
+            const ready = await settled(); await wait(300);
             const layers = style.layers, fill = layers.findIndex(l => l.type === 'fill'), last = layers.findLastIndex(l => l.type !== 'symbol');
             const moved = layers.filter((_, i) => i !== fill);
             moved.splice(moved.indexOf(layers[last]) + 1, 0, layers[fill]);
-            map._tileReport(true);
-            map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+            steps = {};
             host.update({...spec, style: {...style, layers: moved}});
-            await wait(300); await idle();
+            await wait(300); await settled();
             const order = map.getStyle().layers.map(l => l.id).indexOf(layers[fill].id) === last;
             // (A positive control: a zoom out after the reorder loads new tiles, so the map must report `req`. Without it
-            // the check passes on an empty report, as it did on the shared map of the suite; #976.)
+            // the check passes on an empty report, as it did on the shared map of the suite; #976. The wait is for those
+            // requests, which a loaded page sends later than the next look at the state.)
             const after = {...steps};
-            host.moveTo({zoom: 12.3, duration: 0}); await idle();
+            host.moveTo({zoom: 12.3, duration: 0}); await settled(() => (steps.req ?? 0) > (after.req ?? 0));
             const control = (steps.req ?? 0) - (after.req ?? 0);
             host.destroy(); el.remove();
-            return {fill: fill >= 0 && fill < last, order, steps: after, control};
+            return {fill: fill >= 0 && fill < last, ready, order, steps: after, control};
         }, renderer);
         check(`[${renderer}] update with a new order of the layers of the style object builds no tile again (#961)`,
-            reorder.fill && reorder.order && !reorder.steps.rebuild && !reorder.steps.req && !reorder.steps.drop && reorder.control > 0, JSON.stringify(reorder));
+            reorder.fill && reorder.ready && reorder.order && !reorder.steps.rebuild && !reorder.steps.req && !reorder.steps.drop && reorder.control > 0, JSON.stringify(reorder));
         // A changed minzoom of a layer of `layers` and of a layer of the style object: the map changes the zoom range in
         // place, loads no style, and draws the layer only at the new zooms (#871).
         const range = await page.evaluate(async () => {

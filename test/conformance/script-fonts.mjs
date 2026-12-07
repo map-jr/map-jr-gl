@@ -4,9 +4,9 @@
 // render tests and of the GeoJSON files that they name (`local://`), and the vertical forms of CJK punctuation
 // (U+FE10-FE1F, U+FE30-FE4F) that the shaper makes: Arabic, Simplified Chinese (which also has the kana and the
 // punctuation), two slices of Korean and two of Japanese (the vertical forms and U+301F). The fonts have no glyph for
-// U+FE1A-FE1F. A
-// file is downloaded once into .cache/render-server-fonts/woff and checked against its SHA-256; the files stay in the
-// cache and are never committed or built into the library. They are used by this suite only.
+// U+FE1A-FE1F. A file is downloaded once into .cache/render-server-fonts/woff (from jsDelivr or unpkg) and checked
+// against its SHA-256; the files stay in the cache and are never committed or built into the library. They are used by
+// this suite only.
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync, renameSync, rmSync} from 'node:fs';
@@ -82,20 +82,36 @@ export const slices = [
  */
 export function ensureScriptFonts() {
     mkdirSync(cacheDir, {recursive: true});
+    const cdns = ['https://cdn.jsdelivr.net/npm', 'https://unpkg.com'];
     return slices.map(([name, slice, sha256]) => {
         const file = path.join(cacheDir, `${name}-${slice}.woff`);
         if (existsSync(file) && createHash('sha256').update(readFileSync(file)).digest('hex') === sha256) return file;
-        const partial = file + '.partial';
-        try {
-            execFileSync('curl', ['-sfL', '--retry', '3', '-o', partial, `https://cdn.jsdelivr.net/npm/@fontsource/${name}@${version}/files/${name}-${slice}.woff`]);
-            const got = createHash('sha256').update(readFileSync(partial)).digest('hex');
-            if (got !== sha256) throw new Error(`the download has the SHA-256 ${got}, not ${sha256}`);
-            renameSync(partial, file);
-        } catch (e) {
-            console.error(`[render-server] Could not get ${name}-${slice}.woff of @fontsource/${name} ${version} (${e.message}). The run needs it, so that the scores of Arabic and CJK text are the same on every machine.`);
+        const partial = file + '.partial', errors = [];
+        let done = false;
+        // One failed download stopped the render job of CI when the cache of the job was empty (#3590), so each file is
+        // tried from two CDNs that serve the same npm package, in four rounds with a growing pause. The CDN that answered
+        // last is tried first.
+        for (let round = 0; round < 4 && !done; round++) {
+            if (round) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000 * 2 ** (round - 1));
+            for (const cdn of [...cdns]) {
+                try {
+                    execFileSync('curl', ['-sfL', '--retry', '2', '--retry-all-errors', '--connect-timeout', '20', '--max-time', '120', '-o', partial, `${cdn}/@fontsource/${name}@${version}/files/${name}-${slice}.woff`], {stdio: ['ignore', 'ignore', 'pipe']});
+                    const got = createHash('sha256').update(readFileSync(partial)).digest('hex');
+                    if (got !== sha256) throw new Error(`the download from ${cdn} has the SHA-256 ${got}, not ${sha256}`);
+                    renameSync(partial, file);
+                    if (cdn !== cdns[0]) cdns.reverse();
+                    done = true;
+                    break;
+                } catch (e) {
+                    errors.push(e.message.split('\n')[0]);
+                } finally {
+                    rmSync(partial, {force: true});
+                }
+            }
+        }
+        if (!done) {
+            console.error(`[render-server] Could not get ${name}-${slice}.woff of @fontsource/${name} ${version} after ${errors.length} tries (${errors.at(-1)}). The run needs it, so that the scores of Arabic and CJK text are the same on every machine.`);
             process.exit(1);
-        } finally {
-            rmSync(partial, {force: true});
         }
         return file;
     });

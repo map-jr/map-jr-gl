@@ -92,8 +92,14 @@ async function worker(queue) {
         // A test stays skipped when it has an operation that this run cannot do. The reason is the name of the operation.
         const why = skipReason(meta, name => { try { return readFileSync(path.join(assets, name), 'utf8'); } catch { return ''; } }, !!fixtures);
         if (why) { results.push({id, status: 'skipped', why}); continue; }
-        // The time that the test waits by its own operations is added to the limit.
-        const timeout = 8000 + (meta.operations ?? []).reduce((sum, o) => sum + ((o[0] === 'wait' || o[0] === 'sleep') && typeof o[1] === 'number' ? o[1] : 0), 0);
+        // The time that the test waits by its own operations is added to the limit. A test with 3D terrain has 20 s instead
+        // of 8: each frame draws every tile into a texture and then the mesh, which SwiftShader does on the CPU. With a load
+        // average of 20 on 4 CPUs, the tests of the group took a median of 4.7 s against 1.8 s for other groups, and
+        // terrain/fog and terrain/tile-stiching, run as a pair, took 8 to 9 s, over the old limit; MapLibre GL JS in this
+        // harness timed out on them too (#3587). (Four of them at once, as the queue runs the group, took up to 41 s under
+        // that load; a test that errs that way runs again alone below, and that result counts.)
+        const terrain = style.terrain || (meta.operations ?? []).some(o => o[0] === 'setTerrain');
+        const timeout = (terrain ? 20000 : 8000) + (meta.operations ?? []).reduce((sum, o) => sum + ((o[0] === 'wait' || o[0] === 'sleep') && typeof o[1] === 'number' ? o[1] : 0), 0);
         try {
             const page = await pageFor(meta.pixelRatio ?? 1);
             const outcome = await page.evaluate(async ({style, width, height, meta, origin, fontFaces, timeout, engine}) => {
