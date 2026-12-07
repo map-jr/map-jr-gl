@@ -204,14 +204,23 @@ export default async function cameraEvents({page, mode}) {
             // so that the library has its samples of the last 160 ms. The inertia is what the camera changes after the release.
             // (The size of the inertia against MapLibre GL JS is in test/unit/pinch-inertia.test.ts, and not here: it depends on
             // the frames of each library.) The point of the map under the fingers is the point that the turn goes around.
+            // (The fingers are touch pointers of the page, and each move and the release are sent in an animation frame. With
+            // CDP each move took two round trips to the browser: on a loaded runner the moves came more than 80 ms apart, the
+            // last 160 ms had one sample, and the release had no inertia, as the formula of MapLibre GL JS says; #3017.)
             const flick = async (turn, pan, pause) => {
                 await setup('ours');
-                const at = i => { const a = i * turn * Math.PI / 180, x = 160 + i * pan; return [{x: x - 60 * Math.cos(a), y: 200 - 60 * Math.sin(a), id: 1}, {x: x + 60 * Math.cos(a), y: 200 + 60 * Math.sin(a), id: 2}]; };
-                await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: at(0)});
-                for (let i = 1; i <= 20; i++) { await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: at(i)}); await frames(1); }
-                if (pause) await page.waitForTimeout(400); else await frames(1);
-                const before = await page.evaluate(([x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.unproject([x, y]); window.flickPoint = p; return [m.getBearing(), c.lng, c.lat]; }, [160 + 20 * pan, 200]);
-                await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+                const before = await page.evaluate(async ([turn, pan, pause]) => {
+                    const m = window.gestureMap, c = m.getCanvas(), frame = () => new Promise(r => requestAnimationFrame(r));
+                    const at = i => { const a = i * turn * Math.PI / 180, x = 160 + i * pan; return [{x: x - 60 * Math.cos(a), y: 200 - 60 * Math.sin(a), id: 1}, {x: x + 60 * Math.cos(a), y: 200 + 60 * Math.sin(a), id: 2}]; };
+                    const send = (type, i) => { for (const p of at(i)) c.dispatchEvent(new PointerEvent(type, {pointerId: 40 + p.id, pointerType: 'touch', isPrimary: p.id === 1, clientX: p.x, clientY: p.y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true})); };
+                    send('pointerdown', 0);
+                    for (let i = 1; i <= 20; i++) { await frame(); send('pointermove', i); }
+                    if (pause) await new Promise(r => setTimeout(r, 400)); await frame();
+                    const center = m.getCenter(), out = [m.getBearing(), center.lng, center.lat];
+                    window.flickPoint = m.unproject([160 + 20 * pan, 200]);
+                    send('pointerup', 20);
+                    return out;
+                }, [turn, pan, pause]);
                 await page.waitForFunction(() => { const m = window.gestureMap, s = JSON.stringify([m.getBearing(), m.getCenter()]); if (m.isMoving() || s !== window.flickSeen) { window.flickSeen = s; window.flickQuiet = performance.now(); } return performance.now() - window.flickQuiet > 300; }, null, {timeout: 8000, polling: 20}).catch(() => {});
                 return page.evaluate(([before, x, y]) => { const m = window.gestureMap, c = m.getCenter(), p = m.project(window.flickPoint), out = {gesture: [before[0], before[1] - 10], inertia: [m.getBearing() - before[0], c.lng - before[1], c.lat - before[2]], center: [c.lng - 10, c.lat - 45], slip: Math.hypot(p.x - x, p.y - y)}; m.getContainer().remove(); m.remove(); return out; }, [before, 160 + 20 * pan, 200]);
             };

@@ -904,12 +904,24 @@ export default async function compatCamera({page, mode}) {
             };
             return {ml: await run(ml), compat: await run(compat)};
         });
-        // (The flight dips more than one zoom level below its end. The linear fit moves 40 degrees at one zoom and does not dip.)
+        // Each fit ends where MapLibre GL JS ends. The flight and its duration are compared with the formula of `flyTo` in
+        // MapLibre GL JS (van Wijk and Nuij, with the curve 1.42 and the duration 1000 * S / speed), and not with the zoom
+        // and the time that its map shows: the lowest zoom of the frames of a loaded runner was up to 0.25 levels above the
+        // lowest zoom of the flight, because no frame fell at the middle (#3017). The flight reaches no zoom below the
+        // lowest of the formula, dips more than one zoom level below its end, and lasts its duration (less than twice
+        // that; the default speed 1.2 would take 3.3 times as long). The linear fit moves 40 degrees at one zoom, does not
+        // dip, and lasts the 500 ms of easeTo.
+        const flight = (() => {
+            const z0 = 5, z1 = m1235.ml.fly.end[2], w0 = 400, w1 = w0 / 2 ** (z1 - z0), u1 = 40 / 360 * 512 * 2 ** z0, rho = 1.42, rho2 = rho * rho;
+            const r = descent => { const b = (w1 * w1 - w0 * w0 + (descent ? -1 : 1) * rho2 * rho2 * u1 * u1) / (2 * (descent ? w1 : w0) * rho2 * u1); return Math.log(Math.sqrt(b * b + 1) - b); };
+            const r0 = r(false), S = (r(true) - r0) / rho;
+            return {low: z0 - Math.log2(Math.cosh(r0)), ms: 1000 * S / 4};
+        })();
+        const {fly, linear} = m1235.compat;
         check('[main] maplibre-compat: fitBounds flies with a duration from speed, and eases with linear, as in MapLibre GL JS (#1235)',
-            ['fly', 'linear'].every(k => {
-                const a = m1235.ml[k], b = m1235.compat[k];
-                return a.end.every((x, i) => Math.abs(x - b.end[i]) < 1e-4) && Math.abs(a.low - b.low) < 0.05 && b.ms > a.ms * 0.6 && b.ms < a.ms * 1.6;
-            }) && m1235.ml.fly.low < m1235.ml.fly.end[2] - 1 && m1235.ml.linear.low > m1235.ml.fly.end[2] - 0.01, JSON.stringify(m1235));
+            ['fly', 'linear'].every(k => m1235.ml[k].end.every((x, i) => Math.abs(x - m1235.compat[k].end[i]) < 1e-4))
+            && fly.low > flight.low - 0.01 && fly.low < fly.end[2] - 1 && fly.ms > flight.ms - 20 && fly.ms < flight.ms * 2
+            && linear.low > linear.end[2] - 0.01 && linear.ms > 480 && linear.ms < 1000, JSON.stringify({...m1235, flight}));
         // #565: isSourceLoaded(id) answers for one source and fires `error` for an id that the style does not have, and
         // isActive() of a handler is true during its gesture, as in MapLibre GL JS (served at /ml/).
         const m565 = {};
@@ -1114,36 +1126,44 @@ export default async function compatCamera({page, mode}) {
         // whose moves are more than 60 ms apart. (The distance is how far the map goes after `dragend`, in pixels.) With the
         // worker renderer, the camera of the page at `dragend` was a frame or two behind the drag, and the map seemed to
         // glide twice as far (#2151).
-        const m479 = {};
-        for (let run = 0; run < 3; run++) for (const lib of ['ml', 'compat']) for (const [gap, step] of [[16, 30], [80, 40]]) {
-            await page.evaluate(async ([lib, renderer]) => {
-                const mod = lib === 'ml' ? await import('/ml/maplibre-gl.mjs') : await import('/dist/map-jr-gl-maplibre-compat.js');
-                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+        // The distance is compared with the formula of MapLibre GL JS, and not with a map of MapLibre GL JS, whose own
+        // distance went from 5 to 211 px between runs on the runners, because it depends on where the frames fall (#3018).
+        // Each move is 800 px, so that the speed of the release is above the limit of 1400 px/s however the frames fall
+        // (up to 170 ms between the last two samples). The glide is then 1400² / (2 * 2500 * 0.3) px (the deceleration 2500
+        // px/s² and the linearity 0.3 of MapLibre GL JS). The fast drag has one move in each frame, and the slow one a move
+        // each 70 ms. The release comes with the last move. Before #479 the slow one had no inertia, and before #2151 the
+        // worker renderer glided from a camera a frame or two behind the drag, which adds a move of 800 px.
+        const m479 = {}, glide = 1400 ** 2 / (2 * 2500 * 0.3);
+        for (const gap of [16, 70]) {
+            m479[gap] = await page.evaluate(async ([renderer, gap]) => {
+                const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:400px;height:300px;z-index:99'}));
-                const m = window.m479 = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 4});
-                await new Promise(r => m.loaded?.() ? r() : m.once('load', r));
+                const m = new mod.Map({container: el, renderer, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 6});
+                await new Promise(r => m.loaded() ? r() : m.once('load', r));
                 await new Promise(r => setTimeout(r, 300));
-                m.once('dragend', () => { window.at479 = m.project([10, 45]).x; });
-            }, [lib, mode]);
-            await page.mouse.move(20, 150); await page.mouse.down();
-            for (let i = 1; i <= 8; i++) { if (i > 1) await page.waitForTimeout(gap); await page.mouse.move(20 + i * step, 150); }
-            await page.mouse.up();
-            const d = await page.evaluate(async () => {
-                const m = window.m479;
-                await new Promise(r => setTimeout(r, 2000));
-                const d = Math.round(m.project([10, 45]).x - window.at479);
-                const el = m.getContainer(); m.remove(); el.remove();
+                let at;
+                m.once('dragend', () => { at = m.project([10, 45]).x; });
+                const c = m.getCanvas(), send = (type, x) => c.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 150, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true}));
+                send('pointerdown', 20);
+                for (let i = 1; i <= 8; i++) {
+                    await (gap === 16 ? new Promise(r => requestAnimationFrame(r)) : new Promise(r => setTimeout(r, gap)));
+                    send('pointermove', 20 + i * 800);
+                }
+                send('pointerup', 20 + 8 * 800);
+                // (The glide lasts 1.9 s. It has ended when the camera has not changed for 300 ms.)
+                let seen, quiet = performance.now();
+                for (const until = performance.now() + 10000; performance.now() < until && (m.isMoving() || performance.now() - quiet < 300); ) {
+                    await new Promise(r => setTimeout(r, 20));
+                    const x = m.project([10, 45]).x;
+                    if (x !== seen) { seen = x; quiet = performance.now(); }
+                }
+                const d = at === undefined ? null : Math.round(m.project([10, 45]).x - at);
+                m.remove(); el.remove();
                 return d;
-            });
-            m479[lib + gap] = Math.max(m479[lib + gap] ?? -Infinity, d);
+            }, [mode, gap]);
         }
-        // (A loaded machine delays frames and shortens the inertia of a drag: each drag runs three times, and the longest
-        // inertia counts. After the fast drag the distances agree within a fifth or 3 px. After the slow drag the inertia
-        // is a few pixels and depends on where the frames fall, so it only has to be within a factor of 2. Before #479 the
-        // fast one went about 1.7 times as far here, and the slow one had none.)
-        const near479 = g => g === 16 ? Math.abs(m479['compat' + g] - m479['ml' + g]) <= Math.max(3, m479['ml' + g] / 5) : m479['compat' + g] >= m479['ml' + g] / 2 && m479['compat' + g] <= m479['ml' + g] * 2;
         check(`[${mode}] maplibre-compat: the inertia of a fast and of a slow pan goes as far as in MapLibre GL JS (#479, #2151)`,
-            [16, 80].every(g => m479['ml' + g] > 3 && near479(g)), JSON.stringify(m479));
+            [16, 70].every(g => Math.abs(m479[g] - glide) < 3), JSON.stringify({...m479, glide: Math.round(glide)}));
         // #3010: WebKit gives the last move and the release in one frame. At `dragend` the camera has that move, as in
         // MapLibre GL JS: with the main renderer it lacked it, and the inertia measured from there went 40 px further.
         const last3010 = await page.evaluate(async renderer => {
