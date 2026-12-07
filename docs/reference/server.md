@@ -530,6 +530,9 @@ the layer: `hillshade-method`, `hillshade-illumination-direction`, `hillshade-il
     without a line, and the edge of the layer there has no anti-aliasing.
 - Each channel of the image is rounded to 32 levels (steps of 8 of 255), which changes a pixel by at most 4 of 255.
   The rounding makes the image about 20% smaller than 64 levels.
+- An image has only a box around the part of its tile that the view shows, so a tile of a source past its `maxzoom`
+  gives a small image. A tile that the view does not show gets no image, except that on 3D terrain a less detailed tile next to a shown one keeps a
+  small image of its border. On the globe, an image is not cut to the view.
 - An image is large, because a hillshade has fine detail that PNG does not compress well.
   [Size and speed](../guide/size-and-speed.md#download-size) gives the size of one tile and of a view.
 - [`simplify`](#overrides) of the layer (in `overrides` or `metadata["map-jr:ssr"]`) sets the size of one shaded pixel
