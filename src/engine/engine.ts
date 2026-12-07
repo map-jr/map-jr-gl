@@ -1148,6 +1148,10 @@ export class Engine {
                 // (A turn or a tilt by a call is not a gesture: over 3D terrain the camera solves the pitch and the zoom again, as in MapLibre GL JS, #1486.)
                 if (!c.gesture && (c.bearing !== undefined || c.pitch !== undefined)) this.lastTilt = `${tr.bearing},${tr.pitch}`;
                 if (c.elevation !== undefined && (this.heldElevation = c.elevation) === null) this.centreGiven = true;
+                // Without terrain a center below sea level lifts the camera when it is set, as `jumpTo` of MapLibre GL JS
+                // does, and not in the next frame: otherwise the zoom depends on whether a frame comes before the next
+                // command (#3602).
+                else if (c.elevation != null && !((this.style?.terrain?.exaggeration ?? 0) > 0) && !tr.globeness) { tr.elevation = c.elevation; aboveSeaLevel(tr); }
                 break;
             case 'ease': {
                 this.stop();
