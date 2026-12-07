@@ -459,7 +459,7 @@ uniform float u_pattern; in vec4 v_color; in vec2 v_p; in float v_side; out vec4
 void main() { if (v_side < 0.0) discard; o = u_pattern > 0.5 ? tile(v_p) * vec4(v_color.rgb, 1.0) * v_color.a : vec4(v_color.rgb * v_color.a, v_color.a); }`],
 
     raster: [`${VS_COMMON}
-layout(location=0) in vec2 a_pos; uniform vec2 u_corners[4]; uniform vec4 u_q; uniform float u_blend; uniform vec3 u_fold; out vec3 v_uvq; out vec2 v_tile; out float v_fold;
+layout(location=0) in vec2 a_pos; uniform vec2 u_corners[4]; uniform vec4 u_q; uniform float u_blend; uniform vec3 u_fold; uniform float u_pad; out vec3 v_uvq; out vec2 v_tile; out float v_fold;
 // A tile fills its square; an image source's picture is stretched between four given corners instead. For a shape
 // that is not a parallelogram the picture must be foreshortened as if seen in perspective: each corner carries a
 // weight q, and dividing by the interpolated weight in the fragment shader gives the right texture position.
@@ -468,7 +468,10 @@ void main() {
 #ifdef GLOBE
   vec2 u = unpole(a_pos), ap = clamp(u / ${EXTENT}.0, 0.0, 1.0);
 #else
-#define ap a_pos
+  // A tile reaches u_pad past its edges (its outer texels repeat there), and FS_CLIP_SCREEN gives each pixel of the edge to one
+  // of the two tiles: two quads that end at the same edge, each placed by its own matrix, left holes between them on a
+  // pitched map (#2470). An image source has no pad.
+  vec2 ap = a_pos * (1.0 + 2.0 * u_pad) - u_pad;
 #endif
   // A point of the picture is the mix of the corners divided by their weights, so that the grid of the globe follows the
   // perspective too: a straight line of the picture stays straight in Mercator, as in MapLibre GL JS.
@@ -487,9 +490,9 @@ void main() {
   gl_Position = toClip(v_tile);
 #endif
 }`, `
-uniform sampler2D u_image; uniform vec4 u_clip; uniform vec3 u_adjust; uniform vec2 u_bright; uniform vec3 u_spin; in vec3 v_uvq; in vec2 v_tile; in float v_fold; out vec4 o;
+uniform sampler2D u_image; uniform vec4 u_clip; uniform mat3 u_screen; uniform vec3 u_adjust; uniform vec2 u_bright; uniform vec3 u_spin; in vec3 v_uvq; in vec2 v_tile; in float v_fold; out vec4 o;
 void main() {
-  ${FS_CLIP}
+  ${FS_CLIP_SCREEN}
   if (v_fold < 0.0) discard;
   vec4 c = texture(u_image, v_uvq.xy / v_uvq.z);
   vec3 rgb = c.a > 0.0 ? c.rgb / c.a : c.rgb;
@@ -1558,7 +1561,7 @@ export class GLRenderer {
                 // A map at rest, at any pitch: the image (raster, hillshade or color-relief) moves by less than a pixel, so that its pixels are on the pixels of
                 // the screen. An image between the pixels is blurred. The rule is that of MapLibre GL JS: the center of the
                 // map goes to a whole pixel of the world (to a half pixel when the size of the map is odd).
-                let snap: number[] | undefined;
+                let snap: number[] | undefined, ref: RenderItem<GLTile> | undefined;
                 const keys = new Set(this.globe ? items.filter(it => it.tile.tex && !(it.under && !(fadeMs > 0))).map(({id}) => `${id.z}/${id.x}/${id.y}`) : []);
                 for (const it of items) {
                     if (!it.tile.tex || it.under && !(fadeMs > 0)) continue;
@@ -1573,7 +1576,11 @@ export class GLRenderer {
                         m = m.slice(); m[12] += m[0] * x + m[4] * y; m[13] += m[1] * x + m[5] * y;
                     }
                     this.placeTile(u, it.id, m);
-                    gl.uniform4fv(u.u_clip, it.clip);
+                    // Each pixel belongs to the tile under it on the screen, in the units of the first tile drawn (`ref`; see
+                    // FS_CLIP_SCREEN and u_pad in the raster shader). On the globe v_tile decides. (Hillshade and color-relief have no
+                    // u_screen yet, and v_tile decides for them too.)
+                    if (raster && !ref) { ref = it; gl.uniformMatrix3fv(u.u_screen, false, this.globe ? NO_SCREEN : screenToTile(m, target)); gl.uniform1f(u.u_pad, it.corners ? 0 : 1 / 256); }
+                    gl.uniform4fv(u.u_clip, this.globe || !ref ? it.clip : clipIn(ref.id, it.id, it.clip, this.clip));
                     if (it.tile.lat) gl.uniform2fv(u.u_latrange, it.tile.lat);
                     const q = it.corners ? cornerWeights(it.corners) : ONES;
                     if (L.type === 'raster') { gl.uniform2fv(u.u_corners, it.corners ?? SQUARE); gl.uniform4fv(u.u_q, (q ?? ONES).slice(0, 4)); gl.uniform1f(u.u_blend, (q ?? ONES)[4]); gl.uniform3fv(u.u_fold, q ? FLAT : foldOf(it.corners!)); }
