@@ -271,11 +271,14 @@ For a style with `glyphs`, the server requests the glyph files of the text of th
 other files of that render have estimated widths, with the warning E3689. It reads at most 1 MB of each file after
 decompression, or `maxBytes` when that is smaller, and it aborts the request of a larger file at that limit.
 
-The process keeps the widths of the 512 glyph files that the renders read most recently for each `fetch` function, so a
-later render of the same style with the same `fetch` requests none of them again, and renders at the same time share the
-request of a file. The renders without `fetch` share one cache. A render with another `fetch` function reads no file that the first one loaded, because each `fetch` can answer a
-URL with a file of its own. A `fetch` that is a new function in each render therefore gets no cache. A render reads no
-file of the cache from a host that its `allowHosts` leaves out.
+The process keeps the widths of the glyph files in a cache for each `fetch` function:
+
+- The cache keeps the 512 files that the renders read most recently. A later render of the same style with the same
+  `fetch` requests none of them again, and renders at the same time share the request of a file.
+- The renders without `fetch` share one cache.
+- A render with another `fetch` function reads no file that the first one loaded, because each `fetch` can answer a URL
+  with a file of its own. A `fetch` that is a new function in each render therefore gets no cache.
+- A render reads no file of the cache from a host that its `allowHosts` leaves out.
 
 A glyph file that fails, or that is empty, cut short or not a glyph file, leaves the estimate below for its characters,
 and the next render requests it again. The server writes one warning for each host of such files.
