@@ -183,13 +183,23 @@ const functionStyles = [{sources: {g: {type: 'geojson', data: fc}}, layers: [
     ].map((v, i) => ({id: 'c' + i, type: 'circle', source: 'g', paint: {'circle-radius': v}})),
     {id: 'z', type: 'fill', source: 'g', paint: {'fill-opacity': {property: 'p', stops: [[0, 1]]}, 'fill-color': {type: 'exponential', stops: [[0, 'red']]}}},
     {id: 'y', type: 'line', source: 'g', layout: {'line-cap': {property: 'p', stops: [[0, 'butt']]}}, paint: {'line-width': {type: 'identity', property: 'w'}}},
+]}, {sources: {g: {type: 'geojson', data: fc}}, layers: [
+    // The value of each stop and the `default` of a function against the type of the property (#3551): the seven values of the issue first.
+    ...[
+        ['circle-radius', {stops: [[0, 'a']]}], ['circle-radius', {stops: [[0, -1]]}], ['circle-opacity', {stops: [[0, 5]]}], ['circle-color', {stops: [[0, 'redd']]}],
+        ['circle-pitch-scale', {stops: [[0, 'nope']]}], ['circle-translate', {stops: [[0, [1]]]}], ['circle-radius', {stops: [[0, 1]], default: 'a'}],
+        ['circle-radius', {stops: [[0, 1]], default: [1]}], ['circle-color', {stops: [[0, 'red']], default: ['literal', 1]}], ['circle-translate', {stops: [[0, [1, 2]]], default: ['get', 'x']}],
+        ['circle-radius', {stops: [[0, {}]], default: {}}], ['circle-radius', {property: 'p', stops: [[0, {stops: [[1, -1]]}]], default: {stops: [[0, 'a']]}}], ['circle-color', {stops: [[0, ['get', 'c']]]}],
+    ].map(([k, v], i) => ({id: 'd' + i, type: 'circle', source: 'g', paint: {[k as string]: v}})),
+    {id: 'e', type: 'fill', source: 'g', paint: {'fill-pattern': {stops: [[0, null]], default: null}}},
+    {id: 'f', type: 'symbol', source: 'g', layout: {'text-variable-anchor-offset': null, 'icon-image': null, 'text-field': null}, paint: {'icon-color': null}},
 ]}];
-test('the texts of the structure of a function are those of MapLibre GL JS', () => {
+test('the texts of the structure and of the values of a function are those of MapLibre GL JS', () => {
     for (const s of functionStyles) {
         const ours: string[] = [];
         validateStyle(s, (where, why) => ours.push(`${where}: ${why}`));
         const theirs = validateStyleMin({version: 8, ...s}).map(e => e.message);
-        assert.ok(ours.length > 20);
+        assert.ok(ours.length > 15);
         assert.deepEqual(ours.sort(), theirs.sort());
     }
 });
