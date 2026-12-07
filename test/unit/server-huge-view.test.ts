@@ -28,6 +28,11 @@ for (const [name, call] of calls) {
         await assert.rejects(call({...base, center: [0, 0], zoom: Infinity}), /E3557.*"zoom"/);
         await assert.rejects(call({...base, bounds: [-1, -1, Infinity, 1]}), /E3557.*"bounds"/);
     });
+    test(`${name}: a bearing or a roll that is not finite rejects with a message (#3571)`, async () => {
+        const base = {style, fetch, width: 64, height: 64, center: [0, 0], zoom: 3};
+        for (const name of ['bearing', 'roll']) for (const v of [NaN, Infinity, -Infinity]) await assert.rejects(call({...base, [name]: v}), new RegExp(`E3557 server render: "${name}" is ${v}, which is not a finite number\\. Pass an angle in degrees, for example ${name}: 30`));
+        assert.ok(await call({...base, bearing: 30, roll: 10}));
+    });
     test(`${name}: bounds of 1e20 degrees return`, async () => {
         await within(call({style, fetch, width: 128, height: 128, bounds: [-1e20, -1e20, 1e20, 1e20]}));
         await within(call({style, fetch, width: 128, height: 128, bounds: [1e20, 0, 1e20 + 1e5, 1]}));

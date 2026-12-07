@@ -66,9 +66,12 @@ export function withTimeout(f: typeof fetch, ms = 30000): typeof fetch {
         return Promise.race([f(input, {...init, signal: ac.signal}), new Promise<never>((_, fail) => ac.signal.addEventListener('abort', () => fail(ac.signal.reason)))]).then(res => {
             // The timer runs on until the body has been read (an abort also ends a body that never finishes), and stops then (#415).
             if (!res.body) return done(), res;
+            // While nobody reads the body, the timer does not keep a Node.js process alive for the whole timeout (#3570).
+            const idle = timer as {ref?: () => void; unref?: () => void};
+            idle.unref?.();
             for (const m of ['arrayBuffer', 'json', 'text', 'blob'] as const) {
                 const read = res[m];
-                Object.defineProperty(res, m, {value: () => read.call(res).finally(done)});
+                Object.defineProperty(res, m, {value: () => (idle.ref?.(), read.call(res).finally(done))});
             }
             return res;
         }, e => { done(); throw e; });

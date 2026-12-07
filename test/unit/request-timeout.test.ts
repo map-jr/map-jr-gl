@@ -157,3 +157,16 @@ test('request timeout: the timer is cleared when the request settles (#415)', as
         globalThis.setTimeout = set; globalThis.clearTimeout = clear;
     }
 });
+
+test('request timeout: the timer of a response whose body nobody reads does not keep the process alive (#3570)', async () => {
+    const set = globalThis.setTimeout, timers: any[] = [];
+    globalThis.setTimeout = ((...a: any[]) => { const t = (set as any)(...a); timers.push(t); return t; }) as typeof setTimeout;
+    try {
+        await withTimeout((async () => new Response('', {status: 404})) as typeof fetch)('https://tiles.test/1');
+        assert.equal(timers.length, 1);
+        assert.equal(timers[0].hasRef(), false, 'the 30 s timer keeps the process alive');
+    } finally {
+        globalThis.setTimeout = set;
+        for (const t of timers) clearTimeout(t);
+    }
+});

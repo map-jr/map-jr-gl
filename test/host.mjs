@@ -3377,11 +3377,17 @@ for (const renderer of renderers) {
         // A wrong `centerElevation`, `padding` or `renderWorldCopies` warns once and names the field (#3244).
         const viewWarned = await page.evaluate(async () => {
             const t = window.t, said = [], log = console.warn; console.warn = (...a) => { said.push(a.join(' ')); };
-            const spec0 = t.spec;
+            const spec0 = t.spec, view = t.host.state.get().view;
             for (const bad of [{centerElevation: -1e7}, {padding: {left: NaN}}, {padding: -100}, {renderWorldCopies: 'false'}]) { t.host.update(t.spec = {...spec0, ...bad}); t.host.update(t.spec = spec0); }
             t.host.update(t.spec = {...spec0, centerElevation: 100, padding: {left: 20}, renderWorldCopies: false}); t.host.update(t.spec = spec0);
             await new Promise(r => setTimeout(r, 500));
             console.warn = log;
+            // (A frame of the engine that sees the center 10,000 km below sea level lifts the camera, and the zoom falls to
+            // about 2.4. Whether a frame comes between the two updates depends on the load of the machine, so the view of
+            // before is set again: the later checks, such as those of watchFeatures, need it; #3582.)
+            t.host.moveTo({center: view.center, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch});
+            for (let i = 0; i < 100 && Math.abs(t.host.state.get().view.zoom - view.zoom) > 1e-6; i++) await new Promise(r => setTimeout(r, 50));
+            await t.idle(t.host).catch(() => {});
             return said.filter(w => w.startsWith('[map-jr-gl] E3244 '));
         });
         check(`[${renderer}] the development build warns for each wrong centerElevation, padding or renderWorldCopies, and not for a right one (#3244)`,

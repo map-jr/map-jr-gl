@@ -1862,6 +1862,8 @@ export class Map {
         // request, is not fetched again, as in MapLibre (#809).)
         if (options?.diff) for (const [id, src] of Object.entries<any>(next.sources ?? {})) { const old = this.rawStyle.sources?.[id]; if (old && equal(old, src)) next.sources[id] = old; }
         this.rawStyle = next;
+        // (The parts that the new style needs reach the tile workers before they get its sources, so that each does not fetch them itself: #1856.)
+        if (this.tilePool) { prefetchParts(this.options, next, false); this.tilePool.parts(); }
         this.newStyle = true;
         this.instant = !options?.diff;
         this.restyle(true);
