@@ -936,7 +936,8 @@ the tag `v<version>`, and makes the release on GitHub. Nobody pushes a tag or ma
    `https://map-jr.org/` when a pull request merges, so the pages must describe the version before it is released.
    For each entry of the new section of [CHANGELOG.md](../CHANGELOG.md), read the pages of `docs/guide/`,
    `docs/reference/` and `docs/migrate/` that describe its subject, and change each page that still describes the
-   behavior before the release. A breaking change also needs the step in `docs/migrate/` that a user follows.
+   behavior before the release. Each breaking entry of the changelog says what to write instead. `docs/migrate/`
+   changes only when a page there describes the changed API.
 4. **Consider the recipes.** For each new feature, decide whether a user would copy it from a recipe, and add a
    recipe with its example in `examples/` when one would. For each change of behavior, read the recipes and the
    examples that use the changed option or method, and update them. A pull request for these pages names the
