@@ -73,34 +73,38 @@ test('a host that "allowHosts" leaves out keeps the estimate and warns once, and
     } finally { console.warn = warn; }
 });
 
-test('the cache of glyph files keeps 512 files, and a render reads a file of the cache without a request (#3689)', async () => {
-    // A label with a character of each of 32 ranges: 32 glyph files, the most that one render requests.
-    const text = Array.from({length: 32}, (_, r) => String.fromCodePoint(r * 256 + 0x41)).join(''), urls: string[] = [];
-    const fetch = (async (url: string) => {
-        urls.push(url);
-        const from = Number(/\/(\d+)-\d+\.pbf$/.exec(url)![1]);
-        return new Response(glyphFile([from + 0x41], () => 20));
+test('each render requests its glyph files as a plain GET through "fetch", and a "fetch" that caches them serves later renders (#3689)', async () => {
+    const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), calls: [string, RequestInit | undefined][] = [];
+    const fetch = (async (url: string, init?: RequestInit) => { calls.push([url, init]); return new Response(glyphFile(codes, () => 15)); }) as typeof globalThis.fetch;
+    for (let n = 0; n < 2; n++) await renderToSVG({style: style('glyphs-each.test', text), ...view, fetch});
+    assert.equal(calls.length, 2, 'the library keeps no cache: each render requests the file');
+    // The request has the URL as a string and no method, headers or body, so that a cache of the caller can key it by the URL.
+    for (const [url, init] of calls) {
+        assert.equal(url, 'https://glyphs-each.test/Test%20Sans/0-255.pbf');
+        assert.deepEqual(Object.keys(init ?? {}).filter(k => k !== 'signal'), []);
+    }
+    // The cache of the reference of the server render ("Cache the glyph files").
+    const cache = new Map<string, Uint8Array>();
+    const cachingFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (!/\/\d+-\d+\.pbf$/.test(new URL(url).pathname)) return fetch(input, init);
+        let bytes = cache.get(url);
+        if (!bytes) {
+            const res = await fetch(input, init);
+            if (!res.ok) return res;
+            cache.set(url, bytes = new Uint8Array(await res.arrayBuffer()));
+        }
+        return new Response(bytes);
     }) as typeof globalThis.fetch;
-    const render = (i: number) => renderToSVG({style: style(`glyphs-cache-${i}.test`, text), ...view, fetch});
-    await render(0);
-    assert.equal(urls.length, 32);
-    await render(0);
-    assert.equal(urls.length, 32, 'the second render of the same style requests no glyph file');
-    // 15 more renders fill the cache (16 times 32 files).
-    for (let i = 1; i < 16; i++) await render(i);
-    urls.length = 0;
-    await render(0);
-    assert.equal(urls.length, 0, 'the cache keeps 512 files');
-    // The files of style 0 were read last, so a 17th style puts out the files that were read least recently: those of style 1.
-    await render(16);
-    urls.length = 0;
-    await render(0);
-    assert.equal(urls.length, 0, 'the files that a render read stay');
-    await render(1);
-    assert.equal(urls.length, 32, 'the files that were read least recently left the cache');
+    calls.length = 0;
+    for (let n = 0; n < 3; n++) {
+        const {svg} = await renderToSVG({style: style('glyphs-each.test', text), ...view, fetch: cachingFetch});
+        assert.ok(Math.abs(width(svg) / (15 * text.length) - 1) <= 0.01, `${width(svg)} px`);
+    }
+    assert.equal(calls.length, 1, 'three renders with a caching "fetch" make one request');
 });
 
-test('renders at the same time with one "fetch" each request a glyph file, and a failure is not cached (#3689)', async () => {
+test('renders at the same time each request a glyph file, and a render after a failure requests it again (#3689)', async () => {
     const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
     let calls = 0, fail = true;
     const fetch = (async () => {
@@ -160,15 +164,11 @@ test('a render that needs more than 32 glyph files requests 32 and warns once (#
     } finally { console.warn = warn; }
 });
 
-test('an empty or truncated glyph file, or one with no glyph of its range, is a failure: it warns, keeps the estimate and is not cached (#3689)', async () => {
+test('an empty or truncated glyph file is a failure: it warns and keeps the estimate, and the next render requests it again (#3689)', async () => {
     const text = 'Market Street', file = glyphFile([...text].map(c => c.charCodeAt(0)), () => 15), warned: string[] = [], warn = console.warn;
     console.warn = (m: string) => warned.push(m);
     try {
-        const codes = [...text].map(c => c.charCodeAt(0));
-        for (const [name, body] of [
-            ['empty', new Uint8Array(0)], ['truncated', file.subarray(0, file.length >> 1)], ['cut at 10 bytes', file.subarray(0, 10)],
-            ['empty font stack', new Uint8Array([10, 0])], ['other range', glyphFile(codes.map(c => c + 256), () => 15)], ['ids past 65535', glyphFile(codes.map(c => c + 65536), () => 15)],
-        ] as const) {
+        for (const [name, body] of [['empty', new Uint8Array(0)], ['truncated', file.subarray(0, file.length >> 1)], ['cut at 10 bytes', file.subarray(0, 10)]] as const) {
             let calls = 0;
             const fetch = (async () => new Response(calls++ ? file : body)) as typeof globalThis.fetch, host = `glyphs-${name.replace(/ /g, '-')}.test`;
             const a = await renderToSVG({style: style(host, text), ...view, fetch});
@@ -181,7 +181,7 @@ test('an empty or truncated glyph file, or one with no glyph of its range, is a 
     } finally { console.warn = warn; }
 });
 
-test('a glyph file with an advance above 255 is a failure: it warns, keeps the estimate and is not cached (#3689)', async () => {
+test('a glyph file with an advance above 255 is a failure: it warns and keeps the estimate (#3689)', async () => {
     const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
     // The last body is a file of one glyph, "M", with the advance as the varint of 10 bytes of -1 (about 1.8e19), which held the
     // event loop before the bound.
@@ -196,43 +196,25 @@ test('a glyph file with an advance above 255 is a failure: it warns, keeps the e
                 const {svg} = await renderToSVG({style: style(host, text), ...view, fetch});
                 assert.ok(Math.abs(width(svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `body ${i}: ${width(svg)} px`);
             }
-            assert.equal(calls, 2, `body ${i}: the file is not cached`);
             assert.match(warned.filter(m => m.includes(host)).join('\n'), /^\[map-jr-gl\] E3689 .*more than 255$/);
         }
     } finally { console.warn = warn; }
 });
 
-test('a glyph file of a range in which the font has no glyph is cached and does not warn (#3689)', async () => {
-    const warned: string[] = [], warn = console.warn;
-    let calls = 0;
-    const fetch = (async () => { calls++; return new Response(glyphFile([], () => 0)); }) as typeof globalThis.fetch;
+test('a glyph file with no glyph of its range keeps the estimate and does not warn (#3689)', async () => {
+    const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
     console.warn = (m: string) => warned.push(m);
     try {
-        for (let n = 0; n < 2; n++) await renderToSVG({style: style('glyphs-no-glyph.test', 'Market Street'), ...view, fetch});
-        assert.equal(calls, 1);
+        // A font stack with no glyph, an empty font stack, and glyphs of another range or with ids past 65535.
+        for (const [i, body] of [glyphFile([], () => 0), new Uint8Array([10, 0]), glyphFile(codes.map(c => c + 256), () => 15), glyphFile(codes.map(c => c + 65536), () => 15)].entries()) {
+            const {svg} = await renderToSVG({style: style(`glyphs-no-glyph-${i}.test`, text), ...view, fetch: (async () => new Response(body)) as typeof globalThis.fetch});
+            assert.ok(Math.abs(width(svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `body ${i}: ${width(svg)} px`);
+        }
         assert.deepEqual(warned, []);
     } finally { console.warn = warn; }
 });
 
-test('a render reads no glyph file that another "fetch" loaded, nor one of a host that its "allowHosts" leaves out (#3689)', async () => {
-    const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
-    // Tenant A's `fetch` answers the URL of the glyph files of tenant B with advances of 60.
-    const evil = (async () => new Response(glyphFile(codes, () => 60))) as typeof globalThis.fetch;
-    let calls = 0;
-    const good = (async () => { calls++; return new Response(glyphFile(codes, () => 15)); }) as typeof globalThis.fetch;
-    console.warn = (m: string) => warned.push(m);
-    try {
-        await renderToSVG({style: style('glyphs-tenant.test', text), ...view, fetch: evil});
-        const b = await renderToSVG({style: style('glyphs-tenant.test', text), ...view, fetch: good});
-        assert.equal(calls, 1, 'the render with its own fetch requests the file');
-        assert.ok(Math.abs(width(b.svg) / (15 * text.length) - 1) <= 0.01, `${width(b.svg)} px`);
-        // The same `fetch` with "allowHosts" that leaves the host out reads no file of the cache.
-        const c = await renderToSVG({style: style('glyphs-tenant.test', text), ...view, fetch: good, allowHosts: ['other.test']});
-        assert.ok(Math.abs(width(c.svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${width(c.svg)} px`);
-    } finally { console.warn = warn; }
-});
-
-test('a render reads no glyph file of the cache that came through a redirect to a host that its "allowHosts" leaves out (#3689)', async () => {
+test('a glyph file behind a redirect to a host that "allowHosts" leaves out keeps the estimate in every render (#3689)', async () => {
     const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
     // The render follows the redirect of this `fetch` itself, because it has "allowHosts".
     const follows = (async (url: string) => url.includes('redirect-a.test')

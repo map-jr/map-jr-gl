@@ -264,11 +264,8 @@ function checkHost(hosts: string[] | undefined, url: string) {
     if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${show(url)} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
 }
 
-/**
- * A `fetch` with a third argument: a limit of the bytes of the body (decoded) for this request, below "maxBytes" (#3689). A response
- * that `limitedFetch` read has `urls`: the URL of the request, each URL of a redirect and the URL of the response, if `fetch` gave one.
- */
-type CappedFetch = (input: Parameters<typeof fetch>[0], init?: RequestInit, cap?: number) => Promise<Response & {urls?: string[]}>;
+/** A `fetch` with a third argument: a limit of the bytes of the body (decoded) for this request, below "maxBytes" (#3689). */
+type CappedFetch = (input: Parameters<typeof fetch>[0], init?: RequestInit, cap?: number) => Promise<Response>;
 
 function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch {
     const total = o.timeout ?? 30000, each = o.requestTimeout ?? 10000, max = o.maxBytes ?? 0;
@@ -277,14 +274,13 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch 
     if (o.allowHosts && !(Array.isArray(o.allowHosts) && o.allowHosts.every(h => typeof h === 'string' && /^[^/:@\s]+$/.test(h))))
         throw new Error(`[map-jr-gl] E10025 server render: "allowHosts" is ${JSON.stringify(o.allowHosts)}. Pass a list of host names without a scheme, a port or a path, for example ["tiles.example.com"].`);
     const hosts = o.allowHosts?.map(h => h.toLowerCase());
-    const end = total ? Date.now() + total : Infinity;
+    const end = total ? Date.now() + total : Infinity, check = (url: string) => checkHost(hosts, url);
     return async (input, init, cap) => {
         // The smaller of "maxBytes" and the limit of the request.
         const limit = cap && (!max || cap < max) ? cap : max;
         if (!total && !each && !limit && !hosts) return fetchFn(input, init);
         let url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        const first = url, ac = new AbortController(), left = end - Date.now(), whole = left < (each || Infinity), urls: string[] = [];
-        const check = (u: string) => { urls.push(u); checkHost(hosts, u); };
+        const first = url, ac = new AbortController(), left = end - Date.now(), whole = left < (each || Infinity);
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<never>((_, reject) => {
             if (!whole && !each) return;
@@ -323,7 +319,7 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch 
                 if (limit && (size += value.length) > limit) { void reader.cancel(); throw large(); }
                 parts.push(value);
             }
-            return Object.assign(new Response(new Blob(parts as BlobPart[]), {status: res.status, statusText: res.statusText, headers: res.headers}), {urls});
+            return new Response(new Blob(parts as BlobPart[]), {status: res.status, statusText: res.statusText, headers: res.headers});
         };
         try { return await Promise.race([late, load()]); } finally { clearTimeout(timer); }
     };
@@ -389,16 +385,9 @@ const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x5
 let warnedPitch = false;
 // The warnings about a projection and a layer that the server render does not draw are shown once per process (#3208).
 let warnedProjection = false, warnedExtrusion = false;
-// The advances of the glyph files (#3689), by the "fetch" of the render and by URL, shared by the renders of the process on purpose:
-// a server renders many views of a few styles, and a glyph file does not change. The renders that pass the same "fetch" function
-// share a cache, and the renders without "fetch" share one (its key is `glyphCaches` itself); a render with another "fetch" reads
-// none of it, because that "fetch" can answer the same URL with another file (another tenant). Each file keeps the URLs of its request
-// (each redirect, and the URL of the response), and a render reads no file of which "allowHosts" refuses one. The cache holds no state of a map: only the files that loaded, so that a render reads no failure of
-// another render, and only their advances (at most 256 numbers each), not their bitmaps. Renders at the same time do not share a
-// request: each keeps its own "timeout" and "requestTimeout". At most GLYPH_FILES files for each "fetch" (about 1 MB); the file that
-// a render read least recently goes first, so that a style with many font stacks puts out the files of a style that is rendered often
-// only after GLYPH_FILES other files. A render requests at most GLYPH_FILES_RENDER files of GLYPH_BYTES each.
-const glyphCaches = new WeakMap<object, Map<string, [advances: number[], urls: string[]]>>(), GLYPH_FILES = 512, GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
+// The limits of the glyph files of a render (#3689): at most GLYPH_FILES_RENDER files of GLYPH_BYTES each. The library keeps no
+// cache of them (the owner's decision in #3689): a caller caches them with its "fetch".
+const GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
 // The hosts of glyph files that warned E3689, each once per process (at most 100), and no state of a map.
 const warnedGlyphs = new Set<string>();
 // The options that warned E3184, each once per process (no state of a map).
@@ -904,14 +893,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const picked = new Map<string, string>();
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
-    const key = o.fetch ?? glyphCaches, glyphs = glyphCaches.get(key) ?? new Map<string, [number[], string[]]>(), hosts = o.allowHosts?.map(h => h.toLowerCase());
-    glyphCaches.set(key, glyphs);
-    // (A file that a render reads goes to the end of the cache, so the cache puts out the file that was read least recently.)
-    const shaper = new NotingShaper(style.glyphs, url => {
-        const one = glyphs.get(url);
-        try { for (const u of one?.[1] ?? []) checkHost(hosts, u); } catch { return; /* refused: no file of the cache */ }
-        if (one) { glyphs.delete(url); glyphs.set(url, one); return one[0]; }
-    });
+    const shaper = new NotingShaper(style.glyphs);
     if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
     const place = () => placeLabels(tr, all, layers, shaper, new CollisionGrid(), name => {
@@ -921,36 +903,28 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     });
     let labels = place();
     // The labels are placed with the advances of the glyph files that the map draws with (#3689). The first placement notes the files
-    // of the text, with the advances that the cache has; the files that it does not have are requested, at most GLYPH_FILES_RENDER, and
-    // the labels are placed again. A file that fails keeps the estimate for its characters, and the render goes on.
-    const got = await Promise.all([...shaper.files.values()].filter(f => f[3] && !f[2]).map(async (f, i) => {
+    // of the text, which are requested, at most GLYPH_FILES_RENDER, and the labels are placed again. A file that fails keeps the
+    // estimate for its characters, and the render goes on.
+    const got = await Promise.all([...shaper.files.values()].filter(f => f[3]).map(async (f, i) => {
         const url = f[3]!;
         try {
             if (i >= GLYPH_FILES_RENDER) throw Error(`the render requests at most ${GLYPH_FILES_RENDER} glyph files`);
             // (A glyph file is read up to 1 MB of its decoded bytes, and a smaller "maxBytes" holds; the files of the usual fonts are below
-            // 100 KB. The reading stops at the limit. Each render makes its own request, within its own limits of time: a request that
-            // another render waits for would keep the limits of that render, and a host could stall every render of the file with it.)
-            const res = await request('glyphs')(url, undefined, GLYPH_BYTES), bytes = new Uint8Array(await res.arrayBuffer()), advances: number[] = [];
+            // 100 KB. The reading stops at the limit.)
+            const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer()), advances: number[] = [];
             // (Only the glyphs of the range of the file: the map reads no other. An advance above 255 px at 24 px makes the file a failure:
             // no font has one, and a label of such widths would take the placement seconds or more.)
-            const all = readGlyphs(bytes, true);
-            for (const [code, g] of all) if (code >> 8 === f[1]) {
+            // A glyph of another range keeps the estimate of its character, as a file with no glyph does.)
+            for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) {
                 if (!((advances[code & 255] = g[7] ?? 0) < 256)) throw Error(`the advance of a glyph is ${g[7]}, more than 255`);
             }
-            // (A file of a font with no glyph in the range has a font stack with no glyph. A file with glyphs of other ranges only is
-            // another file.)
-            if (all.size && !advances.length) throw Error('the file has no glyph of its range');
             f[2] = advances;
-            // (A response that the request of the other color scheme of `renderFirstView` gave has no `urls`, and is not cached again.)
-            if (res.urls) { glyphs.delete(url); glyphs.set(url, [advances, res.urls]); }
-            if (glyphs.size > GLYPH_FILES) glyphs.delete(glyphs.keys().next().value!);
             return 1;
         } catch (e) {
-            // E3689: A glyph file of the style failed (an HTTP error, a refusal of `allowHosts`, a limit of the render, a file of more than
-            // 1 MB, or one that is no glyph file, has no glyph of its range or has an advance above 255). The render goes on, and the labels
-            // of its characters have estimated widths. The message is shown once for each host in the process, as a server whose
-            // `allowHosts` leaves out the host of the glyph files would otherwise warn at each render. After 100 hosts, the process shows
-            // no more of these messages.
+            // E3689: A glyph file of the style failed: a request that failed or was refused, a limit of the render, or a file that is no
+            // glyph file or has an advance above 255. The render goes on, and the labels of its characters have estimated widths. The
+            // message is shown once for each host, for the first 100 hosts of the process, so that a server whose `allowHosts` leaves out
+            // the host of the glyph files does not warn at each render.
             const host = url.split('/')[2], reason = (e as Error)?.message ?? e;
             if (!warnedGlyphs.has(host) && warnedGlyphs.size < 100) { warnedGlyphs.add(host); warn(`[map-jr-gl] E3689 server render: the glyph file ${show(url)} was not loaded, so its labels have estimated widths. Check "glyphs" and "allowHosts". The error: ${reason}`); }
         }
@@ -995,22 +969,21 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
 }
 
 /**
- * The shaper of the server render, which also notes the glyph file (the font stack, the range of 256 characters, the advances from the
- * cache and the URL) of each character of the text, as the map in the browser requests them when the style has `glyphs` (#3394). An
+ * The shaper of the server render, which also notes the glyph file (the font stack, the range of 256 characters, the advances of the
+ * file once it loaded, and the URL) of each character of the text, as the map in the browser requests them when the style has `glyphs` (#3394). An
  * image in the text has none (`EstimateShaper` does not ask for it). A character of a glyph file that the render has takes the
  * advance of the file (#3689).
  */
 class NotingShaper extends EstimateShaper {
     files = new Map<string, [stack: string, range: number, advances: number[] | undefined, url: string | undefined]>();
-    /** `cached` gives the advances of a glyph file that the cache of the render has. */
-    constructor(private glyphs?: string, private cached?: (url: string) => number[] | undefined) { super(); }
+    constructor(private glyphs?: string) { super(); }
     exact(ch: string, font: string) {
         const code = ch.codePointAt(0)!, stack = splitFontKey(font)[2], key = stack + '|' + (code >> 8);
         if (!stack) return;
         let f = this.files.get(key);
         if (!f) {
             const url = this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${code >> 8 << 8}-${(code >> 8 << 8) + 255}`);
-            this.files.set(key, f = [stack, code >> 8, url ? this.cached?.(url) : undefined, url]);
+            this.files.set(key, f = [stack, code >> 8, undefined, url]);
         }
         return f[2]?.[code & 255];
     }

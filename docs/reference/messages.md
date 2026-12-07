@@ -3163,7 +3163,7 @@ sources: the GeoJSON source "<source id>" has no "data", and "data" of the descr
 
 `Warning` `Server renderer`
 
-A glyph file of the style failed (an HTTP error, a refusal of `allowHosts`, a limit of the render, a file of more than 1 MB, or one that is no glyph file, has no glyph of its range or has an advance above 255). The render goes on, and the labels of its characters have estimated widths. The message is shown once for each host in the process, as a server whose `allowHosts` leaves out the host of the glyph files would otherwise warn at each render. After 100 hosts, the process shows no more of these messages.
+A glyph file of the style failed: a request that failed or was refused, a limit of the render, or a file that is no glyph file or has an advance above 255. The render goes on, and the labels of its characters have estimated widths. The message is shown once for each host, for the first 100 hosts of the process, so that a server whose `allowHosts` leaves out the host of the glyph files does not warn at each render.
 
 ```text
 server render: the glyph file <url> was not loaded, so its labels have estimated widths. Check "glyphs" and "allowHosts". The error: <reason>

@@ -274,25 +274,12 @@ The server reads at most 1 MB of each glyph file after decompression, or `maxByt
 request of a larger file at that limit. It also aborts a request whose `Content-Length` header is above the limit,
 before it reads the body.
 
-The process keeps the widths of the glyph files in a cache for each `fetch` function:
+The library keeps no glyph files between renders, so each render requests the files that it needs. To keep them, pass a
+`fetch` that caches them: see [Cache the glyph files](#cache-the-glyph-files).
 
-- The cache keeps the 512 files that the renders read most recently. A later render of the same style with the same
-  `fetch` requests none of them again. Renders at the same time each request a file that the cache does not have.
-- The renders without `fetch` share one cache.
-- A render with another `fetch` function reads no file that the first one loaded, because each `fetch` can answer a URL
-  with a file of its own. A `fetch` that is a new function in each render therefore gets no cache.
-- A render reads no file of the cache whose request reached a host that its `allowHosts` leaves out, including a host
-  of a redirect.
-
-A glyph file that fails leaves the estimate below for its characters, and the next render requests it again. Besides a
-request that fails, a glyph file fails when it:
-
-- is empty, cut short or not a glyph file;
-- has glyphs of other ranges only;
-- has a glyph with an advance above 255.
-
-A file with a font stack and no glyph is the answer of a font with no glyph in the range. The cache keeps it, and its
-characters have estimated widths.
+A glyph file that fails leaves the estimate below for its characters. Besides a request that fails, a glyph file fails
+when it is empty, cut short or not a glyph file, or when a glyph has an advance above 255. A character that has no
+glyph in its file also has the estimated width, with no warning.
 
 The server writes one warning E3689 for each host of failed glyph files. It warns for the first 100 hosts in the
 process, and then writes no more E3689 warnings.
@@ -426,13 +413,52 @@ A view with pitch, 3D terrain and the globe round the points on the screen to th
 
 ### `fetch`
 
-The renderer calls `fetch` for the style, the TileJSON files, the tiles, the sprite and the PMTiles archives. Pass a
+The renderer calls `fetch` for the style, the TileJSON files, the tiles, the sprite, the glyph files and the PMTiles
+archives. Pass a
 function to add a cache or a limit for the number of requests at the same time: the renderer limits neither. The
 [limits for requests](#limits-for-requests) also apply to the requests of this function.
 
 With `allowHosts`, the renderer calls `fetch` with `redirect: 'manual'` and follows at most 5 redirects itself. A
 function that follows a redirect itself makes the request to the new host before the renderer can check it. The
 renderer then rejects the response when its `url` has a host that is not in `allowHosts`.
+
+### Cache the glyph files
+
+The renderer calls `fetch` for a glyph file with the URL as a string and an `init` that has only a `signal`, and with
+`allowHosts` also `redirect: 'manual'`. This `fetch` keeps the glyph files of all renders in the process, by their URL:
+
+```js
+import {renderToSVG} from '@map-jr/map-jr-gl/server';
+
+const glyphFiles = new Map();
+
+async function cachingFetch(input, init) {
+  const url = String(input);
+  // A glyph file has a URL that ends in its range, such as /0-255.pbf.
+  if (!/\/\d+-\d+\.pbf$/.test(new URL(url).pathname)) return fetch(input, init);
+  let bytes = glyphFiles.get(url);
+  if (!bytes) {
+    const response = await fetch(input, init);
+    if (!response.ok) return response;
+    bytes = new Uint8Array(await response.arrayBuffer());
+    glyphFiles.set(url, bytes);
+  }
+  return new Response(bytes);
+}
+
+const {svg} = await renderToSVG({
+  style: 'https://demotiles.maplibre.org/style.json',
+  center: [0, 20],
+  zoom: 2,
+  width: 800,
+  height: 500,
+  fetch: cachingFetch,
+});
+```
+
+A server that renders the styles of other parties bounds the size of the `Map`, for example by removing the oldest URL
+above 500 files, and keeps one cache for each party whose `fetch` can answer a URL with other bytes. The
+[limits for requests](#limits-for-requests) apply to a response of the cache, as to any response of `fetch`.
 
 ### Limits for requests
 
