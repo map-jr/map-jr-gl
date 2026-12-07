@@ -132,17 +132,20 @@ test('a render keeps its own "requestTimeout" and "timeout" while another render
         });
         return new Response(glyphFile(codes, () => 15));
     }) as typeof globalThis.fetch;
-    const late = (ms: number) => new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`no result after ${ms} ms`)), ms));
-    // A render with no limits of time waits for ever, and a render of the same file at the same time keeps its "requestTimeout".
-    void renderToSVG({style: style('glyphs-join.test', text), ...view, fetch, timeout: 0, requestTimeout: 0});
-    await new Promise(r => setTimeout(r, 20));
-    const b = await Promise.race([renderToSVG({style: style('glyphs-join.test', text), ...view, fetch, requestTimeout: 100}), late(2000)]);
-    assert.ok(Math.abs(width(b.svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${width(b.svg)} px`);
-    // The "timeout" of one render does not fail another render that requests the same file at the same time.
-    const c = renderToSVG({style: style('glyphs-join-2.test', text), ...view, fetch, timeout: 200});
-    const d = await Promise.race([renderToSVG({style: style('glyphs-join-2.test', text), ...view, fetch}), late(3000)]);
-    await c.catch(() => {});
-    assert.ok(Math.abs(width(d.svg) / (15 * text.length) - 1) <= 0.01, `${width(d.svg)} px`);
+    const late = (ms: number) => new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`no result after ${ms} ms`)), ms)), warn = console.warn;
+    console.warn = () => {};
+    try {
+        // A render with no limits of time waits for ever, and a render of the same file at the same time keeps its "requestTimeout".
+        void renderToSVG({style: style('glyphs-join.test', text), ...view, fetch, timeout: 0, requestTimeout: 0});
+        await new Promise(r => setTimeout(r, 20));
+        const b = await Promise.race([renderToSVG({style: style('glyphs-join.test', text), ...view, fetch, requestTimeout: 100}), late(2000)]);
+        assert.ok(Math.abs(width(b.svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${width(b.svg)} px`);
+        // The "timeout" of one render does not fail another render that requests the same file at the same time.
+        const c = renderToSVG({style: style('glyphs-join-2.test', text), ...view, fetch, timeout: 200});
+        const d = await Promise.race([renderToSVG({style: style('glyphs-join-2.test', text), ...view, fetch}), late(3000)]);
+        await c.catch(() => {});
+        assert.ok(Math.abs(width(d.svg) / (15 * text.length) - 1) <= 0.01, `${width(d.svg)} px`);
+    } finally { console.warn = warn; }
 });
 
 test('a render that needs more than 32 glyph files requests 32 and warns once (#3689)', async () => {
@@ -222,6 +225,26 @@ test('a render reads no glyph file that another "fetch" loaded, nor one of a hos
         // The same `fetch` with "allowHosts" that leaves the host out reads no file of the cache.
         const c = await renderToSVG({style: style('glyphs-tenant.test', text), ...view, fetch: good, allowHosts: ['other.test']});
         assert.ok(Math.abs(width(c.svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${width(c.svg)} px`);
+    } finally { console.warn = warn; }
+});
+
+test('a render reads no glyph file of the cache that came through a redirect to a host that its "allowHosts" leaves out (#3689)', async () => {
+    const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
+    // The render follows the redirect of this `fetch` itself, because it has "allowHosts".
+    const follows = (async (url: string) => url.includes('redirect-a.test')
+        ? new Response(null, {status: 302, headers: {location: url.replace('redirect-a.test', 'redirect-b.test')}})
+        : new Response(glyphFile(codes, () => 15))) as typeof globalThis.fetch;
+    // This `fetch` follows the redirect, and the response gives its URL, as the `fetch` of Node.js does.
+    const followed = (async (url: string) => Object.defineProperty(new Response(glyphFile(codes, () => 15)), 'url', {value: url.replace('redirect-c.test', 'redirect-d.test')})) as typeof globalThis.fetch;
+    console.warn = (m: string) => warned.push(m);
+    try {
+        for (const [fetch, from, to] of [[follows, 'redirect-a.test', 'redirect-b.test'], [followed, 'redirect-c.test', 'redirect-d.test']] as const) {
+            const a = await renderToSVG({style: style(from, text), ...view, fetch, allowHosts: [from, to]});
+            assert.ok(Math.abs(width(a.svg) / (15 * text.length) - 1) <= 0.01, `${from}: ${width(a.svg)} px`);
+            const b = await renderToSVG({style: style(from, text), ...view, fetch, allowHosts: [from]});
+            assert.ok(Math.abs(width(b.svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${from}: ${width(b.svg)} px with "allowHosts" that leaves out ${to}`);
+            assert.match(warned.join('\n'), new RegExp(`E3689 .*${from}.*E20025 .*"${to.replace('.', '\\.')}"`));
+        }
     } finally { console.warn = warn; }
 });
 

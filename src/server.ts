@@ -264,8 +264,11 @@ function checkHost(hosts: string[] | undefined, url: string) {
     if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${show(url)} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
 }
 
-/** A `fetch` with a third argument: a limit of the bytes of the body (decoded) for this request, below "maxBytes" (#3689). */
-type CappedFetch = (input: Parameters<typeof fetch>[0], init?: RequestInit, cap?: number) => Promise<Response>;
+/**
+ * A `fetch` with a third argument: a limit of the bytes of the body (decoded) for this request, below "maxBytes" (#3689). A response
+ * that `limitedFetch` read has `urls`: the URL of the request, each URL of a redirect and the URL of the response, if `fetch` gave one.
+ */
+type CappedFetch = (input: Parameters<typeof fetch>[0], init?: RequestInit, cap?: number) => Promise<Response & {urls?: string[]}>;
 
 function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch {
     const total = o.timeout ?? 30000, each = o.requestTimeout ?? 10000, max = o.maxBytes ?? 0;
@@ -274,13 +277,14 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch 
     if (o.allowHosts && !(Array.isArray(o.allowHosts) && o.allowHosts.every(h => typeof h === 'string' && /^[^/:@\s]+$/.test(h))))
         throw new Error(`[map-jr-gl] E10025 server render: "allowHosts" is ${JSON.stringify(o.allowHosts)}. Pass a list of host names without a scheme, a port or a path, for example ["tiles.example.com"].`);
     const hosts = o.allowHosts?.map(h => h.toLowerCase());
-    const end = total ? Date.now() + total : Infinity, check = (url: string) => checkHost(hosts, url);
+    const end = total ? Date.now() + total : Infinity;
     return async (input, init, cap) => {
         // The smaller of "maxBytes" and the limit of the request.
         const limit = cap && (!max || cap < max) ? cap : max;
         if (!total && !each && !limit && !hosts) return fetchFn(input, init);
         let url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        const first = url, ac = new AbortController(), left = end - Date.now(), whole = left < (each || Infinity);
+        const first = url, ac = new AbortController(), left = end - Date.now(), whole = left < (each || Infinity), urls: string[] = [];
+        const check = (u: string) => { urls.push(u); checkHost(hosts, u); };
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<never>((_, reject) => {
             if (!whole && !each) return;
@@ -318,7 +322,7 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch 
                 if (limit && (size += value.length) > limit) { void reader.cancel(); throw large(); }
                 parts.push(value);
             }
-            return new Response(new Blob(parts as BlobPart[]), {status: res.status, statusText: res.statusText, headers: res.headers});
+            return Object.assign(new Response(new Blob(parts as BlobPart[]), {status: res.status, statusText: res.statusText, headers: res.headers}), {urls});
         };
         try { return await Promise.race([late, load()]); } finally { clearTimeout(timer); }
     };
@@ -387,13 +391,13 @@ let warnedProjection = false, warnedExtrusion = false;
 // The advances of the glyph files (#3689), by the "fetch" of the render and by URL, shared by the renders of the process on purpose:
 // a server renders many views of a few styles, and a glyph file does not change. The renders that pass the same "fetch" function
 // share a cache, and the renders without "fetch" share one (its key is `glyphCaches` itself); a render with another "fetch" reads
-// none of it, because that "fetch" can answer the same URL with another file (another tenant). A render reads no file of a host that
-// its "allowHosts" refuses. The cache holds no state of a map: only the files that loaded, so that a render reads no failure of
+// none of it, because that "fetch" can answer the same URL with another file (another tenant). Each file keeps the URLs of its request
+// (each redirect, and the URL of the response), and a render reads no file of which "allowHosts" refuses one. The cache holds no state of a map: only the files that loaded, so that a render reads no failure of
 // another render, and only their advances (at most 256 numbers each), not their bitmaps. Renders at the same time do not share a
 // request: each keeps its own "timeout" and "requestTimeout". At most GLYPH_FILES files for each "fetch" (about 1 MB); the file that
 // a render read least recently goes first, so that a style with many font stacks puts out the files of a style that is rendered often
 // only after GLYPH_FILES other files. A render requests at most GLYPH_FILES_RENDER files of GLYPH_BYTES each.
-const glyphCaches = new WeakMap<object, Map<string, number[]>>(), GLYPH_FILES = 512, GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
+const glyphCaches = new WeakMap<object, Map<string, [advances: number[], urls: string[]]>>(), GLYPH_FILES = 512, GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
 // The hosts of glyph files that warned E3689, each once per process (at most 100), and no state of a map.
 const warnedGlyphs = new Set<string>();
 // The options that warned E3184, each once per process (no state of a map).
@@ -899,14 +903,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const picked = new Map<string, string>();
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
-    const key = o.fetch ?? glyphCaches, glyphs = glyphCaches.get(key) ?? new Map<string, number[]>(), hosts = o.allowHosts?.map(h => h.toLowerCase());
+    const key = o.fetch ?? glyphCaches, glyphs = glyphCaches.get(key) ?? new Map<string, [number[], string[]]>(), hosts = o.allowHosts?.map(h => h.toLowerCase());
     glyphCaches.set(key, glyphs);
     // (A file that a render reads goes to the end of the cache, so the cache puts out the file that was read least recently.)
     const shaper = new NotingShaper(style.glyphs, url => {
-        try { checkHost(hosts, url); } catch { return; /* refused: no file of the cache */ }
         const one = glyphs.get(url);
-        if (one) { glyphs.delete(url); glyphs.set(url, one); }
-        return one;
+        try { for (const u of one?.[1] ?? []) checkHost(hosts, u); } catch { return; /* refused: no file of the cache */ }
+        if (one) { glyphs.delete(url); glyphs.set(url, one); return one[0]; }
     });
     if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
@@ -926,13 +929,15 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // (A glyph file is read up to 1 MB of its decoded bytes, and a smaller "maxBytes" holds; the files of the usual fonts are below
             // 100 KB. The reading stops at the limit. Each render makes its own request, within its own limits of time: a request that
             // another render waits for would keep the limits of that render, and a host could stall every render of the file with it.)
-            const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer()), advances: number[] = [];
+            const res = await request('glyphs')(url, undefined, GLYPH_BYTES), bytes = new Uint8Array(await res.arrayBuffer()), advances: number[] = [];
             // (Only the glyphs of the range of the file: the map reads no other. An advance above 255 px at 24 px makes the file a failure:
             // no font has one, and a label of such widths would take the placement seconds or more.)
             for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) {
                 if (!((advances[code & 255] = g[7] ?? 0) < 256)) throw Error(`the advance of a glyph is ${g[7]}, more than 255`);
             }
-            glyphs.delete(url); glyphs.set(url, f[2] = advances);
+            f[2] = advances;
+            // (A response that the request of the other color scheme of `renderFirstView` gave has no `urls`, and is not cached again.)
+            if (res.urls) { glyphs.delete(url); glyphs.set(url, [advances, res.urls]); }
             if (glyphs.size > GLYPH_FILES) glyphs.delete(glyphs.keys().next().value!);
             return 1;
         } catch (e) {
