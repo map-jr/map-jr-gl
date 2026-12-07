@@ -1,6 +1,7 @@
 // Runs the example pages of MapLibre GL JS (the pages of its documentation) two times: with MapLibre GL JS, and with
 // this library in its place. For each page it records the errors and how much the two images differ.
-//   node test/conformance/examples.mjs [out-dir] [--filter=<regex of the page name without .html>] [--write]      (--write puts the results in docs/ecosystem.md)
+//   node test/conformance/examples.mjs [out-dir] [--filter=<regex of the page name without .html>] [--write] [--fail=<regex of a URL>] [--abort=<regex of a URL>]      (--write puts the results in docs/ecosystem.md)
+//   --fail answers the requests whose URL matches with status 404, and --abort aborts them (to check that a failed request is recorded).
 //   --again uses the images and errors of the last run (to write the results again without a browser).
 //   --renderer=main gives each map of this library `renderer: 'main'` (custom layers need it); --write is then ignored.
 // The pages come from the checkout of maplibre/maplibre-gl-js at .cache/maplibre-gl-js, which the tool clones when it is
@@ -12,7 +13,7 @@ import {launch} from '../launch.mjs';
 import {examplesBlock} from './report.mjs';
 import {ensureCheckout} from './maplibre-checkout.mjs';
 
-const known = /^--(filter|renderer)=|^--(write|again)$/;
+const known = /^--(filter|renderer|fail|abort)=|^--(write|again)$/;
 const bad = process.argv.slice(2).filter(a => a.startsWith('-') && !known.test(a));
 if (bad.length) {
     const usage = readFileSync(import.meta.filename, 'utf8').split('\n').slice(2, 5).map(l => l.replace(/^\/\/ ?/, '')).join('\n');
@@ -24,6 +25,7 @@ const root = path.resolve(import.meta.dirname, '../..'), pages = path.join(ensur
 const out = process.argv.slice(2).find(a => !a.startsWith('--')) ?? path.join(root, '.cache/examples');
 const filter = new RegExp(process.argv.find(a => a.startsWith('--filter='))?.slice(9) ?? '');
 const renderer = process.argv.find(a => a.startsWith('--renderer='))?.slice(11);
+const failUrl = process.argv.find(a => a.startsWith('--fail='))?.slice(7), abortUrl = process.argv.find(a => a.startsWith('--abort='))?.slice(8);
 mkdirSync(out, {recursive: true});
 
 // One server for the two variants of each page. A page imports `../../dist/maplibre-gl-dev.mjs`; that import goes to
@@ -61,8 +63,16 @@ async function shoot(context, name, variant) {
     let wait;
     page.on('pageerror', e => errors.push(String(e.message).split('\n')[0]));
     page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR|favicon/.test(m.text())) errors.push(m.text().split('\n')[0]); });
+    // A request for data (not the page, its scripts and styles) that fails or is answered with status 400 or more is an
+    // error, because the image then shows a map without that data (#2274). A request that the page cancels itself
+    // (net::ERR_ABORTED, as when a map drops the tiles of a view that it has left) is not one, and neither is the icon.
+    const isData = r => !['document', 'script', 'stylesheet', 'font'].includes(r.resourceType()) && !/\/favicon\.ico$/.test(r.url());
+    page.on('requestfailed', r => { if (isData(r) && !/ERR_ABORTED/.test(r.failure()?.errorText ?? '')) errors.push(`request failed (${r.failure()?.errorText}): ${r.url().slice(0, 120)}`); });
+    page.on('response', r => { if (r.status() >= 400 && isData(r.request())) errors.push(`request answered ${r.status()}: ${r.url().slice(0, 120)}`); });
     const file = path.join(out, `${name}-${variant}.png`);
     try {
+        if (failUrl) await page.route(new RegExp(failUrl), r => r.fulfill({status: 404, headers: {'access-control-allow-origin': '*'}}));
+        if (abortUrl) await page.route(new RegExp(abortUrl), r => r.abort());
         // A page that asks random.org for numbers (add-live-realtime-data) gets the same numbers in both runs, so that
         // both images show the same place (#669).
         await page.route(/^https:\/\/(www\.)?random\.org\//, r => r.fulfill({status: 200, contentType: 'text/plain', headers: {'access-control-allow-origin': '*'}, body: '0.3141592654\n0.2718281828'}));
@@ -168,6 +178,9 @@ console.log(`${rows.length} example pages: ${count('works')} work, ${count('diff
 // (A page whose image was taken at a time limit says which map was still loading or moving: its image can be incomplete.)
 const late = r => [['MapLibre', r.theirs.wait], ['map-jr', r.ours.wait]].filter(([, w]) => w).map(([who, w]) => `(${who} still ${w}) `).join('');
 for (const r of rows.filter(r => r.state !== 'works')) console.log(`${r.state.padEnd(8)} ${r.name} ${r.diff ?? ''}${r.diff != null ? '% ' : ''}${r.cluster ? `(cluster ${r.cluster} px) ` : ''}${late(r)}${r.newErrors[0]?.slice(0, 140) ?? ''}`);
+// (A request that failed on both sides leaves the two images equal, so the page can still count as working: list it.)
+const isFailed = e => /^request (failed|answered)/.test(e);
+for (const r of rows) for (const [who, side] of [['MapLibre', r.theirs], ['map-jr', r.ours]]) for (const e of side.errors.filter(isFailed)) console.log(`failed   ${r.name} (${who}) ${e}`);
 
 if (process.argv.includes('--write') && !process.argv.some(a => a.startsWith('--filter=')) && !renderer) {
     const file = path.join(root, 'docs/ecosystem.md'), doc = readFileSync(file, 'utf8'), block = examplesBlock(rows, LIMIT, CLUSTER);
