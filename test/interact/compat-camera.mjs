@@ -904,12 +904,24 @@ export default async function compatCamera({page, mode}) {
             };
             return {ml: await run(ml), compat: await run(compat)};
         });
-        // (The flight dips more than one zoom level below its end. The linear fit moves 40 degrees at one zoom and does not dip.)
+        // Each fit ends where MapLibre GL JS ends. The flight and its duration are compared with the formula of `flyTo` in
+        // MapLibre GL JS (van Wijk and Nuij, with the curve 1.42 and the duration 1000 * S / speed), and not with the zoom
+        // and the time that its map shows: the lowest zoom of the frames of a loaded runner was up to 0.25 levels above the
+        // lowest zoom of the flight, because no frame fell at the middle (#3017). The flight reaches no zoom below the
+        // lowest of the formula, dips more than one zoom level below its end, and lasts its duration (less than twice
+        // that; the default speed 1.2 would take 3.3 times as long). The linear fit moves 40 degrees at one zoom, does not
+        // dip, and lasts the 500 ms of easeTo.
+        const flight = (() => {
+            const z0 = 5, z1 = m1235.ml.fly.end[2], w0 = 400, w1 = w0 / 2 ** (z1 - z0), u1 = 40 / 360 * 512 * 2 ** z0, rho = 1.42, rho2 = rho * rho;
+            const r = descent => { const b = (w1 * w1 - w0 * w0 + (descent ? -1 : 1) * rho2 * rho2 * u1 * u1) / (2 * (descent ? w1 : w0) * rho2 * u1); return Math.log(Math.sqrt(b * b + 1) - b); };
+            const r0 = r(false), S = (r(true) - r0) / rho;
+            return {low: z0 - Math.log2(Math.cosh(r0)), ms: 1000 * S / 4};
+        })();
+        const {fly, linear} = m1235.compat;
         check('[main] maplibre-compat: fitBounds flies with a duration from speed, and eases with linear, as in MapLibre GL JS (#1235)',
-            ['fly', 'linear'].every(k => {
-                const a = m1235.ml[k], b = m1235.compat[k];
-                return a.end.every((x, i) => Math.abs(x - b.end[i]) < 1e-4) && Math.abs(a.low - b.low) < 0.05 && b.ms > a.ms * 0.6 && b.ms < a.ms * 1.6;
-            }) && m1235.ml.fly.low < m1235.ml.fly.end[2] - 1 && m1235.ml.linear.low > m1235.ml.fly.end[2] - 0.01, JSON.stringify(m1235));
+            ['fly', 'linear'].every(k => m1235.ml[k].end.every((x, i) => Math.abs(x - m1235.compat[k].end[i]) < 1e-4))
+            && fly.low > flight.low - 0.01 && fly.low < fly.end[2] - 1 && fly.ms > flight.ms - 20 && fly.ms < flight.ms * 2
+            && linear.low > linear.end[2] - 0.01 && linear.ms > 480 && linear.ms < 1000, JSON.stringify({...m1235, flight}));
         // #565: isSourceLoaded(id) answers for one source and fires `error` for an id that the style does not have, and
         // isActive() of a handler is true during its gesture, as in MapLibre GL JS (served at /ml/).
         const m565 = {};

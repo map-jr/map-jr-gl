@@ -125,7 +125,7 @@ export default async function cooperativeGestures({page, mode}) {
             await new Promise(r => m.once('load', r));
             // (The hint comes with the code of cooperativeGestures, which loads on demand.)
             while (!el.querySelector('.map-jr-cooperative-gesture-screen')) await new Promise(r => setTimeout(r, 20));
-            const hint = el.querySelector('.map-jr-cooperative-gesture-screen'), c = window.coopTouch = {shown: 0, prevented: 0, view: () => ({lat: m.getCenter().lat, pitch: m.getPitch()}), remove: () => { m.remove(); el.remove(); }};
+            const hint = el.querySelector('.map-jr-cooperative-gesture-screen'), c = window.coopTouch = {shown: 0, prevented: 0, canvas: m.getCanvas(), view: () => ({lat: m.getCenter().lat, pitch: m.getPitch()}), remove: () => { m.remove(); el.remove(); }};
             m.on('cooperativegestureprevented', () => c.prevented++);
             new MutationObserver(() => { if (hint.style.opacity === '1') c.shown++; }).observe(hint, {attributes: true});
             const r = el.getBoundingClientRect();
@@ -140,16 +140,23 @@ export default async function cooperativeGestures({page, mode}) {
         await touch('touchEnd');
         await page.waitForTimeout(500);
         const parallel = await page.evaluate(() => window.coopTouch.view());
-        // One finger first, which moves 5 pixels before the second comes; the second lifts first, and the first moves on.
-        await touch('touchStart', [{id: 0, x: at.x + 250, y: at.y + 300}]);
-        await touch('touchMove', [{id: 0, x: at.x + 250, y: at.y + 295}]);
-        await touch('touchStart', [{id: 0, x: at.x + 250, y: at.y + 295}, two(0)[1]]);
-        for (let i = 1; i <= 10; i++) { await touch('touchMove', two(i)); await page.waitForTimeout(16); }
-        await touch('touchMove', [two(10)[0]]);
-        for (let i = 1; i <= 3; i++) { await touch('touchMove', [{...two(10)[0], y: two(10)[0].y - i * 5}]); await page.waitForTimeout(16); }
-        await touch('touchEnd');
-        await page.waitForTimeout(500);
         await cdp.detach();
+        // One finger first, which moves 5 pixels before the second comes; the second lifts first, and the first moves on.
+        // (The map waits 150 ms from the first finger for a second one, by the clock of the page. Through CDP the first
+        // three events took three round trips, which on a loaded runner were more than 150 ms, and then the hint was right
+        // (#1844, #3017). The fingers are touch pointers of the page here: the first three events come in one task, and
+        // each later move in an animation frame.)
+        await page.evaluate(async at => {
+            const c = window.coopTouch.canvas, frame = () => new Promise(r => requestAnimationFrame(r));
+            const two = i => [{id: 0, x: at.x + 250, y: at.y + 300 - i * 6}, {id: 1, x: at.x + 350, y: at.y + 310 - i * 6}];
+            const send = (type, p) => c.dispatchEvent(new PointerEvent(type, {pointerId: 50 + p.id, pointerType: 'touch', isPrimary: p.id === 0, clientX: p.x, clientY: p.y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true}));
+            send('pointerdown', two(0)[0]); send('pointermove', {...two(0)[0], y: at.y + 295}); send('pointerdown', two(0)[1]);
+            for (let i = 1; i <= 10; i++) { await frame(); for (const p of two(i)) send('pointermove', p); }
+            send('pointerup', two(10)[1]);
+            for (let i = 1; i <= 3; i++) { await frame(); send('pointermove', {...two(10)[0], y: two(10)[0].y - i * 5}); }
+            send('pointerup', {...two(10)[0], y: two(10)[0].y - 15});
+        }, at);
+        await page.waitForTimeout(500);
         const after = await page.evaluate(() => { const c = window.coopTouch, v = c.view(); c.remove(); window.coopTouch = undefined; return {...v, shown: c.shown, prevented: c.prevented}; });
         check(coopTouch, parallel.lat < -1 && Math.abs(parallel.pitch - 30) < 0.5 && after.lat < parallel.lat - 1 && Math.abs(after.pitch - 30) < 0.5 && after.shown === 0 && after.prevented === 0, JSON.stringify({parallel, after}));
     }
