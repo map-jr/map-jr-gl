@@ -2,8 +2,8 @@
 //   node scripts/agents/prs.mjs           one line for each open pull request and one for main, then exits
 //   node scripts/agents/prs.mjs --watch   the same lines once, and then one line each time the CI run of a head (or
 //                                          the CI run of a push to main) finishes; it runs until it is stopped
-// A head is green only when the latest run of the workflow `CI` for it has the jobs that gate a merge (`checks`,
-// `render` and the `browser-*` jobs, or their skip) and each of its jobs has passed or was skipped. The summary job
+// A head is green only when the latest run of the workflow `CI` for it has the jobs that a pull request runs (`checks`
+// and `nuxt`; the `browser-*` jobs and `render` run in the merge queue, #3558) and each of its jobs has passed or was skipped. The summary job
 // `browser` does not count (#1602), and other workflows (`Docs site`) never make a head green (#2052).
 // A line reads "#525 ci/519-browser-jobs 1a2b3c4d green", "... failed: browser-host-main", "... CI pending (3 of 6
 // jobs done)" or "... CI pending (no run yet)". In --watch, a head that still has no CI run after 5 minutes gets one
@@ -33,8 +33,9 @@ const api = path => {
     }
 };
 const ok = new Set(['success', 'skipped', 'neutral']), summary = 'browser';
-// The jobs of CI that gate a merge (CLAUDE.md, "Branches, pull requests and merging"); `browser-` is a prefix.
-const gates = ['checks', 'browser-', 'render'];
+// The jobs that a pull request runs (#3558). The browser jobs and `render` run in the merge queue, where a pull
+// request that is green here is tested again with every job.
+const gates = ['checks', 'nuxt'];
 
 /**
  * The state of the CI run of a pull request head: pending, green or failed (with the names of the jobs). `api(path)`

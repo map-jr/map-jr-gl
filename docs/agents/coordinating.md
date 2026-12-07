@@ -263,8 +263,10 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 
 - **Merge through the merge queue of `main`** (since 2026-11-28, #2579). The ruleset `main` has a queue that takes
   groups of 1 to 4 pull requests, builds 3 entries at once, waits 5 minutes to fill a group, times out after 120 minutes
-  and merges with squash. The queue runs `CI` on `main` with the pull requests ahead of it, and merges a group when
-  `checks`, `browser` and `render` pass on it. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs (#3213), so the queue run is the
+  and merges with squash. A pull request runs only `changes`, `checks` and `nuxt` (#3558); `browser` and `render` are
+  skipped on it and count as passed. The queue runs `CI` on `main` with the pull requests ahead of it, and merges a
+  group when `checks`, `browser` and `render` pass on it. After #3558 merges, the owner raises `max_entries_to_build`
+  from 3 to 5. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs (#3213), so the queue run is the
   evidence for the browser and render jobs of a commit.
 - **To merge, turn on auto-merge** once the worker's last push is in and you have read the source diff at that head
   (the tool `enable_pr_auto_merge` of the GitHub MCP server; `gh` cannot, because GraphQL is blocked in a cloud
@@ -325,7 +327,7 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 - **`prs.mjs` can call a head green when only the check `site` has run,** right after `update-branch` and before the
   jobs of `CI` are queued (#2083 on 2026-11-25). Before a merge, list the checks of the head
   (`gh api repos/map-jr/map-jr-gl/commits/<sha>/check-runs -q '.check_runs[] | "\(.name)=\(.conclusion)"'`) and see
-  `checks`, the four `browser-*` jobs and `render` among them.
+  `checks` and `nuxt` among them (the browser jobs and `render` run in the queue, #3558).
 - **A run of merges cancels CI on `main`,** because each push cancels the run before it. The run of the merge group
   has every job and is the evidence for a commit of the queue, so no pause is needed between merges.
 - **The `Browsers` workflow keeps one waiting run for each group,** and a newer run in the group replaces the waiting

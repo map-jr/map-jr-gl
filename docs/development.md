@@ -714,18 +714,15 @@ and its name in `areas` or `after`.
 | `pages-terrain.mjs` | After the renderers, on pages of their own: 3D terrain (the camera over a plateau, `getBounds`, buildings on slopes, `idle` and the pictures of the ground) |
 | `pages-restart.mjs` | After the renderers, on pages of their own: a restart after a lost context, `refreshExpiredTiles`, the server-rendered SVG |
 
-The four browser jobs run only in the merge queue (`merge_group`), not on a pull request (#2902) and not on a push to
-`main` (#3213). Run the suites that your change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`).
-A pull request runs `render` only when it needs it. The job `changes` reads the changed files:
+The four browser jobs and `render` run only in the merge queue (`merge_group`), not on a pull request (#2902, #3558)
+and not on a push to `main` (#3213). A pull request runs `changes`, `checks` and `nuxt`. Run the suites that your
+change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`), and the render tests of the
+groups that it touches (`node test/conformance/render.mjs --filter='<regex>'`).
 
-- The browser jobs are skipped on every pull request.
-- `render` runs only when a file that the built files or the render tests are made from changed: `src/`, `build.mjs`,
-  `package.json`, `pnpm-lock.yaml`, `tsconfig*.json`, `scripts/private-names.mjs`, `test/conformance/render*` or
-  `.github/workflows/ci.yml`.
-
-A skipped job counts as passed for a required check. The job `browser` runs always and passes when the browser jobs
-were skipped. A group of the merge queue runs all of the jobs. A push to `main` runs `checks` and `nuxt` and skips the browser and render jobs, because the squash merge puts on
-`main` the tree that the merge group tested with every job.
+The jobs `browser-*`, `browser` and `render` still exist on a pull request, and the `if:` of each skips them. A
+skipped job counts as passed for a required check, so a pull request can enter the queue, and the jobs stay required.
+The queue run is the evidence for the browser and render jobs. A push to `main` runs `checks` and `nuxt` and skips
+the browser and render jobs, because the squash merge puts on `main` the tree that the merge group tested.
 
 `pnpm test:consistency` (`scripts/check-consistency.mjs`) fails when a field of the description has no Vue prop or no
 documentation, when a field, a member, an export or an event of the main API is not in its page of `docs/reference/`,
