@@ -1022,14 +1022,16 @@ export function svgParts(s: SVGScene): SVGParts {
                     // shows), so a tile has as few cells as the view allows (#3347): a cell is halved, across the side whose halves
                     // fit better, until each point of a grid of 8 by 8 steps in it is within `FIT` px of its place. The halving
                     // stops at a quarter of the tile on each side, so a cell of that size can be farther off (up to 15 px at pitch 60,
-                    // measured; the cells of 4 by 4 were up to 26 px). A cell off the screen is left out. A cell of that size that
-                    // reaches past the near plane is halved further until each part is in front of it, which is drawn, or is 8 px
-                    // across at the scale of the center of the view (`fine`), which is left out. (The near plane is below the bottom
-                    // of the view at each pitch, by about 30 px of the ground at pitch 85. An overzoomed tile, whose cells are screens
-                    // wide, drew nothing near the camera when such a cell was left out; #3677.) A part is at least 1/16384 of the tile
-                    // on a side, because it draws the image of the whole tile at the scale of the tile over the part, and Takumi
-                    // stopped the process at a scale of 65,536 (measured). With 3D terrain and on the globe a tile has 8 by 8 cells or more,
-                    // and a cell that reaches past the near plane is cut in four in the same way.
+                    // measured; the cells of 4 by 4 were up to 26 px). A tile of a layer whose finest tile is more than 1024 px wide at the
+                    // scale of the center of the view (`deep`: past the `maxzoom` of its source) is halved further, across the longer side, until each cell fits
+                    // or is 8 px across at that scale (`fine`): its cells of a quarter of the tile are screens wide and were drawn
+                    // tens to hundreds of px from their place (#3683). A cell off the screen is left out. A cell that reaches past the
+                    // near plane is halved in the same way until each part is in front of it, which is drawn, or is `fine`, which is
+                    // left out. (The near plane is below the bottom of the view at each pitch, by about 30 px of the ground at pitch
+                    // 85; #3677.) A cell is at least 1/16384 of the tile on a side, because it draws the image of the whole tile at the
+                    // scale of the tile over the cell, and Takumi stopped the process at a scale of 65,536 (measured). A tile is halved at most
+                    // 1024 times, because the view and the tiles come from other parties. With 3D terrain and on the globe a tile has
+                    // 8 by 8 cells or more, and a cell that reaches past the near plane is cut in four in the same way.
                     // On the globe a tile is drawn in triangles as on 3D terrain, in cells of at most 1/16 of the world, and a
                     // corner that the horizon hides goes to the nearest point of the horizon (#3216). A cell is also at most 128 px
                     // across, down to the grid of the map (32 cells a side of a tile, `globeMesh`): the tile of a raster source
@@ -1043,14 +1045,17 @@ export function svgParts(s: SVGScene): SVGParts {
                     // show as a line along the edges of the tiles (#2569). So the image reaches a pixel past the right and the bottom
                     // edge at the smallest scale of the last step of the grid on that side (at most a quarter of the tile).
                     // (The step is measured across the edge: `across(o, e, f)` is how far `f` is from the line through `o` and `e`.)
-                    const [px, py] = [0, 1].map(d => {
+                    // A `deep` tile, of a layer whose finest tile is more than 1024 px wide at the scale of the center of the view
+                    // (past the `maxzoom` of its source), has no such stretch: near the camera it moved the image by up to a quarter of the tile (#3683). Its cells at
+                    // the edge stretch their image instead (see below).
+                    const deep = tr.worldSize / 2 ** Math.max(...s.items.get(key)!.map(t => t.id.z)) > 1024, [px, py] = [0, 1].map(d => {
                         let s = Infinity;
-                        if (!tri && pad) for (let l = 0; l < 8; l++) {
+                        if (!tri && !deep && pad) for (let l = 0; l < 8; l++) {
                             const o = d ? p(l, 8) : p(8, l), e = d ? p(l + 1, 8) : p(8, l + 1), f = d ? p(l, 7) : p(7, l);
                             if (o[2] >= near && e[2] >= near && f[2] >= near) s = Math.min(s, across(o, e, f));
                         }
                         const u = (d ? y1 - y0 : x1 - x0) / Q;
-                        return s === Infinity ? pad : Math.min(u / 4, u / 8 / s);
+                        return deep ? 0 : s === Infinity ? pad : Math.min(u / 4, u / 8 / s);
                     });
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
                     defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img(px, py));
@@ -1069,33 +1074,43 @@ export function svgParts(s: SVGScene): SVGParts {
                             }
                             return most;
                         };
-                        const draw = (i: number, j: number, nx: number, ny: number): void => {
-                            const q = [p(i, j), p(i + nx, j), p(i, j + ny), p(i + nx, j + ny)], [a, b, c, d] = q;
-                            if (off(q)) return;
-                            // (`lo`: the smallest side, in steps of the grid: 2, or `fine` for a cell of at most 2 by 2 steps that reaches
-                            // past the near plane. A part of such a cell that does not reach past it is drawn as it is.)
-                            const err = miss(i, j, nx, ny), lo = err === Infinity && nx * ny < 5 ? fine : 2;
-                            if (err > FIT && (nx > lo || ny > lo)) {
-                                // The cell is halved across the side whose halves fit better (or the longer side, past the near plane).
-                                const across = nx > lo && (ny <= lo || (lo < 2 ? nx >= ny : Math.max(miss(i, j, nx / 2, ny), miss(i + nx / 2, j, nx / 2, ny)) <= Math.max(miss(i, j, nx, ny / 2), miss(i, j + ny / 2, nx, ny / 2))));
-                                if (across) { draw(i, j, nx / 2, ny); draw(i + nx / 2, j, nx / 2, ny); } else { draw(i, j, nx, ny / 2); draw(i, j + ny / 2, nx, ny / 2); }
-                                return;
-                            }
-                            if (err === Infinity) return;
+                        // The cells of the tile, each `[err, i, j, nx, ny]` (`err`: its `miss`). The cell farthest off that can be
+                        // halved is halved first, at most 1024 times (`left`), so that the halvings go where they help most. A cell that
+                        // could still be halved when they end is left out, not drawn in the wrong place, and so is a cell of a `deep`
+                        // tile that is more than `4 * FIT` px off at the smallest size.
+                        // (`lo`: the smallest side, in steps of the grid: 2, or `fine` for a cell of at most 2 by 2 steps of a `deep`
+                        // tile or one that reaches past the near plane.)
+                        const all: number[][] = [], lo = (c: number[]) => c[3] * c[4] < 5 && (deep || c[0] === Infinity) ? fine : 2, more = (c: number[]) => c[0] > FIT && (c[3] > lo(c) || c[4] > lo(c));
+                        const add = (i: number, j: number, nx: number, ny: number) => off([p(i, j), p(i + nx, j), p(i, j + ny), p(i + nx, j + ny)]) ? [] : [[miss(i, j, nx, ny), i, j, nx, ny]];
+                        all.push(...add(0, 0, 8, 8));
+                        for (let left = 1024; left--;) {
+                            let at = -1;
+                            all.forEach((c, k) => { if (more(c) && (at < 0 || c[0] > all[at][0])) at = k; });
+                            if (at < 0) break;
+                            const c = all[at], [, i, j, nx, ny] = c, l = lo(c);
+                            // The cell is halved across the side whose halves fit better (or the longer side, below 2 by 2 steps). The halves
+                            // take its place in the list, so that the cells are drawn in the order of the halving.
+                            if (nx > l && (ny <= l || (l < 2 ? nx >= ny : Math.max(miss(i, j, nx / 2, ny), miss(i + nx / 2, j, nx / 2, ny)) <= Math.max(miss(i, j, nx, ny / 2), miss(i, j + ny / 2, nx, ny / 2))))) all.splice(at, 1, ...add(i, j, nx / 2, ny), ...add(i + nx / 2, j, nx / 2, ny)); else all.splice(at, 1, ...add(i, j, nx, ny / 2), ...add(i, j + ny / 2, nx, ny / 2));
+                        }
+                        for (const c of all) {
+                            const [err, i, j, nx, ny] = c, [a, b, cc, d] = [p(i, j), p(i + nx, j), p(i, j + ny), p(i + nx, j + ny)];
+                            if (err === Infinity || more(c) || deep && err > 4 * FIT) continue;
                             const u = x0 + i * (x1 - x0) / 8, v = y0 + j * (y1 - y0) / 8, cw = nx * (x1 - x0) / 8, ch = ny * (y1 - y0) / 8;
-                            // The clips of the triangles reach past the cell by at least a pixel on the screen (`EDGES`), for the reason of
-                            // `px` above.
-                            const side = Math.min(across(a, b, c), across(a, c, b), across(d, c, b), across(d, b, c)), lv = pad ? EDGES.findIndex(e => e * side >= 1) : 0;
-                            const tier = lv < 0 ? EDGES.length - 1 : lv;
+                            // A raster tile reaches a pixel under its neighbors on the screen, so that no line of the background shows
+                            // between them: the clips of the triangles reach past the cell by at least a pixel (`EDGES`), for the reason
+                            // of `px` above. In a `deep` tile, a cell at the right or the bottom edge of the tile instead stretches its
+                            // image by `sx` or `sy` until it reaches a pixel past that edge. (`wide` and `tall` are the smallest width
+                            // and height of the cell on the screen.)
+                            const wide = Math.min(across(a, cc, b), across(d, b, cc)), tall = Math.min(across(a, b, cc), across(d, cc, b)), lv = pad ? EDGES.findIndex(e => e * Math.min(wide, tall) >= 1) : 0;
+                            const tier = lv < 0 ? EDGES.length - 1 : lv, sx = (deep && pad && i + nx > 7 ? 1 + 1 / Math.max(2, wide) : 1) / cw, sy = (deep && pad && j + ny > 7 ? 1 + 1 / Math.max(2, tall) : 1) / ch;
                             tiers.add(tier);
-                            const put = `<use href="#${id}" transform="matrix(${+(Q / cw).toFixed(7)} 0 0 ${+(Q / ch).toFixed(7)} ${+(-u / cw).toFixed(5)} ${+(-v / ch).toFixed(5)})"/>`;
-                            for (const [k, o, x, y] of [[0, a, b, c], [1, d, c, b]] as const) {
+                            const put = `<use href="#${id}" transform="matrix(${+(Q * sx).toFixed(7)} 0 0 ${+(Q * sy).toFixed(7)} ${+(-u * sx).toFixed(5)} ${+(-v * sy).toFixed(5)})"/>`;
+                            for (const [k, o, x, y] of [[0, a, b, cc], [1, d, cc, b]] as const) {
                                 const t = [x[0] - o[0], x[1] - o[1], y[0] - o[0], y[1] - o[1], o[0], o[1]];
                                 if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }
                                 cells += `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k}${tier || ''})">${put}</g>`;
                             }
-                        };
-                        draw(0, 0, 8, 8);
+                        }
                     } else {
                         // A cell `f` of the size of a cell of the grid, at `u`, `v` (tile units). (A part of a cell has the image at the scale `1 / f`.)
                         const part = (u: number, v: number, f: number): void => {
