@@ -67,7 +67,7 @@ export async function decodePixels(bytes: Uint8Array | ImageBitmap, decode?: Ima
     // (An `ImageBitmap` is the answer of a custom protocol, which is on a page: a server has none.)
     const given = !('length' in bytes);
     if (decode && !given) return decode(bytes);
-    if (typeof createImageBitmap === 'undefined' || typeof OffscreenCanvas === 'undefined') throw new Error('Elevation tiles need a browser or decodeImage');
+    if (typeof createImageBitmap === 'undefined' || typeof OffscreenCanvas === 'undefined') throw Object.assign(new Error('Elevation tiles need a browser or decodeImage'), {final: true}); // (The same on every request: the engine does not ask again, see `finalFailure`, #3014.)
     const image = given ? bytes : await createImageBitmap(new Blob([bytes as BlobPart]), {premultiplyAlpha: 'none', colorSpaceConversion: 'none'});
     const {width, height} = image; // read before close(), which zeroes them
     // Heights are in the color channels, so pixels must be exact: see `imagePixels`.

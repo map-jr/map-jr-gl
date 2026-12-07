@@ -14,9 +14,11 @@ const PI = Math.PI, clamp = (v: number, lo: number, hi: number) => v < lo ? lo :
  * The pixels (RGBA, premultiplied, 0 to 1) of the `hillshade` layer `L` on the elevation tile `z/y` (`w` by `h` RGBA pixels in
  * `px`), at the zoom `zoom` and the bearing `bearing` (degrees) of the view. `around(dx, dy)` gives the pixels of the neighbor
  * tile at (dx, dy) of the same size, when it is loaded. With a margin `m`, the result has `m` more pixels on each side, shaded from
- * the neighbors, and is `w + 2m` by `h + 2m`.
+ * the neighbors, and is `w + 2m` by `h + 2m`. With `crop` (`[i, j, cw, ch]`, in pixels of the tile) only that part is shaded and
+ * the result is `cw + 2m` by `ch + 2m`, with the pixels that the whole tile has there (#3568).
  */
-export function shadeTile(L: CompiledLayer, zoom: number, bearing: number, P: Proj, z: number, y: number, w: number, h: number, px: Uint8Array, encoding: DemEncoding, around?: (dx: number, dy: number) => Uint8Array | undefined, margin = 0): Float32Array {
+export function shadeTile(L: CompiledLayer, zoom: number, bearing: number, P: Proj, z: number, y: number, w: number, h: number, px: Uint8Array, encoding: DemEncoding, around?: (dx: number, dy: number) => Uint8Array | undefined, margin = 0, crop?: number[]): Float32Array {
+    const [ci, cj, cw, ch] = crop ?? [0, 0, w, h];
     const e = new Float32Array(w * h);
     for (let k = 0; k < w * h; k++) e[k] = decodeElevation(px, k * 4, encoding);
     // A pixel past the edge is that of the neighbor tile, as in MapLibre GL JS (its `backfillBorder`), so that the slopes at the
@@ -34,10 +36,10 @@ export function shadeTile(L: CompiledLayer, zoom: number, bearing: number, P: Pr
     const sh = lt.shadow, hi = lt.highlight, o = [0, 0, 0, 0];
     // The slope is kept in 8 bits, as in the texture of the map (flat ground is 128/255).
     const byte = (v: number) => (Math.round(clamp(v / 8 + 128 / 255, 0, 1) * 255) - 128) / 255 * 8;
-    const out = new Float32Array((w + 2 * margin) * (h + 2 * margin) * 4);
-    for (let j = -margin; j < h + margin; j++) {
+    const ow = cw + 2 * margin, out = new Float32Array(ow * (ch + 2 * margin) * 4);
+    for (let j = cj - margin; j < cj + ch + margin; j++) {
         const cos = Math.cos((top - bottom) * (1 - (j + 0.5) / h) * PI / 180 + bottom * PI / 180);
-        for (let i = -margin; i < w + margin; i++) {
+        for (let i = ci - margin; i < ci + cw + margin; i++) {
             const a = at(i - 1, j - 1), b = at(i, j - 1), c = at(i + 1, j - 1), d = at(i - 1, j), f = at(i + 1, j), g = at(i - 1, j + 1), hh = at(i, j + 1), ii = at(i + 1, j + 1);
             let dx = byte(((c + f + f + ii) - (a + d + d + g)) * scale) / cos, dy = byte(((g + hh + hh + ii) - (a + b + b + c)) * scale) / cos;
             const aspect = dx !== 0 ? Math.atan2(dy, -dx) : PI / 2 * (dy > 0 ? 1 : -1), x = (aspect + lt.sun[0]) / PI + 1.5;
@@ -60,7 +62,7 @@ export function shadeTile(L: CompiledLayer, zoom: number, bearing: number, P: Pr
                 const scaled = k !== 0.5 ? (base ** slope - 1) / (base ** (PI / 2) - 1) * PI / 2 : slope, sa = (sh[3] + (hi[3] - sh[3]) * shade) * Math.sin(scaled) * fade;
                 for (let m = 0; m < 4; m++) o[m] = accent[m] * (1 - Math.cos(scaled)) * fade * (1 - sa) + (sh[m] + (hi[m] - sh[m]) * shade) * Math.sin(scaled) * fade;
             }
-            const alpha = clamp(o[3], 0, 1), q = ((j + margin) * (w + 2 * margin) + i + margin) * 4;
+            const alpha = clamp(o[3], 0, 1), q = ((j - cj + margin) * ow + i - ci + margin) * 4;
             for (let m = 0; m < 3; m++) out[q + m] = clamp(o[m], 0, alpha);
             out[q + 3] = alpha;
         }

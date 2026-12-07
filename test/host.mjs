@@ -527,30 +527,48 @@ for (const renderer of renderers) {
             && order.inserted.order === 'o-c,o-b,o-a' && order.inserted.top === 'o-a' && order.loads === 0 && order.gone === '', JSON.stringify(order));
         // A new order of the layers of the style object changes only the draw order: no tile is built or loaded again (#961).
         const reorder = await page.evaluate(async renderer => {
-            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), steps = {}, style = t.style;
+            const t = window.t, wait = ms => new Promise(r => setTimeout(r, ms)), style = t.style;
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:900px;height:600px'}));
             const spec = {style, initialView: {center: [-74.0065, 40.7085], zoom: 14.3}, renderer, attribution: false};
             const host = t.lib.createMap(el, spec), map = host._map;
-            const idle = async () => { await wait(100); for (let i = 0; i < 200 && !host.state.get().idle; i++) await wait(50); };
-            await idle(); await wait(500); await idle();
+            // The report is on from the start, so that the check knows each tile that is on its way. The overview tiles
+            // (three levels above the view) are requested after the first `idle` and load while the map stays idle (#326,
+            // #360): under load they came after the reorder and counted as its work (#3589). `settled` waits until the
+            // map is idle, the overview has been requested, and no requested tile is still on its way.
+            let steps = {};
+            const pending = new Set(), keys = e => [].concat(e.key), z = key => +key.slice(key.lastIndexOf('|') + 1).split('/')[0];
+            let overview = false;
+            map._tileReport(true);
+            map.on('tile', e => {
+                if (e.kind === 'frame') return;
+                steps[e.kind] = (steps[e.kind] ?? 0) + 1;
+                for (const key of keys(e)) {
+                    if (e.kind === 'req') { pending.add(key); if (z(key) < Math.floor(map.getZoom())) overview = true; } else if (e.kind !== 'ans') pending.delete(key);
+                }
+            });
+            const settled = async (more = () => true) => {
+                for (let i = 0; i < 600; i++) { if (host.state.get().idle && overview && !pending.size && more()) return true; await wait(50); }
+                return false;
+            };
+            const ready = await settled(); await wait(300);
             const layers = style.layers, fill = layers.findIndex(l => l.type === 'fill'), last = layers.findLastIndex(l => l.type !== 'symbol');
             const moved = layers.filter((_, i) => i !== fill);
             moved.splice(moved.indexOf(layers[last]) + 1, 0, layers[fill]);
-            map._tileReport(true);
-            map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+            steps = {};
             host.update({...spec, style: {...style, layers: moved}});
-            await wait(300); await idle();
+            await wait(300); await settled();
             const order = map.getStyle().layers.map(l => l.id).indexOf(layers[fill].id) === last;
             // (A positive control: a zoom out after the reorder loads new tiles, so the map must report `req`. Without it
-            // the check passes on an empty report, as it did on the shared map of the suite; #976.)
+            // the check passes on an empty report, as it did on the shared map of the suite; #976. The wait is for those
+            // requests, which a loaded page sends later than the next look at the state.)
             const after = {...steps};
-            host.moveTo({zoom: 12.3, duration: 0}); await idle();
+            host.moveTo({zoom: 12.3, duration: 0}); await settled(() => (steps.req ?? 0) > (after.req ?? 0));
             const control = (steps.req ?? 0) - (after.req ?? 0);
             host.destroy(); el.remove();
-            return {fill: fill >= 0 && fill < last, order, steps: after, control};
+            return {fill: fill >= 0 && fill < last, ready, order, steps: after, control};
         }, renderer);
         check(`[${renderer}] update with a new order of the layers of the style object builds no tile again (#961)`,
-            reorder.fill && reorder.order && !reorder.steps.rebuild && !reorder.steps.req && !reorder.steps.drop && reorder.control > 0, JSON.stringify(reorder));
+            reorder.fill && reorder.ready && reorder.order && !reorder.steps.rebuild && !reorder.steps.req && !reorder.steps.drop && reorder.control > 0, JSON.stringify(reorder));
         // A changed minzoom of a layer of `layers` and of a layer of the style object: the map changes the zoom range in
         // place, loads no style, and draws the layer only at the new zooms (#871).
         const range = await page.evaluate(async () => {
@@ -2431,6 +2449,46 @@ for (const renderer of renderers) {
             fallback['not-in-the-style'] === '#0af' && fallback.gone === '#a0f', JSON.stringify(fallback));
         check(`[${renderer}] coalesce of images with a template with params second requests the image of the style from a URL first and draws it, and draws the template when that image does not load (#2827)`,
             fallback['drop+template'] === '#0f0' && fallback['gone+template'] === '#f60' && requested.includes('/test-2827/drop.png'), JSON.stringify({fallback, requested}));
+        // (One request for each style that names an image: the style that replaced one asks for nothing that the old one named, #3290.)
+        check(`[${renderer}] each style that names an image of metadata["map-jr:images"] requests it once, and a style that replaces it requests nothing for the old one (#3290)`,
+            requested.join() === '/test-2827/gone.png,/test-2827/drop.png,/test-2827/gone.png', JSON.stringify(requested));
+        // #3290: a style that replaces another one asks for no image of the style before. The page is blocked for 250 ms after each
+        // change, so that what the engine asks for under the old style arrives after the change: `styleimagemissing` of the old
+        // style must not fire for the new one, which names no such image.
+        const stale = await page.evaluate(async () => {
+            const t = window.t, ghosts = [], off = t.host.listen('styleimagemissing', e => e.id === 'ghost-3290' && ghosts.push(e.id));
+            let after = 0;
+            for (let i = 0; i < 6; i++) {
+                const c = t.host.unproject({x: 450, y: 300}), spot = (image, n) => t.host.update(t.spec = {...t.spec, style: {...t.style, metadata: {...t.style.metadata, n},
+                    sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                    layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': image, 'icon-allow-overlap': true}}]}});
+                spot(['image', 'ghost-3290'], 2 * i);
+                await new Promise(r => setTimeout(r, 20 + i * 25));
+                spot('plate-3290', 2 * i + 1);
+                const end = performance.now() + 250, before = ghosts.length;
+                while (performance.now() < end);
+                await new Promise(r => setTimeout(r, 400));
+                after += ghosts.length - before;
+            }
+            off();
+            t.host.update(t.spec = {...t.spec, style: t.style});
+            return {after, all: ghosts.length};
+        });
+        check(`[${renderer}] a style that replaces another one does not ask for the images that the old style named (#3290)`, stale.after === 0, JSON.stringify(stale));
+        // #3290: after a style that fails to load, the map keeps its style and still asks for the images that this style names.
+        const kept = await page.evaluate(async () => {
+            const t = window.t, ids = [], off = t.host.listen('styleimagemissing', e => ids.push(e.id));
+            t.host.update(t.spec = {...t.spec, style: '/test-3290/no-such-style.json'});
+            await new Promise(r => setTimeout(r, 600));
+            const c = t.host.unproject({x: 450, y: 300});
+            t.host.update(t.spec = {...t.spec, style: {...t.style, sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'kept-3290', 'icon-allow-overlap': true}}]}});
+            await new Promise(r => setTimeout(r, 1500));
+            off();
+            t.host.update(t.spec = {...t.spec, style: t.style});
+            return ids;
+        });
+        check(`[${renderer}] after a style that fails to load, the map still asks for the images of the style that it keeps (#3290)`, kept.includes('kept-3290'), JSON.stringify(kept));
         // #3109: the template is drawn while the image of the style is held back. The image is released after the template
         // shows, and the icon must change to it (an icon buffer that drew a later name of a `coalesce` waits for the earlier ones).
         let release;

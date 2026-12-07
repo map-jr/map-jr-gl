@@ -1,5 +1,5 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, demLevel, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
 import {encodePNG, shadeTile, tileImage} from './server/hillshade.ts';
@@ -607,9 +607,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const pictures: SVGScene['pictures'] = new Map();
     const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
     const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
-    // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those of
-    // the map (one level less detailed than the map, see `viewCover` of the engine), and the center is on the ground unless
-    // `centerElevation` gives it a height. The tiles are chosen again once the center has its height, as the map does in
+    // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those that
+    // the mesh of each ground tile of the map reads (`demLevel`, as `demFirst` of the engine requests them), and the center is on
+    // the ground at the level that the camera of the map reads (`demZoom` of the engine; #3586) unless `centerElevation` gives
+    // it a height. The tiles are chosen again once the center has its height, as the map does in
     // its next frame. The tiles of both passes count against one "maxTiles". A tile that fails draws its ground at sea
     // level, as in the map, with one warning for each render.
     const terrain = style.terrain, dem = terrain && terrain.exaggeration > 0 && style.sources[terrain.source];
@@ -620,23 +621,40 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const grids = new Map<string, Float32Array>(), k = terrain.exaggeration, tried = new Set<string>();
         let lo = Infinity, hi = -Infinity, failed = false;
         for (let pass = 0; pass < 2; pass++) {
-            const fresh = cover(terrain.source, dem.minzoom, dem.maxzoom, dem.tileSize * 2).filter(id => !tried.has(id.key) && tried.add(id.key));
-            if (tried.size > tr.maxTiles) throw tooMany(terrain.source);
-            await Promise.all(fresh.map(async id => {
-                const url = tileURL(dem, id.z, id.x, id.y, 1);
-                try {
-                    const t = await demTile(url, dem.encoding!);
-                    if (t) { grids.set(id.key, t.grid); lo = Math.min(lo, t.lo); hi = Math.max(hi, t.hi); }
-                } catch (e) {
-                    // E3212: An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the
-                    // render, an image that does not decode). The render goes on and draws the ground of that tile at sea level,
-                    // as the map does where it has no heights. The message is shown once for each render and names the first tile.
-                    if (!failed) { failed = true; const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E3212 server render: the elevation tile ${show(url)} of the source "${terrain.source}" was not loaded, so the render draws its ground at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: ${reason}`); }
+            // (The ground tile at the center is added, because the camera reads the elevation tile above it.)
+            const zc = Math.max(0, Math.floor(tr.zoom)), top = demLevel({z: zc}, dem), n = 2 ** zc, cx = tr.mx - Math.floor(tr.mx);
+            // (The ground tiles, nearest first, are capped at 96 as in `terrainTiles` of the engine. "maxTiles" counts the elevation
+            // tiles that are requested, below, and not the ground tiles.)
+            const most = tr.maxTiles;
+            tr.maxTiles = Infinity;
+            let tiles: {z: number; x: number; y: number}[];
+            try { tiles = tr.tileCover(0, 22, TILE_SIZE).slice(0, 96); } finally { tr.maxTiles = most; }
+            const fresh = [...tiles, {z: zc, x: Math.floor(cx * n), y: Math.floor(tr.my * n)}].flatMap(g => {
+                const z = demLevel(g, dem), x = g.x >> g.z - z, y = g.y >> g.z - z;
+                return z < dem.minzoom || tried.has(`${z}/${x}/${y}`) ? [] : [{z, x, y}];
+            });
+            // Where a tile fails or is empty, the level above stands in, down to the "minzoom" of the source, as in the map.
+            await Promise.all(fresh.map(async ({z, x, y}) => {
+                for (; z >= dem.minzoom; z--, x >>= 1, y >>= 1) {
+                    const key = `${z}/${x}/${y}`, url = tileURL(dem, z, x, y, 1);
+                    // (A tile that would pass "maxTiles" is not added to `tried`, so that no other ground tile requests it.)
+                    if (!tried.has(key) && tried.size >= tr.maxTiles) throw tooMany(terrain.source);
+                    tried.add(key);
+                    try {
+                        const t = await demTile(url, dem.encoding!);
+                        if (t) { grids.set(key, t.grid); lo = Math.min(lo, t.lo); hi = Math.max(hi, t.hi); return; }
+                    } catch (e) {
+                        // E3212: An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the
+                        // render, an image that does not decode). The render goes on and draws the ground of that tile from the level
+                        // above, or at sea level, as the map does where it has no heights. The message is shown once for each render
+                        // and names the first tile.
+                        if (!failed) { failed = true; const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E3212 server render: the elevation tile ${show(url)} of the source "${terrain.source}" was not loaded, so the render draws its ground from the level above or at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: ${reason}`); }
+                    }
                 }
             }));
             heightsChanged(grids);
             tr.heightAt = (mx, my) => groundHeight(grids, mx, my, dem.maxzoom, dem.minzoom) * k;
-            tr.elevation = f.elevation ?? tr.heightAt(tr.mx - Math.floor(tr.mx), tr.my);
+            tr.elevation = f.elevation ?? groundHeight(grids, cx, tr.my, top, dem.minzoom) * k;
             tr.groundRange = [Math.min(lo * k, tr.elevation), Math.max(hi * k, tr.elevation)];
         }
     }
@@ -646,22 +664,21 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const shades = layers.filter(l => l.source === source && l.type === 'hillshade' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom);
         if (src.type === 'raster-dem' && !shades.length) return;
         if (src.coordinates) {
-            // An image source is drawn with the map of its first, second and fourth corners ([top left, top right, bottom right, bottom
-            // left]). Where the third corner is more than a pixel away from where that map puts it (a view with pitch in Mercator, corners that
-            // are not a parallelogram), the layer is left out with the warning E2434, as are video and canvas sources, whose frames only the page has.
-            // (The copies of the world are those that the map draws, see `pictureItems` of the engine.)
+            // An image source is drawn when its corners ([top left, top right, bottom right, bottom left]) are a parallelogram in Mercator: the
+            // third corner is within a pixel of where the map of the other three puts it. Otherwise the layer is left out with the warning E2434,
+            // as are video and canvas sources, whose frames only the page has. A flat view without pitch draws the image with the map of its
+            // first, second and fourth corners on the screen. On the globe, on 3D terrain and with pitch the image is drawn in cells, as a
+            // raster tile is (#3365, #3608): `g` is the Mercator point of the first corner and the steps from it to the second and the fourth,
+            // and `tiles` the tiles of the view that a raster source of 512 px has (with pitch, less detailed tiles far from the camera).
+            // (The copies of the world are those that the map draws, see `pictureItems` of the engine: `ws`, the offsets of the world.)
             const lngs = src.coordinates.map(c => c[0]), reach = 360 * Math.max(tr.width, tr.height) / tr.worldSize, w = Math.floor(tr.mx), at = tr.lng - 360 * w;
-            const ms = (tr.copies ? [-1, 0, 1] : [0]).filter(k => Math.max(...lngs) + k * 360 > at - reach && Math.min(...lngs) + k * 360 < at + reach).map(k => {
-                const [a, b, c, d] = src.coordinates!.map(([lng, lat]) => tr.projectTile({z: 0, x: 0, y: 0, w: w + k} as TileID, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT));
-                return Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) > 1 ? null : [b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1], a[0], a[1]];
-            });
-            // On the globe the image is drawn in cells, as a raster tile is, when its corners are a parallelogram in Mercator (#3365):
-            // `g` is the Mercator point of the first corner and the steps from it to the second and the fourth.
-            const [a, b, c, d] = src.coordinates.map(([lng, lat]) => [tr.proj.x(lng, lat), tr.proj.y(lng, lat)]), globe = tr.globeness > 0;
-            const skew = globe ? Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) * tr.worldSize > 1 : ms.includes(null);
-            const href = src.type !== 'image' || skew || !o.inlineImages || !globe && !ms.length ? src.url! : await dataURI('image', src.url!, true);
+            const ws = (tr.copies ? [-1, 0, 1] : [0]).filter(k => Math.max(...lngs) + k * 360 > at - reach && Math.min(...lngs) + k * 360 < at + reach).map(k => w + k);
+            const [a, b, c, d] = src.coordinates.map(([lng, lat]) => [tr.proj.x(lng, lat), tr.proj.y(lng, lat)]), globe = tr.globeness > 0, cells = globe || !!tr.heightAt || tr.pitch > 0;
+            const skew = Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) * tr.worldSize > 1;
+            const href = src.type !== 'image' || skew || !o.inlineImages || !globe && !ws.length ? src.url! : await dataURI('image', src.url!, true);
             if (href === '') return warn(`[map-jr-gl] E3203 server render: the image source "${source}" is not drawn, because the request for ${show(src.url!)} found no image (HTTP 404 or 204). Check the "url" of the source.`);
-            pictures.set(source, src.type !== 'image' ? src.type + ' sources' : skew ? (globe ? 'image sources on the globe whose corners are not a parallelogram' : 'image sources that are not a parallelogram on the screen, as in a view with pitch') : globe ? {href, m: [], g: [a[0], a[1], b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1]]} : {href, m: ms as number[][]});
+            pictures.set(source, src.type !== 'image' ? src.type + ' sources' : skew ? 'image sources whose corners are not a parallelogram in Mercator' : cells ? {href, m: [], g: [a[0], a[1], b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1]], ws: globe ? [0] : ws, tiles: globe ? undefined : cover(source, 0, 22, TILE_SIZE, true)}
+                : {href, m: ws.map(k => { const [p, q, , r] = src.coordinates!.map(([lng, lat]) => tr.projectTile({z: 0, x: 0, y: 0, w: k} as TileID, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT)); return [q[0] - p[0], q[1] - p[1], r[0] - p[0], r[1] - p[1], p[0], p[1]]; })});
             return;
         }
         // A first view leaves out a raster layer of a PMTiles archive with the warning E2434, and requests nothing of the archive for it,
@@ -708,22 +725,39 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const list = renderItems(tr, ideal, k => loaded.get(k));
         // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
         for (const L of src.type === 'raster-dem' ? shades : []) {
-            const pngs = new Map<object, Promise<TileImage>>();
+            const pngs = new Map<object, Promise<TileImage>>(), parts = new Map<object, number[]>();
+            // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view. Its
+            // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
+            // pixels on 256 pixels of the view then gives an image of 86 pixels.
+            const step = (it: RenderItem<TileIR | TileImage>) => Math.max(1, Math.round((L.ssr?.simplify ?? (firstView ? 3 : 1)) * (it.tile as unknown as ElevationTile).width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z))));
+            // In a flat view the image has only the part of the tile that the view shows (#3568): an overzoomed tile spans many
+            // screens. The corners of the view go through the inverse of the matrix of the tile, and the part is cut at whole
+            // pixels of the image, with one more on each side. A tilted view and the globe keep the whole tile. The items of one
+            // tile (a copy of the world, the parts of an ancestor) share one image, of the union of their parts.
+            for (const it of list) {
+                const t = it.tile as unknown as ElevationTile, f = step(it), [ma, mb, mc, md, mx, my] = it.matrix, det = ma * md - mb * mc;
+                let i0 = 0, j0 = 0, i1 = t.width, j1 = t.height;
+                if (!tr.pitch && !tr.heightAt && !tr.globeness && det) {
+                    const sx = [0, tr.width, tr.width, 0], sy = [0, 0, tr.height, tr.height];
+                    const u = sx.map((x, k) => ((x - mx) * md - (sy[k] - my) * mc) / det), v = sx.map((x, k) => ((sy[k] - my) * ma - (x - mx) * mb) / det);
+                    const [cx0, cy0, cx1, cy1] = it.clip, lo = (a: number[], c: number, size: number) => Math.max(0, Math.floor(Math.max(Math.min(...a), c) / EXTENT * size / f) * f - f), hi = (a: number[], c: number, size: number) => Math.min(size, Math.ceil(Math.min(Math.max(...a), c) / EXTENT * size / f) * f + f);
+                    i0 = Math.min(lo(u, cx0, t.width), t.width); j0 = Math.min(lo(v, cy0, t.height), t.height); i1 = Math.max(i0, hi(u, cx1, t.width)); j1 = Math.max(j0, hi(v, cy1, t.height));
+                }
+                const was = parts.get(t);
+                parts.set(t, was ? [Math.min(was[0], i0), Math.min(was[1], j0), Math.max(was[2], i1), Math.max(was[3], j1)] : [i0, j0, i1, j1]);
+            }
             const png = (it: RenderItem<TileIR | TileImage>) => {
                 const t = it.tile as unknown as ElevationTile;
                 let one = pngs.get(t);
                 if (!one) {
-                    // `simplify` of the layer (`overrides` or `map-jr:ssr`) is the size of a shaded pixel in pixels of the view. Its
-                    // default is 1, and 3 in a first view, whose bytes are in the page (the owner's decision in #3210): a tile of 256
-                    // pixels on 256 pixels of the view then gives an image of 86 pixels.
-                    const f = Math.max(1, Math.round((L.ssr?.simplify ?? (firstView ? 3 : 1)) * t.width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z)))), n = 2 ** it.id.z;
+                    const f = step(it), n = 2 ** it.id.z, [i0, j0, i1, j1] = parts.get(t)!;
                     const around = (dx: number, dy: number) => { const o = loaded.get(`${it.id.z}/${(it.id.x + dx + n) % n}/${it.id.y + dy}`) as unknown as ElevationTile | undefined; return o?.width === t.width && o.height === t.height ? o.pixels : undefined; };
                     // Each pixel of the image covers f by f pixels of the tile, and the image has one more pixel on each side, shaded from
                     // the neighbor tile. The SVG draws it at that size, from one pixel before the tile, and clips it to the tile: the
                     // smoothing of the viewer then goes on across the edge, where an image that ends at the edge showed a step of a
                     // whole pixel of the image, and an image that f does not divide is not stretched against its neighbors.
-                    const img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f), t.width + 2 * f, t.height + 2 * f, f);
-                    pngs.set(t, one = encodePNG(img.width, img.height, img.data).then(b => ({href: base64(b, 'image/png'), cover: [-f / t.width, -f / t.height, img.width * f / t.width, img.height * f / t.height]})));
+                    const cw = i1 - i0, ch = j1 - j0, img = tileImage(shadeTile(L, tr.zoom, tr.bearing, tr.proj, it.id.z, it.id.y, t.width, t.height, t.pixels, src.encoding!, around, f, [i0, j0, cw, ch]), cw + 2 * f, ch + 2 * f, f);
+                    pngs.set(t, one = encodePNG(img.width, img.height, img.data).then(b => ({href: base64(b, 'image/png'), cover: [(i0 - f) / t.width, (j0 - f) / t.height, img.width * f / t.width, img.height * f / t.height]})));
                 }
                 return one;
             };

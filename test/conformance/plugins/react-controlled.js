@@ -3,9 +3,10 @@
 // `map.resize()` in each render, which fires `move`, so `onMove` sets the state again: React then stops with error #185,
 // with MapLibre GL JS too; #1961.) MapLibre
 // GL JS calls the function that react-map-gl gives to `setTransformCameraUpdate` before each frame, so that the map
-// never draws a camera that differs from `viewState`. The scenario checks three cases: a drag that the state follows,
-// a change of the state from outside, and an `onMove` that keeps the latitude below a limit. It runs with the default
-// renderer, and again with `renderer: 'main'`, where the map applies the function before each frame (#1711).
+// never draws a camera that differs from `viewState`. The scenario checks four cases: a drag that the state follows,
+// a change of the state from outside, an `onMove` that keeps the latitude below a limit, and a `jumpTo` past that
+// limit (#3267). It runs with the default renderer, and again with `renderer: 'main'`, where the map applies the
+// function before each frame (#1711).
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {Map} from '@vis.gl/react-maplibre';
@@ -50,9 +51,13 @@ async function one({lib, wait, style, mouse}, renderer) {
     await wait(1500);
     map.off('move', track);
     const lat = map.getCenter().lat, clamped = lat <= limit + 1e-6 && agree(), during = highest - limit;
+    // 4. A `jumpTo` north of the limit ends at its longitude and at the limit, as in MapLibre GL JS (#3267).
+    map.jumpTo({center: [-74, 40.8]});
+    await wait(800);
+    const at = map.getCenter(), jumped = near(at.lng, -74) && near(at.lat, limit) && agree();
     console.warn = warn;
     const warned = warnings.filter(w => w.includes('setTransformCameraUpdate'));
     root.unmount(); el.remove();
-    return {ok: drag && outside && clamped, during,
-        detail: `drag followed by the state: ${drag}; state change from outside: ${outside}; onMove that limits the latitude: ${clamped} (after the drag: map ${lat.toFixed(5)}, limit ${limit.toFixed(5)}; during the drag the map went ${during.toFixed(5)}° past the limit); warnings about setTransformCameraUpdate: ${warnedBefore} before the limit, ${warned.length - warnedBefore} after it`};
+    return {ok: drag && outside && clamped && jumped, during,
+        detail: `drag followed by the state: ${drag}; state change from outside: ${outside}; onMove that limits the latitude: ${clamped} (after the drag: map ${lat.toFixed(5)}, limit ${limit.toFixed(5)}; during the drag the map went ${during.toFixed(5)}° past the limit); jumpTo north of the limit: ${jumped} (map ${at.lng.toFixed(6)}, ${at.lat.toFixed(6)}); warnings about setTransformCameraUpdate: ${warnedBefore} before the limit, ${warned.length - warnedBefore} after it`};
 }

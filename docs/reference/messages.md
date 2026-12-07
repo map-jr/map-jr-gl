@@ -541,10 +541,10 @@ interactive: "<gesture>" is not a gesture, so it has no effect. Write one of dra
 
 `Warning` `Server renderer`
 
-An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the render, an image that does not decode). The render goes on and draws the ground of that tile at sea level, as the map does where it has no heights. The message is shown once for each render and names the first tile.
+An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the render, an image that does not decode). The render goes on and draws the ground of that tile from the level above, or at sea level, as the map does where it has no heights. The message is shown once for each render and names the first tile.
 
 ```text
-server render: the elevation tile <url> of the source "<source>" was not loaded, so the render draws its ground at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: <reason>
+server render: the elevation tile <url> of the source "<source>" was not loaded, so the render draws its ground from the level above or at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: <reason>
 ```
 
 ## E13
