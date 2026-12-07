@@ -265,6 +265,29 @@ for (const how of ['default URLs', 'plain workerUrl', 'blob: workerUrl', '<map-j
         r.idle.every(Boolean) && !r.errors.length && parts.length === 1 && workerDone > 0 && parts[0] < workerDone, JSON.stringify({...r, requests: parts.length, startedBeforeWorker: workerDone - parts[0]}));
     await page.close();
 }
+// A style that comes later (`update` with a new style, which is `setStyle` in the map) is prefetched too (#1856): a map
+// that starts with a background style and then gets a GeoJSON source, with two tile workers, makes one request of the part.
+{
+    const page = await browser.newPage({viewport: {width: 800, height: 500}});
+    const parts = [];
+    page.context().on('request', r => { if (/map-jr-gl-worker-geojson\.js/.test(r.url())) parts.push(Date.now()); });
+    await page.goto(`http://localhost:${port}/style.json`);
+    const r = await page.evaluate(async () => {
+        const lib = await import('/dist/map-jr-gl.js'), errors = [];
+        lib.configure({tileWorkers: 2});
+        const bg = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#eee'}}]};
+        const gj = {version: 8, sources: {sq: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'sq', type: 'circle', source: 'sq'}]};
+        const host = lib.createMap(document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:200px;height:150px'})), {style: bg, attribution: false, onError: e => errors.push(e.message)});
+        const idle = () => new Promise(res => { host.state.subscribe(s => s.idle, v => v && res(true)); setTimeout(() => res(false), 15000); });
+        await idle();
+        host.update({style: gj, attribution: false});
+        await new Promise(res => setTimeout(res, 50));
+        return {idle: await idle(), errors};
+    });
+    await new Promise(res => setTimeout(res, 300));
+    check('parts of the worker (#1856): a GeoJSON style set later with two tile workers requests the part once, from the page', r.idle && !r.errors.length && parts.length === 1, JSON.stringify({...r, requests: parts.length}));
+    await page.close();
+}
 // The .js and .compat.js forms of the examples run as they are written: each is the module script of a bare page with
 // <div id="map"> and an import map, and reaches idle with no page error (#1156). The route appends only
 // `window.map = map` so that the test can read the map.
