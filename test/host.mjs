@@ -5764,14 +5764,15 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
 }
 
 // An image inside a text (`['image', …]` in `text-field`) takes `text-opacity`, in the map and in the first view from the
-// server, as in MapLibre GL JS (#3223). A blue image is the whole text on white, so its pixel is blue at full opacity and
-// light blue at 0.3 ([178, 178, 255] on white).
-{
+// server, as in MapLibre GL JS: a value of the layer (#3223) and a value for each feature (#3515). A blue image is the
+// whole text on white, so its pixel is blue at full opacity and light blue at 0.3 ([178, 178, 255] on white).
+for (const [of, opacity, issue] of [['its layer', 0.3, 3223], ['its feature', ['get', 'o'], 3515]]) {
     const page = await browser.newPage({viewport: {width: 200, height: 100}});
     try {
         const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20"><rect width="20" height="20" fill="#0000ff"/></svg>';
         const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
-            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'label', type: 'symbol', source: 'p', layout: {'text-field': ['format', ['image', 'dot'], {}], 'text-allow-overlap': true}, paint: {'text-opacity': 0.3}}]};
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'label', type: 'symbol', source: 'p', layout: {'text-field': ['format', ['image', 'dot'], {}], 'text-allow-overlap': true}, paint: {'text-opacity': opacity}}]};
+        style.sources.p.data.properties.o = 0.3;
         const pixel = async () => page.evaluate(async png => { const bmp = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), c = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d'); c.drawImage(bmp, 0, 0); return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)]; }, (await page.screenshot({clip: {x: 100, y: 50, width: 1, height: 1}})).toString('base64'));
         const near = (got, want) => got.every((v, i) => Math.abs(v - want[i]) <= 20);
         const {html} = await (await import('../dist/server.js')).renderFirstView({style, center: [0, 0], zoom: 0, width: 200, height: 100, attribution: false, images: {dot: svg}});
@@ -5790,9 +5791,9 @@ for (const [entry, renderer, first] of [['main API', 'worker'], ['main API', 'ma
             for (let i = 0; i < 40 && !near(got = await pixel(), [178, 178, 255]); i++) await page.waitForTimeout(150);
             maps[renderer] = got;
         }
-        check('first view: an image inside a text is drawn at the text-opacity of its layer (#3223)', near(first, [178, 178, 255]), JSON.stringify(first));
-        for (const [renderer, got] of Object.entries(maps)) check(`[${renderer}] an image inside a text is drawn at the text-opacity of its layer (#3223)`, near(got, [178, 178, 255]), JSON.stringify(got));
-    } catch (e) { check('an image inside a text with text-opacity: the test run was completed', false, String(e.message).split('\n')[0]); }
+        check(`first view: an image inside a text is drawn at the text-opacity of ${of} (#${issue})`, near(first, [178, 178, 255]), JSON.stringify(first));
+        for (const [renderer, got] of Object.entries(maps)) check(`[${renderer}] an image inside a text is drawn at the text-opacity of ${of} (#${issue})`, near(got, [178, 178, 255]), JSON.stringify(got));
+    } catch (e) { check(`an image inside a text with the text-opacity of ${of}: the test run was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 
