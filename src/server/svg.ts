@@ -938,8 +938,11 @@ export function svgParts(s: SVGScene): SVGParts {
                     const p = (k: number, l: number) => at[l * 9 + k], near = tr.cameraDistance / 10;
                     // A raster tile reaches a pixel under its neighbors on the screen. `pad` is a pixel at the scale of the center of
                     // the view, and far from the camera a tile is shorter on the screen, where a quarter of a pixel let the background
-                    // show as a line along the edges of the tiles (#2569). So the image reaches a pixel past the right and the bottom
-                    // edge at the smallest scale of the last step of the grid on that side (at most a quarter of the tile).
+                    // show as a line along the edges of the tiles (#2569). So the image reaches a pixel and a half past the right and the
+                    // bottom edge at the smallest scale of the last step of the grid on that side (at most a quarter of the tile). (With
+                    // one pixel, the anti-aliased edge of the image left a dashed line 1 or 2 levels lighter in Chromium and Takumi, #3408.)
+                    // The image in <defs> is not stretched: only the cells of the last column and row draw a stretched copy under the
+                    // image at its place, so that the picture inside the tile does not move.
                     // (The step is measured across the edge: `across(o, e, f)` is how far `f` is from the line through `o` and `e`.)
                     const [px, py] = [0, 1].map(d => {
                         let s = Infinity;
@@ -948,10 +951,10 @@ export function svgParts(s: SVGScene): SVGParts {
                             if (o[2] >= near && e[2] >= near && f[2] >= near) s = Math.min(s, across(o, e, f));
                         }
                         const u = (d ? y1 - y0 : x1 - x0) / Q;
-                        return s === Infinity ? pad : Math.min(u / 4, u / 8 / s);
+                        return s === Infinity ? pad : Math.min(u / 4, 1.5 * u / 8 / s);
                     });
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
-                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img(px, py));
+                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img(0, 0));
                     const zooms = tr.heightAt && !H ? sideZooms(s.items.get(key)!, it.id) : [];
                     let cells = '';
                     if (!tri) {
@@ -981,10 +984,14 @@ export function svgParts(s: SVGScene): SVGParts {
                             const u = x0 + i * (x1 - x0) / 8, v = y0 + j * (y1 - y0) / 8, cw = nx * (x1 - x0) / 8, ch = ny * (y1 - y0) / 8;
                             // The clips of the triangles reach past the cell by at least a pixel on the screen (`EDGES`), for the reason of
                             // `px` above. (The images of a hillshade have alpha, and they keep the smallest clip, see 3D terrain below.)
-                            const side = Math.min(across(a, b, c), across(a, c, b), across(d, c, b), across(d, b, c)), lv = pad ? EDGES.findIndex(e => e * side >= 1) : 0;
+                            const side = Math.min(across(a, b, c), across(a, c, b), across(d, c, b), across(d, b, c)), lv = pad ? EDGES.findIndex(e => e * side >= 1.5) : 0;
                             const tier = lv < 0 ? EDGES.length - 1 : lv;
                             tiers.add(tier);
-                            const put = `<use href="#${id}" transform="matrix(${+(Q / cw).toFixed(7)} 0 0 ${+(Q / ch).toFixed(7)} ${+(-u / cw).toFixed(5)} ${+(-v / ch).toFixed(5)})"/>`;
+                            // (A cell of the last column or row first draws the image stretched by the reach from its left or top edge,
+                            // which reaches under the neighbor, and then the image at its place.)
+                            const kx = i + nx === 8 ? 1 + px * Q / cw : 1, ky = j + ny === 8 ? 1 + py * Q / ch : 1;
+                            const use = (kx: number, ky: number) => `<use href="#${id}" transform="matrix(${+(Q * kx / cw).toFixed(7)} 0 0 ${+(Q * ky / ch).toFixed(7)} ${+(-u * kx / cw).toFixed(5)} ${+(-v * ky / ch).toFixed(5)})"/>`;
+                            const put = (kx > 1 || ky > 1 ? use(kx, ky) : '') + use(1, 1);
                             for (const [k, o, x, y] of [[0, a, b, c], [1, d, c, b]] as const) {
                                 const t = [x[0] - o[0], x[1] - o[1], y[0] - o[0], y[1] - o[1], o[0], o[1]];
                                 if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = o[0] - t[0] - t[2]; t[5] = o[1] - t[1] - t[3]; }

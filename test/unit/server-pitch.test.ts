@@ -87,7 +87,9 @@ test('renderToSVG cuts a line of a tilted view at the near plane, and draws the 
 });
 
 // A triangle of a raster tile of a tilted view: its map of the unit square, `t0` or `t1`, the image, and the map of the image to the unit square.
-const triangles = (svg: string) => [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#t([01])\)"><use href="#(r\d+)" transform="matrix\(([^)]*)\)"\/><\/g>/g)];
+// (A triangle of the last column or row of a tile first draws the image stretched under its neighbor, #3408; the last <use> is
+// the image at its place. The clip has a tier after its triangle, `t01`.)
+const triangles = (svg: string) => [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#t([01])\d*\)">(?:<use [^>]*\/>)?<use href="#(r\d+)" transform="matrix\(([^)]*)\)"\/><\/g>/g)];
 
 test('renderToSVG draws a raster tile of a tilted view in triangles that meet where the map draws the corners of the tile (#395)', async () => {
     const raster = {version: 8, sources: {r: {type: 'raster', tiles: ['https://example.com/{z}/{x}/{y}.png'], tileSize: 512}}, layers: [{id: 'r', type: 'raster', source: 'r'}]};
