@@ -35,6 +35,17 @@ test('simplify drops a spike of a line and of a fill, and keeps the corners (#36
     assert.equal(segments(svg, 'fill="#ff0000"'), 4, 'the square with a spike keeps its four corners');
 });
 
+test('a line that turns back past a neighbor keeps its far end, though its triangle is flat (#3636)', async () => {
+    // The fourth line of the render fixture line-join/miter: up 30 pixels and back down 15. Its middle vertex has a
+    // triangle of area 0 and is 15 pixels beyond the base, so dropping it cut the top of the line.
+    const dead = {version: 8, sources: {g: {type: 'geojson', data: {type: 'LineString', coordinates: at([[0, 0], [0, 30], [0, 15]], 10, 10)}}},
+        layers: [{id: 'dead', type: 'line', source: 'g', paint: {'line-color': '#ff00ff', 'line-width': 8}}]};
+    for (const simplify of [undefined, 3]) {
+        const {svg} = await renderToSVG({style: dead, center: [0, 0], zoom: 10, width: 300, height: 300, ...simplify && {overrides: {dead: {simplify}}}} as any);
+        assert.equal(segments(svg, 'stroke="#ff00ff"'), 2, `simplify ${simplify ?? 'default'} keeps the vertex where the line turns back`);
+    }
+});
+
 test('a simplify of 0 or less keeps the spike, and a negative value is not taken as positive (#3636)', async () => {
     const at = async (simplify: number) => segments((await renderToSVG({style, center: [0, 0], zoom: 10, width: 300, height: 300, overrides: {line: {simplify}}} as any)).svg, 'stroke="#0000ff"');
     assert.equal(await at(0), 4, 'simplify 0 keeps every vertex of the line with a spike');

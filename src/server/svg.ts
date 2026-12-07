@@ -76,12 +76,18 @@ function ringData(q: ArrayLike<number>, from: number, to: number, scale: number,
     // The method of Visvalingam (#3636): the vertex whose triangle with its neighbors has the smallest area goes, again and again,
     // while that area is under (tol / 2)² (with a `tol` of 0 or less, none goes). A spike or a zigzag is a thin triangle, so it goes before a corner of the outline. The
     // first and the last point stay. `N` links the vertices that are left, and a heap orders them by `A`, twice the area in the
-    // units of `q` (an entry whose key is no longer the area of its vertex is skipped).
+    // units of `q` (an entry whose key is no longer the area of its vertex is skipped). The area is the base (from neighbor to
+    // neighbor) times the distance of the vertex from the base segment, not from its line: where a line turns back past a
+    // neighbor (a dead end, 14,-16 → 14,16 → 14,0), the triangle is flat, but the vertex is far from the base and stays.
     const m = (to - from) / 2, lim = tol > 0 ? tol * tol / scale / scale / 2 : 0;
     if (nx.length < m) { nx = new Int32Array(m * 2); pv = new Int32Array(m * 2); ar = new Float64Array(m * 2); hv = new Int32Array(m * 6); hk = new Float64Array(m * 6); }
     // (Locals: a module variable is slower to read.)
     const N = nx, V = pv, A = ar, H = hv, K = hk;
-    const tri = (i: number) => Math.abs((q[from + V[i] * 2] - q[from + i * 2]) * (q[from + N[i] * 2 + 1] - q[from + i * 2 + 1]) - (q[from + N[i] * 2] - q[from + i * 2]) * (q[from + V[i] * 2 + 1] - q[from + i * 2 + 1]));
+    const tri = (i: number) => {
+        const x = q[from + i * 2], y = q[from + i * 2 + 1], ax = q[from + V[i] * 2], ay = q[from + V[i] * 2 + 1];
+        const ex = q[from + N[i] * 2] - ax, ey = q[from + N[i] * 2 + 1] - ay, vx = x - ax, vy = y - ay, e = ex * ex + ey * ey, t = vx * ex + vy * ey;
+        return t < 0 ? Math.sqrt(e * (vx * vx + vy * vy)) : t > e ? Math.sqrt(e * ((vx - ex) ** 2 + (vy - ey) ** 2)) : Math.abs(ex * vy - ey * vx);
+    };
     let h = 0;
     // (Only a vertex under the limit goes into the heap: the area of one over it changes only when a neighbor goes, and then
     // the vertex is pushed again.)
