@@ -140,6 +140,22 @@ test('server render: the line layers of one source and filter join as the strict
     assert.deepEqual(shared(await two(round, round, undefined, {'line-dasharray': [2, 1]})), [2, 4]);
 });
 
+test('server render: a dashed line layer that the render does not draw does not stop the joins of its group (#3660)', async () => {
+    const svg = async (dashed: object, opts: object = {}) => (await renderToSVG({
+        style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: pieces(4, 30, 20).map(coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}}))}}}, layers: [
+            {id: 'dashed', type: 'line', source: 'g', layout: round, paint: {'line-color': '#777777', 'line-width': 7, 'line-dasharray': [2, 1]}, ...dashed},
+            {id: 'l', type: 'line', source: 'g', layout: round, paint: {'line-color': '#ffffff', 'line-width': 5}},
+        ]} as any,
+        center: [100 * px, -100 * px], zoom: 10, width: 300, height: 300, ...opts,
+    })).svg.replace(/<use href="#(p\d+)"[^>]*\/>/g, (_, id, __, s: string) => `<path d="${new RegExp(`id="${id}"[^>]* d="([^"]*)"`).exec(s)![1]}"/>`);
+    // (Drawn, the dashed layer stops the joins of the round line: see the test above.)
+    assert.equal(subpaths(await svg({})), 4);
+    assert.equal(subpaths(await svg({layout: {...round, visibility: 'none'}})), 1);
+    assert.equal(subpaths(await svg({maxzoom: 8})), 1);
+    assert.equal(subpaths(await svg({minzoom: 12})), 1);
+    assert.equal(subpaths(await svg({}, {overrides: {dashed: {hidden: true}}})), 1);
+});
+
 test('server render: a dashed line or a line with an offset is not joined (#3660)', async () => {
     assert.equal(subpaths(await render(pieces(4, 30, 0), round, {'line-dasharray': [2, 1]})), 4);
     assert.equal(subpaths(await render(pieces(4, 30, 0), round, {'line-offset': 2})), 4);

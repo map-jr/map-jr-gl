@@ -895,9 +895,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // joined. The line layers of one source, source layer and filter draw the same lines, and two of them share one path
     // where their lines look the same, so each joins as the strictest of them.
     const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], l.filter, l.metadata?.['map-jr:and-filter']])])), strictest = new Map<string, number>();
-    for (const {id, p} of layers) {
+    for (const {id, p, visible, minzoom, maxzoom} of layers) {
         const k = lineGroup.get(id), z = tr.zoom;
-        if (k === undefined) continue;
+        // (Only the layers that this render draws: a dashed layer that is hidden or out of its zooms stops no joins.)
+        if (k === undefined || !visible || z < minzoom || z >= maxzoom) continue;
         const gap = p.gap.dd ? 0 : p.gap.eval(z) as number, w = p.width.dd || p.gap.dd ? 16 : (gap > 0 ? gap + 2 * (p.width.eval(z) as number) : p.width.eval(z) as number);
         const cos = p.dash.dd || p.dash.eval(z) ? 2 : p.cap.eval(z) !== 'round' ? 1 - 1 / (2 * w * w) : p.join.dd || p.join.eval(z) !== 'round' ? 2 * (w / (w + 1)) ** 2 - 1 : 0;
         strictest.set(k, Math.max(strictest.get(k) ?? 0, cos));

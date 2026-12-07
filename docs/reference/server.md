@@ -342,7 +342,9 @@ also with pitch. Some lines are not joined:
   is a turn of up to 14°. Where the width depends on the feature, the turn is that of a width of 16 pixels (3.6° with
   butt caps).
 - The line layers of one source, source layer and `filter` are joined as the strictest of them allows, so that a
-  casing and the line above it keep one shared path. When one of them is dashed, none of them is joined.
+  casing and the line above it keep one shared path. When one of them is dashed, none of them is joined. Only the
+  layers that the render draws count: a layer with `visibility: "none"`, one outside its `minzoom` and `maxzoom`, and
+  one that `overrides` hides do not.
 - At a point where more than eight lines end, no line is joined.
 - Lines of two tiles are not joined. A road that crosses the edge of a tile is two lines there, and a `minSize` of more
   than a few pixels can leave out a short piece at the edge of a tile.
