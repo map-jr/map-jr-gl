@@ -3,9 +3,11 @@ import type {Geom} from '../tiles/tile.ts';
 /**
  * The lines `rings` (indexes of rings of `g`) joined where one ends at the point where another starts or ends, as one ring
  * of the result each (#3660). A piece is reversed where that makes the ends meet. At a point where several pieces end, the
- * line goes on along the piece that turns least, and only when `fits` takes the cosine of the turn. A piece whose two ends
- * are one point stays alone. The rings of the result are in the order of their first piece, in the units of `g`. The time
- * is linear in the points, for a bounded number of pieces at one point.
+ * line goes on along the piece that turns least, and only when the turn is at most 90° and `fits` takes its cosine. (The
+ * reduction of `simplify` drops the tip of a line that turns back on itself, and with it a piece that goes back along
+ * another, or the second of two equal pieces.) A piece whose two ends are one point stays alone. The rings of the result
+ * are in the order of their first piece, in the units of `g`. The time is linear in the points, for a bounded number of
+ * pieces at one point.
  */
 export function joinLines(g: Geom, rings: number[], fits: (cos: number) => boolean): Geom {
     const c = g.coords, n = rings.length, s = new Uint32Array(n), e = new Uint32Array(n), used = new Uint8Array(n);
@@ -29,7 +31,7 @@ export function joinLines(g: Geom, rings: number[], fits: (cos: number) => boole
             if (used[i]) continue;
             const o = v & 1 ? e[i] - 1 : s[i] + 1, bx = c[o * 2] - c[p * 2], by = c[o * 2 + 1] - c[p * 2 + 1];
             const cos = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) || 1);
-            if (cos > top && fits(cos)) { top = cos; best = v; }
+            if (cos > top && cos >= 0 && fits(cos)) { top = cos; best = v; }
         }
         return best;
     };

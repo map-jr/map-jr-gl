@@ -41,6 +41,15 @@ test('joinLines: a closed piece stays alone, and the rings that are not given ar
     assert.deepEqual(lines(joinLines(g, [0, 1, 2, 3], yes)), [[[0, 0], [10, 0], [10, 10], [0, 0]], [[0, 0], [-10, 0], [-20, 0]], [[50, 50], [60, 60]]]);
 });
 
+test('joinLines: a line does not turn back by more than 90°, so equal pieces and a piece and its reverse stay apart (#3660)', () => {
+    const street = [[0, 0], [30, 5], [60, 0], [90, 8], [120, 0]];
+    assert.equal(joinLines(geom([street, street]), [0, 1], yes).ringEnds.length, 2);
+    assert.equal(joinLines(geom([[[0, 0], [50, 0]], [[50, 0], [0, 0]]]), [0, 1], yes).ringEnds.length, 2);
+    assert.equal(joinLines(geom([[[0, 0], [50, 0]], [[50, 0], [20, 0]]]), [0, 1], yes).ringEnds.length, 2);
+    // A turn of 90° joins.
+    assert.equal(joinLines(geom([[[0, 0], [50, 0]], [[50, 0], [50, 40]]]), [0, 1], yes).ringEnds.length, 1);
+});
+
 // Lines of zoom 10 (a pixel is 360 / 512 / 2^10 degrees) in one tile: `pieces(n, len, turn)` is n pieces of `len` pixels
 // each, from (20, 20), each turned by `turn` degrees from the one before.
 const px = 360 / 512 / 2 ** 10;
@@ -65,6 +74,19 @@ const round = {'line-cap': 'round', 'line-join': 'round'};
 
 test('server render: the pieces of a line of round caps and joins are one line at any turn (#3660)', async () => {
     assert.equal(subpaths(await render(pieces(4, 30, 40), round)), 1);
+});
+
+test('server render: two equal lines, a line and its reverse, and a line that goes back part of the way are all drawn (#3660)', async () => {
+    // (Lines of 3 pixels: the reduction of `simplify` drops the tip where a joined line turns back.)
+    const at = (pts: number[][]) => pts.map(([x, y]) => [(20 + x) * px, -(20 + y) * px]);
+    const street = at([[0, 0], [30, 5], [60, 0], [90, 8], [120, 0]]);
+    /** The sum of the lengths of the lines of the layer in path units (`h` only: the lines below are level). */
+    const level = (svg: string) => [...svg.matchAll(/h(-?\d+)/g)].reduce((t, m) => t + Math.abs(+m[1]), 0);
+    assert.equal(subpaths(await render([street, street], round, {'line-width': 3})), 2);
+    const one = level(await render([at([[0, 0], [50, 0]])], round, {'line-width': 3}));
+    assert.ok(one > 0);
+    assert.equal(level(await render([at([[0, 0], [50, 0]]), at([[50, 0], [0, 0]])], round, {'line-width': 3})), 2 * one);
+    assert.equal(level(await render([at([[0, 0], [50, 0]]), at([[50, 0], [20, 0]])], round, {'line-width': 3})), one * 8 / 5);
 });
 
 test('server render: butt caps join only where the turn moves the outline by at most half a pixel (#3660)', async () => {
