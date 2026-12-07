@@ -41,6 +41,12 @@ const keepsRange = (range: string, tiles: boolean) => /^bytes=(\d+)-\d+$/.exec(r
  */
 const isTile = (url: string) => /\/\d+\/\d+\/\d+(?:@\d+(?:\.\d+)?x)?(?:\.\w+)?$/.test(url.replace(/[?#].*/, ''));
 
+/**
+ * Whether a request is a request of a glyph file: a URL whose path ends in the range of the file, such as `/0-255.pbf`. The cache
+ * keeps a glyph file also when `tiles` is false, although its type is protobuf as that of a vector tile (#3689).
+ */
+const isGlyphs = (url: string) => /\/\d+-\d+\.pbf$/.test(url.replace(/[?#].*/, ''));
+
 function toBase64(bytes: Uint8Array): string {
     let s = '';
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -97,7 +103,7 @@ export default (nitroApp: any) => {
         };
     }
     // (Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.)
-    const load = async (url: string, init?: RequestInit): Promise<Stored> => store(await fetch(url, init), o.tiles, rangeOf(init));
+    const load = async (url: string, init?: RequestInit): Promise<Stored> => store(await fetch(url, init), o.tiles || isGlyphs(url), rangeOf(init));
     const cached = defineCachedFunction(load, {
         name: 'fetch', group: 'map-jr-gl', base: o.base, maxAge: o.maxAge, swr: o.swr,
         // (A response that followed a redirect is stored apart from one with `redirect: 'manual'`, which `allowHosts` uses.)

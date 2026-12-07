@@ -8,7 +8,7 @@ import {filterForm} from './server/filter-form.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
-import {DEFAULT_FONT, EstimateShaper, loadColumns} from './labels/text.ts';
+import {DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';
@@ -254,25 +254,32 @@ function show(url: string): string {
     return url.length > 200 ? `${esc(url.slice(0, 200))}… (${url.length} characters)` : esc(url);
 }
 
-function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch {
+/** Throws when "allowHosts" (`hosts`, in lower case) refuses `url`. */
+function checkHost(hosts: string[] | undefined, url: string) {
+    let u: URL | undefined;
+    try { u = new URL(url); } catch { /* not a complete URL: no host */ }
+    // A `data:` URL reaches no host, so it passes; "maxBytes" still counts its body (#3204). A `blob:` URL does not pass:
+    // it reads a blob that the process of the server made, which a style must not reach.
+    if (!hosts || u?.protocol === 'data:') return;
+    if (u?.protocol !== 'http:' && u?.protocol !== 'https:') throw new Error(`[map-jr-gl] E3204 server render: "allowHosts" refuses ${show(url)}, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
+    if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${show(url)} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
+}
+
+/** A `fetch` with a third argument: a limit of the bytes of the body (decoded) for this request, below "maxBytes" (#3689). */
+type CappedFetch = (input: Parameters<typeof fetch>[0], init?: RequestInit, cap?: number) => Promise<Response>;
+
+function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch {
     const total = o.timeout ?? 30000, each = o.requestTimeout ?? 10000, max = o.maxBytes ?? 0;
     for (const [name, v] of [['timeout', total], ['requestTimeout', each], ['maxBytes', max]] as const)
         if (!(v >= 0)) throw new Error(`[map-jr-gl] E25 server render: "${name}" is ${v}. Pass a number that is 0 (no limit) or more.`);
     if (o.allowHosts && !(Array.isArray(o.allowHosts) && o.allowHosts.every(h => typeof h === 'string' && /^[^/:@\s]+$/.test(h))))
         throw new Error(`[map-jr-gl] E10025 server render: "allowHosts" is ${JSON.stringify(o.allowHosts)}. Pass a list of host names without a scheme, a port or a path, for example ["tiles.example.com"].`);
     const hosts = o.allowHosts?.map(h => h.toLowerCase());
-    if (!total && !each && !max && !hosts) return fetchFn;
-    const end = total ? Date.now() + total : Infinity;
-    const check = (url: string) => {
-        let u: URL | undefined;
-        try { u = new URL(url); } catch { /* not a complete URL: no host */ }
-        // A `data:` URL reaches no host, so it passes; "maxBytes" still counts its body (#3204). A `blob:` URL does not pass:
-        // it reads a blob that the process of the server made, which a style must not reach.
-        if (!hosts || u?.protocol === 'data:') return;
-        if (u?.protocol !== 'http:' && u?.protocol !== 'https:') throw new Error(`[map-jr-gl] E3204 server render: "allowHosts" refuses ${show(url)}, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
-        if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${show(url)} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
-    };
-    return async (input, init) => {
+    const end = total ? Date.now() + total : Infinity, check = (url: string) => checkHost(hosts, url);
+    return async (input, init, cap) => {
+        // The smaller of "maxBytes" and the limit of the request.
+        const limit = cap && (!max || cap < max) ? cap : max;
+        if (!total && !each && !limit && !hosts) return fetchFn(input, init);
         let url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         const first = url, ac = new AbortController(), left = end - Date.now(), whole = left < (each || Infinity);
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -300,13 +307,17 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
                 url = new URL(to, url).href;
             }
             if (!res.body) return res;
-            const large = () => new Error(`[map-jr-gl] E60025 server render: the response of ${show(first)} is larger than "maxBytes" (${max} bytes). Pass a larger "maxBytes", or leave the source out of the style.`);
-            if (max && +(res.headers.get('content-length') ?? 0) > max) { void res.body.cancel(); throw large(); }
+            // (The limit of a request stops the reading as "maxBytes" does, and the request is aborted.)
+            // E13689: A glyph file of the style is larger than 1 MB after decompression, or its `Content-Length` header is larger, so the
+            // server stops reading it. When "maxBytes" is smaller than 1 MB, a larger file gives E60025 instead. The render does not reject:
+            // the warning E3689 gives this text as its reason, and the labels of the file have estimated widths.
+            const large = () => (ac.abort(), new Error(limit === max ? `[map-jr-gl] E60025 server render: the response of ${show(first)} is larger than "maxBytes" (${max} bytes). Pass a larger "maxBytes", or leave the source out of the style.` : `[map-jr-gl] E13689 server render: the glyph file ${show(first)} is larger than ${limit} bytes, the most that the render reads of a glyph file.`));
+            if (limit && +(res.headers.get('content-length') ?? 0) > limit) { void res.body.cancel(); throw large(); }
             const reader = res.body.getReader(), parts: Uint8Array[] = [];
             for (let size = 0; ;) {
                 const {done, value} = await reader.read();
                 if (done) break;
-                if (max && (size += value.length) > max) { void reader.cancel(); throw large(); }
+                if (limit && (size += value.length) > limit) { void reader.cancel(); throw large(); }
                 parts.push(value);
             }
             return new Response(new Blob(parts as BlobPart[]), {status: res.status, statusText: res.statusText, headers: res.headers});
@@ -375,6 +386,11 @@ const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x5
 let warnedPitch = false;
 // The warnings about a projection and a layer that the server render does not draw are shown once per process (#3208).
 let warnedProjection = false, warnedExtrusion = false;
+// The limits of the glyph files of a render (#3689): at most GLYPH_FILES_RENDER files of GLYPH_BYTES each. The library keeps no
+// cache of them (the owner's decision in #3689): a caller caches them with its "fetch".
+const GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
+// The hosts of glyph files that warned E3689, each once per process (at most 100), and no state of a map.
+const warnedGlyphs = new Set<string>();
 // The options that warned E3184, each once per process (no state of a map).
 const warnedOptions = new Set<string>();
 
@@ -484,10 +500,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // PMTiles reader (a Range header) is a request of the archive. With `empty` (tiles, the image of an image source), the caller
     // takes 404 and 204 as an empty result. Without it, a status that is not successful rejects with E1163, and so does 204,
     // because the render needs the body.
-    const request = (kind: string, empty?: boolean): typeof fetch => async (url, init) => {
+    const request = (kind: string, empty?: boolean): CappedFetch => async (url, init, cap) => {
         const at = String(url), what = (init?.headers as Record<string, string> | undefined)?.Range ? 'PMTiles archive' : kind;
         let res: Response;
-        try { res = await fetchFn(url, init); } catch (e) { throw String((e as Error)?.message).startsWith('[map-jr-gl]') ? e : requestError(what, show(at), 'no response, because the network failed or "fetch" does not load the URL', e, 0); }
+        try { res = await fetchFn(url, init, cap); } catch (e) { throw String((e as Error)?.message).startsWith('[map-jr-gl]') ? e : requestError(what, show(at), 'no response, because the network failed or "fetch" does not load the URL', e, 0); }
         if (!empty && (!res.ok || res.status === 204)) throw httpError(what, show(at), res.status);
         return res;
     };
@@ -830,7 +846,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             sprite = {...loaded[0].one, icons, sheets: loaded.map(({one}) => one)};
         })());
     }
-    const grid = new CollisionGrid(), images = new Map<string, {svg: string; width: number; height: number}>();
+    const images = new Map<string, {svg: string; width: number; height: number}>();
     for (const [imageName, v] of linked) if (named.includes(JSON.stringify(imageName)) && !documents.has(imageName)) jobs.push((async () => {
         let got = false;
         try {
@@ -878,14 +894,43 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const picked = new Map<string, string>();
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
-    const shaper = new NotingShaper();
+    const shaper = new NotingShaper(style.glyphs);
     if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
-    const labels = placeLabels(tr, all, layers, shaper, grid, name => {
+    const place = () => placeLabels(tr, all, layers, shaper, new CollisionGrid(), name => {
         const one = pickImage(name, find);
         if (one !== name) picked.set(name, one);
         return find(one);
     });
+    let labels = place();
+    // The labels are placed with the advances of the glyph files that the map draws with (#3689). The first placement notes the files
+    // of the text, which are requested, at most GLYPH_FILES_RENDER, and the labels are placed again. A file that fails keeps the
+    // estimate for its characters, and the render goes on.
+    const got = await Promise.all([...shaper.files.values()].filter(f => f[3]).map(async (f, i) => {
+        const url = f[3]!;
+        try {
+            if (i >= GLYPH_FILES_RENDER) throw Error(`the render requests at most ${GLYPH_FILES_RENDER} glyph files`);
+            // (A glyph file is read up to 1 MB of its decoded bytes, and a smaller "maxBytes" holds; the files of the usual fonts are below
+            // 100 KB. The reading stops at the limit.)
+            const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer()), advances: number[] = [];
+            // (Only the glyphs of the range of the file: the map reads no other. An advance above 255 px at 24 px makes the file a failure:
+            // no font has one, and a label of such widths would take the placement seconds or more.)
+            // A glyph of another range keeps the estimate of its character, as a file with no glyph does.)
+            for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) {
+                if (!((advances[code & 255] = g[7] ?? 0) < 256)) throw Error(`the advance of a glyph is ${g[7]}, more than 255`);
+            }
+            f[2] = advances;
+            return 1;
+        } catch (e) {
+            // E3689: A glyph file of the style failed: a request that failed or was refused, a limit of the render, or a file that is no
+            // glyph file or has an advance above 255. The render goes on, and the labels of its characters have estimated widths. The
+            // message is shown once for each host, for the first 100 hosts of the process, so that a server whose `allowHosts` leaves out
+            // the host of the glyph files does not warn at each render.
+            const host = url.split('/')[2], reason = (e as Error)?.message ?? e;
+            if (!warnedGlyphs.has(host) && warnedGlyphs.size < 100) { warnedGlyphs.add(host); warn(`[map-jr-gl] E3689 server render: the glyph file ${show(url)} was not loaded, so its labels have estimated widths. Check "glyphs" and "allowHosts". The error: ${reason}`); }
+        }
+    }));
+    if (got.some(Boolean)) { shaper.reset(); picked.clear(); labels = place(); }
     for (const l of labels) if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
     // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pat`):
     // `find` puts an image of `images` or of `resolveImage` into `images`, where the SVG takes it (#3191).
@@ -917,7 +962,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The files other than tiles that the map in the browser loads late for this view (#3394): the glyph files of the text of the view,
     // and the sprite at both pixel ratios. (Preload links for the style and the TileJSON files did not make the map idle sooner.)
     const resources: FirstViewResource[] = [];
-    if (style.glyphs) for (const [stack, range] of shaper.files.values()) resources.push({url: style.glyphs.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${range * 256}-${range * 256 + 255}`), type: 'Glyphs'});
+    for (const f of shaper.files.values()) if (f[3]) resources.push({url: f[3], type: 'Glyphs'});
     if (style.sprite) for (const {url} of style.sprite[0] === '[' ? JSON.parse(style.sprite) as {url: string}[] : [{url: style.sprite}]) for (const pixelRatio of [1, 2] as const) {
         for (const [ext, type] of [['.json', 'SpriteJSON'], ['.png', 'SpriteImage']] as const) resources.push({url: url + (pixelRatio > 1 ? '@2x' : '') + ext, type, pixelRatio});
     }
@@ -926,20 +971,23 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
 }
 
 /**
- * The shaper of the server render, which also notes the glyph file (the font stack and the range of 256 characters) of each
- * character of the text, as the map in the browser requests them when the style has `glyphs` (#3394). A character of an image has none.
+ * The shaper of the server render, which also notes the glyph file (the font stack, the range of 256 characters, the advances of the
+ * file once it loaded, and the URL) of each character of the text, as the map in the browser requests them when the style has `glyphs` (#3394). An
+ * image in the text has none (`EstimateShaper` does not ask for it). A character of a glyph file that the render has takes the
+ * advance of the file (#3689).
  */
 class NotingShaper extends EstimateShaper {
-    files = new Map<string, [stack: string, range: number]>();
-    protected line(text: string, font: string, spacing: number, rtl?: boolean) {
-        let own: string | undefined;
-        for (const ch of text) {
-            const style = this.styleOf(ch), code = ch.codePointAt(0)!, stack = splitFontKey(own ?? font)[2];
-            if (style) { own = style.font; continue; }
-            own = undefined;
-            if (stack && (code < 0xE000 || code > 0xF8FF)) this.files.set(stack + '|' + (code >> 8), [stack, code >> 8]);
+    files = new Map<string, [stack: string, range: number, advances: number[] | undefined, url: string | undefined]>();
+    constructor(private glyphs?: string) { super(); }
+    exact(ch: string, font: string) {
+        const code = ch.codePointAt(0)!, stack = splitFontKey(font)[2], key = stack + '|' + (code >> 8);
+        if (!stack) return;
+        let f = this.files.get(key);
+        if (!f) {
+            const url = this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${code >> 8 << 8}-${(code >> 8 << 8) + 255}`);
+            this.files.set(key, f = [stack, code >> 8, undefined, url]);
         }
-        return super.line(text, font, spacing, rtl);
+        return f[2]?.[code & 255];
     }
 }
 

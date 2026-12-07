@@ -211,6 +211,8 @@ options of `defineCachedFunction` of Nitro:
   `application/x-protobuf` or `application/vnd.mapbox-vector-tile`. A tile URL of another form is kept. For the range reads of a PMTiles archive, `tiles: false` keeps the
   reads that start at byte 0 (the header, the root directory and the metadata), and `tiles: true` keeps every read of
   one range, which adds the leaf directories and the tiles. Each read is a response of at most 8 MiB.
+- **Glyph files.** The cache keeps the glyph files of the labels with `tiles: false` too, although their type is
+  `application/x-protobuf`. A glyph file is a URL whose path ends in its range, such as `/0-255.pbf`.
 - **A store that fails.** When a read or a write of the store fails, the render goes on without the cache for one
   minute and then tries the store again. The server warns once for each process with [E3393](messages.md#e3393).
 - **A `fetch` of the page.** A `fetch` in the `ssr` prop of `<MapJr>` replaces the cache for that map.

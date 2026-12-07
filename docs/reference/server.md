@@ -51,6 +51,7 @@ for every kind of request, except an elevation tile of 3D terrain and the ancest
 | The sprite JSON file, and with `inlineImages` the sprite image | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
 | An image of [`images`](#images) or of `metadata["map-jr:images"]` | Left out, with the warning E1300. | Left out, with the warning E1300. | Left out, with the warning E1300. | Rejects. | Rejects. |
 | With `inlineImages`, the image of an `image` source | Left out, with the warning E3203. | Left out, with the warning E3203. | Rejects. | Rejects. | Rejects. |
+| A glyph file of `glyphs` (see [Web fonts](#web-fonts)) | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. |
 
 The reasons for the differences are these:
 
@@ -59,6 +60,7 @@ The reasons for the differences are these:
 - The render cannot draw the view as the style describes it without the style, a source or the sprite.
 - An image of `images` is one icon, and the map loads it in the browser. An image source that the server does not
   have is left out, so that one missing picture does not stop the first view.
+- A glyph file only changes the widths of the labels, so the server estimates the widths of its characters.
 - Where an elevation tile fails, the ground takes its heights from the tile of the level above that loads, down to the
   `minzoom` of the source, and else it is at sea level, as in the map (see [3D terrain](#3d-terrain)).
 
@@ -254,8 +256,9 @@ image.
 
 ### Web fonts
 
-The labels name their font family in the SVG (`font-family`). The server loads no font file, and it measures labels with an
-estimate of the widths. The fonts come from `font-faces` of the style and from `fonts` of the options, as in the map.
+The labels name their font family in the SVG (`font-family`). The server loads no font file. It measures each label with the
+widths of the glyph files of the style (`glyphs`), which the map draws with, and with an estimate of the widths where it has no
+glyph file. The fonts come from `font-faces` of the style and from `fonts` of the options, as in the map.
 
 | Entry | What it does with a web font |
 |---|---|
@@ -263,16 +266,38 @@ estimate of the widths. The fonts come from `font-faces` of the style and from `
 | `renderToSVG` | Writes no `@font-face`. A standalone SVG shows the labels in the fonts of the page that shows it, or in the fallback font of `fontFamily`. |
 | `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
 
-The estimate counts these widths for each character:
+For a style with `glyphs`, each render requests the glyph files of the text of the view with `fetch`, within its own
+`allowHosts`, `timeout` and `requestTimeout`. It requests at most 32 glyph files in one render, and the labels of the
+other files of that render have estimated widths, with the warning E3689.
 
-| Characters | Width in the estimate |
+The server reads at most 1 MB of each glyph file after decompression, or `maxBytes` when that is smaller. It aborts the
+request of a larger file at that limit. It also aborts a request whose `Content-Length` header is above the limit,
+before it reads the body.
+
+The library keeps no glyph files between renders, so each render requests the files that it needs. To keep them, pass a
+`fetch` that caches them: see [Cache the glyph files](#cache-the-glyph-files).
+
+A glyph file that fails leaves the estimate below for its characters. Besides a request that fails, a glyph file fails
+when it is empty, cut short or not a glyph file, or when a glyph has an advance above 255. A character that has no
+glyph in its file also has the estimated width, with no warning.
+
+The server writes one warning E3689 for each host of failed glyph files. It warns for the first 100 hosts in the
+process, and then writes no more E3689 warnings.
+
+The server takes the width of each character from the first row of this table that it matches:
+
+| Characters | Width |
 |---|---|
-| Letters, digits and signs of ASCII, and accented Latin letters, when the first name of `text-font` has the family `system-ui` (such as `system-ui Bold`) | About the mean width of the character in San Francisco, Segoe UI and Roboto at weight 400 and 24 px; 3% more for weight 500 and 600, and 5% more for weight 700 or more |
-| Letters, digits and signs of ASCII, and accented Latin letters, in any other font | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
+| A character of a glyph file that loaded, in a line with no character of Hebrew, Arabic, Thai, Lao, Tibetan, Myanmar, Khmer or a script of India | The advance in the glyph file, as in the map |
+| Letters, digits and signs of ASCII, and accented Latin letters, with no glyph file, when the first name of `text-font` has the family `system-ui` (such as `system-ui Bold`) | About the mean width of the character in San Francisco, Segoe UI and Roboto at weight 400 and 24 px; 3% more for weight 500 and 600, and 5% more for weight 700 or more |
+| Letters, digits and signs of ASCII, and accented Latin letters, with no glyph file, in any other font | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
 | Combining accents of Latin, vowel marks of Arabic, and bidi controls (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) | 0 em |
 | Ideographs, kana, Hangul, fullwidth forms, and the vertical forms of CJK punctuation | 1 em |
 | Arabic letters that join only the letter before them (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) | 0.3 em |
 | Other scripts, including the other Arabic letters | 0.54 em |
+
+A line with a letter of Hebrew, Arabic, Syriac, Thaana, the scripts of India, Thai, Lao, Tibetan, Myanmar or Khmer takes
+the estimate for each of its characters, because the map draws such a line with a font of the system.
 
 A label in a font of other widths is drawn wider or narrower than the server computed, and so are the `icon-text-fit`
 boxes around it. The map measures each label at 24 px and scales it to its size. San Francisco, the font of
@@ -388,13 +413,52 @@ A view with pitch, 3D terrain and the globe round the points on the screen to th
 
 ### `fetch`
 
-The renderer calls `fetch` for the style, the TileJSON files, the tiles, the sprite and the PMTiles archives. Pass a
+The renderer calls `fetch` for the style, the TileJSON files, the tiles, the sprite, the glyph files and the PMTiles
+archives. Pass a
 function to add a cache or a limit for the number of requests at the same time: the renderer limits neither. The
 [limits for requests](#limits-for-requests) also apply to the requests of this function.
 
 With `allowHosts`, the renderer calls `fetch` with `redirect: 'manual'` and follows at most 5 redirects itself. A
 function that follows a redirect itself makes the request to the new host before the renderer can check it. The
 renderer then rejects the response when its `url` has a host that is not in `allowHosts`.
+
+### Cache the glyph files
+
+The renderer calls `fetch` for a glyph file with the URL as a string and an `init` that has only a `signal`, and with
+`allowHosts` also `redirect: 'manual'`. This `fetch` keeps the glyph files of all renders in the process, by their URL:
+
+```js
+import {renderToSVG} from '@map-jr/map-jr-gl/server';
+
+const glyphFiles = new Map();
+
+async function cachingFetch(input, init) {
+  const url = String(input);
+  // A glyph file has a URL that ends in its range, such as /0-255.pbf.
+  if (!/\/\d+-\d+\.pbf$/.test(new URL(url).pathname)) return fetch(input, init);
+  let bytes = glyphFiles.get(url);
+  if (!bytes) {
+    const response = await fetch(input, init);
+    if (!response.ok) return response;
+    bytes = new Uint8Array(await response.arrayBuffer());
+    glyphFiles.set(url, bytes);
+  }
+  return new Response(bytes);
+}
+
+const {svg} = await renderToSVG({
+  style: 'https://demotiles.maplibre.org/style.json',
+  center: [0, 20],
+  zoom: 2,
+  width: 800,
+  height: 500,
+  fetch: cachingFetch,
+});
+```
+
+A server that renders the styles of other parties bounds the size of the `Map`, for example by removing the oldest URL
+above 500 files, and keeps one cache for each party whose `fetch` can answer a URL with other bytes. The
+[limits for requests](#limits-for-requests) apply to a response of the cache, as to any response of `fetch`.
 
 ### Limits for requests
 

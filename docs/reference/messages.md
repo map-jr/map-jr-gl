@@ -3159,6 +3159,26 @@ Vite's dependency cache does not contain the worker file. Add optimizeDeps: {exc
 sources: the GeoJSON source "<source id>" has no "data", and "data" of the description has no key "<source id>", so the source has no features. Give the source its own "data", or write the features as "data: {<source id>: geojson}".
 ```
 
+## E3689
+
+`Warning` `Server renderer`
+
+A glyph file of the style failed: a request that failed or was refused, a limit of the render, or a file that is no glyph file or has an advance above 255. The render goes on, and the labels of its characters have estimated widths. The message is shown once for each host, for the first 100 hosts of the process, so that a server whose `allowHosts` leaves out the host of the glyph files does not warn at each render.
+
+```text
+server render: the glyph file <url> was not loaded, so its labels have estimated widths. Check "glyphs" and "allowHosts". The error: <reason>
+```
+
+## E13689
+
+`Error` `Server renderer`
+
+A glyph file of the style is larger than 1 MB after decompression, or its `Content-Length` header is larger, so the server stops reading it. When "maxBytes" is smaller than 1 MB, a larger file gives E60025 instead. The render does not reject: the warning E3689 gives this text as its reason, and the labels of the file have estimated widths.
+
+```text
+server render: the glyph file <first> is larger than <limit> bytes, the most that the render reads of a glyph file.
+```
+
 ## E90
 
 `Error` `Compat entry`

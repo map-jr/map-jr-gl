@@ -186,7 +186,7 @@ test('the hash of <MapJrImage> does not depend on the order of keys or on fields
     assert.equal(imagePath(a, 'png', 2), `/_map-jr/${a}-2x.png`);
 });
 
-test('cache: a range read is kept under a key with the range; tiles only with tiles true; a 200 answer is not kept (#3413)', async () => {
+test('cache: a range read is kept under a key with the range; tiles only with tiles true, glyph files always; a 200 answer is not kept (#3413, #3689)', async () => {
     const {mkdtempSync} = await import('node:fs');
     const {tmpdir} = await import('node:os');
     const {join} = await import('node:path');
@@ -198,6 +198,7 @@ test('cache: a range read is kept under a key with the range; tiles only with ti
         const range = new Headers(init?.headers).get('range') ?? '';
         requests.push(url + ' ' + range);
         const m = /bytes=(\d+)-(\d+)/.exec(range);
+        if (/\.pbf(\?|$)/.test(url)) return new Response(file, {headers: {'content-type': 'application/x-protobuf'}});
         return m && !ignoreRange ? new Response(file.slice(+m[1], +m[2] + 1), {status: 206, headers: {'content-range': `bytes ${m[1]}-${m[2]}/1000`}}) : new Response(file);
     }) as any;
     try {
@@ -236,6 +237,10 @@ export const defineCachedFunction = (fn, o) => async (...args) => { const k = aw
             assert.equal((await get(u, {})).length, 1000);
             assert.equal((await get(u, {})).length, 1000);
             assert.equal(requests.filter(r => r.endsWith(u + ' ')).length, 1);
+            // A glyph file (protobuf) is kept with either value, as the server render requests it; a vector tile only with tiles true.
+            requests = [];
+            for (const url of [`http://example.test/fonts/Open%20Sans/0-255.pbf?${tiles}`, `http://example.test/v/2/1/1.pbf?${tiles}`]) for (let i = 0; i < 2; i++) await get(url, {signal: new AbortController().signal});
+            assert.deepEqual(requests.map(r => r.split('/').pop()), tiles ? ['0-255.pbf?true ', '1.pbf?true '] : ['0-255.pbf?false ', '1.pbf?false ', '1.pbf?false '], `tiles ${tiles}`);
         }
     } finally { globalThis.fetch = real; }
 });
