@@ -58,6 +58,7 @@ texts[1147] = (target, option) => `${target}: "${option}" is not an option of a 
 texts[1189] = sourceId => `sources: the GeoJSON source "${sourceId}" has no "data", and "data" of the description has no key "${sourceId}", so the source has no features. Give the source its own "data", or write the features as "data: {${sourceId}: geojson}".`;
 texts[30] = (layerId, sourceType) => `hoverState: a feature of the layer "${layerId}" has no id, so it gets no feature state "hover". ${sourceType === 'geojson' ? 'Give the features ids, or set "promoteId" of the source to a property that has one, or "generateId: true" for the source.' : 'Write a numeric id for each feature into the tiles when you build them, or set "promoteId" of the source to a property that has one.'}`;
 texts[2412] = (gesture, wrongValue) => `interactive: ${wrongValue ? `the value of "${gesture}" is not true or false, so the gesture stays on. Write true or false.` : `"${gesture}" is not a gesture, so it has no effect. Write one of dragPan, scrollZoom, dragRotate, doubleClickZoom, touchZoomRotate, touchPitch, keyboard or boxZoom.`}`;
+texts[3244] = (field, why) => `${field}: ${why}`;
 texts[1692] = layer => `${layer}: "symbol-avoid-edges" has no effect, as in MapLibre GL JS, which does not read it. Remove the property.`;
 texts[3286] = layer => `${layer}: "fill-extrusion-layer-opacity" has no effect, as in MapLibre GL JS, which does not read it. Use "fill-extrusion-opacity".`;
 texts[1009] = (layer, why) => `${layer}: "text-writing-mode" has "vertical", and this library draws the text horizontal ${why}. See docs/reference/maplibre-differences.md.`;
@@ -534,6 +535,12 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         }
         if (next.sprite !== before?.sprite && next.sprite != null && !(Array.isArray(next.sprite) && next.sprite.every(s => typeof s?.id === 'string' && typeof s.url === 'string'))) warn(55, JSON.stringify(next.sprite));
         if (next.interactive && typeof next.interactive === 'object' && next.interactive !== before?.interactive) for (const k in next.interactive) { const v = (next.interactive as Record<string, unknown>)[k]; if (!gestureNames.includes(k)) warn(2412, k); else if (typeof v !== 'boolean') warn(2412, k, 'v'); }
+        if (next.centerElevation != null && next.centerElevation !== before?.centerElevation && !(Number.isFinite(next.centerElevation) && Math.abs(next.centerElevation) <= 100000)) warn(3244, 'centerElevation', `${JSON.stringify(next.centerElevation) ?? String(next.centerElevation)} is not a height in meters between -100000 and 100000, so the map draws nothing. Write a number of meters, or null for the ground.`);
+        if (next.padding != null && next.padding !== before?.padding) {
+            const p = next.padding as unknown, ok = (n: unknown) => typeof n === 'number' && n >= 0 && n < Infinity;
+            if (!(typeof p === 'object' ? Object.values(p!).every(ok) && Object.keys(p!).every(k => ['top', 'right', 'bottom', 'left'].includes(k)) : ok(p))) warn(3244, 'padding', `${JSON.stringify(p)} is not a number of pixels at or above 0, or an object of such numbers with the keys top, right, bottom and left. Write for example 40, or {left: 300}.`);
+        }
+        if (next.renderWorldCopies != null && next.renderWorldCopies !== before?.renderWorldCopies && typeof next.renderWorldCopies !== 'boolean') warn(3244, 'renderWorldCopies', `${JSON.stringify(next.renderWorldCopies)} is not true or false, so the map counts it as ${next.renderWorldCopies ? 'true' : 'false'}. Write true or false.`);
         if (next.fonts !== before?.fonts) { const shown = fontsMistake(next.fonts); if (shown) warn(2265, 'fonts', shown); }
         for (const name in next.globalState) if (next.globalState[name] !== before?.globalState?.[name] && !isJson(next.globalState[name])) warn(22, name);
         if (next.locale != null && next.locale !== before?.locale) {
