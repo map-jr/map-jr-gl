@@ -1,5 +1,5 @@
 import type {LngLatBoundsInput} from './geo/lnglat.ts';
-import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
+import {EXTENT, MAX_PITCH, TILE_SIZE, Transform, projectionOf, type TileID, demLevel, fitBox, flatName, globeStops, globenessAt, groundHeight, heightsChanged, sides, toLngLat, type LngLatLike, type PaddingInput} from './geo/geo.ts';
 import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite, promoteIds, geometrySeeds, mltSources, resolveStyle, tileURL, type CompiledLayer, type Sprite} from './style/style.ts';
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
 import {encodePNG, shadeTile, tileImage} from './server/hillshade.ts';
@@ -605,9 +605,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const pictures: SVGScene['pictures'] = new Map();
     const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
     const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
-    // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those of
-    // the map (one level less detailed than the map, see `viewCover` of the engine), and the center is on the ground unless
-    // `centerElevation` gives it a height. The tiles are chosen again once the center has its height, as the map does in
+    // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those that
+    // the mesh of each ground tile of the map reads (`demLevel`, as `demFirst` of the engine requests them), and the center is on
+    // the ground at the level that the camera of the map reads (`demZoom` of the engine; #3586) unless `centerElevation` gives
+    // it a height. The tiles are chosen again once the center has its height, as the map does in
     // its next frame. The tiles of both passes count against one "maxTiles". A tile that fails draws its ground at sea
     // level, as in the map, with one warning for each render.
     const terrain = style.terrain, dem = terrain && terrain.exaggeration > 0 && style.sources[terrain.source];
@@ -618,23 +619,32 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const grids = new Map<string, Float32Array>(), k = terrain.exaggeration, tried = new Set<string>();
         let lo = Infinity, hi = -Infinity, failed = false;
         for (let pass = 0; pass < 2; pass++) {
-            const fresh = cover(terrain.source, dem.minzoom, dem.maxzoom, dem.tileSize * 2).filter(id => !tried.has(id.key) && tried.add(id.key));
-            if (tried.size > tr.maxTiles) throw tooMany(terrain.source);
-            await Promise.all(fresh.map(async id => {
-                const url = tileURL(dem, id.z, id.x, id.y, 1);
-                try {
-                    const t = await demTile(url, dem.encoding!);
-                    if (t) { grids.set(id.key, t.grid); lo = Math.min(lo, t.lo); hi = Math.max(hi, t.hi); }
-                } catch (e) {
-                    // E3212: An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the
-                    // render, an image that does not decode). The render goes on and draws the ground of that tile at sea level,
-                    // as the map does where it has no heights. The message is shown once for each render and names the first tile.
-                    if (!failed) { failed = true; const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E3212 server render: the elevation tile ${show(url)} of the source "${terrain.source}" was not loaded, so the render draws its ground at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: ${reason}`); }
+            // (The ground tile at the center is added, because the camera reads the elevation tile above it.)
+            const zc = Math.max(0, Math.floor(tr.zoom)), top = demLevel({z: zc}, dem), n = 2 ** zc, cx = tr.mx - Math.floor(tr.mx);
+            const fresh = [...cover(terrain.source, 0, 22, TILE_SIZE), {z: zc, x: Math.floor(cx * n), y: Math.floor(tr.my * n)}].flatMap(g => {
+                const z = demLevel(g, dem), x = g.x >> g.z - z, y = g.y >> g.z - z;
+                return z < dem.minzoom || tried.has(`${z}/${x}/${y}`) ? [] : [{z, x, y}];
+            });
+            // Where a tile fails or is empty, the level above stands in, down to the "minzoom" of the source, as in the map.
+            await Promise.all(fresh.map(async ({z, x, y}) => {
+                for (; z >= dem.minzoom; z--, x >>= 1, y >>= 1) {
+                    const key = `${z}/${x}/${y}`, url = tileURL(dem, z, x, y, 1);
+                    if (!tried.has(key) && tried.add(key).size > tr.maxTiles) throw tooMany(terrain.source);
+                    try {
+                        const t = await demTile(url, dem.encoding!);
+                        if (t) { grids.set(key, t.grid); lo = Math.min(lo, t.lo); hi = Math.max(hi, t.hi); return; }
+                    } catch (e) {
+                        // E3212: An elevation tile of 3D terrain failed (an HTTP error, a refusal of `allowHosts`, a limit of the
+                        // render, an image that does not decode). The render goes on and draws the ground of that tile from the level
+                        // above, or at sea level, as the map does where it has no heights. The message is shown once for each render
+                        // and names the first tile.
+                        if (!failed) { failed = true; const reason = (e as Error)?.message ?? e; warn(`[map-jr-gl] E3212 server render: the elevation tile ${show(url)} of the source "${terrain.source}" was not loaded, so the render draws its ground from the level above or at sea level, and the map loads it in the browser. Check the "tiles" or "url" of the source and "allowHosts". The error: ${reason}`); }
+                    }
                 }
             }));
             heightsChanged(grids);
             tr.heightAt = (mx, my) => groundHeight(grids, mx, my, dem.maxzoom, dem.minzoom) * k;
-            tr.elevation = f.elevation ?? tr.heightAt(tr.mx - Math.floor(tr.mx), tr.my);
+            tr.elevation = f.elevation ?? groundHeight(grids, cx, tr.my, top, dem.minzoom) * k;
             tr.groundRange = [Math.min(lo * k, tr.elevation), Math.max(hi * k, tr.elevation)];
         }
     }

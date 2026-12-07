@@ -47,7 +47,7 @@ for every kind of request, except an elevation tile of 3D terrain and the ancest
 | A raster tile, with `inlineImages` | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
 | The ancestor of a missing raster tile | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. |
 | An elevation tile of a `hillshade` layer (see [Hillshade](#hillshade)) | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
-| An elevation tile of 3D terrain | Sea level. | Sea level. | Sea level, with the warning E3212. | Sea level, with the warning E3212. | Sea level, with the warning E3212. |
+| An elevation tile of 3D terrain | The level above, else sea level. | The level above, else sea level. | The level above, else sea level, with the warning E3212. | The level above, else sea level, with the warning E3212. | The level above, else sea level, with the warning E3212. |
 | The sprite JSON file, and with `inlineImages` the sprite image | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
 | An image of [`images`](#images) or of `metadata["map-jr:images"]` | Left out, with the warning E1300. | Left out, with the warning E1300. | Left out, with the warning E1300. | Rejects. | Rejects. |
 | With `inlineImages`, the image of an `image` source | Left out, with the warning E3203. | Left out, with the warning E3203. | Rejects. | Rejects. | Rejects. |
@@ -59,7 +59,8 @@ The reasons for the differences are these:
 - The render cannot draw the view as the style describes it without the style, a source or the sprite.
 - An image of `images` is one icon, and the map loads it in the browser. An image source that the server does not
   have is left out, so that one missing picture does not stop the first view.
-- An elevation tile that fails draws its ground at sea level, as in the map (see [3D terrain](#3d-terrain)).
+- Where an elevation tile fails, the ground takes its heights from the tile of the level above that loads, down to the
+  `minzoom` of the source, and else it is at sea level, as in the map (see [3D terrain](#3d-terrain)).
 
 A missing raster tile is drawn as the part of its nearest ancestor tile that loads, as the map does, down to the
 `minzoom` of the source. The requests for ancestors count against `maxTiles`.
@@ -570,8 +571,10 @@ A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must b
 With 3D terrain (`terrain` of the style or of the options, with an `exaggeration` above 0), the server renderer draws
 the layers on the ground, as the map draws them at rest:
 
-- It loads the elevation tiles of the `raster-dem` source that the map loads first (one level less detailed than the
-  map), and reads them with the `encoding` of the source.
+- It loads the elevation tiles of the `raster-dem` source that the mesh of the ground of the map reads: for each tile of
+  the ground, the tile one level less detailed, within the `minzoom` and the `maxzoom` of the source. It reads them with
+  the `encoding` of the source. The height of the center comes from the level that the map reads at the center (one
+  level less detailed than the zoom, rounded down), so that the camera is where the map puts it.
 - Each point of a fill, a line and a circle, each anchor of a label and each corner of a raster cell is at the height of
   the ground times `exaggeration`. A raster tile is drawn in 8 by 8 cells, and each cell is two triangles that meet
   without a gap. The triangles of a raster layer are drawn from the farthest, so that a ridge hides the ground behind it. An edge of a fill or a line gets a point every 256 tile units, so that it follows the ground.
@@ -588,8 +591,9 @@ render loads them before the tiles of the other sources, because the view with t
 tiles it needs. It chooses them twice, before and after the center has its height, and the tiles of both choices count
 against one `maxTiles`. When the view needs more, the render rejects with `E3243`, as for the other sources.
 
-An elevation tile that the server does not have (HTTP 404 or 204) is at sea level, as in the map. The ground of an
-elevation tile is also at sea level, and the render goes on, in these cases:
+Where the server does not have an elevation tile (HTTP 404 or 204), the ground takes its heights from the tile of the
+level above that loads, down to the `minzoom` of the source, and else it is at sea level, as in the map. The ground of
+an elevation tile also takes the level above or sea level, and the render goes on, in these cases:
 
 - its request fails, or `allowHosts`, `maxBytes` or `requestTimeout` refuses it;
 - its image does not decode, or has more than 8192 pixels a side or 16 777 216 pixels in all.

@@ -72,32 +72,51 @@ test('centerElevation keeps the height of the center, as in the map', async () =
     assert.ok(circleY(high.svg) > circleY(ground.svg) + 20, `${circleY(high.svg)} vs ${circleY(ground.svg)}`);
 });
 
+test('the center is on the ground at the level of the elevation tiles that the map reads (#3586)', async () => {
+    // Each level of the elevation tiles is flat at 100 m for each level (level 11 at 1100 m), so that the height of the center
+    // says which level was read. At zoom 12.5 the map reads level 11 (`demLevel`), and a pitched view asks for no level above 12
+    // (the nearest ground tiles are of level 13). Before, the server read level 13 at this view.
+    // Where the source has no tile of level 11 (404), level 10 stands in, as in the map.
+    for (const missing of [null, 11]) {
+        const levels = new Set<number>();
+        const flatFetch = (async (input: RequestInfo | URL) => {
+            const z = +/(\d+)\/\d+\/\d+\.png$/.exec(String(input))![1], e = 100 * z + 32768;
+            levels.add(z);
+            return z === missing ? new Response('', {status: 404}) : new Response(png(8, 8, () => [Math.floor(e / 256), e % 256, 0]) as BodyInit);
+        }) as typeof fetch;
+        const at = {...view, zoom: 12.5, fetch: flatFetch}, want = missing ? 1000 : 1100;
+        const ground = circleY((await renderToSVG(at)).svg), held = circleY((await renderToSVG({...at, centerElevation: want})).svg);
+        assert.ok(Math.abs(held - ground) < 0.01, `center on the ground ${ground}, center at ${want} m ${held}`);
+        assert.ok(Math.max(...levels) <= 12 && levels.has(11), `levels ${[...levels]}`);
+    }
+});
+
 test('a failed or refused elevation tile draws its ground at sea level and warns once with E3212', async () => {
     const flat = await renderToSVG({...view, terrain: null, fetch: demFetch});
     const failing = (async () => new Response('no', {status: 500})) as typeof fetch;
     for (const options of [{fetch: failing}, {fetch: demFetch, allowHosts: ['tiles.test']}]) {
         const {result, told} = await warnings(() => renderToSVG({...view, ...options}));
         assert.equal(told.length, 1, told.join('\n'));
-        assert.match(told[0], /^\[map-jr-gl\] E3212 server render: the elevation tile https:\/\/dem\.test\/\d+\/\d+\/\d+\.png of the source "dem" was not loaded, so the render draws its ground at sea level/);
+        assert.match(told[0], /^\[map-jr-gl\] E3212 server render: the elevation tile https:\/\/dem\.test\/\d+\/\d+\/\d+\.png of the source "dem" was not loaded, so the render draws its ground from the level above or at sea level/);
         assert.equal(circleY(result.svg), circleY(flat.svg));
     }
 });
 
 test('the elevation tiles of both choices count against one "maxTiles"', async () => {
     // The tile under the center is 6000 m high and the others are at sea level, so the second choice, with the center on
-    // the ground, reaches further than the first: 22 tiles in all at this view.
+    // the ground, reaches further than the first: 12 tiles in the first choice and 13 in all at this view.
     const tile = (e: number) => png(8, 8, () => [Math.floor((e + 32768) / 256), (e + 32768) % 256, 0]), high = tile(6000), low = tile(0);
     const mx = mercX(center[0]), my = mercY(center[1]);
     const one = {...style, sources: {dem: style.sources.dem}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
-    for (const maxTiles of [1000, 18, 20, 21]) {
+    for (const maxTiles of [1000, 11, 12]) {
         const urls = new Set<string>();
         const fetchDEM = (async (input: RequestInfo | URL) => {
             urls.add(String(input));
             const [z, x, y] = /(\d+)\/(\d+)\/(\d+)\.png$/.exec(String(input))!.slice(1).map(Number);
             return new Response((x === Math.floor(mx * 2 ** z) && y === Math.floor(my * 2 ** z) ? high : low) as BodyInit);
         }) as typeof fetch;
-        const render = renderToSVG({style: one, center, zoom: 12, pitch: 60, width: 800, height: 600, maxTiles, fetch: fetchDEM});
-        if (maxTiles === 1000) { await render; assert.equal(urls.size, 22); continue; }
+        const render = renderToSVG({style: one, center, zoom: 13, pitch: 60, width: 800, height: 600, maxTiles, fetch: fetchDEM});
+        if (maxTiles === 1000) { await render; assert.equal(urls.size, 13); continue; }
         await assert.rejects(render, /E3243 server render: the view needs more than the "maxTiles" of \d+ tiles from the source "dem"/);
         assert.ok(urls.size <= maxTiles, `${urls.size} elevation tiles with maxTiles ${maxTiles}`);
     }
