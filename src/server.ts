@@ -616,6 +616,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const pictures: SVGScene['pictures'] = new Map(), views: SVGScene['views'] = new Map();
     const tooMany = (source: string) => new Error(`[map-jr-gl] E3243 server render: the view needs more than the "maxTiles" of ${tr.maxTiles} tiles from the source "${source}". Pass a smaller "width", "height" or "pitch", a higher "zoom", or a larger "maxTiles" (0 sets no limit).`);
     const cover = (source: string, minzoom: number, maxzoom: number, tileSize: number, round?: boolean) => { try { return tr.tileCover(minzoom, maxzoom, tileSize, round); } catch (e) { if (e instanceof RangeError && e.message === 'tiles') throw tooMany(source); throw e; } };
+    // A tile outside the `bounds` of its source is empty and is not requested, as in the map (`request` of the engine; #3679).
+    const outside = ({bounds: b}: {bounds?: number[]}, z: number, x: number, y: number, n = 2 ** z, P = tr.proj) => !!b && (x + 1 <= P.x(b[0], b[3]) * n || x >= P.x(b[2], b[1]) * n || y + 1 <= P.y(b[0], b[3]) * n || y >= P.y(b[2], b[1]) * n);
     // 3D terrain (#3212): the heights of the elevation tiles of the view, as the map has them at rest. The tiles are those that
     // the mesh of each ground tile of the map reads (`demLevel`, as `demFirst` of the engine requests them), and the center is on
     // the ground at the level that the camera of the map reads (`demZoom` of the engine; #3586) unless `centerElevation` gives
@@ -640,7 +642,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             try { tiles = tr.tileCover(0, 22, TILE_SIZE).slice(0, 96); } finally { tr.maxTiles = most; }
             const fresh = [...tiles, {z: zc, x: Math.floor(cx * n), y: Math.floor(tr.my * n)}].flatMap(g => {
                 const z = demLevel(g, dem), x = g.x >> g.z - z, y = g.y >> g.z - z;
-                return z < dem.minzoom || tried.has(`${z}/${x}/${y}`) ? [] : [{z, x, y}];
+                return z < dem.minzoom || tried.has(`${z}/${x}/${y}`) || outside(dem, z, x, y) ? [] : [{z, x, y}];
             });
             // Where a tile fails or is empty, the level above stands in, down to the "minzoom" of the source, as in the map.
             await Promise.all(fresh.map(async ({z, x, y}) => {
@@ -700,7 +702,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const ideal = cover(source, src.minzoom, maxzoom, v && dz < 0 ? src.tileSize * 2 ** dz : ground ? src.tileSize * 2 : src.tileSize, pixels && !ground), loaded = new Map<string, TileIR | TileImage>();
         // (`tiles` of the result are those that the live map requests, at the zoom of the render, whatever `tileZoomOffset` is.)
         // (Not the tiles of a PMTiles archive: a page cannot request a `pmtiles://` URL.)
-        if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
+        if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
         let extra = 0;
         // An elevation tile of the source of 3D terrain that fails has its warning E3212 and is missing here.
@@ -709,7 +711,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, request('tile', true), undefined, undefined, undefined, undefined, builder.pm);
             return pm === false ? o.inlineImages ? await dataURI('tile', url, true) : url : pm?.length && base64(pm, imageType(pm));
         };
-        await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i).map(async id => {
+        await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i && !outside(src, id.z, id.x, id.y)).map(async id => {
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
             // A raster tile of a PMTiles archive is read from the archive and always embedded, because a browser cannot load a
             // `pmtiles://` URL. A tile that the archive or the server does not have, or that is empty, gets no image.

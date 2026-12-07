@@ -195,6 +195,18 @@ test('"hidden" in overrides leaves a hillshade layer out with no request and no 
     assert.deepEqual([told, urls, images(svg).length], [[], [], 0]);
 });
 
+test('a hillshade requests no elevation tile outside the "bounds" of its source, and draws no image there (#3679)', async () => {
+    const bounded = (bounds: number[], terrain?: object) => { const s = style([{id: 'hills', type: 'hillshade', source: 'dem'}], terrain); return {...s, sources: {dem: {...s.sources.dem, bounds}}}; };
+    for (const terrain of [undefined, {source: 'dem', exaggeration: 1}]) {
+        const away = await render({style: bounded([-120, -10, -110, 0], terrain), ...terrain && {pitch: 40}});
+        assert.deepEqual([away.urls, images(away.svg).length], [[], 0], `terrain: ${!!terrain}`);
+    }
+    // Bounds that hold the view change nothing, and bounds that hold one of the two tiles of the view load only that tile.
+    assert.deepEqual((await render({style: bounded([9, 45, 11, 47]), ...whole})).urls.sort(), ['https://dem.test/11/1080/728.png', 'https://dem.test/11/1081/728.png']);
+    const half = await render({style: bounded([9, 45, 10.01, 47]), ...whole});
+    assert.deepEqual([half.urls, images(half.svg).length], [['https://dem.test/11/1080/728.png'], 1]);
+});
+
 test('in a view without bearing, the hillshade tiles meet on whole pixels, so that no light line shows between them', async () => {
     // (At a fractional zoom and center, the edges of the tiles fall between pixels. A clip edge there is drawn part covered on
     // both sides, which showed a light line along each edge of the tiles of a hillshade, whose images cannot overlap.)
