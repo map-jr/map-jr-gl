@@ -85,8 +85,12 @@ export class NavigationControl implements Control {
     private el?: HTMLElement;
     private update = () => {};
     private pitch: boolean;
-    /** With `visualizePitch: true`, the compass shows the pitch, dragging it also pitches the map, and a click resets the pitch, as in MapLibre GL JS (default false). */
-    constructor(private options: {showZoom?: boolean; showCompass?: boolean; visualizePitch?: boolean} = {}) { this.pitch = !!options.visualizePitch; }
+    private roll: boolean;
+    /**
+     * With `visualizePitch: true`, the compass shows the pitch, dragging it also pitches the map, and a click resets the pitch, as in MapLibre GL JS (default false).
+     * With `visualizeRoll: true` (the default, as in MapLibre GL JS), the compass also turns with the roll.
+     */
+    constructor(private options: {showZoom?: boolean; showCompass?: boolean; visualizePitch?: boolean; visualizeRoll?: boolean} = {}) { this.pitch = !!options.visualizePitch; this.roll = options.visualizeRoll !== false; }
 
     onAdd(map: Map) {
         // (In the main API, the compass is a round button of its own below the zoom buttons: the control is a column of two groups.)
@@ -122,8 +126,10 @@ export class NavigationControl implements Control {
             if (zoomIn) zoomIn.disabled = map.getZoom() >= map.getMaxZoom();
             if (zoomOut) zoomOut.disabled = map.getZoom() <= map.getMinZoom();
             // (When the page draws the compass as the background of the span, the span turns, as in MapLibre GL JS.)
-            if (needle) (icon!.style.color ? icon! : needle).style.transform = `rotateX(${this.pitch ? map.getPitch() : 0}deg) rotate(${-map.getBearing()}deg)`;
-            if (letter) letter.textContent = 'NESW'[Math.round((map.getBearing() + 360) / 90) % 4];
+            // (As in MapLibre GL JS, the roll turns the compass on the screen, outside the tilt of the pitch.)
+            const roll = this.roll ? map.getRoll() : 0, bearing = map.getBearing();
+            if (needle) (icon!.style.color ? icon! : needle).style.transform = this.pitch && roll ? `rotate(${-roll}deg) rotateX(${map.getPitch()}deg) rotate(${-bearing}deg)` : `rotateX(${this.pitch ? map.getPitch() : 0}deg) rotate(${-bearing - roll}deg)`;
+            if (letter) letter.textContent = 'NESW'[Math.round((bearing + 360) / 90) % 4];
         };
         map.on('move', this.update);
         this.update();

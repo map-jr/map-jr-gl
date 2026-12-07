@@ -157,6 +157,11 @@ export interface NavigationOptions {
      * @default false
      */
     visualizePitch?: boolean;
+    /**
+     * Whether the compass turns with the roll of the camera as well as with the bearing.
+     * @default true
+     */
+    visualizeRoll?: boolean;
 }
 /** The options of `scale()`. */
 export interface ScaleOptions {

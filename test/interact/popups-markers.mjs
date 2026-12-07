@@ -519,6 +519,34 @@ export default async function popupsMarkers({page, mode}) {
             r = await compass(true, true);
             check('[main] compat: a touch drag on the compass rotates and pitches the map without panning it', Math.abs(r.dragged.bearing) > 1 && r.dragged.pitch > 21 && !r.dragged.panned, JSON.stringify(r));
         } else skip('[main] compat: a touch drag on the compass rotates and pitches the map without panning it', noCDP);
+        // #3548: the compass turns by the bearing plus the roll unless visualizeRoll is false, as in MapLibre GL JS
+        // (navigation_control.ts: `rotate(${-bearing - roll}deg)`, and with visualizePitch the roll outside the tilt). The
+        // control of navigation() in the main API is the same class.
+        const rolled = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), lib = await import('/dist/map-jr-gl.js'), {navigation} = await import('/dist/controls.js');
+            const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, out = {};
+            for (const [name, options] of [['default', {}], ['off', {visualizeRoll: false}], ['pitch', {visualizePitch: true}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px;z-index:9'}));
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 2, bearing: 20, pitch: 10, roll: 30, style});
+                m.addControl(new mod.NavigationControl(options), 'top-right');
+                await new Promise(r => m.once('load', r));
+                out[name] = el.querySelector('.maplibregl-ctrl-compass svg').style.transform;
+                m.setRoll(40); out[name + 'After'] = el.querySelector('.maplibregl-ctrl-compass svg').style.transform;
+                m.remove(); el.remove();
+            }
+            for (const [name, options] of [['main', {}], ['mainOff', {visualizeRoll: false}]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:500px;height:300px;z-index:9'}));
+                const host = lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 2, bearing: 20, roll: 30}, controls: [navigation(options)], attribution: false});
+                await new Promise(r => host.state.subscribe(s => s.loaded, v => v && r()));
+                for (let i = 0; i < 50 && !el.querySelector('.maplibregl-ctrl-compass svg g'); i++) await new Promise(r => setTimeout(r, 100));
+                out[name] = el.querySelector('.maplibregl-ctrl-compass svg g')?.style.transform;
+                host.destroy(); el.remove();
+            }
+            return out;
+        });
+        check('[main] NavigationControl: the compass turns by the bearing plus the roll, visualizeRoll: false turns it by the bearing only, and with visualizePitch the roll turns it outside the tilt, in both entries (#3548)',
+            rolled.default === 'rotateX(0deg) rotate(-50deg)' && rolled.defaultAfter === 'rotateX(0deg) rotate(-60deg)' && rolled.off === 'rotateX(0deg) rotate(-20deg)' && rolled.offAfter === rolled.off
+            && rolled.pitch === 'rotate(-30deg) rotateX(10deg) rotate(-20deg)' && rolled.main === 'rotateX(0deg) rotate(-50deg)' && rolled.mainOff === 'rotateX(0deg) rotate(-20deg)', JSON.stringify(rolled));
     }
     // #557: a rotate drag (the right mouse button, or Ctrl with the left one) turns the map of the compat entry as it
     // turns MapLibre GL JS (served at /ml/): the same way and by the same angle, at five heights of the map. Two fingers
