@@ -1226,9 +1226,12 @@ try {
                             if (box) rects[name] = [box.x, box.y, box.width, box.height];
                         }
                         // The scheme of the page and of the first paint (the controls layer that shows has the class of its scheme).
-                        const shown = first && [...first.querySelectorAll('.map-jr-ssr-layer')].find(element => element.getClientRects().length > 0);
+                        // The browser can draw a frame while it still parses the HTML of the first paint, before its controls
+                        // layers (#1516): that frame is "parsing" and shows only the picture of the first paint.
+                        const layers = first ? [...first.querySelectorAll('.map-jr-ssr-layer')] : [];
+                        const shown = layers.find(element => element.getClientRects().length > 0);
                         window.__frames.push({first: !!first, state: stage.dataset.mapState, live: live.length, rects, page: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
-                            paint: first ? (shown ? (shown.classList.contains('map-jr-dark') ? 'dark' : 'light') : 'none') : '',
+                            paint: first ? (shown ? (shown.classList.contains('map-jr-dark') ? 'dark' : 'light') : layers.length === 0 && document.readyState === 'loading' ? 'parsing' : 'none') : '',
                             uncovered: first ? live.filter(element => element !== first && !(z(first) > z(element) || (z(first) === z(element) && order(first, element)))).length : 0});
                         if (stage.dataset.mapState === 'idle' && window.__frames.length > 5 && !first) { window.__frames.done = true; return; }
                     }
@@ -1250,7 +1253,7 @@ try {
                 const frames = await page.evaluate(() => window.__frames ?? []);
                 const label = `home page at ${width} px in ${expect}${stored ? ` (stored, system ${system})` : ''}`;
                 // Every frame with the first paint has the scheme of the page, and the page has the expected scheme from the first frame.
-                const wrongScheme = frames.filter(frame => frame.page !== expect || (frame.first && frame.paint !== expect));
+                const wrongScheme = frames.filter(frame => frame.page !== expect || (frame.first && frame.paint !== expect && frame.paint !== 'parsing'));
                 check(`${label}: the first paint has the colors of the page in every frame`, frames.length > 5 && wrongScheme.length === 0,
                     `${frames.length} frames, ${wrongScheme.length} wrong (${[...new Set(wrongScheme.map(frame => `page ${frame.page}, paint ${frame.paint}`))].join('; ')})`);
                 // The page fetches the pictures of its scheme only. The inline picture of the light scheme is part of the HTML.
