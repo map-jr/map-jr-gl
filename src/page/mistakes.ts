@@ -91,7 +91,7 @@ const overlayOption = (option: string) => overlayOptions.find(k => k.toLowerCase
 texts[214] = call => `${call}: a marker takes "offset" as a pair, [x, y], so a number or an object with a pair for each anchor has no effect. Write a pair, or add "popup: true".`;
 texts[1647] = (option, call) => `${call}: "${option}" is not an option of an overlay, so it has no effect. ${overlayOption(option) ? `Write "${overlayOption(option)}". ` : ''}The options are ${overlayOptions.join(', ')}.`;
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
-texts[1748] = (where, why) => `${where}: ${why}. The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
+texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
 texts[11139] = (where, near) => `${where}: unknown property "${where.slice(where.lastIndexOf('.') + 1)}". The map draws the layer without it, but MapLibre GL JS rejects the style. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1683] = (where, group) => `${where}: this is a ${group} property. The map reads it here all the same, but MapLibre GL JS rejects the style. Move it to "${group}".`;
@@ -298,7 +298,8 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
             const v = l[g][k], c = values[`${g} ${l.type} ${k}`], e = values[`${g}= ${l.type} ${k}`], at = `${where}.${g}.${k}`;
             // (An expression of a property that takes one gets the type check of src/style/expr-check.ts, step 3 of #1748.)
             // (An expression too deep for the stack is left to the map, which reports what it cannot draw.)
-            // (A value of a property of an image, formatted text or anchor offsets is checked whatever it is, as MapLibre does: a number for `icon-image`, an array that is not an expression for `text-field`, or an odd array for `text-variable-anchor-offset`. The value of each stop of a function is checked for these three too. The rest of a function is left out.)
+            // (A value of a property of an image, formatted text or anchor offsets is checked whatever it is, as MapLibre does: a number for `icon-image`, an array that is not an expression for `text-field`, or an odd array for `text-variable-anchor-offset`. The value of each stop of a function is checked for these three too. The structure of a function is checked by `functionStructure`.)
+            if (e && v !== null && typeof v === 'object' && !Array.isArray(v)) functionStructure(at, v, e.split(' ').pop()!, found);
             const isExpression = Array.isArray(v) && typeof v[0] === 'string' && operators.split(' ').includes(v[0]);
             if (e && 'ifv'.includes(e[0]) && Array.isArray(v?.stops) && !Array.isArray(v)) v.stops.forEach((stop: any, j: number) => { if (Array.isArray(stop) && stop.length === 2) stopValue(`${at}.stops[${j}][1]`, stop[1], e, values['layout symbol text-anchor'], found); });
             if (e && 'ifv'.includes(e[0]) && Array.isArray(v?.stops) && !Array.isArray(v) && v.default !== undefined && (typeof v.default !== 'object' || v.default === null)) stopValue(`${at}.default`, v.default, e, values['layout symbol text-anchor'], found);
@@ -309,6 +310,53 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
         }
         if (l.filter !== undefined) validateFilter(where + '.filter', l.filter, found);
     });
+}
+/** MapLibre's `validateFunction` for the structure of the function `f` at `where` (#2554): the type, `property` and `stops`, and the order, the length and the key of each stop. `flags` are those of the property in src/style/style-spec-values.ts (d: data, z: zoom, i: interpolate). The value of a stop is left to `stopValue`. */
+function functionStructure(where: string, f: any, flags: string, found: (where: string, why: string) => void) {
+    const kind = (x: unknown) => x === null ? 'null' : Array.isArray(x) ? 'array' : typeof x, type = f.type, categorical = type === 'categorical', zoom = !categorical && f.property === undefined, stops = f.stops;
+    const both = kind(stops) === 'array' && kind(stops[0]) === 'array' && kind(stops[0][0]) === 'object';
+    if (type !== undefined && !['identity', 'exponential', 'interval', 'categorical'].includes(type)) found(where + '.type', `expected one of [identity, exponential, interval, categorical], ${JSON.stringify(type)} found`);
+    if (f.property !== undefined && typeof f.property !== 'string') found(where + '.property', `string expected, ${kind(f.property)} found`);
+    for (const k in f) if (!['type', 'property', 'stops', 'default'].includes(k)) found(where, `unknown property "${k}"`);
+    if (type === 'identity' && zoom) found(where, 'missing required property "property"');
+    if (type !== 'identity' && !stops) found(where, 'missing required property "stops"');
+    if (type === 'exponential' && !flags.includes('i')) found(where, 'exponential functions not supported');
+    if (!zoom && !flags.includes('d')) found(where, 'property functions not supported');
+    else if (zoom && !flags.includes('z')) found(where, 'zoom functions not supported');
+    if ((categorical || both) && f.property === undefined) found(where, '"property" property is required');
+    if (!('stops' in f)) return;
+    const at = where + '.stops';
+    if (type === 'identity') return found(at, 'identity function may not have a "stops" property');
+    if (kind(stops) !== 'array') return found(at, `array expected, ${kind(stops)} found`);
+    let keyType: string | undefined, previous: any, previousZoom: any, seen: Record<string, boolean> = {};
+    const domain = (key: string, d: any) => {
+        const t = kind(d);
+        if (!keyType) keyType = t;
+        else if (t !== keyType) return found(key, `${t} stop domain type must match previous stop domain type ${keyType}`);
+        if (t !== 'number' && t !== 'string' && t !== 'boolean') return found(key, 'stop domain value must be a number, string, or boolean');
+        if (t !== 'number' && !categorical) return found(key, `number expected, ${t} found` + (flags.includes('d') && type === undefined ? '\nIf you intended to use a categorical function, specify `"type": "categorical"`.' : ''));
+        if (categorical && t === 'number' && (!isFinite(d) || Math.floor(d) !== d)) return found(key, `integer expected, found ${d}`);
+        if (!categorical && t === 'number' && previous !== undefined && d < previous) return found(key, 'stop domain values must appear in ascending order');
+        previous = d;
+        if (categorical && d in seen) return found(key, 'stop domain values must be unique');
+        seen[d] = true;
+    };
+    stops.forEach((stop: any, i: number) => {
+        const key = `${at}[${i}]`;
+        if (kind(stop) !== 'array') return found(key, `array expected, ${kind(stop)} found`);
+        if (stop.length !== 2) return found(key, `array length 2 expected, length ${stop.length} found`);
+        if (!both) return domain(`${key}[0]`, stop[0]);
+        const z = stop[0];
+        if (kind(z) !== 'object') return found(key, `object expected, ${kind(z)} found`);
+        if (z.zoom === undefined) return found(key, 'object stop key must have zoom');
+        if (z.value === undefined) return found(key, 'object stop key must have value');
+        if (kind(z.zoom) !== 'number') return found(`${key}[0].zoom`, `number expected, ${kind(z.zoom)} found`);
+        if (previousZoom && previousZoom > z.zoom) return found(key, 'stop zoom values must appear in ascending order');
+        if (z.zoom !== previousZoom) { previousZoom = z.zoom; previous = undefined; seen = {}; }
+        for (const k in z) if (k !== 'zoom' && k !== 'value') found(`${key}[0]`, `unknown property "${k}"`);
+        domain(`${key}[0].value`, z.value);
+    });
+    if (!stops.length) found(at, 'array must have at least one stop');
 }
 /** The value `v` of one stop of a function of `icon-image`, `text-field` or `text-variable-anchor-offset` (the code `e` of src/style/style-spec-values.ts): an expression is an error there, and the other values get the check of the property. */
 function stopValue(where: string, v: any, e: string, anchors: string, found: (where: string, why: string) => void) {
