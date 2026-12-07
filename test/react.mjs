@@ -9,7 +9,7 @@ import {renderToString} from 'react-dom/server';
 import {launch} from './launch.mjs';
 import makeStyle from '../demo/style.mjs';
 import {MapJr} from '../dist/react.js';
-import {renderFirstView} from '../dist/server.js';
+import {renderFirstView, firstViewOptions} from '../dist/server.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 let failed = 0;
@@ -44,6 +44,20 @@ const firstView = (await renderFirstView({style, ...view, width: 800, height: 50
 const frame = child => h('div', {id: 'frame', style: {width: 800, height: 500}}, child);
 const html = renderToString(frame(h(MapJr, {mapStyle: style, initialView: view, images: {disc}, ...pins, firstView})));
 check('server: the component renders the first view, with the marker from its image (a template with the colour of the marker)', /<svg[^>]*data-map-jr-ssr/.test(html) && html.includes('Example tiles') && html.includes('map-jr-react') && /<circle cx="12" cy="12" r="10" fill="#d00"/.test(html), `${(html.length / 1024).toFixed(0)} KB of HTML`);
+
+// The first view of a page that keeps the terrain of the map: `firstViewOptions(description, {terrain: null})` renders it flat (#3569).
+{
+    const description = {style, initialView: {...view, pitch: 50}, sources: {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 14}}, terrain: {source: 'dem', exaggeration: 1}, attribution: false};
+    const requested = [], dem = async (url, init) => String(url).startsWith('https://dem.test/') ? (requested.push(String(url)), new Response('no', {status: 404})) : fetch(url, init);
+    const log = console.warn;
+    console.warn = () => {};
+    await renderFirstView(firstViewOptions(description, {fetch: dem}));
+    const raised = requested.length;
+    requested.length = 0;
+    const {html: flatView} = await renderFirstView(firstViewOptions(description, {fetch: dem, terrain: null}));
+    console.warn = log;
+    check('server: firstViewOptions(description, {terrain: null}) gives the component a first view without terrain, and the first view has the map as a child (#3569)', raised > 0 && requested.length === 0 && renderToString(h(MapJr, {mapStyle: style, initialView: view, terrain: description.terrain, sources: description.sources, firstView: flatView})).includes('data-map-jr-ssr'), JSON.stringify({withTerrain: raised, flat: requested.length}));
+}
 
 // 2. In a browser. React for the browser is made into module files one time (the package has no such files).
 const esm = path.join(root, '.cache/react-esm'), require = createRequire(import.meta.url), entryPoints = {};

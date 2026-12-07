@@ -936,7 +936,7 @@ onBeforeUnmount(() => {
                 <span class="figure-text block text-[11px] text-dimmed">{{ terrainSizes[index] ? `${terrainSizes[index]!.requests} requests · ${Math.round(terrainSizes[index]!.ms)} ms` : '' }}</span>
               </button>
             </div>
-            <p v-if="flat" class="mt-2 text-xs text-dimmed"><code>terrain: null</code> of <code>renderFirstView</code>. The <code>ssr</code> prop has no such option yet (#3569).</p>
+            <p v-if="flat" class="mt-2 text-xs text-dimmed"><code>terrain: null</code> of <code>renderFirstView</code>, and <code>ssr: {terrain: null}</code> of the Vue component.</p>
           </template>
           <template v-if="embed || mine?.links.length">
             <h3 class="mt-5 text-sm font-semibold text-highlighted">Linked images</h3>
@@ -1138,7 +1138,6 @@ onBeforeUnmount(() => {
             <template v-else-if="form === 'server'"><code>renderFirstView</code> from <code>@map-jr/map-jr-gl/server</code>. Put <code>html</code> into the element of the map before the page script runs. With <code>controls: []</code>, the attribution has the look of the map, and the map takes it over when it loads.</template>
             <template v-else>For a style that you write: <code>map-jr:ssr</code> in the metadata of a layer has the same effect as <code>overrides</code>, and MapLibre GL JS ignores it.</template>
           </p>
-          <p v-if="flat && form === 'vue'" class="text-sm text-warning">The <code>ssr</code> prop has no option for a flat first view yet (#3569), so this code keeps the 3D terrain. The Server form has <code>terrain: null</code>.</p>
           <p v-if="pasted && form !== 'style'" class="text-sm text-warning">Your style was pasted, so the code has a placeholder URL. Replace <code>https://example.com/your-style.json</code> with the URL of your style, or pass the style object.</p>
           <pre class="max-h-[55vh] overflow-auto rounded-sm border border-muted bg-elevated p-3 text-xs"><code>{{ code }}</code></pre>
         </div>

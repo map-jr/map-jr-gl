@@ -8,7 +8,7 @@ import {places, type ValueIndex} from './value-index.ts';
 import {decodeVectorTile} from './mvt.ts';
 import {GEOJSON_LAYER} from './geojson.ts';
 import {fontKey, type CompiledLayer} from '../style/style.ts';
-import {IMAGE_CLOSE, IMAGE_IN_TEXT, IMAGE_OPEN, IMAGE_OR, geo, warnOnce, type Feature, type MapStates, type Prop, type RGBA} from '../style/expr.ts';
+import {IMAGE_CLOSE, IMAGE_IN_TEXT, IMAGE_OPEN, IMAGE_OR, geo, own, warnOnce, type Feature, type MapStates, type Prop, type RGBA} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {labelShape} from '../labels/label-shape.ts';
 
@@ -195,7 +195,11 @@ export interface IconBatch {
     /** Labels keep away from these icons (`icon-ignore-placement` is not set): the map gives each one its space when it places the labels. */
     avoid?: boolean;
 }
-/** `z`: the zoom that the sizes of the tile were found at, when it is not the zoom of the tile (see `buildTile`). */
+/**
+ * `z`: the zoom that the sizes of the tile were found at, when it is not the zoom of the tile (see `buildTile`).
+ * `layers`, `labels` and `icons` are found by the id of the layer, which a style gives: their objects have no prototype,
+ * so that "__proto__" or "constructor" is an id like any other (#3577).
+ */
 export interface TileIR { layers: Record<string, Batch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; /** A build of the layers that read feature state (`TileRequest.state`) for a tile that has none of the changed features: nothing was built. */ same?: boolean; /** When the fetched tile is out of date, and its `ETag` (see `TileFetchState`). */ expires?: number; etag?: string; /** The server has no tile (404, or none in a PMTiles archive): a `sparse` source shows an ancestor in its place (#2761). */ empty?: true }
 
 export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
@@ -289,7 +293,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
     // (An `overscaled` below the zoom of the tile comes from the server with `tileZoomOffset` < 0: the style is evaluated at that zoom, the zoom of the render.)
     const under = overscaled !== false && overscaled < tz, z = under ? overscaled : tz;
     const zs = overscaled && overscaled > z ? overscaled : z, z1 = zs % 1 ? zs : zs + 1;
-    const out: TileIR = {layers: {}, labels: {}, z: zs};
+    const out: TileIR = {layers: Object.create(null), labels: Object.create(null), z: zs};
     // The over-scaling of MapLibre GL JS: a tile shown deeper than its own zoom has its pixels that many times smaller.
     const ov = zs > tz ? 2 ** Math.max(0, Math.floor(zs) - tz) : 1;
     // MapLibre GL JS cuts such a tile of a vector source into the tiles of a deeper zoom (`zoomLevelsToOverscale`, 4
@@ -344,7 +348,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (L.filter && !L.filter(ctx)) continue;
                 // A `{name}` token stands for a property of the feature only in a constant and in a zoom function, as in
                 // MapLibre GL JS. The result of a property function or of an expression keeps its braces.
-                const tokens = (q: Prop, x: unknown) => { const v = String(x ?? ''); return (q.tokens ? v.replace(/\{([^}]+)\}/g, (_, k) => f.properties[k] ?? '') : v).trim(); };
+                const tokens = (q: Prop, x: unknown) => { const v = String(x ?? ''); return (q.tokens ? v.replace(/\{([^}]+)\}/g, (_, k) => own(f.properties, k) ?? '') : v).trim(); };
                 let text = tokens(p.field, p.field.eval(zs, f));
                 // An image that is an SVG template: the name gets the value of each slot of the template, from `params` of
                 // the `image` expression, or else from the property of the feature that has the name of the slot.
@@ -452,7 +456,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 }
             }
             // symbol-sort-key: lower keys are placed first, so they win when labels compete for space.
-            if (iconName.length) (out.icons ??= {})[L.id] = {names: [...iconNames.keys()], name: Uint32Array.from(iconName), pos: Float32Array.from(iconPos),
+            if (iconName.length) (out.icons ??= Object.create(null))[L.id] = {names: [...iconNames.keys()], name: Uint32Array.from(iconName), pos: Float32Array.from(iconPos),
                 rotate: p.iconRotate.dd ? Float32Array.from(iconRotate) : undefined, size: p.iconSize.dd ? Float32Array.from(iconSize) : undefined, alpha: p.iconOpacity.dd ? Float32Array.from(iconAlpha) : undefined, avoid: iconAvoid};
             if (sorted) { const order = labels.map((_, i) => i).sort((a, b) => keys[a] - keys[b] || a - b); out.labels[L.id] = order.map(i => labels[i]); continue; }
             if (labels.length) out.labels[L.id] = labels;
@@ -757,7 +761,7 @@ function ringArea(c: Int16Array, start: number, end: number) {
 export type PackedLabels = Record<string, {shared: object[]; own: [number, object][]}>;
 /** Prepares labels for posting to another thread (which copies only an object's own values, not what is behind it). */
 export function packLabels(labels: Record<string, LabelSrc[]>): PackedLabels {
-    const out: PackedLabels = {};
+    const out: PackedLabels = Object.create(null);
     for (const id in labels) {
         const shared: object[] = [], index = new Map<object, number>();
         out[id] = {shared, own: labels[id].map(l => {
@@ -772,7 +776,7 @@ export function packLabels(labels: Record<string, LabelSrc[]>): PackedLabels {
 }
 /** Rebuilds each label as one object of one shape (see `labelShape`), because engines read an object whose prototype was set afterwards many times slower (#332). */
 export function unpackLabels(packed: PackedLabels): Record<string, LabelSrc[]> {
-    const out: Record<string, LabelSrc[]> = {};
+    const out: Record<string, LabelSrc[]> = Object.create(null);
     for (const id in packed) {
         const shared = packed[id].shared;
         out[id] = packed[id].own.map(([i, own]) => labelShape((i < 0 ? own : {...shared[i], ...own}) as LabelSrc));
@@ -1498,7 +1502,7 @@ export function cellsOf(g: GLBatch, list: Groups, ordered?: boolean) {
 /** `globe`: the tile is built for a map that can show the globe (see `tessellate`), with the code of the cut. */
 export function toGL(ir: TileIR, globe?: GlobeCut): {tile: TileGL; transfer: ArrayBuffer[]} {
     const groups: Groups = {a: new Float64Array(0), n: 0};
-    const tile: TileGL = {layers: {}, labels: ir.labels, icons: ir.icons, z: ir.z, expires: ir.expires, etag: ir.etag, empty: ir.empty, same: ir.same}, transfer = new Set<ArrayBuffer>(), next: Record<string, number> = {};
+    const tile: TileGL = {layers: Object.create(null), labels: ir.labels, icons: ir.icons, z: ir.z, expires: ir.expires, etag: ir.etag, empty: ir.empty, same: ir.same}, transfer = new Set<ArrayBuffer>(), next: Record<string, number> = Object.create(null);
     for (const b of Object.values(ir.icons ?? {})) for (const a of Object.values(b)) if (ArrayBuffer.isView(a)) transfer.add(a.buffer as ArrayBuffer);
     for (const id in ir.layers) {
         const b = ir.layers[id];

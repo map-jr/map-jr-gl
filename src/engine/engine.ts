@@ -1,11 +1,11 @@
 import {heightsChanged} from '../geo/geo.ts';
-import {EXTENT, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
+import {EXTENT, TILE_SIZE, Transform, bezier, flatName, flats, globeStops, groundHeight, clamp, demLevel, keepSize, projectionOf, type LngLatLike, type TileID} from '../geo/geo.ts';
 import {compileFor, IMAGE_OR, mergeFeatureState, pickImage, sizeT, type Feature, type MapStates} from '../style/expr.ts';
 import {VARIANT, variantName} from '../style/markers.ts';
 import {layerRules} from './rules.ts';
 import {compileLayer, transition, isGeometrySource, screenTranslate, mapTranslate, loadSprite, tileURL, promoteIds, geometrySeeds, mltSources, type CompiledLayer, type FontSource, type ResolvedStyle, type Sprite, type SpriteIcon} from '../style/style.ts';
 import {AtlasSpace} from './atlas-space.ts';
-import {GLRenderer, SPRITE_ATLAS, type DemRef, type GLTile, type TerrainTile} from './gl.ts';
+import {GLRenderer, SPRITE_ATLAS, emptyTile, type DemRef, type GLTile, type TerrainTile} from './gl.ts';
 import {boxAround, CollisionGrid, flatSize, FULL_CLIP, groundCorners, liftOf, moveLabel, padBy, perspective, placeLabels, placing, quadBox, waits, tooFar, renderItems, type Placed, type RenderItem} from '../labels/placement.ts';
 import {BASELINE, EM, GlyphAtlas, type Shaped, type Shaper} from '../labels/text.ts';
 import {fetchWith, finalFailure, httpError, withTimeout, type Ask, type RequestAnswer, type RequestRules} from '../tiles/requests.ts';
@@ -105,7 +105,7 @@ export type Command =
     /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). */
     | {type: 'cameraUpdate'; fn: ((tr: Transform) => void) | null};
 export type EngineEvent =
-    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean;
+    | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean;
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
         grab?: [number, number, number];
         /** The number of the last command that the engine has applied (see `seq` in map.ts). */
@@ -545,7 +545,7 @@ export class Engine {
     /** Counts changes to the style and its images, so cached terrain pictures know when they are out of date. */
     private styleVersion = 0;
     /** The parameters of `setSourceTileLodParams` by source. */
-    private lod: Record<string, number[]> = {};
+    private lod: Record<string, number[]> = Object.create(null);
     private invalidate() { this.placeDirty = true; this.repaint(); }
 
     /**
@@ -637,10 +637,15 @@ export class Engine {
     private heightAt = (mx: number, my: number): number => this.rawHeightAt(mx, my) * this.exaggeration;
     /** Height grids of the loaded elevation tiles, keyed "z/x/y"; mirrored to the page so it can project onto the ground too. */
     private heights = new Map<string, Float32Array>();
+    /**
+     * The level of the elevation tiles that the camera and the queries read: the level that the mesh of the ground tile at the
+     * center of the view reads (`demLevel`), so that they give the height of the surface that is drawn (#2946).
+     */
+    private demZoom(src: {minzoom: number; maxzoom: number}) { return demLevel({z: Math.floor(this.tr.zoom)}, src); }
     /** (`from`: the deepest level to read, which the mesh of a ground tile limits, see demLevel in terrain.ts; `unknown`: the result where no tile has heights.) */
     private rawHeightAt(mx: number, my: number, from?: number, unknown = this.rawElevation): number {
         const src = this.style.terrain && this.style.sources[this.style.terrain.source];
-        return src ? groundHeight(this.heights, mx, my, from ?? src.maxzoom, src.minzoom, unknown) : 0; // where nothing is known yet, level with the center; // always the most detailed data, so heights do not shift with zoom
+        return src ? groundHeight(this.heights, mx, my, from ?? this.demZoom(src), src.minzoom, unknown) : 0; // where nothing is known yet, level with the center
     }
 
     /**
@@ -656,7 +661,7 @@ export class Engine {
      * so the reach follows the current paint and data (#2269).
      */
     private most = new WeakMap<GLTile, Record<string, number[]>>();
-    private sized(tile: TileGL, gl: GLTile, r: Record<string, number[]> = {}) {
+    private sized(tile: TileGL, gl: GLTile, r: Record<string, number[]> = Object.create(null)) {
         for (const [k, b] of Object.entries(tile.layers)) {
             const m = r[k.split('\0')[0]] ??= [0, 0, 0];
             if (b.type === 'line') b.most?.forEach((v, i) => m[i] = Math.max(m[i], v));
@@ -671,14 +676,14 @@ export class Engine {
         let bytes = 0;
         for (const b of Object.values(tile.layers)) for (const v of Object.values(b)) if (ArrayBuffer.isView(v)) bytes += v.byteLength;
         // (A tile that is no longer wanted when its turn comes is not sent.)
-        return this.paced(bytes, () => wanted() ? this.sized(tile, this.renderer.createTile(tile)) : {labels: {}, batches: {}});
+        return this.paced(bytes, () => wanted() ? this.sized(tile, this.renderer.createTile(tile)) : emptyTile());
     }
     /**
      * Does a piece of GPU upload work in its turn, so that one frame never has too much of it. `drop` frees what the
      * work holds when it never comes (the map was removed).
      */
     private paced(bytes: number, make: () => GLTile, drop?: () => void): Promise<GLTile> {
-        if (this.removed) return drop?.(), Promise.resolve({labels: {}, batches: {}});
+        if (this.removed) return drop?.(), Promise.resolve(emptyTile());
         return new Promise(done => { this.uploads.push({bytes, make, done, drop}); this.repaint(); });
     }
     private flushUploads(paced = true) {
@@ -733,10 +738,10 @@ export class Engine {
 
     /** The heights under a tile, for the GPU. */
     private demRef = (id: TileID) => this.demUnder(id);
-    /** (From the level that the mesh of the ground reads, see demLevel in terrain.ts, so that circles, symbols and extrusions stand on the drawn surface.) */
+    /** (From the level that the mesh of the ground reads, see `demLevel`, so that circles, symbols and extrusions stand on the drawn surface.) */
     private demUnder(id: TileID): DemRef | null {
         const source = this.style.terrain?.source, src = source && this.style.sources[source];
-        const z = src && this.terrainCode ? this.terrainCode.demLevel(id, src) : id.z;
+        const z = src && this.terrainCode ? demLevel(id, src) : id.z;
         const n = 2 ** id.z, found = this.demTile((id.x + 0.5) / n, (id.y + 0.5) / n, z);
         if (!found) return null;
         const k = 2 ** (id.z - found.z), gl = found.t.gl!;
@@ -782,8 +787,13 @@ export class Engine {
      */
     private demFirst(source: string, wanted: Set<string>, count = Infinity) {
         this.demLoading = !this.terrainFailed;
-        for (const t of this.viewCover(source).slice(0, count)) {
-            const key = source + '|' + t.key, have = this.tiles.get(key);
+        const src = this.style.sources[source];
+        // The tiles that the mesh of each ground tile reads (`demLevel`, as `terrainTiles` requests them), not those of the view
+        // level, which the mesh does not read (#2952).
+        for (const g of this.tr.tileCover(0, 22, TILE_SIZE).slice(0, Math.min(count, 96))) {
+            const z = demLevel(g, src);
+            if (z < src.minzoom) continue;
+            const x = g.x >> g.z - z, y = g.y >> g.z - z, t = {z, x, y, w: 0, key: `${z}/${x}/${y}`}, key = source + '|' + t.key, have = this.tiles.get(key);
             wanted.add(key);
             if (!have) this.request(source, t, key); else if ((have.used = this.frameNo, have.state === 'ok')) this.refresh(source, t, key, have);
         }
@@ -792,7 +802,7 @@ export class Engine {
 
     /** Per source: what its tiles were fetched from, and what they were built with. */
     private sourceLoaded = new Map<string, number>();
-    private versions: Record<string, number> = {};
+    private versions: Record<string, number> = Object.create(null);
     private sourceSigs = new Map<string, [string, string]>();
     /**
      * A switch from Mercator to the globe that waits for the cut tiles: until then the map is drawn in Mercator. (A
@@ -816,7 +826,7 @@ export class Engine {
     private sentRules?: string;
     private sentContours?: string;
     /** The states of this map (see `MapStates`). The tile builders have the feature state too; the engine reads it for the size of a circle in a query. */
-    private states: MapStates = {g: {}, f: {}};
+    private states: MapStates = {g: {}, f: Object.create(null)};
 
     /**
      * `data`: the data of the GeoJSON sources that are new or changed. Without it (at the start), the sources of `style`
@@ -870,7 +880,7 @@ export class Engine {
             }, err => { if (!this.lost) this.emit({type: 'error', message: String(err.message)}); });
         }
         data ??= Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.type === 'geojson').map(([name, s]) => [name, s.data]));
-        style = {...style, sources: Object.fromEntries(Object.entries(style.sources).map(([name, s]) => [name, s.type === 'geojson' ? {...s, data: undefined} : s]))};
+        style = {...style, sources: Object.setPrototypeOf(Object.fromEntries(Object.entries(style.sources).map(([name, s]) => [name, s.type === 'geojson' ? {...s, data: undefined} : s])), null)};
         if (JSON.stringify(style.terrain) !== JSON.stringify(this.style?.terrain)) this.centreGiven = true;
         // Another source shapes the ground, or none: the elevation tiles that are loaded go in or out of the ground.
         const was = this.style?.terrain?.source, now = style.terrain?.source;
@@ -1238,7 +1248,10 @@ export class Engine {
                 this.invalidate();
                 break;
             case 'style':
-                this.versions = c.versions ?? {};
+                // (A copy from another thread has the prototype of objects again: an id such as "constructor" or
+                // "__proto__" is a key like any other only in an object without one, #3577.)
+                this.versions = Object.setPrototypeOf(c.versions ?? {}, null);
+                Object.setPrototypeOf(c.style.sources, null);
                 this.setStyle(c.style, c.reload, c.data ?? {}, c.instant);
                 // The tiles that the changed style needs are asked for now, not in the next frame: a page can show a
                 // layer for a moment only (to load one layer after another), and a frame can come later than that.
@@ -1333,7 +1346,7 @@ export class Engine {
                 this.atlas.setGlyphs(); // (and a glyph file that failed is not requested again)
                 // The uploads that wait end with nothing, and their decoded images are closed (no tile is wanted any more).
                 this.tiles.clear();
-                for (const u of this.uploads.splice(0)) { u.drop?.(); u.done({labels: {}, batches: {}}); }
+                for (const u of this.uploads.splice(0)) { u.drop?.(); u.done(emptyTile()); }
                 this.renderer.destroy();
                 return;
             case 'frames': this.reportFrames = c.on; break;
@@ -1594,7 +1607,7 @@ export class Engine {
         let load: Promise<GLTile>;
         const b = src.bounds, n = 2 ** id.z, P = b && this.tr.proj;
         // A tile outside the bounds of the source is empty, without a request.
-        if (P && (id.x + 1 <= P.x(b[0], b[3]) * n || id.x >= P.x(b[2], b[1]) * n || id.y + 1 <= P.y(b[0], b[3]) * n || id.y >= P.y(b[2], b[1]) * n)) load = Promise.resolve({labels: {}, batches: {}});
+        if (P && (id.x + 1 <= P.x(b[0], b[3]) * n || id.x >= P.x(b[2], b[1]) * n || id.y + 1 <= P.y(b[0], b[3]) * n || id.y >= P.y(b[2], b[1]) * n)) load = Promise.resolve(emptyTile());
         else if (isGeometrySource(src)) {
             const backend = this.backends[t.backend = src.type === 'geojson' ? this.geoHome(source) : this.nextBackend++ % this.backends.length], req = this.nextReq++;
             t.cancel = () => backend.cancel(req);
@@ -1605,7 +1618,7 @@ export class Engine {
             if (src.type === 'raster-dem') {
                 const backend = this.backends[this.nextBackend++ % this.backends.length], req = this.nextReq++, encoding = src.encoding ?? 'mapbox';
                 t.cancel = () => backend.cancel(req);
-                load = backend.loadElevation({id: req, url, encoding}).then(dem => !dem ? (t.missing = true, {labels: {}, batches: {}}) : (t.expires = dem.expires, this.elevationTile(dem, source, id, key, t, encoding)));
+                load = backend.loadElevation({id: req, url, encoding}).then(dem => !dem ? (t.missing = true, emptyTile()) : (t.expires = dem.expires, this.elevationTile(dem, source, id, key, t, encoding)));
             } else {
                 // Raster tiles are fetched and decoded in a tile worker too, and the image is transferred here (see `loadImage`).
                 const backend = this.backends[this.nextBackend++ % this.backends.length], req = this.nextReq++;
@@ -1776,7 +1789,7 @@ export class Engine {
             // (A tile that became stale meanwhile, with new data or another style, is built in full: its old buffers are
             // not mixed with buffers of the new data.)
             if (!tile.same && !t.stale) {
-                const most = this.most.get(t.gl) ?? {};
+                const most = this.most.get(t.gl) ?? Object.create(null);
                 for (const l of layers) delete most[l];
                 this.renderer.replaceBatches(t.gl, layers, tile);
                 this.sized(tile, t.gl, most);
@@ -1883,7 +1896,7 @@ export class Engine {
         if (t.dem && this.style.terrain?.source === source) this.ground(key, t, false);
         t.dem = undefined;
         t.missing = true;
-        return {labels: {}, batches: {}};
+        return emptyTile();
     }
 
     /**
@@ -1904,7 +1917,7 @@ export class Engine {
 
     private elevationTile(dem: ElevationTile, source: string, id: TileID, key: string, t: TileState, encoding: DemEncoding) {
         return this.paced(dem.pixels.length * 2, () => {
-            if (this.tiles.get(key) !== t) return {labels: {}, batches: {}};
+            if (this.tiles.get(key) !== t) return emptyTile();
             const terrain = this.style.terrain?.source === source;
             if (terrain && t.dem) this.ground(key, t, false);
             t.dem = {grid: dem.grid, lo: dem.lo, hi: dem.hi};
@@ -1922,10 +1935,10 @@ export class Engine {
      * dozens of them in one frame, #2068. A tile that leaves the view while it waits is dropped, and its turn sends nothing.)
      */
     private async imageTile(image: ImageBitmap | null, id: TileID, wanted: () => boolean): Promise<GLTile> {
-        if (!image) return {labels: {}, batches: {}};
-        if (!wanted()) return image.close(), {labels: {}, batches: {}};
+        if (!image) return emptyTile();
+        if (!wanted()) return image.close(), emptyTile();
         return this.paced(image.width * image.height * 4, () => {
-            const tile = wanted() ? this.renderer.createImageTile(image, undefined, id, undefined, true) : {labels: {}, batches: {}};
+            const tile = wanted() ? this.renderer.createImageTile(image, undefined, id, undefined, true) : emptyTile();
             image.close();
             return tile;
         }, () => image.close());
@@ -2042,14 +2055,14 @@ export class Engine {
                     if (this.centreGiven) {
                         // The center was set outright (jumpTo, the end of an animation, terrain switched on): it stays where
                         // it was put and takes the height of the ground there, as soon as that is known.
-                        // It waits for the detailed elevation tile of the view (one level above the map, as `viewCover` selects)
+                        // It waits for the elevation tile that the mesh reads (`demZoom`)
                         // while that is loading: a height from the coarse tile of the surroundings would fix the camera at
                         // another height for good, and the picture would depend on which tile arrived first, #820.
-                        const d = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, 30), src = this.style.sources[terrain.source];
+                        const src = this.style.sources[terrain.source], d = this.demTile(tr.mx - Math.floor(tr.mx), tr.my, this.demZoom(src));
                         // (`demLoading` is that of the frame before: the frame in which the last elevation tile of the view has
                         // arrived is not idle, and the next frame places the center. Otherwise `idle` came with the center at
                         // sea level, and the far ground and its tiles came after it, #3056.)
-                        if (d && (d.z >= Math.min(src.maxzoom, Math.floor(tr.zoom) - 1) || !this.demLoading)) { tr.elevation = this.heightAt(tr.mx, tr.my); this.centreGiven = false; this.placedAt = now; }
+                        if (d && (d.z >= this.demZoom(src) || !this.demLoading)) { tr.elevation = this.heightAt(tr.mx, tr.my); this.centreGiven = false; this.placedAt = now; }
                         else centreWaits = !!d;
                     } else if (this.movedAt > this.placedAt && tr.recenterOnGround()) this.lastPose = `${tr.lng},${tr.lat},${tr.zoom}`;
                 }
@@ -2445,7 +2458,7 @@ export class Engine {
         if (cameraChanged || animating !== this.moving) {
             this.lastCamera = camera;
             this.moving = animating;
-            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
+            this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
                 grab: this.grab ? [this.grab.lng, this.grab.lat, this.grab.seq] : undefined});
         }
         const busy = animating || fading || clockAt < this.transitionEnd || this.placeDirty || !!this.placeJob || this.iconsRev !== this.iconsDone || behind || this.renderer.iconsBehind || this.meshBehind || !!terrain && this.demLoading || centreWaits;

@@ -357,6 +357,7 @@ export function codeOf(form: 'vue' | 'server', options: CodeOptions): string {
     const ssr = [`width: ${options.width}`, `height: ${options.height}`];
     if (options.tileZoomOffset) ssr.push(`tileZoomOffset: ${options.tileZoomOffset}`);
     if (options.embed) ssr.push('inlineImages: true');
+    if (options.flat && form === 'vue') ssr.push('terrain: null');
     const dark = options.scheme === 'dark';
     if (hasOverrides) ssr.push(`overrides: ${value}`);
     if (form === 'vue') {

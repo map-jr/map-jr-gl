@@ -241,6 +241,10 @@ export default async function Page() {
 
 See [Show the first view before the script runs](../guide/server-rendering.md#show-the-first-view-before-the-script-runs) for the size of the render and how the page shows it.
 
+To render the first view flat while the map keeps its 3D terrain, pass `terrain: null` in the second argument:
+`firstViewOptions({style, initialView, terrain}, {terrain: null})`. Without it, the first view takes the `terrain` of the
+description.
+
 Pass the same `colorScheme` and [`darkModeSelector`](description.md#darkmodeselector) to `firstViewOptions` and to
 `MapJr`. On a page that is dark by a class, the first view and the map then show the same scheme.
 

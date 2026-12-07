@@ -1624,6 +1624,26 @@ for (const renderer of renderers) {
         }, renderer);
         check(`[${renderer}] a GeoJSON line with longitudes past 180° is drawn past the antimeridian`, pastAntimeridian === 1, JSON.stringify(pastAntimeridian));
 
+        // 3d. A source or a layer whose id is a name that every object has ("__proto__", "constructor", "toString") is drawn
+        // as any other, and so is a property of that name, which a feature has only when it gives it (#3577).
+        const protoIds = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'})), errors = [];
+            const square = (w, e) => ({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[w, -30], [e, -30], [e, 30], [w, 30], [w, -30]]]}});
+            const style = {version: 8, sources: JSON.parse('{"__proto__": {"type": "geojson"}, "constructor": {"type": "geojson"}}'), layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                {id: '__proto__', type: 'fill', source: '__proto__', paint: {'fill-color': '#00f'}}, {id: 'toString', type: 'fill', source: 'constructor', paint: {'fill-color': ['case', ['has', 'constructor'], '#f00', '#0f0']}}]};
+            style.sources.__proto__.data = square(-60, -5); style.sources.constructor.data = square(5, 60);
+            const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 1}, renderer, attribution: false, onError: e => errors.push(String(e.message ?? e))});
+            const b = await Promise.race([host.toBlob(), new Promise(r => setTimeout(() => r(null), 10000))]);
+            const bmp = b && await createImageBitmap(b), c = b && Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+            c?.drawImage(bmp, 0, 0);
+            const px = x => c ? Array.from(c.getImageData(Math.round(x * bmp.width), Math.round(bmp.height / 2), 1, 1).data.slice(0, 3)).join() : null;
+            const found = (await host.queryFeatures({x: 60, y: 75})).map(f => f.layer.id + '/' + f.source).join();
+            host.destroy(); el.remove();
+            return {west: px(0.3), east: px(0.7), found, errors};
+        }, renderer);
+        check(`[${renderer}] a source and a layer with the id "__proto__", "constructor" or "toString" are drawn, and ["has", "constructor"] is false for a feature without it (#3577)`,
+            protoIds.west === '0,0,255' && protoIds.east === '0,255,0' && protoIds.found === '__proto__/__proto__' && !protoIds.errors.length, JSON.stringify(protoIds));
+
         // 3e. toBlob gives the drawn map as an image in both renderers (#44): the buffer of the main renderer can be cleared after each frame.
         const blob = await page.evaluate(async renderer => {
             const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
@@ -3317,11 +3337,17 @@ for (const renderer of renderers) {
         // A wrong `centerElevation`, `padding` or `renderWorldCopies` warns once and names the field (#3244).
         const viewWarned = await page.evaluate(async () => {
             const t = window.t, said = [], log = console.warn; console.warn = (...a) => { said.push(a.join(' ')); };
-            const spec0 = t.spec;
+            const spec0 = t.spec, view = t.host.state.get().view;
             for (const bad of [{centerElevation: -1e7}, {padding: {left: NaN}}, {padding: -100}, {renderWorldCopies: 'false'}]) { t.host.update(t.spec = {...spec0, ...bad}); t.host.update(t.spec = spec0); }
             t.host.update(t.spec = {...spec0, centerElevation: 100, padding: {left: 20}, renderWorldCopies: false}); t.host.update(t.spec = spec0);
             await new Promise(r => setTimeout(r, 500));
             console.warn = log;
+            // (A frame of the engine that sees the center 10,000 km below sea level lifts the camera, and the zoom falls to
+            // about 2.4. Whether a frame comes between the two updates depends on the load of the machine, so the view of
+            // before is set again: the later checks, such as those of watchFeatures, need it; #3582.)
+            t.host.moveTo({center: view.center, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch});
+            for (let i = 0; i < 100 && Math.abs(t.host.state.get().view.zoom - view.zoom) > 1e-6; i++) await new Promise(r => setTimeout(r, 50));
+            await t.idle(t.host).catch(() => {});
             return said.filter(w => w.startsWith('[map-jr-gl] E3244 '));
         });
         check(`[${renderer}] the development build warns for each wrong centerElevation, padding or renderWorldCopies, and not for a right one (#3244)`,

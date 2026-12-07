@@ -14,19 +14,13 @@ import type {SSROverrides} from './style/style.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import type {RenderedFeature} from './page/map.ts';
 import type {QueriedFeature} from './tiles/query.ts';
+import {plain} from './plain.ts';
 
 /** A description whose fields are the objects behind Vue's reactive objects (a reactive object cannot go to a worker). */
 function unwrapped(spec: MapDescription): MapDescription {
     const out: any = {};
     for (const k in spec) { const v = (spec as any)[k]; out[k] = isProxy(v) ? toRaw(v) : v; }
     return out;
-}
-
-/** A copy of a value without reactive objects. It reads each part, so Vue knows that the caller depends on each part. */
-function plain<T>(v: T): T {
-    if (Array.isArray(v)) return v.map(plain) as T;
-    if (v && typeof v === 'object') { const o: any = {}; for (const k in v) o[k] = plain(v[k]); return o; }
-    return v;
 }
 
 /**
@@ -263,6 +257,11 @@ export const MapImage = defineComponent(<P extends string>(props: MapImageProps<
  */
 /** The options of the prop `ssr` of `MapJr`: how the server renders the first view as SVG. */
 export interface MapJrSSROptions {
+    /**
+     * 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the
+     * prop `terrain`. When it is absent, the first view takes the prop `terrain`.
+     */
+    terrain?: object | null;
     /** The width in CSS pixels that the map has on most screens. @default 800 */
     width?: number;
     /** The height in CSS pixels that the map has on most screens. @default 500 */

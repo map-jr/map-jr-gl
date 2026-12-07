@@ -78,8 +78,8 @@ The promise also rejects in these cases:
   The message names the option.
 - The options have no `bounds` and lack `center`, `zoom` or both. This happens in JavaScript, or when TypeScript does
   not check the options.
-- `center` has a longitude or a latitude that is not a finite number, `zoom` is not a finite number, or `bounds` has a
-  value that is not a finite number ([E3557](messages.md#e3557)). The message names the option.
+- `center` has a longitude or a latitude that is not a finite number, `zoom`, `bearing` or `roll` is not a finite number,
+  or `bounds` has a value that is not a finite number ([E3557](messages.md#e3557)). The message names the option.
 
 A field of the options that the function does not read, such as `overlay` or a misspelled `allowHost`, has no effect. Each render function
 warns once for each such field with [E3303](messages.md#e3303), and names the documented option for a near miss.
@@ -519,9 +519,14 @@ the layer: `hillshade-method`, `hillshade-illumination-direction`, `hillshade-il
   count against `maxTiles`. When the source is also that of 3D terrain, the layer has the tiles of the ground, each
   loaded once, and a tile that fails has the warning E3212 of 3D terrain and is drawn as the part of an ancestor.
 - With 3D terrain and on the globe, the images are drawn on the ground in cells, as raster tiles are.
-- The images of a hillshade have alpha, so the tiles cannot overlap as raster tiles do. In a view without `bearing` and
-  `pitch`, the render puts the edges of the tiles on whole pixels, so that they meet without a line. With a bearing,
-  a pitch, 3D terrain or the globe, a faint light line can show along the edges of the tiles and of the cells.
+- The images of a hillshade have alpha, so the tiles cannot overlap as raster tiles do. The edges of the tiles look like
+  this in each kind of view:
+  - Without `bearing` and `pitch`, the render puts the edges of the tiles on whole pixels, so that they meet without a
+    line.
+  - With a bearing and no pitch, a faint light line can show along the edges of the tiles.
+  - With pitch and without 3D terrain, a darker line can show along the edges of the cells.
+  - With 3D terrain and on the globe, each triangle of a cell has a mask without anti-aliasing, so that the cells meet
+    without a line, and the edge of the layer there has no anti-aliasing.
 - Each channel of the image is rounded to 32 levels (steps of 8 of 255), which changes a pixel by at most 4 of 255.
   The rounding makes the image about 20% smaller than 64 levels.
 - An image is large, because a hillshade has fine detail that PNG does not compress well.
@@ -922,6 +927,7 @@ render and does not check the style.
 |---|---|---|---|
 | `width`, `height` | `number` | `800`, `500` | The size in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | the attribution of the sources | The credits as HTML. `attribution: false` of the description still shows none. |
+| `terrain` | `object \| null` | `terrain` of the description | The 3D terrain of the first view, as `terrain` of [`renderFirstView`](#renderfirstview). `null` renders the first view flat, while the map keeps the terrain of the description. |
 
 ## `renderElement`
 
@@ -964,6 +970,7 @@ the first view, and the console of the server has the error.
 | `width` | `number` | `800` | The width in CSS pixels that the element has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the element has on most screens. |
 | `attribution` | `string \| string[]` | | The credits to show, when the server must not take them from the sources of the style. |
+| `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. |
 | `attributes` | `Record<string, string>` | | More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. |
 <!-- ref:ElementRenderOptions:end -->
 
@@ -1055,6 +1062,7 @@ the first view, writes the error to the console of the server, and emits it as `
 <!-- ref:MapJrSSROptions:start -->
 | Name | Type | Default | Description |
 |---|---|---|---|
+| `terrain` | `object \| null` | | 3D terrain of the first view, as `terrain` of `renderFirstView`. |
 | `width` | `number` | `800` | The width in CSS pixels that the map has on most screens. |
 | `height` | `number` | `500` | The height in CSS pixels that the map has on most screens. |
 | `overrides` | `false \| Record<string, `[`SSROverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer, as `overrides` of `renderToSVG`. |
@@ -1075,6 +1083,10 @@ the first view, writes the error to the console of the server, and emits it as `
 <!-- ref:MapJrSSROptions:end -->
 
 The prop `:attribution="false"` overrides `attribution` and shows none.
+
+With `ssr: {terrain: null}`, the first view is flat, and the map keeps the 3D terrain of the prop `terrain`. A flat first view
+loads no elevation tiles, so the server answers sooner and sends a smaller page. A first view with pitch can then show
+a ridge a little away from where the map draws it.
 
 The render uses the props `map-style`, `initial-view`, `view`, `sources`, `layers`, `terrain`, `sprite`, `data`,
 `images`, `font-family`, `color-scheme`, `dark-mode-selector`, `global-state`, `controls`, `locale`, `nonce`, `min-zoom`, `max-zoom`, `max-pitch`,
