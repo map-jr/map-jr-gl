@@ -99,11 +99,23 @@ const crc32 = (b: Uint8Array) => {
 };
 
 /**
- * A PNG image of RGBA pixels. It is gray with alpha (2 bytes a pixel) when every pixel is gray, as with the colors of
- * the defaults, and each row has the filter "Up". The data is compressed with `CompressionStream`, which Node,
- * Deno, Bun and Cloudflare Workers have, as `decodePNG` uses `DecompressionStream`.
+ * The PNG image of the RGBA pixels `px` (`w` by `h`, not premultiplied) of a shaded tile, for the SVG, which draws the
+ * hillshade as two opaque images that need no alpha (see `hill` of svg.ts, #3637). The image is `3h` rows: the colors
+ * premultiplied by their alpha, `h` transparent rows, and 1 minus the alpha as gray. The SVG multiplies what is under the
+ * layer by the third part and adds the first. The image is gray with alpha (2 bytes a pixel) when every pixel is gray, as
+ * with the colors of the defaults, and each row has the filter "Up", which writes the transparent rows in a few bytes.
+ * The data is compressed with `CompressionStream`, which Node, Deno, Bun and Cloudflare Workers have, as `decodePNG` uses
+ * `DecompressionStream`.
  */
-export async function encodePNG(w: number, h: number, rgba: Uint8Array): Promise<Uint8Array> {
+export async function encodePNG(w: number, h: number, px: Uint8Array): Promise<Uint8Array> {
+    const n = w * h * 4, rgba = new Uint8Array(3 * n);
+    for (let q = 0; q < n; q += 4) {
+        const a = px[q + 3];
+        for (let m = 0; m < 3; m++) rgba[q + m] = Math.round(px[q + m] * a / 255);
+        rgba.fill(255 - a, 2 * n + q, 2 * n + q + 3);
+        rgba[q + 3] = rgba[2 * n + q + 3] = 255;
+    }
+    h *= 3;
     let gray = true;
     for (let q = 0; q < rgba.length && gray; q += 4) gray = rgba[q] === rgba[q + 1] && rgba[q] === rgba[q + 2];
     const ch = gray ? 2 : 4, stride = w * ch + 1, raw = new Uint8Array(h * stride);

@@ -497,15 +497,6 @@ export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
     const defs: string[] = [], body: string[] = [];
     const tiers = new Set<number>();
-    // The images of a hillshade have alpha, so the triangles of its cells on 3D terrain and the globe cannot overlap as those of a
-    // raster do: what two triangles draw twice is darker, and so was each edge of a cell (#3567). Edge to edge, the clip of each
-    // triangle covers the pixels of a shared edge in part, and the two parts let the background show as a light line (#3210).
-    // So each triangle of a hillshade also has a mask without anti-aliasing (`crispEdges`), which takes each pixel whose center is
-    // in the triangle: the two triangles of an edge, which have the same corners, take each pixel of it once. (Chromium and Takumi
-    // draw a clip path with anti-aliasing whatever its `shape-rendering`. The clip stays, because Chromium took about 4 times as
-    // long to draw a mask alone, measured.)
-    let masked = false;
-    const seamless = (k: number, crisp: boolean) => `clip-path="url(#t${k})"` + (crisp ? (masked = true, ` mask="url(#tm${k})"`) : '');
     // The sky above the horizon line (#3207): the horizon is `horizon()` pixels above the center along the up of the camera, and the
     // map blends sky-color into horizon-color over sky-horizon-blend times half the height, with the square of the distance (drawSky).
     let above = '', horizonPoly = '';
@@ -811,6 +802,14 @@ export function svgParts(s: SVGScene): SVGParts {
         // (A `hillshade` layer is drawn as raster tiles, which the server shades, under the key `HILLSHADE` and its id; #3210.)
         op[0] = !L.p.opacity || L.p.opacity.dd ? 1 : L.p.opacity.eval(zoom);
         const p = L.p, opacity = op[0], image = L.type === 'raster' || L.type === 'hillshade', key = L.type === 'hillshade' ? HILLSHADE + L.id : L.source!;
+        // A hillshade is drawn as two opaque images, so that its tiles and the triangles of its cells can overlap as those of a
+        // raster do. Images with alpha were drawn twice and darker where two of them overlap (#3567, #3579), and where they meet
+        // edge to edge, the background showed through a light line (#3210). The image of a tile (`encodePNG` of hillshade.ts) has
+        // 1 minus the alpha, which a group with `multiply` lays over what is under the layer, and the colors premultiplied by the
+        // alpha, which a group with `plus-lighter` adds: the sum is the image with alpha drawn once. (A mask without anti-aliasing
+        // for each triangle drew no line either, but Takumi took 2 to 5 ms for each mask, and a view has hundreds; #3637. Takumi
+        // also took about that long for each image in one mask for the layer, measured.)
+        const hill = L.type === 'hillshade';
         const uniform = !p.color || p.color.dd ? null : p.color.eval(zoom) as RGBA;
         if (L.type === 'line' && (p.pattern.dd || p.pattern.eval(zoom))) { s.skipped?.(L.id, 'line-pattern'); continue; } // a pattern along a line is not drawn in SVG output
         // (A fill or a fill-extrusion with an image pattern: the name of each batch, or of the layer.)
@@ -878,9 +877,8 @@ export function svgParts(s: SVGScene): SVGParts {
         // the unit square, `put`: its image on the unit square) is two triangles, each with the map of its three corners (#3212): the
         // map of the triangle puts the unit square on the screen, and the clip `t0` or `t1` (in <defs>, a little larger than the
         // triangle, so that no hairline of the background shows) keeps the triangle. A cell that reaches past the near plane is left out.
-        // (The corners are rounded before the map is made, so that two triangles that share an edge have the same corners on it.
-        // A hillshade (`crisp`) also takes the mask `tm0` or `tm1` of its triangle, see `seamless`.)
-        const cell = (a: number[], b: number[], c: number[], d: number[], put: string, crisp = false) => {
+        // (The corners are rounded before the map is made, so that two triangles that share an edge have the same corners on it.)
+        const cell = (a: number[], b: number[], c: number[], d: number[], put: string) => {
             if (Math.min(a[2], b[2], c[2], d[2]) < tr.cameraDistance / 10) return;
             // (On the globe a cell off the screen is left out: an overzoomed tile has many cells, see below.)
             if (H && [0, 1].some(k => Math.max(a[k], b[k], c[k], d[k]) < -2 || Math.min(a[k], b[k], c[k], d[k]) > (k ? tr.height : tr.width) + 2)) return;
@@ -890,7 +888,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 const t = [px - ox, py - oy, qx - ox, qy - oy, ox, oy];
                 // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
                 if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = ox - t[0] - t[2]; t[5] = oy - t[1] - t[3]; }
-                ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" ${seamless(k, crisp)}>${put}</g>`]);
+                ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`]);
             }
         };
         const pic = s.pictures?.get(L.source!);
@@ -934,18 +932,20 @@ export function svgParts(s: SVGScene): SVGParts {
                 for (const it of s.items.get(key) ?? []) {
             if ('href' in it.tile) {
                 if (image) {
-                    // (A raster tile reaches a pixel under its neighbors, so that no hairline shows between them. The images of a hillshade
-                    // have alpha, which would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
+                    // (A raster tile reaches a pixel under its neighbors, so that no hairline shows between them. The image of a hillshade
+                    // has its own margin, see `hill`.)
                     const pad = L.type === 'raster' ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
                     // The image in the unit `u` by `v` for a tile (the pixels of the path, or with 3D terrain and on the globe a cell, see below).
-                    // (`px`, `py`: how far the image reaches past the right and the bottom edge of the tile, `pad` but in a tilted view, see below.)
-                    const image = (u: number, v: number, f: (n: number) => number | string, px = pad, py = pad) => `<image${tilt ? ` id="${id}"` : ''} href="${href}"${ox ? ` x="${f(ox * u)}"` : ''}${oy ? ` y="${f(oy * v)}"` : ''} width="${f((cx + px * Q / EXTENT) * u)}" height="${f((cy + py * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`;
-                    const img = (px = pad, py = pad) => ox || oy || cx !== 1 || cy !== 1 ? image(EXTENT / Q, EXTENT / Q, num, px, py) : `<image${tilt ? ` id="${id}"` : ''} href="${href}" width="${+(EXTENT / Q + px).toFixed(3)}" height="${+(EXTENT / Q + py).toFixed(3)}" preserveAspectRatio="none"${pixelated}/>`;
+                    // (`px`, `py`: how far the image reaches past the right and the bottom edge of the tile, `pad` but in a tilted view, see below.
+                    // The image of a hillshade has three parts, see `hill`: it is on the tile with its first part, and the id `…a` has its third.)
+                    const image = (u: number, v: number, f: (n: number) => number | string, px = pad, py = pad) => `<image${tilt || hill ? ` id="${id}"` : ''} href="${href}"${ox ? ` x="${f(ox * u)}"` : ''}${oy ? ` y="${f(oy * v)}"` : ''} width="${f((cx + px * Q / EXTENT) * u)}" height="${f((hill ? 3 * cy : cy + py * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`
+                        + (hill ? `<use id="${id}a" href="#${id}" y="${f(-2 * cy * v)}"/>` : '');
+                    const img = (px = pad, py = pad) => ox || oy || cx !== 1 || cy !== 1 || hill ? image(EXTENT / Q, EXTENT / Q, num, px, py) : `<image${tilt ? ` id="${id}"` : ''} href="${href}" width="${+(EXTENT / Q + px).toFixed(3)}" height="${+(EXTENT / Q + py).toFixed(3)}" preserveAspectRatio="none"${pixelated}/>`;
                     let m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
-                    // The images of a hillshade have alpha, so they cannot overlap as raster tiles do, and the edge of a clip at a
-                    // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
-                    // In a view without bearing, the part of the tile that the clip keeps goes onto whole pixels: the neighbors share
-                    // each rounded edge, and a device with 2 or 3 pixels for each pixel of the view draws no partial edge either.
+                    // The images of a hillshade meet edge to edge, and the edge of a clip at a fraction of a pixel is drawn part covered
+                    // on both sides, which showed a light line along each edge (#3210). In a view without bearing, the part of the
+                    // tile that the clip keeps goes onto whole pixels: the neighbors share each rounded edge, and a device with 2 or 3
+                    // pixels for each pixel of the view draws no partial edge either.
                     if (!pad && !tilt && !it.matrix[1] && !it.matrix[2]) {
                         const [x0, y0, x1, y1] = it.clip.map(v => v / Q), k = [0, 1].map(d => {
                             const a = it.matrix[d * 3] * Q, b = it.matrix[4 + d], lo = a * (d ? y0 : x0) + b, hi = a * (d ? y1 : x1) + b, f = (Math.round(hi) - Math.round(lo)) / (hi - lo);
@@ -953,7 +953,8 @@ export function svgParts(s: SVGScene): SVGParts {
                         });
                         m = [k[0][0], 0, 0, k[1][0], k[0][1], k[1][1]].map(v => +v.toFixed(6));
                     }
-                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})">${img()}</g>`); continue; }
+                    if (hill && !tilt) defs.push(img());
+                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})">${hill ? `<use href="#${id}"/>` : img()}</g>`); continue; }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in cells, each as two triangles with the
                     // map of their corners (see 3D terrain below), which use the image in <defs>. A rasterizer decodes the whole
                     // image again for each triangle (resvg and Takumi take about 3 ms for a tile of 512 px, whatever part of it
@@ -1015,9 +1016,8 @@ export function svgParts(s: SVGScene): SVGParts {
                             }
                             const u = x0 + i * (x1 - x0) / 8, v = y0 + j * (y1 - y0) / 8, cw = nx * (x1 - x0) / 8, ch = ny * (y1 - y0) / 8;
                             // The clips of the triangles reach past the cell by at least a pixel on the screen (`EDGES`), for the reason of
-                            // `px` above. (The images of a hillshade have alpha, and they keep the smallest clip, which
-                            // draws each edge twice and darker: the mask of 3D terrain, see `seamless`, needs cells without T-junctions.)
-                            const side = Math.min(across(a, b, c), across(a, c, b), across(d, c, b), across(d, b, c)), lv = pad ? EDGES.findIndex(e => e * side >= 1) : 0;
+                            // `px` above. (A hillshade draws its colors opaque, and its cells overlap as those of a raster do, see `hill`.)
+                            const side = Math.min(across(a, b, c), across(a, c, b), across(d, c, b), across(d, b, c)), lv = pad || hill ? EDGES.findIndex(e => e * side >= 1) : 0;
                             const tier = lv < 0 ? EDGES.length - 1 : lv;
                             tiers.add(tier);
                             const put = `<use href="#${id}" transform="matrix(${+(Q / cw).toFixed(7)} 0 0 ${+(Q / ch).toFixed(7)} ${+(-u / cw).toFixed(5)} ${+(-v / ch).toFixed(5)})"/>`;
@@ -1030,7 +1030,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         draw(0, 0, 8, 8);
                     } else for (let i = 0; i < N * N; i++) {
                         const u = x0 + i % N * w, v = y0 + Math.floor(i / N) * h, [a, b, c, d] = [[u, v], [u + w, v], [u, v + h], [u + w, v + h]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
-                        cell(a, b, c, d, `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`, !pad);
+                        cell(a, b, c, d, `<use href="#${id}" x="${num(-u / w)}" y="${num(-v / h)}"/>`);
                     }
                     if (cells) body.push(cells);
                 }
@@ -1262,6 +1262,10 @@ export function svgParts(s: SVGScene): SVGParts {
         }
         // (From the farthest, so that a ridge near the camera hides the ground behind it, as the depth buffer of the map does.)
         if (ground.length) body.push(ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join(''));
+        if (hill && body.length > wideAt) {
+            const drawn = body.splice(wideAt).join('');
+            body.push(`<g style="mix-blend-mode:multiply">${drawn.replace(/( href="#r\d+)"/g, '$1a"')}</g><g style="mix-blend-mode:plus-lighter">${drawn}</g>`);
+        }
         if (wide != null && lineKeys.size < 2 && (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion')) {
             const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide), mark = marks[marks.length - 1];
             for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipIds.get(it)})`, `url(#${wideClip(it)})`);
@@ -1286,8 +1290,6 @@ export function svgParts(s: SVGScene): SVGParts {
         const e = EDGES[k], n = k || '';
         defs.push(`<clipPath id="t0${n}"><path d="M${num(-e)} ${num(-e)}H${num(1 + 2 * e)}L${num(-e)} ${num(1 + 2 * e)}z"/></clipPath>`, `<clipPath id="t1${n}"><path d="M${num(1 + e)} ${num(1 + e)}H${num(-2 * e)}L${num(1 + e)} ${num(-2 * e)}z"/></clipPath>`);
     }
-
-    if (masked) defs.push(...['M0 0H1L0 1z', 'M1 1H0L1 0z'].map((d, k) => `<mask id="tm${k}" maskUnits="userSpaceOnUse" x="-.1" y="-.1" width="1.2" height="1.2" mask-type="alpha"><path shape-rendering="crispEdges" d="${d}"/></mask>`));
 
     const pathIds = new Map<string, string>();
     for (const [i, attrs, d] of lines) {
