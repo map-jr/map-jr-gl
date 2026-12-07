@@ -1,0 +1,301 @@
+// The logic of /ssr (pages/ssr.vue), the page that tunes the server render of a style: the layers of a style, the
+// bytes of each layer in a first view, the changes that the page suggests, and the code that the visitor copies. The
+// page renders in the browser with `renderFirstView` of `@map-jr/map-jr-gl/server`. Nothing here needs a browser, so
+// the functions also run in Node.
+
+/** The changes of one layer for the server render, as `SSROverrides` of the reference (the keys that the page edits). */
+export type Change = {hidden?: boolean; minzoom?: number; simplify?: number; minSize?: number};
+export type ChangeKey = keyof Change;
+export const changeKeys: ChangeKey[] = ['hidden', 'minzoom', 'simplify', 'minSize'];
+
+export type LayerInfo = {
+    id: string;
+    type: string;
+    source?: string;
+    sourceLayer?: string;
+    /** The `minzoom` and `maxzoom` of the layer in the style. */
+    minzoom?: number;
+    maxzoom?: number;
+    /** The `map-jr:ssr` of the layer in the style. */
+    style: Change & Record<string, unknown>;
+};
+
+/** A kind of place and its view. The page renders each place at `zoom`, and the visitor can change the zoom. */
+export type Place = {id: string; label: string; kind: string; center: [number, number]; zoom: number};
+
+// The places cover the cases that make a first view large or small: dense streets, a coast with many islands,
+// mountains with contours and hillshade, farmland, and the small zooms where a style draws countries.
+export const places: Place[] = [
+    {id: 'city', label: 'Manhattan', kind: 'City center', center: [-74.0065, 40.7085], zoom: 14.3},
+    {id: 'old-town', label: 'Paris', kind: 'Old town', center: [2.3488, 48.8534], zoom: 15},
+    {id: 'suburb', label: 'Sugar Land', kind: 'Suburb', center: [-95.6349, 29.6197], zoom: 14},
+    {id: 'farmland', label: 'Central Iowa', kind: 'Farmland', center: [-93.62, 42.03], zoom: 11},
+    {id: 'coast', label: 'Stockholm archipelago', kind: 'Coast and islands', center: [18.55, 59.36], zoom: 10.5},
+    {id: 'mountains', label: 'Zermatt', kind: 'Mountains', center: [7.7491, 46.0207], zoom: 12},
+    {id: 'region', label: 'The Netherlands', kind: 'Region', center: [5.3, 52.2], zoom: 7},
+    {id: 'continent', label: 'Europe', kind: 'Continent', center: [10, 50], zoom: 3.5},
+    {id: 'world', label: 'World', kind: 'World', center: [0, 20], zoom: 1},
+];
+
+/** The zooms that the page offers as steps, with what a map shows at each. */
+export const zoomSteps = [
+    {zoom: 2, label: 'World'},
+    {zoom: 5, label: 'Country'},
+    {zoom: 8, label: 'Region'},
+    {zoom: 11, label: 'City'},
+    {zoom: 14, label: 'Streets'},
+    {zoom: 16, label: 'Buildings'},
+];
+
+/** The styles that the page offers. A visitor can also enter the URL of any style. */
+export const presetStyles = [
+    {label: 'Map Jr. Elevation Zero', url: 'https://styles.map-jr.org/1/elevation-zero.json'},
+    {label: 'Map Jr. Elevation', url: 'https://styles.map-jr.org/1/elevation.json'},
+    {label: 'OpenFreeMap Liberty', url: 'https://tiles.openfreemap.org/styles/liberty'},
+    {label: 'OpenFreeMap Bright', url: 'https://tiles.openfreemap.org/styles/bright'},
+    {label: 'OpenFreeMap Positron', url: 'https://tiles.openfreemap.org/styles/positron'},
+];
+
+const finite = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+const text = (value: unknown): string | undefined => typeof value === 'string' ? value.slice(0, 200) : undefined;
+
+/** The layers of a style object, with their `map-jr:ssr`. A style comes from anyone, so each value is checked. */
+export function layersOf(style: unknown): LayerInfo[] {
+    const layers = (style as {layers?: unknown})?.layers;
+    if (!Array.isArray(layers)) return [];
+    const result: LayerInfo[] = [];
+    const seen = new Set<string>();
+    for (const layer of layers.slice(0, 5000)) {
+        const id = text(layer?.id);
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const ssr = layer?.metadata?.['map-jr:ssr'];
+        result.push({
+            id,
+            type: text(layer.type) ?? 'unknown',
+            source: text(layer.source),
+            sourceLayer: text(layer['source-layer']),
+            minzoom: finite(layer.minzoom),
+            maxzoom: finite(layer.maxzoom),
+            style: ssr && typeof ssr === 'object' && !Array.isArray(ssr) ? {...ssr} : {},
+        });
+    }
+    return result;
+}
+
+/** The value of `simplify` and `minSize` that `renderFirstView` uses for a type of layer when nothing sets one. */
+export function firstViewDefault(type: string, key: 'simplify' | 'minSize'): number {
+    if (key === 'simplify') return type === 'fill' || type === 'fill-extrusion' || type === 'hillshade' ? 3 : type === 'line' ? 2 : 0.6;
+    return type === 'fill' || type === 'fill-extrusion' ? 8 : 0.8;
+}
+
+/** The value of a key that the render uses: the change of the visitor, else `map-jr:ssr` of the style. */
+export function effective(layer: LayerInfo, changes: Record<string, Change>, key: ChangeKey): Change[ChangeKey] {
+    const own = changes[layer.id]?.[key];
+    return own !== undefined ? own : layer.style[key] as Change[ChangeKey];
+}
+
+/**
+ * The `overrides` for the render and for the code: for each layer, the changes of the visitor whose value differs from
+ * `map-jr:ssr` of the style. A layer without such a change is not in the result.
+ */
+export function overridesOf(layers: LayerInfo[], changes: Record<string, Change>): Record<string, Change> {
+    const result: Record<string, Change> = {};
+    for (const layer of layers) {
+        const own = changes[layer.id];
+        if (!own) continue;
+        const entry: Change = {};
+        for (const key of changeKeys) {
+            const value = own[key];
+            if (value === undefined) continue;
+            const before = layer.style[key];
+            // `hidden: false` on a layer that the style does not hide changes nothing.
+            if (value === before || (key === 'hidden' && value === false && !before)) continue;
+            (entry as Record<string, unknown>)[key] = value;
+        }
+        if (Object.keys(entry).length) result[layer.id] = entry;
+    }
+    return result;
+}
+
+/**
+ * The bytes of each layer in the HTML of a first view. The SVG has a group `<g data-layer="<id>">` for each layer that
+ * draws something, in the order of the style, so the bytes of a layer are those from its group to the next one.
+ * `other` is the rest: the frame of the SVG, its definitions, and the attribution.
+ */
+export function bytesByLayer(html: string): {layers: Map<string, number>; other: number} {
+    const layers = new Map<string, number>();
+    const starts: [string, number][] = [];
+    for (const match of html.matchAll(/<g data-layer="([^"]*)"/g)) starts.push([decodeAttribute(match[1]!), match.index!]);
+    // The last group ends where the SVG ends.
+    const end = html.lastIndexOf('</svg>');
+    let counted = 0;
+    starts.forEach(([id, start], index) => {
+        const stop = index + 1 < starts.length ? starts[index + 1]![1] : end > start ? end : html.length;
+        layers.set(id, (layers.get(id) ?? 0) + stop - start);
+        counted += stop - start;
+    });
+    return {layers, other: Math.max(0, html.length - counted)};
+}
+const decodeAttribute = (value: string) => value.replace(/&(amp|lt|gt|quot|#39|apos);/g, (_, name: string) => ({amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'"})[name]!);
+
+/** The ids of the layers that a warning of the render names, by the code of the warning. */
+export function layersOfWarnings(warnings: string[]): Map<string, Set<string>> {
+    const result = new Map<string, Set<string>>();
+    for (const warning of warnings) {
+        const code = /\b(E\d{4})\b/.exec(warning)?.[1];
+        const id = /the layer "([^"]+)"/.exec(warning)?.[1];
+        if (!code || !id) continue;
+        if (!result.has(id)) result.set(id, new Set());
+        result.get(id)!.add(code);
+    }
+    return result;
+}
+
+/** The kinds of suggestions. The page shows one group for each kind, with the reason once. */
+export const suggestionKinds = {
+    'not-drawn': {label: 'Layers that the server render does not draw', reason: 'The server render does not draw these layers (image patterns), and the map draws them a moment later. Hiding them also removes their warnings.'},
+    'extrusion': {label: '3D buildings', reason: 'The server render draws only the flat footprint of a 3D layer.'},
+    'poi': {label: 'Points of interest', reason: 'Points of interest are many small icons and labels, and the map adds them a moment later.'},
+    'housenumber': {label: 'House numbers', reason: 'House numbers are many labels that a reader does not need in the first moment.'},
+    'road-labels': {label: 'Road labels and shields', reason: 'The server measures labels with an estimate, so road labels are often placed differently than on the map.'},
+    'casing': {label: 'Casings and outlines', reason: 'A casing draws each road a second time under the road.'},
+    'building': {label: 'Buildings', reason: 'Buildings are the largest part of a city view, and the map draws them a moment later.'},
+    'minor-roads': {label: 'Small roads and paths', reason: 'Small roads and paths are dense in a city. The first view shows them from zoom 15.'},
+    'large': {label: 'Large layers in this view', reason: 'Each of these layers is a large share of the SVG in the current view.'},
+} as const;
+export type SuggestionKind = keyof typeof suggestionKinds;
+
+export type Suggestion = {layer: string; kind: SuggestionKind; change: Change; reason: string; bytes?: number};
+
+const named = (layer: LayerInfo, pattern: RegExp) => pattern.test(layer.id) || pattern.test(layer.sourceLayer ?? '');
+
+/**
+ * The changes that the page suggests for a style. Most come from the style alone: the kinds of layers that the map
+ * adds a moment later anyway (points of interest, road labels, house numbers, casings, buildings) and the layers that
+ * the server render cannot draw. The others come from the bytes of the current view: a layer with a large share of
+ * the SVG gets coarser shapes. A suggestion that the current changes already meet is left out.
+ *
+ * `bytes` has the bytes of each layer in the render of the style without the changes of the visitor, and `share` is the
+ * share of each layer in the render with the changes (0 to 1).
+ */
+export function suggest({layers, changes, bytes, share, warnings, zoom}: {
+    layers: LayerInfo[];
+    changes: Record<string, Change>;
+    bytes: Map<string, number>;
+    share: Map<string, number>;
+    warnings: Map<string, Set<string>>;
+    zoom: number;
+}): Suggestion[] {
+    const result: Suggestion[] = [];
+    for (const layer of layers) {
+        if (effective(layer, changes, 'hidden') === true) continue;
+        const here = bytes.get(layer.id);
+        const hide = (kind: SuggestionKind) => result.push({layer: layer.id, kind, change: {hidden: true}, reason: suggestionKinds[kind].reason, bytes: here});
+        const codes = warnings.get(layer.id);
+        if (codes?.has('E2434')) { hide('not-drawn'); continue; }
+        if (layer.type === 'fill-extrusion') { hide('extrusion'); continue; }
+        if (layer.type === 'symbol' && named(layer, /(^|[_-])pois?($|[_-])/i)) { hide('poi'); continue; }
+        if (layer.type === 'symbol' && named(layer, /housenumber|house_number|addresses/i)) { hide('housenumber'); continue; }
+        if (layer.type === 'symbol' && named(layer, /transportation_name|road.*(label|name)|highway.*(name|shield)|street.*(label|name)|roads?_labels?/i)) { hide('road-labels'); continue; }
+        if (layer.type === 'line' && /casing|outline/i.test(layer.id)) { hide('casing'); continue; }
+        if (layer.type === 'fill' && named(layer, /building/i)) { hide('building'); continue; }
+        if (layer.type === 'line' && /path|track|service|minor|pedestrian|footway|cycle|steps/i.test(layer.id)) {
+            const minzoom = effective(layer, changes, 'minzoom') as number | undefined ?? layer.minzoom ?? 0;
+            if (minzoom < 15) result.push({layer: layer.id, kind: 'minor-roads', change: {minzoom: 15}, reason: suggestionKinds['minor-roads'].reason, bytes: zoom < 15 ? here : undefined});
+            continue;
+        }
+        // A layer with a large share of the SVG in the current view.
+        const part = share.get(layer.id) ?? 0;
+        if (part < 0.12) continue;
+        const percent = Math.round(part * 100);
+        if (layer.type === 'fill') {
+            const minSize = effective(layer, changes, 'minSize') as number | undefined ?? firstViewDefault('fill', 'minSize');
+            const simplify = effective(layer, changes, 'simplify') as number | undefined ?? firstViewDefault('fill', 'simplify');
+            if (minSize < 16 || simplify < 4) result.push({layer: layer.id, kind: 'large', change: {minSize: Math.max(minSize, 16), simplify: Math.max(simplify, 4)}, reason: `This layer is ${percent}% of the SVG here. Coarser shapes and no small areas make it smaller.`, bytes: here});
+        } else if (layer.type === 'line') {
+            const simplify = effective(layer, changes, 'simplify') as number | undefined ?? firstViewDefault('line', 'simplify');
+            if (simplify < 3) result.push({layer: layer.id, kind: 'large', change: {simplify: 3}, reason: `This layer is ${percent}% of the SVG here. Coarser lines make it smaller.`, bytes: here});
+        } else if (layer.type === 'symbol') {
+            const minzoom = effective(layer, changes, 'minzoom') as number | undefined ?? layer.minzoom ?? 0;
+            if (zoom >= minzoom) result.push({layer: layer.id, kind: 'large', change: {minzoom: Math.floor(zoom) + 1}, reason: `This layer is ${percent}% of the SVG here. The first view leaves it out up to this zoom.`, bytes: here});
+        }
+    }
+    return result;
+}
+
+/** A value of JavaScript as code: keys without quotes where they can go without, and strings with single quotes. */
+export function toCode(value: unknown, indent = ''): string {
+    if (typeof value === 'string') return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+    if (Array.isArray(value)) return `[${value.map(item => toCode(item, indent)).join(', ')}]`;
+    if (value && typeof value === 'object') {
+        const entries = Object.entries(value);
+        if (!entries.length) return '{}';
+        const inner = indent + '  ';
+        const key = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name) ? name : toCode(name);
+        // An object of plain values goes on one line.
+        if (entries.every(([, item]) => item === null || typeof item !== 'object')) return `{${entries.map(([name, item]) => `${key(name)}: ${toCode(item)}`).join(', ')}}`;
+        return `{\n${entries.map(([name, item]) => `${inner}${key(name)}: ${toCode(item, inner)},`).join('\n')}\n${indent}}`;
+    }
+    return String(value);
+}
+
+export type CodeOptions = {style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change>};
+
+const round = (value: number, places: number) => Number(value.toFixed(places));
+
+/** The code that the visitor copies, for the `ssr` prop of the Vue component and for `renderFirstView`. */
+export function codeOf(form: 'vue' | 'server', options: CodeOptions): string {
+    const center = [round(options.center[0], 5), round(options.center[1], 5)];
+    const zoom = round(options.zoom, 2);
+    const ssr: Record<string, unknown> = {width: options.width, height: options.height};
+    if (options.tileZoomOffset) ssr.tileZoomOffset = options.tileZoomOffset;
+    if (Object.keys(options.overrides).length) ssr.overrides = options.overrides;
+    if (form === 'vue') {
+        return `<script setup>
+import {MapJr} from '@map-jr/map-jr-gl/vue';
+
+const ssr = ${toCode(ssr)};
+</script>
+
+<template>
+  <div style="height: ${options.height}px">
+    <MapJr
+      map-style="${options.style.replace(/"/g, '&quot;')}"
+      :initial-view="{center: ${toCode(center)}, zoom: ${zoom}}"
+      :ssr="ssr"
+    />
+  </div>
+</template>
+`;
+    }
+    return `import {renderFirstView} from '@map-jr/map-jr-gl/server';
+
+const {html} = await renderFirstView(${toCode({style: options.style, center, zoom, ...ssr})});
+`;
+}
+
+/**
+ * The style with each change in `metadata["map-jr:ssr"]` of its layer, for a style that the visitor writes. A key that
+ * the change sets replaces the key of the style, and the other keys of `map-jr:ssr` stay.
+ */
+export function styleWithChanges(style: unknown, overrides: Record<string, Change>): unknown {
+    const copy = structuredClone(style) as {layers?: {id?: string; metadata?: Record<string, unknown>}[]};
+    for (const layer of copy.layers ?? []) {
+        const change = layer.id ? overrides[layer.id] : undefined;
+        if (!change) continue;
+        const metadata = layer.metadata && typeof layer.metadata === 'object' ? layer.metadata : {};
+        const before = metadata['map-jr:ssr'];
+        layer.metadata = {...metadata, 'map-jr:ssr': {...(before && typeof before === 'object' ? before : {}), ...change}};
+    }
+    return copy;
+}
+
+/** The bytes of a text after gzip, as a server sends it. */
+export async function gzipBytes(value: string): Promise<number> {
+    const stream = new Blob([value]).stream().pipeThrough(new CompressionStream('gzip'));
+    return (await new Response(stream).arrayBuffer()).byteLength;
+}
+
+/** A number of bytes as text, such as "12.3 KB". */
+export const formatBytes = (bytes: number) => bytes < 1000 ? `${bytes} B` : `${(bytes / 1000).toFixed(bytes < 100_000 ? 1 : 0)} KB`;
