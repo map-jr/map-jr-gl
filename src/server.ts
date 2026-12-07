@@ -447,6 +447,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
     if (!o.bounds && (o.center == null || o.zoom == null)) throw new Error(`[map-jr-gl] ${o.center == null && o.zoom == null ? 'E1640 server render: the options have no "center" and no "zoom"' : o.center == null ? 'E11640 server render: the options have "zoom" but no "center"' : 'E21640 server render: the options have "center" but no "zoom"'}, and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".`);
+    // A center, a zoom or a box that is not finite gives a view that has no tiles, or one that the cover never ends (#3557).
+    const bad = (name: string, given: string, example: string) => new Error(`[map-jr-gl] E3557 server render: "${name}" is ${given}, which is not a finite number. Pass ${example}.`);
+    if (!o.bounds) {
+        const c = o.center!, [lng, lat] = Array.isArray(c) ? c : [(c as {lng?: number; lon?: number}).lng ?? (c as {lon?: number}).lon, (c as {lat?: number}).lat];
+        if (!Number.isFinite(lng) || !Number.isFinite(lat)) throw bad('center', JSON.stringify(c), 'a longitude and a latitude in degrees, for example center: [-74.0065, 40.7085]');
+        if (!Number.isFinite(o.zoom)) throw bad('zoom', String(o.zoom), 'a zoom level as a number, for example zoom: 14');
+    } else if (!box(o.bounds).every(Number.isFinite)) throw bad('bounds', JSON.stringify(box(o.bounds)), 'four numbers in degrees, [west, south, east, north], for example bounds: [-74.3, 40.5, -73.7, 40.9]');
     // The size is written into the markup as it is: a string could add attributes, and NaN gives a size of NaN (#1668).
     for (const name of ['width', 'height'] as const) {
         const size: unknown = o[name];

@@ -78,6 +78,8 @@ The promise also rejects in these cases:
   The message names the option.
 - The options have no `bounds` and lack `center`, `zoom` or both. This happens in JavaScript, or when TypeScript does
   not check the options.
+- `center` has a longitude or a latitude that is not a finite number, `zoom` is not a finite number, or `bounds` has a
+  value that is not a finite number ([E3557](messages.md#e3557)). The message names the option.
 
 A field of the options that the function does not read, such as `overlay` or a misspelled `allowHost`, has no effect. Each render function
 warns once for each such field with [E3303](messages.md#e3303), and names the documented option for a near miss.
@@ -104,7 +106,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | [`style`](#style) **required** | `unknown` | | The style: a style object, the URL of a style, or `{light, dark}` with one style or URL for each scheme, as `style` of `MapDescription`. |
 | `colorScheme` | `ColorScheme` | | The color scheme that selects the style of `{light, dark}` in `style`, and the colors of the credits of `renderFirstView`. |
 | `globalState` | `Record<string, unknown> \| null` | | Values for the `global-state` expressions of the style, by name, as `globalState` of `MapDescription`. |
-| `center` | `LngLatLike` | | The center of the view, `[lng, lat]`. |
+| [`center`](#center) | `LngLatLike` | | The center of the view, `[lng, lat]`. |
 | `zoom` | `number` | | The zoom level of the view. |
 | `bearing` | `number` | `0` | The bearing of the view in degrees. |
 | `pitch` | `number` | `0` | The pitch of the view in degrees, from 0 to `maxPitch`. |
@@ -154,6 +156,10 @@ that get their view later, and for an `interface` that adds members: an `interfa
 The server cannot read the color scheme of the browser. With `colorScheme: 'auto'`, `renderToSVG` and `renderToImage`
 select `light`, and `renderFirstView` and `renderElement` render both schemes
 (see [`colorScheme: 'auto'`](#colorscheme-auto)).
+
+### `center`
+
+A `center` with a longitude beyond a million degrees in either direction is wrapped into -180 to 180, which is the same place. The map wraps it in the same way. A longitude within that range is kept as it is given.
 
 ### `bounds`, `padding` and `viewPadding`
 
