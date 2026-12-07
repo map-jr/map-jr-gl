@@ -47,7 +47,7 @@ for every kind of request, except an elevation tile of 3D terrain and the ancest
 | A raster tile, with `inlineImages` | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
 | The ancestor of a missing raster tile | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. | The hole stays, without a warning. |
 | An elevation tile of a `hillshade` layer (see [Hillshade](#hillshade)) | An empty tile, drawn as the part of an ancestor. | An empty tile, drawn as the part of an ancestor. | Rejects. | Rejects. | Rejects. |
-| An elevation tile of 3D terrain | Sea level. | Sea level. | Sea level, with the warning E3212. | Sea level, with the warning E3212. | Sea level, with the warning E3212. |
+| An elevation tile of 3D terrain | The level above, else sea level. | The level above, else sea level. | The level above, else sea level, with the warning E3212. | The level above, else sea level, with the warning E3212. | The level above, else sea level, with the warning E3212. |
 | The sprite JSON file, and with `inlineImages` the sprite image | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
 | An image of [`images`](#images) or of `metadata["map-jr:images"]` | Left out, with the warning E1300. | Left out, with the warning E1300. | Left out, with the warning E1300. | Rejects. | Rejects. |
 | With `inlineImages`, the image of an `image` source | Left out, with the warning E3203. | Left out, with the warning E3203. | Rejects. | Rejects. | Rejects. |
@@ -59,7 +59,8 @@ The reasons for the differences are these:
 - The render cannot draw the view as the style describes it without the style, a source or the sprite.
 - An image of `images` is one icon, and the map loads it in the browser. An image source that the server does not
   have is left out, so that one missing picture does not stop the first view.
-- An elevation tile that fails draws its ground at sea level, as in the map (see [3D terrain](#3d-terrain)).
+- Where an elevation tile fails, the ground takes its heights from the tile of the level above that loads, down to the
+  `minzoom` of the source, and else it is at sea level, as in the map (see [3D terrain](#3d-terrain)).
 
 A missing raster tile is drawn as the part of its nearest ancestor tile that loads, as the map does, down to the
 `minzoom` of the source. The requests for ancestors count against `maxTiles`.
@@ -426,7 +427,7 @@ everything when it takes over in the browser.
 | `circle-blur` above 0 | The circles with hard edges. The render writes one warning (`E3192`) for each layer that has it. |
 | The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator | The view in Mercator. The projection `identity` is drawn as the map draws it, and the globe as [The globe](#the-globe) says. |
 | `raster` layers on `video` and `canvas` sources | Nothing for that layer. |
-| `raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch` in Mercator, or corners that are not a parallelogram) | Nothing for that layer. The render draws an `image` source with the map of its first, second and fourth corners when the third corner is within a pixel of where that map puts it. |
+| `raster` layers on an `image` source whose `coordinates` are not a parallelogram in Mercator | Nothing for that layer. The render draws an `image` source when its third corner is within a pixel of where the map of the first, second and fourth corners puts it, at the zoom of the view. |
 | `raster` layers on a PMTiles archive (`url: "pmtiles://…"`), in `renderFirstView` and `renderElement` without `inlineImages` | Nothing for that layer, and the render reads only the header of the archive. `renderToSVG` and `renderToImage` embed the tiles. |
 | `fill-extrusion` layers with a height above 0 | The flat footprint, without walls and a roof. The first render with such a layer writes one warning (`E3194`) for the process. |
 | `line-pattern` | Nothing for that layer. |
@@ -550,6 +551,7 @@ labels of the first view are where the map draws them when it takes over. These 
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
 | Lines | In `renderToSVG` and `renderToImage`, the width changes in steps of about 9%. In a first view, a solid line has one width. The map changes it smoothly (see below the table). |
 | Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch. For 3D terrain, see below. |
+| `image` sources | Drawn on the tiles that a `raster` source of 512 px has in the view, with 8 by 8 cells of two triangles for each tile. A cell that the image does not reach is left out. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
 
 In a view with pitch, the render functions draw lines as follows:
@@ -570,11 +572,15 @@ A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must b
 With 3D terrain (`terrain` of the style or of the options, with an `exaggeration` above 0), the server renderer draws
 the layers on the ground, as the map draws them at rest:
 
-- It loads the elevation tiles of the `raster-dem` source that the map loads first (one level less detailed than the
-  map), and reads them with the `encoding` of the source.
+- It loads the elevation tiles of the `raster-dem` source that the mesh of the ground of the map reads: for each tile of
+  the ground, the tile one level less detailed, within the `minzoom` and the `maxzoom` of the source. It reads them with
+  the `encoding` of the source. The height of the center comes from the level that the map reads at the center (one
+  level less detailed than the zoom, rounded down), so that the camera is where the map puts it.
 - Each point of a fill, a line and a circle, each anchor of a label and each corner of a raster cell is at the height of
   the ground times `exaggeration`. A raster tile is drawn in 8 by 8 cells, and each cell is two triangles that meet
   without a gap. The triangles of a raster layer are drawn from the farthest, so that a ridge hides the ground behind it. An edge of a fill or a line gets a point every 256 tile units, so that it follows the ground.
+- An `image` source is drawn in cells as in [a view with pitch](#a-view-with-pitch), and each corner of a cell is at the
+  height of the ground.
 - With a `pitch` of 20 to 90 degrees, a point of a fill or a line that nearer ground hides moves onto the edge of that
   ground on the screen, so that a ridge covers the fills and lines behind it, as the depth buffer of the map does. The
   render finds that edge in vertical planes about 4 pixels apart, at distances 2% apart, so it can be a few pixels off.
@@ -588,8 +594,9 @@ render loads them before the tiles of the other sources, because the view with t
 tiles it needs. It chooses them twice, before and after the center has its height, and the tiles of both choices count
 against one `maxTiles`. When the view needs more, the render rejects with `E3243`, as for the other sources.
 
-An elevation tile that the server does not have (HTTP 404 or 204) is at sea level, as in the map. The ground of an
-elevation tile is also at sea level, and the render goes on, in these cases:
+Where the server does not have an elevation tile (HTTP 404 or 204), the ground takes its heights from the tile of the
+level above that loads, down to the `minzoom` of the source, and else it is at sea level, as in the map. The ground of
+an elevation tile also takes the level above or sea level, and the render goes on, in these cases:
 
 - its request fails, or `allowHosts`, `maxBytes` or `requestTimeout` refuses it;
 - its image does not decode, or has more than 8192 pixels a side or 16 777 216 pixels in all.

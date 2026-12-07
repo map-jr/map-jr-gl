@@ -17,13 +17,13 @@ export const notDrawn = [
     // (Every projection other than Mercator, identity, the globe and vertical-perspective, also at a zoom where the map draws it as Mercator.)
     {row: 'The projections `equal-earth`, `equirectangular` and those of `addProjection`, below the zoom where the map turns them into Mercator', test: s => !!s.projection && !['mercator', 'identity', 'globe', 'vertical-perspective'].includes(s.projection.type)},
     {row: '`raster` layers on `video` and `canvas` sources', test: s => (s.layers ?? []).some(l => l.type === 'raster' && ['video', 'canvas'].includes(typeOf(s, l)))},
-    {row: '`raster` layers on an `image` source whose `coordinates` are not a parallelogram on the screen (a view with `pitch` in Mercator, or corners that are not a parallelogram)', test: s => (s.layers ?? []).some(l => l.type === 'raster' && typeOf(s, l) === 'image' && ((s.pitch ?? 0) > 0 && !['globe', 'vertical-perspective'].includes(s.projection?.type) || !parallelogram(s.sources[l.source].coordinates, s.zoom ?? 0)))},
+    {row: '`raster` layers on an `image` source whose `coordinates` are not a parallelogram in Mercator', test: s => (s.layers ?? []).some(l => l.type === 'raster' && typeOf(s, l) === 'image' && !parallelogram(s.sources[l.source].coordinates, s.zoom ?? 0))},
     {row: '`fill-extrusion` layers with a height above 0', test: s => (s.layers ?? []).some(l => l.type === 'fill-extrusion' && aboveZero(l.paint?.['fill-extrusion-height']))},
     {row: '`line-pattern`', test: s => (s.layers ?? []).some(l => l.type === 'line' && l.paint?.['line-pattern'] !== undefined)},
     {row: '`circle-blur` above 0', test: s => (s.layers ?? []).some(l => l.type === 'circle' && aboveZero(l.paint?.['circle-blur']))},
 ];
 
-/** Whether the third corner of an image is within a pixel of where the map of the other three puts it, at `zoom` without pitch. */
+/** Whether the third corner of an image is within a pixel of where the map of the other three puts it in Mercator, at `zoom`. */
 function parallelogram(corners, zoom) {
     if (!Array.isArray(corners) || corners.length !== 4) return false;
     const size = 512 * 2 ** zoom, px = ([lng, lat]) => [(lng + 180) / 360 * size, (180 - 180 / Math.PI * Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360))) / 360 * size];
