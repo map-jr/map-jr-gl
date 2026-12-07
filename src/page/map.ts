@@ -1843,7 +1843,9 @@ export class Map {
         // (An `idle` of the engine was dropped while the style loaded, and a style that changes nothing below sends no command: a repaint brings `idle` again.)
         this.styleLoading = false; this.post({type: 'repaint'});
         this.styleBase = typeof style === 'string' ? new URL(style, location.href).href : location.href;
-        next = deref(options?.transformStyle?.(this.rawStyle, next) ?? next);
+        // (The style before is a copy whose `sources` is an ordinary object, as MapLibre GL JS gives a copy: the map keeps
+        // its sources in an object without a prototype, see `deref`.)
+        next = deref(options?.transformStyle?.({...this.rawStyle, sources: {...this.rawStyle.sources}}, next) ?? next);
         // (With `diff`, as in MapLibre GL JS 6.17: a style that differs from this one only in the camera changes nothing
         // and fires no event. Any other style fires `style.load`.)
         if (options?.diff && sameStyle(this.rawStyle, next)) return;

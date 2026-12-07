@@ -113,10 +113,17 @@ function parseColorUncached(s: string): RGBA | null {
 
 const GEOM = ['Unknown', 'Point', 'LineString', 'Polygon'];
 /**
- * The value of the property `k` of `o`, or `undefined`: a name that every object has (`constructor`, `toString`)
- * is a property only when the feature has it (#3577).
+ * The value of the property `k` of `o`, or `undefined`: a name that every object has (`constructor`, `toString`,
+ * `__proto__`) is a property only when the feature has it (#3577).
  */
 export const own = (o: any, k: any) => o != null && Object.hasOwn(o, k) ? o[k] : undefined;
+/**
+ * A name that every object has: a read of a property of this name takes `Object.hasOwn`. A read of any other name stays
+ * one lookup, because it runs for each feature (`Object.hasOwn` in each read made the expressions 25 to 35 % slower).
+ */
+const inherited = (k: unknown) => typeof k !== 'string' || k in Object.prototype;
+/** The read of the property `k` of the feature (see `inherited`). */
+const prop = (k: string): Fn => inherited(k) ? c => own(c.f?.properties, k) : c => c.f?.properties[k];
 // The set only removes repeated console messages and changes no result, so the maps of a thread share it. Its
 // messages hold style text, so it keeps at most 100 of them and then stops warning (#588).
 // A worker sends its warnings to the thread of the map instead (`relayWarnings`), so that the console has each one once
@@ -369,7 +376,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
         }
         case 'get': {
             flags.dd = true;
-            if (typeof e[1] === 'string' && e.length === 2) { const k = e[1]; return c => own(c.f?.properties, k) ?? null; }
+            if (typeof e[1] === 'string' && e.length === 2) { const k = prop(e[1]); return c => k(c) ?? null; }
             const k = arg(1);
             if (e.length === 2) return c => own(c.f?.properties, k(c)) ?? null;
             const o = arg(2);
@@ -379,6 +386,8 @@ export function compileExpr(e: any, flags: Flags): Fn {
             const k = arg(1);
             if (e.length > 2) { const o = arg(2); return c => { const obj = o(c); return typeof obj === 'object' && !!obj && Object.hasOwn(obj, k(c)); }; }
             flags.dd = true;
+            const key = e[1];
+            if (!inherited(key)) return c => !!c.f && key in c.f.properties;
             return c => !!c.f && Object.hasOwn(c.f.properties, k(c));
         }
         case 'accumulated': flags.dd = true; return c => c.accumulated ?? null;
@@ -387,14 +396,14 @@ export function compileExpr(e: any, flags: Flags): Fn {
         case 'geometry-type': flags.dd = true; return c => GEOM[c.f?.type ?? 0];
         case 'zoom': flags.zoom = true; return c => c.zoom;
         case 'heatmap-density': case 'line-progress': case 'elevation': return c => c.density ?? 0;
-        case 'feature-state': { const key = arg(1); flags.dd = true; return c => own(c.f?.state, key(c)) ?? null; }
+        case 'feature-state': { const key = arg(1), k = e[1]; flags.dd = true; return inherited(k) ? c => own(c.f?.state, key(c)) ?? null : c => c.f?.state?.[k] ?? null; }
         case 'global-state': {
             // Read when evaluated, so one compiled style follows later changes. Marked like a zoom dependency so the
             // value is never folded into a constant.
             const key = e[1];
             flags.zoom = true;
             const states = compiling;
-            return () => own(states.g, key) ?? null;
+            return inherited(key) ? () => own(states.g, key) ?? null : () => states.g[key] ?? null;
         }
         case '==': case '!=': case '<': case '<=': case '>': case '>=': {
             const a = arg(1), b = arg(2), f = cmp[op];
@@ -711,11 +720,11 @@ function legacyFilter(f: any): Fn {
         return c => { for (let i = 0; i < n; i++) if (subs[i](c)) return hit; return !hit; };
     }
     const key = f[1];
-    const get: Fn = key === '$type' ? c => GEOM[c.f!.type] : key === '$id' ? c => c.f!.id : c => own(c.f!.properties, key);
+    const get: Fn = key === '$type' ? c => GEOM[c.f!.type] : key === '$id' ? c => c.f!.id : prop(key);
     // As in MapLibre, `$type` always exists and `$id` exists when the feature has an id (#1812).
     if (op === 'has' || op === '!has') {
         const want = op === 'has';
-        return key === '$type' ? () => want : key === '$id' ? c => (c.f!.id != null) === want : c => Object.hasOwn(c.f!.properties, key) === want;
+        return key === '$type' ? () => want : key === '$id' ? c => (c.f!.id != null) === want : inherited(key) ? c => Object.hasOwn(c.f!.properties, key) === want : c => (key in c.f!.properties) === want;
     }
     if (op === 'in' || op === '!in') {
         const set = new Set(f.slice(2)), want = op === 'in';
@@ -858,20 +867,20 @@ function legacyFunction(v: any, flags: Flags, kind: PropKind, values?: readonly 
         return interpolator(v.base ?? 1, stops.map(s => s[0]), outs, c => c.zoom, !numeric || discrete || v.type === 'interval', undefined, SPACES[v.colorSpace]);
     }
     flags.dd = true;
-    const key = v.property, def = v.default ?? null;
+    const key = v.property, def = v.default ?? null, read = prop(key);
     // An identity function gives its `default` when the feature has no value of the type of the property. Where the
     // kind does not say the type (a text, a boolean, an array), the type is the one of the `default`.
     if (v.type === 'identity') return c => {
-        const x = own(c.f?.properties, key);
+        const x = read(c);
         return (kind === 'number' ? typeof x === 'number' : kind === 'padding' ? !!toPadding(x) : kind.endsWith('Array') ? !!toList(x, kind) : kind === 'color' ? Array.isArray(colorize(x)) : values ? values.includes(x)
             : def === null ? x != null : typeof x === typeof def && Array.isArray(x) === Array.isArray(def)) ? x : def;
     };
     if (v.type === 'categorical' || typeof stops[0]?.[0] !== 'number') {
         const table = new Map(stops.map(s => [s[0], s[1]]));
-        return c => colorize(table.get(own(c.f?.properties, key)) ?? def);
+        return c => colorize(table.get(read(c)) ?? def);
     }
-    const f = interpolator(v.base ?? 1, stops.map(s => s[0]), outs, c => own(c.f?.properties, key), v.type === 'interval', undefined, SPACES[v.colorSpace]);
-    return c => typeof own(c.f?.properties, key) === 'number' ? f(c) : def;
+    const f = interpolator(v.base ?? 1, stops.map(s => s[0]), outs, read, v.type === 'interval', undefined, SPACES[v.colorSpace]);
+    return c => typeof read(c) === 'number' ? f(c) : def;
 }
 
 /**
