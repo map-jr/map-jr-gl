@@ -1012,14 +1012,15 @@ export function svgParts(s: SVGScene): SVGParts {
                     // reaches past the near plane is halved further until each part is in front of it, which is drawn, or is 8 px
                     // across at the scale of the center of the view (`fine`), which is left out. (The near plane is below the bottom
                     // of the view at each pitch, by about 30 px of the ground at pitch 85. An overzoomed tile, whose cells are screens
-                    // wide, drew nothing near the camera when such a cell was left out; #3677.) With 3D terrain a tile has 8 by 8
-                    // cells, so that the image follows the ground, and a cell that reaches past the near plane is cut in four in the
-                    // same way.
+                    // wide, drew nothing near the camera when such a cell was left out; #3677.) A part is at least 1/16384 of the tile
+                    // on a side, because it draws the image of the whole tile at the scale of the tile over the part, and Takumi
+                    // stopped the process at a scale of 65,536 (measured). With 3D terrain and on the globe a tile has 8 by 8 cells or more,
+                    // and a cell that reaches past the near plane is cut in four in the same way.
                     // On the globe a tile is drawn in triangles as on 3D terrain, in cells of at most 1/16 of the world, and a
                     // corner that the horizon hides goes to the nearest point of the horizon (#3216). A cell is also at most 128 px
                     // across, down to the grid of the map (32 cells a side of a tile, `globeMesh`): the tile of a raster source
                     // past its `maxzoom` spans many screens, and a cell of 1/16 of the world there lies far under the sphere (#3420).
-                    const [x0, y0, x1, y1] = it.clip, span = (x1 - x0) / EXTENT, fine = 64 * 2 ** it.id.z / tr.worldSize / span;
+                    const [x0, y0, x1, y1] = it.clip, span = (x1 - x0) / EXTENT, fine = Math.max(1 / 2048, 64 * 2 ** it.id.z / tr.worldSize / span);
                     const tri = tr.heightAt || H, N = H ? Math.max(8, 16 >> it.id.z, Math.min(32 * span, 2 ** Math.ceil(Math.log2(tr.worldSize / 2 ** it.id.z * span / 128)))) : 8, w = (x1 - x0) / N, h = (y1 - y0) / N;
                     // The screen point of a point of a grid of 8 by 8 steps on the tile (without 3D terrain and the globe).
                     const p = (k: number, l: number) => tr.projectTile(it.id, x0 + k * (x1 - x0) / 8, y0 + l * (y1 - y0) / 8);
@@ -1086,7 +1087,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         const part = (u: number, v: number, f: number): void => {
                             const q = [[u, v], [u + w * f, v], [u, v + h * f], [u + w * f, v + h * f]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
                             if (f < 1 && off(q)) return;
-                            if (!H && f > fine && Math.min(...q.map(e => e[2])) < near) for (let k = 0; k < 4; k++) part(u + (k & 1) * w * f / 2, v + (k >> 1) * h * f / 2, f / 2);
+                            if (f > fine && Math.min(...q.map(e => e[2])) < near) for (let k = 0; k < 4; k++) part(u + (k & 1) * w * f / 2, v + (k >> 1) * h * f / 2, f / 2);
                             else cell(q[0], q[1], q[2], q[3], `<use href="#${id}"${f < 1 ? ` transform="scale(${1 / f})"` : ''} x="${num(-u / w)}" y="${num(-v / h)}"/>`);
                         };
                         for (let i = 0; i < N * N; i++) part(x0 + i % N * w, y0 + Math.floor(i / N) * h, 1);

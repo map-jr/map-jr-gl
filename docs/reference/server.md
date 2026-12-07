@@ -589,6 +589,10 @@ A cell of a raster tile that reaches past the near plane of the map is cut into 
 those in front of the near plane. This matters for a tile past the `maxzoom` of its source, whose cells can be wider
 than the view.
 
+A part is at least 1/16384 of its tile on a side, so a tile more than about 14 levels past its `maxzoom` can leave the
+bottom of the view empty. An `image` source on the globe is not cut, and its cells that reach past the
+near plane are left out.
+
 A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render then draws a linear gradient above the horizon line from `sky-color` to `horizon-color`, over `sky-horizon-blend` (default 0.8) times half the height, and draws the background only below the line, as the map does. A style without `sky` draws no sky. The render does not draw the fog on the ground (`fog-color`, `fog-ground-blend`, `horizon-fog-blend`). On the globe it draws the atmosphere and no sky (see [The globe](#the-globe)).
 
 ### 3D terrain
