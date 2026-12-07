@@ -96,3 +96,21 @@ test('the cache of glyph files keeps 512 files, and a render reads a file of the
     await render(0);
     assert.equal(urls.length, 32, 'the files that came first left the cache');
 });
+
+test('a glyph file is read up to 1 MB of its decoded bytes, and the request is aborted there, with the default "maxBytes" (#3689)', async () => {
+    const text = 'Market Street', warned: string[] = [], warn = console.warn;
+    let sent = 0, aborted = false;
+    // A body of 64 MB in chunks of 64 KB, which the render must stop reading after about 1 MB.
+    const fetch = (async (_url: string, init?: RequestInit) => {
+        init?.signal?.addEventListener('abort', () => { aborted = true; });
+        return new Response(new ReadableStream({pull(c) { if (sent >= 64 << 20) c.close(); else { sent += 1 << 16; c.enqueue(new Uint8Array(1 << 16)); } }}, {highWaterMark: 0}));
+    }) as typeof globalThis.fetch;
+    console.warn = (m: string) => warned.push(m);
+    try {
+        const {svg} = await renderToSVG({style: style('glyphs-huge.test', text), ...view, fetch});
+        assert.ok(Math.abs(width(svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${width(svg)} px`);
+        assert.ok(sent <= 2 << 20, `the render read ${sent} bytes`);
+        assert.ok(aborted, 'the request is aborted');
+        assert.match(warned.join('\n'), /E3689 .*glyphs-huge\.test.*E13689 .*larger than 1048576 bytes/);
+    } finally { console.warn = warn; }
+});

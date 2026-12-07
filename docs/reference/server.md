@@ -267,7 +267,8 @@ glyph file. The fonts come from `font-faces` of the style and from `fonts` of th
 | `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
 
 For a style with `glyphs`, the server requests the glyph files of the text of the view with `fetch`, within `allowHosts`,
-`timeout` and `requestTimeout`. It requests at most 32 glyph files in one render and reads at most 1 MB of each. The
+`timeout` and `requestTimeout`. It requests at most 32 glyph files in one render. It reads at most 1 MB of each file after
+decompression, or `maxBytes` when that is smaller, and it aborts the request of a larger file at that limit. The
 process keeps the widths of the last 512 glyph files that loaded, so a later render of the same style requests none of
 them again.
 

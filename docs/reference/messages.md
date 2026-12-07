@@ -3169,6 +3169,16 @@ A glyph file of the style failed (an HTTP error, a refusal of `allowHosts`, a li
 server render: the glyph file <url> was not loaded, so its labels have estimated widths. Check "glyphs" and "allowHosts". The error: <reason>
 ```
 
+## E13689
+
+`Error` `Server renderer`
+
+A glyph file of the style is larger than 1 MB after decompression, so the server stops reading it. The render does not reject: the warning E3689 gives this text as its reason, and the labels of the file have estimated widths.
+
+```text
+server render: the glyph file <first> is larger than <limit> bytes, the most that the render reads of a glyph file.
+```
+
 ## E90
 
 `Error` `Compat entry`

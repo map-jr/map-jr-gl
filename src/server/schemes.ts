@@ -146,12 +146,13 @@ export type Shared = Map<string, Promise<{bytes: ArrayBuffer; status: number; st
  * is kept. Requests of one URL with other headers, such as the `Range` of a PMTiles archive, are different requests.
  * @internal
  */
-export function sharedFetch(fetchFn: typeof fetch, made: Shared): typeof fetch {
-    return (input, init) => {
-        if (init?.body != null || typeof input !== 'string' && !(input instanceof URL)) return fetchFn(input, init);
+export function sharedFetch<F extends (input: Parameters<typeof fetch>[0], init?: RequestInit, cap?: number) => Promise<Response>>(fetchFn: F, made: Shared): F {
+    // (`cap` is the limit of the bytes of a request; the two renders give the same for a URL.)
+    return ((input, init, cap) => {
+        if (init?.body != null || typeof input !== 'string' && !(input instanceof URL)) return fetchFn(input, init, cap);
         const key = JSON.stringify([init?.method ?? 'GET', String(input), [...new Headers(init?.headers)].sort()]);
         let one = made.get(key);
-        if (!one) made.set(key, one = fetchFn(input, init).then(async r => ({bytes: await r.arrayBuffer(), status: r.status, statusText: r.statusText, headers: r.headers})));
+        if (!one) made.set(key, one = fetchFn(input, init, cap).then(async r => ({bytes: await r.arrayBuffer(), status: r.status, statusText: r.statusText, headers: r.headers})));
         return one.then(r => new Response([101, 204, 205, 304].includes(r.status) ? null : r.bytes, r));
-    };
+    }) as F;
 }

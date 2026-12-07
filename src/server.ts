@@ -253,14 +253,16 @@ function show(url: string): string {
     return url.length > 200 ? `${esc(url.slice(0, 200))}… (${url.length} characters)` : esc(url);
 }
 
-function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch {
+/** A `fetch` with a third argument: a limit of the bytes of the body (decoded) for this request, below "maxBytes" (#3689). */
+type CappedFetch = (input: Parameters<typeof fetch>[0], init?: RequestInit, cap?: number) => Promise<Response>;
+
+function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): CappedFetch {
     const total = o.timeout ?? 30000, each = o.requestTimeout ?? 10000, max = o.maxBytes ?? 0;
     for (const [name, v] of [['timeout', total], ['requestTimeout', each], ['maxBytes', max]] as const)
         if (!(v >= 0)) throw new Error(`[map-jr-gl] E25 server render: "${name}" is ${v}. Pass a number that is 0 (no limit) or more.`);
     if (o.allowHosts && !(Array.isArray(o.allowHosts) && o.allowHosts.every(h => typeof h === 'string' && /^[^/:@\s]+$/.test(h))))
         throw new Error(`[map-jr-gl] E10025 server render: "allowHosts" is ${JSON.stringify(o.allowHosts)}. Pass a list of host names without a scheme, a port or a path, for example ["tiles.example.com"].`);
     const hosts = o.allowHosts?.map(h => h.toLowerCase());
-    if (!total && !each && !max && !hosts) return fetchFn;
     const end = total ? Date.now() + total : Infinity;
     const check = (url: string) => {
         let u: URL | undefined;
@@ -271,7 +273,10 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
         if (u?.protocol !== 'http:' && u?.protocol !== 'https:') throw new Error(`[map-jr-gl] E3204 server render: "allowHosts" refuses ${show(url)}, because only an http: or https: URL of a listed host, or a data: URL, passes. Write an http: or https: URL of a host in "allowHosts", or a data: URL.`);
         if (!hosts.includes(u.hostname)) throw new Error(`[map-jr-gl] E20025 server render: the host of ${show(url)} is not in "allowHosts". Add "${u.hostname}" to "allowHosts" if the render can request it.`);
     };
-    return async (input, init) => {
+    return async (input, init, cap) => {
+        // The smaller of "maxBytes" and the limit of the request.
+        const limit = cap && (!max || cap < max) ? cap : max;
+        if (!total && !each && !limit && !hosts) return fetchFn(input, init);
         let url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         const first = url, ac = new AbortController(), left = end - Date.now(), whole = left < (each || Infinity);
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -299,13 +304,16 @@ function limitedFetch(o: RenderOptionsBase, fetchFn: typeof fetch): typeof fetch
                 url = new URL(to, url).href;
             }
             if (!res.body) return res;
-            const large = () => new Error(`[map-jr-gl] E60025 server render: the response of ${show(first)} is larger than "maxBytes" (${max} bytes). Pass a larger "maxBytes", or leave the source out of the style.`);
-            if (max && +(res.headers.get('content-length') ?? 0) > max) { void res.body.cancel(); throw large(); }
+            // (The limit of a request stops the reading as "maxBytes" does, and the request is aborted.)
+            // E13689: A glyph file of the style is larger than 1 MB after decompression, so the server stops reading it. The render does
+            // not reject: the warning E3689 gives this text as its reason, and the labels of the file have estimated widths.
+            const large = () => (ac.abort(), new Error(limit === max ? `[map-jr-gl] E60025 server render: the response of ${show(first)} is larger than "maxBytes" (${max} bytes). Pass a larger "maxBytes", or leave the source out of the style.` : `[map-jr-gl] E13689 server render: the glyph file ${show(first)} is larger than ${limit} bytes, the most that the render reads of a glyph file.`));
+            if (limit && +(res.headers.get('content-length') ?? 0) > limit) { void res.body.cancel(); throw large(); }
             const reader = res.body.getReader(), parts: Uint8Array[] = [];
             for (let size = 0; ;) {
                 const {done, value} = await reader.read();
                 if (done) break;
-                if (max && (size += value.length) > max) { void reader.cancel(); throw large(); }
+                if (limit && (size += value.length) > limit) { void reader.cancel(); throw large(); }
                 parts.push(value);
             }
             return new Response(new Blob(parts as BlobPart[]), {status: res.status, statusText: res.statusText, headers: res.headers});
@@ -490,10 +498,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // PMTiles reader (a Range header) is a request of the archive. With `empty` (tiles, the image of an image source), the caller
     // takes 404 and 204 as an empty result. Without it, a status that is not successful rejects with E1163, and so does 204,
     // because the render needs the body.
-    const request = (kind: string, empty?: boolean): typeof fetch => async (url, init) => {
+    const request = (kind: string, empty?: boolean): CappedFetch => async (url, init, cap) => {
         const at = String(url), what = (init?.headers as Record<string, string> | undefined)?.Range ? 'PMTiles archive' : kind;
         let res: Response;
-        try { res = await fetchFn(url, init); } catch (e) { throw String((e as Error)?.message).startsWith('[map-jr-gl]') ? e : requestError(what, show(at), 'no response, because the network failed or "fetch" does not load the URL', e, 0); }
+        try { res = await fetchFn(url, init, cap); } catch (e) { throw String((e as Error)?.message).startsWith('[map-jr-gl]') ? e : requestError(what, show(at), 'no response, because the network failed or "fetch" does not load the URL', e, 0); }
         if (!empty && (!res.ok || res.status === 204)) throw httpError(what, show(at), res.status);
         return res;
     };
@@ -899,11 +907,11 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const got = await Promise.all([...shaper.files.values()].filter(f => f[3] && !f[2]).slice(0, GLYPH_FILES_RENDER).map(async f => {
         const url = f[3]!, advances: number[] = [];
         try {
-            // (A glyph file is read up to 1 MB, whatever "maxBytes" is; the files of the usual fonts are below 100 KB.)
-            const reader = (await request('glyphs')(url)).body!.getReader(), parts: Uint8Array[] = [];
-            for (let size = 0, r; !(r = await reader.read()).done; parts.push(r.value)) if ((size += r.value.length) > GLYPH_BYTES) throw (void reader.cancel(), Error('the file is larger than 1 MB'));
+            // (A glyph file is read up to 1 MB of its decoded bytes, and a smaller "maxBytes" holds; the files of the usual fonts are below
+            // 100 KB. The reading stops at the limit.)
+            const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer());
             // (Only the glyphs of the range of the file: the map reads no other.)
-            for (const [code, g] of readGlyphs(new Uint8Array(await new Blob(parts as BlobPart[]).arrayBuffer()))) if (code >> 8 === f[1]) advances[code & 255] = g[7] ?? 0;
+            for (const [code, g] of readGlyphs(bytes)) if (code >> 8 === f[1]) advances[code & 255] = g[7] ?? 0;
             glyphCache.set(url, f[2] = advances);
             if (glyphCache.size > GLYPH_FILES) glyphCache.delete(glyphCache.keys().next().value!);
             return 1;
