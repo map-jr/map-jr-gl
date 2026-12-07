@@ -314,6 +314,9 @@ export function validateStyle(style: {sources?: Record<string, any>; layers?: an
 function functionStructure(where: string, f: any, flags: string, found: (where: string, why: string) => void) {
     const kind = (x: unknown) => x === null ? 'null' : Array.isArray(x) ? 'array' : typeof x, type = f.type, categorical = type === 'categorical', zoom = !categorical && f.property === undefined, stops = f.stops;
     const both = kind(stops) === 'array' && kind(stops[0]) === 'array' && kind(stops[0][0]) === 'object';
+    if (type !== undefined && !['identity', 'exponential', 'interval', 'categorical'].includes(type)) found(where + '.type', `expected one of [identity, exponential, interval, categorical], ${JSON.stringify(type)} found`);
+    if (f.property !== undefined && typeof f.property !== 'string') found(where + '.property', `string expected, ${kind(f.property)} found`);
+    for (const k in f) if (!['type', 'property', 'stops', 'default'].includes(k)) found(where, `unknown property "${k}"`);
     if (type === 'identity' && zoom) found(where, 'missing required property "property"');
     if (type !== 'identity' && !stops) found(where, 'missing required property "stops"');
     if (type === 'exponential' && !flags.includes('i')) found(where, 'exponential functions not supported');

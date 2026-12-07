@@ -179,7 +179,7 @@ const functionStyles = [{sources: {g: {type: 'geojson', data: fc}}, layers: [
         {stops: [[0, 1], 5, [1], [1, 2, 3]]}, {stops: 5}, {stops: [[{zoom: 0, value: 0}, 1], [{zoom: 1, value: 0}, 2]]},
         {property: 'p', stops: [[{zoom: 5, value: 0}, 1], [{zoom: 1, value: 0}, 2], [{zoom: 5, value: 1}, 2], [{zoom: 5, value: 0}, 2]]},
         {property: 'p', stops: [[{zoom: 0, value: 0}, 1], [{zoom: 'a', value: 0}, 1], [{value: 0}, 1], [{zoom: 1}, 1], [3, 1], [{zoom: 2, value: 0, x: 1}, 1]]},
-        {stops: [[0, 1], [1, 2]], default: ['get', 'x']}, {stops: [[0, 1], [1, 2]], property: 'p', default: 3},
+        {type: 'bogus', property: 3, stops: [[0, 1]], extra: 1}, {stops: [[0, 1], [1, 2]], default: ['get', 'x']}, {stops: [[0, 1], [1, 2]], property: 'p', default: 3},
     ].map((v, i) => ({id: 'c' + i, type: 'circle', source: 'g', paint: {'circle-radius': v}})),
     {id: 'z', type: 'fill', source: 'g', paint: {'fill-opacity': {property: 'p', stops: [[0, 1]]}, 'fill-color': {type: 'exponential', stops: [[0, 'red']]}}},
     {id: 'y', type: 'line', source: 'g', layout: {'line-cap': {property: 'p', stops: [[0, 'butt']]}}, paint: {'line-width': {type: 'identity', property: 'w'}}},
