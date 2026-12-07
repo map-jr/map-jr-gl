@@ -77,20 +77,22 @@ export function darkScope(selector: string): {attr: string; at: string; out: str
 // Each first view repeats the sheet, and the rules of the controls have no specificity (`:where()`), so the light rules of a later first
 // view would win over the dark rules of an earlier one by their order. Every rule is therefore scoped to the layer of its own first
 // view by a class `map-jr-k<key>`, whose key is made from the scheme and the selector: two sheets with other rules never match the same
-// element, and the specificity of the rules stays as it was (#3231).
-const DARK_LINE = /^(@media \(hover:hover\)\{)?:where\(\.map-jr-dark[.)]/;
+// element (#3231). The root of every rule is also `div:where(…)` (the layer is a `div`): the style sheet of the live map, which loads while the
+// first view shows and comes after it, has the same rules with no specificity, so without the `div` its light rules would win over the
+// dark rules of a first view of `colorScheme: 'auto'` (#3707). A rule of the page with one class still wins.
+const DARK_LINE = /^(@media \(hover:hover\)\{)?(div)?:where\(\.map-jr-dark[.)]/;
 let base: string[] | undefined;
 function sheets(auto: boolean, key: string, at?: string): string {
     base ??= (CONTROL_CSS + GLASS_CSS + LAST_CSS).replace(/\/\*[\s\S]*?\*\//g, '').split('\n').map(l => l.trim()).filter(Boolean);
-    const k = `.map-jr-k${key}`;
+    const k = `.map-jr-k${key}`, d = 'div:where(';
     let glass = false;
     const lines = base.map(line => {
         // (The glass rule spans lines, from its `@supports` to `}}`: its nested rules are inside the layer already, so only its root gets the class.)
         if (line.startsWith('@supports (backdrop-filter')) glass = true;
-        if (glass) { if (line === '}}') glass = false; return line.replace(':where(.map-jr-glass)', () => `:where(.map-jr-glass${k})`); }
+        if (glass) { if (line === '}}') glass = false; return line.replace(':where(.map-jr-glass)', () => `${d}.map-jr-glass${k})`); }
         // (The rule of `.map-jr-map` is for the layer itself, which a rule nested in its class would not match.)
-        if (line.startsWith(':where(.map-jr-map){')) return line.replace('.map-jr-map', () => `.map-jr-map${k}`);
-        return DARK_LINE.test(line) ? line.replaceAll(':where(.map-jr-dark)', () => `:where(.map-jr-dark${k})`) : `:where(${k}){${line}}`;
+        if (line.startsWith(':where(.map-jr-map){')) return line.replace(':where(.map-jr-map', () => `${d}.map-jr-map${k}`);
+        return DARK_LINE.test(line) ? line.replaceAll(':where(.map-jr-dark)', () => `${d}.map-jr-dark${k})`) : `${d}${k}){${line}}`;
     });
     if (!auto) return lines.join('\n');
     // (The replacement is a function: a selector such as `[class$='dark']` has a `$` that a replacement string reads as a pattern.)

@@ -497,6 +497,36 @@ try {
             JSON.stringify(seen.light) === JSON.stringify(want('lll')) && JSON.stringify(seen.dark) === JSON.stringify(want('ddd')), JSON.stringify(seen));
     }
 
+    // The style sheet of the live map loads while the first view still shows, and it comes after the sheet of the first view: the
+    // dark controls of a first view of colorScheme 'auto' stay dark, by darkModeSelector and by the media query, and a rule of the
+    // page with one class still wins over both sheets (#3707).
+    {
+        const style = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#101010'}}]};
+        const view = async options => (await renderFirstView({style, colorScheme: 'auto', center: [0, 0], zoom: 2, width: 300, height: 120, attribution: false, controls: [navigation()], ...options})).html;
+        const boxes = [['dark', await view({darkModeSelector: '.dark'})], ['', await view({})]];
+        const seen = {};
+        for (const own of [false, true]) {
+            const p = await open('/script', {colorScheme: 'dark'});
+            // The icon of zoom in, and the line between the two buttons. (Each read waits for the value: the map adds its sheets when it starts.)
+            seen[own ? 'page' : 'map'] = await p.evaluate(async ({boxes, own}) => {
+                document.body.innerHTML = (own ? '<style>.map-jr-ctrl{color:rgb(255,0,0)}</style>' : '') + boxes.map(([c, v]) => `<div class="${c}"><div style="position:relative;width:300px;height:120px">${v}</div></div>`).join('');
+                const read = () => [...document.body.querySelectorAll(':scope > div')].map(el => getComputedStyle(el.querySelector('.map-jr-ctrl-zoom-in svg')).color + ' ' + getComputedStyle(el.querySelector('.map-jr-ctrl-zoom-out')).borderTopColor);
+                const before = read();
+                const map = Object.assign(document.createElement('map-jr'), {style: 'display:block;width:100px;height:100px'});
+                map.setAttribute('map-style', '/style.json');
+                document.body.append(map);
+                // (The two sheets of the map: the controls, and the glass look.)
+                const sheets = () => document.adoptedStyleSheets.filter(s => [...s.cssRules].some(r => r.cssText.includes('map-jr-ctrl'))).length;
+                for (let i = 0; i < 100 && sheets() < 2; i++) await new Promise(r => setTimeout(r, 50));
+                return {before, after: read(), sheets: sheets()};
+            }, {boxes, own});
+            await p.close();
+        }
+        const dark = 'rgb(230, 230, 230) rgba(255, 255, 255, 0.15)', red = 'rgb(255, 0, 0) rgba(255, 255, 255, 0.15)';
+        check('browser: the controls of a first view of colorScheme "auto" stay dark when the style sheet of the map loads, with darkModeSelector and with the media query, and a rule of the page with one class still wins',
+            seen.map.sheets === 2 && [...seen.map.before, ...seen.map.after].every(c => c === dark) && [...seen.page.before, ...seen.page.after].every(c => c === red), JSON.stringify(seen));
+    }
+
     // The take-over from the first view of renderElement on a page that is dark by the class of its root, in a light browser
     // (#3232): darkModeSelector of the description reaches the first view and the attribute of the element, and the first view
     // and each frame of the map show the dark scheme, so the scheme does not change when the map takes over.

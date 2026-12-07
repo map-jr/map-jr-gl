@@ -83,7 +83,8 @@ test('the color scheme sets the class of the layer, and auto gets rules for the 
     assert.match(controlsMarkup(base({controls: [colorScheme()], colorScheme: 'dark'})), /map-jr-glass map-jr-dark map-jr-k\w+ map-jr-ssr-layer.*Use light colors/s);
     const auto = controlsMarkup(base({controls: [colorScheme()], colorScheme: 'auto'}));
     assert.match(auto, /map-jr-glass map-jr-auto map-jr-k\w+ map-jr-ssr-layer/);
-    assert.match(auto, /@media \(prefers-color-scheme:dark\)\{:where\(\.map-jr-auto\.map-jr-k\w+\) :where\(\.map-jr-ctrl\)\{/);
+    // (The root `div` gives the rules of the first view one element more than those of the live map, which load after them: #3707.)
+    assert.match(auto, /@media \(prefers-color-scheme:dark\)\{div:where\(\.map-jr-auto\.map-jr-k\w+\) :where\(\.map-jr-ctrl\)\{/);
     assert.match(auto, /@media \(prefers-color-scheme:dark\)\{&\.map-jr-auto\{--map-jr-o:\.45/);
     assert.ok(auto.includes('map-jr-ssr-sun') && auto.includes('map-jr-ssr-moon'));
     const style = auto.match(/<style[^>]*>(.*?)<\/style>/s)![1];
@@ -98,7 +99,7 @@ test('with darkModeSelector, the dark rules of the controls select the layer ins
     const key = one.markup.match(/data-map-jr-dark="(\w+)"/)![1], ck = one.markup.match(/map-jr-k(\w+)/)![1];
     assert.match(one.markup, /class="map-jr-map map-jr-glass map-jr-k\w+ map-jr-ssr-layer"/, 'no class map-jr-auto, which the media rules of another first view select');
     assert.doesNotMatch(one.css, /prefers-color-scheme/);
-    assert.ok(one.css.includes(`:where(:is(.dark) [data-map-jr-dark="${key}"].map-jr-k${ck}) :where(.map-jr-ctrl){`));
+    assert.ok(one.css.includes(`div:where(:is(.dark) [data-map-jr-dark="${key}"].map-jr-k${ck}) :where(.map-jr-ctrl){`));
     assert.ok(one.css.includes(`:is(.dark) &[data-map-jr-dark="${key}"]{--map-jr-o:.45`));
     assert.ok(one.css.includes(`:is(.dark) [data-map-jr-dark="${key}"] .map-jr-ssr-sun,[data-map-jr-dark="${key}"]:not(:is(.dark) *) .map-jr-ssr-moon{display:none}`));
     // (The `$'` of the selector stays as it is: it is not a pattern of a replacement string.)
