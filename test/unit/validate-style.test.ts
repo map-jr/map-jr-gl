@@ -44,6 +44,14 @@ const styles = [
         {id: 'a', type: 'raster', source: 'v'}, {id: 'b', type: 'fill', source: 'r'}, {id: 'c', type: 'line', source: 'd'},
         {id: 'd', type: 'hillshade', source: 'v', 'source-layer': 'x'}, {id: 'e', type: 'hillshade', source: 'd'}, {id: 'f', type: 'raster', source: 'r', paint: {'raster-opacity': 0.5, 'raster-fade-duration': -1}},
     ]},
+    // A line-gradient needs a GeoJSON source with lineMetrics (#3625).
+    {sources: {g: {type: 'geojson', data: fc}, m: {type: 'geojson', data: fc, lineMetrics: true}, f: {type: 'geojson', data: fc, lineMetrics: false}, v: {type: 'vector', url: 'https://example.com/v.json'}}, layers: [
+        {id: 'a', type: 'line', source: 'g', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
+        {id: 'b', type: 'line', source: 'm', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
+        {id: 'c', type: 'line', source: 'f', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
+        {id: 'd', type: 'line', source: 'v', 'source-layer': 'x', paint: {'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}},
+        {id: 'e', type: 'line', source: 'g', paint: {'line-color': 'red'}},
+    ]},
     // Step 3: the types of expressions, wrong arguments, unknown operators, and data expressions where the property takes none.
     {sources: {g: {type: 'geojson', data: fc}}, layers: [
         {id: 'a', type: 'line', source: 'g', layout: {'line-cap': ['get', 'cap'], 'line-join': ['feature-state', 'j'], 'line-sort-key': ['+', ['get', 'k'], 1]},
