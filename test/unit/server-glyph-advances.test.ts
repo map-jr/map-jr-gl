@@ -1,0 +1,98 @@
+// The server render places labels with the advances of the glyph files of the style, which the map draws with (#3689).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {renderToSVG} from '../../src/server.ts';
+import {EM, EstimateShaper} from '../../src/labels/text.ts';
+
+/** A glyph file (the protobuf of MapLibre) with a glyph of no bitmap and the advance `advance(code)` for each code of `codes`. */
+function glyphFile(codes: number[], advance: (code: number) => number) {
+    const out: number[] = [], varint = (to: number[], v: number) => { for (; v > 127; v = Math.floor(v / 128)) to.push(v & 127 | 128); to.push(v); };
+    const field = (to: number[], tag: number, body: number[]) => { to.push(tag); varint(to, body.length); to.push(...body); };
+    const stack: number[] = [];
+    field(stack, 10, [...new TextEncoder().encode('Test Sans')]);
+    for (const code of codes) {
+        const g: number[] = [8];
+        varint(g, code);
+        g.push(56); varint(g, advance(code));
+        field(stack, 26, g);
+    }
+    field(out, 10, stack);
+    return new Uint8Array(out);
+}
+
+/** A style with one label at the center of a view of 400 by 200 px, from its left edge (`text-anchor` left). */
+const style = (host: string, text: string) => ({
+    version: 8, glyphs: `https://${host}/{fontstack}/{range}.pbf`,
+    sources: {p: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
+    layers: [{id: 'l', type: 'symbol', source: 'p', layout: {'text-field': text, 'text-font': ['Test Sans'], 'text-size': 24, 'text-anchor': 'left', 'text-allow-overlap': true}}],
+});
+const view = {center: [0, 0] as [number, number], zoom: 2, width: 400, height: 200};
+/** The width of the label in px: its line is centered at its middle, which is half its width right of the anchor. */
+const width = (svg: string) => 2 * (Number(/<text x="([\d.]+)"/.exec(svg)?.[1]) - 200);
+const estimate = (text: string) => new EstimateShaper().shape(text, '400|Test Sans|Test Sans', 100, 0).width;
+
+test('a label takes the advances of the glyph file of its font, which differ from the estimate (#3689)', async () => {
+    const text = 'Market Street', advance = (code: number) => 10 + code % 7, file = text.split('').reduce((w, c) => w + advance(c.charCodeAt(0)), 0);
+    const urls: string[] = [];
+    const fetch = (async (url: string) => { urls.push(url); return new Response(glyphFile([...text].map(c => c.charCodeAt(0)), advance)); }) as typeof globalThis.fetch;
+    const {svg} = await renderToSVG({style: style('glyphs-a.test', text), ...view, fetch});
+    assert.deepEqual(urls, ['https://glyphs-a.test/Test%20Sans/0-255.pbf']);
+    assert.ok(Math.abs(file / estimate(text) - 1) > 0.1, 'the advances of the file differ from the estimate');
+    assert.ok(Math.abs(width(svg) / (file * 24 / EM) - 1) <= 0.01, `the label is ${width(svg)} px wide, and the advances of the file sum to ${file} px`);
+});
+
+test('a glyph file that fails keeps the estimate, warns once for its host and does not stop the render (#3689)', async () => {
+    const text = 'Market Street', warned: string[] = [], warn = console.warn;
+    console.warn = (m: string) => warned.push(m);
+    try {
+        for (const [i, answer] of [() => new Response('not found', {status: 404}), () => new Response(new Uint8Array([0xff, 0xff, 0xff, 0x07]))  /* no protobuf: the wire type 7 */, () => { throw new TypeError('fetch failed'); }].entries()) {
+            const fetch = (async () => answer()) as typeof globalThis.fetch;
+            for (let n = 0; n < 2; n++) {
+                const {svg} = await renderToSVG({style: style(`glyphs-fail-${i}.test`, text), ...view, fetch});
+                assert.ok(Math.abs(width(svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `answer ${i}: the label is ${width(svg)} px wide, the estimate is ${estimate(text)} px`);
+            }
+            assert.equal(warned.filter(m => m.includes(`glyphs-fail-${i}.test`)).length, 1, warned.join('\n'));
+        }
+        assert.ok(warned.every(m => m.startsWith('[map-jr-gl] E3689 server render: the glyph file https://glyphs-fail-')), warned.join('\n'));
+    } finally { console.warn = warn; }
+});
+
+test('a host that "allowHosts" leaves out keeps the estimate and warns once, and a later render with the host reads no failure (#3689)', async () => {
+    const text = 'Market Street', advance = () => 15, warned: string[] = [], warn = console.warn;
+    const fetch = (async () => new Response(glyphFile([...text].map(c => c.charCodeAt(0)), advance))) as typeof globalThis.fetch;
+    console.warn = (m: string) => warned.push(m);
+    try {
+        for (let n = 0; n < 2; n++) {
+            const {svg} = await renderToSVG({style: style('glyphs-hosts.test', text), ...view, fetch, allowHosts: ['other.test']});
+            assert.ok(Math.abs(width(svg) / (estimate(text) * 24 / EM) - 1) <= 0.01);
+        }
+        assert.equal(warned.length, 1, warned.join('\n'));
+        assert.match(warned[0], /^\[map-jr-gl\] E3689 .*E20025/);
+        const {svg} = await renderToSVG({style: style('glyphs-hosts.test', text), ...view, fetch});
+        assert.ok(Math.abs(width(svg) / (15 * text.length) - 1) <= 0.01, `${width(svg)} px`);
+    } finally { console.warn = warn; }
+});
+
+test('the cache of glyph files keeps 512 files, and a render reads a file of the cache without a request (#3689)', async () => {
+    // A label with a character of each of 32 ranges: 32 glyph files, the most that one render requests.
+    const text = Array.from({length: 32}, (_, r) => String.fromCodePoint(r * 256 + 0x41)).join(''), urls: string[] = [];
+    const fetch = (async (url: string) => {
+        urls.push(url);
+        const from = Number(/\/(\d+)-\d+\.pbf$/.exec(url)![1]);
+        return new Response(glyphFile([from + 0x41], () => 20));
+    }) as typeof globalThis.fetch;
+    const render = (i: number) => renderToSVG({style: style(`glyphs-cache-${i}.test`, text), ...view, fetch});
+    await render(0);
+    assert.equal(urls.length, 32);
+    await render(0);
+    assert.equal(urls.length, 32, 'the second render of the same style requests no glyph file');
+    // 15 more renders fill the cache (16 times 32 files); a 17th puts the first files out.
+    for (let i = 1; i < 16; i++) await render(i);
+    urls.length = 0;
+    await render(0);
+    assert.equal(urls.length, 0, 'the cache keeps 512 files');
+    await render(16);
+    urls.length = 0;
+    await render(0);
+    assert.equal(urls.length, 32, 'the files that came first left the cache');
+});

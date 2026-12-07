@@ -51,6 +51,7 @@ for every kind of request, except an elevation tile of 3D terrain and the ancest
 | The sprite JSON file, and with `inlineImages` the sprite image | Rejects. | Rejects. | Rejects. | Rejects. | Rejects. |
 | An image of [`images`](#images) or of `metadata["map-jr:images"]` | Left out, with the warning E1300. | Left out, with the warning E1300. | Left out, with the warning E1300. | Rejects. | Rejects. |
 | With `inlineImages`, the image of an `image` source | Left out, with the warning E3203. | Left out, with the warning E3203. | Rejects. | Rejects. | Rejects. |
+| A glyph file of `glyphs` (see [Web fonts](#web-fonts)) | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. | Estimated widths, with the warning E3689. |
 
 The reasons for the differences are these:
 
@@ -59,6 +60,7 @@ The reasons for the differences are these:
 - The render cannot draw the view as the style describes it without the style, a source or the sprite.
 - An image of `images` is one icon, and the map loads it in the browser. An image source that the server does not
   have is left out, so that one missing picture does not stop the first view.
+- A glyph file only changes the widths of the labels, so the server estimates the widths of its characters.
 - Where an elevation tile fails, the ground takes its heights from the tile of the level above that loads, down to the
   `minzoom` of the source, and else it is at sea level, as in the map (see [3D terrain](#3d-terrain)).
 
@@ -254,8 +256,9 @@ image.
 
 ### Web fonts
 
-The labels name their font family in the SVG (`font-family`). The server loads no font file, and it measures labels with an
-estimate of the widths. The fonts come from `font-faces` of the style and from `fonts` of the options, as in the map.
+The labels name their font family in the SVG (`font-family`). The server loads no font file. It measures each label with the
+widths of the glyph files of the style (`glyphs`), which the map draws with, and with an estimate of the widths where it has no
+glyph file. The fonts come from `font-faces` of the style and from `fonts` of the options, as in the map.
 
 | Entry | What it does with a web font |
 |---|---|
@@ -263,16 +266,28 @@ estimate of the widths. The fonts come from `font-faces` of the style and from `
 | `renderToSVG` | Writes no `@font-face`. A standalone SVG shows the labels in the fonts of the page that shows it, or in the fallback font of `fontFamily`. |
 | `renderToImage` | Draws the labels in the fonts that the renderer has. Register a font file with `renderer.registerFont(bytes)` of Takumi. |
 
-The estimate counts these widths for each character:
+For a style with `glyphs`, the server requests the glyph files of the text of the view with `fetch`, within `allowHosts`,
+`timeout` and `requestTimeout`. It requests at most 32 glyph files in one render and reads at most 1 MB of each. The
+process keeps the widths of the last 512 glyph files that loaded, so a later render of the same style requests none of
+them again.
 
-| Characters | Width in the estimate |
+A glyph file that fails leaves the estimate below for its characters, and the next render requests it again. The server
+writes one warning for each host of such files.
+
+The server takes the width of each character from the first row of this table that it matches:
+
+| Characters | Width |
 |---|---|
-| Letters, digits and signs of ASCII, and accented Latin letters, when the first name of `text-font` has the family `system-ui` (such as `system-ui Bold`) | About the mean width of the character in San Francisco, Segoe UI and Roboto at weight 400 and 24 px; 3% more for weight 500 and 600, and 5% more for weight 700 or more |
-| Letters, digits and signs of ASCII, and accented Latin letters, in any other font | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
+| A character of a glyph file that loaded | The advance in the glyph file, as in the map |
+| Letters, digits and signs of ASCII, and accented Latin letters, with no glyph file, when the first name of `text-font` has the family `system-ui` (such as `system-ui Bold`) | About the mean width of the character in San Francisco, Segoe UI and Roboto at weight 400 and 24 px; 3% more for weight 500 and 600, and 5% more for weight 700 or more |
+| Letters, digits and signs of ASCII, and accented Latin letters, with no glyph file, in any other font | The width of the character in Open Sans at weight 400, also for weight 600; 0.04 em more for weight 700 or more |
 | Combining accents of Latin, vowel marks of Arabic, and bidi controls (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) | 0 em |
 | Ideographs, kana, Hangul, fullwidth forms, and the vertical forms of CJK punctuation | 1 em |
 | Arabic letters that join only the letter before them (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) | 0.3 em |
 | Other scripts, including the other Arabic letters | 0.54 em |
+
+A line with a letter of Hebrew, Arabic, Syriac, Thaana, the scripts of India, Thai, Lao, Tibetan, Myanmar or Khmer takes
+the estimate for each of its characters, because the map draws such a line with a font of the system.
 
 A label in a font of other widths is drawn wider or narrower than the server computed, and so are the `icon-text-fit`
 boxes around it. The map measures each label at 24 px and scales it to its size. San Francisco, the font of

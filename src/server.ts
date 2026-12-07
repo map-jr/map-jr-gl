@@ -7,7 +7,7 @@ import {type Shaded, warpParts, warpView} from './server/warp.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
-import {DEFAULT_FONT, EstimateShaper, loadColumns} from './labels/text.ts';
+import {DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';
@@ -374,6 +374,13 @@ const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x5
 let warnedPitch = false;
 // The warnings about a projection and a layer that the server render does not draw are shown once per process (#3208).
 let warnedProjection = false, warnedExtrusion = false;
+// The advances of the glyph files by URL (#3689), shared by the renders of the process on purpose: a server renders many views of a few
+// styles, and a glyph file does not change. It holds no state of a map: only the files that loaded, so that a render with another
+// "fetch" or "allowHosts" reads no failure of another render, and only their advances (at most 256 numbers each), not their
+// bitmaps. At most GLYPH_FILES files (about 1 MB); the file that came first goes first. A render requests at most GLYPH_FILES_RENDER files of GLYPH_BYTES each.
+const glyphCache = new Map<string, number[]>(), GLYPH_FILES = 512, GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
+// The hosts of glyph files that warned E3689, each once per process (at most 100), and no state of a map.
+const warnedGlyphs = new Set<string>();
 // The options that warned E3184, each once per process (no state of a map).
 const warnedOptions = new Set<string>();
 
@@ -829,7 +836,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             sprite = {...loaded[0].one, icons, sheets: loaded.map(({one}) => one)};
         })());
     }
-    const grid = new CollisionGrid(), images = new Map<string, {svg: string; width: number; height: number}>();
+    const images = new Map<string, {svg: string; width: number; height: number}>();
     for (const [imageName, v] of linked) if (named.includes(JSON.stringify(imageName)) && !documents.has(imageName)) jobs.push((async () => {
         let got = false;
         try {
@@ -877,14 +884,39 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const picked = new Map<string, string>();
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
-    const shaper = new NotingShaper();
+    const shaper = new NotingShaper(style.glyphs);
     if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
-    const labels = placeLabels(tr, all, layers, shaper, grid, name => {
+    const place = () => placeLabels(tr, all, layers, shaper, new CollisionGrid(), name => {
         const one = pickImage(name, find);
         if (one !== name) picked.set(name, one);
         return find(one);
     });
+    let labels = place();
+    // The labels are placed with the advances of the glyph files that the map draws with (#3689). The first placement notes the files
+    // of the text, with the advances that the cache has; the files that it does not have are requested, at most GLYPH_FILES_RENDER, and
+    // the labels are placed again. A file that fails keeps the estimate for its characters, and the render goes on.
+    const got = await Promise.all([...shaper.files.values()].filter(f => f[3] && !f[2]).slice(0, GLYPH_FILES_RENDER).map(async f => {
+        const url = f[3]!, advances: number[] = [];
+        try {
+            // (A glyph file is read up to 1 MB, whatever "maxBytes" is; the files of the usual fonts are below 100 KB.)
+            const reader = (await request('glyphs')(url)).body!.getReader(), parts: Uint8Array[] = [];
+            for (let size = 0, r; !(r = await reader.read()).done; parts.push(r.value)) if ((size += r.value.length) > GLYPH_BYTES) throw (void reader.cancel(), Error('the file is larger than 1 MB'));
+            // (Only the glyphs of the range of the file: the map reads no other.)
+            for (const [code, g] of readGlyphs(new Uint8Array(await new Blob(parts as BlobPart[]).arrayBuffer()))) if (code >> 8 === f[1]) advances[code & 255] = g[7] ?? 0;
+            glyphCache.set(url, f[2] = advances);
+            if (glyphCache.size > GLYPH_FILES) glyphCache.delete(glyphCache.keys().next().value!);
+            return 1;
+        } catch (e) {
+            // E3689: A glyph file of the style failed (an HTTP error, a refusal of `allowHosts`, a limit of the render, a file of more than
+            // 1 MB or one that is no glyph file). The render goes on, and the labels of its characters have estimated widths. The message
+            // is shown once for each host in the process, as a server whose `allowHosts` leaves out the host of the glyph files would
+            // otherwise warn at each render.
+            const host = url.split('/')[2], reason = (e as Error)?.message ?? e;
+            if (!warnedGlyphs.has(host) && warnedGlyphs.size < 100) { warnedGlyphs.add(host); warn(`[map-jr-gl] E3689 server render: the glyph file ${show(url)} was not loaded, so its labels have estimated widths. Check "glyphs" and "allowHosts". The error: ${reason}`); }
+        }
+    }));
+    if (got.some(Boolean)) { shaper.reset(); picked.clear(); labels = place(); }
     for (const l of labels) if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
     // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pat`):
     // `find` puts an image of `images` or of `resolveImage` into `images`, where the SVG takes it (#3191).
@@ -915,7 +947,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // The files other than tiles that the map in the browser loads late for this view (#3394): the glyph files of the text of the view,
     // and the sprite at both pixel ratios. (Preload links for the style and the TileJSON files did not make the map idle sooner.)
     const resources: FirstViewResource[] = [];
-    if (style.glyphs) for (const [stack, range] of shaper.files.values()) resources.push({url: style.glyphs.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${range * 256}-${range * 256 + 255}`), type: 'Glyphs'});
+    for (const f of shaper.files.values()) if (f[3]) resources.push({url: f[3], type: 'Glyphs'});
     if (style.sprite) for (const {url} of style.sprite[0] === '[' ? JSON.parse(style.sprite) as {url: string}[] : [{url: style.sprite}]) for (const pixelRatio of [1, 2] as const) {
         for (const [ext, type] of [['.json', 'SpriteJSON'], ['.png', 'SpriteImage']] as const) resources.push({url: url + (pixelRatio > 1 ? '@2x' : '') + ext, type, pixelRatio});
     }
@@ -924,20 +956,23 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
 }
 
 /**
- * The shaper of the server render, which also notes the glyph file (the font stack and the range of 256 characters) of each
- * character of the text, as the map in the browser requests them when the style has `glyphs` (#3394). A character of an image has none.
+ * The shaper of the server render, which also notes the glyph file (the font stack, the range of 256 characters, the advances from the
+ * cache and the URL) of each character of the text, as the map in the browser requests them when the style has `glyphs` (#3394). An
+ * image in the text has none (`EstimateShaper` does not ask for it). A character of a glyph file that the render has takes the
+ * advance of the file (#3689).
  */
 class NotingShaper extends EstimateShaper {
-    files = new Map<string, [stack: string, range: number]>();
-    protected line(text: string, font: string, spacing: number, rtl?: boolean) {
-        let own: string | undefined;
-        for (const ch of text) {
-            const style = this.styleOf(ch), code = ch.codePointAt(0)!, stack = splitFontKey(own ?? font)[2];
-            if (style) { own = style.font; continue; }
-            own = undefined;
-            if (stack && (code < 0xE000 || code > 0xF8FF)) this.files.set(stack + '|' + (code >> 8), [stack, code >> 8]);
+    files = new Map<string, [stack: string, range: number, advances: number[] | undefined, url: string | undefined]>();
+    constructor(private glyphs?: string) { super(); }
+    exact(ch: string, font: string) {
+        const code = ch.codePointAt(0)!, stack = splitFontKey(font)[2], key = stack + '|' + (code >> 8);
+        if (!stack) return;
+        let f = this.files.get(key);
+        if (!f) {
+            const url = this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', `${code >> 8 << 8}-${(code >> 8 << 8) + 255}`);
+            this.files.set(key, f = [stack, code >> 8, url ? glyphCache.get(url) : undefined, url]);
         }
-        return super.line(text, font, spacing, rtl);
+        return f[2]?.[code & 255];
     }
 }
 
