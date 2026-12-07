@@ -251,3 +251,17 @@ test('an overzoomed hillshade tile has an image of only the part that the view s
     const part = shadeTile(layer(), 14, 0, MERCATOR, 10, 300, 512, 512, px, 'terrarium', undefined, 2, [100, 60, 40, 30]);
     for (let j = 0; j < 34; j++) assert.deepEqual(part.subarray(j * 44 * 4, (j + 1) * 44 * 4), whole.subarray(((60 + j) * 516 + 100) * 4, ((60 + j) * 516 + 144) * 4), `row ${j}`);
 });
+
+test('in a tilted view and on 3D terrain, an overzoomed hillshade tile has an image of only the part that the view shows (#3573)', async () => {
+    // The tile of zoom 10 of the test above, at zoom 14: the view has 300 by 200 pixels and the whole tile is 514 by 514.
+    const big = png(512, 512, (x, y) => terrarium(1000 + 30 * Math.sin(x / 9) + 20 * Math.cos(y / 7)));
+    const dem = {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 10}};
+    // (From pitch 30 on, the cells of this tile that the view shows reach past the near plane, and the SVG leaves them out.)
+    for (const [pitch, terrain] of [[1, false], [20, false], [0, true], [20, true]] as const) {
+        const hills = {...style([{id: 'hills', type: 'hillshade', source: 'dem'}], terrain ? {source: 'dem', exaggeration: 1} : undefined), sources: dem};
+        const out = await renderToSVG({...view, zoom: 14, pitch, style: hills, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any);
+        const sizes = images(out.svg).map(b => readPNG(new Uint8Array(b))), name = `pitch ${pitch}${terrain ? ' on 3D terrain' : ''}`;
+        assert.ok(sizes.length > 0, name);
+        for (const {w, h} of sizes) assert.ok(w * h < 2 * view.width * view.height, `${name}: ${w} by ${h}`);
+    }
+});
