@@ -6,8 +6,8 @@ import type {Geom} from '../tiles/tile.ts';
  * line goes on along the piece that turns least, and only when the turn is at most 90° and `fits` takes its cosine. (The
  * reduction of `simplify` drops the tip of a line that turns back on itself, and with it a piece that goes back along
  * another, or the second of two equal pieces.) A piece whose two ends are one point stays alone. The rings of the result
- * are in the order of their first piece, in the units of `g`. The time is linear in the points, for a bounded number of
- * pieces at one point.
+ * are in the order of their first piece, in the units of `g`. No line goes on at a point where more than 8 pieces end, so
+ * the time is linear in the points.
  */
 export function joinLines(g: Geom, rings: number[], fits: (cos: number) => boolean): Geom {
     const c = g.coords, n = rings.length, s = new Uint32Array(n), e = new Uint32Array(n), used = new Uint8Array(n);
@@ -25,8 +25,10 @@ export function joinLines(g: Geom, rings: number[], fits: (cos: number) => boole
     // (it ends there), or -1.
     const next = (q: number, p: number) => {
         let best = -1, top = -2;
-        const ax = c[p * 2] - c[q * 2], ay = c[p * 2 + 1] - c[q * 2 + 1];
-        for (const v of at.get(key(p)) ?? []) {
+        const ax = c[p * 2] - c[q * 2], ay = c[p * 2 + 1] - c[q * 2 + 1], here = at.get(key(p))!;
+        // (No line goes on at a point where more than 8 pieces end, so that the time stays linear: the input is untrusted.)
+        if (here.length > 8) return -1;
+        for (const v of here) {
             const i = v >> 1;
             if (used[i]) continue;
             const o = v & 1 ? e[i] - 1 : s[i] + 1, bx = c[o * 2] - c[p * 2], by = c[o * 2 + 1] - c[p * 2 + 1];

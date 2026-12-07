@@ -50,6 +50,17 @@ test('joinLines: a line does not turn back by more than 90°, so equal pieces an
     assert.equal(joinLines(geom([[[0, 0], [50, 0]], [[50, 0], [50, 40]]]), [0, 1], yes).ringEnds.length, 1);
 });
 
+test('joinLines: no line goes on at a point where more than 8 pieces end, so a hub of many lines takes linear time (#3660)', () => {
+    /** `n` lines from (0, 0) out in every direction. */
+    const star = (n: number) => geom(Array.from({length: n}, (_, i) => [[0, 0], [Math.round(4000 * Math.cos(i * 2 * Math.PI / n)), Math.round(4000 * Math.sin(i * 2 * Math.PI / n))]]));
+    // 8 lines: the 4 pairs of opposite lines are 4 lines.
+    assert.equal(joinLines(star(8), [...Array(8).keys()], yes).ringEnds.length, 4);
+    // 2000 lines: none is joined, and `fits` is not asked at the hub (before, about 2 million times).
+    let asked = 0;
+    assert.equal(joinLines(star(2000), [...Array(2000).keys()], () => (asked++, true)).ringEnds.length, 2000);
+    assert.equal(asked, 0);
+});
+
 // Lines of zoom 10 (a pixel is 360 / 512 / 2^10 degrees) in one tile: `pieces(n, len, turn)` is n pieces of `len` pixels
 // each, from (20, 20), each turned by `turn` degrees from the one before.
 const px = 360 / 512 / 2 ** 10;
