@@ -572,7 +572,7 @@ is computed at run time, such as `x[key]`, so do not call these methods in that 
 ## Other browsers and operating systems
 
 The workflow `Browsers` (`.github/workflows/browsers.yml`) runs on each push that changes the code. It runs the
-benchmark page and the behavior tests in Chromium, Firefox and WebKit on Linux, macOS and Windows. WebKit is the
+benchmark page and the behavior tests (`test/interact.mjs`, `test/host.mjs`, `test/vue.mjs`, `test/element.mjs`, `test/react.mjs`) in Chromium, Firefox and WebKit on Linux, macOS and Windows. WebKit is the
 engine of Safari. The benchmark (job `bench`, limit 40 minutes) and the behavior tests (job `tests`, limit 45 minutes)
 are separate jobs, so a slow benchmark does not cancel the tests.
 
