@@ -443,6 +443,8 @@ const idPrefix = (svg: string) => 'm' + (1296 + parseInt(textKey(svg), 36) % 129
 /** `renderToSVG`, with the view that the SVG shows (`renderFirstView` needs it for the scale and the compass). */
 /** The largest width or height of a render in pixels: the largest texture that most GPUs draw, which also bounds the canvas of a map. */
 const MAX_SIZE = 16384;
+// The most bytes of an SVG image that a URL gives, as the map reads an SVG file (`MAX_SVG` of `src/page/map.ts`).
+const MAX_SVG_BYTES = 200_000;
 async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number}; resources: FirstViewResource[]}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
@@ -561,10 +563,31 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // (The images of the style come first, and an image of `images` with the same name takes the place of one (#495).)
     const defined = Object.entries({...styleImages(given, warn, undefined, base), ...o.images}).map(([name, v]) => [name, typeof v === 'string' ? {image: v} : v] as const);
     const documents = new Map(defined.filter(([, v]) => typeof v.image === 'string' && v.image.trimStart().startsWith('<')));
+    const named = JSON.stringify(style.layers.map(l => l.type === 'symbol' ? l.layout : Object.entries(l.paint ?? {}).filter(([k]) => k.endsWith('-pattern'))));
     // Every name that the style or `images` defines hides the sprite image of that name, also an image that is a URL or that is left
     // out, as in the map (#1300). An image that is a URL is drawn when a symbol layer names it and its size is known or it decodes.
     const owned = new Set([...defined.map(([name]) => name), ...(typeof (given as any)?.metadata?.[STYLE_IMAGES] === 'object' ? Object.keys((given as any).metadata[STYLE_IMAGES] ?? {}) : [])]);
     const linked = defined.filter(([name, v]) => typeof v.image === 'string' && !documents.has(name));
+    // An image that is a URL and that the server must read (its size is missing, `inlineImages` embeds it, or the URL names an SVG file) is
+    // fetched here, before the tiles, because an SVG answer is a document and a template has slots that the tiles need (#3566).
+    // The answer is an SVG by its `content-type` or by its first characters, as the map reads it, and it is drawn as an SVG given as text.
+    const fetched = new Map<string, {bytes: Uint8Array; type: string} | Error>();
+    await Promise.all(linked.filter(([name, v]) => named.includes(JSON.stringify(name)) && (!Number(v.width) || !Number(v.height) || o.inlineImages || /\.svgz?([?#]|$)|^data:image\/svg/i.test(v.image))).map(async ([name, v]) => {
+        try {
+            const res = await request('image')(v.image);
+            const bytes = new Uint8Array(await res.arrayBuffer());
+            const type = res.headers.get('content-type') ?? '';
+            const text = bytes.length <= MAX_SVG_BYTES && !/^image\/(?!svg)/i.test(type) ? new TextDecoder().decode(bytes) : '';
+            const svg = text.replace(/^\uFEFF/, '').trimStart();
+            if (/^image\/svg/i.test(type) || /^<(svg\b|\?xml)/i.test(svg)) {
+                if (bytes.length > MAX_SVG_BYTES) throw Object.assign(new Error(`the SVG is larger than ${MAX_SVG_BYTES} bytes`), {status: 413});
+                const at = svg.search(/<svg\b/i);
+                if (at < 0) throw Object.assign(new Error('the answer has no <svg> element'), {status: 415});
+                const image = svg.slice(at);
+                documents.set(name, {image, width: Number(v.width) || undefined, height: Number(v.height) || undefined});
+            } else fetched.set(name, {bytes, type: type || 'image/png'});
+        } catch (cause) { fetched.set(name, cause as Error); }
+    }));
     builder.setTemplates(Object.fromEntries([...documents].map(([name, v]) => [name, templateSlots(v.image)] as const).filter(([, slots]) => slots.length)));
     builder.decodeImage = o.decodeImage ?? decodeImage;
     builder.setContours(Object.fromEntries(Object.entries(style.sources).filter(([, s]) => s.contour).map(([name, s]) => [name, s.contour!])), promoteIds(style), mltSources(style), geometrySeeds(style));
@@ -729,13 +752,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         })());
     }
     const grid = new CollisionGrid(), images = new Map<string, {svg: string; width: number; height: number}>();
-    const named = JSON.stringify(style.layers.map(l => l.type === 'symbol' ? l.layout : Object.entries(l.paint ?? {}).filter(([k]) => k.endsWith('-pattern'))));
-    for (const [imageName, v] of linked) if (named.includes(JSON.stringify(imageName))) jobs.push((async () => {
+    for (const [imageName, v] of linked) if (named.includes(JSON.stringify(imageName)) && !documents.has(imageName)) jobs.push((async () => {
         let got = false;
         try {
             let href = v.image, width = Number(v.width) || undefined, height = Number(v.height) || undefined;
+            const got1 = fetched.get(imageName);
+            if (got1 instanceof Error) throw got1;
             if (!width || !height || o.inlineImages) {
-                href = await dataURI('image', v.image);
+                href = got1 ? base64(got1.bytes, got1.type) : await dataURI('image', v.image);
                 got = true;
                 if (!width || !height) {
                     const px = await builder.decodeImage!(Uint8Array.from(atob(href.slice(href.indexOf(',') + 1)), c => c.charCodeAt(0)));
