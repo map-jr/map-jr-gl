@@ -22,10 +22,11 @@ import firstPaint from '~/assets/home-first-paint.html?raw';
 // first paint. A preload cannot read the class, so it follows `prefers-color-scheme`, which is the color mode unless the visitor has
 // stored the other one: then the picture loads when the style sheet applies, a little later.
 const wideMedia = (scheme: string) => `((width > 1000px) or (height > 1060px)) and (prefers-color-scheme: ${scheme})`;
-useHead({link: [
-    {rel: 'preload', as: 'image', href: '/home-first-paint-wide.svg', media: wideMedia('light')},
-    {rel: 'preload', as: 'image', href: '/home-first-paint-wide-dark.svg', media: wideMedia('dark')},
-]});
+// EXPERIMENT (#3630): the first paint from `<MapJr ssr>`, rendered while the page is prerendered.
+void firstPaint; void wideMedia;
+const ssrSize = (import.meta.server ? process.env.HOME_SSR_SIZE : '') || '1000x1000';
+const [ssrWidth, ssrHeight] = ssrSize.split('x').map(Number);
+const ssr = {width: ssrWidth, height: ssrHeight, overrides: {natural_earth: {hidden: true}}};
 
 const props = defineProps<{mapProps: Record<string, unknown>; camera: Camera; scheme: 'light' | 'dark'}>();
 const emit = defineEmits<{state: [string]; renderer: [string]; view: [HomeView]; click: [HomeClick]}>();
@@ -79,6 +80,8 @@ function onIdle() {
 // Without WebGL 2 the map cannot start, and the library would show a message. The first paint is outside of the map and stays,
 // and the live map is not made.
 const showFirst = ref(true);
+// The scheme of the server render: both schemes in one picture, the dark one under the class `dark` of <html>.
+const ssrScheme = computed(() => import.meta.server ? 'auto' : props.scheme);
 const unsupported = ref(false);
 function hasWebGL2() {
     try {
@@ -111,7 +114,9 @@ defineExpose({instance: () => ready ? map.value : null});
       v-bind="mapProps"
       :initial-view="first"
       cooperative-gestures
-      :color-scheme="scheme"
+      :ssr="ssr"
+      :color-scheme="ssrScheme"
+      dark-mode-selector=".dark"
       :controls="controls"
       @update:view="onView"
       @click="onClick"
@@ -120,7 +125,7 @@ defineExpose({instance: () => ready ? map.value : null});
       @error="state = 'error'"
     />
     <!-- eslint-disable-next-line vue/no-v-html -- a file of the repository, not input -->
-    <div v-if="showFirst" class="absolute inset-0 z-10 overflow-hidden" data-home-first>
+    <div v-if="false && showFirst" class="absolute inset-0 z-10 overflow-hidden" data-home-first>
       <div class="home-first-wide" role="img" aria-label="Map" />
       <div class="absolute inset-0" v-html="firstPaint" />
     </div>
