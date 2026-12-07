@@ -261,6 +261,9 @@ function render(options: RenderInput): Promise<Render> {
             const result = await server.renderFirstView({
                 style: options.style, center: options.center, zoom: options.zoom, width: options.width, height: options.height,
                 colorScheme: options.scheme, tileZoomOffset: options.tileZoomOffset, overrides: options.overrides, fetch: counted,
+                // As the `ssr` prop of the Vue component renders it: the attribution in the look of the map, folded to a button up to
+                // 640 pixels, as the map folds it.
+                controls: [],
             });
             const ms = performance.now() - start;
             return {html: result.html, bytes: new Blob([result.html]).size, gzip: await gzipBytes(result.html), layers: bytesByLayer(result.html).layers, requests, ms, warnings};
@@ -1048,7 +1051,7 @@ onBeforeUnmount(() => {
           </div>
           <p class="text-sm text-muted">
             <template v-if="form === 'vue'">The <code>ssr</code> prop of <code>MapJr</code> from <code>@map-jr/map-jr-gl/vue</code>. In Nuxt, the module <code>@map-jr/map-jr-gl/nuxt</code> imports the component for you.</template>
-            <template v-else-if="form === 'server'"><code>renderFirstView</code> from <code>@map-jr/map-jr-gl/server</code>. Put <code>html</code> into the element of the map before the page script runs.</template>
+            <template v-else-if="form === 'server'"><code>renderFirstView</code> from <code>@map-jr/map-jr-gl/server</code>. Put <code>html</code> into the element of the map before the page script runs. With <code>controls: []</code>, the attribution has the look of the map, and the map takes it over when it loads.</template>
             <template v-else>For a style that you write: <code>map-jr:ssr</code> in the metadata of a layer has the same effect as <code>overrides</code>, and MapLibre GL JS ignores it.</template>
           </p>
           <p v-if="pasted && form !== 'style'" class="text-sm text-warning">Your style was pasted, so the code has a placeholder URL. Replace <code>https://example.com/your-style.json</code> with the URL of your style, or pass the style object.</p>

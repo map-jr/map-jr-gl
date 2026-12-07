@@ -355,7 +355,7 @@ ${dark ? '      color-scheme="dark"\n' : ''}      :initial-view="{center: ${cent
     return `import {renderFirstView} from '@map-jr/map-jr-gl/server';
 
 ${declarations}const {html} = await renderFirstView({
-${lines([`style: ${toCode(options.style)}`, `center: ${center}`, `zoom: ${zoom}`, ...dark ? [`colorScheme: 'dark'`] : [], ...ssr])}
+${lines([`style: ${toCode(options.style)}`, `center: ${center}`, `zoom: ${zoom}`, ...dark ? [`colorScheme: 'dark'`] : [], ...ssr, 'controls: []'])}
 });
 `;
 }
