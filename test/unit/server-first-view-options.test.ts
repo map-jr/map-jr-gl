@@ -49,6 +49,27 @@ test('a description with no style is reported by renderFirstView', async () => {
     await assert.rejects(renderFirstView(firstViewOptions({} as any)), {message: /^\[map-jr-gl\] E/});
 });
 
+// The first view without the 3D terrain of the description, while the map keeps it (#3569).
+test('terrain: null of the options renders the first view flat, for firstViewOptions and renderElement, and no option keeps the terrain of the description', async () => {
+    const description = {style, sources: {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 14}}, terrain: {source: 'dem', exaggeration: 1}, initialView: {center: [10, 46] as [number, number], zoom: 12, pitch: 50}} as any;
+    const requested: string[] = [];
+    const fetched = (async (input: RequestInfo | URL) => { requested.push(String(input)); return new Response('no', {status: 404}); }) as typeof fetch;
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+        assert.equal(firstViewOptions(description).terrain, description.terrain);
+        assert.equal(firstViewOptions(description, {terrain: null}).terrain, null);
+        await renderFirstView(firstViewOptions(description, {width: 200, height: 150, fetch: fetched}));
+        const withTerrain = requested.length;
+        await renderFirstView(firstViewOptions(description, {width: 200, height: 150, fetch: fetched, terrain: null}));
+        const flat = requested.length - withTerrain;
+        await renderElement(description, {width: 200, height: 150, fetch: fetched, terrain: null});
+        const element = requested.length - withTerrain - flat;
+        assert.ok(withTerrain > 0, 'the description terrain requests elevation tiles');
+        assert.deepEqual([flat, element], [0, 0], 'terrain: null requests none');
+    } finally { console.warn = warn; }
+});
+
 test('renderFirstView returns the HTML and the URLs of the tiles that renderToSVG returns (#1201)', async () => {
     const tiled = {version: 8, sources: {v: {type: 'vector', tiles: ['https://tiles.example.com/{z}/{x}/{y}.pbf']}}, layers: [{id: 'w', type: 'fill', source: 'v', 'source-layer': 'water', paint: {'fill-color': '#0af'}}]};
     const o = {style: tiled, center: [0, 0] as [number, number], zoom: 1, width: 256, height: 256, fetch: async () => new Response(new Uint8Array())} as any;

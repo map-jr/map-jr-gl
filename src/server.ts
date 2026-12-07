@@ -378,7 +378,7 @@ const FIRST_VIEW_OPTIONS = [...RENDER_OPTIONS, 'attribution', 'controls', 'local
 // ("inlineImages" is not an option of `renderToImage`, but it has its own warning, E1582.)
 const IMAGE_OPTIONS = [...RENDER_OPTIONS, 'rasteriser', 'format', 'quality', 'pixelRatio'];
 const ELEMENT_OPTIONS = ['maxPitch', 'label', 'layerFilter', 'inlineImages', 'highDensity', 'resolveImage', 'overrides', 'fetch', 'timeout', 'requestTimeout', 'maxBytes', 'maxTiles', 'allowHosts', 'decodeImage', 'tileZoomOffset',
-    'width', 'height', 'attribution', 'attributes'];
+    'width', 'height', 'attribution', 'terrain', 'attributes'];
 // Objects that a render function made from options that were already checked, so that the inner call does not warn again.
 const checkedOptions = new WeakSet<object>();
 
@@ -1018,6 +1018,11 @@ export interface ElementRenderOptions extends Omit<RenderOptionsBase, 'style' | 
     /** The credits to show, when the server must not take them from the sources of the style. */
     attribution?: string | string[];
     /**
+     * 3D terrain of the first view, as `terrain` of `renderFirstView`. `null` renders the first view flat, while the map keeps the terrain of the
+     * description. When it is absent, the first view takes the `terrain` of the description.
+     */
+    terrain?: object | null;
+    /**
      * More attributes of the element, by name, for example `{id: 'map', class: 'map', style: 'height:400px'}`. The text of
      * `style` is appended to `display:block;position:relative;overflow:hidden`. A name that starts with `on` throws.
      * An entry whose name the element already has, from the description or from an earlier entry, is left out. Names are compared without letter case.
@@ -1045,7 +1050,7 @@ export function firstViewOptions(description: MapDescription, options: Descripti
     const fit = !d.view && d.initialView?.bounds;
     return {...rest, style: d.style as FirstViewOptions['style'], center: (view.center as LngLatLike) ?? [0, 0], zoom: (view.zoom as number) ?? 0, bearing: view.bearing as number, pitch: view.pitch as number, roll: view.roll as number,
         bounds: fit ? fit as LngLatBoundsInput : undefined, padding: d.initialView?.fitPadding, fitMaxZoom: d.initialView?.fitMaxZoom, width, height,
-        images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: d.terrain, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily, fonts: d.fonts as FontFaces | undefined,
+        images: d.images as RenderOptionsBase['images'], sources: d.sources, layers: d.layers as RenderOptionsBase['layers'], terrain: rest.terrain === undefined ? d.terrain : rest.terrain, sprite: d.sprite, data: d.data, fontFamily: d.fontFamily, fonts: d.fonts as FontFaces | undefined,
         attribution: d.attribution === false ? false : attribution, colorScheme: d.colorScheme ?? 'light', darkModeSelector: d.darkModeSelector, globalState: d.globalState as Record<string, unknown> | null | undefined,
         controls: (d.controls ?? []) as ControlSpec[], locale: d.locale, label: rest.label ?? d.locale?.['Map.Title'], nonce: d.nonce, minZoom: d.minZoom, maxZoom: d.maxZoom, maxPitch: d.maxPitch, projection: d.projection as {type?: unknown} | null | undefined,
         viewPadding: d.padding, renderWorldCopies: d.renderWorldCopies, maxBounds: d.maxBounds as LngLatBoundsInput | undefined, centerElevation: d.centerElevation,

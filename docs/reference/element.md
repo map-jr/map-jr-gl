@@ -234,6 +234,10 @@ the map after `map-ready`.
 description, with the first view inside it. The map removes the first view when it has loaded the tiles of its first
 view.
 
+To render the first view flat while the element keeps its 3D terrain, pass `terrain: null` in the options of
+`renderElement`: `renderElement(description, {terrain: null})`. Without it, the first view takes the `terrain` of the
+description.
+
 ## See also
 
 - [The description](description.md) for the meaning and the default of each field.

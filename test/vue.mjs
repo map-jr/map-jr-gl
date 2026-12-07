@@ -100,6 +100,18 @@ console.warn = (...args) => warned.push(args.join(' '));
 const withFetch = await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: style, initialView: view, attribution: false, ssr: {width: 800, height: 500, fetch: (url, init) => { fetched.push(String(url)); return fetch(url, init); }, fech: 1}})}));
 console.warn = warn;
 check('server: the fetch of the ssr prop is called, and an option that ssr does not declare gets one message with its name (#3390)', /<svg[^>]*data-map-jr-ssr/.test(withFetch) && fetched.length > 0 && warned.length === 1 && /^\[map-jr-gl\] E3303 .*"fech".*Did you mean "fetch"/.test(warned[0]), JSON.stringify({calls: fetched.length, svg: /<svg/.test(withFetch), warned: warned.map(w => w.slice(0, 60))}));
+// `ssr: {terrain: null}` renders the first view flat, while the prop `terrain` is the terrain of the map (#3569): the elevation tiles are requested
+// for the first view without the option and not with it.
+{
+    const demSources = {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 14}}, relief = {source: 'dem', exaggeration: 1};
+    const requested = [], dem = async (url, init) => String(url).startsWith('https://dem.test/') ? (requested.push(String(url)), new Response('no', {status: 404})) : fetch(url, init);
+    const log = console.warn;
+    console.warn = () => {};
+    const render = async ssr => { requested.length = 0; await renderToString(createSSRApp({render: () => h(MapJr, {mapStyle: style, initialView: {...view, pitch: 50}, sources: demSources, terrain: relief, attribution: false, ssr: {width: 800, height: 500, fetch: dem, ...ssr}})})); return requested.length; };
+    const raised = await render({}), flat = await render({terrain: null});
+    console.warn = log;
+    check('server: ssr.terrain: null renders the first view without the terrain of the prop terrain, and no option keeps it (#3569)', raised > 0 && flat === 0, JSON.stringify({elevationRequestsWithTerrain: raised, withTerrainNull: flat}));
+}
 // (A tile server that answers 500 for each tile, and a style whose source has its tiles there.)
 const broken = http.createServer((req, res) => { res.writeHead(500); res.end(); });
 await new Promise(resolve => broken.listen(0, '127.0.0.1', resolve));
