@@ -84,8 +84,11 @@ to protect those qualities.
   any other change increases the third. The workflow `Release` does the rest
   when the pull request is merged. A release does not go out while the run of `CI` on `main` or the queue run of the last merge group is red.
 - **A pull request has one concern.** A fix and its test belong together. An unrelated cleanup goes into its own
-  pull request. One exception: up to four small fixes of tests or of the agent tools (no change of `src/`, one commit
-  each) can share a pull request, whose body says `Fixes #N` for each, because each pull request runs all of CI.
+  pull request. Two exceptions, because each pull request runs all of CI.
+  Up to four small fixes of tests or of the agent tools (no change of `src/`, one commit each) can share a pull
+  request. Up to four small fixes of `src/` (a line or two each, each with its own test and its own commit) can also
+  share a pull request. The body says `Fixes #N` for each fix, and the pull request states the size change of each
+  commit that touches a built file.
 - **The fix of a root cause closes its cluster issue and each symptom that it resolves.** The pull request has a test
   for each symptom that it closes, and its body says `Fixes #N` for the cluster issue and for each of those symptom
   issues. When the fix leaves a symptom, the cluster issue stays open with that line, or the symptom moves to an
@@ -103,7 +106,7 @@ worker, so it has only the rules. A worker reads `docs/agents/worker-brief.md`, 
 `docs/agents/coordinating.md` before it starts a batch.
 
 - **A worker gets one issue and one branch,** or a cluster issue with its symptoms, or a bundle of small fixes of
-  tests or tools (see above).
+  tests, tools or `src/` (see above).
 - **A worker opens the pull request and stops.** It reports in at most 12 lines in the format of the brief, and it
   files nothing and merges nothing. The coordinator watches CI, merges, sends a failure back to the same worker, and
   turns the faults that a report names into issues.

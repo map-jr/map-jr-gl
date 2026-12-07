@@ -18,6 +18,8 @@ writing); this brief has the steps.
    `pnpm test` fails in `comment-reflow.test.ts` and `pnpm test:consistency` checks less than CI does (#1296).
 3. Make the smallest change that resolves the issue, with a test that fails without it. Do the parts that your
    prompt names, and leave out a part that is large or needs the owner.
+   For a bundle of small fixes (up to four, each of a line or two), make one commit and one test for each issue,
+   run the new tests without the fixes, and write `Fixes #N` for each issue in the body of the pull request.
 4. Run the new test against the code without the fix, and give both results in the report:
    `node scripts/agents/without-fix.mjs -- <command>`. It runs the command in a temporary copy where `src/`,
    `build.mjs` and `scripts/private-names.mjs` are as on `main` (`--paths` changes the list), builds the copy first

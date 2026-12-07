@@ -131,10 +131,11 @@ Scope: the whole issue. Triage found it open, starting at `src/engine/engine.ts:
 Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 ```
 
-- **A bundle** (up to four small fixes of tests or of the agent tools, no change of `src/`; #1603) is one worker and
-  one branch. List each issue in the prompt with its own scope line; the worker makes one commit for each issue, and
-  the body of the pull request says `Fixes #N` for each. Give a bundle only issues that triage found to be a few lines
-  each, so that one slow issue does not hold the others.
+- **A bundle** (up to four small fixes of tests or of the agent tools, #1603, or up to four small fixes of `src/` of
+  a line or two each, #3559) is one worker and one branch. List each issue in the prompt with its own scope line;
+  the worker makes one commit for each issue, with its own test, and the body of the pull request says `Fixes #N`
+  for each. Give a bundle only issues that triage found to be a few lines each, so that one slow issue does not
+  hold the others. `scripts/agents/dispatch.mjs` does not plan bundles: the coordinator picks the issues.
 - **A cluster issue** (one root cause and its list "Symptoms"; #2578) is one worker and one branch. Name the cluster
   issue in the prompt, and the worker reads each symptom issue. Give a cluster only causes that triage confirmed
   (#2581), and give the clusters that change the same file to one worker after the other. The pull request closes
