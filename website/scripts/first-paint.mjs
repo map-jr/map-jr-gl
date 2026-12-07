@@ -50,10 +50,9 @@ if (!inline.svg.includes(`style="${place}"`)) throw new Error('[map-jr-gl site] 
 // The controls markup of a render: its style sheet and its layer. The compact form has a few more rules (the width of the credits).
 const layer = made => ({css: made.css ? made.css.split('\n') : [], html: split(made.markup).credits});
 const regular = layer(a), compact = layer(narrow), regularDark = layer(aDark), compactDark = layer(narrowDark);
-// The style sheet has the dark rules already (under `.map-jr-dark`), so the dark layers need no more rules than the light ones.
-const css = [...regular.css, ...compact.css.filter(line => !regular.css.includes(line))].join('\n');
-const sheetOf = layers => layers.flatMap(one => one.css).join('\n');
-if (sheetOf([regularDark, compactDark]) !== sheetOf([regular, compact])) throw new Error('[map-jr-gl site] first-paint: the style sheet of the dark controls differs from the light one.');
+// The renderer scopes each rule to the layer of its color scheme (a class `map-jr-k…` that differs between light and dark, #3231),
+// so the file has the rules of both schemes, each line once.
+const css = [...new Set([regular, compact, regularDark, compactDark].flatMap(one => one.css))].join('\n');
 // A picture without the root style and without the marker of the server renderer, for a background image.
 const file = made => split(made.markup).svg.replace(`style="${place}"`, '').replace(' data-map-jr-ssr=""', '');
 const centred = `position:absolute;left:50%;top:50%;width:${small.width}px;height:${small.height}px;margin:-${small.height / 2}px 0 0 -${small.width / 2}px;max-width:none`;
