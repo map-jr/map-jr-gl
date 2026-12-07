@@ -12,7 +12,7 @@ import {EARTH_CIRCUMFERENCE} from '../geo/geo.ts';
 /** What the markup of the first view needs to know about the map. `lat`, `zoom` and `bearing` are those of the view that the SVG shows. */
 export interface FirstViewControls {
     controls: readonly ControlSpec[];
-    lat: number; zoom: number; bearing: number; width: number;
+    lat: number; zoom: number; bearing: number;
     colorScheme: ColorScheme;
     locale?: Record<string, string> | null;
     nonce?: string | null;
@@ -87,7 +87,7 @@ function sheets(auto: boolean, key: string, at?: string): string {
     const lines = base.map(line => {
         // (The glass rule spans lines, from its `@supports` to `}}`: its nested rules are inside the layer already, so only its root gets the class.)
         if (line.startsWith('@supports (backdrop-filter')) glass = true;
-        if (glass) { if (line === '}}') glass = false; return line.replace(':where(.map-jr-glass)', () => `:where(.map-jr-glass${k})`); }
+        if (glass) { if (line === '}}') glass = false; return line.replace(':where(.map-jr-glass)', () => `:where(.map-jr-glass${k})`).replace(':has(.map-jr-compact)', ':has(.map-jr-compact:not(.map-jr-ssr-n))'); }
         // (The rule of `.map-jr-map` is for the layer itself, which a rule nested in its class would not match.)
         if (line.startsWith(':where(.map-jr-map){')) return line.replace('.map-jr-map', () => `.map-jr-map${k}`);
         return DARK_LINE.test(line) ? line.replaceAll(':where(.map-jr-dark)', () => `:where(.map-jr-dark${k})`) : `:where(${k}){${line}}`;
@@ -162,15 +162,20 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
         const position = spec.position ?? (m[1] === 'scale' ? 'bottom-left' : 'top-right');
         if (CORNERS.includes(position)) (corners[position] ??= []).push(html);
     }
-    // The credits are the lowest control of the bottom right corner (the map prepends them there). On a map of 640 pixels or less they are
-    // folded to a button that starts open, as AttributionControl makes them; the width is the one that the options give.
+    // The credits are the lowest control of the bottom right corner (the map prepends them there). On a map of 640 pixels or less the map
+    // folds them to a button that starts open (AttributionControl). The server does not know the width of the element, so without
+    // `compact` it writes both forms, and a container query on the layer shows the one that the map shows at that width (#3646).
     const credits = o.credits ? [...new Set([...o.credits, ...[o.attribution?.customAttribution ?? []].flat().map(a => a.trim()).filter(Boolean)])].map(cleanCredits).filter(Boolean).join(' | ') : '';
     if (credits) {
-        const compact = o.attribution?.compact ?? o.width <= 640;
-        rule(`.map-jr-ssr-m${name(o.width)}{max-width:${Math.max(0, o.width - 30)}px}`);
-        (corners['bottom-right'] ??= []).unshift(`<div class="${cls('ctrl', 'ctrl-attrib')}${compact ? ' ' + cls('compact', 'compact-show') : ''} map-jr-ssr-m${name(o.width)}"><button class="${cls('ctrl-attrib-button')}" type="button" title="${ui('AttributionControl.ToggleAttribution', 'Map data credits')}" aria-label="${ui('AttributionControl.ToggleAttribution', 'Toggle map data credits')}"${compact ? ' aria-expanded="true"' : ''}>i</button><div class="${cls('ctrl-attrib-inner')}">${credits.replace(/<a href="([^"]*)">/g, '<a href="$1" target="_blank" rel="noopener noreferrer">')}</div></div>`);
+        const forced = o.attribution?.compact, inner = credits.replace(/<a href="([^"]*)">/g, '<a href="$1" target="_blank" rel="noopener noreferrer">');
+        const form = (compact: boolean, mark = '') => `<div class="${cls('ctrl', 'ctrl-attrib')}${compact ? ' ' + cls('compact', 'compact-show') : ''}${mark}"><button class="${cls('ctrl-attrib-button')}" type="button" title="${ui('AttributionControl.ToggleAttribution', 'Map data credits')}" aria-label="${ui('AttributionControl.ToggleAttribution', 'Toggle map data credits')}"${compact ? ' aria-expanded="true"' : ''}>i</button><div class="${cls('ctrl-attrib-inner')}">${inner}</div></div>`;
+        (corners['bottom-right'] ??= []).unshift(forced !== undefined ? form(forced) : form(false, ' map-jr-ssr-w') + form(true, ' map-jr-ssr-n'));
+        // (The map limits the width of the credits to that of the element less 30 pixels. The scale of the glass look sits lower beside
+        // the folded credits, as `:has(.map-jr-compact)` of glass-css.ts makes it, and `sheets` leaves the hidden folded form out of that rule.)
+        rule('.map-jr-ssr-layer .map-jr-ctrl-attrib{max-width:calc(100cqw - 30px)}');
+        if (forced === undefined) rule('.map-jr-ssr-n{display:none}@container (width<=640px){.map-jr-ssr-n{display:flex}.map-jr-ssr-w{display:none}@supports (backdrop-filter:blur(1px)){.map-jr-glass:has(.map-jr-ssr-n) .map-jr-ctrl-scale{margin-bottom:0;border-radius:calc(var(--map-jr-rr)/2)}}}');
     }
-    const own = ['.map-jr-ssr-layer{position:absolute;inset:0;pointer-events:none}', '.map-jr-ssr-nav{display:flex;flex-direction:column;gap:10px;align-items:center}', '.map-jr-ssr-g{transform-origin:12px 12px}',
+    const own = ['.map-jr-ssr-layer{position:absolute;inset:0;pointer-events:none;container-type:inline-size}', '.map-jr-ssr-nav{display:flex;flex-direction:column;gap:10px;align-items:center}', '.map-jr-ssr-g{transform-origin:12px 12px}',
         // The controls of the map are in the same places, under the first view, from the start of the map: they stay out of sight until the map removes the first view.
         '[data-map-jr-ssr]~:is(.map-jr-ctrl-top-left,.map-jr-ctrl-top-right,.map-jr-ctrl-bottom-left,.map-jr-ctrl-bottom-right){visibility:hidden}',
         ...!auto ? [] : scope ? [`${scope.at} .map-jr-ssr-sun,${scope.out} .map-jr-ssr-moon{display:none}`] : ['@media (prefers-color-scheme:dark){.map-jr-auto .map-jr-ssr-sun{display:none}}', '@media (prefers-color-scheme:light){.map-jr-auto .map-jr-ssr-moon{display:none}}'], ...rules];

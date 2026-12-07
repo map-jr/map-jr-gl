@@ -109,7 +109,7 @@ const server = http.createServer((req, res) => {
   const watch = () => {
     const missing = [], at = [];
     for (const [name, selector] of Object.entries(names)) {
-      const v = [...a.querySelectorAll(selector)].filter(b => getComputedStyle(b).visibility === 'visible');
+      const v = [...a.querySelectorAll(selector)].filter(b => getComputedStyle(b).visibility === 'visible' && b.getClientRects().length);
       if (v.length !== 1) missing.push(name + ':' + v.length); else { const r = v[0].getBoundingClientRect(); at.push([name, r.x, r.y, r.width, r.height].join()); }
     }
     // The stage: the server picture and the canvas never show together (the canvas is hidden until the picture goes), and no frame has neither.
@@ -808,6 +808,18 @@ try {
         await two.close();
         return widths[1] <= 283 && widths[0] > 400 ? true : (console.log(widths), false);
     })(), '');
+    // A first view rendered at 1000 pixels shows the credits in the form that the map has at the width of its element (#3646).
+    const forms = await (async () => {
+        const html = await renderElement(desc, {width: 1000, height: 300, attributes: {id: 'x', style: 'width:100%;height:300px'}});
+        const two = await browser.newPage({viewport: {width: 1000, height: 600}, javaScriptEnabled: false});
+        await two.setContent(`<body style="margin:0"><div style="width:390px">${html}</div><div style="width:1000px">${html.replace('id="x"', 'id="y"')}</div>`);
+        const seen = await two.evaluate(() => ['x', 'y'].map(id => [...document.querySelectorAll(`#${id} .map-jr-ctrl-attrib`)].filter(e => e.getClientRects().length)
+            .map(e => `${e.classList.contains('map-jr-compact') ? 'folded' : 'full'}:${Math.round(e.getBoundingClientRect().width)}`).join()));
+        await two.close();
+        return seen;
+    })();
+    check('browser: a first view rendered at 1000 pixels shows the folded credits in an element of 390 pixels, and the full credits in one of 1000 pixels (#3646)',
+        /^folded:\d+$/.test(forms[0]) && /^full:\d+$/.test(forms[1]) && +forms[0].split(':')[1] < 360, JSON.stringify(forms));
     check('browser: in every frame the server picture is shown with the canvas hidden, or the canvas is shown with no picture: the canvas never draws over the picture',
         frames.some(f => f.svg) && frames.some(f => !f.svg) && frames.every(f => f.svg ? !f.canvas || f.hidden : f.canvas && !f.hidden), JSON.stringify({svg: frames.filter(f => f.svg).length, none: frames.filter(f => !f.svg).length, bad: frames.filter(f => f.svg ? f.canvas && !f.hidden : !f.canvas || f.hidden).length}));
     check('browser: the map removes the first view with its style sheet, and its own controls remain', !state.svg && !state.style && state.buttons >= 7 && !page.errors.length, JSON.stringify({...state, frames: undefined, errors: page.errors}));

@@ -5,7 +5,7 @@ import {controlsMarkup, controlsParts, type FirstViewControls} from '../../src/s
 import {navigation, scale, fullscreen, geolocate, terrain, globe, colorScheme} from '../../src/control-specs.ts';
 import {renderFirstView, renderElement} from '../../src/server.ts';
 
-const base = (o: Partial<FirstViewControls> = {}): FirstViewControls => ({controls: [], lat: 0, zoom: 10, bearing: 0, width: 800, colorScheme: 'light', credits: false, ...o});
+const base = (o: Partial<FirstViewControls> = {}): FirstViewControls => ({controls: [], lat: 0, zoom: 10, bearing: 0, colorScheme: 'light', credits: false, ...o});
 /** The markup without the style sheet, whose rules name the classes too. */
 const layer = (html: string) => html.slice(html.indexOf('</style>'));
 const corner = (html: string, name: string) => html.match(new RegExp(`<div class="map-jr-ctrl-${name} maplibregl-ctrl-${name}">.*?(?=<div class="map-jr-ctrl-(top|bottom)|</div>$)`, 's'))?.[0] ?? '';
@@ -41,19 +41,33 @@ test('the compass shows the bearing of the view, and a zoom button is disabled a
     assert.doesNotMatch(layer(controlsMarkup(base({controls: [navigation({showCompass: false})]}))), /compass/);
 });
 
-test('the attribution is the lowest control of the bottom right corner, folds on a narrow map, and is escaped', () => {
+test('the attribution is the lowest control of the bottom right corner, and is escaped', () => {
     const credits = ['<a href="https://example.com/c?a=1&b=2" onclick="x()">Example</a> <script>alert(1)</script>', '<a href="javascript:alert(1)">bad</a>'];
-    const html = controlsMarkup(base({controls: [fullscreen()], credits, width: 400, attribution: {customAttribution: ' Mine '}}));
+    const html = controlsMarkup(base({controls: [fullscreen()], credits, attribution: {customAttribution: ' Mine '}}));
     const right = html.slice(html.indexOf('map-jr-ctrl-bottom-right'));
     assert.ok(right.indexOf('ctrl-attrib') < right.indexOf('ctrl-fullscreen') || !right.includes('ctrl-fullscreen'));
-    assert.match(right, /map-jr-compact maplibregl-compact map-jr-compact-show maplibregl-compact-show/);
-    assert.match(right, /aria-expanded="true">i<\/button>/);
     assert.match(right, /<a href="https:\/\/example.com\/c\?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">Example<\/a>/);
     assert.doesNotMatch(html, /<script|onclick|javascript:/);
     assert.match(right, /\| Mine</);
-    assert.doesNotMatch(layer(controlsMarkup(base({credits, width: 800}))), /map-jr-compact/);
     assert.doesNotMatch(layer(controlsMarkup(base({credits: false, controls: [navigation()]}))), /ctrl-attrib/);
     assert.ok(corner(html, 'bottom-right').includes('ctrl-attrib'));
+});
+
+test('without compact, the credits have the full and the folded form, and a container query of 640 pixels picks one (#3646)', () => {
+    const html = controlsMarkup(base({credits: ['Credits']}));
+    const forms = [...layer(html).matchAll(/<div class="map-jr-ctrl maplibregl-ctrl map-jr-ctrl-attrib maplibregl-ctrl-attrib ?([^"]*)"/g)].map(m => m[1]);
+    assert.deepEqual(forms, ['map-jr-ssr-w', 'map-jr-compact maplibregl-compact map-jr-compact-show maplibregl-compact-show map-jr-ssr-n']);
+    assert.match(layer(html), /map-jr-ssr-n"><button[^>]*aria-expanded="true">i<\/button>/);
+    assert.ok(html.includes('.map-jr-ssr-n{display:none}@container (width<=640px){.map-jr-ssr-n{display:flex}.map-jr-ssr-w{display:none}'));
+    assert.ok(html.includes('.map-jr-ssr-layer{position:absolute;inset:0;pointer-events:none;container-type:inline-size}'));
+    assert.ok(html.includes(':has(.map-jr-compact:not(.map-jr-ssr-n)) :where(.map-jr-ctrl-scale)'), 'the hidden folded form does not move the scale');
+    // `compact` forces one form, as on the map.
+    for (const compact of [true, false]) {
+        const one = layer(controlsMarkup(base({credits: ['Credits'], attribution: {compact}})));
+        assert.equal(one.match(/map-jr-ctrl-attrib-inner/g)?.length, 1);
+        assert.equal(one.includes('map-jr-compact'), compact);
+        assert.doesNotMatch(one, /map-jr-ssr-[nw]/);
+    }
 });
 
 test('text from the description is escaped, the nonce goes on the style, and a custom control is left out', () => {

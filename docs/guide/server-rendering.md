@@ -292,9 +292,9 @@ Without the helper, pass these fields to `renderFirstView` by hand.
   load, or the script does not run), the markup stays, its buttons stay without effect, and the buttons of the map stay
   hidden. The map fires `error` for a style that does not load, and the page can listen for it and remove the markup. A control from `custom()` is left out, because
   the server cannot draw an element that the page makes.
-- The server cannot know the width of the element, so it folds the attribution to a button when `width` is 640 or
-  less, as the map does for an element of that size. When the element has another width, the map replaces the
-  attribution at the take-over.
+- The attribution has the form that the map shows at the width of the element, whatever `width` the server renders
+  at: folded to a button in an element 640 CSS pixels wide or narrower, and in full in a wider one. A browser
+  without container queries shows the full form until the map takes over.
 - With `colorScheme: 'auto'`, the style sheet follows the color scheme of the browser, or `darkModeSelector` when the
   options have it, and the control `colorScheme()` has both icons, of which the browser shows one. The picture has
   both schemes (see [Follow the color scheme of the browser](#follow-the-color-scheme-of-the-browser)). The map in the
