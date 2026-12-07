@@ -305,12 +305,19 @@ ignores this key.
 | `maxzoom` | `number` | | Replaces the `maxzoom` of the layer in server output. |
 | `paint` | `Record<string, unknown>` | | Paint properties for server output; each replaces the property of the same name of the layer, and the others stay. |
 | `layout` | `Record<string, unknown>` | | Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. |
-| `simplify` | `number` | | Drop vertices closer than this many pixels (default 0.6; in `renderFirstView` 3 for fills and 2 for lines), or the size of a shaded pixel on a `hillshade` layer (default 1; 3 in `renderFirstView`). |
+| `simplify` | `number` | | How much of fills and lines to drop, in pixels (default 0.6; in `renderFirstView` 3 for fills, 2 for lines), or the size of a shaded pixel of a `hillshade` layer (default 1; 3 in `renderFirstView`). |
 | `minSize` | `number` | | Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion layers). |
 <!-- ref:SSROverrides:end -->
 
 In `filter`, `["zoom"]` is the zoom of the render rounded down to a whole number. At zoom 13.5,
 `["step", ["zoom"], false, 13, true]` passes and `[">=", ["zoom"], 13.5]` does not.
+
+`simplify` drops the vertices of each ring of a fill and of each line by the method of Visvalingam-Whyatt. A vertex
+goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)² square pixels, and the
+smallest triangle goes first. A spike or a zigzag is a thin triangle, so it goes before a corner of the outline.
+
+The first and the last point of each ring and line stay. With a `simplify` of 0 or less, only a vertex that rounds to
+the same point as the one before it goes.
 
 `minSize` tests each piece of a line on its own, and the tiles cut a road into many short pieces. A value of more
 than a few pixels on a line layer leaves gaps in the roads.
