@@ -171,6 +171,42 @@ for (const renderer of renderers) {
         }, renderer).catch(e => ({error: String(e)}));
         check(`[${renderer}] raster-fade-duration: in the main entry a raster layer that gives none shows a tile at once, and one that sets it fades the tile in (#1694)`,
             fades.none?.frames <= 10 && fades[1500]?.frames >= 20 && fades[1500].ms >= 1400, JSON.stringify(fades));
+        // #3535: as in MapLibre GL JS, the fade of raster tiles belongs to the source. A raster layer of the first style fades
+        // its tiles in; a source that an update adds in `sources` has no fade, so the tiles of its layer show at once (the
+        // first tiles, and the tiles of the next zoom level); an update that changes the raster-fade-duration of the layer
+        // gives the source that fade. The tiles of an even zoom level are red, of an odd level green, and the middle of
+        // the map is read in each `render` event. A frame whose red or green is between 10 and 245 is a frame of a fade.
+        await page.route(/\/t3535h\//, route => route.fulfill({contentType: 'image/png', body: solidPNG(256, +route.request().url().split('/t3535h/')[1].split('/')[0] % 2 ? [0, 255, 0] : [255, 0, 0])}));
+        const added3535 = {};
+        for (const part of ['style', 'added', 'set']) {
+            added3535[part] = await page.evaluate(async ([renderer, part]) => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:100px;height:80px'}));
+                const src = {r: {type: 'raster', tiles: [location.origin + `/t3535h/{z}/{x}/{y}.png?${renderer}-${part}`], tileSize: 256}};
+                const layer = fade => ({id: 'r', type: 'raster', source: 'r', paint: {'raster-fade-duration': fade}}), bg = {id: 'bg', type: 'background', paint: {'background-color': '#000'}};
+                let spec = {style: {version: 8, sources: part === 'style' ? src : {}, layers: part === 'style' ? [bg, layer(1000)] : [bg]}, view: {center: [0, 0], zoom: 1}, renderer, attribution: false};
+                const h = t.lib.createMap(el, spec);
+                const idle = () => Promise.race([h.once('idle').then(() => true), new Promise(r => setTimeout(() => r(false), 15000))]);
+                const px = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+                let fading = 0, drawn = 0;
+                const stop = h.listen('render', () => {
+                    const c = el.querySelector('canvas');
+                    px.drawImage(c, c.width >> 1, c.height >> 1, 1, 1, 0, 0, 1, 1);
+                    const [r, g] = px.getImageData(0, 0, 1, 1).data;
+                    if (r > 10 || g > 10) drawn++;
+                    if ((r > 10 && r < 245) || (g > 10 && g < 245)) fading++;
+                });
+                const out = {};
+                const phase = async (name, next) => { fading = drawn = 0; const done = idle(); if (next) h.update(spec = next); out[name + 'Idle'] = await done; out[name] = fading; out[name + 'Drawn'] = drawn; };
+                await phase('first', part !== 'style' && {...spec, sources: src, layers: [layer(part === 'set' ? 999 : 1000)]});
+                if (part === 'set') { h.update(spec = {...spec, layers: [layer(1000)]}); await new Promise(r => setTimeout(r, 300)); }
+                await phase('zoom', {...spec, view: {center: [0, 0], zoom: 2}});
+                stop(); h.destroy(); el.remove();
+                return out;
+            }, [renderer, part]).catch(e => ({error: String(e)}));
+        }
+        check(`[${renderer}] raster-fade-duration: a raster source that an update adds has no fade, so its tiles show at once until an update changes the raster-fade-duration of its layer, as in MapLibre GL JS (#3535)`,
+            Object.values(added3535).every(r => r.firstIdle && r.zoomIdle && r.firstDrawn > 0 && r.zoomDrawn > 0)
+            && added3535.style.first >= 5 && added3535.style.zoom >= 5 && added3535.added.first === 0 && added3535.added.zoom === 0 && added3535.set.first === 0 && added3535.set.zoom >= 5, JSON.stringify(added3535));
 
         // 1c. The events of `listen` and `once` (#500): positions as `[lng, lat]`, a box as `[[west, south], [east, north]]`,
         // the host as `target`, and `preventDefault()` still stops what the map does.

@@ -224,6 +224,14 @@ export class Map {
     private workers: Worker[] = [];
     protected resolved!: ResolvedStyle;
     protected rawStyle: any;
+    /**
+     * The fade of the raster tiles of each source, as MapLibre GL JS 6.20 keeps it on the tile manager of the source (#3535).
+     * A style that loads gives each source the `raster-fade-duration` of its last raster layer (`rasterFade()` when the
+     * layer gives none), and `setPaintProperty` of `raster-fade-duration` gives the source of the layer the new value. A
+     * source that `addSource` or the diff of `setStyle` adds has none: the tiles of a raster layer added after the style
+     * loaded show at once until its `raster-fade-duration` is set again. A source whose fade is not above 0 is in `noFade`.
+     */
+    private sourceFade?: Record<string, unknown>;
     private dpr = 1;
     private isLoaded = false;
     private moving = false;
@@ -456,6 +464,8 @@ export class Map {
         // (The map can be removed during each `await` of this method. What this start acquired is then given back.)
         if (this.removed) { giveBack(); return; }
         this.rawStyle = deref(this.firstChange?.(undefined, raw) ?? raw);
+        // (A restart of the engine starts from the style as it is then, and keeps the fades of its sources.)
+        this.sourceFade ??= this.loadedFades(this.rawStyle);
         // The parts of the worker that the style needs load now, while the worker file loads (#79).
         prefetchParts(o, this.rawStyle, !!engine);
         // (With the engine on this thread, 3D terrain loads its chunk now, in parallel with the chunk of the engine: #1849.)
@@ -494,7 +504,7 @@ export class Map {
         this.checkProjection();
         const tr = this.tr;
         const engineOptions = {
-            style: {...this.resolved, rasterFade: this.rasterFade(), flat: flatSpec(this.resolved.projection?.type)}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
+            style: {...this.resolved, ...this.fades(), flat: flatSpec(this.resolved.projection?.type)}, width: tr.width, height: tr.height, dpr: this.dpr, fontFamily: o.fontFamily ?? DEFAULT_FONT, fonts: fontFaces(o.fonts, document.baseURI),
             center: [tr.lng, tr.lat] as [number, number], zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll,
             minZoom: tr.minZoom, maxZoom: tr.maxZoom, maxPitch: tr.maxPitch, worldCopies: tr.worldCopies, antialias: o.antialias,
             // (A new engine, after a fall back or a restart too, gets the rules with the style: otherwise its first tiles
@@ -532,7 +542,7 @@ export class Map {
                 this.watchTurn++; // (the watch of the worker must not count while the engine chunk loads; #146)
                 w.terminate();
                 // (The ports went to the worker and end with it. New ones keep the tiles in the tile workers; #812.)
-                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, rasterFade: this.rasterFade()}, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll}, this.tilePool?.connect() ?? []).then(() => {
+                this.startMainEngine(fresh, {...engineOptions, style: {...this.resolved, ...this.fades()}, center: [this.tr.lng, this.tr.lat], zoom: this.tr.zoom, bearing: this.tr.bearing, pitch: this.tr.pitch, roll: this.tr.roll}, this.tilePool?.connect() ?? []).then(() => {
                     if (this.removed) return;
                     this.ready = true;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
@@ -1570,6 +1580,22 @@ export class Map {
     protected geojsonBuffer(): number | undefined { return undefined; }
     /** The `raster-fade-duration` of a raster layer that gives none, in ms: 0 here, so that a tile shows at once. */
     protected rasterFade() { return 0; }
+    private fades() { return {rasterFade: this.rasterFade(), noFade: Object.keys(this.rawStyle?.sources ?? {}).filter(id => !(+(this.sourceFade?.[id] as number) > 0))}; }
+    /**
+     * The fades of the sources of a style that loads (see `sourceFade`). With the diff of `setStyle` (`was`, the style
+     * before), a source that stays keeps its fade, and a layer that stays with a new `raster-fade-duration` sets it.
+     */
+    private loadedFades(style: any, was?: any) {
+        const out: Record<string, unknown> = Object.create(null), fade = (l: any) => l?.paint?.['raster-fade-duration'];
+        if (was) for (const id in style.sources) if (style.sources[id] === was.sources?.[id]) out[id] = this.sourceFade?.[id];
+        for (const l of style.layers ?? []) {
+            if (l?.type !== 'raster' || typeof l.source !== 'string' || !style.sources?.[l.source]) continue;
+            const w = was?.layers.find((x: any) => x?.id === l.id);
+            if (!was) out[l.source] = fade(l) ?? this.rasterFade();
+            else if (w?.type === 'raster' && w.source === l.source && l.source in out && !equal(fade(w), fade(l))) out[l.source] = fade(l);
+        }
+        return out;
+    }
     /** Whether tiles stay when they expire (see `refreshExpiredTiles` of the compat entry). */
     protected noExpiry() { return false; }
     /** The labels of each source collide only with labels of the same source (`crossSourceCollisions: false` of the compat entry). */
@@ -1650,7 +1676,7 @@ export class Map {
             this.restyled = turn;
             this.checkProjection();
             if (this.toggled.size) style.layers = style.layers.map(l => this.toggled.has(l.id) ? {...l, keep: true} : l);
-            this.post({type: 'style', style: {...style, sources, rasterFade: this.rasterFade(), flat: flatSpec(style.projection?.type)}, reload, versions, data, instant: this.newStyle && this.instant, turn});
+            this.post({type: 'style', style: {...style, sources, ...this.fades(), flat: flatSpec(style.projection?.type)}, reload, versions, data, instant: this.newStyle && this.instant, turn});
             this.sendGeo();
             this.styleEvents(this.newStyle);
             this.newStyle = false;
@@ -1871,6 +1897,7 @@ export class Map {
         // (With `diff`, a source that is equal to the one before keeps its object, so that its data, or the failure of its
         // request, is not fetched again, as in MapLibre (#809).)
         if (options?.diff) for (const [id, src] of Object.entries<any>(next.sources ?? {})) { const old = this.rawStyle.sources?.[id]; if (old && equal(old, src)) next.sources[id] = old; }
+        this.sourceFade = this.loadedFades(next, options?.diff ? this.rawStyle : undefined);
         this.rawStyle = next;
         // (The parts that the new style needs reach the tile workers before they get its sources, so that each does not fetch them itself: #1856.)
         if (this.tilePool) { prefetchParts(this.options, next, false); this.tilePool.parts(); }
@@ -2028,8 +2055,8 @@ export class Map {
     private geoTurns = new globalThis.Map<string, number>();
     // (A copy of the description: the map keeps the network result of a source by this object, and another map that is
     // given the same object must have its own. The data of a GeoJSON source is not copied.)
-    addSource(id: string, source: object) { return this.editStyle(s => { s.sources[id] = {...source}; }); }
-    removeSource(id: string) { return this.editStyle(s => { delete s.sources[id]; }); }
+    addSource(id: string, source: object) { return this.editStyle(s => { s.sources[id] = {...source}; delete this.sourceFade?.[id]; }); }
+    removeSource(id: string) { return this.editStyle(s => { delete s.sources[id]; delete this.sourceFade?.[id]; }); }
     addLayer(layer: {id: string}, beforeId?: string) {
         return this.editStyle(s => { s.layers.splice(beforeId ? this.layerIndex(s, beforeId) : s.layers.length, 0, layer); });
     }
@@ -2045,7 +2072,12 @@ export class Map {
 
     private setProp(group: 'paint' | 'layout', layerId: string, name: string, value: unknown) {
         // (The engine works out whether this needs tiles rebuilt: per-feature values are baked into their buffers.)
-        return this.editStyle(s => { (s.layers[this.layerIndex(s, layerId)][group] ??= {})[name] = value; });
+        return this.editStyle(s => {
+            const l = s.layers[this.layerIndex(s, layerId)];
+            // (As in MapLibre GL JS, a new `raster-fade-duration` becomes the fade of the source of the layer: see `sourceFade`.)
+            if (name === 'raster-fade-duration' && l.type === 'raster' && this.sourceFade && !equal(l.paint?.[name], value)) this.sourceFade[l.source] = value;
+            (l[group] ??= {})[name] = value;
+        });
     }
     /** Sets the value of a paint property of a style layer. */
     setPaintProperty(layerId: string, name: string, value: unknown) { return this.setProp('paint', layerId, name, value); }

@@ -104,6 +104,11 @@ In the main entry (`@map-jr/map-jr-gl`), a raster layer that does not set `raste
 once, because the default is 0. The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) fades the tile in over 300 ms,
 as MapLibre GL JS does. See [Differences from MapLibre GL JS](maplibre-differences.md#the-fade-of-raster-tiles).
 
+As in MapLibre GL JS, the fade belongs to the source: when the style loads, each source takes the
+`raster-fade-duration` of its last raster layer. A raster source that is added later (in `sources`, or by a change of
+`style` that the map applies in place) has no fade, so the tiles of its layers show at once. A change of
+`raster-fade-duration` of a layer gives its source that value, and the source fades its next tiles with it.
+
 ### `StylePair`
 
 <!-- ref:StylePair:start -->
