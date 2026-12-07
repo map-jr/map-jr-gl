@@ -1132,6 +1132,8 @@ export function svgParts(s: SVGScene): SVGParts {
                         // that the line is not darker where pieces overlap. The pieces have butt ends, the cap of the layer is a path
                         // of its own at the two ends of the line (as `capEnds` writes it), and the dashes run on from piece to piece.
                         const {ramp, steps} = L, from = b.progress[f * 2], span = b.progress[f * 2 + 1] - from, sc = it.scale;
+                        // A `line-opacity` of each feature (#3504) is in the alpha of the color of the feature (white), and multiplies the alpha of each piece.
+                        const fo = p.opacity.dd && b.color ? mix(b.color[f * 4 + 3], b.color1?.[f * 4 + 3], ta) / 255 : 1;
                         const minLen = Math.max(4, 2 / unitsPerPx) / sc, lead = Math.max(w, 4, 2 / unitsPerPx) / sc;
                         // The number of stops at or before `t` (a binary search).
                         const idx = (t: number) => { let lo = 0, hi = steps!.length; while (lo < hi) { const c = lo + hi >> 1; if (steps![c] <= t) lo = c + 1; else hi = c; } return lo; };
@@ -1156,7 +1158,7 @@ export function svgParts(s: SVGScene): SVGParts {
                                 if (!(total - e >= minLen)) e = total;
                                 const s = steps ? d : d && d - Math.min(lead, (d - c) / 2), t = prog((d + e) / 2), i = steps ? idx(t) - 1 : Math.round(t * 255), ra = ramp![i * 4 + 3];
                                 const cp = fc! > 'r' && (!d || e >= total) ? {half: fc! < 's' ? 0.01 : w / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: '', x: (d ? 1 : 0) + (e < total ? 2 : 0), o: s * sc} : undefined;
-                                const q = ringPath(part(s, steps && e < total ? e + 1 / sc : e), false, box, 0, tol, cp, P), k0 = sk(hex([0, 1, 2].map(k => ramp![i * 4 + k] / ra)), ra / 255);
+                                const q = ringPath(part(s, steps && e < total ? e + 1 / sc : e), false, box, 0, tol, cp, P), k0 = sk(hex([0, 1, 2].map(k => ramp![i * 4 + k] / ra)), ra / 255 * fo);
                                 const add = (key: string, d: string) => d && ra && gm.set(key, [gm.get(key)?.[0] ?? t, (gm.get(key)?.[1] ?? '') + d]);
                                 add(k0 + (da ? da + ` stroke-dashoffset="${num(s * sc)}"` : ''), q);
                                 add(k0 + (fc! < 's' ? ' stroke-linecap="round"' : ''), cp?.e ?? '');

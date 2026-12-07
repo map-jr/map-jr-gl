@@ -93,3 +93,12 @@ test('a gradient line is drawn over the lines before it, in the order of the fea
     const ps = paths(out), v = ps.flatMap((p, i) => p.d.includes('v') ? [i] : []), h = ps.flatMap((p, i) => p.d.includes('h') ? [i] : []);
     assert.ok(v.length && h.length && Math.max(...v) < Math.min(...h), `vertical ${v}, horizontal ${h}`);
 });
+
+test('a line-opacity of each feature is the opacity of its gradient line (#3504)', async () => {
+    const line = (o: number, y: number) => ({type: 'Feature', properties: {o}, geometry: {type: 'LineString', coordinates: [[-90, y], [90, y]]}});
+    const out = (await renderToSVG({center: [0, 0], zoom: 1, width: 600, height: 200, style: {version: 8,
+        sources: {l: {type: 'geojson', lineMetrics: true, data: {type: 'FeatureCollection', features: [line(0.2, 10), line(1, -10)]}}},
+        layers: [{id: 'l', type: 'line', source: 'l', paint: {'line-width': 4, 'line-opacity': ['get', 'o'], 'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'red', 1, 'blue']}}]}})).svg;
+    assert.match(out, /stroke-opacity="0\.2"/);
+    assert.match(out, /<path stroke="#[0-9a-f]{6}" stroke-width="[^"]*" vector-effect/);
+});
