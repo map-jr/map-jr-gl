@@ -20,6 +20,12 @@ const hex = (c: ArrayLike<number>, scale = 255) => {
     return s;
 };
 const num = (v: number) => String(Math.round(v * 100) / 100);
+/**
+ * How far above its baseline the vertical origin of an upright glyph is, in ems, in a CJK font: the top of its ideographic em
+ * box (`sTypoAscender` 880 of 1000 in Noto Sans CJK and Source Han Sans, and the origin that their `vmtx` gives). The
+ * browser puts it at the `y` of a run of vertical text (#3462).
+ */
+const VERTICAL_ORIGIN = 0.88;
 // The values of `*-layer-blend` of the style specification (other than `normal`); any other text is not written into the SVG.
 const BLENDS = new Set('multiply color luminosity plus-lighter screen overlay difference exclusion soft-light hard-light darken lighten color-dodge color-burn hue saturation'.split(' '));
 const alpha = (name: string, a: number) => a < 0.999 ? ` ${name}="${num(a)}"` : '';
@@ -748,9 +754,13 @@ export function svgParts(s: SVGScene): SVGParts {
                             // of one em, as the map draws it (see `columns` in gl.ts; #3389). In a vertical run the browser would
                             // advance it by the vertical advance of its font, which is not one em in every font (#3474), and lay a
                             // Latin letter on its side.
+                            // A vertical form of punctuation (U+FE10 to U+FE1F, U+FE30 to U+FE4F) stays a vertical run of its own,
+                            // whose vertical origin the browser puts VERTICAL_ORIGIN em above the map's baseline: with the fonts
+                            // of CI it was nearer the map's there than as a horizontal <text> (#3474).
                             if (col.up[j]) {
                                 flush();
-                                body.push(`<text x="${num(cx)}" y="${num(base(j, gs?.[j].scale ?? 1))}"${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
+                                const sc = gs?.[j].scale ?? 1, form = /[︐-︟︰-﹏]/.test(ch);
+                                body.push(`<text x="${num(cx)}" y="${num(base(j, sc) - (form ? VERTICAL_ORIGIN * l.size * sc : 0))}"${form ? ' writing-mode="vertical-rl" text-anchor="start"' : ''}${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
                                 return;
                             }
                             if (at !== cur) { flush(); cur = at; }

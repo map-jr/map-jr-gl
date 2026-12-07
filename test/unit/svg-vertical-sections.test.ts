@@ -74,3 +74,21 @@ test('renderToSVG puts each upright glyph of a column on the baseline of the map
     assert.equal(side.t[0], ' ', 'the run starts with its space: ' + side.t);
     assert.match(side.at, /xml:space="preserve"/, 'the run keeps its space');
 });
+
+// A vertical form of punctuation stays a run of `writing-mode="vertical-rl"` of its own, whose vertical origin the browser
+// puts 0.88 em above the baseline of the map: as a horizontal <text>, `cjk-punctuation-vertical-mode` of the server against
+// the map went from 9.9 to 12.4 with the fonts of CI (#3474).
+test('renderToSVG draws a vertical form of punctuation of a column as a vertical run at its place (#3474)', () => {
+    const tr = new Transform(); tr.width = 200; tr.height = 200; tr.set([0, 0], 2, 0, 0);
+    const shaped = shape(['format', '上（下）', {}], false);
+    const src = {font, haloWidth: 0, halo: [0, 0, 0, 0], color: [0, 0, 0, 1], spacing: 0, justify: 0};
+    const label = {x: 100, y: 100, angle: 0, size: 16, shaped, src, key: 'k', layer: 'l', tile: 't', ax: 100, ay: 100, depth: 1, opacity: 1};
+    const svg = renderSVG({tr, layers: [], items: new Map(), labels: [label as any], images: new Map(), fontFamily: 'sans-serif'});
+    const texts = [...svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map(([, at, t]) => ({t, at, y: +at.match(/ y="([^"]*)"/)![1]}));
+    const up = texts.find(e => e.t === '上'), open = texts.find(e => e.t === '︵'), down = texts.find(e => e.t === '下');
+    assert.ok(up && open && down, 'each glyph is a <text> of its own, and "（" has its vertical form: ' + svg);
+    assert.match(open.at, /writing-mode="vertical-rl" text-anchor="start"/, 'the vertical form is a vertical run');
+    assert.doesNotMatch(up.at + down.at, /writing-mode/, 'an ideograph is horizontal text');
+    assert.ok(Math.abs(open.y + 0.88 * 16 - (up.y + 16)) < 0.01, `the vertical form has its origin 0.88 em above the baseline of the second em: ${open.y}`);
+    assert.equal(down.y - up.y, 32, 'the ideograph after it is two em lower');
+});
