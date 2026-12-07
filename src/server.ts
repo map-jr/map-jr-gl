@@ -623,7 +623,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         for (let pass = 0; pass < 2; pass++) {
             // (The ground tile at the center is added, because the camera reads the elevation tile above it.)
             const zc = Math.max(0, Math.floor(tr.zoom)), top = demLevel({z: zc}, dem), n = 2 ** zc, cx = tr.mx - Math.floor(tr.mx);
-            const fresh = [...cover(terrain.source, 0, 22, TILE_SIZE), {z: zc, x: Math.floor(cx * n), y: Math.floor(tr.my * n)}].flatMap(g => {
+            // (The ground tiles, nearest first, are capped at 96 as in `terrainTiles` of the engine. "maxTiles" counts the elevation
+            // tiles that are requested, below, and not the ground tiles.)
+            const most = tr.maxTiles;
+            tr.maxTiles = Infinity;
+            let tiles: {z: number; x: number; y: number}[];
+            try { tiles = tr.tileCover(0, 22, TILE_SIZE).slice(0, 96); } finally { tr.maxTiles = most; }
+            const fresh = [...tiles, {z: zc, x: Math.floor(cx * n), y: Math.floor(tr.my * n)}].flatMap(g => {
                 const z = demLevel(g, dem), x = g.x >> g.z - z, y = g.y >> g.z - z;
                 return z < dem.minzoom || tried.has(`${z}/${x}/${y}`) ? [] : [{z, x, y}];
             });
@@ -631,7 +637,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             await Promise.all(fresh.map(async ({z, x, y}) => {
                 for (; z >= dem.minzoom; z--, x >>= 1, y >>= 1) {
                     const key = `${z}/${x}/${y}`, url = tileURL(dem, z, x, y, 1);
-                    if (!tried.has(key) && tried.add(key).size > tr.maxTiles) throw tooMany(terrain.source);
+                    // (A tile that would pass "maxTiles" is not added to `tried`, so that no other ground tile requests it.)
+                    if (!tried.has(key) && tried.size >= tr.maxTiles) throw tooMany(terrain.source);
+                    tried.add(key);
                     try {
                         const t = await demTile(url, dem.encoding!);
                         if (t) { grids.set(key, t.grid); lo = Math.min(lo, t.lo); hi = Math.max(hi, t.hi); return; }
@@ -660,7 +668,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // third corner is within a pixel of where the map of the other three puts it. Otherwise the layer is left out with the warning E2434,
             // as are video and canvas sources, whose frames only the page has. A flat view without pitch draws the image with the map of its
             // first, second and fourth corners on the screen. On the globe, on 3D terrain and with pitch the image is drawn in cells, as a
-            // raster tile is (#3365, #3608): `g` is the Mercator point of the first corner and the steps from it to the second and the fourth.
+            // raster tile is (#3365, #3608): `g` is the Mercator point of the first corner and the steps from it to the second and the fourth,
+            // and `tiles` the tiles of the view that a raster source of 512 px has (with pitch, less detailed tiles far from the camera).
             // (The copies of the world are those that the map draws, see `pictureItems` of the engine: `ws`, the offsets of the world.)
             const lngs = src.coordinates.map(c => c[0]), reach = 360 * Math.max(tr.width, tr.height) / tr.worldSize, w = Math.floor(tr.mx), at = tr.lng - 360 * w;
             const ws = (tr.copies ? [-1, 0, 1] : [0]).filter(k => Math.max(...lngs) + k * 360 > at - reach && Math.min(...lngs) + k * 360 < at + reach).map(k => w + k);
@@ -668,7 +677,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             const skew = Math.hypot(b[0] + d[0] - a[0] - c[0], b[1] + d[1] - a[1] - c[1]) * tr.worldSize > 1;
             const href = src.type !== 'image' || skew || !o.inlineImages || !globe && !ws.length ? src.url! : await dataURI('image', src.url!, true);
             if (href === '') return warn(`[map-jr-gl] E3203 server render: the image source "${source}" is not drawn, because the request for ${show(src.url!)} found no image (HTTP 404 or 204). Check the "url" of the source.`);
-            pictures.set(source, src.type !== 'image' ? src.type + ' sources' : skew ? 'image sources whose corners are not a parallelogram in Mercator' : cells ? {href, m: [], g: [a[0], a[1], b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1]], ws: globe ? [0] : ws}
+            pictures.set(source, src.type !== 'image' ? src.type + ' sources' : skew ? 'image sources whose corners are not a parallelogram in Mercator' : cells ? {href, m: [], g: [a[0], a[1], b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1]], ws: globe ? [0] : ws, tiles: globe ? undefined : cover(source, 0, 22, TILE_SIZE, true)}
                 : {href, m: ws.map(k => { const [p, q, , r] = src.coordinates!.map(([lng, lat]) => tr.projectTile({z: 0, x: 0, y: 0, w: k} as TileID, tr.proj.x(lng, lat) * EXTENT, tr.proj.y(lng, lat) * EXTENT)); return [q[0] - p[0], q[1] - p[1], r[0] - p[0], r[1] - p[1], p[0], p[1]]; })});
             return;
         }

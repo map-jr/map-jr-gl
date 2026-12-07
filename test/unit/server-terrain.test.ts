@@ -122,6 +122,28 @@ test('the elevation tiles of both choices count against one "maxTiles"', async (
     }
 });
 
+test('"maxTiles" counts the elevation tiles that are requested, not the ground tiles that read them', async () => {
+    // At pitch 60 with elevation tiles of 512 px, many ground tiles read one elevation tile one level less detailed, so the view
+    // has more ground tiles than elevation tiles. A "maxTiles" of exactly the elevation tiles renders, and one less rejects
+    // without requesting more than it allows (a ground tile that read the same tile as the one that passed it requested it before).
+    const one = {...style, sources: {dem: {...style.sources.dem, tileSize: 512}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]};
+    const run = async (maxTiles: number) => {
+        const urls = new Set<string>(), fetchDEM = (async (input: RequestInfo | URL) => { urls.add(String(input)); return demFetch(input); }) as typeof fetch;
+        const render = renderToSVG({style: one, center, zoom: 12.5, pitch: 60, width: 1024, height: 768, maxTiles, fetch: fetchDEM});
+        return {render, urls};
+    };
+    const all = await run(1000);
+    await all.render;
+    const need = all.urls.size;
+    assert.ok(need >= 4 && need <= 20, String(need));
+    const exact = await run(need);
+    await exact.render;
+    assert.equal(exact.urls.size, need);
+    const less = await run(need - 1);
+    await assert.rejects(less.render, /E3243 server render: the view needs more than the "maxTiles" of \d+ tiles from the source "dem"/);
+    assert.ok(less.urls.size <= need - 1, `${less.urls.size} elevation tiles with maxTiles ${need - 1}`);
+});
+
 /** The triangles of the raster cells on 3D terrain, in the order of the SVG: their corners on the screen. */
 function triangles(svg: string) {
     return [...svg.matchAll(/<g transform="matrix\(([^)]*)\)" clip-path="url\(#t([01])\)">/g)].map(m => {
@@ -165,6 +187,19 @@ test('an image source on 3D terrain whose corners have different heights is draw
     // The corner of the cells nearest the first corner of the image is raised by the mountain, away from the center (200, 200).
     const top = points.reduce((a, p) => Math.hypot(p[0] - x0, p[1] - y0) < Math.hypot(a[0] - x0, a[1] - y0) ? p : a);
     assert.ok(top[1] < y0 - 10, `the first corner at ${top} on terrain, ${x0},${y0} flat`);
+});
+
+test('an image source on 3D terrain with pitch reaches the far ground, on the less detailed tiles there (#3608)', async () => {
+    // The image covers the whole view. At pitch 60 the top of the view is ground of zoom 9 to 11, which the tiles of zoom 12 do
+    // not reach: the cells there are larger, and they reach the top edge of the view.
+    const photo = {...style, sources: {dem: style.sources.dem, pic: {type: 'image', url: 'https://img.test/photo.png', coordinates: [[9, 47], [11, 47], [11, 45], [9, 45]]}}, layers: [{id: 'photo', type: 'raster', source: 'pic'}]};
+    const {result, told} = await warnings(() => renderToSVG({...view, zoom: 12.5, pitch: 60, width: 1024, height: 768, style: photo, fetch: demFetch}));
+    assert.deepEqual(told, []);
+    const tris = triangles(result.svg), ys = tris.flat().map(p => p[1]);
+    assert.ok(Math.min(...ys) < 0, `the highest corner of a cell is at y ${Math.min(...ys)}`);
+    // The cells of the top tenth of the view cover its width.
+    const top = tris.filter(t => t.some(p => p[1] < 77)).flat().map(p => p[0]);
+    assert.ok(Math.min(...top) < 0 && Math.max(...top) > 1024, `${Math.min(...top)} to ${Math.max(...top)}`);
 });
 
 test('the raster cells on 3D terrain are drawn from the farthest, so that near ground covers far ground', async () => {

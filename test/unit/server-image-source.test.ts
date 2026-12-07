@@ -94,17 +94,17 @@ test('an image source on the globe whose corners are not a parallelogram in Merc
     assert.doesNotMatch(svg, /example\.com/);
 });
 
-test('an image source in a view with pitch is drawn in cells, only over the tiles of the view (#3608)', async () => {
-    // At zoom 2 and pitch 50 the image (20 by 20 degrees) is 1/18 of the world: at most 1/8 of a tile of zoom 2 for each cell makes 2 by 2 cells.
+test('an image source in a view with pitch is drawn in the cells of the tiles of the view that it reaches (#3608)', async () => {
+    // At zoom 2 a tile has cells of 11.25 degrees, and the image (20 by 20 degrees about the point 0, 0) reaches 2 by 2 of them.
     const {svg, warnings} = await render({...base, pitch: 50, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
     assert.deepEqual(warnings, []);
-    assert.match(svg, /<image id="r\d+" href="https:\/\/example\.com\/photo\.png" width="2" height="2" preserveAspectRatio="none"\/>/);
+    assert.match(svg, /<image id="r\d+" href="https:\/\/example\.com\/photo\.png" width="1" height="1" preserveAspectRatio="none"\/>/);
     assert.equal([...svg.matchAll(/clip-path="url\(#t[01]\)"><use href="#r\d+"/g)].length, 8);
-    // A large image at a high zoom: only the cells over the tiles of the view, of at most 1/8 of a tile of zoom 12 on a side.
+    // A large image at a high zoom has the cells of the tiles of the view only: 8 by 8 cells, 128 triangles, for each tile.
     const big = await render({...base, zoom: 12, pitch: 50, style: styleWith({type: 'image', url: 'https://example.com/photo.png', coordinates: corners})});
     assert.deepEqual(big.warnings, []);
     const n = [...big.svg.matchAll(/clip-path="url\(#t[01]\)"><use href="#r\d+"/g)].length;
-    assert.ok(n > 20 && n < 2000, String(n));
+    assert.ok(n >= 2 * 128 && n % 128 === 0 && n <= 20 * 128, String(n));
 });
 
 test('a video source, a canvas source and an image source whose corners are not a parallelogram are left out with the warning E2434', async () => {

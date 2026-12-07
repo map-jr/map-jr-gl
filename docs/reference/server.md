@@ -551,7 +551,7 @@ labels of the first view are where the map draws them when it takes over. These 
 | A `pitch` above `maxPitch` | The view at a pitch of `maxPitch` (60 without it), as the map clamps it. |
 | Lines | In `renderToSVG` and `renderToImage`, the width changes in steps of about 9%. In a first view, a solid line has one width. The map changes it smoothly (see below the table). |
 | Raster tiles | Each tile is drawn in triangles with one affine transform each. A point of the image is within about 4 px of where the map draws it, or farther in a high pitch. For 3D terrain, see below. |
-| `image` sources | The image is drawn in cells of at most 1/8 of a tile of the zoom on a side, each as two triangles, and only the part over the tiles of the view. A side of the image has at most 64 cells. |
+| `image` sources | Drawn on the tiles that a `raster` source of 512 px has in the view, with 8 by 8 cells of two triangles for each tile. A cell that the image does not reach is left out. |
 | The `sky` of the style | A gradient above the horizon, without the fog on the ground and the atmosphere (see below). |
 
 In a view with pitch, the render functions draw lines as follows:
