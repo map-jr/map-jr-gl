@@ -398,12 +398,15 @@ const openLayer = ref<string>();
 const rows = computed(() => {
     const word = filter.value.trim().toLowerCase();
     const largest = Math.max(1, ...layers.value.map(layer => base.value?.layers.get(layer.id) ?? 0));
+    // The share of a layer is of the whole first view with the changes, as the size line above the preview shows it.
+    const total = Math.max(1, mine.value?.bytes ?? 0);
     return layers.value
         .map(layer => ({
             layer,
             before: base.value?.layers.get(layer.id) ?? 0,
             after: mine.value?.layers.get(layer.id) ?? 0,
             largest,
+            share: (mine.value?.layers.get(layer.id) ?? 0) / total,
             own: !!changes.value[layer.id],
             hidden: !!effective(layer, merged.value, 'hidden'),
             styled: Object.keys(layer.style).length > 0,
@@ -413,6 +416,7 @@ const rows = computed(() => {
 });
 const quietLayers = computed(() => layers.value.length - rows.value.length);
 // The value that an empty field stands for: the level of detail, the style, or the default of the first view.
+const percent = (share: number) => share >= 0.995 ? '100%' : share >= 0.01 ? `${Math.round(share * 100)}%` : share > 0 ? '<1%' : '';
 function placeholder(layer: LayerInfo, key: 'minzoom' | 'simplify' | 'minSize') {
     const value = withDetail([layer], {}, detail.value)[layer.id]?.[key] ?? layer.style[key];
     if (typeof value === 'number') return String(value);
@@ -831,6 +835,11 @@ onBeforeUnmount(() => {
             <span class="text-xs text-dimmed">{{ rows.length }} of {{ layers.length }}</span>
           </div>
           <UInput v-model="filter" size="sm" icon="i-lucide-search" placeholder="Filter by layer or source layer" class="mb-2 w-full" aria-label="Filter the layers" />
+          <p class="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dimmed">
+            <span class="flex items-center gap-1"><span class="inline-block h-1 w-3 rounded-full bg-primary" />with your changes</span>
+            <span class="flex items-center gap-1"><span class="inline-block h-1 w-3 rounded-full bg-accented" />as styled</span>
+            <span>% of the first view (raw)</span>
+          </p>
           <ul class="divide-y divide-muted">
             <li v-for="row in rows" :key="row.layer.id">
               <div class="flex items-center gap-1">
@@ -846,6 +855,7 @@ onBeforeUnmount(() => {
                       <span v-if="row.before !== row.after" class="text-dimmed line-through">{{ formatBytes(row.before) }}</span>
                       {{ formatBytes(row.after) }}
                     </span>
+                    <span class="figure-text w-8 shrink-0 text-end text-xs text-dimmed" :title="`${row.layer.id} is ${percent(row.share)} of the first view`">{{ percent(row.share) }}</span>
                   </span>
                   <span class="block h-1 w-full rounded-full bg-elevated" aria-hidden="true">
                     <span class="relative block h-1 rounded-full bg-accented" :style="{width: (row.before / row.largest * 100) + '%'}">
@@ -894,7 +904,12 @@ onBeforeUnmount(() => {
             </UButton>
           </div>
           <p v-if="!survey.length" class="text-xs text-muted">Renders each place with and without your changes, to find where the first view is largest.</p>
-          <ul v-else class="divide-y divide-muted">
+          <p v-if="survey.length" class="mb-1 flex flex-wrap items-center gap-x-3 text-xs text-dimmed">
+            <span class="flex items-center gap-1"><span class="inline-block h-1.5 w-3 rounded-full bg-primary" />with your changes</span>
+            <span class="flex items-center gap-1"><span class="inline-block h-1.5 w-3 rounded-full bg-accented" />as styled</span>
+            <span>gzip</span>
+          </p>
+          <ul v-if="survey.length" class="divide-y divide-muted">
             <li v-for="(row, index) in survey" :key="places[index]!.id">
               <button type="button" class="flex w-full items-center gap-2 py-1.5 text-start hover:bg-elevated" @click="goTo(places[index]!, places[index]!.id)">
                 <UIcon :name="places[index]!.icon" class="size-4 shrink-0 text-dimmed" />
