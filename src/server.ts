@@ -4,6 +4,7 @@ import {SSR_KEY, applySSROverrides, type SSROverrides, compileLayer, loadSprite,
 import {TileBuilder, type ElevationTile} from './tiles/tiles.ts';
 import {encodePNG, shadeTile, tileImage} from './server/hillshade.ts';
 import {type Shaded, warpParts, warpView} from './server/warp.ts';
+import {filterForm} from './server/filter-form.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
@@ -895,8 +896,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // `w / 2 * (1 / cos(turn / 2) - 1)`. `w` is the width of the line, and 16 pixels where it depends on the feature. A turn
     // of more than 90° is not joined (`joinLines` has that rule), because `simplify` drops the tip where a line turns back,
     // and a dashed line is not joined. The line layers of one source, source layer and filter draw the same lines, and two
-    // of them share one path where their lines look the same, so each joins as the strictest of them.
-    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], l.filter, l.metadata?.['map-jr:and-filter']])])), strictest = new Map<string, number>();
+    // of them share one path where their lines look the same, so each joins as the strictest of them. Filters that differ
+    // only in form are one filter here (`filterForm`, #3680).
+    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], filterForm(l.filter), filterForm(l.metadata?.['map-jr:and-filter'])])])), strictest = new Map<string, number>();
     for (const {id, p, visible, minzoom, maxzoom} of layers) {
         const k = lineGroup.get(id), z = tr.zoom;
         // (Only the layers that this render draws: a dashed layer that is hidden or out of its zooms stops no joins.)
