@@ -2437,6 +2437,20 @@ for (const renderer of renderers) {
             return {after, all: ghosts.length};
         });
         check(`[${renderer}] a style that replaces another one does not ask for the images that the old style named (#3290)`, stale.after === 0, JSON.stringify(stale));
+        // #3290: after a style that fails to load, the map keeps its style and still asks for the images that this style names.
+        const kept = await page.evaluate(async () => {
+            const t = window.t, ids = [], off = t.host.listen('styleimagemissing', e => ids.push(e.id));
+            t.host.update(t.spec = {...t.spec, style: '/test-3290/no-such-style.json'});
+            await new Promise(r => setTimeout(r, 600));
+            const c = t.host.unproject({x: 450, y: 300});
+            t.host.update(t.spec = {...t.spec, style: {...t.style, sources: {...t.style.sources, spot: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: c}}}},
+                layers: [...t.style.layers, {id: 'spot', type: 'symbol', source: 'spot', layout: {'icon-image': 'kept-3290', 'icon-allow-overlap': true}}]}});
+            await new Promise(r => setTimeout(r, 1500));
+            off();
+            t.host.update(t.spec = {...t.spec, style: t.style});
+            return ids;
+        });
+        check(`[${renderer}] after a style that fails to load, the map still asks for the images of the style that it keeps (#3290)`, kept.includes('kept-3290'), JSON.stringify(kept));
         // #3109: the template is drawn while the image of the style is held back. The image is released after the template
         // shows, and the icon must change to it (an icon buffer that drew a later name of a `coalesce` waits for the earlier ones).
         let release;
