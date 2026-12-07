@@ -167,11 +167,21 @@ export function bytesByLayer(html: string): {layers: Map<string, number>; other:
     // The last group ends where the SVG ends.
     const end = html.lastIndexOf('</svg>');
     let counted = 0;
-    starts.forEach(([id, start], index) => {
-        const stop = index + 1 < starts.length ? starts[index + 1]![1] : end > start ? end : html.length;
+    const ranges = starts.map(([id, start], index) => [id, start, index + 1 < starts.length ? starts[index + 1]![1] : end > start ? end : html.length] as const);
+    for (const [id, start, stop] of ranges) {
         layers.set(id, (layers.get(id) ?? 0) + stop - start);
         counted += stop - start;
-    });
+    }
+    // On 3D terrain, in a tilted view and on the globe, an image of a raster or hillshade tile is in <defs>, and the
+    // group of its layer draws it with <use>. Its bytes count for the layer that uses it first.
+    const first = ranges[0]?.[1] ?? html.length;
+    for (const match of html.slice(0, first).matchAll(/<image id="([^"]+)"[^>]*\/>/g)) {
+        const at = html.indexOf(`href="#${match[1]}"`, first);
+        const owner = at < 0 ? undefined : ranges.find(([, start, stop]) => at >= start && at < stop);
+        if (!owner) continue;
+        layers.set(owner[0], layers.get(owner[0])! + match[0].length);
+        counted += match[0].length;
+    }
     return {layers, other: Math.max(0, html.length - counted)};
 }
 const decodeAttribute = (value: string) => value.replace(/&(amp|lt|gt|quot|#39|apos);/g, (_, name: string) => ({amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'"})[name]!);
@@ -274,7 +284,7 @@ export function toCode(value: unknown, indent = ''): string {
     return String(value);
 }
 
-export type CodeOptions = {style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change> | false; detail?: DetailLevel; scheme?: 'light' | 'dark'};
+export type CodeOptions = {style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change> | false; detail?: DetailLevel; scheme?: 'light' | 'dark'; flat?: boolean};
 
 const round = (value: number, places: number) => Number(value.toFixed(places));
 
@@ -357,7 +367,7 @@ ${dark ? '      color-scheme="dark"\n' : ''}      :initial-view="{center: ${cent
     return `import {renderFirstView} from '@map-jr/map-jr-gl/server';
 
 ${declarations}const {html} = await renderFirstView({
-${lines([`style: ${toCode(options.style)}`, `center: ${center}`, `zoom: ${zoom}`, ...dark ? [`colorScheme: 'dark'`] : [], ...ssr, 'controls: []'])}
+${lines([`style: ${toCode(options.style)}`, `center: ${center}`, `zoom: ${zoom}`, ...dark ? [`colorScheme: 'dark'`] : [], ...ssr, ...options.flat ? ['terrain: null'] : [], 'controls: []'])}
 });
 `;
 }

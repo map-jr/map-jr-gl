@@ -163,6 +163,12 @@ function onMapView(view: {center: [number, number]; zoom: number}) {
 const width = ref(800);
 const height = ref(500);
 const tileZoomOffset = ref(0);
+// The first view without the 3D terrain of the style (`terrain: null`), while the map keeps it.
+const flat = ref(false);
+const hasTerrain = computed(() => {
+    const terrain = (styleJson.value as {terrain?: {exaggeration?: unknown}} | undefined)?.terrain;
+    return !!terrain && typeof terrain === 'object' && (terrain.exaggeration === undefined || Number(terrain.exaggeration) > 0);
+});
 const scheme = ref<'light' | 'dark'>('light');
 const sizes = [
     {label: 'Desktop', icon: 'i-lucide-monitor', width: 800, height: 500},
@@ -184,7 +190,7 @@ const changes = ref<Record<string, Change>>({});
 const merged = computed(() => withDetail(layers.value, changes.value, detail.value));
 const overrides = computed(() => overridesOf(layers.value, merged.value));
 const changedCount = computed(() => Object.keys(overrides.value).length);
-const anyChange = computed(() => changedCount.value > 0 || tileZoomOffset.value > 0 || ignored.value.size > 0);
+const anyChange = computed(() => changedCount.value > 0 || tileZoomOffset.value > 0 || flat.value || ignored.value.size > 0);
 // The changes of the visitor alone, without those that undo `map-jr:ssr` of the style.
 const ownOverrides = computed(() => ignored.value.size ? overridesOf(layers.value.map(layer => layer.ignored ? {...layer, ignored: undefined} : layer), merged.value) : overrides.value);
 const changeSummary = computed(() => {
@@ -194,6 +200,7 @@ const changeSummary = computed(() => {
     else if (ignored.value.size) parts.push(`map-jr:ssr ignored on ${ignored.value.size}`);
     if (own > 0) parts.push(`${own} ${own === 1 ? 'layer' : 'layers'}`);
     if (tileZoomOffset.value) parts.push(`tile zoom −${tileZoomOffset.value}`);
+    if (flat.value) parts.push('flat');
     return parts.length === 1 && own > 0 ? `${parts[0]} changed` : parts.join(' · ') || 'No changes yet';
 });
 
@@ -221,6 +228,7 @@ function resetAll() {
     ignored.value = new Set();
     detail.value = 'style';
     tileZoomOffset.value = 0;
+    flat.value = false;
 }
 function apply(list: Suggestion[]) {
     const all = {...changes.value};
@@ -244,7 +252,7 @@ const renderError = ref('');
 let server: typeof import('@map-jr/map-jr-gl/server') | undefined;
 // One render at a time: the page reads the warnings of a render from the console while it runs.
 let queue: Promise<unknown> = Promise.resolve();
-type RenderInput = {style: unknown; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; scheme: 'light' | 'dark'; overrides?: Record<string, Change>};
+type RenderInput = {style: unknown; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; scheme: 'light' | 'dark'; flat?: boolean; overrides?: Record<string, Change>};
 function render(options: RenderInput): Promise<Render> {
     const run = async () => {
         server ??= await import('@map-jr/map-jr-gl/server');
@@ -261,6 +269,7 @@ function render(options: RenderInput): Promise<Render> {
             const result = await server.renderFirstView({
                 style: options.style, center: options.center, zoom: options.zoom, width: options.width, height: options.height,
                 colorScheme: options.scheme, tileZoomOffset: options.tileZoomOffset, overrides: options.overrides, fetch: counted,
+                ...options.flat ? {terrain: null} : {},
                 // As the `ssr` prop of the Vue component renders it: the attribution in the look of the map, folded to a button up to
                 // 640 pixels, as the map folds it.
                 controls: [],
@@ -277,7 +286,7 @@ function render(options: RenderInput): Promise<Render> {
 }
 const viewOptions = (): RenderInput => ({
     style: styleInput.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value,
-    tileZoomOffset: tileZoomOffset.value, scheme: scheme.value,
+    tileZoomOffset: tileZoomOffset.value, scheme: scheme.value, flat: flat.value,
 });
 const withOverrides = (options: RenderInput, own: Record<string, Change>) => Object.keys(own).length ? {...options, overrides: own} : options;
 
@@ -286,6 +295,8 @@ const withOverrides = (options: RenderInput, own: Record<string, Change>) => Obj
 const levelSizes = ref<(number | undefined)[]>([]);
 // The size and the number of requests of the first view at each `tileZoomOffset`, with the other changes.
 const offsetSizes = ref<({gzip: number; requests: number} | undefined)[]>([]);
+// The first view with the 3D terrain of the style and flat (`terrain: null`), with the other changes.
+const terrainSizes = ref<({gzip: number; requests: number; ms: number} | undefined)[]>([]);
 
 // A newer request replaces an older one: after each `await`, the page checks that its request is still the newest.
 let renderRequest = 0;
@@ -298,12 +309,12 @@ async function renderAll(baseToo: boolean) {
         const options = viewOptions();
         if (baseToo || !base.value) {
             // The style as it is: no overrides, and the tiles of the zoom of the render.
-            const result = await render({...options, tileZoomOffset: 0});
+            const result = await render({...options, tileZoomOffset: 0, flat: false});
             if (request !== renderRequest) return;
             base.value = result;
         }
         const own = overrides.value;
-        const result = Object.keys(own).length || options.tileZoomOffset ? await render(withOverrides(options, own)) : base.value!;
+        const result = Object.keys(own).length || options.tileZoomOffset || options.flat ? await render(withOverrides(options, own)) : base.value!;
         if (request !== renderRequest) return;
         mine.value = result;
         moving.value = false;
@@ -323,7 +334,7 @@ async function measureLevels(request: number) {
     levelSizes.value = [...sizes];
     for (const [index, level] of detailLevels.entries()) {
         const own = overridesOf(layers.value, withDetail(layers.value, changes.value, level.id));
-        const known = level.id === detail.value ? mine.value : !Object.keys(own).length && !options.tileZoomOffset ? base.value : undefined;
+        const known = level.id === detail.value ? mine.value : !Object.keys(own).length && !options.tileZoomOffset && !options.flat ? base.value : undefined;
         const result = known ?? await render(withOverrides(options, own));
         if (request !== renderRequest) return;
         sizes[index] = result.gzip;
@@ -333,11 +344,21 @@ async function measureLevels(request: number) {
     offsetSizes.value = [...offsets];
     for (const [index, offset] of tileOffsets.entries()) {
         const own = overrides.value;
-        const known = offset === options.tileZoomOffset ? mine.value : !Object.keys(own).length && !offset ? base.value : undefined;
+        const known = offset === options.tileZoomOffset ? mine.value : !Object.keys(own).length && !offset && !options.flat ? base.value : undefined;
         const result = known ?? await render(withOverrides({...options, tileZoomOffset: offset}, own));
         if (request !== renderRequest) return;
         offsets[index] = {gzip: result.gzip, requests: result.requests};
         offsetSizes.value = [...offsets];
+    }
+    if (!hasTerrain.value) return;
+    const flats: ({gzip: number; requests: number; ms: number} | undefined)[] = [undefined, undefined];
+    terrainSizes.value = [...flats];
+    for (const [index, value] of [false, true].entries()) {
+        const own = overrides.value;
+        const result = (value === !!options.flat ? mine.value : undefined) ?? await render(withOverrides({...options, flat: value}, own));
+        if (request !== renderRequest) return;
+        flats[index] = {gzip: result.gzip, requests: result.requests, ms: result.ms};
+        terrainSizes.value = [...flats];
     }
 }
 const suggestedTiles = computed(() => suggestedOffset(offsetSizes.value.map(size => size?.gzip)));
@@ -354,14 +375,16 @@ const later = (baseToo: boolean) => {
     // The sizes of the levels and the offsets are for one view, one style and one set of changes.
     levelSizes.value = [];
     offsetSizes.value = [];
+    terrainSizes.value = [];
     timer = setTimeout(() => { const both = pendingBase; pendingBase = false; renderAll(both); }, 250);
 };
 // The style is not in this list: a new style loads first, and its layers start the render (the watch of `styleJson`).
 watch(() => [center.value[0], center.value[1], zoom.value, width.value, height.value, scheme.value], () => later(true));
-watch(tileZoomOffset, () => later(false));
+watch([tileZoomOffset, flat], () => later(false));
 // A link with "ignore=all" ignores `map-jr:ssr` of every layer of the style, which is known once the style loads.
 let ignoreAllOnLoad = false;
 watch(styleJson, () => {
+    if (styleJson.value && !hasTerrain.value) flat.value = false;
     if (ignoreAllOnLoad && styledIds.value.length) { ignoreAllOnLoad = false; ignored.value = new Set(styledIds.value); }
     base.value = mine.value = undefined;
     later(true);
@@ -470,9 +493,9 @@ async function checkEveryPlace() {
     for (const [index, place] of places.entries()) {
         const options = {...viewOptions(), center: [...place.center] as [number, number], zoom: place.zoom};
         try {
-            const before = await render({...options, tileZoomOffset: 0});
+            const before = await render({...options, tileZoomOffset: 0, flat: false});
             if (request !== surveyRequest) return;
-            const after = Object.keys(overrides.value).length || options.tileZoomOffset ? await render(withOverrides(options, overrides.value)) : before;
+            const after = Object.keys(overrides.value).length || options.tileZoomOffset || options.flat ? await render(withOverrides(options, overrides.value)) : before;
             if (request !== surveyRequest) return;
             survey.value[index] = {before: before.gzip, after: after.gzip};
         } catch (error) {
@@ -519,7 +542,7 @@ const codeOverrides = computed(() => {
     return ignoresAll.value && !Object.keys(ownOverrides.value).length ? false : overrides.value;
 });
 const code = computed(() => {
-    const options = {style: pasted.value ? 'https://example.com/your-style.json' : styleUrl.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value, tileZoomOffset: tileZoomOffset.value, overrides: codeOverrides.value, detail: detail.value, scheme: scheme.value};
+    const options = {style: pasted.value ? 'https://example.com/your-style.json' : styleUrl.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value, tileZoomOffset: tileZoomOffset.value, overrides: codeOverrides.value, detail: detail.value, scheme: scheme.value, flat: flat.value};
     if (form.value === 'style') {
         const entries = Object.entries(overrides.value);
         if (!entries.length) return '// No changes yet. Each changed layer gets "map-jr:ssr" in its metadata.';
@@ -582,6 +605,7 @@ async function writeAddress() {
     params.set('view', [zoom.value.toFixed(2), center.value[1].toFixed(5), center.value[0].toFixed(5)].join('/'));
     if (width.value !== 800 || height.value !== 500) params.set('size', `${width.value}x${height.value}`);
     if (tileZoomOffset.value) params.set('offset', String(tileZoomOffset.value));
+    if (flat.value) params.set('terrain', 'flat');
     if (scheme.value === 'dark') params.set('scheme', 'dark');
     if (detail.value !== 'style') params.set('detail', detail.value);
     if (Object.keys(changes.value).length) params.set('changes', await pack(JSON.stringify(changes.value)));
@@ -589,7 +613,7 @@ async function writeAddress() {
     else if (ignored.value.size) params.set('ignore', await pack(JSON.stringify([...ignored.value])));
     history.replaceState(history.state, '', '#' + params.toString().replace(/%2F/g, '/').replace(/%3A/g, ':'));
 }
-watch([styleUrl, center, zoom, width, height, tileZoomOffset, scheme, detail, changes, ignored], () => {
+watch([styleUrl, center, zoom, width, height, tileZoomOffset, flat, scheme, detail, changes, ignored], () => {
     clearTimeout(addressTimer);
     addressTimer = setTimeout(writeAddress, 600);
 }, {deep: true});
@@ -607,6 +631,7 @@ async function readAddress() {
     if (size) { width.value = Number(size[1]); height.value = Number(size[2]); }
     const offset = Number(params.get('offset'));
     if ([1, 2, 3].includes(offset)) tileZoomOffset.value = offset;
+    if (params.get('terrain') === 'flat') flat.value = true;
     if (params.get('scheme') === 'dark') scheme.value = 'dark';
     const level = detailLevels.find(item => item.id === params.get('detail'));
     if (level) detail.value = level.id;
@@ -871,6 +896,23 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <p class="mt-2 text-xs text-dimmed"><code>tileZoomOffset: {{ tileZoomOffset }}</code><template v-if="tileZoomOffset">: vector tiles {{ tileZoomOffset }} {{ tileZoomOffset === 1 ? 'level' : 'levels' }} below the zoom of the view, within the zooms of the source.</template><template v-else>: the tiles of the zoom of the view.</template></p>
+          <template v-if="hasTerrain">
+            <h3 class="mt-5 text-sm font-semibold text-highlighted">3D terrain</h3>
+            <p class="mb-3 text-xs text-muted">The style has 3D terrain. A flat first view loads no elevation tiles for it, and the map adds the terrain when it loads.</p>
+            <div class="grid grid-cols-2 gap-1" role="radiogroup" aria-label="3D terrain in the first view">
+              <button
+                v-for="(value, index) in [false, true]" :key="String(value)" type="button" role="radio" :aria-checked="flat === value"
+                class="rounded-sm border px-1 py-2 text-center transition-colors"
+                :class="flat === value ? 'border-primary bg-primary/10' : 'border-muted hover:border-accented'"
+                @click="flat = value"
+              >
+                <span class="block text-sm font-medium text-highlighted">{{ value ? 'Flat' : 'As styled' }}</span>
+                <span class="figure-text block text-xs text-muted">{{ terrainSizes[index] ? formatBytes(terrainSizes[index]!.gzip) : '…' }}</span>
+                <span class="figure-text block text-[11px] text-dimmed">{{ terrainSizes[index] ? `${terrainSizes[index]!.requests} requests · ${Math.round(terrainSizes[index]!.ms)} ms` : '' }}</span>
+              </button>
+            </div>
+            <p v-if="flat" class="mt-2 text-xs text-dimmed"><code>terrain: null</code> of <code>renderFirstView</code>. The <code>ssr</code> prop has no such option yet (#3569).</p>
+          </template>
         </div>
 
         <!-- 3. Layers -->
@@ -1054,6 +1096,7 @@ onBeforeUnmount(() => {
             <template v-else-if="form === 'server'"><code>renderFirstView</code> from <code>@map-jr/map-jr-gl/server</code>. Put <code>html</code> into the element of the map before the page script runs. With <code>controls: []</code>, the attribution has the look of the map, and the map takes it over when it loads.</template>
             <template v-else>For a style that you write: <code>map-jr:ssr</code> in the metadata of a layer has the same effect as <code>overrides</code>, and MapLibre GL JS ignores it.</template>
           </p>
+          <p v-if="flat && form === 'vue'" class="text-sm text-warning">The <code>ssr</code> prop has no option for a flat first view yet (#3569), so this code keeps the 3D terrain. The Server form has <code>terrain: null</code>.</p>
           <p v-if="pasted && form !== 'style'" class="text-sm text-warning">Your style was pasted, so the code has a placeholder URL. Replace <code>https://example.com/your-style.json</code> with the URL of your style, or pass the style object.</p>
           <pre class="max-h-[55vh] overflow-auto rounded-sm border border-muted bg-elevated p-3 text-xs"><code>{{ code }}</code></pre>
         </div>
