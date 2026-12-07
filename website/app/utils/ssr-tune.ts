@@ -21,20 +21,20 @@ export type LayerInfo = {
 };
 
 /** A kind of place and its view. The page renders each place at `zoom`, and the visitor can change the zoom. */
-export type Place = {id: string; label: string; kind: string; center: [number, number]; zoom: number};
+export type Place = {id: string; label: string; kind: string; icon: string; center: [number, number]; zoom: number};
 
 // The places cover the cases that make a first view large or small: dense streets, a coast with many islands,
 // mountains with contours and hillshade, farmland, and the small zooms where a style draws countries.
 export const places: Place[] = [
-    {id: 'city', label: 'Manhattan', kind: 'City center', center: [-74.0065, 40.7085], zoom: 14.3},
-    {id: 'old-town', label: 'Paris', kind: 'Old town', center: [2.3488, 48.8534], zoom: 15},
-    {id: 'suburb', label: 'Sugar Land', kind: 'Suburb', center: [-95.6349, 29.6197], zoom: 14},
-    {id: 'farmland', label: 'Central Iowa', kind: 'Farmland', center: [-93.62, 42.03], zoom: 11},
-    {id: 'coast', label: 'Stockholm archipelago', kind: 'Coast and islands', center: [18.55, 59.36], zoom: 10.5},
-    {id: 'mountains', label: 'Zermatt', kind: 'Mountains', center: [7.7491, 46.0207], zoom: 12},
-    {id: 'region', label: 'The Netherlands', kind: 'Region', center: [5.3, 52.2], zoom: 7},
-    {id: 'continent', label: 'Europe', kind: 'Continent', center: [10, 50], zoom: 3.5},
-    {id: 'world', label: 'World', kind: 'World', center: [0, 20], zoom: 1},
+    {id: 'city', icon: 'i-lucide-building-2', label: 'Manhattan', kind: 'City center', center: [-74.0065, 40.7085], zoom: 14.3},
+    {id: 'old-town', icon: 'i-lucide-landmark', label: 'Paris', kind: 'Old town', center: [2.3488, 48.8534], zoom: 15},
+    {id: 'suburb', icon: 'i-lucide-house', label: 'Sugar Land', kind: 'Suburb', center: [-95.6349, 29.6197], zoom: 14},
+    {id: 'farmland', icon: 'i-lucide-wheat', label: 'Central Iowa', kind: 'Farmland', center: [-93.62, 42.03], zoom: 11},
+    {id: 'coast', icon: 'i-lucide-waves', label: 'Stockholm archipelago', kind: 'Coast and islands', center: [18.55, 59.36], zoom: 10.5},
+    {id: 'mountains', icon: 'i-lucide-mountain-snow', label: 'Zermatt', kind: 'Mountains', center: [7.7491, 46.0207], zoom: 12},
+    {id: 'region', icon: 'i-lucide-map', label: 'The Netherlands', kind: 'Region', center: [5.3, 52.2], zoom: 7},
+    {id: 'continent', icon: 'i-lucide-earth', label: 'Europe', kind: 'Continent', center: [10, 50], zoom: 3.5},
+    {id: 'world', icon: 'i-lucide-globe', label: 'World', kind: 'World', center: [0, 20], zoom: 1},
 ];
 
 /** The zooms that the page offers as steps, with what a map shows at each. */
@@ -113,7 +113,9 @@ export function overridesOf(layers: LayerInfo[], changes: Record<string, Change>
             if (value === before || (key === 'hidden' && value === false && !before)) continue;
             (entry as Record<string, unknown>)[key] = value;
         }
-        if (Object.keys(entry).length) result[layer.id] = entry;
+        // A hidden layer needs no other change.
+        if (entry.hidden) result[layer.id] = {hidden: true};
+        else if (Object.keys(entry).length) result[layer.id] = entry;
     }
     return result;
 }
@@ -162,7 +164,7 @@ export const suggestionKinds = {
     'casing': {label: 'Casings and outlines', reason: 'A casing draws each road a second time under the road.'},
     'building': {label: 'Buildings', reason: 'Buildings are the largest part of a city view, and the map draws them a moment later.'},
     'minor-roads': {label: 'Small roads and paths', reason: 'Small roads and paths are dense in a city. The first view shows them from zoom 15.'},
-    'large': {label: 'Large layers in this view', reason: 'Each of these layers is a large share of the SVG in the current view.'},
+    'large': {label: 'Large label layers in this view', reason: 'Each of these label layers is a tenth or more of the SVG here. The first view leaves them out up to the next zoom.'},
 } as const;
 export type SuggestionKind = keyof typeof suggestionKinds;
 
@@ -205,21 +207,12 @@ export function suggest({layers, changes, bytes, share, warnings, zoom}: {
             if (minzoom < 15) result.push({layer: layer.id, kind: 'minor-roads', change: {minzoom: 15}, reason: suggestionKinds['minor-roads'].reason, bytes: zoom < 15 ? here : undefined});
             continue;
         }
-        // A layer with a large share of the SVG in the current view.
+        // A label layer with a large share of the SVG in the current view. (The level of detail makes fills and lines
+        // smaller; see `detailLevels`.)
         const part = share.get(layer.id) ?? 0;
-        if (part < 0.12) continue;
-        const percent = Math.round(part * 100);
-        if (layer.type === 'fill') {
-            const minSize = effective(layer, changes, 'minSize') as number | undefined ?? firstViewDefault('fill', 'minSize');
-            const simplify = effective(layer, changes, 'simplify') as number | undefined ?? firstViewDefault('fill', 'simplify');
-            if (minSize < 16 || simplify < 4) result.push({layer: layer.id, kind: 'large', change: {minSize: Math.max(minSize, 16), simplify: Math.max(simplify, 4)}, reason: `This layer is ${percent}% of the SVG here. Coarser shapes and no small areas make it smaller.`, bytes: here});
-        } else if (layer.type === 'line') {
-            const simplify = effective(layer, changes, 'simplify') as number | undefined ?? firstViewDefault('line', 'simplify');
-            if (simplify < 3) result.push({layer: layer.id, kind: 'large', change: {simplify: 3}, reason: `This layer is ${percent}% of the SVG here. Coarser lines make it smaller.`, bytes: here});
-        } else if (layer.type === 'symbol') {
-            const minzoom = effective(layer, changes, 'minzoom') as number | undefined ?? layer.minzoom ?? 0;
-            if (zoom >= minzoom) result.push({layer: layer.id, kind: 'large', change: {minzoom: Math.floor(zoom) + 1}, reason: `This layer is ${percent}% of the SVG here. The first view leaves it out up to this zoom.`, bytes: here});
-        }
+        if (part < 0.1 || (here ?? 0) < 8000 || layer.type !== 'symbol') continue;
+        const minzoom = effective(layer, changes, 'minzoom') as number | undefined ?? layer.minzoom ?? 0;
+        if (zoom >= minzoom) result.push({layer: layer.id, kind: 'large', change: {minzoom: Math.floor(zoom) + 1}, reason: suggestionKinds.large.reason, bytes: here});
     }
     return result;
 }
@@ -240,29 +233,78 @@ export function toCode(value: unknown, indent = ''): string {
     return String(value);
 }
 
-export type CodeOptions = {style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change>};
+export type CodeOptions = {style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change>; detail?: DetailLevel};
 
 const round = (value: number, places: number) => Number(value.toFixed(places));
 
+/** Strings as the code of an array, wrapped at about 90 columns. */
+function wrappedArray(items: string[], indent: string): string {
+    const lines: string[] = [];
+    let line = '';
+    for (const item of items.map(id => toCode(id))) {
+        if (line && line.length + item.length + 2 > 88 - indent.length) { lines.push(line); line = ''; }
+        line += (line ? ' ' : '') + item + ',';
+    }
+    if (line) lines.push(line);
+    return `[\n${lines.map(text => indent + '  ' + text).join('\n')}\n${indent}]`;
+}
+
+/**
+ * The overrides as code. The hidden layers are in an array `hidden`, and with a level of detail, the layers whose only
+ * change is the level are in two arrays, `fills` and `lines`. The object takes their entries from the arrays, so that
+ * the code stays short. The result is the code of the object and the declarations that it needs, or none.
+ */
+export function overridesCode(overrides: Record<string, Change>, detail: DetailLevel | undefined, indent: string): {value: string; declarations: string} {
+    const preset = detailLevels.find(level => level.id === detail);
+    const groups = [
+        {name: 'hidden', values: {hidden: true} as Change, ids: [] as string[], label: 'The layers that the first view leaves out.'},
+        ...preset?.fill ? [
+            {name: 'fills', values: preset.fill as Change, ids: [] as string[], label: `The fill layers that take the detail "${preset.label}".`},
+            {name: 'lines', values: preset.line as Change, ids: [] as string[], label: `The line layers that take the detail "${preset.label}".`},
+        ] : [],
+    ];
+    const equal = (a: Change, b: Change) => Object.keys(a).length === Object.keys(b).length && changeKeys.every(field => a[field] === b[field]);
+    const inner = indent + '  ';
+    const key = (name: string) => /^[A-Za-z_$][\w$]*$/.test(name) ? name : toCode(name);
+    const entries: string[] = [];
+    for (const [id, change] of Object.entries(overrides)) {
+        const group = groups.find(candidate => equal(change, candidate.values));
+        if (group) group.ids.push(id);
+        else entries.push(`${inner}${key(id)}: ${toCode(change)},`);
+    }
+    // A list of one or two layers is shorter as entries.
+    for (const group of groups) if (group.ids.length && group.ids.length < 3) { entries.unshift(...group.ids.map(id => `${inner}${key(id)}: ${toCode(group.values)},`)); group.ids = []; }
+    const used = groups.filter(group => group.ids.length);
+    const spread = used.map(group => `${inner}...Object.fromEntries(${group.name}.map(id => [id, ${toCode(group.values)}])),`);
+    const all = [...spread, ...entries];
+    const declarations = used.map(group => `// ${group.label}\nconst ${group.name} = ${wrappedArray(group.ids, '')};\n`).join('');
+    return {value: all.length ? `{\n${all.join('\n')}\n${indent}}` : '{}', declarations};
+}
+
 /** The code that the visitor copies, for the `ssr` prop of the Vue component and for `renderFirstView`. */
 export function codeOf(form: 'vue' | 'server', options: CodeOptions): string {
-    const center = [round(options.center[0], 5), round(options.center[1], 5)];
+    const center = toCode([round(options.center[0], 5), round(options.center[1], 5)]);
     const zoom = round(options.zoom, 2);
-    const ssr: Record<string, unknown> = {width: options.width, height: options.height};
-    if (options.tileZoomOffset) ssr.tileZoomOffset = options.tileZoomOffset;
-    if (Object.keys(options.overrides).length) ssr.overrides = options.overrides;
+    const hasOverrides = Object.keys(options.overrides).length > 0;
+    const {value, declarations} = overridesCode(options.overrides, options.detail, '  ');
+    const lines = (fields: string[]) => fields.map(field => `  ${field},`).join('\n');
+    const ssr = [`width: ${options.width}`, `height: ${options.height}`];
+    if (options.tileZoomOffset) ssr.push(`tileZoomOffset: ${options.tileZoomOffset}`);
+    if (hasOverrides) ssr.push(`overrides: ${value}`);
     if (form === 'vue') {
         return `<script setup>
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
-const ssr = ${toCode(ssr)};
+${declarations}const ssr = {
+${lines(ssr)}
+};
 </script>
 
 <template>
   <div style="height: ${options.height}px">
     <MapJr
       map-style="${options.style.replace(/"/g, '&quot;')}"
-      :initial-view="{center: ${toCode(center)}, zoom: ${zoom}}"
+      :initial-view="{center: ${center}, zoom: ${zoom}}"
       :ssr="ssr"
     />
   </div>
@@ -271,7 +313,9 @@ const ssr = ${toCode(ssr)};
     }
     return `import {renderFirstView} from '@map-jr/map-jr-gl/server';
 
-const {html} = await renderFirstView(${toCode({style: options.style, center, zoom, ...ssr})});
+${declarations}const {html} = await renderFirstView({
+${lines([`style: ${toCode(options.style)}`, `center: ${center}`, `zoom: ${zoom}`, ...ssr])}
+});
 `;
 }
 
@@ -289,6 +333,55 @@ export function styleWithChanges(style: unknown, overrides: Record<string, Chang
         layer.metadata = {...metadata, 'map-jr:ssr': {...(before && typeof before === 'object' ? before : {}), ...change}};
     }
     return copy;
+}
+
+/**
+ * The general levels of detail. A level sets `simplify` and `minSize` for every fill and line layer of the style. It
+ * never makes a layer more detailed than its `map-jr:ssr` in the style or the defaults of `renderFirstView`, and a
+ * change of one layer by the visitor takes the place of the level for that layer.
+ */
+export const detailLevels = [
+    {id: 'style', label: 'As styled', text: 'The defaults of the first view and the map-jr:ssr of the style.', fill: undefined, line: undefined},
+    {id: 'lighter', label: 'Lighter', text: 'Fills simplify 4, no areas under 16 px; lines simplify 3.', fill: {simplify: 4, minSize: 16}, line: {simplify: 3}},
+    {id: 'light', label: 'Light', text: 'Fills simplify 6, no areas under 40 px; lines simplify 4.', fill: {simplify: 6, minSize: 40}, line: {simplify: 4}},
+    {id: 'minimal', label: 'Minimal', text: 'Fills simplify 10, no areas under 100 px; lines simplify 6.', fill: {simplify: 10, minSize: 100}, line: {simplify: 6}},
+] as const;
+export type DetailLevel = typeof detailLevels[number]['id'];
+
+/** The changes of a level of detail merged with the changes of the visitor, which win for each key they set. */
+export function withDetail(layers: LayerInfo[], changes: Record<string, Change>, level: DetailLevel): Record<string, Change> {
+    const preset = detailLevels.find(item => item.id === level);
+    if (!preset?.fill) return changes;
+    const result: Record<string, Change> = {...changes};
+    for (const layer of layers) {
+        const values: Partial<Record<'simplify' | 'minSize', number>> | undefined = layer.type === 'fill' || layer.type === 'fill-extrusion' ? preset.fill : layer.type === 'line' ? preset.line : undefined;
+        if (!values) continue;
+        const entry: Change = {};
+        for (const key of ['simplify', 'minSize'] as const) {
+            const value = values[key];
+            if (value === undefined) continue;
+            const fromStyle = typeof layer.style[key] === 'number' ? layer.style[key] as number : firstViewDefault(layer.type, key);
+            if (value > fromStyle) entry[key] = value;
+        }
+        if (Object.keys(entry).length) result[layer.id] = {...entry, ...changes[layer.id]};
+    }
+    return result;
+}
+
+/**
+ * The level that the page suggests from the size of each level in a view (gzip, in the order of `detailLevels`): the
+ * lightest level that still saves at least 8% of the size of "As styled" against the level before it. The page never
+ * suggests "Minimal", which can leave out lakes and parks that a reader sees.
+ */
+export function suggestedLevel(sizes: (number | undefined)[]): DetailLevel | undefined {
+    const first = sizes[0];
+    if (!first || sizes.some(size => size === undefined)) return undefined;
+    let chosen: DetailLevel = 'style';
+    for (let index = 1; index < Math.min(sizes.length, 3); index++) {
+        if ((sizes[index - 1]! - sizes[index]!) / first < 0.08) break;
+        chosen = detailLevels[index]!.id;
+    }
+    return chosen;
 }
 
 /** The bytes of a text after gzip, as a server sends it. */
