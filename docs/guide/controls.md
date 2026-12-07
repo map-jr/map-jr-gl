@@ -278,7 +278,7 @@ map and the frames per second.
 - In the compat entry, each control is a class of MapLibre GL JS that `addControl` adds.
 - The map renders in a worker when the browser can render there, and on the main thread otherwise.
   [`renderer`](../reference/state.md#mapstate) of the state is `'worker'` or `'main'` once the map has loaded, and
-  `undefined` before. In the compat entry, `map.renderer` names the thread and is `undefined` before the map has chosen it. The
+  `undefined` before. In the compat entry, `map.renderer` names the thread, and is `undefined` until the map has chosen it. The
   [`stats`](../reference/events.md#mapevents) event reports the frames per second about once a second while the map
   renders. To choose the thread, set [`renderer`](../reference/description.md#renderer) of the description to `'auto'` (the
   default), `'worker'` or `'main'`. `'worker'` renders as `'auto'` does, and warns once when the map renders on the
