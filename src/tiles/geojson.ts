@@ -192,11 +192,13 @@ function importance(r: Float64Array, area: boolean): Float64Array {
     const stack = [0, n - 1];
     while (stack.length) {
         const last = stack.pop()!, first = stack.pop()!;
-        let max = -1, index = 0;
-        const ax = r[first * 2], ay = r[first * 2 + 1], bx = r[last * 2], by = r[last * 2 + 1];
+        let max = -1, index = 0, toMid = 0;
+        const ax = r[first * 2], ay = r[first * 2 + 1], bx = r[last * 2], by = r[last * 2 + 1], mid = (first + last) >> 1;
+        // A tie goes to the vertex nearest the middle, as in geojson-vt: else a straight line or a run of one point
+        // splits off one vertex at a time and takes quadratic time (#3662).
         for (let i = first + 1; i < last; i++) {
-            const d = segDist(r[i * 2], r[i * 2 + 1], ax, ay, bx, by);
-            if (d > max) { max = d; index = i; }
+            const d = segDist(r[i * 2], r[i * 2 + 1], ax, ay, bx, by), k = Math.abs(i - mid);
+            if (d > max || d === max && k < toMid) { max = d; index = i; toMid = k; }
         }
         if (index) { out[index] = max; stack.push(first, index, index, last); }
     }
