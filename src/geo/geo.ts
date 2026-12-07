@@ -1029,3 +1029,17 @@ export function turnInertia(samples: {t: number; x: number; y: number}[], now: n
     const speed = (d: number, max: number) => clamp(d * 300 / (now - from.t), -max, max), b = speed(last.x - from.x, 360), p = speed(last.y - from.y, 90);
     if (b || p) return {bearing: clamp(b * Math.abs(b) / 600, -179, 179), pitch: p * Math.abs(p) / 600, duration: Math.max(Math.abs(b), Math.abs(p)) * 10 / 3};
 }
+
+/**
+ * Keeps the camera at or above sea level, as `_raiseCameraByPitchAndZoom` of MapLibre GL JS does without terrain (#1851):
+ * a camera under altitude 0 (a pitch above 90, or a center below 0) rises to it over the same point, and the pitch and
+ * the zoom are solved again with the same center. MapLibre GL JS does this on every camera update, during a gesture or
+ * an animation too.
+ */
+export function aboveSeaLevel(tr: Transform) {
+    const ppm = tr.pixelsPerMetre, d = tr.cameraDistance, p = tr.pitch * Math.PI / 180;
+    if (d * Math.cos(p) / ppm + tr.elevation >= 0) return;
+    const across = d * Math.sin(p) / ppm, up = -tr.elevation;
+    tr.pitch = Math.atan2(across, up) * 180 / Math.PI;
+    tr.zoom = Math.max(tr.minZoom, tr.zoom + Math.log2(d / ppm / Math.hypot(across, up)));
+}
