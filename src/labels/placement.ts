@@ -961,9 +961,10 @@ export function* placing(
                 let behind = false;
                 if (tr.globeness) {
                     const n = 2 ** it.id.z, alongGround = l.angle !== null && !l.upright && !!l.path && !l.icon && l.flat;
-                    if ((behind = tr.globe!.hidden(tr, (it.id.x + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) && !alongGround) continue;
+                    if ((behind = tr.globe!.hidden(tr, (it.id.x + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n, 0, lift)) && !alongGround) continue;
                 }
-                if (tr.heightAt) { const n = 2 ** it.id.z; if (tr.occluded((it.id.x + it.id.w * n + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n)) continue; }
+                // (A label that `symbol-height-offset` lifts is tested at its lifted anchor, as in MapLibre GL JS (#3129).)
+                if (tr.heightAt) { const n = 2 ** it.id.z; if (tr.occluded((it.id.x + it.id.w * n + l.x / EXTENT) / n, (it.id.y + l.y / EXTENT) / n, lift)) continue; }
                 // (A size that is the same for the layer is found at the zoom of the map. A size for each feature is known at
                 // two levels only, and is mixed between them.)
                 // On a tilted map, labels and icons far from the camera are smaller and near ones are larger, by half of what

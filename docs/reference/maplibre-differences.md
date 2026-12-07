@@ -698,7 +698,6 @@ Properties:
 - `symbol-avoid-edges` has no effect, as in MapLibre GL JS 6.17, which does not read it. The development build of the main API warns one time for each layer that has it.
 - `fill-extrusion-layer-opacity` has no effect, as in MapLibre GL JS 6.20, which does not read it. The development build of the main API warns one time for each layer that has it. Use `fill-extrusion-opacity`.
 - The root property `centerAltitude` of a style has no effect, as in MapLibre GL JS 6.17, which does not read it. The development build of the main API warns one time for each map whose style has it.
-- A symbol that `symbol-height-offset` lifts above 3D terrain or the globe is hidden when the ground under its anchor is hidden (behind a hill or behind the horizon). MapLibre GL JS tests the lifted point, so it can show such a symbol above a hill.
 - The source property `volatile` has no effect, as in MapLibre GL JS 6.17, which does not read it. The development build of the main API warns one time for each source that has `volatile: true`.
 - The transition of a first icon halo. A symbol layer whose icons get a halo where they had none (`icon-halo-width` from 0, or a first `icon-halo-color`) shows it when the tiles are built again, with no transition, and nothing warns. Other paint transitions are available: see [Paint transitions](map.md#update).
 - `vertical-align` in `format` text in the server renderer. Its SVG (`renderToSVG`) draws each line in one size on one baseline.

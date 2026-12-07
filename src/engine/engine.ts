@@ -2381,8 +2381,9 @@ export class Engine {
             // comes every 250 ms only, and the fade takes 200 ms more: until then the label showed through the globe.) A label
             // that the placement marked `behind` (text on the ground along a line whose anchor was behind the horizon) is
             // drawn: `followLine` left out its glyphs behind the horizon (#2686).
-            if (globeness && !p.behind && tr.globe!.hidden(tr, (p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z)) continue;
-            const q = tr.projectTile(p.tile, p.src.x, p.src.y, liftOf(tr, p.tile, p.src), at);
+            const lift = liftOf(tr, p.tile, p.src);
+            if (globeness && !p.behind && tr.globe!.hidden(tr, (p.tile.x + p.src.x / EXTENT) / 2 ** p.tile.z, (p.tile.y + p.src.y / EXTENT) / 2 ** p.tile.z, 0, lift)) continue;
+            const q = tr.projectTile(p.tile, p.src.x, p.src.y, lift, at);
             // (An anchor that is too far away or beyond the horizon is not drawn in this frame, as at a placement (#924).
             // It keeps its state, as on the globe.)
             if (tooFar(tr, q[2], far)) continue;
