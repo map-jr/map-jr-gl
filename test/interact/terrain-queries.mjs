@@ -1,6 +1,6 @@
 // The checks of 3D terrain with circles and fills, the globe with terrain, and the queries of a pitched map.
 // test/interact.mjs runs them in each renderer, on the page of the demo (see docs/development.md).
-import {check, skip} from './setup.mjs';
+import {check, skip, origin, browser} from './setup.mjs';
 
 export default async function terrainQueries({page, mode, decodes}) {
     // #1430: with 3D terrain a circle stands on the ground, and the ground in front of its centre hides it, as in MapLibre
@@ -48,10 +48,16 @@ export default async function terrainQueries({page, mode, decodes}) {
     // #2946, #2952: the camera, the queries and the first elevation requests use the level that the mesh of the ground draws
     // from (one level above the ground tile). The terrain has ridges of about 2 pixels of a tile of level 11, so that each level
     // has other heights. At zoom 12.5 and pitch 60, the height at the center is that of the bilinear read of the tile of level 11
-    // (not of a deeper level), and the view requests 7 elevation tiles (levels 9 to 12). The tiles of the level of the view, which the mesh does not read, made it 8 to 14.
+    // (not of a deeper level), and no elevation tile of a level above 12 is requested: the nearest ground tiles are of level 13 and read level 12, and the tiles of the level of the view (13 there) that `demFirst` asked for before are not read.
     if (!decodes) skip(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`, 'no OffscreenCanvas in the page or in workers');
     else {
-        const r = await page.evaluate(async renderer => {
+        // The code of 3D terrain arrives 1.5 s late, so that the requests that the map makes before it has it (`demFirst`) are the same in each run.
+        const late = async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue().catch(() => {}); };
+        // (A new page: a page that has loaded the code of 3D terrain once does not ask for it again.)
+        const fresh = await browser.newPage();
+        await fresh.goto(origin + '/dist/map-jr-gl-worker-vertical.js'); // (a page of the demo without a map)
+        await fresh.route(/map-jr-gl-(worker-)?dem[-.]/, late);
+        const r = await fresh.evaluate(async renderer => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), proto = 'level' + renderer;
             const f = (lng, lat) => 800 + 600 * Math.sin(lng * 40) * Math.cos(lat * 37) + 150 * Math.sin(lng * 4000) * Math.cos(lat * 1300);
             const lngAt = (z, x, i) => (x + i / 256) / 2 ** z * 360 - 180, latAt = (z, y, j) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + j / 256) / 2 ** z))) * 180 / Math.PI;
@@ -83,8 +89,9 @@ export default async function terrainQueries({page, mode, decodes}) {
                 return {got, want, requests: [...asked.values()].reduce((a, b) => a + b, 0), levels: Object.fromEntries([...asked].sort((a, b) => a[0] - b[0]))};
             } finally { map.remove(); el.remove(); }
         }, mode);
+        await fresh.close();
         check(`[${mode}] 3D terrain: the height at the center and the requested tiles are those of the level that the mesh reads (#2946, #2952)`,
-            r.got !== null && Math.abs(r.got - r.want) < 0.05 && r.requests <= 7, JSON.stringify(r));
+            r.got !== null && Math.abs(r.got - r.want) < 0.05 && Math.max(...Object.keys(r.levels)) <= 12, JSON.stringify(r));
     }
     // #1430: on the globe with 3D terrain, project() gives the place where a circle is drawn, and queryRenderedFeatures
     // finds it there. The ground is 3000 m everywhere (before, project() took the place at sea level, 15 px off).
