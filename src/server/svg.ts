@@ -9,6 +9,7 @@ import {escapeXML, parseSVG, svgSize} from '../style/markers.ts';
 import {cleanSVG} from './clean-svg.ts';
 import {cutGlobe, disc, halo, horizonOf, onGlobe} from './horizon.ts';
 import {cssFamilies, splitFontKey} from '../style/resolve.ts';
+import {env, fvAttrs, fvFaces, fvWays, glyphWidth} from './fv-adjust.ts';
 import {type RGBA, IMAGE_OR, colorT, paintT, compileProp} from '../style/expr.ts';
 
 /** Tile coordinates are written at half resolution: sub-pixel accuracy at native zoom for roughly a third less markup. */
@@ -542,6 +543,8 @@ export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
 export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
     const defs: string[] = [], body: string[] = [];
+    // (#3688, exploration: the ways to draw the text of the first view as wide as the map; see fv-adjust.ts.)
+    const ways = fvWays(), fvRules = new Set<string>(), measure = !!env('MAP_JR_FV_MEASURE');
     const tiers = new Set<number>();
     // The images of a hillshade have alpha, so the triangles of its cells on 3D terrain and the globe cannot overlap as those of a
     // raster do: what two triangles draw twice is darker, and so was each edge of a cell (#3567). Edge to edge, the clip of each
@@ -754,7 +757,10 @@ export function svgParts(s: SVGScene): SVGParts {
                 };
                 const halo = src.haloWidth > 0 && src.halo[3] > 0
                     ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
-                const common = `font-size="${num(l.size)}"${list ? ` font-family="${escapeXML(`${list}, ${s.fontFamily}`)}"` : ''}${weight !== '400' ? ` font-weight="${weight}"` : ''}${style ? ` font-style="${style}"` : ''}` +
+                const faces = ways.has('face') && stack ? fvFaces([stack]) : undefined;
+                faces?.rules.forEach(r => fvRules.add(r));
+                const scoped = faces?.families.get(stack!) ?? (ways.has('stretch') || ways.has('sysui') ? 'system-ui' : '');
+                const common = `font-size="${num(l.size)}"${list ? ` font-family="${escapeXML(`${list}, ${scoped ? scoped + ', ' : ''}${s.fontFamily}`)}"` : ''}${stack ? fvAttrs(ways, stack, l.size) : ''}${weight !== '400' ? ` font-weight="${weight}"` : ''}${style ? ` font-style="${style}"` : ''}` +
                     `${src.spacing ? ` letter-spacing="${num(src.spacing * l.size)}"` : ''} fill="${hex(src.color)}"${alpha('fill-opacity', src.color[3] * (l.alpha ?? 1))}${halo}`;
                 // A blurred halo (`text-halo-blur`) is a blurred copy of the text in the halo color under the text, as the map draws it.
                 const blur = halo ? at(L?.p.haloBlur, src.haloBlur) : 0, start = body.length, tail = common.slice(common.indexOf('"', 11) + 1);
@@ -835,7 +841,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     // Rich text: the line takes the size of its largest section, and each section is a <tspan> with its own size, color and font.
                     const own = line.scale && line.scale !== 1 ? common.replace(/^font-size="[^"]*"/, `font-size="${num(l.size * line.scale)}"`) : common;
                     // A line of a right-to-left paragraph is written from right to left, as the map draws it (#3464).
-                    body.push(`<text x="${num(x)}" y="${num(y)}"${line.rtl ? ' direction="rtl"' : ''}${rot} ${own}>${sections(line)}</text>`);
+                    const gw = stack && !src.spacing && !shaped.images && !rich(line) ? glyphWidth(stack, line.text, l.size * (line.scale ?? 1)) : undefined;
+                    const tl = gw && (ways.has('tl-s') || ways.has('tl-g')) ? ` textLength="${num(gw)}"${ways.has('tl-g') ? ' lengthAdjust="spacingAndGlyphs"' : ''}` : '';
+                    body.push(`<text x="${num(x)}" y="${num(y)}"${line.rtl ? ' direction="rtl"' : ''}${rot}${tl}${measure && gw ? ` data-fvw="${num(gw)}" data-fvs="${escapeXML(stack!.split(',')[0])}"` : ''} ${own}>${sections(line)}</text>`);
                 });
                 soften();
             }
@@ -1361,6 +1369,7 @@ export function svgParts(s: SVGScene): SVGParts {
     const air = halo(tr, s.sky as Sky | undefined, s.light, 'atmosphere');
     if (air) { defs.push(air[0]); body.push(air[1]); }
 
+    if (fvRules.size) defs.push(`<style>${[...fvRules].join('')}</style>`);
     return {open: `<svg xmlns="http://www.w3.org/2000/svg" width="${tr.width}" height="${tr.height}" viewBox="0 0 ${tr.width} ${tr.height}" role="img" aria-label="${escapeXML(s.label ?? 'Map')}"${s.rootAttrs ? ' ' + s.rootAttrs : ''}>`, defs, body: body.join('')};
 }
 
