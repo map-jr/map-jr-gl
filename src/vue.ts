@@ -14,19 +14,13 @@ import type {SSROverrides} from './style/style.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import type {RenderedFeature} from './page/map.ts';
 import type {QueriedFeature} from './tiles/query.ts';
+import {plain} from './plain.ts';
 
 /** A description whose fields are the objects behind Vue's reactive objects (a reactive object cannot go to a worker). */
 function unwrapped(spec: MapDescription): MapDescription {
     const out: any = {};
     for (const k in spec) { const v = (spec as any)[k]; out[k] = isProxy(v) ? toRaw(v) : v; }
     return out;
-}
-
-/** A copy of a value without reactive objects. It reads each part, so Vue knows that the caller depends on each part. */
-function plain<T>(v: T): T {
-    if (Array.isArray(v)) return v.map(plain) as T;
-    if (v && typeof v === 'object') { const o: any = {}; for (const k in v) o[k] = plain(v[k]); return o; }
-    return v;
 }
 
 /**
