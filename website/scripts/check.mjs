@@ -624,19 +624,57 @@ try {
                 const closed = await height('.live-example > div:last-child');
                 check(`${engine}: recipe: at ${width} the editor has the height of the code`, editing === code && closed === code, `code ${code}, editor ${editing}, after closing ${closed}`);
                 // The variants differ in height, and a click on a tab keeps the tab bar where it was on the screen. The
-                // place is read after the map frame has taken the height of its new document.
+                // place is read when the map frame shows the map of the code that it runs and has the height of its
+                // document, and the page has drawn twice since: the page holds the tab bar when it draws, and a loaded
+                // machine can draw no frame for seconds (#1659).
                 const bar = small.locator('.live-example [role="tablist"]').first();
+                const drawn = async () => {
+                    const frame = small.frameLocator('.live-example iframe').first();
+                    await frame.locator('canvas').first().waitFor({state: 'attached', timeout: 30000});
+                    await until(async () => {
+                        const inner = await frame.locator('html').evaluate(element => Math.ceil(element.getBoundingClientRect().height));
+                        const own = await small.locator('.live-example iframe').first().evaluate(element => Math.round(element.getBoundingClientRect().height));
+                        return own === Math.max(100, Math.min(inner, 2000));
+                    });
+                    await small.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+                };
                 await bar.evaluate(element => scrollBy(0, element.getBoundingClientRect().top - 300));
                 const top = () => bar.evaluate(element => Math.round(element.getBoundingClientRect().top));
                 const start = await top();
                 const moves = [];
                 for (const tab of await bar.getByRole('tab').all()) {
                     await tab.click();
-                    await small.waitForTimeout(1500);
+                    await drawn();
                     const panel = await height('.live-example .code-variant:visible');
                     moves.push(`${(await tab.textContent()).trim()} ${panel} px, bar ${await top() - start}`);
                 }
                 check(`${engine}: recipe: at ${width} a click on a variant tab does not move the tab bar`, moves.every(move => move.endsWith('bar 0')), moves.join('; '));
+                // The map frame grows 120 px under its map more than 2 s after the click, as when the messages of its code
+                // come late, and then the page changes size after a scroll by a script (#1659).
+                const grow = (selector, size) => small.evaluate(async ({selector, size}) => {
+                    const extra = document.createElement('div');
+                    extra.style.height = `${size}px`;
+                    document.querySelector(selector).append(extra);
+                    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+                    return Math.round(scrollY);
+                }, {selector, size});
+                await bar.getByRole('tab').first().click();
+                await drawn();
+                const held = await top();
+                await small.waitForTimeout(2500);
+                await grow('.live-example .map-frame', 120);
+                const late = await top();
+                check(`${engine}: recipe: at ${width} the tab bar stays in place when the map frame grows 2.5 s after a click on a tab`, late === held, `${held} -> ${late}`);
+                // (The map frame runs the Map Jr code for Vue too, so this click changes no frame.)
+                await bar.getByRole('tab', {name: 'Vue', exact: true}).click();
+                await drawn();
+                const scrolled = await small.evaluate(async () => {
+                    scrollBy(0, -200);
+                    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+                    return Math.round(scrollY);
+                });
+                const after = await grow('main', 50);
+                check(`${engine}: recipe: at ${width} a scroll after a click on a tab is not undone when the page changes size`, after === scrolled, `${scrolled} -> ${after}`);
                 await sized.close();
             }
 
@@ -1188,9 +1226,12 @@ try {
                             if (box) rects[name] = [box.x, box.y, box.width, box.height];
                         }
                         // The scheme of the page and of the first paint (the controls layer that shows has the class of its scheme).
-                        const shown = first && [...first.querySelectorAll('.map-jr-ssr-layer')].find(element => element.getClientRects().length > 0);
+                        // The browser can draw a frame while it still parses the HTML of the first paint, before its controls
+                        // layers (#1516): that frame is "parsing" and shows only the picture of the first paint.
+                        const layers = first ? [...first.querySelectorAll('.map-jr-ssr-layer')] : [];
+                        const shown = layers.find(element => element.getClientRects().length > 0);
                         window.__frames.push({first: !!first, state: stage.dataset.mapState, live: live.length, rects, page: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
-                            paint: first ? (shown ? (shown.classList.contains('map-jr-dark') ? 'dark' : 'light') : 'none') : '',
+                            paint: first ? (shown ? (shown.classList.contains('map-jr-dark') ? 'dark' : 'light') : layers.length === 0 && document.readyState === 'loading' ? 'parsing' : 'none') : '',
                             uncovered: first ? live.filter(element => element !== first && !(z(first) > z(element) || (z(first) === z(element) && order(first, element)))).length : 0});
                         if (stage.dataset.mapState === 'idle' && window.__frames.length > 5 && !first) { window.__frames.done = true; return; }
                     }
@@ -1212,7 +1253,7 @@ try {
                 const frames = await page.evaluate(() => window.__frames ?? []);
                 const label = `home page at ${width} px in ${expect}${stored ? ` (stored, system ${system})` : ''}`;
                 // Every frame with the first paint has the scheme of the page, and the page has the expected scheme from the first frame.
-                const wrongScheme = frames.filter(frame => frame.page !== expect || (frame.first && frame.paint !== expect));
+                const wrongScheme = frames.filter(frame => frame.page !== expect || (frame.first && frame.paint !== expect && frame.paint !== 'parsing'));
                 check(`${label}: the first paint has the colors of the page in every frame`, frames.length > 5 && wrongScheme.length === 0,
                     `${frames.length} frames, ${wrongScheme.length} wrong (${[...new Set(wrongScheme.map(frame => `page ${frame.page}, paint ${frame.paint}`))].join('; ')})`);
                 // The page fetches the pictures of its scheme only. The inline picture of the light scheme is part of the HTML.
