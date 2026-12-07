@@ -1122,8 +1122,11 @@ export function svgParts(s: SVGScene): SVGParts {
                 const minSize = (L.ssr?.minSize ?? (fv && !line ? 8 : 0.8)) * unitsPerPx, tol = (L.ssr?.simplify ?? (fv ? line ? 2 : 3 : 0.6)) * unitsPerPx;
                 const P = tilt ? (pts: number[], close: boolean) => cut(tr, it.id, pts, close, undefined, hide) : undefined;
                 (globalThis as any).__h3636?.(L, it, b, unitsPerPx, minSize, tol, box);
-                // #3636: the method of the experiment, and the rings of each paint of the tile that it joins.
-                const M = (globalThis as any).__m3636 as string | undefined, J = M && fill && L.type === 'fill' && !P && !patterned && L.id.startsWith((globalThis as any).__l3636 ?? '') ? new Map<string, Ring[]>() : null;
+                // #3636 (experiment): the method that reduces the rings of a fill layer, by `globalThis.__m3636`: 'e' (the default
+                // of this branch, Visvalingam with the area (simplify / 2)²), 'main' (the reduction of main), 'a' (drop the shared
+                // edges), 'b' (reduce outward, one path), 'c' (union with polygon-clipping), 'd' (Douglas–Peucker, simplify / 2).
+                // `globalThis.__f3636` changes the factor of 'd' and 'e', and `globalThis.__l3636` limits it to layers whose id starts with it.
+                const M = ((globalThis as any).__m3636 ?? 'e') as string, J = M !== 'main' && fill && L.type === 'fill' && !P && !patterned && L.id.startsWith((globalThis as any).__l3636 ?? '') ? new Map<string, Ring[]>() : null;
                 // The pieces of a line with a gradient by their attributes, with the place in the gradient that orders them. The
                 // paths of each line are written (`gp`) before the next line, so that a line is drawn over the lines before it,
                 // as in the map.
@@ -1253,7 +1256,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 }
                 if (J) for (const [key, rings] of J) {
                     const w = (q: number[], ms: number, tl: number) => ringData(q, 0, q.length, 1, true, box, ms, tl);
-                    const fn = M === 'z' ? (r: Ring[], ms: number, tl: number, wr: typeof w) => r.map(x => wr(x.pts, ms, tl)).join('') : M === 'a' ? joinShared : M === 'b' ? outward : M === 'c' ? unionRings : M === 'e' ? (r: Ring[], ms: number, tl: number, wr: typeof w) => visvalingam(r, ms, tl, wr, (globalThis as any).__f3636 ?? 1) : (r: Ring[], ms: number, tl: number, wr: typeof w) => peucker(r, ms, tl, wr, (globalThis as any).__f3636 ?? 0.5);
+                    const fn = M === 'z' ? (r: Ring[], ms: number, tl: number, wr: typeof w) => r.map(x => wr(x.pts, ms, tl)).join('') : M === 'a' ? joinShared : M === 'b' ? outward : M === 'c' ? unionRings : M === 'e' ? (r: Ring[], ms: number, tl: number, wr: typeof w) => visvalingam(r, ms, tl, wr, (globalThis as any).__f3636 ?? 0.5) : (r: Ring[], ms: number, tl: number, wr: typeof w) => peucker(r, ms, tl, wr, (globalThis as any).__f3636 ?? 0.5);
                     groups.set(key, groups.get(key)! + fn(rings, minSize, tol, w));
                 }
                 if (!groups.size && !gp.length) continue;

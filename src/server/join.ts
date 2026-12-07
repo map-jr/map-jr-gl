@@ -109,7 +109,7 @@ export function peucker(rings: Ring[], minSize: number, tol: number, write: Writ
  * (e) Visvalingam–Whyatt: removes the vertex whose triangle with its neighbors has the smallest area, again and again,
  * while that area is under `(tol * f)²`. A spike is a thin triangle, so it goes before a corner of the outline.
  */
-export function visvalingam(rings: Ring[], minSize: number, tol: number, write: Write, f = 1): string {
+export function visvalingam(rings: Ring[], minSize: number, tol: number, write: Write, f = 0.5): string {
     let d = '';
     const lim = (tol * f) ** 2;
     for (const {pts} of rings) {
