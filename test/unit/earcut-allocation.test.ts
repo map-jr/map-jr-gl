@@ -1,7 +1,7 @@
 // The triangulation of polygons in `toGL` allocates little (#3407). earcut made an object for each vertex of each polygon
 // and a list of numbers for each call: 5.8 of the 8.8 MB that `toGL` allocated for the tile of the fixture. The patch
-// `patches/earcut.patch` reuses the objects and the list of triangles between calls. The test counts the bytes that the
-// sampling heap profiler of V8 sees in `toGL`, and checks that the buffers are the ones that earcut made without the patch
+// `patches/earcut.patch` reuses the objects and the list of triangles between calls. The test takes the bytes that the
+// sampling heap profiler of V8 sees in `toGL` and checks the share of them that earcut allocates (a number of bytes depends on the machine), and checks that the buffers are the ones that earcut made without the patch
 // (a hash that was taken on main before the patch).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,7 +34,7 @@ test('toGL: the buffers of the fills and extrusions of a tile are the ones of ma
     assert.equal(hash.digest('hex'), GOLDEN);
 });
 
-test('toGL: the triangulation of the polygons of a tile allocates less than 5 MB', async () => {
+test('toGL: the triangulation of the polygons of a tile allocates little (the share of earcut is under 10%)', async () => {
     const irs = Array.from({length: 20}, ir);
     for (let i = 0; i < 4; i++) toGL(ir());
     const session = new Session();
@@ -43,14 +43,15 @@ test('toGL: the triangulation of the polygons of a tile allocates less than 5 MB
     for (const x of irs) toGL(x);
     const {profile} = await session.post('HeapProfiler.stopSampling');
     session.disconnect();
-    let total = 0;
+    let total = 0, inEarcut = 0;
     const walk = (n: typeof profile.head, inside: boolean) => {
         inside ||= n.callFrame.functionName === 'toGL';
-        if (inside) total += n.selfSize;
+        if (inside) { total += n.selfSize; if (n.callFrame.url.includes('earcut')) inEarcut += n.selfSize; }
         for (const c of n.children) walk(c, inside);
     };
     walk(profile.head, false);
-    const mb = total / irs.length / 1e6;
-    // (8.8 MB before the patch and 2.9 MB after.)
-    assert.ok(mb < 5, `toGL allocates ${mb.toFixed(2)} MB for the tile`);
+    // (The share of the bytes that earcut itself allocates does not depend on the machine: 0.5% with the patch and 42% without
+    // it. A checkout whose `node_modules` was installed before the patch fails here and needs `pnpm install` (#3473).)
+    const share = inEarcut / total;
+    assert.ok(share < 0.1, `earcut allocates ${(share * 100).toFixed(1)}% of the ${(total / irs.length / 1e6).toFixed(2)} MB of toGL for the tile; is patches/earcut.patch applied? Run pnpm install.`);
 });
