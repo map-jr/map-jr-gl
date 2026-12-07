@@ -46,6 +46,7 @@ test('a property of such a name is one only when the feature has it', () => {
     assert.deepEqual(color(['case', ['==', ['get', 'toString'], null], '#00f', '#f00']), color('#00f'), '["get", "toString"] is null');
     assert.deepEqual(color(['case', ['has', 'toString', ['literal', {}]], '#f00', '#00f']), color('#00f'), 'the same for an object');
     assert.deepEqual(color(['case', ['has', 'k'], '#00f', '#f00']), color('#00f'), 'a property that the feature has is one');
+    assert.deepEqual(color(['case', ['==', ['global-state', 'constructor'], null], '#00f', '#f00']), color('#00f'), '["global-state", "constructor"] is null');
     const legacy = compileLayer({id: 'f', type: 'fill', source: 'g', filter: ['has', 'constructor']})!;
     assert.equal(legacy.filter!({zoom: 0, f: {type: 3, properties: {k: 'a'}}} as any), false, 'the filter ["has", "constructor"] of the old syntax is false');
 });

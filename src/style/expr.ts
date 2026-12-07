@@ -394,7 +394,7 @@ export function compileExpr(e: any, flags: Flags): Fn {
             const key = e[1];
             flags.zoom = true;
             const states = compiling;
-            return () => states.g[key] ?? null;
+            return () => own(states.g, key) ?? null;
         }
         case '==': case '!=': case '<': case '<=': case '>': case '>=': {
             const a = arg(1), b = arg(2), f = cmp[op];
