@@ -16,7 +16,7 @@ import type {DropdownMenuItem} from '@nuxt/ui';
 import {
     bytesByLayer, changeKeys, codeOf, detailLevels, effective, firstViewDefault, formatBytes, gzipBytes, layersOf,
     layersOfWarnings, overridesOf, places, presetStyles, styleWithChanges, suggest, suggestedLevel, suggestedOffset, suggestionKinds, tileOffsets,
-    withDetail, zoomSteps, ignoring, linkedImages, keysOf, type Change, type ChangeKey, type DetailLevel, type LayerInfo, type Suggestion, type SuggestionKind,
+    withDetail, zoomSteps, ignoring, ssrWithChange, linkedImages, keysOf, type Change, type ChangeKey, type DetailLevel, type LayerInfo, type Suggestion, type SuggestionKind,
 } from '~/utils/ssr-tune';
 
 useSeoMeta({title: 'Tune the first view', description: 'Tune the server render of a style: preview the first view, measure its size at many places and zooms, and copy the overrides to your map.'});
@@ -78,7 +78,7 @@ async function loadStyle() {
 }
 function useUrl(url: string) {
     const trimmed = url.trim();
-    if (!/^https?:\/\//i.test(trimmed)) { styleError.value = 'Enter the URL of a style that starts with https://.'; return false; }
+    if (!/^https?:\/\//i.test(trimmed)) { styleError.value = 'Enter the URL of a style that starts with https:// or http://.'; return false; }
     if (!pasted.value && trimmed === styleUrl.value) return true;
     pasted.value = undefined;
     styleUrl.value = trimmed;
@@ -565,7 +565,7 @@ const code = computed(() => {
     if (form.value === 'style') {
         const entries = Object.entries(overrides.value);
         if (!entries.length) return '// No changes yet. Each changed layer gets "map-jr:ssr" in its metadata.';
-        return `// The "metadata" of each changed layer of the style:\n${JSON.stringify(Object.fromEntries(entries.map(([id, change]) => [id, {metadata: {'map-jr:ssr': {...layers.value.find(layer => layer.id === id)?.style, ...change}}}])), null, 2)}`;
+        return `// The "metadata" of each changed layer of the style:\n${JSON.stringify(Object.fromEntries(entries.map(([id, change]) => [id, {metadata: {'map-jr:ssr': ssrWithChange(layers.value.find(layer => layer.id === id)?.style, change)}}])), null, 2)}`;
     }
     return codeOf(form.value, options);
 });
@@ -638,8 +638,12 @@ watch([styleUrl, center, zoom, width, height, tileZoomOffset, flat, embed, schem
     addressTimer = setTimeout(writeAddress, 600);
 }, {deep: true});
 
+const route = useRoute();
 async function readAddress() {
-    const params = new URLSearchParams(location.hash.slice(1));
+    // (The router has the hash of the address; `location.hash` is empty while the page hydrates. `route.hash` is decoded,
+    // so a style URL with "%26" would split at its "&": the page reads the hash of `route.fullPath`, which is not.)
+    const hashAt = route.fullPath.indexOf('#');
+    const params = new URLSearchParams(hashAt < 0 ? '' : route.fullPath.slice(hashAt + 1));
     const style = params.get('style');
     if (style && /^https?:\/\//i.test(style)) styleUrl.value = style.slice(0, 2000);
     const [z, lat, lng] = (params.get('view') ?? '').split('/').map(Number);

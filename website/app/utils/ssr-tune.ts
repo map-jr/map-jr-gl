@@ -215,7 +215,7 @@ export function layersOfWarnings(warnings: string[]): Map<string, Set<string>> {
 
 /** The kinds of suggestions. The page shows one group for each kind, with the reason once. */
 export const suggestionKinds = {
-    'not-drawn': {label: 'Layers that the server render does not draw', reason: 'The server render does not draw these layers (image patterns), and the map draws them a moment later. Hiding them also removes their warnings.'},
+    'not-drawn': {label: 'Layers that the server render does not draw', reason: 'The server render does not draw these layers (a line-pattern, a raster layer of a PMTiles archive, or a video or canvas source), and the map draws them a moment later. Hiding them also removes their warnings.'},
     'hillshade': {label: 'Hillshade', reason: 'The server shades the hillshade into images, which are often the largest part of a first view, and the map draws it a moment later.'},
     'extrusion': {label: '3D buildings', reason: 'The server render draws only the flat footprint of a 3D layer.'},
     'poi': {label: 'Points of interest', reason: 'Points of interest are many small icons and labels, and the map adds them a moment later.'},
@@ -388,6 +388,19 @@ ${lines([`style: ${toCode(options.style)}`, `center: ${center}`, `zoom: ${zoom}`
 }
 
 /**
+ * `map-jr:ssr` of a layer with a change: a key that the change sets replaces the key of `before`. A change that undoes
+ * a key of the style (see `withoutStyle`) leaves the key out: `hidden: false`, `filter: null`, and an empty `paint` or
+ * `layout`.
+ */
+export function ssrWithChange(before: unknown, change: Change): Record<string, unknown> {
+    const ssr: Record<string, unknown> = {...(before && typeof before === 'object' ? before : {}), ...change};
+    if (ssr.hidden === false) delete ssr.hidden;
+    if (ssr.filter === null) delete ssr.filter;
+    for (const key of ['paint', 'layout']) if (ssr[key] && typeof ssr[key] === 'object' && !Object.keys(ssr[key] as object).length) delete ssr[key];
+    return ssr;
+}
+
+/**
  * The style with each change in `metadata["map-jr:ssr"]` of its layer, for a style that the visitor writes. A key that
  * the change sets replaces the key of the style, and the other keys of `map-jr:ssr` stay.
  */
@@ -397,13 +410,7 @@ export function styleWithChanges(style: unknown, overrides: Record<string, Chang
         const change = layer.id ? overrides[layer.id] : undefined;
         if (!change) continue;
         const metadata = layer.metadata && typeof layer.metadata === 'object' ? layer.metadata : {};
-        const before = metadata['map-jr:ssr'];
-        const ssr: Record<string, unknown> = {...(before && typeof before === 'object' ? before : {}), ...change};
-        // A change that undoes a key of the style (see `withoutStyle`) leaves the key out of the style.
-        if (ssr.hidden === false) delete ssr.hidden;
-        if (ssr.filter === null) delete ssr.filter;
-        for (const key of ['paint', 'layout']) if (ssr[key] && typeof ssr[key] === 'object' && !Object.keys(ssr[key] as object).length) delete ssr[key];
-        layer.metadata = {...metadata, 'map-jr:ssr': ssr};
+        layer.metadata = {...metadata, 'map-jr:ssr': ssrWithChange(metadata['map-jr:ssr'], change)};
     }
     return copy;
 }
