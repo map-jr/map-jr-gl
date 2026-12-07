@@ -1266,7 +1266,7 @@ export class Map {
         // `elevation` gives the center its height, as `setCenterElevation` does (MapLibre GL JS applies it after the jump).
         const elevation = this.heldFrom(o.elevation);
         this.eased = undefined;
-        this.post({type: 'jump', center: o.center && toLngLat(o.center), zoom: o.zoom, bearing: o.bearing, pitch: o.pitch, roll: o.roll, padding, elevation, ...this.dragging && {gesture: true}});
+        this.post({type: 'jump', center: o.center && toLngLat(o.center), zoom: o.zoom, bearing: o.bearing, pitch: o.pitch, roll: o.roll, padding, elevation, ...this.dragging && {gesture: true}, ...this.applied && {applied: true}});
         this.jumped = this.seq;
         // (A drag goes on from the new camera, as in MapLibre GL JS: the ground that it held before does not put the camera back, #2140.)
         this.held = null;
@@ -1554,6 +1554,8 @@ export class Map {
     protected styleChanged() {}
     /** True when the engine changes the camera of each frame (`setTransformCameraUpdate` of the compat entry): the release of a drag then keeps the camera that the engine drew, #3154. */
     protected adjusted() { return false; }
+    /** True during a jump of the compat entry whose camera the function of `setTransformCameraUpdate` returned: the engine does not apply the function again (#3255). */
+    declare protected applied?: boolean;
     /** The buffer of a GeoJSON source that gives none, in pixels; `undefined` keeps the default of the tiles (16). */
     protected geojsonBuffer(): number | undefined { return undefined; }
     /** The `raster-fade-duration` of a raster layer that gives none, in ms: 0 here, so that a tile shows at once. */

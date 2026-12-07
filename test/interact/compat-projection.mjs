@@ -544,9 +544,45 @@ export default async function compatProjection({page, mode}) {
                 return {renderer: m.renderer, ends, bearing: m.getBearing(), lng: m.getCenter().lng};
             } finally { console.warn = warn; m.remove(); el.remove(); }
         }, mode).catch(e => ({error: String(e)}));
-        // (With the main renderer the engine applies the function once in the frame after the four jumps, so the
-        // bearing is 1 there; only the count of the events is checked.)
-        check(`[${mode}] maplibre-compat: jumps from a moveend listener with a function of setTransformCameraUpdate fire one moveend each, as in MapLibre GL JS (#3266)`,
-            r.ends === 4 && r.lng === 3 && (r.renderer !== 'worker' || r.bearing === 4), JSON.stringify(r));
+        check(`[${mode}] maplibre-compat: jumps from a moveend listener with a function of setTransformCameraUpdate fire one moveend each and turn the map once each, as in MapLibre GL JS (#3266, #3255)`,
+            r.ends === 4 && r.lng === 3 && r.bearing === 4, JSON.stringify(r));
+    }
+    // A function that turns the map on each call, in one drag and then in three jumps in one task, ends where MapLibre
+    // GL JS ends: the function changes the camera that the drag and each jump ask for. With the main renderer the engine
+    // went on from the camera that the function returned, so that the turns added up over the drag (a bearing of 9 to
+    // 13), and it applied the function once for the three jumps (#3255).
+    {
+        const run = async lib => {
+            await page.evaluate(async ({lib, renderer}) => {
+                const mod = await import(lib === 'ml' ? '/ml/maplibre-gl.mjs' : '/dist/map-jr-gl-maplibre-compat.dev.js');
+                if (lib === 'ml') mod.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:1000'}));
+                const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
+                await new Promise(r => m.once('load', r));
+                const warn = console.warn;
+                console.warn = () => {};
+                m.setTransformCameraUpdate(tr => ({bearing: tr.bearing + 1}));
+                window.__turns = {m, el, warn, end: new Promise(r => m.once('dragend', () => setTimeout(r, 500)))};
+            }, {lib, renderer: mode});
+            // (The drag pauses before the release, so that no inertia follows.)
+            await page.mouse.move(150, 50); await page.mouse.down();
+            await page.mouse.move(150, 100, {steps: 4}); await page.mouse.move(150, 150, {steps: 4});
+            await page.waitForTimeout(300); await page.mouse.up();
+            return page.evaluate(async () => {
+                const {m, el, warn, end} = window.__turns, out = {renderer: m.renderer};
+                try {
+                    await Promise.race([end, new Promise(r => setTimeout(r, 3000))]);
+                    out.dragged = m.getBearing(); out.lat = m.getCenter().lat;
+                    m.jumpTo({center: [1, 1]}); m.jumpTo({center: [2, 2]}); m.jumpTo({center: [3, 3]});
+                    await new Promise(r => setTimeout(r, 500));
+                    // (The turn of the jumps alone: the drag ends at another bearing in each library.)
+                    out.jumped = m.getBearing() - out.dragged;
+                } finally { console.warn = warn; m.remove(); el.remove(); delete window.__turns; }
+                return out;
+            });
+        };
+        const ours = await run('ours').catch(e => ({error: String(e)})), ml = await run('ml').catch(e => ({error: String(e)}));
+        check(`[${mode}] maplibre-compat: a function of setTransformCameraUpdate that turns the map turns it as in MapLibre GL JS over one drag (within 1 degree) and three jumps (#3255)`,
+            Math.abs(ours.dragged - ml.dragged) <= 1 && ours.lat > 1 && Math.abs(ours.jumped - ml.jumped) < 1e-9, JSON.stringify({ours, ml}));
     }
 }

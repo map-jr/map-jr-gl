@@ -40,7 +40,7 @@ export interface EngineOptions extends CameraOptions {
 export interface FeatureQuery { radius: number; zoom?: number; sources?: string[]; sourceLayers?: string[]; filter?: unknown; geometry?: boolean }
 export type Command =
     | {type: 'resize'; width: number; height: number; dpr: number}
-    | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean} & CameraOptions)
+    | ({type: 'jump'; /** The vertical field of view in radians. */ fov?: number; /** The jump is a step of a gesture, which keeps the pitch and the zoom that it edits over 3D terrain. */ gesture?: boolean; /** The function of `cameraUpdate` was applied to the camera of the jump already (#3255). */ applied?: boolean} & CameraOptions)
     | ({type: 'ease'; duration: number; around?: [number, number]; easing?: number[]; fly?: number[]; /** The zoom to add to the zoom that the engine has when it starts the ease (the inertia of a pinch, #2812). It replaces `zoom`. */ zoomBy?: number} & CameraOptions)
     /** Moves the map by a screen distance. With `x`, `y` (where the pointer now is) the ground first grabbed stays under the pointer, tilt, terrain and all. */
     | {type: 'pan'; dx: number; dy: number; x?: number; y?: number}
@@ -102,8 +102,13 @@ export type Command =
     /** The compat entry, with the engine on the main thread: the answer gives the context, the texture and the place of a runtime image (#2784). */
     | {type: 'glImages'; id: number}
     | {type: 'bound'; id: number; fn: ((tr: Transform) => void) | null}
-    /** A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread only). */
-    | {type: 'cameraUpdate'; fn: ((tr: Transform) => void) | null};
+    /**
+     * A function that changes the camera before each frame (`setTransformCameraUpdate` of the compat entry; main thread
+     * only). As in MapLibre GL JS, a change of the camera of a movement goes on from the camera that the function was given,
+     * not from the one that it returned (#3255): the engine calls it with `restore` before such a change, and it puts back
+     * the camera that it was given when the camera is still the one that it returned.
+     */
+    | {type: 'cameraUpdate'; fn: ((tr: Transform, restore?: boolean) => void) | null};
 export type EngineEvent =
     | {type: 'camera'; lng: number; lat: number; zoom: number; bearing: number; pitch: number; roll: number; /** Ground height at the center with 3D terrain, else 0. */ elevation: number; exaggeration: number; /** The level of the elevation tiles that the camera heights read (see `demZoom`). */ dem: number; groundRange?: [number, number]; padding: [number, number, number, number]; moving: boolean;
         /** During a drag: the ground that it grabbed, and the number of the command that grabbed it (#38). */
@@ -1123,6 +1128,7 @@ export class Engine {
         // about a state from before its last command.)
         const seq = (c as {seq?: number}).seq;
         if (seq) this.seq = seq;
+        if (c.type === 'pan' || c.type === 'zoom' || c.type === 'wheel' || c.type === 'rotate' || c.type === 'fling' || c.type === 'ease' || c.type === 'jump' && !c.applied) this.cameraUpdate?.(tr, true);
         switch (c.type) {
             case 'resize':
                 if (sameSize) {
@@ -1148,6 +1154,7 @@ export class Engine {
                 // (A turn or a tilt by a call is not a gesture: over 3D terrain the camera solves the pitch and the zoom again, as in MapLibre GL JS, #1486.)
                 if (!c.gesture && (c.bearing !== undefined || c.pitch !== undefined)) this.lastTilt = `${tr.bearing},${tr.pitch}`;
                 if (c.elevation !== undefined && (this.heldElevation = c.elevation) === null) this.centreGiven = true;
+                if (c.applied) this.cameraUpdated = [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding];
                 break;
             case 'ease': {
                 this.stop();
@@ -1946,7 +1953,7 @@ export class Engine {
 
     private stats = {since: 0, frames: 0, cpu: 0};
 
-    private cameraUpdate: ((tr: Transform) => void) | null = null;
+    private cameraUpdate: ((tr: Transform, restore?: boolean) => void) | null = null;
     /** The camera after the last call of `cameraUpdate`: as in MapLibre GL JS, the function runs only when the camera changed, so that a map whose function always changes the camera still goes idle (#1970). */
     private cameraUpdated?: number[];
     private frame(now: number) {
@@ -1981,11 +1988,14 @@ export class Engine {
         this.lastTime = frozen ?? now;
         this.frameTime = began;
         if (tr.zoom !== this.zoomSeen) { if (!Number.isNaN(this.zoomSeen)) this.zoomMovedAt = began; this.zoomSeen = tr.zoom; }
+        // (The glide after a drag goes on from the camera that the drag asked for; an ease and the zoom of a wheel set the camera.)
+        if (this.fling) this.cameraUpdate?.(tr, true);
         const cameraAnimating = this.animate(frozen ?? now), animating = cameraAnimating;
         // (As in MapLibre GL JS, the camera that the function returns is the one that the frame draws, #1711.)
         const cameraNow = () => [tr.lng, tr.lat, tr.zoom, tr.bearing, tr.pitch, tr.roll, tr.elevation, ...tr.padding];
-        if (this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === cameraNow()[i])) {
-            try { this.cameraUpdate(tr); } catch (e) { this.emit({type: 'error', message: String((e as Error)?.message ?? e)}); }
+        const asked = !!this.cameraUpdate && !this.cameraUpdated?.every((v, i) => v === cameraNow()[i]);
+        if (asked) {
+            try { this.cameraUpdate!(tr); } catch (e) { this.emit({type: 'error', message: String((e as Error)?.message ?? e)}); }
             this.cameraUpdated = cameraNow();
         }
         this.flushUploads(this.wentIdle && (cameraAnimating || began - this.cameraMovedAt < 200));
@@ -2458,7 +2468,9 @@ export class Engine {
             // terrain around a camera in the wrong place; #2589.)
             terrain: ground ? {exaggeration: unplaced ? 0 : this.exaggeration, tiles: ground, dem: this.demRef, code: this.terrainCode!, noSkirt: this.noSkirt} : undefined});
 
-        if (cameraChanged || animating !== this.moving) {
+        // (A camera that the function of `cameraUpdate` was given is a move also when the function returned the camera
+        // of the last frame, as in MapLibre GL JS: a controlled react-map-gl map learns of the move from it, #3605.)
+        if (cameraChanged || asked || animating !== this.moving) {
             this.lastCamera = camera;
             this.moving = animating;
             this.emit({type: 'camera', lng: tr.lng, lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll, elevation: tr.elevation, exaggeration: this.exaggeration, dem: terrain ? this.demZoom(this.style.sources[terrain.source]) : 0, groundRange: tr.groundRange, padding: tr.padding, moving: animating, seq: this.seq,
