@@ -7,6 +7,7 @@ import {compileLayer} from '../../src/style/style.ts';
 import {buildTile, packLabels, toGL, unpackLabels} from '../../src/tiles/tile.ts';
 import {prepareGeoJSON, sliceGeoJSON} from '../../src/tiles/geojson.ts';
 import {resolveStyle} from '../../src/style/resolve.ts';
+import {VARIANT, variantName} from '../../src/style/markers.ts';
 
 const names = ['__proto__', 'constructor', 'toString'];
 const data = sliceGeoJSON(prepareGeoJSON({type: 'Feature', properties: {k: 'a'}, geometry: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}} as any), 0, 0, 0);
@@ -56,4 +57,10 @@ test('the resolved style has a source "__proto__" and no source "constructor" th
     assert.deepEqual(Object.keys(style.sources), ['__proto__']);
     assert.equal(style.sources.__proto__.type, 'geojson');
     assert.equal(style.sources.constructor, undefined);
+});
+
+test('a slot of an image template named "constructor" takes the property only when the feature has it', () => {
+    const templates = {pin: ['constructor', 'toString']};
+    assert.equal(variantName('pin', templates, {}), ['pin', '', ''].join(VARIANT));
+    assert.equal(variantName('pin', templates, JSON.parse('{"constructor": "red"}')), ['pin', 'red', ''].join(VARIANT));
 });
