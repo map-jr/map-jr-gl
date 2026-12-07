@@ -100,7 +100,8 @@ test('server render: the pieces of a line of round caps and joins are one line a
 });
 
 test('server render: two equal lines, a line and its reverse, and a line that goes back part of the way are all drawn (#3660)', async () => {
-    // (Lines of 3 pixels: the reduction of `simplify` drops the tip where a joined line turns back.)
+    // (Lines of 3 pixels: the reduction of `simplify` drops the tip where a joined line turns back. A layer of round caps and
+    // joins allows any turn, so the rule of 90° of `joinLines` alone keeps these lines apart.)
     const at = (pts: number[][]) => pts.map(([x, y]) => [(20 + x) * px, -(20 + y) * px]);
     const street = at([[0, 0], [30, 5], [60, 0], [90, 8], [120, 0]]);
     /** The sum of the lengths of the lines of the layer in path units (`h` only: the lines below are level). */
