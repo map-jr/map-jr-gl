@@ -3,14 +3,21 @@
 import http from 'node:http';
 import path from 'node:path';
 import {readFileSync} from 'node:fs';
+import {PNG} from 'pngjs';
 import {launch} from './launch.mjs';
+import {watchdog} from './watchdog.mjs';
 import makeStyle from '../demo/style.mjs';
 import {renderElement, renderFirstView, renderToSVG} from '../dist/server.js';
 import {navigation, scale, fullscreen, geolocate, globe, terrain, colorScheme} from '../dist/controls.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 let failed = 0;
-const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) failed++; };
+let finished = () => {};
+const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name} ${detail}`); if (!ok) failed++; finished(name); };
+// The pixels of a screenshot, decoded here and not in the page: in Firefox a `page.evaluate` that awaits never settles in a
+// page whose scripts are off (javaScriptEnabled: false), and the suite waited for it for hours (#3230). `at(x, y)` is [r, g, b, a].
+const pixels = shot => { const {width, height, data} = PNG.sync.read(shot); return {width, height, data, at: (x, y) => [...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]}; };
+const hex = ([r, g, b]) => [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
 
 // The fetch is tried three times, 2 s apart: the server sometimes resets a connection, and one reset must not fail CI.
 async function fetchJSON(url, tries = 3) {
@@ -147,6 +154,7 @@ const server = http.createServer((req, res) => {
     } catch { res.writeHead(404); res.end(); }
 }).listen(0);
 const origin = `http://localhost:${server.address().port}`, browser = await launch();
+finished = watchdog(browser, message => { console.log(`FAIL  ${message}`); failed++; });
 const open = async (p, options = {}) => {
     const page = await browser.newPage({viewport: {width: 900, height: 700}, ...options});
     page.errors = []; page.warnings = [];
@@ -323,22 +331,12 @@ try {
   window.ready = true;
 </script>`;
     const masks = async page => {
-        const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).toString('base64');
-        return page.evaluate(async shot => {
-            const img = new Image();
-            img.src = 'data:image/png;base64,' + shot;
-            await img.decode();
-            const c = document.createElement('canvas');
-            c.width = img.width; c.height = img.height;
-            const g = c.getContext('2d');
-            g.drawImage(img, 0, 0);
-            const px = g.getImageData(0, 0, c.width, c.height).data, red = [], navy = [];
-            for (let i = 0; i < px.length; i += 4) {
-                if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) red.push(i / 4);
-                if (Math.abs(px[i] - 0x12) < 20 && Math.abs(px[i + 1] - 0x34) < 20 && Math.abs(px[i + 2] - 0x56) < 20) navy.push(i / 4);
-            }
-            return {red, navy};
-        }, shot);
+        const px = pixels(await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).data, red = [], navy = [];
+        for (let i = 0; i < px.length; i += 4) {
+            if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) red.push(i / 4);
+            if (Math.abs(px[i] - 0x12) < 20 && Math.abs(px[i + 1] - 0x34) < 20 && Math.abs(px[i + 2] - 0x56) < 20) navy.push(i / 4);
+        }
+        return {red, navy};
     };
     page = await open('/tilt', {javaScriptEnabled: false});
     const firstTilt = await masks(page);
@@ -373,23 +371,13 @@ try {
   window.ready = true;
 </script>`;
         const shapes = async page => {
-            const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).toString('base64');
-            return page.evaluate(async shot => {
-                const img = new Image();
-                img.src = 'data:image/png;base64,' + shot;
-                await img.decode();
-                const c = document.createElement('canvas');
-                c.width = img.width; c.height = img.height;
-                const g = c.getContext('2d');
-                g.drawImage(img, 0, 0);
-                const px = g.getImageData(0, 0, c.width, c.height).data, out = {long: [], dashed: [], ground: []};
-                for (let i = 0; i < px.length; i += 4) {
-                    if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) out.long.push(i / 4);
-                    if (px[i] < 60 && px[i + 1] > 150 && px[i + 2] < 60) out.dashed.push(i / 4);
-                    if (Math.abs(px[i] - 0x12) < 20 && Math.abs(px[i + 1] - 0x34) < 20 && Math.abs(px[i + 2] - 0x56) < 20) out.ground.push(i / 4);
-                }
-                return out;
-            }, shot);
+            const px = pixels(await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).data, out = {long: [], dashed: [], ground: []};
+            for (let i = 0; i < px.length; i += 4) {
+                if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) out.long.push(i / 4);
+                if (px[i] < 60 && px[i + 1] > 150 && px[i + 2] < 60) out.dashed.push(i / 4);
+                if (Math.abs(px[i] - 0x12) < 20 && Math.abs(px[i + 1] - 0x34) < 20 && Math.abs(px[i + 2] - 0x56) < 20) out.ground.push(i / 4);
+            }
+            return out;
         };
         page = await open('/tilt-shapes', {javaScriptEnabled: false});
         const first = await shapes(page);
@@ -422,21 +410,11 @@ try {
         for (const [zoom, bearing] of [[4, 0], [4, 30], [15, 0], [15, 30]]) {
             pages['/raster-tilt'] = `<div style="position:relative;width:600px;height:400px">${(await renderFirstView({style: rasterStyle, center: [-74.0065, 40.7085], zoom, bearing, pitch: 60, width: 600, height: 400, attribution: false, inlineImages: true, fetch: async () => new Response(green, {headers: {'content-type': 'image/png'}})})).html}</div>`;
             page = await open('/raster-tilt', {javaScriptEnabled: false});
-            const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).toString('base64');
+            const px = pixels(await page.screenshot({clip: {x: 0, y: 0, width: 600, height: 400}})).data;
             // The pixels that are not the green of the tiles (the view at pitch 60 shows no sky, so the raster covers all of it).
-            gaps[`z${zoom}b${bearing}`] = await page.evaluate(async shot => {
-                const img = new Image();
-                img.src = 'data:image/png;base64,' + shot;
-                await img.decode();
-                const c = document.createElement('canvas');
-                c.width = img.width; c.height = img.height;
-                const g = c.getContext('2d');
-                g.drawImage(img, 0, 0);
-                const px = g.getImageData(0, 0, c.width, c.height).data;
-                let n = 0;
-                for (let i = 0; i < px.length; i += 4) if (!(px[i] < 20 && px[i + 1] > 180 && px[i + 2] < 20)) n++;
-                return n;
-            }, shot);
+            let n = 0;
+            for (let i = 0; i < px.length; i += 4) if (!(px[i] < 20 && px[i + 1] > 180 && px[i + 2] < 20)) n++;
+            gaps[`z${zoom}b${bearing}`] = n;
             if (page.errors.length) gaps.errors = page.errors;
             await page.close();
         }
@@ -455,19 +433,10 @@ try {
             layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'bar', 'icon-rotate': 90}}]};
         pages['/rotate'] = `<div style="position:relative;width:200px;height:200px">${(await renderFirstView({style: barStyle, center: [0, 0], zoom: 2, width: 200, height: 200, attribution: false, inlineImages: true, fetch: spriteFetch})).html}</div>`;
         page = await open('/rotate', {javaScriptEnabled: false});
-        const shot = (await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 200}})).toString('base64');
+        const {at} = pixels(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 200}}));
         // Red at 12 pixels right and left of the center, where the turned bar lies, and white at 12 pixels above and below it.
-        const px = await page.evaluate(async shot => {
-            const img = new Image();
-            img.src = 'data:image/png;base64,' + shot;
-            await img.decode();
-            const c = document.createElement('canvas');
-            c.width = img.width; c.height = img.height;
-            const g = c.getContext('2d');
-            g.drawImage(img, 0, 0);
-            const red = (x, y) => { const [r, gr, b] = g.getImageData(x, y, 1, 1).data; return r > 200 && gr < 60 && b < 60; };
-            return {right: red(112, 100), left: red(88, 100), above: red(100, 88), below: red(100, 112)};
-        }, shot);
+        const red = (x, y) => { const [r, gr, b] = at(x, y); return r > 200 && gr < 60 && b < 60; };
+        const px = {right: red(112, 100), left: red(88, 100), above: red(100, 88), below: red(100, 112)};
         check('browser: the first view draws a sprite icon of icon-rotate 90 turned (#3251)', px.right && px.left && !px.above && !px.below && !page.errors.length, JSON.stringify({...px, errors: page.errors}));
         await page.close();
     }
@@ -487,19 +456,10 @@ try {
             const p = await browser.newPage({viewport: {width: 700, height: 500}, colorScheme: scheme, javaScriptEnabled: false});
             // (The page of the third and the sixth view is dark by its class, whatever the scheme of the browser is.)
             await p.setContent(`<body style="margin:0">${views.map((v, i) => `<div ${i % 3 === 2 ? 'class="night" ' : ''}style="position:absolute;left:${i * 100}px;top:0;width:100px;height:100px">${v}</div>`).join('')}</body>`);
-            const shot = (await p.screenshot()).toString('base64');
-            seen[scheme] = await p.evaluate(async shot => {
-                const img = new Image();
-                img.src = 'data:image/png;base64,' + shot;
-                await img.decode();
-                const c = document.createElement('canvas');
-                c.width = img.width; c.height = img.height;
-                const g = c.getContext('2d');
-                g.drawImage(img, 0, 0);
-                // The center of each view is land, and its corner is background.
-                const at = (x, y) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
-                return [...document.body.children].map((el, i) => at(i * 100 + 50, 50) + ' ' + at(i * 100 + 3, 3) + ' ' + el.querySelectorAll('svg').length);
-            }, shot);
+            const {at} = pixels(await p.screenshot());
+            // The center of each view is land, and its corner is background.
+            const svgs = await p.evaluate(() => [...document.body.children].map(el => el.querySelectorAll('svg').length));
+            seen[scheme] = svgs.map((n, i) => hex(at(i * 100 + 50, 50)) + ' ' + hex(at(i * 100 + 3, 3)) + ' ' + n);
             await p.close();
         }
         const light = '00cc00 f0f0f0 1', dark = '003300 101010 1';
@@ -545,15 +505,7 @@ try {
             {width: 300, height: 200, attributes: {style: 'width:300px;height:200px'}});
         const written = darkPage.slice(0, darkPage.indexOf('>'));
         let p = await open('/ssrdark', {colorScheme: 'light', javaScriptEnabled: false});
-        const shot = (await p.screenshot({clip: {x: 150, y: 100, width: 1, height: 1}})).toString('base64');
-        const first = await p.evaluate(async shot => {
-            const img = new Image();
-            img.src = 'data:image/png;base64,' + shot;
-            await img.decode();
-            const g = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d');
-            g.drawImage(img, 0, 0);
-            return [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, '0')).join('');
-        }, shot);
+        const first = hex(pixels(await p.screenshot({clip: {x: 150, y: 100, width: 1, height: 1}})).at(0, 0));
         await p.close();
         p = await open('/ssrdark', {colorScheme: 'light'});
         await p.waitForFunction(() => document.querySelector('map-jr').map?.state.get().idle && !document.querySelector('[data-map-jr-ssr]') && window.frames.some(f => f !== 'empty'), null, {timeout: 60000}).catch(() => {});
