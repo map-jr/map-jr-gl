@@ -121,11 +121,6 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ## What is different
 
-### `setNow` and the clock of the map
-
-- **MapLibre GL JS:** `setNow(ms)` freezes the clock of the map, so each frame is deterministic, and `now()` and `isTimeFrozen()` follow it.
-- **This library:** `@map-jr/map-jr-gl/maplibre-compat` exports the four functions. The camera animations, the paint transitions and the fades of the labels follow the frozen time, as in MapLibre GL JS. The fade-in of a raster tile (`raster-fade-duration`) keeps the time of the browser, so a frame with a raster tile that has just arrived can differ between two captures.
-
 ### The attribution after a change of the global state
 
 - **MapLibre GL JS:** A source appears in the attribution when a `visibility` expression of the global state shows its layers. When the state hides them again, the source stays in the attribution until the next change of a source (MapLibre GL JS 6.17).

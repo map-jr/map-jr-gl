@@ -397,7 +397,7 @@ code of these sources has loaded, which the map requests when a style with such 
 | `configure(options)` | Only in this library: sets how the library loads its workers. See [Loading](../guide/loading.md). |
 | `setWorkerUrl`, `getWorkerUrl` | Set and read the URL of the worker file of this library. A URL of the worker file of MapLibre GL JS is ignored. |
 | `setWorkerCount`, `getWorkerCount` | Set and read the number of tile workers. |
-| `now()`, `setNow(ms)`, `restoreNow()`, `isTimeFrozen()` | The clock of MapLibre GL JS that plugins import. `now()` returns `performance.now()` or the frozen time. The animations of the map follow it, except the fade of raster tiles: see [What is different](maplibre-differences.md). |
+| `now()`, `setNow(ms)`, `restoreNow()`, `isTimeFrozen()` | The clock of MapLibre GL JS that plugins import. `now()` returns `performance.now()` or the frozen time. The animations of the map follow it, as in MapLibre GL JS. |
 | `setMaxParallelImageRequests`, `setRTLTextPlugin` | Accepted with no effect, with the getters `getMaxParallelImageRequests` and `getRTLTextPluginStatus`. |
 | `getVersion()` | Returns the version of this library. |
 | `Hash` | Keeps the camera in the fragment of the URL, like the `hash` option. See [Hash](#hash-and-config). |

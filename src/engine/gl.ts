@@ -734,6 +734,8 @@ export interface Scene {
     items: Map<string, RenderItem<GLTile>[]>;
     labels: Placed[];
     atlas: GlyphAtlas;
+    /** The time of the frame (`performance.now()`, or the time of `setNow` of the compat entry): raster tiles fade in on it (#3513). */
+    clock: number;
     /** The code of the layer types heatmap, hillshade and color-relief, which loads on demand (layers-more.ts). */
     layerCode?: typeof import('./layers-more.ts');
     /** 3D terrain: the ground tiles to draw, and a lookup of the heights under any tile (for buildings). */
@@ -1542,7 +1544,7 @@ export class GLRenderer {
                 // `raster-resampling` (or `resampling`): the filter of the texture, set before each tile is drawn.
                 const filter = (p.resampling.eval(zoom) ?? p.rasterResampling?.eval(zoom)) === 'nearest' ? gl.NEAREST : gl.LINEAR;
                 // `raster-fade-duration`: a tile that has just arrived fades in over the tiles that stand in below it (see `fadeIn` in engine.ts).
-                const fadeMs = L.type === 'raster' ? p.fadeDuration.eval(zoom) : 0, now = fadeMs > 0 ? performance.now() : 0;
+                const fadeMs = L.type === 'raster' ? p.fadeDuration.eval(zoom) : 0, now = s.clock;
                 let adjust: ((o: number) => void) | undefined, last = 1, op = 1;
                 if (L.type === 'raster') {
                     const sat = p.saturation.eval(zoom), con = p.contrast.eval(zoom);
