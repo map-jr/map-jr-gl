@@ -389,12 +389,11 @@ let warnedProjection = false, warnedExtrusion = false;
 // share a cache, and the renders without "fetch" share one (its key is `glyphCaches` itself); a render with another "fetch" reads
 // none of it, because that "fetch" can answer the same URL with another file (another tenant). A render reads no file of a host that
 // its "allowHosts" refuses. The cache holds no state of a map: only the files that loaded, so that a render reads no failure of
-// another render, and only their advances (at most 256 numbers each), not their bitmaps. While a file loads, the cache has the promise
-// of its request, which the renders with the same "fetch" share; a request that fails leaves the cache, and each render that waited
-// for it takes the failure as its own. At most GLYPH_FILES files for each "fetch"
-// (about 1 MB); the file that a render read least recently goes first, so that a style with many font stacks puts out the files of a
-// style that is rendered often only after GLYPH_FILES other files. A render requests at most GLYPH_FILES_RENDER files of GLYPH_BYTES each.
-const glyphCaches = new WeakMap<object, Map<string, number[] | Promise<number[]>>>(), GLYPH_FILES = 512, GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
+// another render, and only their advances (at most 256 numbers each), not their bitmaps. Renders at the same time do not share a
+// request: each keeps its own "timeout" and "requestTimeout". At most GLYPH_FILES files for each "fetch" (about 1 MB); the file that
+// a render read least recently goes first, so that a style with many font stacks puts out the files of a style that is rendered often
+// only after GLYPH_FILES other files. A render requests at most GLYPH_FILES_RENDER files of GLYPH_BYTES each.
+const glyphCaches = new WeakMap<object, Map<string, number[]>>(), GLYPH_FILES = 512, GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
 // The hosts of glyph files that warned E3689, each once per process (at most 100), and no state of a map.
 const warnedGlyphs = new Set<string>();
 // The options that warned E3184, each once per process (no state of a map).
@@ -900,13 +899,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const picked = new Map<string, string>();
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
-    const key = o.fetch ?? glyphCaches, glyphs = glyphCaches.get(key) ?? new Map<string, number[] | Promise<number[]>>(), hosts = o.allowHosts?.map(h => h.toLowerCase());
+    const key = o.fetch ?? glyphCaches, glyphs = glyphCaches.get(key) ?? new Map<string, number[]>(), hosts = o.allowHosts?.map(h => h.toLowerCase());
     glyphCaches.set(key, glyphs);
     // (A file that a render reads goes to the end of the cache, so the cache puts out the file that was read least recently.)
     const shaper = new NotingShaper(style.glyphs, url => {
         try { checkHost(hosts, url); } catch { return; /* refused: no file of the cache */ }
         const one = glyphs.get(url);
-        if (Array.isArray(one)) { glyphs.delete(url); glyphs.set(url, one); return one; }
+        if (one) { glyphs.delete(url); glyphs.set(url, one); }
+        return one;
     });
     if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
@@ -923,24 +923,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const url = f[3]!;
         try {
             if (i >= GLYPH_FILES_RENDER) throw Error(`the render requests at most ${GLYPH_FILES_RENDER} glyph files`);
-            // (The host is checked before the render waits for the request of another render.)
-            checkHost(hosts, url);
-            let one = glyphs.get(url);
-            if (!one) {
-                glyphs.set(url, one = (async () => {
-                    // (A glyph file is read up to 1 MB of its decoded bytes, and a smaller "maxBytes" holds; the files of the usual fonts are
-                    // below 100 KB. The reading stops at the limit.)
-                    const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer()), advances: number[] = [];
-                    // (Only the glyphs of the range of the file: the map reads no other.)
-                    for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) advances[code & 255] = g[7] ?? 0;
-                    return advances;
-                })());
-                one.then(a => {
-                    glyphs.delete(url); glyphs.set(url, a);
-                    if (glyphs.size > GLYPH_FILES) glyphs.delete(glyphs.keys().next().value!);
-                }, () => glyphs.get(url) === one && glyphs.delete(url));
-            }
-            f[2] = await one;
+            // (A glyph file is read up to 1 MB of its decoded bytes, and a smaller "maxBytes" holds; the files of the usual fonts are below
+            // 100 KB. The reading stops at the limit. Each render makes its own request, within its own limits of time: a request that
+            // another render waits for would keep the limits of that render, and a host could stall every render of the file with it.)
+            const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer()), advances: number[] = [];
+            // (Only the glyphs of the range of the file: the map reads no other.)
+            for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) advances[code & 255] = g[7] ?? 0;
+            glyphs.delete(url); glyphs.set(url, f[2] = advances);
+            if (glyphs.size > GLYPH_FILES) glyphs.delete(glyphs.keys().next().value!);
             return 1;
         } catch (e) {
             // E3689: A glyph file of the style failed (an HTTP error, a refusal of `allowHosts`, a limit of the render, a file of more than

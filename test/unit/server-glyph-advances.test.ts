@@ -100,7 +100,7 @@ test('the cache of glyph files keeps 512 files, and a render reads a file of the
     assert.equal(urls.length, 32, 'the files that were read least recently left the cache');
 });
 
-test('renders at the same time with one "fetch" share the request of a glyph file, and a failure reaches each and is not cached (#3689)', async () => {
+test('renders at the same time with one "fetch" each request a glyph file, and a failure is not cached (#3689)', async () => {
     const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0)), warned: string[] = [], warn = console.warn;
     let calls = 0, fail = true;
     const fetch = (async () => {
@@ -112,12 +112,37 @@ test('renders at the same time with one "fetch" share the request of a glyph fil
     console.warn = (m: string) => warned.push(m);
     try {
         for (const {svg} of await renders()) assert.ok(Math.abs(width(svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${width(svg)} px`);
-        assert.equal(calls, 1, 'one request for ten renders');
+        assert.equal(calls, 10, 'one request for each render');
         assert.equal(warned.length, 1, warned.join('\n'));
         fail = false;
         for (const {svg} of await renders()) assert.ok(Math.abs(width(svg) / (15 * text.length) - 1) <= 0.01, `${width(svg)} px`);
-        assert.equal(calls, 2, 'the failure was not cached, and ten renders made one request');
+        assert.equal(calls, 20, 'the failure was not cached');
     } finally { console.warn = warn; }
+});
+
+test('a render keeps its own "requestTimeout" and "timeout" while another render requests the same glyph file (#3689)', async () => {
+    const text = 'Market Street', codes = [...text].map(c => c.charCodeAt(0));
+    // The first request never gets an answer, and each later one gets it after 500 ms. An abort rejects a request.
+    let calls = 0;
+    const fetch = (async (_url: string, init?: RequestInit) => {
+        const t = calls++ ? 500 : 0;
+        await new Promise((resolve, reject) => {
+            const timer = t ? setTimeout(resolve, t) : undefined;
+            init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('aborted')); });
+        });
+        return new Response(glyphFile(codes, () => 15));
+    }) as typeof globalThis.fetch;
+    const late = (ms: number) => new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`no result after ${ms} ms`)), ms));
+    // A render with no limits of time waits for ever, and a render of the same file at the same time keeps its "requestTimeout".
+    void renderToSVG({style: style('glyphs-join.test', text), ...view, fetch, timeout: 0, requestTimeout: 0});
+    await new Promise(r => setTimeout(r, 20));
+    const b = await Promise.race([renderToSVG({style: style('glyphs-join.test', text), ...view, fetch, requestTimeout: 100}), late(2000)]);
+    assert.ok(Math.abs(width(b.svg) / (estimate(text) * 24 / EM) - 1) <= 0.01, `${width(b.svg)} px`);
+    // The "timeout" of one render does not fail another render that requests the same file at the same time.
+    const c = renderToSVG({style: style('glyphs-join-2.test', text), ...view, fetch, timeout: 200});
+    const d = await Promise.race([renderToSVG({style: style('glyphs-join-2.test', text), ...view, fetch}), late(3000)]);
+    await c.catch(() => {});
+    assert.ok(Math.abs(width(d.svg) / (15 * text.length) - 1) <= 0.01, `${width(d.svg)} px`);
 });
 
 test('a render that needs more than 32 glyph files requests 32 and warns once (#3689)', async () => {
