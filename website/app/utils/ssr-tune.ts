@@ -192,6 +192,7 @@ export function layersOfWarnings(warnings: string[]): Map<string, Set<string>> {
 /** The kinds of suggestions. The page shows one group for each kind, with the reason once. */
 export const suggestionKinds = {
     'not-drawn': {label: 'Layers that the server render does not draw', reason: 'The server render does not draw these layers (image patterns), and the map draws them a moment later. Hiding them also removes their warnings.'},
+    'hillshade': {label: 'Hillshade', reason: 'The server shades the hillshade into images, which are often the largest part of a first view, and the map draws it a moment later.'},
     'extrusion': {label: '3D buildings', reason: 'The server render draws only the flat footprint of a 3D layer.'},
     'poi': {label: 'Points of interest', reason: 'Points of interest are many small icons and labels, and the map adds them a moment later.'},
     'housenumber': {label: 'House numbers', reason: 'House numbers are many labels that a reader does not need in the first moment.'},
@@ -232,6 +233,7 @@ export function suggest({layers, changes, bytes, share, warnings, zoom}: {
         const codes = warnings.get(layer.id);
         if (codes?.has('E2434')) { hide('not-drawn'); continue; }
         if (layer.type === 'fill-extrusion') { hide('extrusion'); continue; }
+        if (layer.type === 'hillshade') { hide('hillshade'); continue; }
         if (layer.type === 'symbol' && named(layer, /(^|[_-])pois?($|[_-])/i)) { hide('poi'); continue; }
         if (layer.type === 'symbol' && named(layer, /housenumber|house_number|addresses/i)) { hide('housenumber'); continue; }
         if (layer.type === 'symbol' && named(layer, /transportation_name|road.*(label|name)|highway.*(name|shield)|street.*(label|name)|roads?_labels?/i)) { hide('road-labels'); continue; }
