@@ -603,8 +603,10 @@ export class Engine {
         const p = tr.pitch * Math.PI / 180, a = -tr.bearing * Math.PI / 180, sa = Math.sin(a), ca = Math.cos(a), sp = Math.sin(p), cp = Math.cos(p);
         let lift = this.heightAt(cx, cy) - ch;
         for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-            // A point of the near plane: forward n pixels, then sideways and up by the half sizes of the plane.
-            const x = i * n * tr.width / 2 / d, y = j * n * tr.height / 2 / d;
+            // A point of the near plane: forward n pixels, then sideways and up by the half sizes of the plane. The roll
+            // turns the plane about the line of sight, as the frustum of MapLibre GL JS has it (#3549).
+            let x = i * n * tr.width / 2 / d, y = j * n * tr.height / 2 / d;
+            if (tr.roll) { const [u, v] = tr.rolled(x, -y, true); x = u; y = -v; }
             const px = -sa * sp * n + ca * x - sa * cp * y, py = -ca * sp * n - sa * x - ca * cp * y, pz = -cp * n + sp * y;
             lift = Math.max(lift, this.heightAt(cx + px / ws, cy + py / ws) - (ch + pz / ppm));
         }
