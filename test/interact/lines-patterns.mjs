@@ -252,6 +252,41 @@ export default async function linesPatterns({page, mode}) {
         check('[main] compat: on a pitched map a fill and a fill-pattern across a tile edge have each pixel drawn once, with no hole and no pixel drawn twice (#2464)',
             r.every(v => v.inside > 10000 && !v.holes && !v.twice), JSON.stringify(r));
     }
+    // #2470: the same for a raster layer. The tiles are black at
+    // raster-opacity 0.5 on white, at zoom 4 and DPR 2. Before the fix the four views had 13 to 32 holes (white pixels).
+    if (mode === 'main') {
+        const pg = await browser.newPage({viewport: {width: 600, height: 400}, deviceScaleFactor: 2});
+        await pg.goto(page.url());
+        const r = await pg.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
+            const tile = Object.assign(document.createElement('canvas'), {width: 256, height: 256}), t = tile.getContext('2d');
+            t.fillRect(0, 0, 256, 256);
+            const url = tile.toDataURL('image/png');
+            for (const [pitch, bearing] of [[50, 300], [58, 100], [60, -40], [60, 250]]) {
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:0;top:0;width:600px;height:400px'}));
+                const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [3, 2], zoom: 4, pitch, bearing, style: {version: 8,
+                    sources: {r: {type: 'raster', tiles: [url], tileSize: 256}}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}},
+                        {id: 'r', type: 'raster', source: 'r', paint: {'raster-opacity': 0.5, 'raster-fade-duration': 0}}]}});
+                await new Promise(res => { m.once('idle', res); setTimeout(res, 10000); });
+                const bmp = await createImageBitmap(await m.toBlob()), w = bmp.width, h = bmp.height;
+                const c = Object.assign(document.createElement('canvas'), {width: w, height: h}).getContext('2d');
+                c.drawImage(bmp, 0, 0);
+                const d = c.getImageData(0, 0, w, h).data, g = (x, y) => d[(y * w + x) * 4 + 1], near = v => Math.abs(v - 128) <= 2;
+                let holes = 0, twice = 0, inside = 0;
+                for (let y = 3; y < h - 3; y++) for (let x = 3; x < w - 3; x++) {
+                    if (!(near(g(x - 3, y)) && near(g(x + 3, y)) && near(g(x, y - 3)) && near(g(x, y + 3)))) continue;
+                    inside++;
+                    if (g(x, y) > 148) holes++; else if (g(x, y) < 108) twice++;
+                }
+                out.push({pitch, bearing, w, inside, holes, twice});
+                m.remove(); el.remove();
+            }
+            return out;
+        });
+        await pg.close();
+        check('[main] compat: on a pitched map each pixel at the edge of two raster tiles is drawn once, with no hole and no pixel drawn twice (#2470)',
+            r.every(v => v.w === 1200 && v.inside > 100000 && !v.holes && !v.twice), JSON.stringify(r));
+    }
     // #1450: a removed image source frees its picture and its texture. The probe counts live textures that hold a 3x5
     // image (only the pictures of this check do), on the main thread.
     if (mode === 'main') {
