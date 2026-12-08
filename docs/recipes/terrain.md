@@ -360,6 +360,7 @@ async function read(event) {
     :map-style="style"
     v-bind="additions"
     :initial-view="{center: MATTERHORN, zoom: 12.4, pitch: 60, bearing: 25}"
+    :attribution="{compact: true}"
     @click="read"
   />
   <p>
@@ -475,6 +476,7 @@ export default function Terrain() {
         mapStyle={style}
         {...additions}
         initialView={{center: MATTERHORN, zoom: 12.4, pitch: 60, bearing: 25}}
+        attribution={{compact: true}}
         onClick={async e =>
           setHeight(await map.current.queryElevation(e.lngLat))
         }

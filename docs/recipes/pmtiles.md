@@ -194,6 +194,7 @@ async function ask(event) {
     :map-style="style"
     v-bind="boundaries"
     :initial-view="{center: [-98, 39], zoom: 3.2}"
+    :attribution="{compact: true}"
     @click="ask"
   />
   <p>{{ names }}</p>
@@ -259,6 +260,7 @@ export default function Boundaries() {
         mapStyle={style}
         {...boundaries}
         initialView={{center: [-98, 39], zoom: 3.2}}
+        attribution={{compact: true}}
         onClick={ask}
       />
       <p>{names}</p>

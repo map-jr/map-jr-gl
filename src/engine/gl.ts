@@ -562,13 +562,17 @@ void main() {
 }`],
 
     // Icons. A color with alpha >= 0 marks a distance-field icon, drawn in that color with an edge that stays sharp.
-    sprite: [`uniform vec2 u_view; uniform vec2 u_tex; layout(location=0) in vec4 a_v; layout(location=1) in float a_alpha; layout(location=2) in vec4 a_color;
+    sprite: [`uniform vec2 u_view; uniform vec2 u_tex; layout(location=0) in vec4 a_v; layout(location=1) in float a_alpha; layout(location=2) in vec4 a_color; layout(location=3) in float a_w;
 out vec2 v_uv; out float v_alpha; flat out vec4 v_color;
-void main() { v_uv = a_v.zw / u_tex; v_alpha = a_alpha; v_color = a_color; vec2 c = a_v.xy / u_view * 2.0 - 1.0; gl_Position = vec4(c.x, -c.y, 0.0, 1.0); }`, `
+// (a_w is the distance of an icon on the ground of the globe from the camera, so that its picture is drawn in perspective; else 1.)
+void main() { v_uv = a_v.zw / u_tex; v_alpha = a_alpha; v_color = a_color; vec2 c = a_v.xy / u_view * 2.0 - 1.0; gl_Position = vec4(c.x, -c.y, 0.0, 1.0) * a_w; }`, `
 uniform sampler2D u_img; uniform vec2 u_tex; in vec2 v_uv; in float v_alpha; flat in vec4 v_color; out vec4 o;
 void main() {
   vec4 t = texture(u_img, v_uv);
   // A color alpha of -3 marks a stretched image: its color holds the corner of its place in the sheet and its size (width * 4096 + height).
+  // A color alpha of -4 marks an icon on the ground of the globe, whose quad has a border of one texel (see groundBorder):
+  // the border is transparent, as in MapLibre GL JS, and the filter does not read the next image of a sprite sheet.
+  if (v_color.a < -3.5) { vec2 lo = v_color.rg, size = vec2(floor(v_color.b / 4096.0), mod(v_color.b, 4096.0)), p = v_uv * u_tex - lo, k = clamp(min(p, size - p) + 0.5, 0.0, 1.0); o = texture(u_img, clamp(v_uv, (lo + 0.5) / u_tex, (lo + size - 0.5) / u_tex)) * k.x * k.y * fract(v_alpha) / 0.999; return; }
   // The texture coordinates stay inside the image by half a texel, as the padding of 1 px of MapLibre GL JS does, so that the filter never reads the next image.
   if (v_color.a < -2.5) { vec2 lo = v_color.rg + 0.5, size = vec2(floor(v_color.b / 4096.0), mod(v_color.b, 4096.0)); o = texture(u_img, clamp(v_uv, lo / u_tex, (lo + size - 1.0) / u_tex)) * fract(v_alpha) / 0.999; return; }
   // A color alpha of -2 (rather than -1) asks for single texels (see iconNearest).
@@ -867,12 +871,11 @@ export class GLRenderer {
         this.spriteVao = gl.createVertexArray()!;
         gl.bindVertexArray(this.spriteVao);
         this.spriteBuf = buf(null);
-        gl.enableVertexAttribArray(0);
-        gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 36, 0);
-        gl.enableVertexAttribArray(1);
-        gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 36, 16);
-        gl.enableVertexAttribArray(2);
-        gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 36, 20);
+        // (x, y, u, v, alpha, the tint, w: see `iconQuads`.)
+        for (const [loc, size, off] of [[0, 4, 0], [1, 1, 16], [2, 4, 20], [3, 1, 36]]) {
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 40, off);
+        }
         gl.bindVertexArray(null);
 
         const tex = () => {
@@ -2163,7 +2166,7 @@ export class GLRenderer {
                     gl.bindTexture(gl.TEXTURE_2D, tex = t);
                     gl.uniform2f(u.u_tex, custom ? this.spriteSize : this.iconSize[0], custom ? this.spriteSize : this.iconSize[1]);
                 }
-                gl.drawArrays(gl.TRIANGLES, from / 9, (to - from) / 9);
+                gl.drawArrays(gl.TRIANGLES, from / 10, (to - from) / 10);
             }
             const from = textAt[g], n = textAt[g + 1] - from;
             if (!n) continue;
@@ -2297,23 +2300,28 @@ export class GLRenderer {
         const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
         /** Makes room for `n` more floats. */
         const room = (n: number) => { if (o + n > f.length) { const g = new Float32Array(Math.max(1024, (o + n) * 2)); g.set(f.subarray(0, o)); f = this.iconData = g; } };
-        /** One vertex: position, place in the texture, alpha, tint. */
-        const vertex = (x: number, y: number, u: number, v: number, alpha: number, tint: number[]) => {
+        /** One vertex: position, place in the texture, alpha, tint, and the w of clip space (1 but on the ground of the globe). */
+        const vertex = (x: number, y: number, u: number, v: number, alpha: number, tint: number[], w = 1) => {
             f[o] = x; f[o + 1] = y; f[o + 2] = u; f[o + 3] = v; f[o + 4] = alpha;
-            f[o + 5] = tint[0]; f[o + 6] = tint[1]; f[o + 7] = tint[2]; f[o + 8] = tint[3]; o += 9;
+            f[o + 5] = tint[0]; f[o + 6] = tint[1]; f[o + 7] = tint[2]; f[o + 8] = tint[3]; f[o + 9] = w; o += 10;
         };
         /**
-         * One triangle of an icon on the ground of the globe, as x, y, u, v and the side of the horizon at each corner (see
-         * `groundCorners`): the part on the hidden side is cut off, as MapLibre GL JS cuts it with the plane of the horizon.
+         * One triangle of an icon on the ground of the globe, as x, y, u, v, w and the side of the horizon times w at each
+         * corner (see `groundCorners`): the part on the hidden side is cut off, as MapLibre GL JS cuts it with the plane of
+         * the horizon. As the GPU clips, the cut is found in clip space, where the side times w and u, v change linearly
+         * along an edge, and x, y of the cut are divided by its w (#2575).
          */
         const cut = (t: number[][], alpha: number, tint: number[]) => {
             const q: number[][] = [];
             for (let k = 0; k < 3; k++) {
                 const a = t[k], b = t[(k + 1) % 3];
-                if (a[4] >= 0) q.push(a);
-                if (a[4] >= 0 !== b[4] >= 0) q.push(a.map((v, j) => v + (b[j] - v) * a[4] / (a[4] - b[4])));
+                if (a[5] >= 0) q.push(a);
+                if (a[5] >= 0 !== b[5] >= 0) {
+                    const s = a[5] / (a[5] - b[5]), wa = a[4] * (1 - s), wb = b[4] * s, w = wa + wb;
+                    q.push([(a[0] * wa + b[0] * wb) / w, (a[1] * wa + b[1] * wb) / w, a[2] + (b[2] - a[2]) * s, a[3] + (b[3] - a[3]) * s, w, 0]);
+                }
             }
-            for (let k = 1; k + 1 < q.length; k++) for (const v of [q[0], q[k], q[k + 1]]) vertex(v[0], v[1], v[2], v[3], alpha, tint);
+            for (let k = 1; k + 1 < q.length; k++) for (const v of [q[0], q[k], q[k + 1]]) vertex(v[0], v[1], v[2], v[3], alpha, tint, v[4]);
         };
         const plain = [0, 0, 0, -1], still2 = [0, 0, 0, -2];
         for (let c = 0; c + 1 < cuts.length; c++) {
@@ -2326,22 +2334,24 @@ export class GLRenderer {
                 // (An icon on the ground of a tilted map has a frame: where one pixel across and one pixel down it go.)
                 const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, [sx, sy, sw, sh] = i.rect;
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
-                const gx = i.gx ?? [0, 0, sw, i.w], gy = i.gy ?? [0, 0, sh, i.h];
+                // (On the globe a plain icon has a border of one transparent pixel of the image: see `groundBorder`.)
+                const gc = i.corners, ex = gc && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
+                const gx = i.gx ?? [-sw * ex, -i.w * ex, sw * (1 + ex), i.w * (1 + ex)], gy = i.gy ?? [-sh * ey, -i.h * ey, sh * (1 + ey), i.h * (1 + ey)];
                 // Upright icons are placed on whole device pixels. Between pixels, the texture filter would smear fine
                 // detail such as a one-pixel outline into its neighbors. A distance field has no such detail, and
                 // MapLibre GL JS draws it where it falls. While the map moves, the icon of a label with text is drawn
                 // where it falls and filtered, so that it moves with its text, which is on fractions of a pixel: else
                 // the number of a road shield moves by up to one device pixel against its shield in a slow pan (#2884).
                 const glide = !!s?.moving && !!labels[j].shaped, up = i.angle === 0 && !i.color && !glide;
-                const col = i.color ? P[5] ?? i.color : !glide && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy ? [sx, sy, sw * 4096 + sh, -3] : plain, hw = i.w / 2, hh = i.h / 2;
+                const col = i.color ? P[5] ?? i.color : !glide && nearest(layer, false) && lookup?.(i.name)?.pixelRatio === dpr ? still2 : i.gx || i.gy || ex ? [sx, sy, sw * 4096 + sh, ex ? -4 : -3] : plain, hw = i.w / 2, hh = i.h / 2;
                 const ox = up ? snap(i.x - hw) - (i.x - hw) : 0, oy = up ? snap(i.y - hh) - (i.y - hh) : 0;
                 const x = i.x + ox, y = i.y + oy;
-                // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y and the side.)
-                const gc = i.corners, at = (px: number, py: number) => {
-                    const tx = px / i.w + 0.5, ty = py / i.h + 0.5;
-                    return [0, 1, 2].map(k => { const top = gc![k] + (gc![3 + k] - gc![k]) * tx; return top + (gc![6 + k] + (gc![9 + k] - gc![6 + k]) * tx - top) * ty; });
+                // (On the globe a point of the icon is between its corners, which `groundCorners` projected: x, y, w and the side times w.)
+                const at = (px: number, py: number) => {
+                    const tx = (px / i.w + 0.5 + ex) / (1 + 2 * ex), ty = (py / i.h + 0.5 + ey) / (1 + 2 * ey);
+                    return [0, 1, 2, 3].map(k => { const top = gc![k] + (gc![4 + k] - gc![k]) * tx; return top + (gc![8 + k] + (gc![12 + k] - gc![8 + k]) * tx - top) * ty; });
                 };
-                room((ring ? 2 : 1) * ((gx.length - 2) >> 1) * ((gy.length - 2) >> 1) * (gc ? 108 : 54));
+                room((ring ? 2 : 1) * ((gx.length - 2) >> 1) * ((gy.length - 2) >> 1) * (gc ? 120 : 60));
                 // A halo is the same picture drawn first, in the halo color and out to a lower level of the distance field.
                 for (let pass = ring ? 0 : 1; pass < 2; pass++) {
                     const halo = pass === 0, tint = halo ? hc : col, alpha = Math.min(1, Math.max(0, opacity * i.opacity * (P[9] ?? 1))) * 0.999 + (halo ? Math.round(Math.min(0.7, haw / i.k / 8) * 100) + 100 * Math.round(Math.min(0.99, (P[8] ?? ic.haloBlur) * 1.19 / i.k / 8) * 100) : 0);
@@ -2350,7 +2360,7 @@ export class GLRenderer {
                         const x0 = gx[a + 1] - hw, x1 = gx[a + 3] - hw, y0 = gy[b + 1] - hh, y1 = gy[b + 3] - hh;
                         const u0 = sx + gx[a], u1 = sx + gx[a + 2], v0 = sy + gy[b], v1 = sy + gy[b + 2];
                         if (gc) {
-                            const c = (px: number, py: number, u: number, v: number) => { const [x, y, s] = at(px, py); return [x, y, u, v, s]; };
+                            const c = (px: number, py: number, u: number, v: number) => { const [x, y, w, s] = at(px, py); return [x, y, u, v, w, s]; };
                             const c10 = c(x1, y0, u1, v0), c01 = c(x0, y1, u0, v1);
                             cut([c(x0, y0, u0, v0), c10, c01], alpha, tint); cut([c10, c(x1, y1, u1, v1), c01], alpha, tint);
                             continue;
@@ -2373,7 +2383,7 @@ export class GLRenderer {
                 // One image of the text, centered at (cx, cy) from the anchor of the label, w by h pixels.
                 const quad = (img: NonNullable<ReturnType<typeof lookup>>, cx: number, cy: number, w: number, h: number) => {
                     const x0 = flat ? snap(l.x + cx - w / 2) - l.x : cx - w / 2, y0 = flat ? snap(l.y + cy - h / 2) - l.y : cy - h / 2;
-                    room(54);
+                    room(60);
                     for (const [ux, uy] of [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]]) {
                         const dx = x0 + ux * w, dy = y0 + uy * h;
                         vertex(l.x + dx * cos + dy * nx + second(fr, 0, dx, dy), l.y + dx * sin + dy * ny + second(fr, 1, dx, dy), img.x + ux * img.width, img.y + uy * img.height, fade, near && img.pixelRatio === dpr ? still2 : plain);

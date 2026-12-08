@@ -3,7 +3,7 @@
 // docs/development.md).
 import {browser, check, openDemo, skip} from './setup.mjs';
 
-export default async function compatProjection({page, mode}) {
+export default async function compatProjection({page, mode, workerCan}) {
     // The projection in the API of MapLibre GL JS (#463): getProjection() gives what the style has, setProjection()
     // changes it and fires projectiontransition when the name changes, and GlobeControl switches it. A globe writes no
     // warning (#463).
@@ -378,14 +378,14 @@ export default async function compatProjection({page, mode}) {
         }, mode).catch(e => ({error: String(e)}));
         if (mode === 'main') check('[main] maplibre-compat: setTransformCameraUpdate draws the camera that its function returns when the camera changed, goes idle, and null removes the function (#1711, #1970)',
             Math.abs(hook.applied?.lat - 30) < 1e-6 && hook.applied.zoom === 5 && hook.applied.maxLat <= 30 + 1e-9 && Math.abs(hook.cleared - 50) < 1e-6 && hook.warnings === 0 && hook.idle === true && hook.turns < 10 && hook.padded > 0 && hook.loop.ends === 1 && hook.loop.bearing === 1, JSON.stringify(hook));
+        else if (!workerCan) skip('[worker] maplibre-compat: setTransformCameraUpdate warns once when its function changes the camera, not when it returns an earlier camera, and the map goes to the camera that it returns when a movement ends (#1962)', 'this browser cannot render in a worker: the map draws on the main thread');
         else check(`[${mode}] maplibre-compat: setTransformCameraUpdate warns once when its function changes the camera, not when it returns an earlier camera, and the map goes to the camera that it returns when a movement ends (#1962)`,
             hook.lagging?.calls > 0 && hook.lagging.warnings === 0 && hook.warnings === 1 && hook.zoomed === 1 && Math.abs(hook.limited - 30) < 1e-6, JSON.stringify(hook));
     }
     // On the main thread a drag also ends at the camera that the engine drew after the function changed it: the release
     // put the camera of the page where the drag asked, and its `move` and `dragend` had a latitude past the limit of a
     // controlled react-map-gl map (#3154). A function that turns the map on each call (as in the section
-    // `setTransformCameraUpdate` of maplibre-differences.md) runs as often during the drag as in MapLibre GL JS (the
-    // frames of a loaded runner can differ by one or two), and a point from
+    // `setTransformCameraUpdate` of maplibre-differences.md) runs once for each `move` of the drag, as in MapLibre GL JS, and a point from
     // `unproject` is drawn where `project` says.
     if (mode === 'main') {
         const drag = async (lib, fn) => {
@@ -396,10 +396,10 @@ export default async function compatProjection({page, mode}) {
                 const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, attributionControl: false, canvasContextAttributes: {preserveDrawingBuffer: true},
                     style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}]}});
                 await new Promise(r => m.once('load', r));
-                const out = {maxLat: -90, calls: 0}, f = fn === 'limit' ? tr => ({center: {lng: tr.center.lng, lat: Math.min(tr.center.lat, 0)}}) : tr => ({bearing: tr.bearing + 1});
+                const out = {maxLat: -90, calls: 0, moves: 0}, f = fn === 'limit' ? tr => ({center: {lng: tr.center.lng, lat: Math.min(tr.center.lat, 0)}}) : tr => ({bearing: tr.bearing + 1});
                 m.setTransformCameraUpdate(tr => { out.calls++; return f(tr); });
-                m.on('move', () => { out.maxLat = Math.max(out.maxLat, m.getCenter().lat); });
-                m.on('dragend', () => { out.dragend = m.getCenter().lat; out.callsAtEnd = out.calls; });
+                m.on('move', () => { out.moves++; out.maxLat = Math.max(out.maxLat, m.getCenter().lat); });
+                m.on('dragend', () => { out.dragend = m.getCenter().lat; out.callsAtEnd = out.calls; out.movesAtEnd = out.moves; });
                 window.__drop = {m, el, out, end: new Promise(r => m.once('moveend', () => setTimeout(r, 100)))};
             }, {lib, fn});
             // (A drag downwards moves the map north, past the limit; it pauses before the release, so that no inertia follows.)
@@ -429,8 +429,12 @@ export default async function compatProjection({page, mode}) {
         };
         const limit = await drag('ours', 'limit'), turn = await drag('ours', 'turn'), ml = await drag('ml', 'turn');
         const close = r => r.drawn && Math.hypot(...r.drawn) < 1;
-        check('[main] maplibre-compat: a drag ends at the camera that the function of setTransformCameraUpdate returns, no move event has a latitude past its limit, and the function runs as often as in MapLibre GL JS (#3154)',
-            limit.maxLat <= 1e-9 && limit.dragend <= 1e-9 && limit.lat <= 1e-9 && close(limit) && close(turn) && Math.abs(turn.callsAtEnd - ml.callsAtEnd) <= 2, JSON.stringify({limit, turn, ml}));
+        // (Each library runs the function once for each camera that it draws, so the calls of a drag equal the `move` events
+        // of the same drag, give or take the one at its start. The count of frames that 8 pointer moves span differs from one
+        // drag to the next, and so a count of one library does not match the count of the other; #3810.)
+        const oncePerMove = r => r.callsAtEnd > 0 && Math.abs(r.callsAtEnd - r.movesAtEnd) <= 1;
+        check('[main] maplibre-compat: a drag ends at the camera that the function of setTransformCameraUpdate returns, no move event has a latitude past its limit, and the function runs once for each `move` of the drag, as in MapLibre GL JS (#3154)',
+            limit.maxLat <= 1e-9 && limit.dragend <= 1e-9 && limit.lat <= 1e-9 && close(limit) && close(turn) && oncePerMove(turn) && oncePerMove(ml), JSON.stringify({limit, turn, ml}));
     }
     // With the worker renderer, a function that turns the map on each call turns it once at the end of a jump and once at
     // the end of a drag: the jump to its camera fired a `moveend` that called it again, without end, and the page hung
