@@ -15,7 +15,7 @@
 import type {DropdownMenuItem} from '@nuxt/ui';
 import {
     bytesByLayer, changeKeys, codeOf, detailLevels, effective, firstViewDefault, formatBytes, gzipBytes, layersOf,
-    layersOfWarnings, overridesOf, places, presetStyles, styleWithChanges, suggest, suggestedLevel, suggestedOffset, suggestedPrecision, suggestionKinds, tileOffsets, precisionSteps, precisionOf,
+    layerDefaults, layersOfWarnings, overridesOf, places, presetStyles, styleWithChanges, suggest, suggestedLevel, suggestedOffset, suggestedPrecision, suggestionKinds, tileOffsets, precisionSteps, precisionOf,
     withDetail, zoomSteps, ignoring, ssrWithChange, linkedImages, keysOf, type Change, type ChangeKey, type DetailLevel, type LayerInfo, type Suggestion, type SuggestionKind,
 } from '~/utils/ssr-tune';
 
@@ -201,7 +201,9 @@ const detail = ref<DetailLevel>('style');
 const changes = ref<Record<string, Change>>({});
 // The changes of the level of detail and of the visitor together, and the overrides that differ from the style.
 const merged = computed(() => withDetail(layers.value, changes.value, detail.value));
-const overrides = computed(() => overridesOf(layers.value, merged.value));
+// The values of a layer without `map-jr:ssr`, which a layer that the page ignores goes back to, at a precision of the page.
+const defaultsAt = (step: number) => layerDefaults(styleJson.value, step);
+const overrides = computed(() => overridesOf(layers.value, merged.value, defaultsAt(precision.value)));
 const changedCount = computed(() => Object.keys(overrides.value).length);
 const anyChange = computed(() => changedCount.value > 0 || tileZoomOffset.value > 0 || precision.value !== 1 || flat.value || embed.value || ignored.value.size > 0);
 // The changes of the visitor alone, without those that undo `map-jr:ssr` of the style.
@@ -360,7 +362,7 @@ async function measureLevels(request: number) {
     const sizes: (number | undefined)[] = detailLevels.map(() => undefined);
     levelSizes.value = [...sizes];
     for (const [index, level] of detailLevels.entries()) {
-        const own = overridesOf(layers.value, withDetail(layers.value, changes.value, level.id));
+        const own = overridesOf(layers.value, withDetail(layers.value, changes.value, level.id), defaultsAt(options.precision));
         const known = level.id === detail.value ? mine.value : !Object.keys(own).length && plain(options) ? base.value : undefined;
         const result = known ?? await render(withOverrides(options, own));
         if (request !== renderRequest) return;
@@ -380,7 +382,7 @@ async function measureLevels(request: number) {
     const steps: (number | undefined)[] = precisionSteps.map(() => undefined);
     precisionSizes.value = [...steps];
     for (const [index, step] of precisionSteps.entries()) {
-        const own = overrides.value;
+        const own = overridesOf(layers.value, merged.value, defaultsAt(step));
         const known = step === options.precision ? mine.value : !Object.keys(own).length && plain({...options, precision: step}) ? base.value : undefined;
         const result = known ?? await render(withOverrides({...options, precision: step}, own));
         if (request !== renderRequest) return;
@@ -526,7 +528,7 @@ const quietLayers = computed(() => layers.value.length - rows.value.length);
 // The value that an empty field stands for: the level of detail, the style, or the default of the first view.
 const percent = (share: number) => share >= 0.995 ? '100%' : share >= 0.01 ? `${Math.round(share * 100)}%` : share > 0 ? '<1%' : '';
 function placeholder(layer: LayerInfo, key: 'minzoom' | 'maxzoom' | 'simplify' | 'minSize' | 'precision') {
-    if (key === 'precision') return String(precision.value !== 1 ? precision.value : layer.style.precision ?? 1);
+    if (key === 'precision') return String(precision.value !== 1 ? precision.value : layer.style.precision ?? defaultsAt(1).precision);
     const value = withDetail([layer], {}, detail.value)[layer.id]?.[key] ?? layer.style[key];
     if (typeof value === 'number') return String(value);
     if (key === 'minzoom') return layer.minzoom !== undefined ? String(layer.minzoom) : '0';
