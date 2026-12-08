@@ -274,6 +274,11 @@ or with a character that has no glyph file keep the width of the page font. `ren
 A label in a font of other widths than the server computed is drawn wider or narrower, and so are the
 `icon-text-fit` boxes around it.
 
+The first view draws each label at 24 px and scales it to its size, as the map does, so a font whose width changes with
+the size, such as San Francisco (`system-ui` on macOS), has the same width in the first view as in the map.
+`renderToSVG` and `renderToImage` draw each label at its size: on macOS, a label of San Francisco at 12 px is about 9%
+wider in their SVG than in the map.
+
 A relative URL in `fonts` is left out: write an absolute URL. The first view keeps `http:`, `https:` and `data:` URLs only, and an `http:` or `https:` URL only when its host is in `allowHosts`
 (the server does not load the font). It writes at most 64 rules, leaves out the other fonts and warns once (E3206).
 

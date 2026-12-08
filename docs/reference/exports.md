@@ -204,8 +204,8 @@ supported(): boolean
 **Returns:** `boolean`.
 <!-- ref:MainExports.supported:end -->
 
-The first call creates a WebGL2 context on a canvas outside the page, and later calls return the same result.
-`supported` does not test whether a worker can render: where a worker cannot, the map renders on the main thread. See
+Later calls return the result of the first call. `supported` does not test whether a worker can render: where a
+worker cannot, the map renders on the main thread. See
 [A browser without WebGL2](create-map.md#a-browser-without-webgl2) for what a map does without WebGL2.
 
 ## `configure`
@@ -226,10 +226,9 @@ configure(options: LoadOptions): void
 
 > [!NOTE]
 > A change of `tileWorkers` has no effect while a map of the page uses workers of the same `workerUrl` or
-> `createWorker`. The development build of `configure` then warns once.
+> `createWorker`. To change it, destroy every map of the page, call `configure`, and create the maps again. The development build of `configure` warns once ([E1630](messages.md#e1630)).
 
-To change it, destroy every map of the page, call
-`configure`, and create the maps again. See [Loading](../guide/loading.md) for the worker file.
+See [Loading](../guide/loading.md) for the worker file.
 
 ```js
 import {configure, createMap} from '@map-jr/map-jr-gl';
@@ -277,11 +276,11 @@ registry is the same for every map of the page.
   with `projection`.
 - The map has no copies of the world. The center of the map stays inside the square of tile 0/0/0, and the view can
   show the space around it, as in MapLibre GL JS. With `maxBounds`, the view stays inside the bounds.
-- A map in such a projection renders on the main thread, because the converter is a function of the page. A map that
-  renders in a worker moves to the main thread when its style gets such a projection.
-- The tile workers cut a GeoJSON source in the projection only when the projection has `definition` and a script of
+- A map in such a projection renders on the main thread. A map that renders in a worker moves to the main thread when
+  its style gets such a projection.
+- The map draws a GeoJSON source in the projection only when the projection has `definition` and a script of
   [`importScriptInWorkers`](#importscriptinworkers) sets a projection handler. Without them, the source is drawn in
-  the wrong place, and the tile workers warn once.
+  the wrong place, and the map warns once.
 - The scale control measures the distance on the ground between the two ends of its bar at the center of the map, as
   in MapLibre GL JS.
 
@@ -289,9 +288,8 @@ The name needs a colon (`EPSG:3413`, `custom:floor-plan`): names without a colon
 3D terrain, the expression `within` and custom layers are not adapted to such a projection (see
 [Differences from MapLibre GL JS](maplibre-differences.md)).
 
-The code of projections loads on demand at the first call of `addProjection`, `removeProjection` or
-`importScriptInWorkers`, and a map whose style names a recorded projection waits for it. So `addProjection` does not
-throw where MapLibre GL JS throws. Each of these mistakes writes an error, and the projection is not registered:
+`addProjection` does not throw where MapLibre GL JS throws. Each of these mistakes writes an error, and the projection
+is not registered:
 
 - a name without a colon, or a name that is registered already;
 - a converter without `forward` and `inverse`;
@@ -351,19 +349,18 @@ whole world in which the map draws the Mercator tiles of the sources, as it draw
   to the image of 0, 0.
 - `glsl` is the body of `forward` in GLSL ES 3.00. It reads the floats `lng` and `lat` (degrees) and returns a `vec2`
   with the same x and y as `forward`, in the same meters. It can declare local variables and use loops and the
-  functions of GLSL, but it cannot declare functions. The GPU runs it for each vertex. The library does not compare it
-  with `forward`: where the two differ, labels, queries and `unproject` miss what the map draws.
+  functions of GLSL, but it cannot declare functions. The library does not compare it with `forward`: where the two
+  differ, labels, queries and `unproject` miss what the map draws.
 - The map behaves as in `equal-earth`. The central meridian is the longitude of the center of the view, the map turns
   into Mercator between zoom 4 and 8 (an `interpolate` on `zoom` with `mercator` changes the range), and the scale at
   the center is that of Mercator at the same zoom. The map has copies of the world as in Mercator.
 - A map in such a projection renders in a worker when the projection has `definition` and a script of
-  [`importScriptInWorkers`](#importscriptinworkers) sets a projection handler, which makes the same converter from
-  `definition` in the engine worker. Otherwise it renders on the main thread, and a map that asked for
+  [`importScriptInWorkers`](#importscriptinworkers) sets a projection handler. Otherwise it renders on the main thread, and a map that asked for
   `renderer: 'worker'` warns once (E798). A handler that throws for `definition` moves the map to the main thread
   with the same warning. The server renderer draws Mercator.
 
-The map compiles `glsl` in its own WebGL context when it first draws the projection. GLSL that does not compile
-writes one error with the log of the compiler (E42825). The page then forgets the projection, and the map draws
+When the map first draws the projection, GLSL that does not compile writes one error with the log of the compiler
+(E42825). The page then forgets the projection, and the map draws
 Mercator. These mistakes also write an error, and the projection is not registered:
 
 - a `forward` that throws (E52825);
@@ -398,8 +395,8 @@ addProjection({
     return 6371008.8 * xy;
   `,
 });
-// The engine worker makes the same converter from the definition, so that the
-// map renders there.
+// The workers create the same converter from the definition, so that the map
+// can render in a worker.
 const handler = new Blob(
   [
     `
@@ -484,9 +481,9 @@ The workers of this library have one function for such a script, as in MapLibre 
 `self.setProjectionHandler(fn)`, where `fn` takes the `definition` of a projection of
 [`addProjection`](#addprojection) and returns its converter.
 
-- The tile workers need it to cut a GeoJSON source in a CRS.
-- The engine worker of a map needs it to render in a [projection without a tile
-  grid](#a-projection-of-the-world-without-a-tile-grid). The script runs there before the style.
+- A GeoJSON source in a CRS needs it.
+- A map in a [projection without a tile grid](#a-projection-of-the-world-without-a-tile-grid) needs it to render in a
+  worker.
 
 Other functions of the workers of MapLibre GL JS (`addProtocol`, `registerWorkerSource`) do not exist here,
 and a script that calls one fails. A protocol of [`addProtocol`](#addprotocol) runs on the page and needs no script.
