@@ -65,9 +65,6 @@ const OTHER = [
     ['symbol', 'symbol-avoid-edges', null, 'mistakes.ts', /"symbol-avoid-edges" has no effect, as in MapLibre GL JS/],
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #1712.)
     ['root', 'centerAltitude', [], 'mistakes.ts', /"centerAltitude" has no effect, as in MapLibre GL JS/],
-    // (Not read here. MapLibre GL JS 6.21 reads it (the fill bucket rounds the polygons), so this is a gap of the library. The name
-    // is in src/ only in the list of known properties of the check for unknown ones, #1139.)
-    ['fill', 'fill-rounded-corner-distance', null, 'mistakes.ts', /fill: 'fill-rounded-corner-distance'/],
     // (Not drawn yet, and not in MapLibre GL JS 6.21, which bundles the specification 27.0.0: the development build says so, #3814.)
     ...['shape', 'direction', 'height'].map(k => ['fill-extrusion', 'fill-extrusion-roof-' + k, null, 'mistakes.ts', /'fill-extrusion': '[^']*fill-extrusion-roof-/]),
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #648.)

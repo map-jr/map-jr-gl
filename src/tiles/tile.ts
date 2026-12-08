@@ -230,7 +230,7 @@ const WHITE: RGBA = [1, 1, 1, 1];
 export type TileLayers = Record<string, {features: TileFeature[]}>;
 export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in `buildTile`). */ whole?: TileFeature; seed?: number }
 
-/** The code of fill-extrusion-rounded-corner-distance, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
+/** The code of fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
 export const corners: {code?: typeof import('./round-corners.ts')} = {};
 
 /** `parts.map(each).join(sep)` without the array of `map`: the arrays of `map` are packed or holey to V8 by whether the
@@ -558,8 +558,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             const most = [0, 0, 0];
             const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null;
             const scalarProp = line ? p.width : heat ? p.weight : L.type === 'circle' ? p.radius : null;
-            // fill-extrusion-rounded-corner-distance, in units of the tile.
-            const round = extrude && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
+            // fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, in units of the tile.
+            const round = (extrude || L.type === 'fill') && corners.code && geo.tile ? corners.code.units(p.round.eval(zs), geo.tile) : 0;
             for (let n = 0; n < fs.length; n++) {
                 const f = fs[n];
                 // Circle and heatmap layers take any geometry: every vertex of a line or polygon is a point.
@@ -583,7 +583,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     }
                     if (round > 0 && corners.code) {
                         const ring: number[] = [];
-                        corners.code.roundRing(c, start, end, round, ring);
+                        corners.code.roundRing(c, start, end, round, ring, extrude ? 2 : 1);
                         for (let i = 0; i < ring.length; i += 2) xy(ring[i], ring[i + 1]);
                     } else for (let i = start * 2; i < end * 2; i += 2) xy(c[i], c[i + 1]);
                     // Polygon rings drawn as lines need an explicit closing point.
