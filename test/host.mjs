@@ -6682,6 +6682,29 @@ for (const status of [404, 403, 503]) {
     } catch (e) { check('the test of a raster-dem tile that cannot be decoded was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// Without OffscreenCanvas, every elevation tile of a source fails the same way (#3014). The map reports it once for the
+// source, not once for each tile (#3784). Only a browser without OffscreenCanvas shows it (`NO_OFFSCREENCANVAS=1`).
+{
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const seen = new Set(), name = 'a source whose elevation tiles cannot be decoded in this browser gives one E2106 for all its tiles (#3784)';
+        await page.route(/\/dem-3784\//, route => { seen.add(route.request().url()); return route.fulfill({status: 200, contentType: 'image/png', body: solidPNG(256, [1, 134, 160])}); });
+        const noDecoding = !await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
+        const errors = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), errors = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:500px'}));
+            const m = lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [`${location.origin}/dem-3784/{z}/{x}/{y}.png`], tileSize: 256}}, layers: [{id: 'h', type: 'hillshade', source: 'dem'}]},
+                view: {center: [0, 0], zoom: 4}, attribution: false, onError: (e, info) => errors.push({source: info.sourceId, message: e.message})});
+            await new Promise(r => setTimeout(r, 4000));
+            m.destroy();
+            return errors;
+        });
+        if (noDecoding) check(name, seen.size > 1 && errors.length === 1 && errors[0].source === 'dem', JSON.stringify({tiles: seen.size, errors}));
+        else skip(name, 'OffscreenCanvas exists in workers');
+    } catch (e) { check('the test of one E2106 for each source was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The tile workers start from a blob: URL, and a request from such a worker sends no Referer unless it names one.
 // OpenStreetMap answers a tile request without one with its "Access blocked" image (#2347). A raster tile and an
 // elevation tile send what a fetch of the page sends, as in MapLibre GL JS, on both renderers: the page's URL to the
