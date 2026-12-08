@@ -11,7 +11,7 @@ const paintOf = / (fill|stroke|fill-opacity|stroke-opacity|opacity|stroke-width|
 /** Above this number of pairs, two lists of elements are not compared, and each element is written for its own scheme. */
 const MAX_PAIRS = 4e6;
 /** A reference to a definition in an attribute that the writer makes. */
-const REF = /( (?:clip-path|filter|fill)="url\(#| href="#)([\w-]+)/g;
+const REF = /( (?:clip-path|filter|fill|mask)="url\(#| href="#)([\w-]+)/g;
 
 /** An element (`tag`, and `kids` unless it closes itself) or a run of text (`open` is the text). */
 interface Node {open: string; tag?: string; kids?: Node[]; strict?: number; loose?: number}

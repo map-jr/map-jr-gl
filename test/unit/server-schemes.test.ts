@@ -152,6 +152,17 @@ test('renderElement and renderToSVG: the element has both schemes, and renderToS
     assert.ok(svg.includes('fill="#ffffff"') && !svg.includes('var('));
 });
 
+test('a line whose gap width differs between the schemes refers to the mask of its scheme (#3666)', async () => {
+    // (A line with a gap is drawn with a mask in <defs> whose stroke is the gap: 4 in the light scheme and 8 in the dark one.)
+    const gap = {...byState, layers: [{id: 'edge', type: 'line', source: 'g', paint: {'line-color': '#ff0000', 'line-width': 2, 'line-gap-width': scheme(8, 4)}}]};
+    const {html} = await renderFirstView({...view, style: gap, colorScheme: 'auto'});
+    const masks = new Map([...html.matchAll(/<mask id="([^"]+)".*?stroke-width="([^"]+)"\/><\/mask>/g)].map(m => [m[1], m[2]]));
+    for (const [dark, width] of [[false, '4'], [true, '8']] as const) {
+        const used = [...shown(html, dark).matchAll(/<path [^>]*mask="url\(#([^)]+)\)"[^>]*>/g)].filter(m => !m[0].includes('display="none"')).map(m => masks.get(m[1]));
+        assert.ok(used.length > 0 && used.every(w => w === width), `${dark ? 'dark' : 'light'}: the masks have the gap ${used.join(', ')}`);
+    }
+});
+
 test('mergeSchemes: definitions with one content share an id, and a definition of the dark scheme gets a new id', () => {
     const clip = (id: string) => `<clipPath id="${id}"><rect x="0" y="0" width="8" height="8"/></clipPath>`;
     const light = {open: '<svg>', defs: [clip('c0'), clip('c1'), '<path id="p0" d="M0 0h4"/>'], body: '<g clip-path="url(#c1)"><use href="#p0" stroke="#111111" stroke-width="2"/></g>'};
