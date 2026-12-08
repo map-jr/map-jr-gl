@@ -4,7 +4,7 @@
 // frame that drew, it reads gl.getError() and the center pixel of the drawing buffer. `report(page)` returns what the
 // page and its workers saw; `uninstall(page)` puts the page back.
 
-function hook(where) {
+function hook(where, patches = []) {
     if (self.__glDiag) return;
     const G = self.__glDiag = {recs: [], where}, light = where.startsWith('light');
     const clock = () => Math.round((performance.timeOrigin + performance.now()) % 1e6);
@@ -20,11 +20,18 @@ function hook(where) {
     const wrap = (obj, name, make) => { if (!obj?.[name]) return; const orig = obj[name]; saved.push([obj, name, orig]); obj[name] = make(orig); };
     for (const proto of [self.HTMLCanvasElement?.prototype, self.OffscreenCanvas?.prototype]) wrap(proto, 'getContext', orig => function (type, ...rest) {
         const ctx = orig.call(this, type, ...rest);
-        if (ctx && /webgl/.test(type) && !recOf(ctx)) G.recs.push({gl: ctx, type, attrs: rest[0], made: Math.round(performance.now()), draws: 0, frames: 0, drawFrames: 0, errors: {}, programs: [], shaders: [], reads: []});
+        if (ctx && /webgl/.test(type) && !recOf(ctx)) G.recs.push({gl: ctx, type, attrs: rest[0], made: Math.round(performance.now()), draws: 0, frames: 0, drawFrames: 0, errors: {}, programs: [], shaders: [], reads: [], snaps: []});
         return ctx;
     });
-    for (const d of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) wrap(W, d, orig => function (...a) { const r = recOf(this); if (r) r.draws++; return orig.apply(this, a); });
+    for (const d of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) wrap(W, d, orig => function (...a) { const r = recOf(this); if (r) { r.draws++; const m = cur && vals.get(cur); if (m && r.snaps.length < 24) r.snaps.push({p: r.programs.indexOf(cur), ...m}); } return orig.apply(this, a); });
     wrap(W, 'linkProgram', orig => function (p) { const r = recOf(this); if (r) r.programs.push(p); return orig.call(this, p); });
+    // (Patches of the shader text, [from, to], for an experiment; and the uniforms u_clip and u_screen at each draw.)
+    wrap(W, 'shaderSource', orig => function (sh, src) { for (const [a, b] of patches) src = src.split(a).join(b); return orig.call(this, sh, src); });
+    const names = new WeakMap(), vals = new WeakMap();
+    let cur = null;
+    wrap(W, 'getUniformLocation', orig => function (p, name) { const l = orig.call(this, p, name); if (l) names.set(l, [p, name]); return l; });
+    wrap(W, 'useProgram', orig => function (p) { cur = p; return orig.call(this, p); });
+    for (const u of ['uniform4fv', 'uniformMatrix3fv']) wrap(W, u, orig => function (l, ...a) { const n = l && names.get(l); if (n && (n[1] === 'u_clip' || n[1] === 'u_screen')) { const m = vals.get(n[0]) ?? {}; m[n[1]] = Array.from(a[a.length - 1], v => +v.toFixed(3)); vals.set(n[0], m); } return orig.call(this, l, ...a); });
     wrap(W, 'compileShader', orig => function (s) { const r = recOf(this); if (r) r.shaders.push(s); return orig.call(this, s); });
     wrap(self, 'requestAnimationFrame', orig => function (cb) {
         L.rafReq++; L.lastReq = clock();
@@ -40,13 +47,14 @@ function hook(where) {
                     if (r.draws === (before[i] ?? 0)) return;
                     r.drawFrames++;
                     for (let k = 0, e; k < 8 && (e = gl.getError()); k++) r.errors[e] = (r.errors[e] || 0) + 1;
-                    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(4);
+                    // (The center and the middles of the quarters of the screen, top-left first; GL rows count from the bottom.)
+                    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(4), got = [];
                     const fb = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
                     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-                    gl.readPixels(w >> 1, h >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+                    for (const [x, y] of [[w >> 1, h >> 1], [w >> 2, (3 * h) >> 2], [(3 * w) >> 2, (3 * h) >> 2], [w >> 2, h >> 2], [(3 * w) >> 2, h >> 2]]) { gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); got.push(px.slice(0, 3).join(',')); }
                     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
                     const e2 = gl.getError();
-                    r.reads.push([Math.round((performance.timeOrigin + performance.now()) % 1e6), r.draws - (before[i] ?? 0), ...px, e2]);
+                    r.reads.push([Math.round((performance.timeOrigin + performance.now()) % 1e6), r.draws - (before[i] ?? 0), got.join(' '), e2]);
                     if (r.reads.length > 12) r.reads.shift();
                 });
             }
@@ -69,7 +77,7 @@ function hook(where) {
         } catch (e) { return String(e); }
     };
     G.report = () => [{life: {...L, now: clock()}}, ...G.recs.map((r, i) => {
-        const gl = r.gl, out = {i, type: r.type, made: r.made, lost: gl.isContextLost(), size: [gl.drawingBufferWidth, gl.drawingBufferHeight], draws: r.draws, frames: r.frames, drawFrames: r.drawFrames, errors: r.errors, reads: r.reads};
+        const gl = r.gl, out = {i, type: r.type, made: r.made, lost: gl.isContextLost(), size: [gl.drawingBufferWidth, gl.drawingBufferHeight], draws: r.draws, frames: r.frames, drawFrames: r.drawFrames, errors: r.errors, reads: r.reads, snaps: r.snaps};
         if (out.lost) return out;
         out.params = G.params(gl);
         const progs = r.programs.filter(p => gl.isProgram(p)), shaders = r.shaders.filter(s => gl.isShader(s));
@@ -87,18 +95,18 @@ function hook(where) {
     }
 }
 
-export async function install(page) {
-    await page.evaluate(src => {
+export async function install(page, patches = []) {
+    await page.evaluate(([src, patches]) => {
         // eslint-disable-next-line no-new-func
-        const h = new Function('where', `(${src})(where)`);
-        h('page');
+        const h = new Function('where', 'patches', `(${src})(where, patches)`);
+        h('page', patches);
         const id = 'worker-' + Math.random().toString(36).slice(2, 8);
         const Orig = window.Worker;
         const Wrapped = function (url, opts) {
             // (A module worker, as MapLibre GL JS starts, cannot importScripts: it runs as it is.)
             if (opts?.type === 'module') return new Orig(url, opts);
             const abs = new URL(String(url), location.href).href;
-            const b = URL.createObjectURL(new Blob([`(${src})(${JSON.stringify(id)});\nimportScripts(${JSON.stringify(abs)});`], {type: 'text/javascript'}));
+            const b = URL.createObjectURL(new Blob([`(${src})(${JSON.stringify(id)}, ${JSON.stringify(patches)});\nimportScripts(${JSON.stringify(abs)});`], {type: 'text/javascript'}));
             return new Orig(b, opts);
         };
         Wrapped.prototype = Orig.prototype;
@@ -117,8 +125,14 @@ export async function install(page) {
             }
             return {fresh: self.__glDiag?.fresh(), page: self.__glDiag?.report() ?? null, workers: got};
         };
-    }, hook.toString());
+    }, [hook.toString(), patches]);
 }
+
+/** Shader patches for the experiments: no clip by the place on the screen, or the clip by v_tile in its place. */
+export const PATCHES = {
+    noclip: [['else if (p.x < u_clip.x || p.y < u_clip.y || p.x >= u_clip.z || p.y >= u_clip.w) discard;', 'else {}']],
+    vclip: [['if (u_screen[2] == vec3(0.0))', 'if (true)']],
+};
 
 /** For a page before it loads: only its workers get the hook, without reads of pixels (`light`). */
 export async function installWorkersAtStart(page) {
@@ -127,8 +141,17 @@ export async function installWorkersAtStart(page) {
         const Wrapped = function (url, opts) {
             if (opts?.type === 'module') return new Orig(url, opts);
             const abs = new URL(String(url), location.href).href;
-            return new Orig(URL.createObjectURL(new Blob([`(${src})(${JSON.stringify('light-' + id)});\nimportScripts(${JSON.stringify(abs)});`], {type: 'text/javascript'})), opts);
+            const w = new Orig(URL.createObjectURL(new Blob([`(${src})(${JSON.stringify('light-' + id)});\nimportScripts(${JSON.stringify(abs)});`], {type: 'text/javascript'})), opts);
+            // (The messages between the page and this worker, seen from the page: counts by type and the last 60.)
+            const rec = {n: list.length, counts: {}, last: []}, clock = () => Math.round((performance.timeOrigin + performance.now()) % 1e6);
+            const log = (dir, m) => { const k = dir + ':' + String(m?.type ?? typeof m).slice(0, 20); rec.counts[k] = (rec.counts[k] || 0) + 1; rec.last.push([clock(), k, m?.type === 'camera' ? [+(+m.lng).toFixed(5), +(+m.lat).toFixed(5), m.moving, m.grab ? 'grab' : ''] : undefined]); if (rec.last.length > 60) rec.last.shift(); };
+            list.push(rec);
+            w.addEventListener('message', e => log('in', e.data));
+            const pm = w.postMessage;
+            w.postMessage = function (m, ...rest) { log('out', m); return pm.call(this, m, ...rest); };
+            return w;
         };
+        const list = window.__workerMsgs = [];
         Wrapped.prototype = Orig.prototype;
         window.Worker = Wrapped;
         window.__glDiagWorkers = async () => {

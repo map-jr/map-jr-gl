@@ -1158,6 +1158,29 @@ for (const renderer of renderers) {
         await glDiag.uninstall(page);
         check(`[${renderer}] a color and an opacity that read the zoom and the feature blend each along its own curve (#2791)`,
             ['line', 'fill', 'circle'].every(k => both[k]?.every((v, i) => Math.abs(v - [204, 102, 153][i]) <= 2)), JSON.stringify(both));
+        // (Diagnosis of #3009: the fill alone with the shader as it is, without the clip by the place on the screen, and
+        // with the clip by v_tile; the image of toBlob at the center and the middles of the quarters.)
+        for (const [variant, patches] of [['none', []], ['noclip', glDiag.PATCHES.noclip], ['vclip', glDiag.PATCHES.vclip]]) {
+            await glDiag.install(page, patches);
+            const r = await page.evaluate(async renderer => {
+                const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:100px'}));
+                const col = ['interpolate', ['exponential', 4], ['zoom'], 5, ['to-color', ['get', 'a']], 6, ['to-color', ['get', 'b']]], op = ['interpolate', ['linear'], ['zoom'], 5, ['get', 'o5'], 6, ['get', 'o6']];
+                const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {a: '#f00', b: '#00f', o5: 1, o6: 0.2}, geometry: {type: 'Polygon', coordinates: [[[-8, -4], [8, -4], [8, 4], [-8, 4], [-8, -4]]]}}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type: 'fill', source: 'p', paint: {'fill-color': col, 'fill-opacity': op}}]};
+                const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 5.5}, renderer, attribution: false});
+                await t.idle(host);
+                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                g.drawImage(bmp, 0, 0);
+                const w = bmp.width, h = bmp.height, at = (x, y) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)].join(',');
+                const image = [at(w >> 1, h >> 1), at(w >> 2, h >> 2), at((3 * w) >> 2, h >> 2), at(w >> 2, (3 * h) >> 2), at((3 * w) >> 2, (3 * h) >> 2)].join(' ');
+                const gl = await window.__glDiagReport();
+                host.destroy(); el.remove();
+                return {image, gl};
+            }, renderer).catch(e => ({error: String(e)}));
+            await glDiag.uninstall(page);
+            const recs = [...(r.gl?.page ?? []), ...(r.gl?.workers ?? []).flatMap(w => w.report ?? [])].filter(x => x.reads && !x.lost);
+            glDiag.print(`#3009 [${renderer}] experiment ${variant}`, {image: r.image, error: r.error, reads: recs.map(x => x.reads.slice(-2)), snaps: recs.map(x => x.snaps), progs: recs.map(x => x.programs?.failed)});
+        }
         // #2917: a fill-outline-color that reads the zoom and the feature blends toward the next zoom too. The left edge of a
         // polygon lies on the center; its darkest pixel in the middle row is [255, 128, 128] at zoom 5, [191, 128, 191] at 5.5
         // and [129, 128, 254] at 5.99 in MapLibre GL JS 6.20 (the outline of 1 pixel covers half of it).

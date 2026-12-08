@@ -119,7 +119,7 @@ export default async function linesPatterns({page, mode, decodes}) {
     // view, which the pitch draws thinner, had 4 (and the line toward the camera 5 or 6).
     if (mode === 'main') {
         await glDiag.install(page);
-        const r = await page.evaluate(async () => {
+        const run2064 = async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             // The partly covered pixels from the edge of the canvas inward, up to the first fully dark pixel: down the
             // middle column from the bottom for the line across the view, and along the row of that line from the right
@@ -148,8 +148,10 @@ export default async function linesPatterns({page, mode, decodes}) {
                 return {across: across.n, toward: toward.n, y: across.y};
             };
             return {line: await edges(0), gap: await edges(4)};
-        });
+        };
+        const r = await page.evaluate(run2064);
         glDiag.print('#3008 #2064 raw', r); glDiag.print('#3008 #2064 column', await page.evaluate(() => window.__diag2064)); glDiag.print('#3008 #2064 gl', await glDiag.report(page)); await glDiag.uninstall(page);
+        for (const v of ['noclip', 'vclip']) { await glDiag.install(page, glDiag.PATCHES[v]); await page.evaluate(() => { delete window.__diag2064; }); glDiag.print(`#3008 #2064 experiment ${v}`, await page.evaluate(run2064).catch(e => String(e))); await glDiag.uninstall(page); }
         const same = e => e.across >= 6 && e.toward >= 6 && Math.abs(e.across - e.toward) <= 1;
         check('[main] compat: on a pitched map the soft edge of a line is as wide on the screen whichever way the line runs, as in MapLibre GL JS (#2064)',
             same(r.line) && same(r.gap), JSON.stringify(r));
@@ -197,7 +199,7 @@ export default async function linesPatterns({page, mode, decodes}) {
         const pg = await browser.newPage({viewport: {width: 600, height: 400}, deviceScaleFactor: 2});
         await pg.goto(page.url());
         await glDiag.install(pg);
-        const r = await pg.evaluate(async () => {
+        const run2443 = async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = [];
             const features = [0, 1, 2, 3, 4, 5].map(i => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates: [[-20 + i * 2, -8 + i * 4], [20 - i * 3, -8 + i * 4 + (i % 2) * 3]]}}));
             for (const [pitch, bearing] of [[60, -40], [60, 200], [60, 250], [50, 300]]) {
@@ -225,8 +227,10 @@ export default async function linesPatterns({page, mode, decodes}) {
                 m.remove(); el.remove();
             }
             return out;
-        });
-        glDiag.print('#3008 #2443 raw', r); glDiag.print('#3008 #2443 gl', await glDiag.report(pg));
+        };
+        const r = await pg.evaluate(run2443);
+        glDiag.print('#3008 #2443 raw', r); glDiag.print('#3008 #2443 gl', await glDiag.report(pg)); await glDiag.uninstall(pg);
+        for (const v of ['noclip', 'vclip']) { await glDiag.install(pg, glDiag.PATCHES[v]); glDiag.print(`#3008 #2443 experiment ${v}`, await pg.evaluate(run2443).catch(e => String(e))); await glDiag.uninstall(pg); }
         await pg.close();
         check('[main] compat: on a pitched map a line across a tile edge has each pixel drawn once, with no hole and no pixel drawn twice (#2443)',
             r.every(v => v.inside > 10000 && !v.holes && !v.twice), JSON.stringify(r));
