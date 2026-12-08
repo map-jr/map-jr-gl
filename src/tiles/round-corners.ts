@@ -7,7 +7,7 @@ const edge = (c: ArrayLike<number>, i: number, j: number) => c[i * 2] === c[j * 
 
 /**
  * fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance: pushes the ring of `c` from point `start` to `end` to `out` with each corner
- * cut by an arc of radius `r` (units of the tile), as MapLibre GL JS 6.20 does (`roundRing`). The radius is at most a
+ * cut by an arc of radius `r` (units of the tile), as MapLibre GL JS 6.21 does (`roundRing`). The radius is at most a
  * fifth of each side of the corner, and the arc has a point at each 30 degrees or less. A corner of less than 5 degrees or
  * of more than 175, a corner on an edge where the tile cut the polygon and a side of length 0 stay as they are. The points
  * lie on a grid of 1 / `grid` units (a fill of MapLibre GL JS rounds to whole units, and an extrusion here to halves),

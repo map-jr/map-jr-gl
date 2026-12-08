@@ -104,7 +104,7 @@ when a map needs it, from the folder of the worker file.
 | `map-jr-gl-worker-dem.js` | Contour lines and 3D terrain. With `renderer: 'main'`, the page loads 3D terrain as a chunk of the library instead. |
 | `map-jr-gl-worker-pmtiles.js` | A PMTiles source |
 | `map-jr-gl-worker-within.js` | The expressions `within` and `distance` |
-| `map-jr-gl-worker-corners.js` | The layout property `fill-extrusion-rounded-corner-distance` with a value other than 0 |
+| `map-jr-gl-worker-corners.js` | The layout property `fill-extrusion-rounded-corner-distance` or the paint property `fill-rounded-corner-distance` with a value other than 0 |
 | `map-jr-gl-worker-vertical.js` | A label whose `text-writing-mode` has `"vertical"` and whose text has ideographs, kana or Hangul. When the part does not load, the map warns once and writes the text horizontally. |
 | `map-jr-gl-worker-mlt.js` | A vector source with `encoding: 'mlt'` (MapLibre Tiles) |
 | `map-jr-gl-worker-globe.js` | A style whose `projection` draws a globe. With `renderer: 'main'`, the page loads the globe as a chunk of the library instead. |
