@@ -52,19 +52,19 @@ uses the same renderer and has its own tests in a browser.
 <!-- status:start -->
 These figures are written by `pnpm status`. They compare this library with MapLibre GL JS 6.20.0. The file [docs/status.json](docs/status.json) has the same figures.
 
-Unit tests: 1209 pass and 1 fail.
+Unit tests: 1375 pass and 0 fail.
 
 Sizes, in KB (gzip). The page script of MapLibre GL JS includes its CSS. The page script of this library is the file of the entry and the files that it imports when it loads.
 
 | File | Map Jr. GL | MapLibre GL JS | Share |
 |---|---:|---:|---:|
-| Page script of `@map-jr/map-jr-gl` | 56.0 | 306.6 | 18.3% |
-| Page script of `@map-jr/map-jr-gl/maplibre-compat` | 65.5 | 306.6 | 21.4% |
-| Worker file | 102.5 | 156.6 | 65.5% |
-| Page script and worker file of `@map-jr/map-jr-gl` | 158.5 | 463.2 | 34.2% |
-| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 168.0 | 463.2 | 36.3% |
+| Page script of `@map-jr/map-jr-gl` | 57.1 | 306.6 | 18.6% |
+| Page script of `@map-jr/map-jr-gl/maplibre-compat` | 66.9 | 306.6 | 21.8% |
+| Worker file | 104.6 | 156.6 | 66.8% |
+| Page script and worker file of `@map-jr/map-jr-gl` | 161.6 | 463.2 | 34.9% |
+| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 171.5 | 463.2 | 37.0% |
 | Target for the page script and the worker file (a third of MapLibre GL JS) | 154.4 | 463.2 | 33.3% |
-| Server renderer | 126.1 |  |  |
+| Server renderer | 135.2 |  |  |
 
 Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/maplibre-compat`:
 
@@ -76,9 +76,9 @@ Compatibility with MapLibre GL JS, tested with the entry `@map-jr/map-jr-gl/mapl
 | MapLibre plugins, run in a browser | 27 of 29 | — | 93.1% | [Plugins that were run](docs/ecosystem.md#plugins-that-were-run) |
 | Plugins and frameworks, read from npm | 65 of 69 | — | 94.2% | [Each package](docs/ecosystem.md#each-package) |
 | Example pages of the MapLibre documentation | 138 of 142 | — | 97.2% | [Example pages](docs/ecosystem.md#the-example-pages-of-maplibre-gl-js) |
-| MapLibre render tests, the same | 1613 of 1758 | 1758 of 1758 | 91.8% | [Render tests](docs/development.md#render-tests) |
+| MapLibre render tests, the same | 1607 of 1758 | 1758 of 1758 | 91.4% | [Render tests](docs/development.md#render-tests) |
 | MapLibre render tests, the same or near | 1755 of 1758 | 1758 of 1758 | 99.8% | [Render tests](docs/development.md#render-tests) |
-| Server render compared with the map | 925 of 1173 | — | 78.9% | [Server render compared with the map](docs/reference/server.md#server-render-compared-with-the-map) |
+| Server render compared with the map | 935 of 1174 | — | 79.6% | [Server render compared with the map](docs/reference/server.md#server-render-compared-with-the-map) |
 
 The column "Map Jr. GL / MapLibre GL JS" is the part of the items that MapLibre GL JS passes that this library also passes, and the text "N more" counts the items that this library passes and MapLibre GL JS does not. Where MapLibre GL JS has no figure, the list is measured against MapLibre GL JS already, and the column shows the share of all items. The scripts compute each figure; the style specification count follows `sdk-support` of the specification, with the exceptions that `test/conformance/spec.mjs` lists.
 
@@ -183,46 +183,46 @@ Each task has a page of the guide or a recipe, with the code of each entry and a
 ## Speed
 
 <!-- speed:start -->
-Measured by the workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) on 2026-12-06 (commit e0e24db), next to MapLibre GL JS 6.20.0. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
+Measured by the workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) on 2026-12-08 (commit 9a82370), next to MapLibre GL JS 6.20.0. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
 
 Load to idle, in milliseconds. A ratio below 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 1041 | 495 | 0.48 |
-| macOS, WebKit | 1303 | 525 | 0.40 |
-| Linux, Chromium | 781 | 482 | 0.62 |
-| Linux, Firefox | 1774 | 731 | 0.41 |
-| Linux, WebKit | 2782 | 651 | 0.23 |
-| Windows, Chromium | 1402 | 668 | 0.48 |
-| Windows, Firefox | 1425 | 938 | 0.66 |
-| Windows, WebKit | 1374 | 628 | 0.46 |
+| macOS, Chromium | 894 | 276 | 0.31 |
+| macOS, WebKit | 1925 | 764 | 0.40 |
+| Linux, Chromium | 678 | 384 | 0.57 |
+| Linux, Firefox | 1889 | 558 | 0.30 |
+| Linux, WebKit | 1264 | 414 | 0.33 |
+| Windows, Chromium | 940 | 540 | 0.57 |
+| Windows, Firefox | 1522 | 1041 | 0.68 |
+| Windows, WebKit | 1635 | 832 | 0.51 |
 
 Frames per second while the map moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 29 | 28 | 0.95 |
-| macOS, WebKit | 59 | 54 | 0.92 |
-| Linux, Chromium | 6 | 6 | 1.01 |
-| Linux, Firefox | 15 | 56 | 3.85 |
-| Linux, WebKit | 11 | 12 | 1.11 |
-| Windows, Chromium | 19 | 16 | 0.80 |
-| Windows, Firefox | 18 | 10 | 0.54 |
-| Windows, WebKit | 15 | 14 | 0.97 |
+| macOS, Chromium | 25 | 17 | 0.68 |
+| macOS, WebKit | 47 | 54 | 1.14 |
+| Linux, Chromium | 8 | 10 | 1.14 |
+| Linux, Firefox | 14 | 57 | 4.13 |
+| Linux, WebKit | 16 | 16 | 0.99 |
+| Windows, Chromium | 24 | 19 | 0.76 |
+| Windows, Firefox | 18 | 7 | 0.40 |
+| Windows, WebKit | 12 | 8 | 0.66 |
 
 Frames per second while a map with 10,000 markers moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 2 | 19 | 10.69 |
-| macOS, WebKit | 5 | 52 | 9.70 |
-| Linux, Chromium | 2 | 8 | 3.27 |
-| Linux, Firefox | 5 | 44 | 8.81 |
-| Linux, WebKit | 2 | 17 | 9.43 |
-| Windows, Chromium | 2 | 32 | 13.92 |
-| Windows, Firefox | 5 | 27 | 5.87 |
-| Windows, WebKit | 3 | 24 | 7.90 |
+| macOS, Chromium | 6 | 16 | 2.72 |
+| macOS, WebKit | 3 | 53 | 18.61 |
+| Linux, Chromium | 2 | 10 | 4.18 |
+| Linux, Firefox | 5 | 45 | 8.93 |
+| Linux, WebKit | 3 | 28 | 9.25 |
+| Windows, Chromium | 3 | 40 | 14.82 |
+| Windows, Firefox | 5 | 25 | 4.99 |
+| Windows, WebKit | 2 | 20 | 8.10 |
 <!-- speed:end -->
 
 These computers are virtual machines, and those for Linux and Windows have no GPU: use the tables to compare the
