@@ -2,7 +2,8 @@
   The section of the home page about the styles of https://styles.map-jr.org/1/ (the repository map-jr/map-jr-styles): a
   picture of the style elevation-zero in the light and the dark scheme, and three points with one line of code each. The pictures
   are SVG files of the server renderer of one view with road shields, which scripts/style-previews.mjs writes into
-  public/home/. They load as images when the section comes into view, so the first load of the page does not have them.
+  public/home/. The images have `loading="lazy"`, so the browser fetches them when the section comes near the window
+  (about 24 KB with gzip each).
 -->
 <script setup lang="ts">
 const styles = [

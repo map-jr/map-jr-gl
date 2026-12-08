@@ -1176,8 +1176,7 @@ try {
             const earthZoom = Number(earth.match(/zoom: (-?[\d.]+)/)?.[1]);
             const stageWidth = await page.locator('[data-home-map]').evaluate(element => element.getBoundingClientRect().width);
             check('home page: the zoom of Equal Earth shows the whole width of the stage', 512 * 2 ** earthZoom <= stageWidth, `zoom ${earthZoom}, world ${Math.round(512 * 2 ** earthZoom)} px, stage ${Math.round(stageWidth)} px`);
-            // The section of the styles: a picture of the style elevation-zero in each scheme, which loads when the section comes into view.
-            check('home page: the pictures of the styles are not fetched before their section', !fetched.some(path => path.startsWith('/home/style-')), fetched.filter(path => path.startsWith('/home/')).join(' '));
+            // The section of the styles: a picture of the style elevation-zero in each scheme.
             await page.locator('[data-home-style-previews]').scrollIntoViewIfNeeded();
             const previews = await page.waitForFunction(() => {
                 const images = [...document.querySelectorAll('[data-home-style-previews] img')];

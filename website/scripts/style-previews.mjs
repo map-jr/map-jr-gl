@@ -1,6 +1,6 @@
 // Renders the pictures of the styles on the home page (components/home/HomeStyles.vue) into public/home/: each style of
 // `styles` in the light and the dark scheme, as an SVG of the server renderer of the same view. They are files of the
-// repository, so the build needs no network, and the page loads them as images when the section comes into view.
+// repository, so the build needs no network, and the page loads them as lazy images.
 // The view is downtown Los Angeles, where the freeways meet, so that each picture has road shields. `overrides: false` leaves out
 // the changes of the styles for a small first view, so the pictures have their labels and shields.
 // Run it when the styles or the renderer change: `pnpm --dir website style-previews` (it needs `pnpm build` in the root of the
