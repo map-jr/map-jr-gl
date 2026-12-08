@@ -1618,9 +1618,8 @@ export class Engine {
         this.tapTile(key, 'req');
         t.rev = ++this.tilesVersion;
         let load: Promise<GLTile>;
-        const b = src.bounds, n = 2 ** id.z, P = b && this.tr.proj;
         // A tile outside the bounds of the source is empty, without a request.
-        if (P && (id.x + 1 <= P.x(b[0], b[3]) * n || id.x >= P.x(b[2], b[1]) * n || id.y + 1 <= P.y(b[0], b[3]) * n || id.y >= P.y(b[2], b[1]) * n)) load = Promise.resolve(emptyTile());
+        if (this.outside(src, id.z, id.x, id.y)) load = Promise.resolve(emptyTile());
         else if (isGeometrySource(src)) {
             const backend = this.backends[t.backend = src.type === 'geojson' ? this.geoHome(source) : this.nextBackend++ % this.backends.length], req = this.nextReq++;
             t.cancel = () => backend.cancel(req);
@@ -1698,8 +1697,13 @@ export class Engine {
         const cut = own ? undefined : t.from, f = cut ?? [id.z, id.x, id.y], n = 2 ** f[0];
         // (A vector source with roof shapes: the URLs of the tiles around, for the frame of a building that the edge of a tile cuts, #3814.)
         const near = src.type === 'vector' && this.style.layers?.some(l => l.source === source && l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-roof-shape'] ?? 'flat') !== 'flat')
-            ? Array.from({length: 9}, (_, c) => { const y = f[2] + c % 3 - 1; return y < 0 || y >= n ? null : tileURL(src, f[0], ((f[1] + Math.floor(c / 3) - 1) % n + n) % n, y, this.dpr, this.tr?.proj.c?.tileMatrixSet); }) : undefined;
+            ? Array.from({length: 9}, (_, c) => { const x = ((f[1] + Math.floor(c / 3) - 1) % n + n) % n, y = f[2] + c % 3 - 1; return y < 0 || y >= n || this.outside(src, f[0], x, y) ? null : tileURL(src, f[0], x, y, this.dpr, this.tr?.proj.c?.tileMatrixSet); }) : undefined;
         return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: band >= src.maxzoom && band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
+    }
+    /** The tile is outside the `bounds` of the source: it is empty, and the map does not request it (also for the tiles around a tile, for roof shapes). */
+    private outside(src: ResolvedStyle["sources"][string], z: number, x: number, y: number) {
+        const b = src.bounds, n = 2 ** z, P = b && this.tr.proj;
+        return !!P && (x + 1 <= P.x(b[0], b[3]) * n || x >= P.x(b[2], b[1]) * n || y + 1 <= P.y(b[0], b[3]) * n || y >= P.y(b[2], b[1]) * n);
     }
     private zoomBuilt = new Set<string | undefined>();
     /**
