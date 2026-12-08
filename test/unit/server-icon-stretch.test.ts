@@ -13,7 +13,9 @@ const fetch = (async (url: string) => String(url).endsWith('sprite.json')
     : String(url).endsWith('sprite.png') ? new Response(sheet, {headers: {'content-type': 'image/png'}}) : new Response('', {status: 404})) as unknown as typeof globalThis.fetch;
 const style = {version: 8, sprite: 'https://example.test/sprite',
     sources: {p: {type: 'geojson', data: {type: 'Feature', geometry: {type: 'Point', coordinates: [0, 0]}, properties: {}}}},
-    layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'shield', 'icon-text-fit': 'both', 'text-field': 'WIDE ROAD NAME'}}]};
+    // (An `icon-size` that is a function of the zoom, of value 1, keeps the parts where they fall: on a still map with a
+    // constant `icon-size` of 1 the parts are cut at whole pixels, see server-icon-nearest.test.ts.)
+    layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'shield', 'icon-text-fit': 'both', 'text-field': 'WIDE ROAD NAME', 'icon-size': ['interpolate', ['linear'], ['zoom'], 0, 1, 22, 1]}}]};
 const view = {center: [0, 0] as [number, number], zoom: 2, width: 300, height: 100, attribution: false as const, fetch, style};
 
 test('a stretched sprite icon is nine parts whose corners keep their size, and whose middle shows the stretch zone', async () => {

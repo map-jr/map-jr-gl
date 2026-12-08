@@ -704,7 +704,7 @@ export function svgParts(s: SVGScene): SVGParts {
     };
     // (`fx`: the attributes of the look of the icon, `filter` and `opacity`.)
     // (`gx`, `gy`: the cuts of an icon that `icon-text-fit` stretches, pairs of a pixel of the image and a pixel of the screen; see `PlacedIcon`.)
-    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '', gx?: number[], gy?: number[]) => {
+    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '', gx?: number[], gy?: number[], whole = false) => {
         const img = s.images?.get(name), sp = s.sprite;
         const at = `x="${num(x - w / 2)}" y="${num(y - h / 2)}" width="${num(w)}" height="${num(h)}"`;
         if (img && !sprite) body.push(`<use href="#${symbolOf(name, img)}" ${at}${rot}${fx}/>`);
@@ -715,9 +715,14 @@ export function svgParts(s: SVGScene): SVGParts {
             // parts outside the stretch zones keep their size (#3196).
             const [sx, sy, sw, sh] = rect, cx = gx ?? [0, 0, sw, w], cy = gy ?? [0, 0, sh, h];
             let icon = '';
+            // (With `whole`, each part covers the pixels whose centers it covers, as the map fills a triangle without
+            // smoothing its edge: the part is cut at whole pixels, and its view of the image with it.)
+            const cut = (v: number) => whole ? Math.ceil(v - 0.5) : v;
             for (let a = 0; a + 3 < cx.length; a += 2) for (let b = 0; b + 3 < cy.length; b += 2) {
                 const u = cx[a + 2] - cx[a], v = cy[b + 2] - cy[b], pw = cx[a + 3] - cx[a + 1], ph = cy[b + 3] - cy[b + 1];
-                if (u > 0 && v > 0 && pw > 0 && ph > 0) icon += `<svg x="${num(x - w / 2 + cx[a + 1])}" y="${num(y - h / 2 + cy[b + 1])}" width="${num(pw)}" height="${num(ph)}" viewBox="${num(sx + cx[a])} ${num(sy + cy[b])} ${num(u)} ${num(v)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
+                if (!(u > 0 && v > 0 && pw > 0 && ph > 0)) continue;
+                const x0 = x - w / 2 + cx[a + 1], y0 = y - h / 2 + cy[b + 1], l = cut(x0), t = cut(y0), cw = cut(x0 + pw) - l, ch = cut(y0 + ph) - t;
+                if (cw > 0 && ch > 0) icon += `<svg x="${num(l)}" y="${num(t)}" width="${num(cw)}" height="${num(ch)}" viewBox="${num(sx + cx[a] + (l - x0) * u / pw)} ${num(sy + cy[b] + (t - y0) * v / ph)} ${num(cw * u / pw)} ${num(ch * v / ph)}" preserveAspectRatio="none"><use href="#${id}"${fx}/></svg>`;
             }
             body.push(rot ? `<g${rot}>${icon}</g>` : icon);
         }
@@ -729,6 +734,11 @@ export function svgParts(s: SVGScene): SVGParts {
     const symbols = (labels: Placed[], L?: CompiledLayer) => {
         // (A paint value that is the same for the whole layer is in the layer; a value for each feature is in the label.)
         const at = <T>(q: CompiledLayer['p'][string] | undefined, v: T) => (q && !q.dd ? q.eval(zoom) : v) as T;
+        // (Whether the map reads single texels for the plain icons of the layer, as `iconNearest` of gl.ts decides: an icon
+        // that `icon-text-fit` scales is then drawn with its pixels whole, not smoothed, as the map draws it (#3476).)
+        const one = (q: CompiledLayer['p'][string] | undefined, v: number) => !!q && !q.dd && !q.zoom && q.eval(zoom) === v;
+        const ip = L?.p.iconPitch.eval(zoom), still = !!L && !tr.pitch && !tr.globeness && one(L.p.iconSize, 1) && one(L.p.iconRotate, 0) &&
+            !(ip === 'map' || ip !== 'viewport' && (L.p.placement.eval(zoom) !== 'point' ? L.p.iconAlign.eval(zoom) !== 'viewport' : L.p.iconAlign.eval(zoom) === 'map'));
         for (const {icon: i, src} of labels) {
             const o = i ? i.opacity * at(L?.p.iconOpacity, 1) : 0;
             if (!i || !(o > 0) || !(i.custom ? s.images?.has(i.name) : s.sprite)) continue;
@@ -755,7 +765,11 @@ export function svgParts(s: SVGScene): SVGParts {
             // gl.ts), and a distance field only when the map draws it from the buffers of the tile, whose shader `icon` snaps
             // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327.)
             const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up ? Math.round(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? Math.round(i.y - i.h / 2) + i.h / 2 : i.y;
-            put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, turn(x, y, i.angle, i.frame), fx, i.gx, i.gy);
+            // (The map reads single texels only for an image at its own pixel ratio; the SVG is for the density of its sheet,
+            // which is 2 for the @2x sheet of `highDensity`. An upright part of an image at 1 is then cut at whole pixels.)
+            const r = i.rect, si = s.sprite?.icons[i.name], pr = si?.pixelRatio || 1, sheet = s.sprite?.sheets?.[si?.sheet ?? 0] ?? s.sprite;
+            const near = still && !i.custom && !i.color && !!r && pr === (/@2x\.png([?#]|$)/.test(sheet?.image ?? '') ? 2 : 1) && (Math.abs(i.w - r[2] / pr) > 0.01 || Math.abs(i.h - r[3] / pr) > 0.01), rot = turn(x, y, i.angle, i.frame);
+            put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, rot, near ? fx + ' style="image-rendering:pixelated"' : fx, i.gx, i.gy, near && !rot && pr === 1);
         }
 
         if (labels.some(l => l.shaped)) {
