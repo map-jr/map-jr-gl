@@ -29,7 +29,8 @@ const near = (got: number[], want: number[], tolerance = 12) => assert.ok(got.ev
 
 test('a distance-field icon is drawn in its icon-color with a sharp edge, and not as its field', async () => {
     const {svg} = await renderToSVG({...view, style: style('dot', {'icon-color': '#ff0000'})});
-    assert.match(svg, /<filter id="f0" color-interpolation-filters="sRGB"><feColorMatrix values="0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 [\d.]+ -[\d.]+"\/><\/filter>/);
+    // (The field goes through a blur of a quarter of a pixel of the image first, so that WebKit cuts it on the device pixels; #3252.)
+    assert.match(svg, /<filter id="f0" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="0.25" result="d"\/><feColorMatrix values="0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 [\d.]+ -[\d.]+"\/><\/filter>/);
     assert.match(svg, /<use href="#sprite" filter="url\(#f0\)"\/>/);
     near(await center('dot', {'icon-color': '#ff0000'}), [255, 0, 0, 255]);
     // Outside the disc (radius 16 on the screen with icon-size 2) and inside the image of the icon, the map is white.
@@ -50,6 +51,8 @@ test('the halo of a distance-field icon is drawn around it in icon-halo-color', 
     const paint = {'icon-color': '#ff0000', 'icon-halo-color': '#0000ff', 'icon-halo-width': 4};
     const {svg} = await renderToSVG({...view, style: style('dot', paint)});
     assert.match(svg, /<feMerge><feMergeNode in="h"\/><feMergeNode\/><\/feMerge>/);
+    // Both cuts read the blurred field (#3252): the halo the result before it, and the icon the result "d".
+    assert.match(svg, /<filter [^>]*><feGaussianBlur stdDeviation="0.25" result="d"\/><feColorMatrix result="h" [^>]*\/><feColorMatrix in="d" /);
     near(await center('dot', paint), [255, 0, 0, 255]);
     // 18 pixels from the center is outside the disc (16) and inside the halo (16 + 4).
     near(await center('dot', paint, 50 + 18), [0, 0, 255, 255], 40);
@@ -69,7 +72,7 @@ test('the edge of a distance-field icon of the @2x sheet of highDensity is one d
 test('the first view of colorScheme "auto" gives a distance-field icon the color of each scheme', async () => {
     const color = ['case', ['==', ['global-state', 'color-scheme'], 'dark'], '#00ff00', '#ff0000'];
     const {html} = await renderFirstView({...view, style: style('dot', {'icon-color': color}), colorScheme: 'auto'});
-    const filters = new Map([...html.matchAll(/<filter id="([\w-]+)"[^>]*><feColorMatrix values="0 0 0 0 (\d) 0 0 0 0 (\d)/g)].map(m => [m[1], m[2] + m[3]]));
+    const filters = new Map([...html.matchAll(/<filter id="([\w-]+)"[^>]*><feGaussianBlur [^>]*\/><feColorMatrix values="0 0 0 0 (\d) 0 0 0 0 (\d)/g)].map(m => [m[1], m[2] + m[3]]));
     assert.deepEqual([...filters.values()].sort(), ['01', '10']);
     // Each scheme shows its own icon, which refers to the filter of its color.
     const uses = [...html.matchAll(/<svg [^>]*?(?: display="var\(--map-jr-([LD]),[^"]*")?><use href="#[\w-]+" filter="url\(#([\w-]+)\)"/g)];
