@@ -264,6 +264,27 @@ const pngPredict = (filter: number, a: number, b: number, c: number) => {
  */
 export async function pngTranslucent(bytes: Uint8Array): Promise<boolean | undefined> {
     if (bytes[25] !== 6) return;
+    // The answer is kept by the length of the file and the CRC of each chunk that the file carries (no pixel is read for it), so that
+    // a tile that a later render fetches again costs no inflate (#3732). The cache holds no state of a map, as `warnedPitch` does not.
+    const key = pngKey(bytes);
+    const known = translucentSeen.get(key);
+    if (known !== undefined) return known;
+    const found = await scanPNG(bytes);
+    if (found !== undefined) { if (translucentSeen.size >= 256) translucentSeen.delete(translucentSeen.keys().next().value!); translucentSeen.set(key, found); }
+    return found;
+}
+
+const translucentSeen = new Map<string, boolean>();
+
+/** The key of a PNG file in the cache: its length and two 32-bit sums of its chunk CRCs, so that it has a fixed size for any file. */
+export function pngKey(bytes: Uint8Array) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    let a = 0, b = 0;
+    for (let o = 8, n: number; o + 12 <= bytes.length && o + 12 + (n = view.getUint32(o)) <= bytes.length; o += n + 12) { a = a + view.getUint32(o + 8 + n) >>> 0; b = Math.imul(b, 31) + view.getUint32(o + 8 + n) >>> 0; }
+    return `${bytes.length}.${a.toString(36)}.${b.toString(36)}`;
+}
+
+async function scanPNG(bytes: Uint8Array): Promise<boolean | undefined> {
     const {width, height, raw} = await readPNG(bytes), stride = width * 4 + 1;
     let same = true;
     for (let y = 0; y < height && same; y++) {

@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {crc32, deflateSync} from 'node:zlib';
-import {decodePNG, pngTranslucent} from '../../src/server/webp.ts';
+import {decodePNG, pngKey, pngTranslucent} from '../../src/server/webp.ts';
 
 const chunk = (type: string, data: Uint8Array) => {
     const body = Buffer.concat([Buffer.from(type), data]), len = Buffer.alloc(4), crc = Buffer.alloc(4);
@@ -63,4 +63,23 @@ test('decodePNG, pngTranslucent: a header larger than the data does not allocate
     assert.deepEqual([px.width, px.height, px.data.length], [300, 300, 360000]);
     assert.deepEqual([...px.data.subarray(4 * (299 * 300 + 299), 4 * 300 * 300)], [...color(299, 299), 255]);
     assert.equal(await pngTranslucent(tile), false);
+});
+
+// The answer for a file is kept by its length and chunk CRCs, so a tile that is fetched again is not inflated again (#3732).
+test('pngTranslucent: a tile that is checked again answers from the cache without inflating, and another tile is read', async () => {
+    const opaque = png(40, 40, (x, y) => [...color(x, y), 255], () => 0), alpha = png(40, 40, (x, y) => [...color(x, y), x === 3 ? 7 : 255], () => 0);
+    const broken = Uint8Array.from(opaque), at = Buffer.from(broken).indexOf('IDAT');
+    assert.equal(String.fromCharCode(...broken.subarray(at, at + 4)), 'IDAT');
+    for (let i = at + 6; i < at + 30; i++) broken[i] ^= 0xff;
+    await assert.rejects(pngTranslucent(Uint8Array.from(broken)), 'a broken stream that was not seen before is read and fails');
+    assert.equal(await pngTranslucent(opaque), false);
+    assert.equal(await pngTranslucent(alpha), true);
+    assert.equal(await pngTranslucent(Uint8Array.from(broken)), false, 'the same length and CRCs answer from the cache, without the stream');
+    assert.equal(await pngTranslucent(alpha), true);
+});
+
+test('pngKey: the key has a fixed size for a file of many empty chunks, and it differs for files that differ', async () => {
+    const many = Uint8Array.from(Buffer.concat([png(8, 8, () => [1, 2, 3, 255], () => 0).subarray(0, 33), ...Array.from({length: 20000}, (_, i) => chunk('teXt', Buffer.alloc(i % 2)))]));
+    assert.ok(pngKey(many).length < 40, pngKey(many));
+    assert.notEqual(pngKey(png(8, 8, () => [1, 2, 3, 255], () => 0)), pngKey(png(8, 8, () => [1, 2, 4, 255], () => 0)));
 });
