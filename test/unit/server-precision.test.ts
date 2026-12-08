@@ -78,7 +78,7 @@ test('precision: a value outside 0.01 to 10 rejects with E3668 (#3668)', async (
     }
 });
 
-// `precision` of a layer and of the style (#3711): the option of the render, then `overrides`, then `map-jr:ssr` of the layer,
+// `precision` of a layer and of the style (#3711): `overrides`, then the option of the render, then `map-jr:ssr` of the layer,
 // then `map-jr:ssr` at the root of the style, then the default of the function.
 const styled = (root?: object, fill?: object, lineSSR?: object) => ({...style, ...(root && {metadata: {'map-jr:ssr': root}}),
     layers: style.layers.map(l => {
@@ -125,14 +125,31 @@ test('precision: a style sets it at its root and for a layer, and the option of 
     svg = (await renderToSVG({...view, style: styled(root, {precision: 0.5}), overrides: {fill: {precision: 1}}})).svg;
     checkLayer(svg, 'fill', 1, 'overrides before the metadata');
     checkLayer(svg, 'line', 2, 'the root without overrides');
-    // The option of the render comes before every value of the style and of `overrides`.
-    check((await renderToSVG({...view, style: styled(root, {precision: 0.5}, {precision: 1}), overrides: {line: {precision: 4}}, precision: 0.125})).svg, 0.125, 'the option of the render');
     // `overrides: false` ignores the root too.
     check((await renderToSVG({...view, style: styled(root, {precision: 0.5}), overrides: false})).svg, 0.25, 'overrides: false');
     // In a view with pitch a layer rounds on the screen to its own step, and the other layer to the default of 0.5.
     svg = (await renderToSVG({...view, pitch: 40, style: styled(undefined, {precision: 2})})).svg;
     checkLayer(svg, 'fill', 2, 'a fill of precision 2 with pitch');
     checkLayer(svg, 'line', 0.5, 'a line without precision with pitch');
+});
+
+test('precision: the order is overrides, the option of the render, the layer, the root of the style, the default (#3711)', async () => {
+    // 1. `overrides` of a layer comes before the option of the render, which the other layer keeps.
+    let svg = (await renderToSVG({...view, style: styled(), overrides: {fill: {precision: 1}}, precision: 2})).svg;
+    checkLayer(svg, 'fill', 1, 'overrides before the option');
+    checkLayer(svg, 'line', 2, 'the option without overrides');
+    svg = (await renderFirstView({...view, style: styled({precision: 0.5}, {precision: 0.5}), overrides: {line: {precision: 1}}, precision: 2})).html;
+    checkLayer(svg, 'line', 1, 'renderFirstView: overrides before the option');
+    checkLayer(svg, 'fill', 2, 'renderFirstView: the option before the layer and the root');
+    // 2. The option of the render comes before `map-jr:ssr` of the layer.
+    svg = (await renderToSVG({...view, style: styled(undefined, {precision: 0.5}), precision: 2})).svg;
+    checkLayer(svg, 'fill', 2, 'the option before the layer');
+    // 3. `map-jr:ssr` of the layer comes before the root of the style.
+    svg = (await renderToSVG({...view, style: styled({precision: 2}, {precision: 0.5})})).svg;
+    checkLayer(svg, 'fill', 0.5, 'the layer before the root');
+    checkLayer(svg, 'line', 2, 'the root');
+    // 4. The root of the style comes before the default of the function.
+    check((await renderFirstView({...view, style: styled({precision: 0.5})})).html, 0.5, 'the root before the default');
 });
 
 test('precision: a line and its casing of another precision share no path (#3711)', async () => {

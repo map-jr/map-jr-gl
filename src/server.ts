@@ -227,8 +227,8 @@ export interface RenderOptionsBase {
     /**
      * The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. A larger step writes
      * fewer bytes, and a point moves by up to half of it. A page that shows a first view larger than `width` by `height` (an
-     * element that is larger, or `bounds`) shows the step larger by the same factor. It overrides `precision` of a layer and of the style
-     * in `map-jr:ssr`.
+     * element that is larger, or `bounds`) shows the step larger by the same factor. It overrides `precision` in `map-jr:ssr` of a layer
+     * and of the style, and `overrides` of a layer overrides it.
      * @default 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe
      */
     precision?: number;
@@ -555,15 +555,15 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         warn(`[map-jr-gl] E10654 server render: the source "${source}": "redFactor", "greenFactor", "blueFactor" and "baseShift" of the encoding "custom" must be finite numbers. The source is read with the encoding "mapbox". Write a number for each one, or leave it out for its default (1, 1, 1 and 0).`);
     }
     const over = o.overrides;
-    // The values of `map-jr:ssr` of each layer, in the order of server.md (#3711): `precision` of the options, the layer in
-    // `overrides`, `map-jr:ssr` of the layer, and `map-jr:ssr` at the root of the style, whose values are defaults for the layers.
+    // The values of `map-jr:ssr` of each layer, in the order of server.md (#3711): the layer in `overrides`, `precision` of the
+    // options, `map-jr:ssr` of the layer, and `map-jr:ssr` at the root of the style, whose values are defaults for the layers.
     const root = over === false ? undefined : ssrKeys(full.metadata?.[SSR_KEY], 'metadata["map-jr:ssr"] of the style', STYLE_SSR, warn);
     // (`false` also removes `map-jr:ssr` from the layers, because `compileLayer` reads `simplify` and `minSize` from it (#723).)
     style.layers = over === false ? style.layers.map(l => l.metadata?.[SSR_KEY] ? {...l, metadata: {...l.metadata, [SSR_KEY]: undefined}} : l)
         : applySSROverrides(style.layers.map(l => {
             const own = ssrKeys(l.metadata?.[SSR_KEY], `metadata["map-jr:ssr"] of the layer "${l.id}"`, LAYER_SSR, warn), set = over && ssrKeys(over[l.id], `overrides["${l.id}"]`, LAYER_SSR, warn);
             // (`simplify` of the root is for fills and lines: on a `hillshade` layer it would be the size of a shaded pixel.)
-            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...(l.type == 'hillshade' && {simplify: undefined}), ...own, ...set, ...(o.precision && {precision: o.precision})}}} : l;
+            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...(l.type == 'hillshade' && {simplify: undefined}), ...own, ...(o.precision && {precision: o.precision}), ...set}}} : l;
         }));
     if (o.layerFilter) style.layers = style.layers.filter(l => o.layerFilter!(l.id));
     // The description's global state over the style's defaults, and the color scheme as `color-scheme`, as the map sets them (#1426).

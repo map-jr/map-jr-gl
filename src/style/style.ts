@@ -211,8 +211,8 @@ export interface SSROverrides {
     minSize?: number;
     /**
      * The step in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10, as `precision`
-     * of the render. The `precision` option of the render comes first, and `precision` in `metadata["map-jr:ssr"]` of the
-     * style comes after this value.
+     * of the render. In `overrides` it comes before the `precision` option of the render, and in `map-jr:ssr` of the layer after
+     * it. `precision` in `metadata["map-jr:ssr"]` of the style comes last.
      */
     precision?: number;
 }

@@ -398,11 +398,14 @@ MapLibre GL JS and the map in the browser ignore it.
 
 For each layer and each key, the render takes the first value that is set, in this order:
 
-1. The option `precision` of the render. The other keys have no option of the render.
-2. The key of the layer in `overrides`.
+1. The key of the layer in `overrides`.
+2. The option `precision` of the render.
 3. `map-jr:ssr` in the metadata of the layer.
 4. `map-jr:ssr` at the root of the style.
 5. The default of the function: see [`precision`](#precision), and `simplify` and `minSize` of [`overrides`](#overrides).
+
+So a page can pass `precision: 2` and keep one layer at 1 pixel with `overrides: {water: {precision: 1}}`. `simplify` and
+`minSize` have no option of the render, so for them `overrides` is the only value of the render, and it comes first.
 
 A value of the style that is not a number in the range of its key is ignored, and the next value in the list applies.
 `overrides: false` ignores the root of the style too.
@@ -466,7 +469,7 @@ A view with pitch, 3D terrain and the globe round the points on the screen to th
 
 A layer sets a step of its own with `precision` in `map-jr:ssr` or in [`overrides`](#overrides), and a style sets the
 step of all its layers at its root ([Defaults of the style](#defaults-of-the-style) has the order). The option of the
-render overrides both. Two layers with different steps round the same point to different places, by up to half of
+render overrides both, and a layer in `overrides` overrides the option. Two layers with different steps round the same point to different places, by up to half of
 each step:
 
 - A line and its casing can be up to half of the larger step off center, so the casing shows wider on one side.
