@@ -80,7 +80,7 @@ tile keep those dark lines:
 - A tile that the built-in decoder cannot read, such as a palette PNG with `tRNS` or a lossy WebP. The built-in decoder reads 8-bit
   RGB(A) PNG and lossless WebP. The layer is drawn in cells unless `decodeImage` decodes the tile.
 
-Set `inlineImages: true` and `decodeImage` for such a layer.
+Set `inlineImages: true` for the first kind of tile, and pass a `decodeImage` function for the second.
 
 The promise also rejects in these cases:
 
