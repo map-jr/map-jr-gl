@@ -5194,6 +5194,24 @@ for (const renderer of renderers) {
     } catch (e) { check(`[${renderer}] the test of warnings once on the page was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A querySource that is asked right after createMap is answered when the engine falls back to the main thread (#3805). It is
+// the case of NO_WORKER_WEBGL=1 (WebKit on Linux and Windows); elsewhere the worker renders and the answer comes at once.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    try {
+        await page.goto(origin + '/bench');
+        const got = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0'}));
+            const map = lib.createMap(el, {style, renderer, attribution: false});
+            const source = Object.keys(style.sources)[0];
+            const answer = await Promise.race([map.querySource(source).then(f => Array.isArray(f), () => 'rejected'), new Promise(r => setTimeout(() => r('pending'), 15000))]);
+            map.destroy(); el.remove();
+            return answer;
+        }, renderer);
+        check(`[${renderer}] a querySource asked right after createMap is answered, also when the engine falls back to the main thread (#3805)`, got === true, String(got));
+    } finally { await page.close(); }
+}
 // The tile workers serve every map of the page. A warning of a live map still comes after another map was removed (#1141).
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
