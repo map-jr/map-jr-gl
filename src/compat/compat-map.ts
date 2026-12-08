@@ -1317,6 +1317,11 @@ export class Map extends CoreMap {
     }
 
     protected override styleChanged() {
+        // (Development build) An expression whose ["zoom"] MapLibre GL JS rejects fires `error` with MapLibre's text, once for
+        // each layer, property and value. The map still draws it (#1087). So does a property that the style specification
+        // does not have for the type of the layer, once for each layer and property (#1139). The core calls this for the
+        // first style too, which fires no `styledataloading`, so that the style of `new Map({style})` is checked at load (#3843).
+        if (__DEV__) zoomCurveErrors(this.rawStyle, this.zoomErrors ??= new Set(), error => this.fire('error', {error}), this.noValidate);
         this.styleImages();
         if (this.customs) for (const l of this.rawStyle.layers ?? []) if (l?.type === 'custom' && !l.implementation && this.customs.has(l.id)) Object.defineProperty(l, 'implementation', {value: this.customs.get(l.id)});
         if (!this.syncQuery && Object.values<any>(this.rawStyle.sources ?? {}).some(src => src?.type === 'geojson' && src.data && typeof src.data === 'object')) import('./sync-query.ts').then(m => { this.syncQuery = m; });
@@ -1450,10 +1455,6 @@ export class Map extends CoreMap {
         // (New data in the engine: an answer that was kept while the data loaded can be old. It is still given at once, and
         // it is asked again: if the new answer is another, `idle` fires one more time for that question.)
         if (type === 'sourcedata' || type === 'styledata') this.refired.clear();
-        // (Development build) An expression whose ["zoom"] MapLibre GL JS rejects fires `error` with MapLibre's text, once for
-        // each layer, property and value. The map still draws it (#1087). So does a property that the style specification
-        // does not have for the type of the layer, once for each layer and property (#1139).
-        if (__DEV__ && type === 'styledataloading') zoomCurveErrors(this.rawStyle, this.zoomErrors ??= new Set(), error => this.fire('error', {error}), this.noValidate);
         // The `eventData` of the camera call that made this move (see `jumpTo`). The move's own fields win.
         // User input starts a move of the user's: kept eventData (of a call that did not move the camera) is not on it.
         if (/^(mousedown|touchstart|wheel|dragstart|dblclick)$/.test(type)) this.moveData = undefined;
