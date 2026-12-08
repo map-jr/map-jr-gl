@@ -54,6 +54,11 @@ export interface ShapedLine {
     top?: number;
     /** The server has the advance of each glyph of the line from the glyph file that the map draws it with (`EstimateShaper`). */
     exact?: boolean;
+    /**
+     * For each glyph of the line, how far (at EM) the map draws it below where a CJK font of the browser draws it, when its
+     * glyph file places CJK glyphs otherwise (`EstimateShaper.drop`; #3674). Absent when no glyph of the line has a distance.
+     */
+    drops?: number[];
 }
 /** All measurements are in pixels at a font size of EM. */
 export interface Shaped { lines: ShapedLine[]; width: number; height: number; lineHeight: number; /** A glyph file of the text is on its way: the text is not drawn yet. */ wait?: boolean; /** The names of the images inside the text, by placeholder character from U+E100. */ images?: string[];
@@ -477,6 +482,8 @@ function arabicAdvance(chars: string[], i: number): number | undefined {
 export class EstimateShaper extends BaseShaper {
     /** The advance (at EM) of a character in the glyph file of its font, when the server has that file (#3689). */
     exact(_ch: string, _font: string): number | undefined { return undefined; }
+    /** How far (at EM) the map draws an upright CJK character of a glyph file below the place of a CJK font of the browser (#3674). */
+    drop(_ch: string, _font: string) { return 0; }
     protected line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine {
         // The map draws a line that the browser must shape with the canvas, not with the glyph files (see `GlyphAtlas`).
         // Such a line asks for no glyph file, unless it is one character, which the map takes from its file (`fromFile`; #3695).
@@ -488,7 +495,7 @@ export class EstimateShaper extends BaseShaper {
         const heavy = /[7-9]00/.test(font), system = /\|system-ui(\||$)/i.test(font), table = system ? SYSTEM_ADVANCES : ADVANCES;
         const k = !system ? 1 : heavy ? 1.05 : /[56]00/.test(font) ? 1.03 : 1;
         const bold = heavy && !system ? EM / 24 : 0, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
-        let scale = 1, largest = 0, own: TextStyle | undefined;
+        let scale = 1, largest = 0, own: TextStyle | undefined, drops: number[] | undefined;
         // In a column of a paragraph that starts with a right-to-left letter, the runs go in the order that the map gives them (`runs`; #3465).
         const source = [...(this.upright && this.rtl ? columnsCode!.runs(text, true).join('') : text)];
         for (let i = 0; i < source.length; i++) {
@@ -504,6 +511,8 @@ export class EstimateShaper extends BaseShaper {
             // character takes 0.54 em.
             const c = ch.normalize('NFD').charCodeAt(0) - 32, image = this.imageGlyph(ch), file = image || !files ? undefined : this.exact(ch, own?.font ?? font), known = simple && file != null;
             exact &&= known;
+            const drop = known && this.drop(ch, own?.font ?? font);
+            if (drop) (drops ??= Array(chars.length).fill(0))[chars.length] = drop;
             const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
             const wide = a && !image && !known ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
@@ -511,7 +520,7 @@ export class EstimateShaper extends BaseShaper {
             largest = Math.max(largest, scale); scale = 1; own = undefined;
             w += wide; chars.push(ch); advances.push(wide);
         }
-        return {text, width: w + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined, rtl, exact};
+        return {text, width: w + spacing * Math.max(0, n - 1), chars, advances, glyphs: this.styles.length ? glyphs : undefined, scale: this.styles.length ? largest || 1 : undefined, rtl, exact, ...drops && {drops: chars.map((_, i) => drops![i] ?? 0)}};
     }
 }
 

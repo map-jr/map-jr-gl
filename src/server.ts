@@ -8,7 +8,7 @@ import {filterForm} from './server/filter-form.ts';
 import {covering, fit as globeFit, frame, hidden, side, sphere, toLngLat as globeLngLat, toMerc, toScreen} from './geo/globe.ts';
 import type {TileImage, TileIR} from './tiles/tile.ts';
 import {CollisionGrid, placeLabels, renderItems, type RenderItem} from './labels/placement.ts';
-import {DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs} from './labels/text.ts';
+import {DEFAULT_FONT, EstimateShaper, loadColumns, readGlyphs, UPRIGHT} from './labels/text.ts';
 import {badSelector, dataTypeError, escapeXML, extended, isStylePair, styleFor, fillTemplate, svgSize, templateSlots, withData, VARIANT} from './style/markers.ts';
 import {type SVGParts, type SVGScene, HILLSHADE, svgParts, joinSVG, cleanCredits, scopeIds} from './server/svg.ts';
 import type {DemEncoding} from './tiles/elevation.ts';
@@ -401,6 +401,9 @@ let warnedProjection = false, warnedExtrusion = false;
 // The limits of the glyph files of a render (#3689): at most GLYPH_FILES_RENDER files of GLYPH_BYTES each. The library keeps no
 // cache of them (the owner's decision in #3689): a caller caches them with its "fetch".
 const GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
+// The kana and the ideographs (#3674), and the median middle of their ink in the glyph files of Noto Sans CJK, in pixels at 24 px
+// (`top` minus half the height: -19 in each file of "NotoCJK" of the render tests of MapLibre GL JS, from 3000-30FF to 8F00-8FFF).
+const KANA_IDEOGRAPH = /[\u3041-\u30FA\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/, NOTO_MIDDLE = -19;
 // The hosts of glyph files that warned E3689, each once per process (at most 100), and no state of a map.
 const warnedGlyphs = new Set<string>();
 // The options that warned E3184, each once per process (no state of a map).
@@ -1021,14 +1024,18 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             if (i >= GLYPH_FILES_RENDER) throw Error(`the render requests at most ${GLYPH_FILES_RENDER} glyph files`);
             // (A glyph file is read up to 1 MB of its decoded bytes, and a smaller "maxBytes" holds; the files of the usual fonts are below
             // 100 KB. The reading stops at the limit.)
-            const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer()), advances: number[] = [];
+            const bytes = new Uint8Array(await (await request('glyphs')(url, undefined, GLYPH_BYTES)).arrayBuffer()), advances: number[] = [], middles: number[] = [];
             // (Only the glyphs of the range of the file: the map reads no other. An advance above 255 px at 24 px makes the file a failure:
             // no font has one, and a label of such widths would take the placement seconds or more.)
             // A glyph of another range keeps the estimate of its character, as a file with no glyph does.)
             for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) {
                 if (!((advances[code & 255] = g[7] ?? 0) < 256)) throw Error(`the advance of a glyph is ${g[7]}, more than 255`);
+                // The middle of the ink of each kana and ideograph, by `top` and the height, as the map places the glyph (#3674).
+                if (KANA_IDEOGRAPH.test(String.fromCharCode(code))) middles.push((g[6] ?? 0) - (g[4] ?? 0) / 2);
             }
             f[2] = advances;
+            // (The median, of a file with at least 16 of them: the middle of an ideograph is a property of the font.)
+            if (middles.length > 15) shaper.middles.set(f[0], middles.sort((a, b) => a - b)[middles.length >> 1]);
             return 1;
         } catch (e) {
             // E3689: A glyph file of the style failed: a request that failed or was refused, a limit of the render, or a file that is no
@@ -1090,6 +1097,20 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
 class NotingShaper extends EstimateShaper {
     files = new Map<string, [stack: string, range: number, advances: number[] | undefined, url: string | undefined]>();
     constructor(private glyphs?: string) { super(); }
+    /**
+     * By font stack: the median middle of the ink of the kana and ideographs of its glyph files, in pixels at 24 px above the
+     * baseline of the files (`top` minus half the height; #3674).
+     */
+    middles = new Map<string, number>();
+    /**
+     * An upright CJK character of a glyph file is drawn by the font of the browser, which places its ink as Noto Sans CJK does
+     * (VERTICAL_ORIGIN of svg.ts). The map draws it where its glyph file puts it: lower by the distance from the middle of the
+     * ideographs of Noto Sans CJK (NOTO_MIDDLE) to that of the file's font.
+     */
+    drop(ch: string, font: string) {
+        const middle = UPRIGHT.test(ch) ? this.middles.get(splitFontKey(font)[2]!) : undefined;
+        return middle === undefined ? 0 : NOTO_MIDDLE - middle;
+    }
     exact(ch: string, font: string) {
         const code = ch.codePointAt(0)!, stack = splitFontKey(font)[2], key = stack + '|' + (code >> 8);
         if (!stack) return;

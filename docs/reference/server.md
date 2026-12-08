@@ -60,7 +60,8 @@ The reasons for the differences are these:
 - The render cannot draw the view as the style describes it without the style, a source or the sprite.
 - An image of `images` is one icon, and the map loads it in the browser. An image source that the server does not
   have is left out, so that one missing picture does not stop the first view.
-- A glyph file only changes the widths of the labels, so the server estimates the widths of its characters.
+- A glyph file only changes the widths of the labels and the height of the upright CJK characters of a vertical label, so the
+  server estimates the widths of its characters.
 - Where an elevation tile fails, the ground takes its heights from the tile of the level above that loads, down to the
   `minzoom` of the source, and else it is at sea level, as in the map (see [3D terrain](#3d-terrain)).
 
@@ -269,6 +270,9 @@ image.
 The labels name their font family in the SVG (`font-family`). The server loads no font file. It measures each label with the
 widths of the glyph files of the style (`glyphs`), which the map draws with, and with an estimate of the widths where it has no
 glyph file. The fonts come from `font-faces` of the style and from `fonts` of the options, as in the map.
+
+In a vertical label (`text-writing-mode`), the server moves each upright CJK character of a glyph file up or down by the
+height at which the font of that file places its kana and ideographs, as the map draws it.
 
 | Entry | What it does with a web font |
 |---|---|
