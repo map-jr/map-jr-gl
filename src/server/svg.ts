@@ -1009,8 +1009,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     const pad = L.type === 'raster' ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
                     // The image in the unit `u` by `v` for a tile (the pixels of the path, or with 3D terrain and on the globe a cell, see below).
                     // (`px`, `py`: how far the image reaches past the right and the bottom edge of the tile, `pad` but in a tilted view, see below.)
-                    const image = (u: number, v: number, f: (n: number) => number | string, px = pad, py = pad) => `<image${tilt ? ` id="${id}"` : ''} href="${href}"${ox ? ` x="${f(ox * u)}"` : ''}${oy ? ` y="${f(oy * v)}"` : ''} width="${f((cx + px * Q / EXTENT) * u)}" height="${f((cy + py * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`;
-                    const img = (px = pad, py = pad) => ox || oy || cx !== 1 || cy !== 1 ? image(EXTENT / Q, EXTENT / Q, num, px, py) : `<image${tilt ? ` id="${id}"` : ''} href="${href}" width="${+(EXTENT / Q + px).toFixed(3)}" height="${+(EXTENT / Q + py).toFixed(3)}" preserveAspectRatio="none"${pixelated}/>`;
+                    // (`lx`, `ly`: how far it reaches past the left and the top edge, 0 but in a tilted view.)
+                    const image = (u: number, v: number, f: (n: number) => number | string, px = pad, py = pad, lx = 0, ly = 0) => `<image${tilt ? ` id="${id}"` : ''} href="${href}"${ox || lx ? ` x="${f((ox - lx * Q / EXTENT) * u)}"` : ''}${oy || ly ? ` y="${f((oy - ly * Q / EXTENT) * v)}"` : ''} width="${f((cx + (lx + px) * Q / EXTENT) * u)}" height="${f((cy + (ly + py) * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`;
+                    const img = (px = pad, py = pad, lx = 0, ly = 0) => lx || ly || ox || oy || cx !== 1 || cy !== 1 ? image(EXTENT / Q, EXTENT / Q, num, px, py, lx, ly) : `<image${tilt ? ` id="${id}"` : ''} href="${href}" width="${+(EXTENT / Q + px).toFixed(3)}" height="${+(EXTENT / Q + py).toFixed(3)}" preserveAspectRatio="none"${pixelated}/>`;
                     let m = it.matrix.map((v, i) => i < 4 ? +(v * Q).toFixed(6) : +v.toFixed(2));
                     // The images of a hillshade have alpha, so they cannot overlap as raster tiles do, and the edge of a clip at a
                     // fraction of a pixel is drawn part covered on both sides, which showed a light line along each edge (#3210).
@@ -1051,22 +1052,28 @@ export function svgParts(s: SVGScene): SVGParts {
                     // A raster tile reaches a pixel under its neighbors on the screen. `pad` is a pixel at the scale of the center of
                     // the view, and far from the camera a tile is shorter on the screen, where a quarter of a pixel let the background
                     // show as a line along the edges of the tiles (#2569). So the image reaches a pixel past the right and the bottom
-                    // edge at the smallest scale of the last step of the grid on that side (at most a quarter of the tile).
+                    // edge at the smallest scale of the last step of the grid on that side (at most a quarter of the tile). It also
+                    // reaches 0.3 of a pixel, at the same kind of scale, past the left and the top edge: there the anti-aliased edge of
+                    // the image of the next tile, drawn over the reach of the last, left a dashed line 1 or 2 levels lighter (#3408;
+                    // 111 pixels in 24 views in Takumi, none with 0.3). The reach stretches the image, and a whole pixel on that side
+                    // moved the picture enough to make the render test `raster-anisotropic-filtering/pitch-45` worse (4.8% to 6.3%).
                     // (The step is measured across the edge: `across(o, e, f)` is how far `f` is from the line through `o` and `e`.)
                     // A `deep` tile, of a layer whose finest tile is more than 1024 px wide at the scale of the center of the view
                     // (past the `maxzoom` of its source), has no such stretch: near the camera it moved the image by up to a quarter of the tile (#3683). Its cells at
                     // the edge stretch their image instead (see below).
-                    const deep = tr.worldSize / 2 ** Math.max(...s.items.get(key)!.map(t => t.id.z)) > 1024, [px, py] = [0, 1].map(d => {
+                    const deep = tr.worldSize / 2 ** Math.max(...s.items.get(key)!.map(t => t.id.z)) > 1024, [px, py, lx, ly] = [0, 1, 2, 3].map(d => {
                         let s = Infinity;
+                        // (`d`: the right, the bottom, the left or the top edge; `g`: the line of the grid on that edge, `h` the next.)
+                        const g = d < 2 ? 8 : 0, h = d < 2 ? 7 : 1;
                         if (!tri && !deep && pad) for (let l = 0; l < 8; l++) {
-                            const o = d ? p(l, 8) : p(8, l), e = d ? p(l + 1, 8) : p(8, l + 1), f = d ? p(l, 7) : p(7, l);
+                            const o = d & 1 ? p(l, g) : p(g, l), e = d & 1 ? p(l + 1, g) : p(g, l + 1), f = d & 1 ? p(l, h) : p(h, l);
                             if (o[2] >= near && e[2] >= near && f[2] >= near) s = Math.min(s, across(o, e, f));
                         }
-                        const u = (d ? y1 - y0 : x1 - x0) / Q;
-                        return deep ? 0 : s === Infinity ? pad : Math.min(u / 4, u / 8 / s);
+                        const u = (d & 1 ? y1 - y0 : x1 - x0) / Q;
+                        return deep || d > 1 && s === Infinity ? 0 : (d > 1 ? 0.3 : 1) * (s === Infinity ? pad : Math.min(u / 4, u / 8 / s));
                     });
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
-                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img(px, py));
+                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img(px, py, lx, ly));
                     const zooms = tr.heightAt && !H ? sideZooms(s.items.get(key)!, it.id) : [];
                     let cells = '';
                     if (!tri) {

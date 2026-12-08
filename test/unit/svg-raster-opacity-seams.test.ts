@@ -20,7 +20,6 @@ const pixels = async (opacity: number, view: object) => (await renderToImage({..
 for (const [name, view] of [['flat', {}], ['tilted', {pitch: 50, bearing: 20}]] as const) {
     test(`svg: a ${name} raster layer at raster-opacity 0.7 has the same gray along the edges of tiles as inside them`, async () => {
         // Where the tile is drawn at opacity 1 (gray 80), the pixel at 0.7 over white is 0.3 * 255 + 0.7 * 80 = 132.5.
-        // (A tilted view also has lighter pixels along an edge at opacity 1, which this check leaves out.)
         const one = await pixels(1, view), part = await pixels(0.7, view);
         let inside = 0, off = 0;
         for (let i = 0; i < one.length; i += 4) {
