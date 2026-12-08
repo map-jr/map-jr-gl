@@ -470,7 +470,7 @@ const idPrefix = (svg: string) => 'm' + (1296 + parseInt(textKey(svg), 36) % 129
 const MAX_SIZE = 16384;
 // The most bytes of an SVG image that a URL gives, as the map reads an SVG file (`MAX_SVG` of `src/page/map.ts`).
 const MAX_SVG_BYTES = 200_000;
-async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number}; resources: FirstViewResource[]}> {
+async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number; pitch: number; roll: number}; resources: FirstViewResource[]}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
     if (!o.bounds && (o.center == null || o.zoom == null)) throw new Error(`[map-jr-gl] ${o.center == null && o.zoom == null ? 'E1640 server render: the options have no "center" and no "zoom"' : o.center == null ? 'E11640 server render: the options have "zoom" but no "center"' : 'E21640 server render: the options have "center" but no "zoom"'}, and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".`);
@@ -967,7 +967,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         for (const [ext, type] of [['.json', 'SpriteJSON'], ['.png', 'SpriteImage']] as const) resources.push({url: url + (pixelRatio > 1 ? '@2x' : '') + ext, type, pixelRatio});
     }
     // (The credits are those of `getAttributions` of the map: only the sources that a visible layer uses at this zoom, so that they do not change when the map takes over.)
-    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing}};
+    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
 }
 
 /**
