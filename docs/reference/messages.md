@@ -3125,6 +3125,8 @@ tileZoomOffset: <tileZoomOffset> is not a whole number. Write for example tileZo
 
 ## E3286
 
+Removed after 0.12.0.
+
 `Warning` `Main API` `Development build only`
 
 ```text
@@ -3413,6 +3415,14 @@ fonts: the font "<font>" did not load from <src> (<m>). The labels use the next 
 
 ```text
 server render: the server render draws a fill-extrusion layer as its flat footprint, without walls and a roof, and the map draws them in the browser. This warning is written once. Give the layer a "fill-extrusion-height" of 0 or hide it to write no warning.
+```
+
+## E3794
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "<property>" has no effect, as in MapLibre GL JS, which does not draw roof shapes. Remove the property.
 ```
 
 ## E10494

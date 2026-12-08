@@ -65,10 +65,11 @@ const OTHER = [
     ['symbol', 'symbol-avoid-edges', null, 'mistakes.ts', /"symbol-avoid-edges" has no effect, as in MapLibre GL JS/],
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #1712.)
     ['root', 'centerAltitude', [], 'mistakes.ts', /"centerAltitude" has no effect, as in MapLibre GL JS/],
-    // (Not read here, as in MapLibre GL JS 6.20, which declares them and does not read them. The names are in src/ only
+    // (Not read here, as in MapLibre GL JS 6.20, which declares it and does not read it. The name is in src/ only
     // in the list of known properties of the check for unknown ones, #1139.)
     ['fill', 'fill-rounded-corner-distance', null, 'mistakes.ts', /fill: 'fill-rounded-corner-distance'/],
-    ['fill-extrusion', 'fill-extrusion-layer-opacity', null, 'mistakes.ts', /'fill-extrusion': '[^']*fill-extrusion-layer-opacity'/],
+    // (Not drawn here, as in MapLibre GL JS 6.21, which declares them and does not draw them: the development build says so, #3794.)
+    ...['shape', 'direction', 'color', 'height'].map(k => ['fill-extrusion', 'fill-extrusion-roof-' + k, null, 'mistakes.ts', /'fill-extrusion': '[^']*fill-extrusion-roof-/]),
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #648.)
     ...['vector', 'raster', 'raster-dem'].map(t => [`source ${t}`, 'volatile', null, 'mistakes.ts', /"volatile" has no effect, as in MapLibre GL JS/]),
 ];
