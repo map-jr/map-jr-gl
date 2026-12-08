@@ -2,6 +2,9 @@
 import {launch, browserName, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
+import {readdirSync, existsSync} from 'node:fs';
+import {PNG} from 'pngjs';
+import pixelmatch from 'pixelmatch';
 import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
 
 const browser = await launch();
@@ -6549,9 +6552,9 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
     const page = await browser.newPage({viewport: {width: 1200, height: 800}});
     try {
         const errorOf = async query => { await page.goto(`${origin}/site/examples/run.html?${query}`); await page.waitForFunction(() => window.exampleError || window.maps, null, {timeout: 30000}); return page.evaluate(() => [window.exampleError, document.querySelector('.readout').textContent]); };
-        const noForm = await errorOf('id=query&form=vue'), noId = await errorOf('id=nothing&form=core');
+        const noForm = await errorOf('id=query&form=nuxt'), noId = await errorOf('id=nothing&form=core');
         check('examples, harness page: a form that does not run and an unknown example each give a message on the page and in window.exampleError (#1114)',
-            /^\[map-jr-gl\] examples: the form "vue" does not run here\. Use one of: core, compat, svelte, element\.$/.test(noForm[0]) && noForm[1] === noForm[0] && /^\[map-jr-gl\] examples: no example has the id "nothing"/.test(noId[0]) && noId[1] === noId[0], JSON.stringify({noForm: noForm[0], noId: noId[0]}));
+            /^\[map-jr-gl\] examples: the form "nuxt" does not run here\. Use one of: core, compat, svelte, element, vue, react\.$/.test(noForm[0]) && noForm[1] === noForm[0] && /^\[map-jr-gl\] examples: no example has the id "nothing"/.test(noId[0]) && noId[1] === noId[0], JSON.stringify({noForm: noForm[0], noId: noId[0]}));
     } catch (e) { check('examples, harness page (#1114): the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
@@ -6572,6 +6575,48 @@ for (const form of ['svelte', 'element']) {
     check(`examples, harness page: the ${form} form of each example runs in the stage and reaches idle (#1115)`,
         results.join(' ') === 'basic:ok reactive:ok/2 markers:ok draggable:ok images:ok terrain:ok/2 globe:ok query:ok hover:ok fit:ok/1 back:ok/1 pmtiles:ok styles:ok' && !errors.length, `${results.join(' ')} ${errors.join(' | ')}`);
     await page.close();
+}
+// The Vue and React forms of each example run on the harness page (#720) and draw what the plain form draws: the
+// image of the map, at idle, differs from the image of the `.js` form by at most 1% of its pixels. (A Nuxt form needs a
+// Nuxt app, so it is checked by test/examples.mjs only.) Three examples are not compared with it. `equal-earth` has a
+// <select> that the harness page does not take. `markers` places its markers at random. `pmtiles` has a legend
+// in its plain, Svelte and <map-jr> forms that the Vue and React forms do not have, so its limit is 4%.
+{
+    const looks = {markers: Infinity, pmtiles: 4}, left = new Set(['equal-earth']);
+    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !left.has(id)).sort();
+    const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
+    const shot = async (id, form) => {
+        const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];
+        page.on('pageerror', e => errors.push(e.message));
+        try {
+            await page.goto(`${origin}/site/examples/run.html?id=${id}&form=${form}`);
+            const idle = await page.waitForFunction(id => window.exampleError || window.maps?.[id]?.state.get().idle, id, {timeout: 40000}).then(() => true, () => false);
+            await page.waitForTimeout(800); // (the controls and the labels settle after idle)
+            const error = await page.evaluate(() => window.exampleError);
+            return {error: error ?? (idle ? errors[0] : 'no idle map'), png: idle && !error ? PNG.sync.read(await page.locator('.live').screenshot()) : null};
+        } finally { await page.close(); }
+    };
+    check('examples, harness page: every example has a Vue form and a React form', ids.length >= 19 && !missing.length, `${ids.length} examples; missing: ${missing.join() || 'none'}`);
+    // (One check for each example, so that the time limit of the suite counts for one example at a time.)
+    for (const id of ids) {
+        const results = [];
+        try {
+            const plain = await shot(id, 'core');
+            for (const form of ['vue', 'react']) {
+                const other = await shot(id, form);
+                let result = `${form}: `;
+                if (other.error || !other.png) result += `error ${other.error}`;
+                else if (looks[id] === Infinity) result += 'ok';
+                else if (!plain.png || plain.png.width !== other.png.width || plain.png.height !== other.png.height) result += `the plain form gave ${plain.error ?? 'another size'}`;
+                else {
+                    const percent = pixelmatch(plain.png.data, other.png.data, null, plain.png.width, plain.png.height, {threshold: 0.1}) / (plain.png.width * plain.png.height) * 100;
+                    result += percent <= (looks[id] ?? 1) ? 'ok' : `${percent.toFixed(2)}% of the pixels differ from the plain form`;
+                }
+                results.push(result);
+            }
+        } catch (e) { results.push(String(e.message).split('\n')[0]); }
+        check(`examples, harness page (#720): the Vue and React forms of "${id}" run, reach idle and draw the image of the plain form`, results.length === 2 && results.every(r => r.endsWith(': ok')), results.join(' | '));
+    }
 }
 // Tiles before they are in view (#361). (1) The tiles of the destination of an `easeTo` and of a `flyTo` are requested
 // when it starts. The movement goes 0.3 degrees east at zoom 13 in 5 s: for the first 1500 ms

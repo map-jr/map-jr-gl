@@ -29,7 +29,7 @@ export default function Boundaries() {
   }
 
   return <>
-    <MapJr ref={map} mapStyle={style} {...boundaries} initialView={{center: [-98, 39], zoom: 3.2}} onClick={ask} />
+    <MapJr ref={map} mapStyle={style} {...boundaries} initialView={{center: [-98, 39], zoom: 3.2}} attribution={{compact: true}} onClick={ask} />
     <p>{names}</p>
   </>;
 }
