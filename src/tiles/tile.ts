@@ -583,7 +583,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     }
                     if (round > 0 && corners.code) {
                         const ring: number[] = [];
-                        corners.code.roundRing(c, start, end, round, ring, extrude ? 2 : 1);
+                        corners.code.roundRing(c, start, end, round, ring);
                         for (let i = 0; i < ring.length; i += 2) xy(ring[i], ring[i + 1]);
                     } else for (let i = start * 2; i < end * 2; i += 2) xy(c[i], c[i + 1]);
                     // Polygon rings drawn as lines need an explicit closing point.

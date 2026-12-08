@@ -37,6 +37,11 @@ test('fill-extrusion-rounded-corner-distance: each corner becomes an arc, and 0 
     for (const i of [0, 3]) { const [x, y] = point(round, i), e = Math.hypot(x - x0, y - y0); assert.ok(Math.abs(e - 67) <= 1, `${e}`); }
 });
 
+test('fill-extrusion-rounded-corner-distance: the points of an arc lie on whole units, as in MapLibre GL JS 6.21 (#3818)', () => {
+    const round = build({'fill-extrusion-rounded-corner-distance': 10});
+    for (let i = 0; i < round.geom.ringEnds[0]; i++) for (const v of point(round, i)) assert.ok(Number.isInteger(v), `point ${i}: ${v}`);
+});
+
 test('fill-extrusion-rounded-corner-distance: the radius is at most a fifth of a side', () => {
     const round = build({'fill-extrusion-rounded-corner-distance': 10000}), sharp = build();
     const [x0, y0] = point(sharp, 0), [x1, y1] = point(sharp, 1), [x, y] = point(round, 0);
