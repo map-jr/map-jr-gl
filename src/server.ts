@@ -759,14 +759,16 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // pixels on 256 pixels of the view then gives an image of 86 pixels.
             const step = (it: RenderItem<TileIR | TileImage>) => Math.max(1, Math.round((L.ssr?.simplify ?? (firstView ? 3 : 1)) * (it.tile as unknown as ElevationTile).width / (TILE_SIZE * 2 ** (tr.zoom - it.id.z))));
             // The image has only the part of the tile that the view shows (#3568, #3573): an overzoomed tile spans many screens.
-            // In a flat view the corners of the view go through the inverse of the matrix of the tile. In a tilted view, on 3D
-            // terrain and on the globe the part is what the image of the view samples (`warpParts`), so that no pixel of it
-            // samples past the image (#3637). The part is cut at whole pixels of the image, with one more on each side. The
-            // items of one tile (a copy of the world, the parts of an ancestor) share one image, of the union of their parts.
-            // An item that the view does not show gets no image (#3574).
-            // In a tilted view, on 3D terrain and on the globe the image of the view has 1.5 pixels for each shaded pixel and
-            // at most one for each pixel of the view, and only the rows and columns that the tiles draw.
-            const warp = tr.pitch || tr.heightAt || tr.globeness, k = Math.min(1, 1.5 / (L.ssr?.simplify ?? (firstView ? 3 : 1)));
+            // In a flat view without bearing the corners of the view go through the inverse of the matrix of the tile. In a view
+            // with a bearing, in a tilted view, on 3D terrain and on the globe the part is what the image of the view samples
+            // (`warpParts`), so that no pixel of it samples past the image (#3637). The part is cut at whole pixels of the image,
+            // with one more on each side. The items of one tile (a copy of the world, the parts of an ancestor) share one image,
+            // of the union of their parts. An item that the view does not show gets no image (#3574).
+            // There the image of the view has 1.5 pixels for each shaded pixel and at most one for each pixel of the view, and
+            // only the rows and columns that the tiles draw. In a flat view a shaded pixel has one size on the screen, which can be
+            // more than `simplify` (a tile of 64 pixels on 256 pixels of the view), and the image has 1.5 pixels for each.
+            const flat = !(tr.pitch || tr.heightAt || tr.globeness), warp = !flat || tr.bearing;
+            const k = Math.min(1, 1.5 / Math.max(L.ssr?.simplify ?? (firstView ? 3 : 1), flat ? Math.min(...list.map(it => step(it) * TILE_SIZE * 2 ** (tr.zoom - it.id.z) / (it.tile as unknown as ElevationTile).width)) : 0));
             const w = Math.max(1, Math.round(tr.width * k)), h = Math.max(1, Math.round(tr.height * k)), seen = warp && warpParts(tr, list, w, h);
             list.forEach((it, n) => {
                 const t = it.tile as unknown as ElevationTile, f = step(it), [cx0, cy0, cx1, cy1] = it.clip;
@@ -805,9 +807,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
                 }
                 return one;
             };
-            // In a tilted view, on 3D terrain and on the globe the server draws the tiles through their cells into one image of
-            // the view (#3637). (A rasterizer smoothed the whole image of a tile again for each triangle of a cell, and two
-            // triangles drew their edge twice.)
+            // In a view with a bearing, in a tilted view, on 3D terrain and on the globe the server draws the tiles through their
+            // cells into one image of the view (#3637). (A rasterizer smoothed the whole image of a tile again for each triangle
+            // of a cell, and two triangles drew their edge twice. In a flat view with a bearing the clip of each tile, at a slant,
+            // let the background show through a light line along the edges of the tiles; #3671.)
             if (seen) {
                 const [x0, y0, x1, y1] = seen.rect, px = warpView(tr, shown.map(it => ({...it, tile: shade(it)})), list, w, seen.rect, L.p.resampling.eval(tr.zoom) === 'nearest');
                 if (x1 > x0) views.set(L.id, {href: base64(await encodePNG(x1 - x0, y1 - y0, px), 'image/png'), rect: [x0 * tr.width / w, y0 * tr.height / h, (x1 - x0) * tr.width / w, (y1 - y0) * tr.height / h]});
