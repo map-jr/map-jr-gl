@@ -212,8 +212,8 @@ function checkSize(width: number, height: number) {
     if (!(width > 0 && height > 0 && width <= 8192 && height <= 8192 && width * height <= 1 << 24)) throw new Error(`The image is ${width} x ${height} pixels; the server decodes images of up to 8192 pixels a side and 16777216 pixels in all`);
 }
 
-/** Decodes an 8-bit RGB or RGBA PNG without a browser (enough for elevation tiles). */
-export async function decodePNG(bytes: Uint8Array): Promise<Pixels> {
+/** The size, the channels and the filtered rows of an 8-bit RGB or RGBA PNG without interlacing. */
+async function readPNG(bytes: Uint8Array) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (view.getUint32(0) !== 0x89504e47) throw new Error('Not a PNG image; pass a decodeImage function for other formats');
     let width = 0, height = 0, channels = 0;
@@ -241,6 +241,46 @@ export async function decodePNG(bytes: Uint8Array): Promise<Pixels> {
     }
     reader.cancel().catch(() => {});
     if (got < need) throw new Error(`The PNG image has ${got} bytes of pixel data where its header of ${width} x ${height} pixels needs ${need}`);
+    return {width, height, channels, raw};
+}
+
+/** The prediction of a pixel from its left (`a`), upper (`b`) and upper left (`c`) neighbor for a filter of PNG. */
+const pngPredict = (filter: number, a: number, b: number, c: number) => {
+    if (filter === 1) return a;
+    if (filter === 2) return b;
+    if (filter === 3) return (a + b) >> 1;
+    if (filter !== 4) return 0;
+    const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+};
+
+/**
+ * Whether an 8-bit RGBA PNG without interlacing has a pixel with alpha below 255, or `undefined` for another kind of PNG. An opaque
+ * image, the usual tile, has the one filtered alpha byte that each filter gives for the alpha 255 (checked in a pass over the alpha
+ * bytes); any other image has the alpha channel unfiltered, which is a quarter of the work of `decodePNG`.
+ */
+export async function pngTranslucent(bytes: Uint8Array): Promise<boolean | undefined> {
+    if (bytes[25] !== 6) return;
+    const {width, height, raw} = await readPNG(bytes), stride = width * 4 + 1;
+    let same = true;
+    for (let y = 0; y < height && same; y++) {
+        const o = y * stride, filter = raw[o], first = (255 - pngPredict(filter, 0, y ? 255 : 0, 0)) & 255, rest = (255 - pngPredict(filter, 255, y ? 255 : 0, y ? 255 : 0)) & 255;
+        if (raw[o + 4] !== first) same = false;
+        for (let i = o + 8, end = o + stride; i < end && same; i += 4) if (raw[i] !== rest) same = false;
+    }
+    if (same) return false;
+    let prev = new Uint8Array(width), row = new Uint8Array(width);
+    for (let y = 0; y < height; y++) {
+        const filter = raw[y * stride];
+        for (let x = 0, i = y * stride + 4; x < width; x++, i += 4) if ((row[x] = raw[i] + pngPredict(filter, x ? row[x - 1] : 0, prev[x], x ? prev[x - 1] : 0), row[x]) < 255) return true;
+        [prev, row] = [row, prev];
+    }
+    return false;
+}
+
+/** Decodes an 8-bit RGB or RGBA PNG without a browser (enough for elevation tiles). */
+export async function decodePNG(bytes: Uint8Array): Promise<Pixels> {
+    const {width, height, channels, raw} = await readPNG(bytes);
     const stride = width * channels, data = new Uint8Array(width * height * 4), prev = new Uint8Array(stride), row = new Uint8Array(stride);
     for (let y = 0; y < height; y++) {
         const filter = raw[y * (stride + 1)], src = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
