@@ -108,8 +108,8 @@ export interface Batch {
     /** Building extrusions whose fill-extrusion-roof-color depends on the feature: the roof color of each feature, multiplied by its alpha. */
     roof?: Uint8Array;
     /** Building extrusions with fill-extrusion-roof-shape: the shape of each feature (an index of `ROOF_SHAPES` of
-     * roof-shapes.ts), fill-extrusion-roof-direction (below 0 when not set) and fill-extrusion-roof-height in meters
-     * (below 0 when not set), and the units of the tile in a meter. */
+     * roof-shapes.ts), fill-extrusion-roof-direction (below 0 when not set), fill-extrusion-roof-height (see `buildTile`),
+     * and the units of the tile in a meter. */
     shape?: Uint8Array; dir?: Float32Array; rh?: Float32Array; upm?: number;
     /** A pattern with a value for each feature: the image of the features of this batch (see `patternKey`). */
     pat?: string;
@@ -210,7 +210,7 @@ export interface TileIR { layers: Record<string, Batch>; labels: Record<string, 
 
 export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
     | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge` and `Batch.edge1`: for each vertex. */ edge?: Uint8Array; edge1?: Uint8Array}
-    | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
+    | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; /** fill-extrusion-roof-shape, four numbers a vertex: the part of the roof height at the vertex (0 at the eaves, 1 at the top; below 0 where the vertex keeps its height), the roof height (see `tessellateExtrusion`), and the normal of a roof face at a roof height of 1 m (see `RoofMesh` of roof-shapes.ts). */ rs?: Float32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; idx: Uint32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
     | {type: 'circle'; /** x, y, cornerX, cornerY per vertex */ pos: Int16Array; idx: Uint32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
 export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean;
@@ -532,6 +532,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         for (const [pat, fs] of groups) {
             // fill-extrusion-roof-shape, when the style gives a shape other than flat and its part has loaded.
             const shaped = extrude && !!roofs.code && !!geo.tile && (p.roofShape.dd || p.roofShape.eval(zs) !== 'flat'), shapes: number[] = [], dirs: number[] = [], rhs: number[] = [];
+            // (A value that does not depend on the feature is read by the shader, with its transition; a change of it to 0 or from 0 builds the tile again: see layerRules.)
+            const rhSet = shaped && L.paint['fill-extrusion-roof-height'] != null, rhLive = rhSet && !p.roofHeight.dd && (!!p.roofHeight.zoom || p.roofHeight.eval(zs) > 0);
             const heights: number[] = [], bases: number[] = [], lift = extrude && !shaped && !p.height.dd && !p.base.dd;
             const want = kind === 'fill' ? 3 : kind === 'circle' ? 1 : 0;
             nc = ne = nf = 0;
@@ -579,6 +581,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 seedOf(f);
                 const g = geometry(f);
                 const c = g.coords;
+                // (fill-extrusion-rounded-corner-distance rounds only a flat roof, as in the draft of MapLibre GL JS.)
+                const shape = shaped ? Math.max(0, roofs.code!.ROOF_SHAPES.indexOf(p.roofShape.eval(zs, f))) : 0;
                 let start = g.p0;
                 for (let r = g.r0; r < g.r1; r++) {
                     const end = g.ringEnds[r];
@@ -589,7 +593,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                         start = end;
                         continue;
                     }
-                    if (round > 0 && corners.code) {
+                    if (round > 0 && corners.code && !shape) {
                         const ring: number[] = [];
                         corners.code.roundRing(c, start, end, round, ring, extrude ? 2 : 1);
                         for (let i = 0; i < ring.length; i += 2) xy(ring[i], ring[i + 1]);
@@ -627,7 +631,9 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (progress) progress.push(f.properties.mapbox_clip_start ?? 0, f.properties.mapbox_clip_end ?? 1);
                 // (As in MapLibre GL JS, a negative height or base is 0.)
                 if (extrude) heights.push(lift ? 1 : Math.max(0, p.height.eval(zs, f))), bases.push(lift ? 0 : Math.max(0, p.base.eval(zs, f)));
-                if (shaped) { shapes.push(Math.max(0, roofs.code!.ROOF_SHAPES.indexOf(p.roofShape.eval(zs, f)))); dirs.push(p.roofDirection.eval(zs, f)); rhs.push(p.roofHeight.eval(zs, f)); }
+                // fill-extrusion-roof-height: NaN when the style does not set it (the height then follows the pitch of the shape), -1
+                // when the shader takes it from the layer (see `RoofMesh`), else the value for this feature in meters.
+                if (shaped) { shapes.push(shape); dirs.push(p.roofDirection.eval(zs, f)); rhs.push(!rhSet ? NaN : rhLive ? -1 : Math.max(0, p.roofHeight.eval(zs, f))); }
             }
             if (!nf) continue;
             // (A fill keeps halves only where a polygon has them, which is a GeoJSON source: the points of a vector tile are whole.)
@@ -1033,6 +1039,9 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
     const {featEnds} = geom, points = geom.coords.length / 2;
     let v = new Float32Array(points * 20), idx = new Uint32Array(points * 9), feats = new Uint32Array(points * 5), ed = new Float32Array(b.ed ? points * 5 : 0), c = new Int16Array(points * 10);
     let count = 0, used = 0;
+    // fill-extrusion-roof-shape: four numbers a vertex (see `GLBatch` of the extrusions), -1 first where a vertex is not on a roof shape.
+    const shapes = !!b.shape && !globe;
+    let rs = new Float32Array(shapes ? points * 20 : 0).fill(-1);
     const grow = <T extends Float32Array | Uint32Array | Int16Array>(a: T, n: number): T => { const out = new (a.constructor as new (n: number) => T)(n); out.set(a); return out; };
     /** Makes room for `nv` more vertices and `ni` more indices. */
     const room = (nv: number, ni: number) => {
@@ -1040,12 +1049,11 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
             const n = Math.max(feats.length * 2, count + nv);
             v = grow(v, n * 4); feats = grow(feats, n); c = grow(c, n * 2);
             if (b.ed) ed = grow(ed, n);
+            if (shapes) { const at = rs.length; rs = grow(rs, n * 4); rs.fill(-1, at); }
         }
         if (used + ni > idx.length) idx = grow(idx, Math.max(idx.length * 2, used + ni));
     };
     const other = (h: number) => WALL_OTHER * Math.floor(Math.min(60000, Math.max(0, h)));
-    /** The fourth value of a vertex of a wall that faces `facing`, at the top of the wall (`high`) or at its bottom, where the other end is at the height `h`. */
-    const wall = (facing: number, h: number, high: boolean) => facing + (high ? WALL_TOP : 0) + other(h);
     // (The values of the feature, for `polygon`, which is made once for the batch and not for each building. `dist` is
     // used again for each ring.)
     let f = 0, top = 0, bottom = 0, otherTop = 0, otherBottom = 0;
@@ -1067,13 +1075,18 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
             if (i === bounds[r + 1] - 1 && coords[i * 2] === coords[bounds[r] * 2] && coords[i * 2 + 1] === coords[bounds[r] * 2 + 1]) continue;
             cx += coords[i * 2]; cy += coords[i * 2 + 1]; cn++;
         }
-        // fill-extrusion-roof-shape: the faces of the roof and its gable walls replace the flat roof (not on the cut for the globe).
-        const shaped = b.shape?.[f] && !globe ? roofs.code!.roof(coords, bounds, b.shape[f], b.rh![f], b.dir![f] < 0 ? NaN : b.dir![f], b.upm!, top, earcut as any, wall) : null;
+        // fill-extrusion-roof-shape: the faces of the roof replace the flat roof (not on the cut for the globe).
+        const rh = shapes && b.shape![f] ? b.rh![f] : NaN, shaped = shapes && b.shape![f] ? roofs.code!.roof(coords, bounds, b.shape![f], rh === -1 ? 1 : rh, b.dir![f] < 0 ? NaN : b.dir![f], b.upm!, earcut as any) : null;
+        // (The second number of a vertex: the roof height in meters, clamped to the height of the building, or -1 minus that
+        // height when the shader takes the roof height from the layer.)
+        const span = top - bottom, R = !shaped ? 0 : rh === -1 ? -1 - span : Math.min(shaped.height, span);
         if (shaped) {
             const sv = shaped.v, si = shaped.idx, base = count;
-            room(sv.length / 4, si.length);
-            for (let i = 0; i < sv.length; i++) v[count * 4 + i] = sv[i];
-            for (let i = 0; i < sv.length / 4; i++) feats[count++] = f;
+            room(sv.length / 5, si.length);
+            for (let i = 0; i < sv.length; i += 5, count++) {
+                const o = count * 4; v[o] = sv[i]; v[o + 1] = sv[i + 1]; v[o + 2] = top; v[o + 3] = ROOF; feats[count] = f;
+                rs[o] = sv[i + 2]; rs[o + 1] = R; rs[o + 2] = sv[i + 3]; rs[o + 3] = sv[i + 4];
+            }
             for (let i = 0; i < si.length; i++) idx[used++] = base + si[i];
         } else {
             const roof = count, cut = globe && globe.cutFill([[{coords, holes}]], {grid: globe.grid}), pos = cut ? cut.pos : coords, tris = cut ? cut.idx : earcut(coords as any, holes);
@@ -1112,14 +1125,20 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
                 const facing = Math.atan2(-(bx - ax) * out, (by - ay) * out) + Math.PI, fa = b.smooth ? corners.code!.facing(coords, s, e, out, i - s, -1) : facing, fb = b.smooth ? corners.code!.facing(coords, s, e, out, i - s, 1) : facing;
                 const low = fa + otherTop, high = fa + WALL_TOP + otherBottom, low1 = fb + otherTop, high1 = fb + WALL_TOP + otherBottom;
                 const d = dist[(i - s + n - 1) % n] ?? 0;
+                // Under a roof shape, the top of the wall follows the roof, in a piece between each two stops of `wall`.
+                const stops = shaped ? shaped.wall(ax, ay, bx, by) : null;
+                for (let k = 0; k + 2 < (stops ? stops.length : 3); k += 2) {
+                if (k) room(4, 6);
+                const t0 = stops ? stops[k] : 0, t1 = stops ? stops[k + 2] : 1, px = ax + (bx - ax) * t0, py = ay + (by - ay) * t0, qx = ax + (bx - ax) * t1, qy = ay + (by - ay) * t1;
                 // The four corners of the wall: the two at the bottom, then the two at the top.
                 const q = count, o = q * 4;
-                v[o] = ax; v[o + 1] = ay; v[o + 2] = bottom; v[o + 3] = low;
-                v[o + 4] = bx; v[o + 5] = by; v[o + 6] = bottom; v[o + 7] = low1;
-                v[o + 8] = bx; v[o + 9] = by; v[o + 10] = top; v[o + 11] = high1;
-                v[o + 12] = ax; v[o + 13] = ay; v[o + 14] = top; v[o + 15] = high;
+                v[o] = px; v[o + 1] = py; v[o + 2] = bottom; v[o + 3] = low;
+                v[o + 4] = qx; v[o + 5] = qy; v[o + 6] = bottom; v[o + 7] = low1;
+                v[o + 8] = qx; v[o + 9] = qy; v[o + 10] = top; v[o + 11] = high1;
+                v[o + 12] = px; v[o + 13] = py; v[o + 14] = top; v[o + 15] = high;
                 feats[q] = feats[q + 1] = feats[q + 2] = feats[q + 3] = f;
-                if (b.ed) { ed[q] = ed[q + 3] = d + len; ed[q + 1] = ed[q + 2] = d; }
+                if (b.ed) { ed[q] = ed[q + 3] = d + len * (1 - t0); ed[q + 1] = ed[q + 2] = d + len * (1 - t1); }
+                if (stops) { rs[o + 8] = stops[k + 3]; rs[o + 12] = stops[k + 1]; rs[o + 9] = rs[o + 13] = R; }
                 count += 4;
                 // (The renderer draws one side of each face, so the outside of a wall winds as the roof does: a ring wound
                 // the other way turns the two triangles round; see `drawLayers` in gl.ts.)
@@ -1127,6 +1146,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
                 if (out > 0) { idx[used + 1] = q + 1; idx[used + 2] = idx[used + 4] = q + 2; idx[used + 5] = q + 3; }
                 else { idx[used + 1] = idx[used + 5] = q + 2; idx[used + 2] = q + 1; idx[used + 4] = q + 3; }
                 used += 6;
+                }
             }
         }
         centroid(first, cx, cy, cn);
@@ -1138,7 +1158,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         eachPolygon(geom, f, polygon);
     }
     if (!used) return null;
-    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), c: c.slice(0, count * 2), lift: b.lift};
+    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), rs: shapes ? rs.slice(0, count * 4) : undefined, c: c.slice(0, count * 2), lift: b.lift};
 }
 
 const ARC_STEP = Math.PI / 5;
