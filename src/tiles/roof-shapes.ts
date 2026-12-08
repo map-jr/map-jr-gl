@@ -358,7 +358,8 @@ export async function gatherNear(home: {layers: Layers; near?: Promise<void>}, n
     load: (url: string, stop: AbortSignal, stopped: Promise<null>) => Promise<Layers | null>): Promise<void> {
     const ctl = new AbortController(), stop = () => ctl.abort(), timer = setTimeout(stop, NEAR_WAIT), stopped = new Promise<null>(done => ctl.signal.addEventListener('abort', () => done(null), {once: true}));
     signal.addEventListener('abort', stop, {once: true});
-    try { await (home.near ??= gather(home.layers, names, cell => near[cell] ? load(near[cell]!, ctl.signal, stopped) : Promise.resolve(null))); } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
-    // (A gather that a cancel cut short is not kept: the next build of these bytes gathers again.)
-    if (signal.aborted) home.near = undefined;
+    let failed = false;
+    try { await (home.near ??= gather(home.layers, names, cell => near[cell] ? load(near[cell]!, ctl.signal, stopped).catch(e => { failed = true; throw e; }) : Promise.resolve(null))); } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
+    // (A gather that a cancel cut short, or that lost a neighbor to an error or to the wait, is not kept: the next build of these bytes asks again.)
+    if (signal.aborted || failed || ctl.signal.aborted) home.near = undefined;
 }

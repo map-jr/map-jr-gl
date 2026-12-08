@@ -52,3 +52,22 @@ test('a canceled tile aborts the request of its neighbor', async () => {
     assert.equal(await p, 'canceled');
     assert.equal(seen.signal?.aborted, true, 'the request of the neighbor was aborted');
 });
+
+// A neighbor that failed once is asked for again at the next build of the same bytes (a paint change, a style change), so
+// that the piece does not keep its flat cap for good. A neighbor that the server does not have (404) is not asked for again.
+test('a neighbor that failed is requested again by the next build, and one that is missing is not', async () => {
+    for (const [status, again] of [[500, true], [404, false]] as const) {
+        let calls = 0;
+        const b = new TileBuilder((async (url: string) => {
+            if (url.endsWith('/a')) return new Response(here.slice());
+            calls++;
+            return new Response(null, {status});
+        }) as unknown as typeof fetch);
+        b.setStyle([{id: 'b', type: 'fill-extrusion', source: 's', 'source-layer': 'building', layout: {'fill-extrusion-roof-shape': 'gabled'}, paint: {'fill-extrusion-height': 10}}] as any);
+        await b.loadIR(req(1));
+        const first = calls;
+        await b.loadIR({...req(2), again: true}); // (a build again of the bytes that the builder keeps, as after a paint change)
+        assert.equal(first, 1);
+        assert.equal(calls, again ? 2 : 1, `status ${status}: ${calls} requests of the neighbor`);
+    }
+});
