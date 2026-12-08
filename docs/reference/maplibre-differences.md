@@ -702,7 +702,11 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
   The code is a part of the worker, `map-jr-gl-worker-roofs.js`. Each tile worker loads it once when a layer has a `fill-extrusion-roof-shape` other than `flat`, and the tiles of that map wait for it. When the part does not load, the map writes one warning that names the file, and the roofs stay flat.
 
-  A building that crosses the edge of a tile takes the roof frame of the whole building, which the tile worker collects from the neighboring tiles by the id of the feature, so that the ridge does not break at the edge. A piece whose building cannot be found gets a flat cap at half of `fill-extrusion-roof-height`, or a flat roof at the top of the walls when the layer does not set it.
+  A building that crosses the edge of a tile takes its roof from the outline of the whole building, so that the ridge does not break at the edge. A GeoJSON source reads the outline from the whole feature. A vector source collects it from the neighboring tiles by the id of the feature. An overzoomed tile takes the outline from the tile that it is cut from.
+
+  A vector source requests the neighboring tiles only when a layer of the source has a roof shape other than the constant `flat`. At zoom 15 of the demo style that makes 34 requests instead of 26, and 8 of them come from the browser cache.
+
+  A piece gets a flat cap at half of `fill-extrusion-roof-height`, or a flat roof at the top of the walls when the layer does not set it, if the feature has no id, a neighboring tile is missing or fails to load, the building lies in more than 2 by 2 tiles, or the shape is `dome`.
 
   On the globe, at the zoom levels where the tiles are cut for the sphere, the roofs stay flat, and the development build warns once for each layer. From zoom 12, where the map draws Mercator, the roofs show. The server renderer draws the flat footprint and warns once for the process when a layer has a roof shape other than `flat`.
 
