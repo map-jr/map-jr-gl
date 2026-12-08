@@ -1,5 +1,5 @@
 <!--
-  The panel beside the map of the home page. It has six demos (utils/home-scenes.ts), and each choice changes the map
+  The panel beside the map of the home page. It has seven demos (utils/home-scenes.ts), and each choice changes the map
   (`update:mapProps`, `update:camera`, `update:scheme`). Below the choices is the description of `@map-jr/map-jr-gl` that
   makes the same map; a line that a choice changed is marked for a moment.
 
@@ -9,10 +9,13 @@
   - "styles": the color scheme of the map starts as the color mode of the site and follows a change of that mode. A
     choice of the panel changes the map only.
   - "markers": a click on the map adds a marker.
-  - "camera": a slider sets one value of the view, and a place is a flight. The panel names the thread that draws the map, and
-    its button turns the map and then blocks the thread of the page for two seconds.
+  - "camera": a slider sets one value of the view, and a place is a flight.
+  - "worker": the panel names the thread that draws the map, and its button turns the map and then blocks the thread of the
+    page for two seconds.
   - "query": a click asks the map for the features and the elevation at the point.
-  - Above the demos, "Server render" shows the SVG of the server renderer for the scene in place of the live map.
+  - Above the demos, "Server render" shows the SVG of the server renderer for the scene in place of the live map, and a
+    checkbox applies the settings of the style for the server render (`update:tuned`). Choices that the server renderer
+    draws in another way are disabled while it shows.
 -->
 <script setup lang="ts">
 import {countChoices, projectionChoices, roofChoices, demoCamera, demoCode, demoProps, exaggerationChoices, firstState, languageChoices, type StageView, paletteChoices, placeChoices, shapeChoices, styleChoices, type Camera, type DemoId, type HomeClick, type HomeView} from '~/utils/home-scenes';
@@ -25,15 +28,18 @@ type MapLike = {
     toBlob: (type?: string) => Promise<Blob>;
 };
 const props = defineProps<{map: () => MapLike | null; view?: HomeView; click?: HomeClick; renderer: string}>();
-const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']; 'update:stageView': [StageView]}>();
+const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']; 'update:stageView': [StageView]; 'update:tuned': [boolean]}>();
 
 // The view of the stage: the live map, or the SVG of the server renderer for the same scene (components/home/HomeServerRender.vue).
+// `tuned` applies the settings of the style for the server render.
 const stageView = ref<StageView>('live');
+const tuned = ref(false);
 watch(stageView, next => emit('update:stageView', next));
+watch(tuned, next => emit('update:tuned', next));
+const server = computed(() => stageView.value === 'server');
 const stageViews: {id: StageView; label: string; icon: string}[] = [
     {id: 'live', label: 'Live map', icon: 'i-lucide-map'},
     {id: 'server', label: 'Server render', icon: 'i-lucide-server'},
-    {id: 'tuned', label: 'Tuned', icon: 'i-lucide-sliders-horizontal'},
 ];
 const pill = (on: boolean) => on ? 'border-primary bg-primary/10 text-highlighted' : 'border-muted text-toned hover:border-accented';
 
@@ -47,12 +53,15 @@ const demos: {id: DemoId; label: string; icon: string; text: string; link: strin
     {id: 'buildings', label: 'Buildings', icon: 'i-lucide-building-2', link: '/reference/description#geometryseed', linkLabel: 'Reference: geometrySeed',
         text: 'Each building takes its color from its seed (geometrySeed). fill-extrusion-rounded-corner-distance rounds the corners of a flat roof, and fill-extrusion-roof-shape shapes the roofs.'},
     {id: 'camera', label: 'Camera', icon: 'i-lucide-video', link: '/guide/view-and-camera', linkLabel: 'Guide: the view and the camera',
-        text: 'The view of the map is state that your code reads and sets. Where the browser allows it, the map draws in a worker and keeps moving while the page is busy.'},
+        text: 'The view of the map is state that your code reads and sets. A slider sets one value of the view, and a place is a flight.'},
+    {id: 'worker', label: 'Worker', icon: 'i-lucide-cpu', link: '/reference/description#renderer', linkLabel: 'Reference: renderer',
+        text: 'Where the browser allows it, the map draws in a worker, so it keeps moving while the page is busy.'},
     {id: 'query', label: 'Query', icon: 'i-lucide-mouse-pointer-click', link: '/recipes/query', linkLabel: 'Recipe: query what is at a position',
         text: 'Click the map. The map answers with the features that it draws at the point and the elevation of the ground there, each as a promise.'},
 ];
 const demo = ref<DemoId>('styles');
 const current = computed(() => demos.find(item => item.id === demo.value)!);
+const currentStyle = computed(() => styleChoices.find(item => item.id === state.style)!);
 const state = reactive(firstState());
 
 // The color scheme of the map. The server does not know the color mode of the visitor, so the page shows "light" until
@@ -87,7 +96,8 @@ watch(() => props.click, async click => {
     if (demo.value !== 'query') return;
     state.picked = click.lngLat;
     const mine = ++asked;
-    answer.value = 'asking';
+    // The last answer stays until the new one is there, so that the box does not flash.
+    if (!answer.value) answer.value = 'asking';
     try {
         const [features, elevation] = await Promise.all([map.queryFeatures(click.point), map.queryElevation(click.lngLat)]);
         // A newer click has asked again.
@@ -102,7 +112,9 @@ watch(() => props.click, async click => {
 
 // The demo "camera".
 const set = (field: 'zoom' | 'pitch' | 'bearing', event: Event) => props.map()?.moveTo({[field]: Number((event.target as HTMLInputElement).value)});
-const flyTo = (camera: Camera) => props.map()?.moveTo({center: camera.center, zoom: camera.zoom, pitch: camera.pitch ?? 0, bearing: camera.bearing ?? 0, ...(reducedMotion() ? {} : {fly: {maxDuration: 6000}})});
+// A flight of 5 seconds. (`fly: {maxDuration}` would jump to a place that is farther than that.) The library jumps when the
+// system asks for reduced motion.
+const flyTo = (camera: Camera) => props.map()?.moveTo({center: camera.center, zoom: camera.zoom, pitch: camera.pitch ?? 0, bearing: camera.bearing ?? 0, fly: true, duration: 5000});
 const sliders = [
     {field: 'zoom', label: 'Zoom', min: 1, max: 18, step: 0.1, unit: ''},
     {field: 'pitch', label: 'Pitch', min: 0, max: 85, step: 1, unit: '°'},
@@ -159,18 +171,18 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
   <section class="home-demo" aria-labelledby="home-demo-title" data-home-demo :data-demo="demo">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 id="home-demo-title" class="label-text font-medium text-muted">Try it on the map</h2>
-      <!-- The views of the stage: the live map, the server render without the settings of the style for the server, and with them. -->
-      <div class="flex flex-wrap gap-1.5" role="group" aria-label="What the stage shows">
-        <button
-          v-for="item in stageViews" :key="item.id" type="button" :aria-pressed="stageView === item.id" :data-choice="`stage-${item.id}`"
-          class="flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          :class="pill(stageView === item.id)" @click="stageView = item.id"
-        >
+      <!-- The views of the stage, as a segmented control. -->
+      <div class="home-choices" role="group" aria-label="What the stage shows">
+        <button v-for="item in stageViews" :key="item.id" type="button" class="home-choice" :aria-pressed="stageView === item.id" :data-choice="`stage-${item.id}`" @click="stageView = item.id">
           <UIcon :name="item.icon" class="size-4 shrink-0" />
           {{ item.label }}
         </button>
       </div>
     </div>
+    <label v-if="server" class="mt-2 flex items-center justify-end gap-2 text-sm text-toned" data-home-tuned>
+      <input v-model="tuned" type="checkbox" class="size-4 accent-(--ui-primary)" data-choice="stage-tuned">
+      Apply the settings of the style for the server render
+    </label>
     <!-- The demos are pills as the places of /ssr (pages/ssr.vue), and they wrap into rows. -->
     <div class="mt-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Demos" data-home-demo-tabs>
       <button
@@ -194,6 +206,7 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
               <button v-for="choice in styleChoices" :key="choice.id" type="button" class="home-choice" :aria-pressed="state.style === choice.id" :data-choice="choice.id" @click="state.style = choice.id">{{ choice.label }}</button>
             </div>
           </div>
+          <p class="text-sm text-pretty text-muted" data-home-style-text>{{ currentStyle.text }}</p>
           <div class="home-row">
             <span class="home-row-label">Colors</span>
             <div class="home-choices" role="group" aria-label="Color scheme of the map">
@@ -208,9 +221,11 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
           </div>
           <div class="home-row">
             <span class="home-row-label">Projection</span>
+            <div class="flex min-w-0 items-center gap-2">
             <div class="home-choices" role="group" aria-label="Projection">
-              <button v-for="choice in projectionChoices" :key="choice.id" type="button" class="home-choice" :aria-pressed="state.projection === choice.id" :data-choice="choice.id" @click="state.projection = choice.id">{{ choice.label }}</button>
-              <button v-if="state.projection === 'globe'" type="button" class="home-choice" data-choice="spin" @click="spin"><UIcon name="i-lucide-rotate-3d" class="size-4" />Spin</button>
+              <button v-for="choice in projectionChoices" :key="choice.id" type="button" class="home-choice" :disabled="server && choice.id === 'equal-earth'" :aria-pressed="state.projection === choice.id" :data-choice="choice.id" @click="state.projection = choice.id">{{ choice.label }}</button>
+            </div>
+            <button v-if="state.projection === 'globe' && !server" type="button" class="home-action" data-choice="spin" @click="spin"><UIcon name="i-lucide-rotate-3d" class="size-4" />Spin</button>
             </div>
           </div>
         </template>
@@ -243,9 +258,9 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
           </label>
           <div class="home-row">
             <span class="home-row-label">Yours</span>
-            <div class="home-choices">
+            <div class="home-actions">
               <span class="text-sm text-muted" data-home-added>{{ state.added.length ? `${state.added.length} added with a click.` : 'Click the map to add one.' }}</span>
-              <button v-if="state.added.length" type="button" class="home-choice" @click="state.added = []">Clear</button>
+              <button v-if="state.added.length" type="button" class="home-action" @click="state.added = []">Clear</button>
             </div>
           </div>
         </template>
@@ -298,7 +313,7 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
           <div class="home-row">
             <span class="home-row-label">Roofs</span>
             <div class="home-choices" role="group" aria-label="Shape of the roofs">
-              <button v-for="choice in roofChoices" :key="choice.id" type="button" class="home-choice" :aria-pressed="state.roof === choice.id" :data-choice="`roof-${choice.id}`" @click="state.roof = choice.id">{{ choice.label }}</button>
+              <button v-for="choice in roofChoices" :key="choice.id" type="button" class="home-choice" :disabled="server && choice.id !== 'flat'" :aria-pressed="state.roof === choice.id" :data-choice="`roof-${choice.id}`" @click="state.roof = choice.id">{{ choice.label }}</button>
             </div>
           </div>
         </template>
@@ -313,11 +328,14 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
           </label>
           <div class="home-row">
             <span class="home-row-label">Fly to</span>
-            <div class="home-choices">
-              <button v-for="place in placeChoices" :key="place.label" type="button" class="home-choice" :data-choice="`place-${place.label}`" @click="flyTo(place.camera)">{{ place.label }}</button>
+            <div class="home-actions">
+              <button v-for="place in placeChoices" :key="place.label" type="button" class="home-action" :data-choice="`place-${place.label}`" @click="flyTo(place.camera)">{{ place.label }}</button>
             </div>
           </div>
           <p class="figure-text text-muted" data-home-view>state.view.center: [{{ view ? `${degrees(view.center[0])}, ${degrees(view.center[1])}` : '…' }}]</p>
+        </template>
+
+        <template v-else-if="demo === 'worker'">
           <div class="home-row">
             <span class="home-row-label">Thread</span>
             <span class="text-sm text-toned" data-home-renderer :data-renderer="renderer">{{ rendererText }}</span>
@@ -370,14 +388,21 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
 .home-tab { display: flex; align-items: center; justify-content: center; gap: 0.375rem; padding: 0.5rem 0.25rem; font-size: 0.8125rem; font-weight: 500; color: var(--ui-text-muted); background: var(--ui-bg); }
 .home-tab:hover { color: var(--ui-text-highlighted); }
 .home-tab[aria-selected="true"] { color: var(--ui-primary); background: var(--site-sheet); box-shadow: inset 0 -2px 0 var(--ui-primary); }
-.home-tab:focus-visible, .home-choice:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
+.home-tab:focus-visible, .home-choice:focus-visible, .home-action:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: -2px; }
 .home-row { display: grid; grid-template-columns: 6.25rem minmax(0, 1fr); align-items: center; gap: 0.5rem; }
 .home-row-label { font-family: var(--font-mono); font-size: 0.6875rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ui-text-muted); }
-.home-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
-.home-choice { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 1.875rem; padding: 0.125rem 0.625rem; font-size: 0.8125rem; border: 1px solid var(--ui-border-accented); background: var(--ui-bg); color: var(--ui-text-toned); }
-.home-choice:hover:not(:disabled, [aria-pressed="true"]) { border-color: var(--ui-primary); color: var(--ui-primary); }
-/* A chosen control has the survey color. Contrast of its text on it: 5.1 in the light mode and 6.8 in the dark mode (main.css). */
-.home-choice[aria-pressed="true"] { background: var(--ui-primary); border-color: var(--ui-primary); color: var(--ui-text-inverted); }
-.home-choice:disabled { opacity: 0.45; }
+/* A group of choices is a segmented control: rounded, in one row that scrolls sideways when it is wider than the panel. */
+.home-choices { display: flex; width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; gap: 0.125rem; padding: 0.1875rem; border: 1px solid var(--ui-border-accented); border-radius: 9999px; background: var(--ui-bg-muted); }
+.home-choices::-webkit-scrollbar { display: none; }
+.home-choice { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.375rem; min-height: 1.75rem; padding: 0.125rem 0.75rem; font-size: 0.8125rem; white-space: nowrap; border-radius: 9999px; color: var(--ui-text-toned); transition: background-color 0.15s, color 0.15s; }
+.home-choice:hover:not(:disabled, [aria-pressed="true"]) { color: var(--ui-text-highlighted); background: var(--ui-bg-accented); }
+/* The chosen segment has the survey color. Contrast of its text on it: 5.1 in the light mode and 6.8 in the dark mode (main.css). */
+.home-choice[aria-pressed="true"] { background: var(--ui-primary); color: var(--ui-text-inverted); }
+.home-choice:disabled { opacity: 0.4; cursor: not-allowed; }
+/* Buttons that act (a flight, Spin, Clear): rounded as the controls of the map, in one row that scrolls sideways. */
+.home-actions { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; gap: 0.375rem; }
+.home-actions::-webkit-scrollbar { display: none; }
+.home-action { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.375rem; min-height: 1.875rem; padding: 0.125rem 0.75rem; font-size: 0.8125rem; white-space: nowrap; border: 1px solid var(--ui-border-accented); border-radius: 9999px; background: var(--ui-bg); color: var(--ui-text-toned); }
+.home-action:hover { border-color: var(--ui-primary); color: var(--ui-primary); }
 .home-range { flex: 1; min-width: 0; accent-color: var(--ui-primary); }
 </style>

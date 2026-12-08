@@ -31,7 +31,7 @@ for (const layer of style.layers) {
 }
 const made = await renderFirstView({
     // The first view (`firstCamera` of app/utils/home-scenes.ts, with the first style of the demo "styles").
-    style, center: [8.33, 47.03], zoom: 10.6, width: 2560, height: 1600, overrides, precision: 2,
+    style, center: [-122.33, 37.77], zoom: 10, width: 2560, height: 1600, overrides, precision: 2,
     colorScheme: 'auto', darkModeSelector: '.dark', controls: [navigation(), scale()],
     timeout: 120000, requestTimeout: 30000,
 });

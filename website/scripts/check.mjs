@@ -63,13 +63,16 @@ async function launchOther(type, what) {
     }
 }
 
+// The server of the styles answers 404 for a tile of the names of regions (Natural Earth) that has no region, over the sea,
+// and the map draws nothing there. A flight over the sea loads such tiles, and the browser writes each 404 to the console.
+const emptyTile = message => message.text().startsWith('Failed to load resource') && /^https:\/\/styles\.map-jr\.org\/data\/ne-regions-[\d.]+\/\d+\/\d+\/\d+\.pbf$/.test(message.location().url ?? '');
 async function open(path, {width = 1440, height = 900, scheme = 'light', reducedMotion = 'no-preference', init = ''} = {}) {
     const context = await browser.newContext({viewport: {width, height}, deviceScaleFactor: 2, colorScheme: scheme, reducedMotion});
     const page = await context.newPage();
     if (init) await page.addInitScript(init);
     const problems = [];
     page.on('pageerror', error => problems.push('error: ' + error.message.slice(0, 200)));
-    page.on('console', message => { if (message.type() === 'error') problems.push('console: ' + message.text().slice(0, 200)); });
+    page.on('console', message => { if (message.type() === 'error' && !emptyTile(message)) problems.push('console: ' + message.text().slice(0, 200)); });
     page.on('response', response => { if (response.status() >= 400 && response.url().startsWith(base)) problems.push(response.status() + ' ' + response.url().slice(base.length)); });
     // The map of the home page can load tiles for a long time, so that page does not wait for a quiet network.
     await page.goto(base + path, {waitUntil: path === '/' ? 'load' : 'networkidle'});
@@ -1135,6 +1138,18 @@ try {
             await page.locator('[data-home-slider="pitch"]').fill('20');
             const pitched = await page.waitForFunction(() => Math.round(document.querySelector('[data-home-map]').__homeMap.state.get().view.pitch) === 20, null, {timeout: 5000}).then(() => true, () => false);
             check('home page: the slider "Pitch" of the demo "Camera" sets the pitch of the map', pitched);
+            // A place of "Fly to" is a flight, also when it is far: on the way the map is between the two places.
+            await page.locator('[data-choice="place-Tokyo"]').click();
+            const flying = await page.evaluate(() => new Promise(done => {
+                const map = document.querySelector('[data-home-map]').__homeMap;
+                const start = map.state.get().view.center[0], seen = [];
+                const timer = setInterval(() => {
+                    const x = map.state.get().view.center[0];
+                    seen.push(Math.round(x));
+                    if (seen.length >= 40) { clearInterval(timer); done({between: seen.some(each => Math.abs(each - start) > 1 && Math.abs(each - 139.77) > 1), seen: seen.join(' ')}); }
+                }, 100);
+            }));
+            check('home page: "Fly to" Tokyo flies and does not jump', flying.between, flying.seen);
             // The demo "Query": a click asks the map, and the panel shows the answer.
             await page.locator('[data-demo-tab="query"]').click();
             const answerHeight = () => page.locator('[data-home-answer]').evaluate(element => element.getBoundingClientRect().height);
@@ -1145,38 +1160,58 @@ try {
             const answered = await page.locator('[data-home-answer]').getByText('queryFeatures:').waitFor({timeout: 15000}).then(() => true, () => false);
             // The box of the answer has a fixed height, so the panel and the page do not move when the answer arrives.
             check('home page: the box of the answer of the demo "Query" keeps its height', emptyHeight > 100 && Math.abs(await answerHeight() - emptyHeight) < 0.5, `${emptyHeight} -> ${await answerHeight()}`);
+            // A second click keeps the first answer until the new one is there: the text of the empty box does not flash.
+            await page.evaluate(() => {
+                const box = document.querySelector('[data-home-answer]');
+                window.__homeFlash = false;
+                new MutationObserver(() => { if (box.textContent.includes('Nothing is asked yet')) window.__homeFlash = true; }).observe(box, {childList: true, subtree: true, characterData: true});
+            });
+            await page.mouse.click(stageBox.x + stageBox.width / 2 + 40, stageBox.y + stageBox.height / 2 + 20);
+            await page.waitForTimeout(1500);
+            check('home page: a second click in the demo "Query" does not show the empty box', !await page.evaluate(() => window.__homeFlash));
             check('home page: a click in the demo "Query" shows the features and the elevation at the point', answered && /queryElevation: [\d,]+ m/.test(await page.locator('[data-home-answer]').textContent()), await page.locator('[data-home-answer]').textContent());
-            // The demo "Camera" also names the renderer, and its button blocks the page and then says so.
-            await page.locator('[data-demo-tab="camera"]').click();
+            // The demo "Worker" names the renderer, and its button blocks the page and then says so.
+            await page.locator('[data-demo-tab="worker"]').click();
             const renderer = await page.locator('[data-home-renderer]').getAttribute('data-renderer');
-            check('home page: the demo "Camera" names the renderer of the map', renderer === 'worker' || renderer === 'main', renderer ?? '');
+            check('home page: the demo "Worker" names the renderer of the map', renderer === 'worker' || renderer === 'main', renderer ?? '');
             await page.locator('[data-home-block]').click();
             const blockedText = await page.getByText('The page was busy for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
-            check('home page: the button of the demo "Camera" blocks the page and reports it', blockedText);
-            // The demos are six pills that wrap inside the panel.
+            check('home page: the button of the demo "Worker" blocks the page and reports it', blockedText);
+            // The demos are seven pills that wrap inside the panel.
             const tabs = await page.locator('[data-home-demo-tabs]').evaluate(list => {
                 const box = list.getBoundingClientRect();
                 const pills = [...list.querySelectorAll('[data-demo-tab]')].map(pill => pill.getBoundingClientRect());
                 return {count: pills.length, inside: pills.every(pill => pill.left >= box.left - 0.5 && pill.right <= box.right + 0.5)};
             });
-            check('home page: the demos are six pills inside the panel', tabs.count === 6 && tabs.inside, JSON.stringify(tabs));
+            check('home page: the demos are seven pills inside the panel', tabs.count === 7 && tabs.inside, JSON.stringify(tabs));
             // The view "Server render" loads the server renderer only when it is chosen, and shows the SVG as an image.
             check('home page: the server renderer is not fetched before the view "Server render"', !fetched.some(path => /map-jr-gl-server/.test(path)), fetched.filter(path => /server/.test(path)).join(' '));
             await page.locator('[data-demo-tab="buildings"]').click();
+            // The map stops first (the flight to the buildings, the turn of the demo "Worker"), so that the view, and with it the
+            // scene of the cache, stays.
+            await page.waitForFunction(() => new Promise(done => {
+                const map = document.querySelector('[data-home-map]').__homeMap;
+                const before = JSON.stringify(map.state.get().view);
+                setTimeout(() => done(JSON.stringify(map.state.get().view) === before), 1000);
+            }), null, {timeout: 30000, polling: 1100}).catch(() => {});
             await page.locator('[data-choice="stage-server"]').click();
             const rendered = await page.locator('[data-home-server][data-render="done"] [data-home-server-svg]').waitFor({timeout: 60000}).then(() => true, () => false);
             check('home page: the view "Server render" shows the SVG as an image of a blob URL', rendered && (await page.locator('[data-home-server-svg]').getAttribute('src')).startsWith('blob:'));
             check('home page: the view "Server render" says that buildings are flat', (await page.locator('[data-home-server] p').textContent()).includes('buildings flat'));
-            // The view "Tuned" renders with the settings of the style for the first view, and links to /ssr.
+            // The checkbox under "Server render" renders with the settings of the style for the first view, and links to /ssr.
             const plainSrc = await page.locator('[data-home-server-svg]').getAttribute('src');
             await page.locator('[data-choice="stage-tuned"]').click();
             const tuned = await page.waitForFunction(previous => {
                 const image = document.querySelector('[data-home-server][data-render="done"] [data-home-server-svg]');
                 return !!image && image.getAttribute('src') !== previous;
             }, plainSrc, {timeout: 60000}).then(() => true, () => false);
-            check('home page: the view "Tuned" renders again and links to /ssr', tuned && await page.locator('[data-home-server] a[href="/ssr"]').count() === 1);
+            check('home page: the settings of the style render again and link to /ssr', tuned && await page.locator('[data-home-server] a[href="/ssr"]').count() === 1);
+            // The two renders of the scene are in a cache: a switch back shows the first one at once.
+            await page.locator('[data-choice="stage-tuned"]').click();
+            const again = await page.evaluate(() => ({render: document.querySelector('[data-home-server]').dataset.render, src: document.querySelector('[data-home-server-svg]')?.getAttribute('src')}));
+            check('home page: the server render comes from the cache when the checkbox goes back', again.render === 'done' && again.src === plainSrc, JSON.stringify(again));
             await page.locator('[data-choice="stage-live"]').click();
-            check('home page: the choice "Live map" removes the server render', await page.locator('[data-home-server]').count() === 0);
+            check('home page: the choice "Live map" hides the server render', !await page.locator('[data-home-server]').isVisible());
             // Equal Earth is the whole world in the stage, also at the width of a phone.
             await page.locator('[data-demo-tab="styles"]').click();
             await page.locator('[data-choice="equal-earth"]').click();
@@ -1367,7 +1402,7 @@ try {
                 const rects = [...list.querySelectorAll('[data-demo-tab]')].map(pill => pill.getBoundingClientRect());
                 return {count: rects.length, rows: new Set(rects.map(pill => Math.round(pill.top))).size, inside: rects.every(pill => pill.left >= box.left - 0.5 && pill.right <= box.right + 0.5)};
             });
-            check('home page at 390 px: the six pills of the demos wrap inside the panel', pills.count === 6 && pills.inside && pills.rows <= 3, JSON.stringify(pills));
+            check('home page at 390 px: the seven pills of the demos wrap inside the panel', pills.count === 7 && pills.inside && pills.rows <= 3, JSON.stringify(pills));
             check('home page at 390 px: no failed request and no error', problems.length === 0, problems.join(' | '));
             await close();
         }

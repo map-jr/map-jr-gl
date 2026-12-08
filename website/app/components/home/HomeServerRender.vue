@@ -11,13 +11,16 @@
 
   The SVG is shown as an image of a blob URL, so its markup does not enter the page, and the render embeds the raster tiles
   (`inlineImages`), which an image cannot load. The render follows a change of each prop, after a pause, and an older
-  render that ends later is dropped. A scene that the renderer draws in another way gets one line that says how (`note`),
+  render that ends later is dropped. It renders only while `active` (the page keeps the component after its first use).
+
+  The cache holds the two renders of one scene (the props, the view and the size), without and with `tuned`, so a switch
+  between them, or back from the live map, shows the SVG at once. A change of the scene empties it. A scene that the renderer draws in another way gets one line that says how (`note`),
   and a render that fails shows its message in place of the SVG.
 -->
 <script setup lang="ts">
 import type {Camera, HomeView} from '~/utils/home-scenes';
 
-const props = defineProps<{mapProps: Record<string, unknown>; view?: HomeView; camera: Camera; scheme: 'light' | 'dark'; tuned?: boolean}>();
+const props = defineProps<{mapProps: Record<string, unknown>; view?: HomeView; camera: Camera; scheme: 'light' | 'dark'; tuned?: boolean; active?: boolean}>();
 
 const root = useTemplateRef<HTMLElement>('root');
 const url = ref('');
@@ -41,14 +44,33 @@ const styleOf = (url: string) => {
     return style;
 };
 
+// The renders of one scene: the blob URL of each, by `tuned`. The URLs of an older scene are released once a new render
+// has replaced the picture that shows.
+const cache: {key: string; urls: Map<boolean, string>} = {key: '', urls: new Map()};
+const retired: string[] = [];
+
 let asked = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 async function render() {
     const mine = ++asked;
     const element = root.value;
-    if (!element) return;
+    if (!element || !props.active) return;
     // The view of the map, or the camera of the scene before the map has reported a view.
     const view = props.view ?? {bearing: 0, pitch: 0, ...props.camera};
+    const width = Math.round(element.clientWidth), height = Math.round(element.clientHeight);
+    const key = JSON.stringify([props.mapProps, view, props.scheme, width, height]);
+    if (key !== cache.key) {
+        retired.push(...cache.urls.values());
+        cache.urls.clear();
+        cache.key = key;
+    }
+    const tuned = !!props.tuned;
+    const cached = cache.urls.get(tuned);
+    if (cached) {
+        url.value = cached;
+        status.value = 'done';
+        return;
+    }
     status.value = 'rendering';
     try {
         const {renderToSVG} = await import('@map-jr/map-jr-gl/server');
@@ -62,16 +84,17 @@ async function render() {
             globalState: {'color-scheme': props.scheme, ...globalState},
             center: view.center, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch,
             maxPitch: 85,
-            width: Math.round(element.clientWidth), height: Math.round(element.clientHeight),
+            width, height,
             label: 'The server render of the map',
             inlineImages: true,
-            ...(props.tuned ? {} : {overrides: false as const}),
+            ...(tuned ? {} : {overrides: false as const}),
         });
         // A newer render has started, or the view was closed.
         if (mine !== asked) return;
         const blob = new Blob([result.svg], {type: 'image/svg+xml'});
-        if (url.value) URL.revokeObjectURL(url.value);
         url.value = URL.createObjectURL(blob);
+        cache.urls.set(tuned, url.value);
+        for (const old of retired.splice(0)) URL.revokeObjectURL(old);
         status.value = 'done';
     } catch (error) {
         if (mine !== asked) return;
@@ -81,9 +104,13 @@ async function render() {
 }
 const later = () => { clearTimeout(timer); timer = setTimeout(render, 300); };
 watch(() => [props.mapProps, props.view, props.scheme], later);
-watch(() => props.tuned, render);
+watch(() => [props.tuned, props.active], () => { clearTimeout(timer); render(); });
 onMounted(render);
-onBeforeUnmount(() => { asked++; clearTimeout(timer); if (url.value) URL.revokeObjectURL(url.value); });
+onBeforeUnmount(() => {
+    asked++;
+    clearTimeout(timer);
+    for (const old of [...retired, ...cache.urls.values()]) URL.revokeObjectURL(old);
+});
 </script>
 
 <template>

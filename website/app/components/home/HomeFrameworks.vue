@@ -10,7 +10,7 @@ const forms = [
 import {ref} from 'vue';
 import {MapJr} from '@map-jr/map-jr-gl/vue';
 
-const view = ref({center: [8.33, 47.03], zoom: 10.6});
+const view = ref({center: [-122.33, 37.77], zoom: 10});
 <\/script>
 
 <template>
@@ -35,7 +35,7 @@ export function CityMap() {
     <div style={{height: 400}}>
       <MapJr
         mapStyle="${style}"
-        initialView={{center: [8.33, 47.03], zoom: 10.6}}
+        initialView={{center: [-122.33, 37.77], zoom: 10}}
         colorScheme="auto"
       >
         <Zoom />
@@ -49,7 +49,7 @@ export function CityMap() {
   let map = $state(null);
   const description = {
     style: '${style}',
-    initialView: {center: [8.33, 47.03], zoom: 10.6},
+    initialView: {center: [-122.33, 37.77], zoom: 10},
     colorScheme: 'auto',
   };
   const live = $derived(map && mapState(map));
@@ -67,15 +67,15 @@ export function CityMap() {
 
 <map-jr
   map-style="${style}"
-  center="8.33,47.03"
-  zoom="10.6"
+  center="-122.33,37.77"
+  zoom="10"
   style="height: 400px"
 ></map-jr>`},
     {id: 'js', label: 'JavaScript', code: `import {createMap} from '@map-jr/map-jr-gl';
 
 const description = {
   style: '${style}',
-  initialView: {center: [8.33, 47.03], zoom: 10.6},
+  initialView: {center: [-122.33, 37.77], zoom: 10},
   colorScheme: 'auto',
 };
 const map = createMap('map', description);

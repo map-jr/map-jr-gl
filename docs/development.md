@@ -351,6 +351,7 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
 - The switch "Live map | Server render" shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
   panel, as an `<img>`. It loads the server renderer with `import()`, and `website/nuxt.config.ts` leaves that file out
   of the prefetch of the site, so the page loads it only when a visitor uses the switch.
+  It keeps the two renders of the current scene (with and without the settings of the style for the server) in a cache.
 - The first paint of the map is a file of the repository that `pnpm first-paint` writes. Run it again when the first
   view of `home-scenes.ts` changes.
 - `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server

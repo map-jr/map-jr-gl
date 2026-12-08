@@ -1,25 +1,31 @@
 // What the map of the home page shows (components/home/HomeMap.vue). The panel beside the map (components/home/HomeDemo.vue)
-// has six demos. Each demo has its own choices, a camera, the props of `MapJr` that the choices give, and the description
+// has seven demos. Each demo has its own choices, a camera, the props of `MapJr` that the choices give, and the description
 // of the main API (`@map-jr/map-jr-gl`) that makes the same map, as text. The first view of the page is the demo "styles"
 // with its first choices: scripts/first-paint.mjs renders that view as the SVG of the first paint.
 export type Camera = {center: [number, number]; zoom: number; bearing?: number; pitch?: number};
 /** A click on the map and the view of the map, as components/home/HomeMap.vue reports them. */
 export type HomeClick = {point: {x: number; y: number}; lngLat: [number, number]};
 export type HomeView = {center: [number, number]; zoom: number; bearing: number; pitch: number};
-/** What the stage shows: the live map, the server render, or the server render with the settings of the style for it. */
-export type StageView = 'live' | 'server' | 'tuned';
-export type DemoId = 'styles' | 'markers' | 'terrain' | 'buildings' | 'camera' | 'query';
+/** What the stage shows: the live map, or the SVG of the server renderer for the same scene. */
+export type StageView = 'live' | 'server';
+export type DemoId = 'styles' | 'markers' | 'terrain' | 'buildings' | 'camera' | 'worker' | 'query';
 
 const base = 'https://styles.map-jr.org/1/';
 export const flatStyle = base + 'elevation-zero.json';
 const terrainStyle = base + 'elevation.json';
 
+// The names and the text follow the table of the styles in the README of map-jr/map-jr-styles (/styles).
 export const styleChoices = [
-    {id: 'elevation-zero', label: 'Elevation · zero'},
-    {id: 'elevation', label: 'Elevation'},
-    {id: 'elevation-radar', label: 'Elevation · radar'},
-    {id: 'elevation-atlas', label: 'Elevation · atlas'},
-    {id: 'elevation-radar-atlas', label: 'Elevation · atlas radar'},
+    {id: 'elevation-zero', label: 'Elevation Zero',
+        text: 'A street map with 3D buildings, without elevation tiles: no hillshade, contour lines or 3D terrain.'},
+    {id: 'elevation', label: 'Elevation',
+        text: 'A full-color terrain map with hillshade, contour lines and the names of mountain ranges.'},
+    {id: 'elevation-radar', label: 'Elevation Radar',
+        text: 'A neutral gray base for an overlay, such as a choropleth or snowfall, with relief and peaks for context.'},
+    {id: 'elevation-atlas', label: 'Elevation Atlas',
+        text: 'An atlas from data in the public domain, so the map needs no credit. It has no streets or buildings, and its detail ends at about zoom 9 (zoom 10 in the United States).'},
+    {id: 'elevation-radar-atlas', label: 'Elevation Radar Atlas',
+        text: 'Elevation Radar on the data of Elevation Atlas: a gray base with relief and peaks that needs no credit, without streets.'},
 ] as const;
 // The language codes are those of the names in the tiles (the global state `language` of the elevation styles).
 export const languageChoices = [
@@ -72,10 +78,10 @@ export interface DemoState {
 }
 export const firstState = (): DemoState => ({style: 'elevation-zero', language: '', projection: 'mercator', seedColors: true, rounded: true, roof: 'flat', count: 10000, shape: 'pin', palette: 'signs', markerSize: 1, added: [], terrain: true, contours: true, exaggeration: 1.5, unit: 'm', picked: null});
 
-const lucerne: [number, number] = [8.33, 47.03];
 const newYork: [number, number] = [-74.0065, 40.7085];
-// The first view of the page. scripts/first-paint.mjs has the same center and zoom.
-export const firstCamera: Camera = {center: lucerne, zoom: 10.6};
+// The first view of the page: San Francisco, where the atlas styles have the detail of the United States (to zoom 10).
+// scripts/first-paint.mjs has the same center and zoom.
+export const firstCamera: Camera = {center: [-122.33, 37.77], zoom: 10};
 const cameras = {
     globe: {center: [10, 30], zoom: 1.5},
     'equal-earth': {center: [10, 15], zoom: 0.9},
@@ -84,6 +90,7 @@ const cameras = {
     terrain: {center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25},
     // elevation-zero fades its 3D buildings in from zoom 15.5 to 16.5, so the demo starts where they are whole.
     camera: {center: [-74.0119, 40.7069], zoom: 16.5, pitch: 50, bearing: 30},
+    worker: {center: [-74.0119, 40.7069], zoom: 16.5, pitch: 50, bearing: 30},
     query: {center: [8.3093, 47.0502], zoom: 12.6},
 } satisfies Record<string, Camera>;
 // The places of the demo "camera".
@@ -189,7 +196,7 @@ export function demoProps(id: DemoId, state: DemoState): Record<string, unknown>
         };
     }
     if (id === 'buildings') return {mapStyle: flatStyle, maxZoom: buildingsMaxZoom, layers: [buildingLayer(state)]};
-    if (id === 'camera') return {mapStyle: flatStyle, maxPitch: 85};
+    if (id === 'camera' || id === 'worker') return {mapStyle: flatStyle, maxPitch: 85};
     if (id === 'query') {
         return {
             mapStyle: terrainStyle,
@@ -263,8 +270,14 @@ export function demoCode(id: DemoId, state: DemoState, scheme: 'light' | 'dark')
         add(`style: '${flatStyle}',`);
         add(`initialView: {${view}},`);
         add('maxPitch: 85,');
+        lines.push('});', '', '// A slider sets one value of the view, and a place is a flight.', 'map.moveTo({pitch: 70});', 'map.moveTo({center: [139.7671, 35.6812], zoom: 14.5, fly: true, duration: 5000});', '', '// The state of the map is a store.', 'map.state.subscribe(state => state.view, view => show(view));');
+        return lines;
+    } else if (id === 'worker') {
+        lines[0] = "const map = createMap('map', {";
+        add(`style: '${flatStyle}',`);
+        add(`initialView: {${view}},`);
         add("renderer: 'auto',  // the default: a worker where the browser can draw there");
-        lines.push('});', '', '// A slider sets one value of the view, and a place is a flight.', 'map.moveTo({pitch: 70});', 'map.moveTo({center: [139.7671, 35.6812], zoom: 14.5, fly: true});', '', '// The state of the map is a store.', 'map.state.subscribe(state => state.view, view => show(view));');
+        lines.push('});', '', '// The thread that draws the map.', 'map.state.subscribe(state => state.renderer, renderer => show(renderer));');
         return lines;
     } else {
         lines[0] = "const map = createMap('map', {";

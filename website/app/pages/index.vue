@@ -29,6 +29,10 @@ const scheme = ref<'light' | 'dark'>('light');
 const renderer = ref('');
 // What the stage shows (the choice of the panel): the live map, or the SVG of the server renderer in its place.
 const stageView = ref<StageView>('live');
+const tuned = ref(false);
+// The server render stays mounted after its first use, so that its cache keeps the last renders (components/home/HomeServerRender.vue).
+const serverUsed = ref(false);
+watch(stageView, next => { if (next === 'server') serverUsed.value = true; });
 const view = shallowRef<HomeView>();
 const click = shallowRef<HomeClick>();
 const map = useTemplateRef<{instance: () => any}>('map');
@@ -49,10 +53,10 @@ const instance = () => map.value?.instance() ?? null;
       </div>
       <div class="home-stage-map">
         <HomeMap ref="map" :map-props="mapProps" :camera="camera" :scheme="scheme" @renderer="renderer = $event" @view="view = $event" @click="click = $event" />
-        <HomeServerRender v-if="stageView !== 'live'" :tuned="stageView === 'tuned'" :map-props="mapProps" :view="view" :camera="camera" :scheme="scheme" />
+        <HomeServerRender v-if="serverUsed" v-show="stageView === 'server'" :active="stageView === 'server'" :tuned="tuned" :map-props="mapProps" :view="view" :camera="camera" :scheme="scheme" />
       </div>
       <div class="home-stage-panel">
-        <HomeDemo :map="instance" :view="view" :click="click" :renderer="renderer" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:stage-view="stageView = $event" />
+        <HomeDemo :map="instance" :view="view" :click="click" :renderer="renderer" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:stage-view="stageView = $event" @update:tuned="tuned = $event" />
       </div>
     </div>
 
