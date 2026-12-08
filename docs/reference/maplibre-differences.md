@@ -685,7 +685,6 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 - **MapLibre GL JS:** MapLibre GL JS 6.21 bundles the style specification 27.0.0, which does not have the property. Its validator reports it as an unknown property, and the roofs have `fill-extrusion-color`.
 - **This library:** The property of the style specification 27.1.0 colors the roofs of a `fill-extrusion` layer, and the walls keep `fill-extrusion-color`. It takes a color, an expression of the zoom or of the feature, and a transition (`fill-extrusion-roof-color-transition`). Unset, the roofs have `fill-extrusion-color`. With `fill-extrusion-pattern` the property has no effect, and the roofs show the image. The roof gets the light of the layer and the opacity of `fill-extrusion-opacity`, as `fill-extrusion-color` does. The server renderer draws the footprint in `fill-extrusion-color`.
 
-
 ## What is not available
 
 Properties:
