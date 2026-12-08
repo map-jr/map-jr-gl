@@ -83,7 +83,7 @@ export function whole(c: ArrayLike<number>, n: number): boolean {
  * The frame of a roof over the outer ring (the points 0 to `n`) of `c`: [center x, center y, ux, uy, half length, half
  * width], with (ux, uy) along the ridge and (-uy, ux) toward the main slope. The direction `dir` is the bearing that the
  * main slope faces; without one, the ridge runs along the longer side of the rectangle of the least area around the
- * convex hull (`buildRoofFrame`). Part 2 of #3814 gives a piece of a building that a tile cut the frame of the whole building.
+ * convex hull (`buildRoofFrame`).
  */
 export function frame(c: ArrayLike<number>, n: number, dir: number): number[] {
     // The convex hull (Andrew's monotone chain).
@@ -138,10 +138,11 @@ export interface RoofMesh { v: number[]; idx: number[]; height: number; wall(ax:
  * at `bounds` (from 0), or null for a flat roof at the top of the walls. `height` is fill-extrusion-roof-height in
  * meters (NaN when the style does not set it), `dir` fill-extrusion-roof-direction in degrees (NaN when not set), and
  * `upm` the units of the tile in a meter. A polygon that is not held whole by the tile (see `whole`) has no frame
- * that the tiles share, so it gets a flat roof at half of a roof height that the style sets, as in the draft.
+ * that the tiles share: it takes the frame of `outline`, or without one (or for a dome) a flat roof at half of a roof
+ * height that the style sets, as in the draft.
  */
 export function roof(coords: ArrayLike<number>, bounds: number[], shape: number, height: number, dir: number, upm: number,
-    earcut: (data: number[], holes: number[]) => number[]): RoofMesh | null {
+    earcut: (data: number[], holes: number[]) => number[], /** The points of the whole building in this tile (see `TileFeature.outline`). */ outline?: number[]): RoofMesh | null {
     const n0 = bounds[1], end = bounds[bounds.length - 1];
     if (n0 < 3 || end > MAX_VERTICES) return null;
     const flat = Array.from(coords as ArrayLike<number>).slice(0, end * 2), tris = earcut(flat, bounds.slice(1, -1));
@@ -151,8 +152,11 @@ export function roof(coords: ArrayLike<number>, bounds: number[], shape: number,
         for (let i = 0; i < flat.length; i += 2) v.push(flat[i], flat[i + 1], f, 0, 0);
         return {v, idx: tris, height, wall: () => [0, f, 1, f]};
     };
-    if (!whole(coords, n0)) return height > 0 ? level(CLIPPED_CAP_FRACTION) : null;
-    const [cx, cy, ux, uy, l, w] = frame(coords, n0, dir);
+    // (A piece of a building that a tile cut takes the frame of the whole building, when the tile knows it and the
+    // roof is not a dome: the planes are the same in each tile, so the ridge goes on across the edge.)
+    const cut = !whole(coords, n0);
+    if (cut && !(outline && shape !== 10 && outline.length >= 6 && outline.length <= MAX_VERTICES * 2)) return height > 0 ? level(CLIPPED_CAP_FRACTION) : null;
+    const [cx, cy, ux, uy, l, w] = cut ? frame(outline!, outline!.length / 2, dir) : frame(coords, n0, dir);
     if (l < 1e-6 || w < 1e-6) return null;
     const rh = height === height ? height : (shape === 1 ? 2 * w : ACROSS.includes(shape) ? w : Math.min(l, w)) / upm * Math.tan(PITCH[shape] * Math.PI / 180);
     if (!(rh > 0)) return null;
@@ -254,4 +258,84 @@ function dome(c: number[], n: number, cx: number, cy: number, upm: number, out: 
         v[i / 3 * 5 + 3] = acc[i] / nz; v[i / 3 * 5 + 4] = acc[i + 1] / nz;
     }
     return true;
+}
+
+/** The layers of a tile, as `TileLayers` of tile.ts. */
+type Layers = Record<string, {features: {type: number; id?: unknown; geometry(extent: number, c: number[], ends: number[]): number; outline?: () => number[] | undefined}[]}>;
+/** The cell of a tile in the 3 by 3 tiles around the tile that is built (4): (dx + 1) · 3 + dy + 1. */
+const DX = (cell: number) => Math.floor(cell / 3) - 1, DY = (cell: number) => cell % 3 - 1;
+
+/** The outer rings of each polygon feature with an id in `layer` that the tile does not hold whole, by id. */
+function pieces(layer: Layers[string] | undefined): Map<unknown, number[][]> {
+    const out = new Map<unknown, number[][]>();
+    for (const f of layer?.features ?? []) {
+        if (f.type !== 3 || f.id == null) continue;
+        const c: number[] = [], ends: number[] = [];
+        f.geometry(EXTENT, c, ends);
+        let sign = 0;
+        for (let r = 0, a = 0; r < ends.length; a = ends[r++]) {
+            let area = 0;
+            for (let i = a, j = ends[r] - 1; i < ends[r]; j = i++) area += c[j * 2] * c[i * 2 + 1] - c[i * 2] * c[j * 2 + 1];
+            // (An outer ring winds as the first ring of the feature does; a hole the other way.)
+            if (!sign) sign = Math.sign(area);
+            const ring = c.slice(a * 2, ends[r] * 2);
+            if (Math.sign(area) === sign && !whole(ring, ring.length / 2)) { const list = out.get(f.id); if (list) list.push(ring); else out.set(f.id, [ring]); }
+        }
+    }
+    return out;
+}
+
+/** The cells that the pieces of a building reach, or null when it reaches past 2 by 2 tiles (`cellsReached`). */
+function reached(got: Map<number, number[][]>): number[] | null {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [cell, rings] of got) for (const r of rings) for (let i = 0; i < r.length; i += 2) {
+        const x = r[i] + DX(cell) * EXTENT, y = r[i + 1] + DY(cell) * EXTENT;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    const c0 = Math.ceil(x0 / EXTENT) - 1, c1 = Math.floor(x1 / EXTENT), r0 = Math.ceil(y0 / EXTENT) - 1, r1 = Math.floor(y1 / EXTENT);
+    if (!(x0 <= x1) || c1 - c0 > 1 || r1 - r0 > 1 || c0 > 0 || c1 < 0 || r0 > 0 || r1 < 0) return null;
+    const cells: number[] = [];
+    for (let dx = c0; dx <= c1; dx++) for (let dy = r0; dy <= r1; dy++) cells.push((dx + 1) * 3 + dy + 1);
+    return cells;
+}
+
+/**
+ * Gives each piece of a building in the layers `names` of `layers` (a polygon with an id that the tile does not hold
+ * whole) the points of the whole building, from its pieces with the same id in the tiles around (`gatherRoofOutlines` of
+ * the draft): `outline` of the feature, in the units of this tile. `load(cell)` gives the layers of a tile around (see
+ * `DX`), or null when it is missing or its request fails. A building that reaches past 2 by 2 tiles, or into a tile that
+ * is missing, gets no outline, and its pieces keep the flat roof of `roof`.
+ */
+export async function gather(layers: Layers, names: string[], load: (cell: number) => Promise<Layers | null>): Promise<void> {
+    const tiles = new Map<number, Layers | null>([[4, layers]]), cache = new Map<string, Map<unknown, number[][]>>();
+    const piecesIn = (cell: number, name: string) => {
+        let m = cache.get(cell + name);
+        if (!m) cache.set(cell + name, m = pieces(tiles.get(cell)?.[name]));
+        return m;
+    };
+    let pending: {name: string; id: unknown; got: Map<number, number[][]>}[] = [];
+    for (const name of names) for (const [id, rings] of piecesIn(4, name)) pending.push({name, id, got: new Map([[4, rings]])});
+    const done: typeof pending = [];
+    while (pending.length) {
+        const next: [typeof pending[0], number[]][] = [];
+        for (const b of pending) {
+            const cells = reached(b.got)?.filter(c => !b.got.has(c));
+            if (!cells) continue;
+            if (cells.length) next.push([b, cells]); else done.push(b);
+        }
+        const wanted = [...new Set(next.flatMap(([, cells]) => cells))].filter(c => !tiles.has(c));
+        const got = await Promise.all(wanted.map(c => load(c).catch(() => null)));
+        wanted.forEach((c, i) => tiles.set(c, got[i]));
+        pending = [];
+        for (const [b, cells] of next) if (cells.every(c => tiles.get(c))) { for (const c of cells) b.got.set(c, piecesIn(c, b.name).get(b.id) ?? []); pending.push(b); }
+    }
+    for (const {name, id, got} of done) {
+        // (The points of the building: each point of its pieces but those on a side where a tile cut it, `outlineOf`.)
+        const pts: number[] = [];
+        for (const [cell, rings] of got) for (const r of rings) {
+            const n = r.length / 2;
+            for (let i = 0; i < n; i++) if (!clipEdge(r, (i + n - 1) % n, i) && !clipEdge(r, i, (i + 1) % n)) pts.push(r[i * 2] + DX(cell) * EXTENT, r[i * 2 + 1] + DY(cell) * EXTENT);
+        }
+        if (pts.length >= 6) for (const f of layers[name].features) if (f.id === id) f.outline = () => pts;
+    }
 }

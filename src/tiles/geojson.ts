@@ -40,6 +40,8 @@ export interface SlicedFeature {
     /** The place of the feature in the data of the source at this zoom level. It is the same in every tile, so a query can tell that two tiles hold one feature. */
     index?: number;
     geometry(extent: number, coords: number[], ringEnds: number[]): number;
+    /** See `TileFeature.outline` in tile.ts. */
+    outline?: () => number[] | undefined;
 }
 
 /** The options of a GeoJSON source that change its features: clusters of points, and which property is the id. */
@@ -337,7 +339,7 @@ function clipLine(pts: number[], lo: number, hi: number, ranges?: number[], dist
  * nearest ancestor of a tile of a `sparse` source that the server does not have (`sliceVectorTileLayer`): scaled, moved
  * and clipped to the tile with a buffer of 128 tile units.
  */
-export function cutLayers(layers: Record<string, {features: SlicedFeature[]}>, from: number[], to: number[]): Record<string, {features: SlicedFeature[]}> {
+export function cutLayers(layers: Record<string, {features: SlicedFeature[]}>, from: number[], to: number[], /** When the style has roof shapes: `whole` of roof-shapes.ts, and the layers with them (see `outline` below). */ whole?: (c: number[], n: number) => boolean, roofed?: string[]): Record<string, {features: SlicedFeature[]}> {
     const s = 2 ** (to[0] - from[0]), ox = (to[1] - from[1] * s) * EXTENT, oy = (to[2] - from[2] * s) * EXTENT, lo = -DEFAULT_BUFFER, hi = EXTENT + DEFAULT_BUFFER;
     const out: Record<string, {features: SlicedFeature[]}> = Object.create(null);
     for (const name in layers) {
@@ -345,6 +347,13 @@ export function cutLayers(layers: Record<string, {features: SlicedFeature[]}>, f
         for (const f of layers[name].features) {
             const c: number[] = [], ends: number[] = [], rings: number[][] = [];
             f.geometry(EXTENT, c, ends);
+            // A polygon has the points of the whole building for each piece of it (#3814): those of the ancestor when it
+            // holds each ring whole, or else the outline that the ancestor has from the tiles around it.
+            let pts: number[] | undefined;
+            if (whole && f.type === 3 && roofed?.includes(name)) {
+                const own = ends.every((e, i) => whole(c.slice((ends[i - 1] ?? 0) * 2, e * 2), e - (ends[i - 1] ?? 0))) ? c : f.outline?.();
+                pts = own?.map((v, i) => v * s - (i & 1 ? oy : ox));
+            }
             for (let i = 0, a = 0; i < ends.length; a = ends[i++]) {
                 const pts: number[] = [];
                 for (let j = a; j < ends[i]; j++) pts.push(c[j * 2] * s - ox, c[j * 2 + 1] * s - oy);
@@ -355,7 +364,7 @@ export function cutLayers(layers: Record<string, {features: SlicedFeature[]}>, f
                 const k = extent / EXTENT;
                 for (const r of rings) { for (const v of r) coords.push(v * k); ringEnds.push(coords.length / 2); }
                 return rings.length;
-            }});
+            }, outline: pts && (() => pts)});
         }
         if (features.length) out[name] = {features};
     }
@@ -382,6 +391,12 @@ export function sliceGeoJSON(source: Prepared[] | PreparedSource, z: number, x: 
                 for (const r of rings) { for (const v of r) coords.push(v * k); ringEnds.push(coords.length / 2); }
                 return rings.length;
             },
+            // (The points of the whole polygon in this tile, for the frame of a roof shape over a piece of it: #3814.)
+            outline: f.type === 3 ? () => {
+                const pts: number[] = [];
+                for (const r of f.rings) for (let i = 0; i < r.length && pts.length < 20000; i += 2) pts.push(((r[i] + w) * n - x) * EXTENT, (r[i + 1] * n - y) * EXTENT);
+                return pts;
+            } : undefined,
         });
         for (let ri = 0; ri < f.rings.length; ri++) {
             const r = f.rings[ri], keep = f.keep?.[ri];

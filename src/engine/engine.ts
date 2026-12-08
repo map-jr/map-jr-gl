@@ -1695,8 +1695,11 @@ export class Engine {
         // and spaced from the two, #2964.)
         if (!same) t.rules = this.sourceSigs.get(source)?.[1];
         // (A map that can show the globe cuts the fills and lines of a tile along a grid: see subdivide.ts.)
-        const cut = own ? undefined : t.from, f = cut ?? [id.z, id.x, id.y];
-        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, at: [id.z, id.x, id.y], z: id.z, overscaled: band >= src.maxzoom && band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
+        const cut = own ? undefined : t.from, f = cut ?? [id.z, id.x, id.y], n = 2 ** f[0];
+        // (A vector source with roof shapes: the URLs of the tiles around, for the frame of a building that the edge of a tile cuts, #3814.)
+        const near = src.type === 'vector' && this.style.layers.some(l => l.source === source && l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-roof-shape'] ?? 'flat') !== 'flat')
+            ? Array.from({length: 9}, (_, c) => { const y = f[2] + c % 3 - 1; return y < 0 || y >= n ? null : tileURL(src, f[0], ((f[1] + Math.floor(c / 3) - 1) % n + n) % n, y, this.dpr, this.tr?.proj.c?.tileMatrixSet); }) : undefined;
+        return {id: req, source, url: tileURL(src, f[0], f[1], f[2], this.dpr, this.tr?.proj.c?.tileMatrixSet), cut, near, at: [id.z, id.x, id.y], z: id.z, overscaled: band >= src.maxzoom && band, maxZoom: src.type === 'vector' ? this.tr?.maxZoom : undefined, direct: true, globe: this.globeWait || this.tr?.globeStops ? globeBuild(id, Math.max(id.z, band)) : undefined};
     }
     private zoomBuilt = new Set<string | undefined>();
     /**

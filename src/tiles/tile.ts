@@ -111,6 +111,8 @@ export interface Batch {
      * roof-shapes.ts), fill-extrusion-roof-direction (below 0 when not set), fill-extrusion-roof-height (see `buildTile`),
      * and the units of the tile in a meter. */
     shape?: Uint8Array; dir?: Float32Array; rh?: Float32Array; upm?: number;
+    /** With `shape`: `outline` of each feature (see `TileFeature`). */
+    hulls?: (TileFeature['outline'])[];
     /** A pattern with a value for each feature: the image of the features of this batch (see `patternKey`). */
     pat?: string;
     /** A `line-dasharray` with a value for each feature: the dasharray of the features of this batch (see `patternKey`; empty for a solid line). */
@@ -232,7 +234,9 @@ const WHITE: RGBA = [1, 1, 1, 1];
 
 /** A decoded tile: named layers of features. Vector tiles and sliced GeoJSON both take this shape. */
 export type TileLayers = Record<string, {features: TileFeature[]}>;
-export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in `buildTile`). */ whole?: TileFeature; seed?: number }
+export interface TileFeature extends Feature { /** See `SlicedFeature`. */ index?: number; geometry(extent: number, coords: number[], ringEnds: number[]): number; /** A polygon of a feature of a source with `geometrySeed`: the feature, and the seed of the polygon (see `seedParts` in `buildTile`). */ whole?: TileFeature; seed?: number;
+    /** A polygon that the edge of the tile cut: the points of the whole building in the units of this tile, for the frame of its roof shape (see `roof` of roof-shapes.ts), when the tile knows them. */
+    outline?: () => number[] | undefined }
 
 /** The code of fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance, a part that the tile builder loads when a style uses it (see `setStyle` in tiles.ts). */
 export const corners: {code?: typeof import('./round-corners.ts')} = {};
@@ -531,7 +535,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
         let k = 0;
         for (const [pat, fs] of groups) {
             // fill-extrusion-roof-shape, when the style gives a shape other than flat and its part has loaded.
-            const shaped = extrude && !!roofs.code && !!geo.tile && (p.roofShape.dd || p.roofShape.eval(zs) !== 'flat'), shapes: number[] = [], dirs: number[] = [], rhs: number[] = [];
+            const shaped = extrude && !!roofs.code && !!geo.tile && (p.roofShape.dd || p.roofShape.eval(zs) !== 'flat'), shapes: number[] = [], dirs: number[] = [], rhs: number[] = [], outlines: TileFeature['outline'][] = [];
             // (A value that does not depend on the feature is read by the shader, with its transition; a change of it to 0 or from 0 builds the tile again: see layerRules.)
             const rhSet = shaped && L.paint['fill-extrusion-roof-height'] != null, rhLive = rhSet && !p.roofHeight.dd && (!!p.roofHeight.zoom || p.roofHeight.eval(zs) > 0);
             const heights: number[] = [], bases: number[] = [], lift = extrude && !shaped && !p.height.dd && !p.base.dd;
@@ -633,7 +637,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 if (extrude) heights.push(lift ? 1 : Math.max(0, p.height.eval(zs, f))), bases.push(lift ? 0 : Math.max(0, p.base.eval(zs, f)));
                 // fill-extrusion-roof-height: NaN when the style does not set it (the height then follows the pitch of the shape), -1
                 // when the shader takes it from the layer (see `RoofMesh`), else the value for this feature in meters.
-                if (shaped) { shapes.push(shape); dirs.push(p.roofDirection.eval(zs, f)); rhs.push(!rhSet ? NaN : rhLive ? -1 : Math.max(0, p.roofHeight.eval(zs, f))); }
+                if (shaped) { shapes.push(shape); dirs.push(p.roofDirection.eval(zs, f)); rhs.push(!rhSet ? NaN : rhLive ? -1 : Math.max(0, p.roofHeight.eval(zs, f))); outlines.push((f.whole ?? f).outline); }
             }
             if (!nf) continue;
             // (A fill keeps halves only where a polygon has them, which is a GeoJSON source: the points of a vector tile are whole.)
@@ -656,7 +660,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (ddSb) batch.sb = Float32Array.from(sb);
             if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
             interleaveFeat(batch, feats);
-            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (ddRoof) batch.roof = Uint8Array.from(roofColors); if (shaped) { batch.shape = Uint8Array.from(shapes); batch.dir = Float32Array.from(dirs); batch.rh = Float32Array.from(rhs); batch.upm = roofs.code!.units(1, geo.tile!); } if (round > 0) batch.smooth = true; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
+            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (ddRoof) batch.roof = Uint8Array.from(roofColors); if (shaped) { batch.shape = Uint8Array.from(shapes); batch.dir = Float32Array.from(dirs); batch.rh = Float32Array.from(rhs); batch.upm = roofs.code!.units(1, geo.tile!); batch.hulls = outlines; } if (round > 0) batch.smooth = true; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
             if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);
             if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
@@ -1076,7 +1080,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
             cx += coords[i * 2]; cy += coords[i * 2 + 1]; cn++;
         }
         // fill-extrusion-roof-shape: the faces of the roof replace the flat roof (not on the cut for the globe).
-        const rh = shapes && b.shape![f] ? b.rh![f] : NaN, shaped = shapes && b.shape![f] ? roofs.code!.roof(coords, bounds, b.shape![f], rh === -1 ? 1 : rh, b.dir![f] < 0 ? NaN : b.dir![f], b.upm!, earcut as any) : null;
+        const rh = shapes && b.shape![f] ? b.rh![f] : NaN, shaped = shapes && b.shape![f] ? roofs.code!.roof(coords, bounds, b.shape![f], rh === -1 ? 1 : rh, b.dir![f] < 0 ? NaN : b.dir![f], b.upm!, earcut as any, b.hulls![f]?.()) : null;
         // (The second number of a vertex: the roof height in meters, clamped to the height of the building, or -1 minus that
         // height when the shader takes the roof height from the layer.)
         const span = top - bottom, R = !shaped ? 0 : rh === -1 ? -1 - span : Math.min(shaped.height, span);

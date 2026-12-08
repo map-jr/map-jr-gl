@@ -39,6 +39,7 @@ export interface ImageRequest { id: number; url: string }
 export interface ImageTile extends TileFetchState { image: ImageBitmap | null }
 /** `overscaled`: for a tile of the deepest level of its source, the zoom of the map that the tile is built for. */
 export interface TileRequest { id: number; source: string; url: string; z: number; overscaled: number | false; /** The tile: zoom, x and y, for `within` and `distance`. */ at?: [number, number, number]; /** `url` is that of this ancestor (zoom, x and y) of the tile `at`, whose features are cut to the tile (see `standIn` in engine.ts). */ cut?: [number, number, number]; /** Built again after a change of the style: the bytes that the builder has are good. */ again?: boolean; /** The map draws icons from buffers of the tile (see `IconBatch`). */ direct?: boolean; /** For a vector source, the `maxZoom` of the map: an over-zoomed tile cuts its lines where MapLibre GL JS cuts the tile (see `slices` in tile.ts). */ maxZoom?: number;
+    /** For a vector source with roof shapes: the URLs of the tiles around the tile of `url`, by cell (see `gather` in roof-shapes.ts), null outside the world. */ near?: (string | null)[];
     /** The map can show the globe: fills and lines are cut along a grid (see subdivide.ts). */ globe?: GlobeBuild;
     /**
      * After a change of feature state: only these layers, which read it, are built (see `rebuildState` in engine.ts). With
@@ -278,10 +279,31 @@ export class TileBuilder {
             if (n === this.forgotten) this.remember(key, bytes);
             // (The decoded tile is kept for the builds and the queries that follow: a pointer over the map changes the
             // feature state again and again, and asks what is under it.)
-            return {...bytes.length ? this.build((req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, await this.decoderFor(req.source))).layers, req) : {layers: {}, labels: Object.create(null)}, expires: st.expires, etag: st.etag};
+            return {...bytes.length ? this.build(await this.layersOf(key, bytes, req, ac.signal), req) : {layers: {}, labels: Object.create(null)}, expires: st.expires, etag: st.etag};
         } finally {
             this.aborts.delete(req.id);
         }
+    }
+
+    /**
+     * The decoded layers of a tile to build. Where the style has roof shapes on the source (#3814), each piece of a
+     * building that the edge of the tile cut gets the points of the whole building (`outline`): from the tiles around
+     * (`near`), and for a tile cut from an ancestor, from the ancestor that holds the building whole.
+     */
+    private async layersOf(key: string, bytes: Uint8Array, req: TileRequest, signal: AbortSignal): Promise<TileLayers> {
+        const R = roofs.code, decode = await this.decoderFor(req.source);
+        const names = R ? [...new Set((this.bySource.get(req.source) ?? []).filter(l => l.type === 'fill-extrusion' && (l.p.roofShape.dd || l.p.roofShape.zoom || l.p.roofShape.eval(0) !== 'flat')).map(l => l.sourceLayer ?? ''))] : [];
+        if (!names.length) return (req.cut ? await this.cutEntry(key, bytes, req.source, req.cut, req.at!) : this.decoded(key, bytes, req.source, decode)).layers;
+        const home = this.decoded(key, bytes, req.source, decode), near = req.near;
+        // (The neighbors come from the tiles that this builder keeps, or else from a request, which the cache of the
+        // browser can answer. A neighbor that is missing or fails leaves the flat roof on the pieces that reach into it.)
+        if (near) await (home.near ??= R!.gather(home.layers, names, async cell => {
+            const url = near[cell], k = req.source + '|' + url;
+            const b = url ? this.recent.get(k) ?? await (this.loading.get(k) ?? fetchTile(url, this.fetchFn, undefined, undefined, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined, this.pm)) : null;
+            return b?.length ? this.decoded(k, b, req.source, decode).layers : null;
+        }));
+        signal.throwIfAborted();
+        return req.cut ? (await part('geojson')).cutLayers(home.layers, req.cut, req.at!, R!.whole, names) : home.layers;
     }
 
     cancel(id: number) { this.aborts.get(id)?.abort(); }
@@ -314,7 +336,7 @@ export class TileBuilder {
      * milliseconds. A build for feature state reads them too. An entry is that of the bytes that the worker has for the tile and of the ids of the source, so a
      * tile that was loaded again, or a source with another `promoteId`, is decoded again.
      */
-    private asked = new Map<string, {bytes: Uint8Array; layers: TileLayers; boxes: TileBoxes}>();
+    private asked = new Map<string, {bytes: Uint8Array; layers: TileLayers; boxes: TileBoxes; /** The gather of the outlines of its buildings (see `layersOf`). */ near?: Promise<void>}>();
     async query(url: string, q: TileQuery): Promise<QueriedFeature[]> {
         // The code of the queries is a part that loads on demand (parts.ts): it loads while the tile is read.
         const code = part('query');
