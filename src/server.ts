@@ -766,9 +766,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             // of the union of their parts. An item that the view does not show gets no image (#3574).
             // There the image of the view has 1.5 pixels for each shaded pixel and at most one for each pixel of the view, and
             // only the rows and columns that the tiles draw. In a flat view a shaded pixel has one size on the screen, which can be
-            // more than `simplify` (a tile of 64 pixels on 256 pixels of the view), and the image has 1.5 pixels for each.
+            // more than `simplify` (a tile of 64 pixels on 256 pixels of the view), and the image has one pixel for each (the
+            // owner's decision in #3671: 1.5 made the SVG of rough terrain about twice as large as the images of the tiles).
             const flat = !(tr.pitch || tr.heightAt || tr.globeness), warp = !flat || tr.bearing;
-            const k = Math.min(1, 1.5 / Math.max(L.ssr?.simplify ?? (firstView ? 3 : 1), flat ? Math.min(...list.map(it => step(it) * TILE_SIZE * 2 ** (tr.zoom - it.id.z) / (it.tile as unknown as ElevationTile).width)) : 0));
+            const k = Math.min(1, (flat ? 1 : 1.5) / Math.max(L.ssr?.simplify ?? (firstView ? 3 : 1), flat ? Math.min(...list.map(it => step(it) * TILE_SIZE * 2 ** (tr.zoom - it.id.z) / (it.tile as unknown as ElevationTile).width)) : 0));
             const w = Math.max(1, Math.round(tr.width * k)), h = Math.max(1, Math.round(tr.height * k)), seen = warp && warpParts(tr, list, w, h);
             list.forEach((it, n) => {
                 const t = it.tile as unknown as ElevationTile, f = step(it), [cx0, cy0, cx1, cy1] = it.clip;
