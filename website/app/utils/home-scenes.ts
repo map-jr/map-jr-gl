@@ -1,12 +1,12 @@
 // What the map of the home page shows (components/home/HomeMap.vue). The panel beside the map (components/home/HomeDemo.vue)
-// has seven demos. Each demo has its own choices, a camera, the props of `MapJr` that the choices give, and the description
+// has six demos. Each demo has its own choices, a camera, the props of `MapJr` that the choices give, and the description
 // of the main API (`@map-jr/map-jr-gl`) that makes the same map, as text. The first view of the page is the demo "styles"
 // with its first choices: scripts/first-paint.mjs renders that view as the SVG of the first paint.
 export type Camera = {center: [number, number]; zoom: number; bearing?: number; pitch?: number};
 /** A click on the map and the view of the map, as components/home/HomeMap.vue reports them. */
 export type HomeClick = {point: {x: number; y: number}; lngLat: [number, number]};
 export type HomeView = {center: [number, number]; zoom: number; bearing: number; pitch: number};
-export type DemoId = 'styles' | 'markers' | 'terrain' | 'buildings' | 'camera' | 'query' | 'worker';
+export type DemoId = 'styles' | 'markers' | 'terrain' | 'buildings' | 'camera' | 'query';
 
 const base = 'https://styles.map-jr.org/1/';
 export const flatStyle = base + 'elevation-zero.json';
@@ -79,7 +79,6 @@ const cameras = {
     terrain: {center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25},
     camera: {center: [-74.0119, 40.7069], zoom: 15.2, pitch: 50, bearing: 30},
     query: {center: [8.3093, 47.0502], zoom: 12.6},
-    worker: {center: [-74.0119, 40.7069], zoom: 15.2, pitch: 50, bearing: 30},
 } satisfies Record<string, Camera>;
 // The places of the demo "camera".
 export const placeChoices: {label: string; camera: Camera}[] = [
@@ -259,9 +258,10 @@ export function demoCode(id: DemoId, state: DemoState, scheme: 'light' | 'dark')
         add(`style: '${flatStyle}',`);
         add(`initialView: {${view}},`);
         add('maxPitch: 85,');
+        add("renderer: 'auto',  // the default: a worker where the browser can draw there");
         lines.push('});', '', '// A slider sets one value of the view, and a place is a flight.', 'map.moveTo({pitch: 70});', 'map.moveTo({center: [139.7671, 35.6812], zoom: 14.5, fly: true});', '', '// The state of the map is a store.', 'map.state.subscribe(state => state.view, view => show(view));');
         return lines;
-    } else if (id === 'query') {
+    } else {
         lines[0] = "const map = createMap('map', {";
         add(`style: '${terrainStyle}',`);
         add(`initialView: {${view}},`);
@@ -270,10 +270,6 @@ export function demoCode(id: DemoId, state: DemoState, scheme: 'light' | 'dark')
         add('  const height = await map.queryElevation(lngLat);');
         add('  show(features, height);');
         add('},');
-    } else {
-        add(`style: '${flatStyle}',`);
-        add(`initialView: {${view}},`);
-        add("renderer: 'auto',  // the default: a worker when the browser can draw there");
     }
     lines.push('});');
     return lines;

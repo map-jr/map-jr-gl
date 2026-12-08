@@ -353,6 +353,8 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
   of the prefetch of the site, so the page loads it only when a visitor uses the switch.
 - The first paint of the map is a file of the repository that `pnpm first-paint` writes. Run it again when the first
   view of `home-scenes.ts` changes.
+- `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server
+  renderer in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app
   config (`website/nuxt.config.ts`), so `pnpm status` changes the figures of the page.
 

@@ -14,8 +14,8 @@ const smaller = (entry: 'main' | 'compat') => (home.sizes.maplibre.total / home.
 const check = (start: string) => home.checks.find(candidate => candidate.area.startsWith(start));
 const renderTests = check('MapLibre render tests, the same or near');
 const expressions = check('MapLibre expression tests');
-// The share of the expression tests that pass, to one decimal.
-const expressionShare = expressions ? (expressions.passing / expressions.total * 100).toFixed(1) + '%' : '';
+// The share of the tests that pass, to one decimal.
+const shareOf = (row?: {passing: number; total: number}) => row ? (row.passing / row.total * 100).toFixed(1) + '%' : '';
 const share = (row?: {passing: number; total: number}) => row ? `${row.passing.toLocaleString('en')} of ${row.total.toLocaleString('en')}` : '';
 </script>
 
@@ -36,9 +36,9 @@ const share = (row?: {passing: number; total: number}) => row ? `${row.passing.t
     </article>
 
     <article class="home-card home-figure-card" data-figure="render-tests">
-      <p class="home-figure-number" data-home-render-tests>{{ share(renderTests) }}</p>
-      <h3>render tests of MapLibre GL JS drawn the same or nearly the same</h3>
-      <p>The library passes {{ expressionShare }} of the expression tests of MapLibre GL JS ({{ share(expressions) }}).</p>
+      <p class="home-figure-number" data-home-render-tests>{{ shareOf(renderTests) }}</p>
+      <h3>{{ share(renderTests) }} render tests of MapLibre GL JS drawn the same or nearly the same</h3>
+      <p>The library passes {{ shareOf(expressions) }} of the expression tests of MapLibre GL JS ({{ share(expressions) }}).</p>
       <UButton to="/reference/maplibre-differences" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Every difference from MapLibre GL JS</UButton>
     </article>
   </div>

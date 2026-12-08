@@ -2,7 +2,7 @@
   The home page. The top is one live map with a panel of demos beside it (components/home/HomeMap.vue and HomeDemo.vue): a
   choice of the panel changes the description of the map. The first paint of the map is the SVG of the server renderer.
   Below the map are three figures against MapLibre GL JS, the same map in the code of each framework, the features as cards,
-  and how to install it. The figures of the page come from docs/status.json (nuxt.config.ts).
+  the styles (components/home/HomeStyles.vue), and how to install it. The figures of the page come from docs/status.json (nuxt.config.ts).
 
   From the width `lg`, the panel is the left column and the map stays in the window while the column scrolls. On a
   narrower window the map comes between the title and the panel, and it stays at the top while the panel scrolls.
@@ -70,8 +70,21 @@ const instance = () => map.value?.instance() ?? null;
         <h2 id="home-features" class="home-title">What the library has built in</h2>
         <HomeFeatures class="mt-8" />
       </section>
+    </UContainer>
 
-      <section class="mt-20 grid grid-cols-1 gap-10 lg:mt-24 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" aria-label="Install" data-home-section="install">
+    <div class="relative overflow-hidden border-y border-accented bg-default">
+      <div class="contours contours-rising" aria-hidden="true" />
+      <UContainer class="relative py-14 lg:py-20">
+        <section aria-labelledby="home-styles" data-home-section="styles">
+          <h2 id="home-styles" class="home-title">Styles with dark mode, road shields and a first view</h2>
+          <HomeStyles class="mt-8" />
+        </section>
+      </UContainer>
+    </div>
+
+    <UContainer class="py-14 lg:py-20">
+
+      <section class="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" aria-label="Install" data-home-section="install">
         <div class="home-card p-6"><HomeInstall /></div>
         <UPageGrid class="sm:grid-cols-2 lg:grid-cols-2">
           <UPageCard v-for="way in ways" :key="way.title" v-bind="way" variant="outline" />

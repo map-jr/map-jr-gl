@@ -1137,18 +1137,29 @@ try {
             check('home page: the slider "Pitch" of the demo "Camera" sets the pitch of the map', pitched);
             // The demo "Query": a click asks the map, and the panel shows the answer.
             await page.locator('[data-demo-tab="query"]').click();
+            const answerHeight = () => page.locator('[data-home-answer]').evaluate(element => element.getBoundingClientRect().height);
+            const emptyHeight = await answerHeight();
             await page.waitForFunction(() => document.querySelector('[data-home-map]').dataset.mapState === 'idle', null, {timeout: 60000}).catch(() => {});
             await page.waitForTimeout(500);
             await page.mouse.click(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
             const answered = await page.locator('[data-home-answer]').getByText('queryFeatures:').waitFor({timeout: 15000}).then(() => true, () => false);
+            // The box of the answer has a fixed height, so the panel and the page do not move when the answer arrives.
+            check('home page: the box of the answer of the demo "Query" keeps its height', emptyHeight > 100 && Math.abs(await answerHeight() - emptyHeight) < 0.5, `${emptyHeight} -> ${await answerHeight()}`);
             check('home page: a click in the demo "Query" shows the features and the elevation at the point', answered && /queryElevation: [\d,]+ m/.test(await page.locator('[data-home-answer]').textContent()), await page.locator('[data-home-answer]').textContent());
-            // The demo "Worker" names the renderer, and its button blocks the page and then says so.
-            await page.locator('[data-demo-tab="worker"]').click();
+            // The demo "Camera" also names the renderer, and its button blocks the page and then says so.
+            await page.locator('[data-demo-tab="camera"]').click();
             const renderer = await page.locator('[data-home-renderer]').getAttribute('data-renderer');
-            check('home page: the demo "Worker" names the renderer of the map', renderer === 'worker' || renderer === 'main', renderer ?? '');
+            check('home page: the demo "Camera" names the renderer of the map', renderer === 'worker' || renderer === 'main', renderer ?? '');
             await page.locator('[data-home-block]').click();
-            const blockedText = await page.getByText('The page drew no frame for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
-            check('home page: the button of the demo "Worker" blocks the page and reports it', blockedText);
+            const blockedText = await page.getByText('The page was busy for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
+            check('home page: the button of the demo "Camera" blocks the page and reports it', blockedText);
+            // The demos are six pills that wrap inside the panel.
+            const tabs = await page.locator('[data-home-demo-tabs]').evaluate(list => {
+                const box = list.getBoundingClientRect();
+                const pills = [...list.querySelectorAll('[data-demo-tab]')].map(pill => pill.getBoundingClientRect());
+                return {count: pills.length, inside: pills.every(pill => pill.left >= box.left - 0.5 && pill.right <= box.right + 0.5)};
+            });
+            check('home page: the demos are six pills inside the panel', tabs.count === 6 && tabs.inside, JSON.stringify(tabs));
             // The view "Server render" loads the server renderer only when it is chosen, and shows the SVG as an image.
             check('home page: the server renderer is not fetched before the view "Server render"', !fetched.some(path => /map-jr-gl-server/.test(path)), fetched.filter(path => /server/.test(path)).join(' '));
             await page.locator('[data-demo-tab="buildings"]').click();
@@ -1165,6 +1176,14 @@ try {
             const earthZoom = Number(earth.match(/zoom: (-?[\d.]+)/)?.[1]);
             const stageWidth = await page.locator('[data-home-map]').evaluate(element => element.getBoundingClientRect().width);
             check('home page: the zoom of Equal Earth shows the whole width of the stage', 512 * 2 ** earthZoom <= stageWidth, `zoom ${earthZoom}, world ${Math.round(512 * 2 ** earthZoom)} px, stage ${Math.round(stageWidth)} px`);
+            // The section of the styles: a picture of the style elevation-zero in each scheme, which loads when the section comes into view.
+            check('home page: the pictures of the styles are not fetched before their section', !fetched.some(path => path.startsWith('/home/style-')), fetched.filter(path => path.startsWith('/home/')).join(' '));
+            await page.locator('[data-home-style-previews]').scrollIntoViewIfNeeded();
+            const previews = await page.waitForFunction(() => {
+                const images = [...document.querySelectorAll('[data-home-style-previews] img')];
+                return images.length === 2 && images.every(image => image.complete && image.naturalWidth > 0) && images.length;
+            }, null, {timeout: 15000}).then(handle => handle.jsonValue(), () => 0);
+            check('home page: the section of the styles shows 2 pictures of the style', previews === 2, String(previews));
             check('home page: no failed request and no error', problems.length === 0, problems.join(' | '));
             await close();
         }
@@ -1336,6 +1355,12 @@ try {
             check('home page at 390 px: a choice of the panel and at least 200 px of the map are in the window together', together.choice && together.map >= 200, JSON.stringify(together));
             const wide = await overflow(page);
             check('home page at 390 px: no horizontal scroll', wide <= 0, String(wide));
+            const pills = await page.locator('[data-home-demo-tabs]').evaluate(list => {
+                const box = list.getBoundingClientRect();
+                const rects = [...list.querySelectorAll('[data-demo-tab]')].map(pill => pill.getBoundingClientRect());
+                return {count: rects.length, rows: new Set(rects.map(pill => Math.round(pill.top))).size, inside: rects.every(pill => pill.left >= box.left - 0.5 && pill.right <= box.right + 0.5)};
+            });
+            check('home page at 390 px: the six pills of the demos wrap inside the panel', pills.count === 6 && pills.inside && pills.rows <= 3, JSON.stringify(pills));
             check('home page at 390 px: no failed request and no error', problems.length === 0, problems.join(' | '));
             await close();
         }

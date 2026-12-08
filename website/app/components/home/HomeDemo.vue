@@ -1,5 +1,5 @@
 <!--
-  The panel beside the map of the home page. It has seven demos (utils/home-scenes.ts), and each choice changes the map
+  The panel beside the map of the home page. It has six demos (utils/home-scenes.ts), and each choice changes the map
   (`update:mapProps`, `update:camera`, `update:scheme`). Below the choices is the description of `@map-jr/map-jr-gl` that
   makes the same map; a line that a choice changed is marked for a moment.
 
@@ -9,11 +9,10 @@
   - "styles": the color scheme of the map starts as the color mode of the site and follows a change of that mode. A
     choice of the panel changes the map only.
   - "markers": a click on the map adds a marker.
-  - "camera": a slider sets one value of the view, and a place is a flight.
+  - "camera": a slider sets one value of the view, and a place is a flight. The panel names the thread that draws the map, and
+    its button turns the map and then blocks the thread of the page for two seconds.
   - "query": a click asks the map for the features and the elevation at the point.
   - Above the demos, "Server render" shows the SVG of the server renderer for the scene in place of the live map.
-  - "worker": the button turns the map and then blocks the thread of the page for two seconds. The bar of that demo moves
-    one step in each frame of the page, so it stands still while the page is blocked.
 -->
 <script setup lang="ts">
 import {countChoices, projectionChoices, demoCamera, demoCode, demoProps, exaggerationChoices, firstState, languageChoices, paletteChoices, placeChoices, shapeChoices, styleChoices, type Camera, type DemoId, type HomeClick, type HomeView} from '~/utils/home-scenes';
@@ -42,11 +41,9 @@ const demos: {id: DemoId; label: string; icon: string; text: string; link: strin
     {id: 'buildings', label: 'Buildings', icon: 'i-lucide-building-2', link: '/reference/description#geometryseed', linkLabel: 'Reference: geometrySeed',
         text: 'Each building takes its color from its seed (geometrySeed), and fill-extrusion-rounded-corner-distance rounds its corners.'},
     {id: 'camera', label: 'Camera', icon: 'i-lucide-video', link: '/guide/view-and-camera', linkLabel: 'Guide: the view and the camera',
-        text: 'The view of the map is state that your code reads and sets. Drag a slider or the map, and the numbers follow.'},
+        text: 'The view of the map is state that your code reads and sets. Where the browser allows it, the map draws in a worker and keeps moving while the page is busy.'},
     {id: 'query', label: 'Query', icon: 'i-lucide-mouse-pointer-click', link: '/recipes/query', linkLabel: 'Recipe: query what is at a position',
         text: 'Click the map. The map answers with the features that it draws at the point and the elevation of the ground there, each as a promise.'},
-    {id: 'worker', label: 'Worker', icon: 'i-lucide-cpu', link: '/guide/browser-support#what-each-renderer-needs', linkLabel: 'What each renderer needs',
-        text: 'The map draws in a worker where the browser can draw there. The button turns the map and then keeps the thread of the page busy for two seconds.'},
 ];
 const demo = ref<DemoId>('styles');
 const current = computed(() => demos.find(item => item.id === demo.value)!);
@@ -130,18 +127,12 @@ async function save() {
     }
 }
 
-// The demo "worker".
-const frames = ref(0);
+// The thread of the demo "camera": the button turns the map and then blocks the thread of the page.
 const blocked = ref<'' | 'turning' | 'done' | 'still'>('');
-let frame = 0;
-const tick = () => { frames.value++; frame = requestAnimationFrame(tick); };
-watch(demo, now => {
-    cancelAnimationFrame(frame);
-    if (now === 'worker') frame = requestAnimationFrame(tick);
+watch(demo, () => {
     blocked.value = '';
     answer.value = null;
 }, {flush: 'post'});
-onBeforeUnmount(() => cancelAnimationFrame(frame));
 const blockMs = 2000;
 function block() {
     if (blocked.value === 'turning') return;
@@ -167,10 +158,12 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
         <button type="button" class="home-choice" :aria-pressed="serverRender" data-choice="server-render" @click="serverRender = true">Server render</button>
       </div>
     </div>
-    <div class="home-tabs mt-3" role="tablist" aria-label="Demos">
+    <!-- The demos are pills as the places of /ssr (pages/ssr.vue), and they wrap into rows. -->
+    <div class="mt-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Demos" data-home-demo-tabs>
       <button
         v-for="item in demos" :id="`home-tab-${item.id}`" :key="item.id" type="button" role="tab" :aria-selected="demo === item.id" aria-controls="home-demo-panel"
-        class="home-tab" :data-demo-tab="item.id" @click="demo = item.id"
+        class="flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        :class="demo === item.id ? 'border-primary bg-primary/10 text-highlighted' : 'border-muted text-toned hover:border-accented'" :data-demo-tab="item.id" @click="demo = item.id"
       >
         <UIcon :name="item.icon" class="size-4 shrink-0" />
         <span>{{ item.label }}</span>
@@ -306,10 +299,22 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
             </div>
           </div>
           <p class="figure-text text-muted" data-home-view>state.view.center: [{{ view ? `${degrees(view.center[0])}, ${degrees(view.center[1])}` : '…' }}]</p>
+          <div class="home-row">
+            <span class="home-row-label">Thread</span>
+            <span class="text-sm text-toned" data-home-renderer :data-renderer="renderer">{{ rendererText }}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <UButton icon="i-lucide-hourglass" size="sm" :disabled="blocked === 'turning'" data-home-block @click="block">Block the page for 2 seconds</UButton>
+            <span class="min-w-0 flex-1 text-sm text-muted" role="status">
+              <template v-if="blocked === 'done'">The page was busy for 2 seconds. {{ renderer === 'main' ? 'The map stopped with it, because it draws on the thread of the page.' : 'The map in its worker kept turning.' }}</template>
+              <template v-else-if="blocked === 'still'">The page was busy for 2 seconds. The map did not turn, because it has not loaded or your system asks for reduced motion.</template>
+            </span>
+          </div>
         </template>
 
-        <template v-else-if="demo === 'query'">
-          <div class="min-h-28 border border-accented bg-(--site-sheet) p-3 text-sm" role="status" data-home-answer>
+        <template v-else>
+          <!-- A fixed height with its own scroll, so that an answer does not move the panel or the page. -->
+          <div class="h-44 overflow-y-auto border border-accented bg-(--site-sheet) p-3 text-sm" role="status" data-home-answer>
             <p v-if="!answer" class="text-muted">Nothing is asked yet. Click a road, a lake or a village.</p>
             <p v-else-if="answer === 'asking'" class="text-muted">Asking the map…</p>
             <template v-else>
@@ -324,21 +329,6 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
           </div>
         </template>
 
-        <template v-else>
-          <div class="flex flex-wrap items-center gap-3">
-            <UButton icon="i-lucide-hourglass" :disabled="blocked === 'turning'" data-home-block @click="block">Block the page for 2 seconds</UButton>
-            <span class="text-sm text-muted" data-home-renderer :data-renderer="renderer">{{ rendererText }}</span>
-          </div>
-          <div>
-            <div class="flex justify-between gap-3 figure-text text-muted"><span>Frames of the page</span><span data-home-frames>{{ frames.toLocaleString('en') }}</span></div>
-            <div class="relative mt-1 h-3 border border-accented bg-(--site-sheet)" aria-hidden="true"><div class="absolute inset-y-0 w-3 bg-primary" :style="{left: `calc(${(frames % 120) / 120} * (100% - 0.75rem))`}" /></div>
-          </div>
-          <p class="min-h-10 text-sm text-muted" role="status">
-            <template v-if="blocked === 'done'">The page drew no frame for 2 seconds, and the bar above stood still.</template>
-            <template v-else-if="blocked === 'still'">The page was blocked for 2 seconds. The map did not turn, because it has not loaded or your system asks for reduced motion.</template>
-            <template v-else>Watch the map while the bar stands still.</template>
-          </p>
-        </template>
       </div>
 
       <div class="mt-5 border border-accented bg-(--site-pre-bg)">
@@ -357,10 +347,8 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
 </template>
 
 <style>
-.home-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--ui-border-accented); background: var(--ui-border-accented); }
+/* .home-tab: the tabs of the code of components/home/HomeFrameworks.vue. */
 .home-tab { display: flex; align-items: center; justify-content: center; gap: 0.375rem; padding: 0.5rem 0.25rem; font-size: 0.8125rem; font-weight: 500; color: var(--ui-text-muted); background: var(--ui-bg); }
-/* With seven demos, the last tab fills the second row. */
-.home-tab:last-child:nth-child(4n + 3) { grid-column: span 2; }
 .home-tab:hover { color: var(--ui-text-highlighted); }
 .home-tab[aria-selected="true"] { color: var(--ui-primary); background: var(--site-sheet); box-shadow: inset 0 -2px 0 var(--ui-primary); }
 .home-tab:focus-visible, .home-choice:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
