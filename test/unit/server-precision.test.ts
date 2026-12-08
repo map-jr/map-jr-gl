@@ -162,6 +162,23 @@ test('precision: a line and its casing of another precision share no path (#3711
     checkLayer(svg, 'line', 1, 'the line of precision 1');
 });
 
+test('precision: a line and its casing that draw with one step join as one group, wherever the step comes from (#3711)', async () => {
+    // Two lines that meet at their ends with a turn of 40°: the round caps of the line join them and the butt caps of the casing
+    // do not, so the two layers join as the casing allows and share one path only when they are in one group.
+    const q = 360 / 512 / 2 ** 12, a = [[-80 * q, 0], [0, 0]], b = [[0, 0], [60 * Math.cos(0.7) * q, 60 * Math.sin(0.7) * q]];
+    const two = (ssr?: object, root?: object) => ({version: 8, ...(root && {metadata: {'map-jr:ssr': root}}), sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [a, b].map(coordinates => ({type: 'Feature', properties: {}, geometry: {type: 'LineString', coordinates}}))}}}, layers: [
+        {id: 'casing', type: 'line', source: 'g', ...(ssr && {metadata: {'map-jr:ssr': ssr}}), layout: {'line-cap': 'butt'}, paint: {'line-color': '#000000', 'line-width': 8}},
+        {id: 'line', type: 'line', source: 'g', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': '#ffffff', 'line-width': 4}}]});
+    const at = {center: [0, 0] as [number, number], zoom: 12, width: 300, height: 300};
+    assert.match((await renderFirstView({...at, style: two({minSize: 0.5})})).html, /<use href=/, 'one group without a step of its own');
+    assert.match((await renderFirstView({...at, style: two({minSize: 0.5}), precision: 1})).html, /<use href=/, 'the option, and a casing with minSize');
+    assert.match((await renderFirstView({...at, style: two({precision: 2}), precision: 2})).html, /<use href=/, 'the option, and a casing of the same step');
+    assert.match((await renderFirstView({...at, style: two({minSize: 0.5}, {precision: 2})})).html, /<use href=/, 'the root, and a casing with minSize');
+    assert.match((await renderFirstView({...at, style: two({precision: 1})})).html, /<use href=/, 'the default of renderFirstView, and a casing of 1');
+    assert.match((await renderToSVG({...at, style: two({precision: 0.25})})).svg, /<use href=/, 'the default of renderToSVG, and a casing of 0.25');
+    assert.doesNotMatch((await renderFirstView({...at, style: two({precision: 2})})).html, /<use href=/, 'a casing of another step');
+});
+
 test('precision: an unknown key or a bad value of map-jr:ssr warns in the same words at the root and in a layer (#3711)', async () => {
     const warnings: string[] = [], warn = console.warn;
     console.warn = (m: string) => { warnings.push(m); };

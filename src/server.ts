@@ -977,9 +977,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // of more than 90° is not joined (`joinLines` has that rule), because `simplify` drops the tip where a line turns back,
     // and a dashed line is not joined. The line layers of one source, source layer and filter draw the same lines, and two
     // of them share one path where their lines look the same, so each joins as the strictest of them. Filters that differ
-    // only in form are one filter here (`filterForm`, #3680). Two layers of another `precision` share no path, so each joins as it
-    // allows (#3711).
-    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], filterForm(l.filter), filterForm(l.metadata?.['map-jr:and-filter']), (l.metadata?.[SSR_KEY] as SSROverrides | undefined)?.precision])])), strictest = new Map<string, number>();
+    // only in form are one filter here (`filterForm`, #3680). Two layers that draw with another step of `precision` share no path,
+    // so each joins as it allows (#3711). The step of the scene is that of `svgParts`.
+    const step = o.precision ?? (root?.precision as number | undefined) ?? (firstView ? 1 : tr.pitch > 0 || tr.heightAt || tr.globeness > 0 ? 0.5 : 0.25);
+    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], filterForm(l.filter), filterForm(l.metadata?.['map-jr:and-filter']), (l.metadata?.[SSR_KEY] as SSROverrides | undefined)?.precision ?? step])])), strictest = new Map<string, number>();
     for (const {id, p, visible, minzoom, maxzoom} of layers) {
         const k = lineGroup.get(id), z = tr.zoom;
         // (Only the layers that this render draws: a dashed layer that is hidden or out of its zooms stops no joins.)
@@ -990,7 +991,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     const parts = svgParts({
         tr, layers, items, pictures, views, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
-        rootAttrs, firstView, precision: o.precision ?? (root?.precision as number | undefined) ?? (firstView ? 1 : undefined),
+        rootAttrs, firstView, precision: step,
         joins: new Map([...lineGroup].map(([id, k]) => [id, strictest.get(k) ?? 2])),
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
