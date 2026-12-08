@@ -230,6 +230,8 @@ export class Map extends CoreMap {
     private strict = false;
     /** The map draws on the main thread, which custom layers need: it was made with `renderer: 'main'`, or a custom layer moved it there. */
     private mainThread = false;
+    /** `mainThread`, or the engine fell back to the main thread (E798): `renderer` of the base class says where it draws. */
+    private get onMain() { return this.mainThread || this.renderer === 'main'; }
     /** The custom layers of the map start when their file has loaded. */
     private custom?: Promise<unknown>;
     private customLayers?: {forget(): void};
@@ -399,7 +401,7 @@ export class Map extends CoreMap {
         this.called = undefined;
         // (The engine calls a function that reads the current one, and a new function is posted only when the map gains or loses its
         // function: a post would draw the map again, and a page that sets the function in a `moveend` listener would move without end; #3263.)
-        if (this.mainThread && had !== !!this.cameraUpdate) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
+        if (this.onMain && had !== !!this.cameraUpdate) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
         // (The function also runs before each move event, as in MapLibre GL JS, where it runs before the camera of a
         // move event is set: react-map-gl reads the camera of the event from what its function was given last.)
         if (this.cameraUpdate && !this.recent) {
@@ -443,7 +445,7 @@ export class Map extends CoreMap {
      * changed it, as in MapLibre GL JS: the release does not put the camera of the page under the pointer, and the next
      * report of the engine gives the moves of the last frame (#3154).
      */
-    protected override adjusted() { return this.mainThread && !!this.cameraUpdate; }
+    protected override adjusted() { return this.onMain && !!this.cameraUpdate; }
     /**
      * With the worker renderer, the map goes to the camera that the function returns when a movement ends (#1962): a
      * controlled react-map-gl map whose `onMove` changed the camera calls `jumpTo` only while the map does not move.
@@ -459,7 +461,7 @@ export class Map extends CoreMap {
         // (A `moveend` during the jump at another camera than the one before it is the `moveend` of the jump.)
         if (this.ending !== undefined) return void (same(this.ending) || (this.ending = null));
         this.target = this.called = undefined;
-        if (!fn || this.mainThread || this.ownJump || same(target)) return;
+        if (!fn || this.onMain || this.ownJump || same(target)) return;
         const [lng0, lat0, zoom, bearing, pitch] = now;
         let r: CameraChanges | undefined;
         if (same(called)) r = called![5] as CameraChanges | undefined;
@@ -493,11 +495,11 @@ export class Map extends CoreMap {
         const center = this.getCenter(), now = {lng: center.lng, lat: center.lat, zoom: this.getZoom(), bearing: this.getBearing(), pitch: this.getPitch()};
         // (On the main thread the function already saw the camera of a frame before it changed it, and a second call
         // with the changed camera would replace that camera in react-map-gl.)
-        if (this.mainThread && this.drawn?.every((v, i) => v === [now.lng, now.lat, now.zoom, now.bearing, now.pitch][i])) return;
+        if (this.onMain && this.drawn?.every((v, i) => v === [now.lng, now.lat, now.zoom, now.bearing, now.pitch][i])) return;
         recent.unshift(now); recent.length = Math.min(recent.length, 8);
         const r = this.cameraResult(() => fn({center, zoom: now.zoom, bearing: now.bearing, pitch: now.pitch, roll: this.getRoll(), padding: this.getPadding(), elevation: 0}));
-        if (!this.mainThread) this.called = [now.lng, now.lat, now.zoom, now.bearing, now.pitch, r];
-        if (!__DEV__ || this.mainThread || !r || typeof r != 'object' || this.warned.has('setTransformCameraUpdate')) return;
+        if (!this.onMain) this.called = [now.lng, now.lat, now.zoom, now.bearing, now.pitch, r];
+        if (!__DEV__ || this.onMain || !r || typeof r != 'object' || this.warned.has('setTransformCameraUpdate')) return;
         const c = r.center as {lng?: number; lat?: number} | number[] | undefined, lng = Array.isArray(c) ? c[0] : c?.lng, lat = Array.isArray(c) ? c[1] : c?.lat;
         const same = (a: number | undefined, b: number) => typeof a != 'number' || Math.abs(a - b) < 1e-9;
         if (recent.some(k => same(lng, k.lng) && same(lat, k.lat) && same(r.zoom, k.zoom) && same(r.bearing, k.bearing) && same(r.pitch, k.pitch))) return;
@@ -536,7 +538,7 @@ export class Map extends CoreMap {
         if (this.tr.fov !== FOV) this.post({type: 'jump', fov: this.tr.fov});
         const fn = this.tr.customConstrain;
         if (fn) void this.ask(id => ({type: 'bound', id, fn}));
-        if (this.mainThread && this.cameraUpdate) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
+        if (this.onMain && this.cameraUpdate) this.post({type: 'cameraUpdate', fn: this.cameraFrame()});
         for (const [id, lod] of Object.entries(this.lods)) this.post({type: 'lod', sources: [id], lod});
         if (Object.values(this.debugDraw).some(v => v)) this.post({type: 'debug', on: {...this.debugDraw}});
         if (isTimeFrozen()) this.tellNow(now());
@@ -544,7 +546,7 @@ export class Map extends CoreMap {
     /** As in MapLibre GL JS, `fn(lngLat, zoom)` returns `{center, zoom}` and replaces the constraint of the camera; null restores it. */
     setTransformConstrain(fn?: ((lngLat: LngLat, zoom: number) => {center: LngLatLike; zoom: number}) | null) {
         // The engine calls the function on each change of the camera, so it must run on this thread, as a custom layer does.
-        if (fn && !this.mainThread) {
+        if (fn && !this.onMain) {
             this.mistake('setTransformConstrain', __DEV__ ? "[map-jr-gl] E1020 setTransformConstrain has no effect: the function needs the map to draw on the main thread. Pass renderer: 'main' to new Map()." : '');
             return this;
         }
@@ -927,7 +929,7 @@ export class Map extends CoreMap {
         const ease = this.nested, data = ease ? this.moveData : eventData, cam = () => [this.tr.lng, this.tr.lat, this.tr.zoom, this.tr.bearing, this.tr.pitch, this.tr.roll], was = cam(), parts = ['start', '', 'end'];
         // (During a gesture, an ease ends and the gesture goes on, as in MapLibre GL JS, #2529.)
         if (!this.gesturing?.()) this.halt(); else this.endEase();
-        const own = !!this.cameraUpdate && !this.mainThread && !this.correcting;
+        const own = !!this.cameraUpdate && !this.onMain && !this.correcting;
         this.camera(eventData, () => super.jumpTo(own ? this.corrected(this.snapped(o)) : this.snapped(o)));
         const now = this.hushedAt = cam(), axes = ['zoom', 'rotate', 'pitch', 'roll'].filter((_, i) => was[i + 2] !== now[i + 2]);
         // (A later report compares its camera with the camera of the jump, which the page has.)
