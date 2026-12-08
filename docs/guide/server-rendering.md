@@ -382,7 +382,9 @@ const {svg} = await renderToSVG({
 });
 ```
 
-The render rejects when a limit is reached, with a message that names the option. `allowHosts` must name every host
+The render rejects when a limit is reached, with a message that names the option. `maxTiles` (default 1000) limits the
+tiles that the view needs from one source, and `width` and `height` are at most 16384 pixels
+([Options](../reference/server.md#renderoptions)). `allowHosts` must name every host
 of the style: the host of the style, of its TileJSON files, of its tiles and of its sprite. See
 [Limits for requests](../reference/server.md#limits-for-requests) for what each limit measures.
 
@@ -674,8 +676,9 @@ The first view of `renderFirstView` writes an `@font-face` rule for each web fon
 ([Web fonts](../reference/server.md#web-fonts)). The SVG of `renderToSVG` has no `@font-face` and uses the fonts of the
 page that shows it. Set `fontFamily` to the font of the live map.
 
-The server estimates the width of each label, so where labels are close together it can show a different label than
-the live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
+When the style has `glyphs`, the server measures labels with the advances of its glyph files, as the map does. Where it
+has no glyph file, it estimates the widths, so where labels are close together it can show a different label than the
+live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
 render. Text in a script that is not Latin needs this. In Nuxt, the option
 [`image.fonts`](../reference/nuxt.md#fonts-of-the-labels-imagefonts) of the module registers fonts for `MapJrImage`.
 

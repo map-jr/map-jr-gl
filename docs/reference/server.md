@@ -221,11 +221,14 @@ parts of an SVG image that draw, and nothing of it can run script or load a docu
   of the image, a CSS function that loads an image by a string (`image-set()` and the others), or a CSS escape.
 - `href` and `xlink:href` refer to an `#id`. In `image`, they can also refer to an `http:`, `https:`, `data:image/`
   or relative URL, which the browser of the visitor requests. Any other `href` is left out.
-- Markup that is not well-formed ends the image at that point.
+- It leaves out comments, declarations such as `<!DOCTYPE …>`, and processing instructions. An element with a prefix
+  (`svg:script`) or in another case (`SCRIPT`) is left out too. Markup that is not well-formed ends the image at that
+  point.
 
 The map in the browser draws an SVG image as an `<img>`, so it draws the parts that the server leaves out, such as an
 animation (its first frame) or a `foreignObject`. For each image of which the server leaves out a part that draws, each
-render writes the warning `E3227` with up to five of those parts.
+render writes the warning `E3227` with up to five of those parts. Parts that only an editor or an assistive technology
+reads (`title`, `desc`, `metadata`, `role`, `data-*`, `aria-*`) are left out without the warning.
 
 ### Web fonts
 
@@ -250,9 +253,13 @@ For a style with `glyphs`, each render requests the glyph files of the text of t
   [Cache the glyph files](#cache-the-glyph-files).
 
 A glyph file that fails to load or to read gives its characters estimated widths, with one warning E3689 for each
-host. A character that has no glyph in its file also has an estimated width, with no warning. A line with a letter of
+host, for the first 100 hosts in the process. A character that has no glyph in its file also has an estimated width, with no warning. A line with a letter of
 Hebrew, Arabic, Syriac, Thaana, the scripts of India, Thai, Lao, Tibetan, Myanmar or Khmer has estimated widths for
 all its characters, because the map draws such a line with a font of the system.
+
+Without a glyph file, the estimated width of a letter, digit or sign of ASCII or Latin is that of Open Sans (that of
+San Francisco, Segoe UI and Roboto when the first name of `text-font` has the family `system-ui`), a CJK character
+is 1 em, and a character of any other script is 0.54 em.
 
 The first view of `renderFirstView`, `renderElement` and the `ssr` prop draws the labels in a font of the page. So
 that a label keeps its width when the map takes over, each straight line of two or more characters whose widths all
@@ -314,7 +321,8 @@ ring and line stay. With a `simplify` of 0 or less, only a vertex that rounds to
 
 Before `minSize` applies, the render joins the lines of one tile and one layer that have the same paint and meet end
 to end with a slight turn, so the short pieces of a long road stay. Lines of two tiles are not joined, so a `minSize`
-of more than a few pixels can leave out a short piece of a road at the edge of a tile.
+of more than a few pixels can leave out a short piece of a road at the edge of a tile. A line with `line-dasharray`,
+`line-offset` or `line-gradient` is not joined, nor is a line of `renderToSVG` or `renderToImage` with `pitch`.
 
 ### Defaults of the style
 
@@ -350,7 +358,9 @@ So a page can pass `precision: 2` and keep one layer at 1 pixel with `overrides:
 `minSize` have no option of the render, so for them `overrides` comes first.
 
 A value of the style that is not a number in the range of its key, a negative `tileZoomOffset` included, is ignored
-with a warning, and the next value in the list applies. `overrides: false` ignores the root of the style too.
+with a warning (E13711), and the next value in the list applies. `overrides: false` ignores the root of the style too.
+A key that the render does not read warns E3711. In one render, each key warns once at the root, once in the layers and
+once in `overrides`, and the render writes at most 20 of these warnings.
 
 This render of OpenFreeMap Liberty rounds the points of all layers to 2 pixels, and those of the water to half a pixel.
 It draws from the tiles of zoom 13:
@@ -529,6 +539,10 @@ height: 100%`. A map of `@map-jr/map-jr-gl` or of `@map-jr/map-jr-gl/maplibre-co
 The SVG groups the output of each style layer that draws something in the view as `<g data-layer="<layer id>">`, in
 the order of the style, so that an editor such as Illustrator or Inkscape can tell the layers apart.
 
+An icon that `icon-text-fit` scales is drawn with `image-rendering: pixelated`, as the map does, when the view has no
+pitch, `icon-size` is the constant 1, `icon-rotate` is the constant 0, and the `pixelRatio` of the image is that of
+its sheet (2 for a sheet whose name ends in `@2x.png`, else 1). The SVG draws every other icon smoothed.
+
 Two SVGs of `renderToSVG` on one page use the same ids for their definitions. To show two maps on one page, use
 `renderFirstView`, whose ids differ between maps, or show each SVG of `renderToSVG` in an `<img>` or as a file of its
 own.
@@ -640,7 +654,8 @@ render function, the mean width of the line on the screen, and its dashes have o
 
 A raster tile can be up to about 15 px off at pitch 60. In a very high pitch with a tile far past the `maxzoom` of its
 source, some parts of the tile are left out and the background shows there. A tile more than about 14 levels past its
-`maxzoom` can leave the bottom of the view empty.
+`maxzoom` can leave the bottom of the view empty. A tile is cut into cells and halved at most 1024 times, and a cell
+that is still far off then is left out.
 
 A view shows the horizon above a pitch of about 72 degrees, so `maxPitch` must be above its default of 60. The render
 then draws the `sky` of the style as a gradient above the horizon, from `sky-color` to `horizon-color`. A style
