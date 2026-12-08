@@ -10,14 +10,13 @@ const edge = (c: ArrayLike<number>, i: number, j: number) => c[i * 2] === c[j * 
  * cut by an arc of radius `r` (units of the tile), as MapLibre GL JS 6.21 does (`roundRing`). The radius is at most a
  * fifth of each side of the corner, and the arc has a point at each 30 degrees or less. A corner of less than 5 degrees or
  * of more than 175, a corner on an edge where the tile cut the polygon and a side of length 0 stay as they are. The points
- * lie on a grid of 1 / `grid` units (a fill of MapLibre GL JS rounds to whole units, and an extrusion here to halves),
- * and a point equal to the one before it is left out.
+ * lie on whole units, for a fill and an extrusion alike (`snapToIntegerGrid`), and a point equal to the one before it is left out.
  */
-export function roundRing(c: ArrayLike<number>, start: number, end: number, r: number, out: number[], grid: number) {
+export function roundRing(c: ArrayLike<number>, start: number, end: number, r: number, out: number[]) {
     const closed = c[start * 2] === c[end * 2 - 2] && c[start * 2 + 1] === c[end * 2 - 1], n = end - start - +closed;
     const at = (i: number) => start + (i + n) % n, x = (i: number) => c[at(i) * 2], y = (i: number) => c[at(i) * 2 + 1];
     const ring: number[] = [], push = (px: number, py: number) => {
-        px = Math.round(px * grid) / grid; py = Math.round(py * grid) / grid;
+        px = Math.round(px); py = Math.round(py);
         if (ring[ring.length - 2] !== px || ring[ring.length - 1] !== py) ring.push(px, py);
     };
     for (let i = 0; n > 2 && i < n; i++) {

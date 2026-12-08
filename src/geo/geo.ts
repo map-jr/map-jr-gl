@@ -1008,26 +1008,31 @@ export function zoomInertia(samples: {t: number; x: number}[], now: number) {
  * bearing (`y`) of the pinch once per frame, and `pan` the center of the fingers. The zoom (see `zoomInertia`) and the
  * rotation (see `turnInertia`) go on in one ease around the center of the fingers, which leaves out the movement of the
  * center, and the ease lasts as long as the longest of the three would (the pan at most 1400 px per second, decelerating
- * by 2500 px per second). Returns the zoom and the bearing still to come (0 for an axis without inertia) and the duration
- * in ms, or nothing when neither the zoom nor the bearing goes on.
+ * by 2500 px per second). Returns the zoom and the bearing still to come (0 for an axis without inertia), the duration
+ * in ms and the easing of the bearing when the bearing lasts longest, or nothing when neither the zoom nor the bearing goes on.
  */
 export function pinchInertia(samples: {t: number; x: number; y: number}[], pan: {t: number; x: number; y: number}[], now: number) {
     const z = zoomInertia(samples, now), b = turnInertia(samples.map(s => ({t: s.t, x: s.y, y: 0})), now), [from, last] = inertiaSpan(pan, now);
     const p = from && last ? Math.min(1400, Math.hypot(last.x - from.x, last.y - from.y) * 300 / Math.max(now - from.t, 1)) * 4 / 3 : 0;
-    if (z || b) return {zoom: z?.zoom ?? 0, bearing: b?.bearing ?? 0, duration: Math.max(z?.duration ?? 0, b?.duration ?? 0, p)};
+    const d = Math.max(z?.duration ?? 0, p);
+    if (z || b) return {zoom: z?.zoom ?? 0, bearing: b?.bearing ?? 0, duration: Math.max(d, b?.duration ?? 0), easing: b && b.duration > d ? b.easing : undefined};
 }
 
 /**
- * The inertia after a rotate drag, as `HandlerInertia` of MapLibre GL JS computes it: the change of the bearing (`x`)
+ * The inertia after a rotate drag, as `HandlerInertia` of MapLibre GL JS 6.21 computes it: the change of the bearing (`x`)
  * and the pitch (`y`) from the first sample of the last 60 ms (or the last but one) to the last sample, over the time
- * up to the release, gives a speed (at most 360 degrees per second for the bearing, 90 for the pitch) that decelerates
- * by 1000 degrees per second. Samples older than 160 ms count as in MapLibre GL JS: not at all. Returns the turn and the tilt still to come and the duration in ms, or nothing.
+ * up to the release, gives a speed. The pitch (at most 90 degrees per second) decelerates by 1000 degrees per second. The
+ * bearing turns on with friction (`calculateFriction`): its speed (at most 1200 degrees per second, and no inertia below
+ * 60) halves every 140 ms until it is 1 degree per second, and `easing` follows that decay when the bearing lasts longer
+ * than the pitch. Samples older than 160 ms count as in MapLibre GL JS: not at all. Returns the turn and the tilt still to
+ * come and the duration in ms, or nothing.
  */
 export function turnInertia(samples: {t: number; x: number; y: number}[], now: number) {
     const [from, last] = inertiaSpan(samples, now);
     if (!from || !last) return;
-    const speed = (d: number, max: number) => clamp(d * 300 / (now - from.t), -max, max), b = speed(last.x - from.x, 360), p = speed(last.y - from.y, 90);
-    if (b || p) return {bearing: clamp(b * Math.abs(b) / 600, -179, 179), pitch: p * Math.abs(p) / 600, duration: Math.max(Math.abs(b), Math.abs(p)) * 10 / 3};
+    const ms = now - from.t, b = clamp((last.x - from.x) * 1000 / ms, -1200, 1200), s = Math.abs(b) < 60 ? 0 : Math.abs(b), p = clamp((last.y - from.y) * 300 / ms, -90, 90);
+    const spin = s && 140 * Math.log2(s), tilt = Math.abs(p) * 10 / 3;
+    if (s || p) return {bearing: s && clamp(b * 0.14 / Math.LN2 * (1 - 1 / s), -179, 179), pitch: p * Math.abs(p) / 600, duration: Math.max(spin, tilt), easing: s && spin >= tilt ? (t: number) => (1 - s ** -clamp(t, 0, 1)) / (1 - 1 / s) : undefined};
 }
 
 /**
