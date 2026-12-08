@@ -154,23 +154,15 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 
 ### 3D terrain
 
-- MapLibre GL JS draws the map at height 0 at once while the elevation tile under the center loads.
-- This library keeps the last picture for up to 3 s while that tile loads. After 3 s it draws all layers on flat ground until the tile arrives. When the tile fails (an HTTP error or a network error), the ground there is at height 0 at once, as in MapLibre GL JS, and the tile is requested again after 0.5 s, 1 s and 2 s, and then every 15 s while the view needs it. MapLibre GL JS does not request a failed elevation tile again.
+While the elevation tile under the center loads, this library keeps the last picture for up to 3 s, where MapLibre GL JS draws the map at height 0 at once. An elevation tile whose request fails is requested again, and MapLibre GL JS does not request it again.
 
 ### The tiles of the ground with 3D terrain
 
-- **MapLibre GL JS:** The ground has tiles of several levels, chosen by their distance from the camera. Whether a tile is in view is decided with the frustum and with the lowest and highest elevation of the tile.
-- **This library:** The level by distance is the same as in MapLibre GL JS. A tile is in view when it overlaps the area that the screen shows on the lowest and on the highest ground, and the ground has at most the 96 tiles nearest to the camera. The set of tiles can therefore differ from that of MapLibre GL JS, and a view with much relief or a high pitch can show a lower level at some distance. This is a decision and will stay.
-
-### Heights of elevation images wider than 1024 pixels
-
-- **MapLibre GL JS:** The mesh of 3D terrain, the camera and `queryTerrainElevation` read the height of each pixel of an elevation image, bilinear between the centers of the pixels.
-- **This library:** The same for an image of up to 1024 pixels a side. A wider image, or one that is not square, is read from a grid of 1024 heights a side (or of its larger side, when that is smaller), each the mean of the pixels that it covers.
+The ground has at most the 96 tiles nearest to the camera, so a view with much relief or a high pitch can show a lower level of detail at some distance than MapLibre GL JS shows. This is a decision and will stay.
 
 ### Camera
 
-- **MapLibre GL JS:** Tilt to 180 degrees with `maxPitch: 180` (the default `maxPitch` is 60). Roll. Field of view.
-- **This library:** Tilt to 180 degrees with `maxPitch: 180` (the default `maxPitch` is 60, as in MapLibre GL JS). A larger `maxPitch` stops at 180, and the development build writes one warning, where MapLibre GL JS throws an error. The map center is on the ground unless `setCenterClampedToGround(false)` and then `setCenterElevation` or the option `elevation` of `jumpTo` give it a height, as in MapLibre GL JS (`easeTo` and `flyTo` do not read `elevation`, as in MapLibre GL JS 6.17). The camera does not go below sea level, or below the ground with 3D terrain, as in MapLibre GL JS. Without terrain, a pitch or a center height that would put it lower gives a smaller pitch and another zoom with the camera over the same point, and the pitch stops at 90 as in MapLibre GL JS. During an `easeTo` or a drag above 90 the zoom can end differently, because MapLibre GL JS raises the zoom on every frame of the ease. With 3D terrain, a gesture raises the center instead. The camera rolls with `setRoll`, the option `roll` of `jumpTo`, `easeTo` and `flyTo`, and the root `roll` of the style in the compat entry, and with the field `roll` of `view` and of `moveTo` in the main API, as in MapLibre GL JS: an animation takes the shorter way, and `rollstart`, `roll` and `rollend` fire. `setVerticalFieldOfView` sets the field of view in degrees from 0.1 to 150, as in MapLibre GL JS, and the default is 36.87. The main API (`@map-jr/map-jr-gl`) has no field of view option and keeps the default. Padding is available.
+The main API (`@map-jr/map-jr-gl`) has no option for the field of view and keeps the default of MapLibre GL JS, 36.87 degrees. The compat entry has `setVerticalFieldOfView`.
 
 ### Miter joins longer than about 2
 
@@ -184,15 +176,7 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 
 ### The pixel ratio
 
-- **MapLibre GL JS:** Without the option `pixelRatio`, the canvas follows `devicePixelRatio` with no limit. A
-  `pixelRatio` of 0, a negative number or `NaN` is used as it is, with no message.
-- **This library (`@map-jr/map-jr-gl/maplibre-compat`):** Without the option, the canvas follows `devicePixelRatio` up
-  to 3. A `pixelRatio` that is not a number above 0 makes the map follow `devicePixelRatio`, and the development build writes a warning.
-
-### The lowest zoom
-
-- **MapLibre GL JS:** `minZoom` is -2 by default. The world is never less tall than the map.
-- This library does the same.
+Without the option `pixelRatio`, the canvas follows `devicePixelRatio` up to 3 in both entries, where MapLibre GL JS has no limit.
 
 ### The `renderWorldCopies` option
 
@@ -201,8 +185,7 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 
 ### The `cooperativeGestures` option
 
-- **MapLibre GL JS:** The wheel zooms only with Ctrl (⌘ on a Mac), one finger scrolls the page, two fingers move the map, and a hint shows over the map. `map.cooperativeGestures` has `enable()`, `disable()`, `isEnabled()` and `isBypassed()`.
-- This library does the same behavior and the same hint. The option `locale` changes the text of the hint, with the keys of MapLibre GL JS (`CooperativeGesturesHandler.WindowsHelpText`, `MacHelpText` and `MobileHelpText`). The event `cooperativegestureprevented` fires with `gestureType` (`'wheel_zoom'` or `'touch_pan'`) and `originalEvent`. The code of the hint loads on demand when the option is on. Until it has loaded, the gestures are blocked and the hint does not show. The hint has its look in its `style` attribute, and the class `maplibregl-cooperative-gesture-screen` for stylesheets. While the option is on, three fingers that move up or down together change the pitch, and two fingers that move up or down in parallel pan the map, in both libraries. In this library, three fingers also tilt the map when the third finger lands after the first two have begun to move it. MapLibre GL JS fires `cooperativegestureprevented` for each movement of one finger; this library fires it from 150 ms after the first finger touches the map, and not at all for a touch that has had two fingers by then.
+The behavior and the hint are those of MapLibre GL JS. For a touch with one finger, `cooperativegestureprevented` fires from 150 ms after the finger touches the map, and not when a second finger has touched by then; MapLibre GL JS fires it for each movement of one finger.
 
 ### The `hash` option
 
