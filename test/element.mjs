@@ -848,8 +848,9 @@ try {
     const state = await page.evaluate(() => ({svg: !!document.querySelector('[data-map-jr-ssr]'), style: !!document.querySelector('style[data-map-jr-ssr]'), buttons: document.querySelectorAll('map-jr button').length, frames: window.frames}));
     const shotMap = await page.locator('map-jr').screenshot();
     // Compare the corners of the two screenshots: the number of pixels that differ by more than 24 in a channel.
+    // (The pixels are read with a canvas of the page, because WebKit on Windows has no OffscreenCanvas, #2875.)
     const diff = await page.evaluate(async ([a, b]) => {
-        const load = async src => { const img = new Image(); img.src = src; await img.decode(); const c = new OffscreenCanvas(img.width, img.height), x = c.getContext('2d'); x.drawImage(img, 0, 0); return x.getImageData(0, 0, img.width, img.height); };
+        const load = async src => { const img = new Image(); img.src = src; await img.decode(); const c = Object.assign(document.createElement('canvas'), {width: img.width, height: img.height}), x = c.getContext('2d'); x.drawImage(img, 0, 0); return x.getImageData(0, 0, img.width, img.height); };
         const [one, two] = [await load(a), await load(b)], size = 200, out = {};
         const box = {'top-left': [0, 0], 'top-right': [one.width - size, 0], 'bottom-left': [0, one.height - size], 'bottom-right': [one.width - size, one.height - size]};
         for (const [name, [x0, y0]] of Object.entries(box)) {
