@@ -75,3 +75,20 @@ test('an upright icon that the map smooths has its edges on whole device pixels,
         for (const p of ps) assert.ok(p.box.every(v => Number.isInteger(v * d)), `${what}: the part ${p.box.join(' ')} is on whole device pixels`);
     }
 });
+
+test('an upright icon has its corner on the device pixel where the map snaps it: half a pixel of the SVG at highDensity (#3771)', async () => {
+    // (The point is half a pixel right of the center: the left edge of the 16-pixel icon falls on 142.5, a whole device
+    // pixel at a density of 2, where the map (`snap` in gl.ts) leaves it; at a density of 1 the map moves it to 143.)
+    for (const [highDensity, x] of [[false, 143], [true, 142.5]] as const) {
+        const svg = await renderToSVG({
+            highDensity, center: [0, 0], zoom: 2, width: 300, height: 100,
+            fetch: fetchWith({box: {x: 8, y: 4, width: 16, height: 16, pixelRatio: 1}}),
+            style: {version: 8, sprite: 'https://example.test/sprite',
+                sources: {p: {type: 'geojson', data: {type: 'Feature', geometry: {type: 'Point', coordinates: [0.5 * 360 / 2048, 0]}, properties: {}}}},
+                layers: [{id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'box'}}]},
+        }).then(r => r.svg);
+        const ps = parts(svg.replace(/<use href="#sprite"( width="\d+" height="\d+")?/g, '<use href="#sprite"'));
+        assert.equal(ps.length, 1, `highDensity ${highDensity}: the icon is drawn`);
+        assert.deepEqual(ps[0].box.slice(0, 3), [x, 42, 16], `highDensity ${highDensity}: the icon is where the map draws it`);
+    }
+});
