@@ -276,8 +276,8 @@ glyph file. The fonts come from `font-faces` of the style and from `fonts` of th
 
 The server moves each character of a glyph file that stands upright in a vertical label (CJK characters and Hangul,
 punctuation included) up or down by the height at which the font of that file places its kana and ideographs, as the map
-draws it. This holds in a vertical label (`text-writing-mode`) and in a horizontal line of a point label. A label along a line
-(`symbol-placement` of `line` or `line-center`) keeps the place of the font of the browser.
+draws it. This holds in a vertical label (`text-writing-mode`), in a horizontal line of a point label, and in a label along a
+line (`symbol-placement` of `line` or `line-center`), where each character moves across the line in its own direction.
 
 | Entry | What it does with a web font |
 |---|---|

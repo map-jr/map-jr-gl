@@ -84,3 +84,35 @@ test('a horizontal kana is drawn by the middle of the ink of its glyph file, and
     assert.deepEqual(await label(-6, 18), [keep[0], 'a<tspan dy="-3">あい</tspan><tspan dy="3">b</tspan>']);
     assert.deepEqual(await label(-12, 20), [keep[0], 'a<tspan dy="4">あい</tspan><tspan dy="-4">b</tspan>']);
 });
+
+/** The places (`x`, `y`, `rotate`) of the glyphs of the label `text` along a line, with the glyph file `file`; or with `pitch`, the `transform` and `y` of each glyph on the ground. */
+async function along(file: Uint8Array, text: string, pitch = 0) {
+    const fetch = (async () => new Response(file)) as typeof globalThis.fetch, s = style(text);
+    s.sources.p.data = {type: 'LineString', coordinates: [[-40, -20], [40, 20]]} as never;
+    s.layers[0].layout = {...s.layers[0].layout, 'symbol-placement': 'line', 'text-writing-mode': undefined as never, ...pitch && {'text-pitch-alignment': 'map'}};
+    const {svg} = await renderToSVG({style: s, center: [0, 0], zoom: 1, pitch, width: 300, height: 300, fetch});
+    if (pitch) return [...svg.matchAll(/<text transform="matrix\(([^)]*)\)"(?: y="([\d.-]+)")?>/g)].map(m => [...m[1].split(' ').map(Number), Number(m[2] ?? 0)]);
+    const m = svg.match(/<text text-anchor="start" xml:space="preserve" x="([^"]*)" y="([^"]*)" rotate="([^"]*)"/)!;
+    return m.slice(1).map(v => v.split(' ').map(Number));
+}
+
+test('a kana of a label along a line moves by the middle of the ink of its glyph file in the frame of the glyph (#3768)', async () => {
+    // A middle of -18 keeps the place of the browser's font, and one of -22 is 4 px lower, across the line: the place moves by
+    // (-4 sin a, 4 cos a) for a glyph turned by `a`. "a" has no glyph in the file and keeps its place.
+    const [x0, y0, r] = await along(glyphFile(-8, 20), 'aあい'), [x1, y1, r1] = await along(glyphFile(-12, 20), 'aあい');
+    assert.equal(x0.length, 3);
+    assert.deepEqual(r1, r);
+    assert.ok(r.some(a => Math.abs(a) > 5), 'the line is not level');
+    const round = (v: number) => Math.round(v * 10) / 10 + 0;
+    assert.deepEqual(x1.map((x, i) => round(x - x0[i])), r.map((a, i) => i ? round(-4 * Math.sin(a * Math.PI / 180)) : 0));
+    assert.deepEqual(y1.map((y, i) => round(y - y0[i])), r.map((a, i) => i ? round(4 * Math.cos(a * Math.PI / 180)) : 0));
+});
+
+test('a kana of a label along a line on the ground of a tilted map moves by the middle of the ink of its glyph file (#3768)', async () => {
+    const keep = await along(glyphFile(-8, 20), 'aあい', 50), lower = await along(glyphFile(-12, 20), 'aあい', 50);
+    assert.equal(keep.length, 3);
+    assert.deepEqual(lower.map(g => g.slice(0, 6)), keep.map(g => g.slice(0, 6)));
+    assert.deepEqual(keep.map(g => g[6]), [0, 0, 0]);
+    // (The glyph moves 4 px at the size of the label, which is a little below 24 px at this place of the tilted map.)
+    assert.deepEqual(lower.map(g => Math.round(g[6])), [0, 4, 4]);
+});
