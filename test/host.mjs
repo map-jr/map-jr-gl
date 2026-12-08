@@ -6,6 +6,7 @@ import {readdirSync, existsSync} from 'node:fs';
 import {PNG} from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
+import * as glDiag from './gl-diag.mjs';
 
 const browser = await launch();
 const origin = `http://localhost:${process.env.PORT || 8080}`; // (the demo server; PORT lets two runs use two servers)
@@ -1106,6 +1107,7 @@ for (const renderer of renderers) {
             Object.entries(want).every(([z, c]) => blend[z]?.every((v, i) => Math.abs(v - c[i]) <= 2)), JSON.stringify(blend));
         // #2791: a color and an opacity that both read the zoom and the feature blend each along its own curve. At zoom
         // 5.5 the color (exponential, base 4) is at 1/3 and the opacity (linear, 1 to 0.2) at 0.5, so on white the pixel is [204, 102, 153].
+        await glDiag.install(page);
         const both = await page.evaluate(async renderer => {
             const t = window.t, out = {};
             const props = {a: '#f00', b: '#00f', o5: 1, o6: 0.2};
@@ -1125,10 +1127,14 @@ for (const renderer of renderers) {
                 const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                 g.drawImage(bmp, 0, 0);
                 out[type] = [...g.getImageData(bmp.width / 2, bmp.height / 2, 1, 1).data.slice(0, 3)];
+                // (Diagnosis of #3009: the GL state of the page and of the render worker before the worker ends.)
+                if (window.__glDiagReport) (window.__diag3009 ??= {})[type] = {blob: [bmp.width, bmp.height, ...out[type]], gl: await window.__glDiagReport()};
                 host.destroy(); el.remove();
             }
             return out;
         }, renderer).catch(e => ({error: String(e)}));
+        for (const [type, d] of Object.entries(await page.evaluate(() => { const d = window.__diag3009 ?? {}; delete window.__diag3009; return d; }))) glDiag.print(`#3009 [${renderer}] ${type}`, d);
+        await glDiag.uninstall(page);
         check(`[${renderer}] a color and an opacity that read the zoom and the feature blend each along its own curve (#2791)`,
             ['line', 'fill', 'circle'].every(k => both[k]?.every((v, i) => Math.abs(v - [204, 102, 153][i]) <= 2)), JSON.stringify(both));
         // #2917: a fill-outline-color that reads the zoom and the feature blends toward the next zoom too. The left edge of a

@@ -2,6 +2,7 @@
 // runs them in each renderer, on the page of the demo (see docs/development.md).
 import {browser, origin, check} from './setup.mjs';
 import {browserName} from '../launch.mjs';
+import * as glDiag from '../gl-diag.mjs';
 import {readFileSync} from 'node:fs';
 
 export default async function globe({page, mode, workerCan}) {
@@ -195,7 +196,9 @@ export default async function globe({page, mode, workerCan}) {
             return n;
         }, [lib, mode, proj, lat]).catch(e => String(e));
         const poleInk = {};
+        await glDiag.install(page);
         for (const [proj, lat] of [['globe', 88], ['globe', -88], ['globe', 84], ['mercator', 88]]) for (const lib of ['ours', 'ml']) poleInk[`${lib} ${proj} ${lat}`] = await poleLine(lib, proj, lat);
+        glDiag.print(`#3008 #2307 [${mode}] raw`, poleInk); glDiag.print(`#3008 #2307 [${mode}] gl`, await glDiag.report(page)); await glDiag.uninstall(page);
         check(`[${mode}] the globe: a line north of 85.05° N or south of 85.05° S has the width of MapLibre GL JS within 2%, and Mercator clips it at the edge of the world (#2307)`,
             ['globe 88', 'globe -88', 'globe 84', 'mercator 88'].every(k => poleInk['ml ' + k] > 200 && Math.abs(poleInk['ours ' + k] - poleInk['ml ' + k]) <= poleInk['ml ' + k] * 0.02)
             && poleInk['ml globe 88'] > poleInk['ml mercator 88'] * 2, JSON.stringify(poleInk));

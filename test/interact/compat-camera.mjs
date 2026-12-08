@@ -3,6 +3,7 @@
 // on the page of the demo (see docs/development.md).
 import {check} from './setup.mjs';
 import {solidPNG} from '../png.mjs';
+import * as glDiag from '../gl-diag.mjs';
 
 export default async function compatCamera({page, mode}) {
     if (mode === 'main') {
@@ -102,6 +103,7 @@ export default async function compatCamera({page, mode}) {
         // #1710: renderWorldCopies: false. The same jumps, a drag across the antimeridian and project() in MapLibre GL JS
         // (served at /ml/) and in the compat entry give the same centers, zooms and points; the tiles are of one world, the
         // ground past the antimeridian is not drawn, and the main API takes the field of the description.
+        await glDiag.install(page);
         const copies = await page.evaluate(async () => {
             const ml = await import('/ml/maplibre-gl.mjs');
             ml.setWorkerUrl(new URL('/ml/maplibre-gl-worker.mjs', location.href).href);
@@ -161,6 +163,7 @@ export default async function compatCamera({page, mode}) {
             host.destroy(); el.remove();
             return {ml: mlr, compat: cr, drawn, main};
         });
+        glDiag.print('#3008 #1710 raw', copies); glDiag.print('#3008 #1710 gl', await glDiag.report(page)); await glDiag.uninstall(page);
         check('[main] maplibre-compat and createMap: renderWorldCopies: false keeps the view and markers in one world as MapLibre does (setRenderWorldCopies moves the view only at the next camera change), and draws and covers no other copy (#1710)',
             JSON.stringify(copies.compat) === JSON.stringify(copies.ml) && copies.drawn[0][0] && copies.drawn[0][1] !== '0' && JSON.stringify(copies.drawn[1]) === '[false,"0"]'
             && JSON.stringify(copies.main.slice(0, 2)) === JSON.stringify([copies.ml[0].slice(0, 2), copies.ml[0][2]]) && Math.abs(copies.main[2] - 190) % 360 < 1e-3, JSON.stringify(copies));

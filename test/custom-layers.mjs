@@ -1,9 +1,12 @@
 // Custom layers of the compat entry (#45): test/interact.mjs runs these checks, and a script can run them in a browser
 // with a GPU (Chromium with a window). `page` is a page of the demo server.
+import * as glDiag from './gl-diag.mjs';
 
 /** Runs the page part and reports each check with `check(name, ok, detail)`. */
 export async function checkCustomLayers(page, check, label = '[main]') {
+    await glDiag.install(page);
     const r = await page.evaluate(run);
+    glDiag.print('#3008 custom raw', {flat: r.flat, tilted: r.tilted, matrix: r.matrix, close: r.close}); glDiag.print('#3008 custom gl', await glDiag.report(page)); await glDiag.uninstall(page);
     // (The values of MercatorCoordinate are those of MapLibre GL JS 6.17 for the same calls.)
     const near = (a, b, d = 1e-9) => Math.abs(a - b) <= d * Math.max(1, Math.abs(b));
     check(`${label} maplibre-compat: a custom layer between two style layers draws in its place, with the matrix of MapLibre GL JS (flat, and with bearing and pitch)`,

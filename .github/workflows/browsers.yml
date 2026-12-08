@@ -136,7 +136,7 @@ jobs:
           # fails the job after the results are uploaded (#704).
           name="$(node -e "console.log(require('os').platform())")-${{ matrix.browser }}-${{ matrix.part }}"
           if [ "${{ matrix.part }}" = interact ]; then suites="$run node test/interact.mjs results/shots"; else suites="$run node test/host.mjs; $run node test/vue.mjs; $run node test/element.mjs; $run node test/react.mjs"; fi
-          ((eval "$suites") 2>&1 | grep -E "^(PASS|FAIL)" | cut -c1-600 > "results/$name-tests.txt") || true
+          ((eval "$suites") 2>&1 | tee "results/$name-full.txt" | grep -E "^(PASS|FAIL)" | cut -c1-600 > "results/$name-tests.txt") || true
           rm -rf results/shots
       - uses: actions/upload-artifact@v7
         if: always()
