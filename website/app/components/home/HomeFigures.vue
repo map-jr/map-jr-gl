@@ -1,8 +1,8 @@
 <!--
-  The three figures of the home page against MapLibre GL JS: the download, the time to idle, and the API of the compat entry.
+  The three figures of the home page against MapLibre GL JS: the download, the time to idle, and the render tests.
   Every number comes from docs/status.json through the app config (`site.home`, nuxt.config.ts): the sizes that `pnpm status`
-  computes from the built files, the last run of the workflow Browsers, and the checks against MapLibre GL JS. The page
-  measures nothing itself.
+  computes from the built files, the last run of the workflow Browsers, and the render tests and the expression tests of
+  MapLibre GL JS. The page measures nothing itself.
 -->
 <script setup lang="ts">
 const {site} = useAppConfig();
@@ -12,9 +12,10 @@ const percent = (share: number) => Math.round(share * 100) + '%';
 // How many times smaller the download of an entry is than that of MapLibre GL JS, to one decimal.
 const smaller = (entry: 'main' | 'compat') => (home.sizes.maplibre.total / home.sizes[entry].total).toFixed(1) + '×';
 const check = (start: string) => home.checks.find(candidate => candidate.area.startsWith(start));
-const methods = check('Methods of the MapLibre `Map` class');
-const plugins = check('MapLibre plugins, run in a browser');
-const pages = check('Example pages of the MapLibre documentation');
+const renderTests = check('MapLibre render tests, the same or near');
+const expressions = check('MapLibre expression tests');
+// The share of the expression tests that pass, to one decimal.
+const expressionShare = expressions ? (expressions.passing / expressions.total * 100).toFixed(1) + '%' : '';
 const share = (row?: {passing: number; total: number}) => row ? `${row.passing.toLocaleString('en')} of ${row.total.toLocaleString('en')}` : '';
 </script>
 
@@ -34,18 +35,18 @@ const share = (row?: {passing: number; total: number}) => row ? `${row.passing.t
       <UButton to="/guide/size-and-speed#speed-in-browsers" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Speed in browsers</UButton>
     </article>
 
-    <article class="home-card home-figure-card" data-figure="compat">
-      <p class="home-figure-number">{{ share(methods) }}</p>
-      <h3>methods of the MapLibre <code>Map</code> class</h3>
-      <p>Code that uses MapLibre GL JS changes one import to <code>@map-jr/map-jr-gl/maplibre-compat</code>. {{ share(plugins) }} plugins and {{ share(pages) }} example pages of MapLibre run with it.</p>
-      <UButton to="/migrate/from-maplibre" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Migrate from MapLibre GL JS</UButton>
+    <article class="home-card home-figure-card" data-figure="render-tests">
+      <p class="home-figure-number" data-home-render-tests>{{ share(renderTests) }}</p>
+      <h3>render tests of MapLibre GL JS drawn the same or nearly the same</h3>
+      <p>The library passes {{ expressionShare }} of the expression tests of MapLibre GL JS ({{ share(expressions) }}).</p>
+      <UButton to="/reference/maplibre-differences" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Every difference from MapLibre GL JS</UButton>
     </article>
   </div>
 </template>
 
 <style>
 .home-figure-card { align-items: flex-start; gap: 0.5rem; padding: 1.25rem 1.25rem 0.75rem; }
-.home-figure-number { font-family: var(--font-display); font-size: 2.75rem; line-height: 1.05; color: var(--ui-primary); font-variant-numeric: tabular-nums; }
+.home-figure-number { font-family: var(--font-sans); font-weight: 600; font-size: 2.75rem; line-height: 1.05; color: var(--ui-primary); font-variant-numeric: tabular-nums; }
 .home-figure-card h3 { font-size: 1.25rem; line-height: 1.25; color: var(--ui-text-highlighted); }
 .home-figure-card p:not(.home-figure-number) { flex: 1; font-size: 0.9375rem; line-height: 1.55; color: var(--ui-text-toned); text-wrap: pretty; }
 </style>

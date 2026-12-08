@@ -2,7 +2,7 @@
   The home page. The top is one live map with a panel of demos beside it (components/home/HomeMap.vue and HomeDemo.vue): a
   choice of the panel changes the description of the map. The first paint of the map is the SVG of the server renderer.
   Below the map are three figures against MapLibre GL JS, the same map in the code of each framework, the features as cards,
-  what the library does not do, and how to install it. The figures of the page come from docs/status.json (nuxt.config.ts).
+  and how to install it. The figures of the page come from docs/status.json (nuxt.config.ts).
 
   From the width `lg`, the panel is the left column and the map stays in the window while the column scrolls. On a
   narrower window the map comes between the title and the panel, and it stays at the top while the panel scrolls.
@@ -69,11 +69,6 @@ const instance = () => map.value?.instance() ?? null;
       <section class="mt-20 lg:mt-24" aria-labelledby="home-features" data-home-section="features">
         <h2 id="home-features" class="home-title">What the library has built in</h2>
         <HomeFeatures class="mt-8" />
-      </section>
-
-      <section class="mt-20 grid grid-cols-1 gap-8 lg:mt-24 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" aria-labelledby="home-limits" data-home-section="limits">
-        <h2 id="home-limits" class="home-title">What it does not do</h2>
-        <HomeLimits />
       </section>
 
       <section class="mt-20 grid grid-cols-1 gap-10 lg:mt-24 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" aria-label="Install" data-home-section="install">
