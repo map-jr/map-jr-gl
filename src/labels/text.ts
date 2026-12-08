@@ -449,6 +449,30 @@ const ADVANCES = 'BBFLJPMACCIJBDBEJJJJJJJJJJBBJJJFRKLKMIHMNCBKIRNOJOKIINJRJIJDED
  */
 const SYSTEM_ADVANCES = 'BCEJJOMADDFKAEBEJHIJJIJIJJBAJKJGRKJLLIIMMBGKHQMMJMKJJLKRKJJCECJGEHJHJIDJIBBHBPIJJJDGDIHNGHGDBDL';
 
+/**
+ * The Arabic letters that have a width by form (`arabicAdvance`) and, for each, four characters: the width in 0.025 em, plus 35, of its
+ * isolated, final, initial and medial form. They are the widths of Noto Sans Arabic at 400 as Chromium shapes them, fitted on 4000 random
+ * words (a mean error of 0.01 em per word; #3475). Semibold has the same widths.
+ */
+const ARABIC = 'دغۓنعگؤتأسآھژلظیچوىکذبمفضشكرقجإخپئطثزهةہےحۀاصي';
+const ARABIC_FORMS = '6/557/@8I055>7717/@8EA<75-55JE82,&55RLKE,&55=2C71)55>77/B;G?A782=6D=5-55A771E@<76/55JE7160A:IE>7VOPIRLKEF><71)55A:>7<4D=-&55<4D<JE82A771B;G?IE821)553-C73.553-75I055<4D=3-55-&55VPPIA782';
+/** The letters of Arabic that join only the letter before them (and the ones that do not join the next), as `ARABIC` has them. */
+const ARABIC_RIGHT = /[آأؤإاةدذرزژوۀےۓ]/;
+/**
+ * The advance (in em) of the Arabic letter at `i` in `chars`, from the form that its neighbors give it, or undefined for a character that
+ * `ARABIC` does not have. Vowel marks and style characters do not count as neighbors.
+ */
+function arabicAdvance(chars: string[], i: number): number | undefined {
+    const k = ARABIC.indexOf(chars[i]);
+    if (k < 0) return undefined;
+    let p = i, q = i;
+    while (--p >= 0 && /[\u064b-\u065f\u0670\uE800-\uEFFF]/.test(chars[p]));
+    while (++q < chars.length && /[\u064b-\u065f\u0670\uE800-\uEFFF]/.test(chars[q]));
+    const joinsPrev = p >= 0 && ARABIC.includes(chars[p]) && !ARABIC_RIGHT.test(chars[p]),
+        joinsNext = !ARABIC_RIGHT.test(chars[i]) && q < chars.length && ARABIC.includes(chars[q]);
+    return (ARABIC_FORMS.charCodeAt(k * 4 + (joinsPrev ? 1 : 0) + (joinsNext ? 2 : 0)) - 35) / 40;
+}
+
 /** Server-side shaper: no font access, so widths are estimated. Good enough for collision; the browser draws the actual text. */
 export class EstimateShaper extends BaseShaper {
     /** The advance (at EM) of a character in the glyph file of its font, when the server has that file (#3689). */
@@ -466,7 +490,9 @@ export class EstimateShaper extends BaseShaper {
         const bold = heavy && !system ? EM / 24 : 0, chars: string[] = [], advances: number[] = [], glyphs: Glyph[] = [];
         let scale = 1, largest = 0, own: TextStyle | undefined;
         // In a column of a paragraph that starts with a right-to-left letter, the runs go in the order that the map gives them (`runs`; #3465).
-        for (const ch of this.upright && this.rtl ? columnsCode!.runs(text, true).join('') : text) {
+        const source = [...(this.upright && this.rtl ? columnsCode!.runs(text, true).join('') : text)];
+        for (let i = 0; i < source.length; i++) {
+            const ch = source[i];
             const style = this.styleOf(ch);
             if (style) { scale = style.scale; own = style; continue; }
             n++;
@@ -474,10 +500,11 @@ export class EstimateShaper extends BaseShaper {
             // (U+064B to U+065F, U+0670) and a bidi control (U+200B to U+200F, U+202A to U+202E, U+2066 to U+2069) take none; a mark of another
             // script, such as a vowel sign of Devanagari, keeps its width (font-faces/complex-scripts). An Arabic letter that joins only the
             // letter before it (alef, dal, reh, waw and their forms, teh marbuta) or none (hamza) takes 0.3 em, about its width in Noto Sans
-            // Arabic (#3463). Any other character takes 0.54 em, which is also about the joined width of the other Arabic letters.
+            // Arabic (#3463). An Arabic letter that `ARABIC` has takes the width of its form, which its neighbors decide (#3475). Any other
+            // character takes 0.54 em.
             const c = ch.normalize('NFD').charCodeAt(0) - 32, image = this.imageGlyph(ch), file = image || !files ? undefined : this.exact(ch, own?.font ?? font), known = simple && file != null;
             exact &&= known;
-            const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54)));
+            const a = scale * (image?.advance ?? (known ? file! : IDEOGRAPH.test(ch) ? EM : /^[\u0300-\u036f\u064b-\u065f\u0670\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(ch) ? 0 : c >= 0 && c < 95 ? (table.charCodeAt(c) - 60) * EM / 24 * k : EM * (arabicAdvance(source, i) ?? (/[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2-\u06d5]/.test(ch) ? 0.3 : 0.54))));
             const wide = a && !image && !known ? a + scale * bold : a;
             // A column of vertical text reads the scale of each glyph (`vertical`).
             glyphs.push(image ?? {x: 0, y: 0, w: 0, h: 0, left: 0, top: 0, advance: a, scale, color: own?.color, font: own?.font, file: known});
