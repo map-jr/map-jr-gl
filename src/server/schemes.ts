@@ -10,6 +10,8 @@ const PAINT: Record<string, string | undefined> = {fill: undefined, stroke: 'non
 const paintOf = / (fill|stroke|fill-opacity|stroke-opacity|opacity|stroke-width|stroke-dasharray)="([^"]*)"/g;
 /** Above this number of pairs, two lists of elements are not compared, and each element is written for its own scheme. */
 const MAX_PAIRS = 4e6;
+/** A reference to a definition in an attribute that the writer makes. */
+const REF = /( (?:clip-path|filter|fill|mask)="url\(#| href="#)([\w-]+)/g;
 
 /** An element (`tag`, and `kids` unless it closes itself) or a run of text (`open` is the text). */
 interface Node {open: string; tag?: string; kids?: Node[]; strict?: number; loose?: number}
@@ -63,16 +65,18 @@ export function mergeSchemes(light: SVGParts, dark: SVGParts): {svg: string; dar
     const idOf = / id="([^"]*)"/;
     const refs = (parts: SVGParts, own: boolean) => {
         const map = new Map<string, string>();
-        for (const def of parts.defs) {
+        for (const was of parts.defs) {
+            // A definition can refer to an earlier one (the pattern of a distance-field image to the filter of its color, a pattern
+            // to a symbol or a sheet), so its references are renamed before its content is compared (#3725).
             // (The ids inside a definition start with its id and `-` (`scopeIds`), so they are renamed with it, and they are not part of its content.)
-            const id = idOf.exec(def)![1], inner = new RegExp(`(\\sid\\s*=\\s*["']?|#)${id}-`, 'g'), content = def.replace(idOf, '').replace(inner, '$1\0');
+            const def = was.replace(REF, (_, pre: string, id: string) => pre + (map.get(id) ?? id)), id = idOf.exec(def)![1], inner = new RegExp(`(\\sid\\s*=\\s*["']?|#)${id}-`, 'g'), content = def.replace(idOf, '').replace(inner, '$1\0');
             let to = ids.get(content);
             if (!to) { ids.set(content, to = own ? id : 'd' + defs.length); defs.push(def.replace(inner, `$1${to}-`).replace(idOf, ` id="${to}"`)); }
             map.set(id, to);
         }
         const nodes = parse(parts.body);
         const rename = (n: Node) => {
-            if (n.tag) n.open = n.open.replace(/( (?:clip-path|filter|fill|mask)="url\(#| href="#)([\w-]+)/g, (_, pre: string, id: string) => pre + (map.get(id) ?? id));
+            if (n.tag) n.open = n.open.replace(REF, (_, pre: string, id: string) => pre + (map.get(id) ?? id));
             n.kids?.forEach(rename);
         };
         nodes.forEach(rename);
