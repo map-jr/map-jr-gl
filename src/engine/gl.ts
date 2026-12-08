@@ -425,7 +425,9 @@ void main() {
 }`],
 
     // Buildings: roofs and walls with a height in meters and a baked light level.
-    extrusion: [`${VS_COMMON} ${TERRAIN_GLSL}
+    // (invariant: the depth pass and the color pass compute the same depth for a fragment, which Metal through ANGLE
+    // does not promise otherwise: roofs then fail LEQUAL against their own depth in blocks on iOS; #3738.)
+    extrusion: [`invariant gl_Position;\n${VS_COMMON} ${TERRAIN_GLSL}
 layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_p; out float v_side;
 uniform mat3 u_pat; uniform float u_hf; uniform float u_pattern; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
 void main() {
@@ -1805,8 +1807,13 @@ export class GLRenderer {
                 gl.enable(gl.STENCIL_TEST);
                 gl.stencilFunc(gl.NOTEQUAL, 1, 0xff);
                 gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+                // A fragment of the color pass is pulled toward the camera by the smallest step of the depth buffer, so
+                // that it passes LEQUAL against the depth that its own triangle wrote when the two passes differ in the
+                // last bits (#3738). MapLibre GL JS sets no offset here.
                 gl.depthMask(false);
+                gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0, -1);
                 for (const draw of pending) draw();
+                gl.disable(gl.POLYGON_OFFSET_FILL);
                 gl.depthMask(true);
                 gl.disable(gl.STENCIL_TEST);
                 gl.disable(gl.DEPTH_TEST);
