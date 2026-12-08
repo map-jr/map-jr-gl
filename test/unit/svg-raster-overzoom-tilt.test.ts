@@ -14,7 +14,9 @@ const raw = {render: (source: string, o: Record<string, unknown>) => renderer.re
 const tile = rgbaPNG(1024, 1024, (x: number, y: number) => x % 16 < 4 && y % 16 < 4 ? [(x >> 4) * 4, (y >> 4) * 4, 200, 255] : [0, 0, 0, 255]);
 const black = rgbaPNG(16, 16, () => [0, 0, 0, 255]);
 // Only the tile 10/530/360 has the marks, so that each color is one mark.
-const fetch = (async (url: string) => new Response(url.endsWith('/10/530/360.png') ? tile : black, {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
+// A DEM tile of 0 m everywhere (terrarium), so that the ground on 3D terrain is flat and the places do not depend on the heights.
+const flat = rgbaPNG(256, 256, () => [128, 0, 0, 255]);
+const fetch = (async (url: string) => new Response(url.startsWith('https://dem.test/') ? flat : url.endsWith('/10/530/360.png') ? tile : black, {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
 const lngLat = (X: number, Y: number) => [X * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * Y))) * 180 / Math.PI];
 
 /** The center of the pixels of each color of a mark, by the key `r * 256 + g`. A mark that touches the edge of the view or a white
@@ -31,9 +33,11 @@ function marks(px: Uint8Array, W: number, H: number) {
 }
 
 /** How far (px) each mark of the tile 10/530/360 that shows is from its place, at `zoom` and `pitch` over the center of the tile. */
-async function offsets(zoom: number, pitch: number, W = 512, H = 384) {
+async function offsets(zoom: number, pitch: number, W = 512, H = 384, maxzoom = 10, terrain = false) {
     const view = {center: lngLat(530.5 / 1024, 360.5 / 1024), zoom, pitch, maxPitch: 85, width: W, height: H, fetch, format: 'png', rasteriser: raw};
-    const style = {version: 8, sources: {r: {type: 'raster', tiles: ['https://r.test/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 10}},
+    const style = {version: 8, sources: {r: {type: 'raster', tiles: ['https://r.test/{z}/{x}/{y}.png'], tileSize: 256, maxzoom},
+            ...terrain && {dem: {type: 'raster-dem', tiles: ['https://dem.test/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 12}}},
+        ...terrain && {terrain: {source: 'dem'}},
         layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'r', type: 'raster', source: 'r', paint: {'raster-resampling': 'nearest'}}]};
     const drawn = marks((await renderToImage({...view, style} as any)).image, W, H);
     // The places of the marks: a circle of the color of each mark at the center of the mark.
@@ -41,7 +45,7 @@ async function offsets(zoom: number, pitch: number, W = 512, H = 384) {
         const k = key >> 10, l = (key & 255) >> 2, c = [(k * 16 + 2) / 1024, (l * 16 + 2) / 1024];
         return {type: 'Feature', properties: {c: `rgb(${k * 4},${l * 4},200)`}, geometry: {type: 'Point', coordinates: lngLat((530 + c[0]) / 1024, (360 + c[1]) / 1024)}};
     });
-    const circles = {version: 8, sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+    const circles = {version: 8, ...terrain && {terrain: style.terrain}, sources: {...terrain && {dem: style.sources.dem}, p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
         layers: [{id: 'p', type: 'circle', source: 'p', paint: {'circle-color': ['get', 'c'], 'circle-radius': 3, 'circle-pitch-scale': 'viewport'}}]};
     const places = marks((await renderToImage({...view, style: circles} as any)).image, W, H);
     return [...drawn].flatMap(([k, p]) => places.has(k) ? [Math.hypot(p[0] - places.get(k)![0], p[1] - places.get(k)![1])] : []).sort((a, b) => a - b);
@@ -62,4 +66,13 @@ test('svg: when the halvings of a tile run out, no cell of an overzoomed raster 
     assert.ok(d.length >= 500, `${d.length} marks found`);
     // (Measured: at most 25.5 px with this change, 108.6 px before it, of the marks that show whole.)
     assert.ok(d[d.length - 1] < 40, `a mark is drawn ${d[d.length - 1].toFixed(1)} px from its place`);
+});
+
+// On 3D terrain a raster tile had 8 by 8 cells at any overzoom, each with one affine map, so the marks of a tile of zoom 10 were drawn
+// a median of 56.6 px (93 px at most) from their place at zoom 14 and pitch 45 (#3694, measured with Takumi over a flat DEM). The
+// cells are now cut in four until they fit (measured: at most 1.1 px).
+test('svg: on 3D terrain, the image of an overzoomed raster tile is drawn at its place (#3694)', async () => {
+    const d = await offsets(14, 45, 512, 384, 10, true);
+    assert.ok(d.length >= 10, `${d.length} marks found`);
+    assert.ok(d[d.length - 1] < 4, `a mark is drawn ${d[d.length - 1].toFixed(1)} px from its place (median ${d[d.length >> 1].toFixed(1)} of ${d.length})`);
 });

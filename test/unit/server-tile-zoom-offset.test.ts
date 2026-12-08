@@ -114,3 +114,37 @@ test('tileZoomOffset: 2 writes no point of a fill far off the view, so a lower t
     assert.ok(pts.length > 2);
     for (const [px, py] of pts) assert.ok(px > -50 && px < 350 && py > -50 && py < 250, `the point ${px}, ${py} is far off the view of 300 by 200`);
 });
+
+// `tileZoomOffset` in `metadata["map-jr:ssr"]` at the root of the style (#3711): 0 or more only, so a style lowers the
+// number of tile requests and never raises it. The option of the render comes first, and `overrides: false` ignores it.
+const rooted = (ssr: unknown, s: any = style()) => ({...s, metadata: {'map-jr:ssr': ssr}});
+const zooms = (fetched: string[]) => [...new Set(fetched.map(t => /\/(\d+)\/\d+\/\d+\.pbf/.exec(t)![1]))].join();
+
+test('tileZoomOffset: the root of the style sets it, and the option of the render and overrides: false come first (#3711)', async () => {
+    assert.equal(zooms((await render({}, rooted({tileZoomOffset: 2}))).fetched), '10');
+    assert.equal(zooms((await render({tileZoomOffset: 0}, rooted({tileZoomOffset: 2}))).fetched), '12');
+    assert.equal(zooms((await render({tileZoomOffset: -1}, rooted({tileZoomOffset: 2}))).fetched), '13');
+    assert.equal(zooms((await render({overrides: false}, rooted({tileZoomOffset: 2}))).fetched), '12');
+    // A huge value stops at the minzoom of the source, as the option does: one tile of zoom 0, or the tiles of zoom 11.
+    assert.deepEqual((await render({}, rooted({tileZoomOffset: 1e9}))).fetched, ['https://tiles.test/0/0/0.pbf']);
+    assert.equal(zooms((await render({}, rooted({tileZoomOffset: 1e9}, style(14, 11)))).fetched), '11');
+});
+
+test('tileZoomOffset: a negative value or one that is not a whole number at the root warns and is ignored (#3711)', async () => {
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+        for (const [value, text] of [[-2, '-2'], [1.5, '1.5'], [Infinity, 'Infinity'], [NaN, 'NaN'], ['2', 'the string "2"']] as const) {
+            warnings.length = 0;
+            const r = await render({}, rooted({tileZoomOffset: value}));
+            assert.equal(zooms(r.fetched), '12', `${text}: the tiles of the zoom of the render`);
+            assert.deepEqual(warnings, [`[map-jr-gl] E13711 server render: "tileZoomOffset" in metadata["map-jr:ssr"] of the style is ${text}, so the render ignores it. Write a whole number of zoom levels of 0 or more, for example "tileZoomOffset": 1.`]);
+        }
+        // A layer does not read it.
+        warnings.length = 0;
+        const s: any = style();
+        s.layers[0].metadata = {'map-jr:ssr': {tileZoomOffset: 2}};
+        assert.equal(zooms((await render({}, s)).fetched), '12');
+        assert.match(warnings.join('\n'), /E3711 server render: metadata\["map-jr:ssr"\] of the layer "water" has the key "tileZoomOffset"/);
+    } finally { console.warn = warn; }
+});

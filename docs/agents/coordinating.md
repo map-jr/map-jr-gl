@@ -49,6 +49,10 @@ subagent that still runs when the session ends is lost, with its report.
 - **Hand off at the next such point** after the first compaction of your context, after a restart of the container, or
   when the session is about a day old. The best point is not measured yet: write the age of the session and what
   went wrong into the entry of the handoff, so that the next change of this rule has numbers.
+- **Hand off after about 20 merged pull requests** (the owner, 2026-12-08, an experiment that starts overnight). Count
+  the pull requests of your row that merged since your session started. After the twentieth, hand off at the next point
+  where your batch ends. You may merge a few more, up to about 25, when a worker or a pull request is close to done and
+  a handoff would lose its context. Write the count into the entry of the handoff.
 - **Write the handoff into the coordination issue,** under "Handoff": what the successor takes, each open pull request
   with what it waits for, each question to the owner that has no answer, and what you did not finish. Do not write it
   into a file: a cloud container loses `.cache/`, and "Where a document goes" of `docs/development.md` gives a
@@ -278,6 +282,11 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 - **Keep about eight pull requests in CI at once, over all coordinators.** The account ran at most 27 jobs at the same time on 2026-11-24, and
   a pull request that changes `src/` uses about 40 runner-minutes, so 25 open pull requests made each job wait up to
   30 minutes. Start new workers as pull requests merge, not all at once.
+- **Keep the workers busy when CI has no free place** (the owner, 2026-12-08). A coordinator can tell a worker to
+  push its branch with no pull request and to write the body of the pull request into its report. The coordinator
+  opens the pull request when a place in CI is free. A coordinator can also start a worker on a branch that builds on
+  an open pull request (see "A pull request on top of an open one"), so that the count of running workers stays up
+  while the pull requests wait. The limit of eight counts open pull requests, not workers or branches.
 - **Read the source diff before you merge** (`git diff origin/main...origin/<branch> -- src | grep -E "^[+-]"`), and
   merge with the head SHA that you read.
 - **Test the merge after a worker rebased or force-pushed.** `t=$(git merge-tree --write-tree origin/main
