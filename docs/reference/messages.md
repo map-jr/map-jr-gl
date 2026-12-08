@@ -430,7 +430,7 @@ setTransformCameraUpdate: the function changed the camera of a movement. This li
 `Warning` `Compat entry` `Development build only`
 
 ```text
-<type>: the option <n> has no effect. Remove it; see "What is different" in docs/reference/maplibre-differences.md.
+<type>: the option <n> has no effect. Remove it; see "Options and layers with no effect" in docs/reference/maplibre-differences.md.
 ```
 
 ## E11
