@@ -184,6 +184,9 @@ test('"simplify" of a hillshade layer is the size of a shaded pixel in pixels of
     const first = async (overrides?: object) => images((await renderFirstView({...whole, style: style([{id: 'hills', type: 'hillshade', source: 'dem'}]), overrides, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any)).html).map(b => readPNG(new Uint8Array(b)).w);
     assert.deepEqual([...new Set(await first())], [88]);
     assert.deepEqual([...new Set(await first({hills: {simplify: 1}}))], [258]);
+    // `simplify` at the root of the style is for fills and lines, and leaves the shaded pixels of a hillshade as they are (#3711).
+    const rooted = await renderToSVG({...whole, style: {...style([{id: 'hills', type: 'hillshade', source: 'dem'}]), metadata: {'map-jr:ssr': {simplify: 4}}}, fetch: (async () => new Response(big as BodyInit)) as typeof fetch} as any);
+    assert.deepEqual(images(rooted.svg).map(b => readPNG(new Uint8Array(b)).w), [258, 258]);
     // Each pixel is the mean of a square of 4 by 4 pixels of the tile, on a grid that starts at the edge of the tile. (The
     // pixels at the edges also have the slopes of the neighbor tile, so the comparison leaves them out.)
     const inner = tileImage(shadeTile(layer(), 10, 0, MERCATOR, 11, 728, 256, 256, (await decodePNG(big)).data, 'terrarium'), 256, 256, 4).data;

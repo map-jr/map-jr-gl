@@ -495,6 +495,21 @@ export function suggestedOffset(sizes: (number | undefined)[]): number | undefin
     return (first - second) / first >= 0.1 ? 1 : 0;
 }
 
+/**
+ * The `precision` that the page suggests from the size of the first view at each step of `precisionSteps` (gzip): 2 for a
+ * stage of at least 1,000,000 pixels (1440 by 900) when it saves at least 10% of the size at the step in use, else
+ * `undefined`. A step of 2 moves a point by 1 px at most and is not seen on a large stage; on a small one it is, so the
+ * page suggests none there. The page never suggests 3. Measured with the server renderer on 2026-12-08 (Liberty, Bright,
+ * Positron and Elevation Zero at four views): 2 saves 7% to 22% at 800 by 500, 10% to 22% at 1440 by 900 and 11% to 23%
+ * at 2560 by 1600 against 1; 3 saves 12% to 37%, with a grid of 3 px.
+ */
+export function suggestedPrecision(sizes: (number | undefined)[], current: number, width: number, height: number): number | undefined {
+    const now = sizes[precisionSteps.indexOf(current as typeof precisionSteps[number])];
+    const next = sizes[precisionSteps.indexOf(2)];
+    if (current >= 2 || width * height < 1_000_000 || !now || next === undefined) return undefined;
+    return (now - next) / now >= 0.1 ? 2 : undefined;
+}
+
 /** The bytes of a text after gzip, as a server sends it. */
 export async function gzipBytes(value: string): Promise<number> {
     const stream = new Blob([value]).stream().pipeThrough(new CompressionStream('gzip'));
