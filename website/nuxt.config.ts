@@ -5,7 +5,7 @@ import {formatFences, liveExamples, transformPage, repositoryUrl} from './build/
 import {sortMessageSections} from './build/messages';
 import {libraryFolder} from './build/library';
 import {navFile, readNav, routeOf, sourceDirOf} from './build/nav';
-import {styleShields, writeStylePages} from './build/styles';
+import {writeStylePages} from './build/styles';
 import {variantHeadScript} from './build/variants';
 
 const nav = readNav();
@@ -21,7 +21,7 @@ const sizeRow = (start: string) => {
 const worker = sizeRow('Worker file');
 const entrySizes = (name: string) => ({page: sizeRow(`Page script of \`${name}\``).bytes, worker: worker.bytes, total: sizeRow(`Page script and worker file of \`${name}\``).bytes});
 const range = (values: number[]) => [Math.min(...values), Math.max(...values)];
-const speedRows = status.speed.rows as {system: string; browser: string; load: Record<string, number>; moving: Record<string, number>; markers: Record<string, number>}[];
+const speedRows = status.speed.rows as {system: string; load: Record<string, number>}[];
 const home = {
     sizes: {
         main: entrySizes('@map-jr/map-jr-gl'),
@@ -31,11 +31,11 @@ const home = {
     checks: (status.compatibility as {area: string; passing: number; total: number}[]).map(({area, passing, total}) => ({area, passing, total})),
     speed: {
         date: (status.speed.date as string).slice(0, 10),
-        load: speedRows.map(row => ({name: `${row.system}, ${row.browser}`, maplibre: Math.round(row.load.maplibre!), mapJr: Math.round(row.load.mapJr!)})),
-        // The ratio of Map Jr. GL to MapLibre GL JS, the smallest and the largest of the rows.
+        // The pairs of system and browser of the run, and the systems.
+        rows: speedRows.length,
+        systems: new Set(speedRows.map(row => row.system)).size,
+        // The ratio of the time to idle of Map Jr. GL to that of MapLibre GL JS, the smallest and the largest of the rows.
         loadRatio: range(speedRows.map(row => row.load.mapJr! / row.load.maplibre!)),
-        movingRatio: range(speedRows.map(row => row.moving.mapJr! / row.moving.maplibre!)),
-        markersRatio: range(speedRows.map(row => row.markers.mapJr! / row.markers.maplibre!)),
     },
 };
 
@@ -66,8 +66,6 @@ export default defineNuxtConfig({
             sections: nav,
             // The styles of the switch of /styles (build/styles.ts).
             styles: nav.some(section => section.generated) ? writeStylePages() : [],
-            // The road shields of the home page (build/styles.ts).
-            shields: nav.some(section => section.generated) ? styleShields() : undefined,
         },
     },
     // Each file of dist/ is a chunk of its own with "map-jr-gl" in its name, so that the network panel of the browser shows
@@ -158,9 +156,10 @@ export default defineNuxtConfig({
             transformPage(ctx as any, nav);
         },
         // A page does not prefetch the editor (CodeMirror) and the map frames: the editor loads when the reader asks for
-        // it, and the frames only on a page that shows one (#1121).
+        // it, and the frames only on a page that shows one (#1121). Nor does it prefetch the server renderer (dist/server.js, about
+        // 137 KB with gzip), which the view "Server render" of the home page and /ssr load when the reader asks for a render.
         'build:manifest'(manifest) {
-            for (const entry of Object.values(manifest)) if (['CodeEditor', 'MapFrame', 'LiveExample'].includes(entry.name ?? '')) entry.prefetch = false;
+            for (const entry of Object.values(manifest)) if (['CodeEditor', 'MapFrame', 'LiveExample'].includes(entry.name ?? '') || entry.file?.includes('map-jr-gl-server')) entry.prefetch = false;
         },
     },
 });

@@ -1,14 +1,14 @@
 <!--
   The home page. The top is one live map with a panel of demos beside it (components/home/HomeMap.vue and HomeDemo.vue): a
   choice of the panel changes the description of the map. The first paint of the map is the SVG of the server renderer.
-  Below the map are the reasons to use the library as cards, the smaller features, the styles, what the library does not
-  do, and how to install it. The figures of the page come from docs/status.json (nuxt.config.ts).
+  Below the map are three figures against MapLibre GL JS, the same map in the code of each framework, the features as cards,
+  the styles (components/home/HomeStyles.vue), and how to install it. The figures of the page come from docs/status.json (nuxt.config.ts).
 
   From the width `lg`, the panel is the left column and the map stays in the window while the column scrolls. On a
   narrower window the map comes between the title and the panel, and it stays at the top while the panel scrolls.
 -->
 <script setup lang="ts">
-import {demoProps, firstCamera, firstState, type Camera, type HomeClick, type HomeView} from '~/utils/home-scenes';
+import {demoProps, firstCamera, firstState, type Camera, type HomeClick, type HomeView, type StageView} from '~/utils/home-scenes';
 
 const {site} = useAppConfig();
 const {start} = await useDocs();
@@ -27,6 +27,12 @@ const camera = shallowRef<Camera>(firstCamera);
 // The panel sets it when the page runs in the browser, before the map is made.
 const scheme = ref<'light' | 'dark'>('light');
 const renderer = ref('');
+// What the stage shows (the choice of the panel): the live map, or the SVG of the server renderer in its place.
+const stageView = ref<StageView>('live');
+const tuned = ref(false);
+// The server render stays mounted after its first use, so that its cache keeps the last renders (components/home/HomeServerRender.vue).
+const serverUsed = ref(false);
+watch(stageView, next => { if (next === 'server') serverUsed.value = true; });
 const view = shallowRef<HomeView>();
 const click = shallowRef<HomeClick>();
 const map = useTemplateRef<{instance: () => any}>('map');
@@ -47,21 +53,26 @@ const instance = () => map.value?.instance() ?? null;
       </div>
       <div class="home-stage-map">
         <HomeMap ref="map" :map-props="mapProps" :camera="camera" :scheme="scheme" @renderer="renderer = $event" @view="view = $event" @click="click = $event" />
+        <HomeServerRender v-if="serverUsed" v-show="stageView === 'server'" :active="stageView === 'server'" :tuned="tuned" :map-props="mapProps" :view="view" :camera="camera" :scheme="scheme" />
       </div>
       <div class="home-stage-panel">
-        <HomeDemo :map="instance" :view="view" :click="click" :renderer="renderer" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" />
+        <HomeDemo :map="instance" :view="view" :click="click" :renderer="renderer" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:stage-view="stageView = $event" @update:tuned="tuned = $event" />
       </div>
     </div>
 
     <UContainer class="py-14 lg:py-20">
-      <section aria-labelledby="home-why" data-home-section="why">
-        <h2 id="home-why" class="home-title">Six reasons to switch</h2>
-        <HomeFeatures class="mt-8" />
+      <section aria-labelledby="home-figures" data-home-section="figures">
+        <h2 id="home-figures" class="home-title">Compared with MapLibre GL JS</h2>
+        <HomeFigures class="mt-8" />
       </section>
 
-      <section class="mt-20 lg:mt-28" aria-labelledby="home-built-in" data-home-section="built-in">
-        <h2 id="home-built-in" class="home-title">What the library has built in</h2>
-        <HomeBuiltIn class="mt-8" />
+      <section class="mt-20 lg:mt-24" aria-labelledby="home-frameworks" data-home-section="frameworks">
+        <HomeFrameworks />
+      </section>
+
+      <section class="mt-20 lg:mt-24" aria-labelledby="home-features" data-home-section="features">
+        <h2 id="home-features" class="home-title">What the library has built in</h2>
+        <HomeFeatures class="mt-8" />
       </section>
     </UContainer>
 
@@ -69,19 +80,15 @@ const instance = () => map.value?.instance() ?? null;
       <div class="contours contours-rising" aria-hidden="true" />
       <UContainer class="relative py-14 lg:py-20">
         <section aria-labelledby="home-styles" data-home-section="styles">
-          <h2 id="home-styles" class="home-title">Styles that carry their fonts, icons and shields</h2>
+          <h2 id="home-styles" class="home-title">Styles with dark mode, road shields and a first view</h2>
           <HomeStyles class="mt-8" />
         </section>
       </UContainer>
     </div>
 
     <UContainer class="py-14 lg:py-20">
-      <section aria-labelledby="home-limits" data-home-section="limits">
-        <h2 id="home-limits" class="home-title">What it does not do</h2>
-        <HomeLimits class="mt-8" />
-      </section>
 
-      <section class="mt-20 grid grid-cols-1 gap-10 lg:mt-28 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" aria-label="Install" data-home-section="install">
+      <section class="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14" aria-label="Install" data-home-section="install">
         <div class="home-card p-6"><HomeInstall /></div>
         <UPageGrid class="sm:grid-cols-2 lg:grid-cols-2">
           <UPageCard v-for="way in ways" :key="way.title" v-bind="way" variant="outline" />
@@ -94,6 +101,8 @@ const instance = () => map.value?.instance() ?? null;
 <style>
 .home-title { max-width: 46rem; font-size: 2.25rem; line-height: 1.1; color: var(--ui-text-highlighted); }
 @media (min-width: 40rem) { .home-title { font-size: 2.75rem; } }
+.home-card { display: flex; flex-direction: column; border: 1px solid var(--ui-border-accented); background: var(--ui-bg); box-shadow: 3px 3px 0 var(--ui-border); min-width: 0; }
+.home-card code { font-family: var(--font-mono); font-size: 0.875em; color: var(--site-code-fg); overflow-wrap: anywhere; }
 
 /* The stage: the title, the map and the panel. */
 .home-stage { display: grid; grid-template-columns: minmax(0, 1fr); background: var(--ui-bg); }

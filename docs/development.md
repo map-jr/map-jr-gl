@@ -347,10 +347,15 @@ The home page is `website/app/pages/index.vue` with the components of `website/a
   the props of the map, and `website/app/utils/home-scenes.ts` has the props, the camera and the code of each demo.
   A demo that reads the map (the view, a query, a picture) calls the map that `HomeMap.vue` exposes.
 - `HomeCode.vue` draws the code of the page with the colors of the code blocks of the docs
-  (`website/app/utils/highlight.ts`), and `HomeShield.vue` draws a road shield from a copy of the SVG templates of
-  `map-jr/map-jr-styles`.
+  (`website/app/utils/highlight.ts`).
+- The switch "Live map | Server render" shows `HomeServerRender.vue`: the SVG of `renderToSVG` for the scene of the
+  panel, as an `<img>`. It loads the server renderer with `import()`, and `website/nuxt.config.ts` leaves that file out
+  of the prefetch of the site, so the page loads it only when a visitor uses the switch.
+  It keeps the two renders of the current scene (with and without the settings of the style for the server) in a cache.
 - The first paint of the map is a file of the repository that `pnpm first-paint` writes. Run it again when the first
   view of `home-scenes.ts` changes.
+- `HomeStyles.vue` shows pictures of a style in the light and the dark scheme. They are SVG files of the server
+  renderer in `website/public/home/`, which `pnpm style-previews` writes. Run it again when the styles change.
 - The page measures nothing. Each figure of the cards comes from `docs/status.json` through `site.home` of the app
   config (`website/nuxt.config.ts`), so `pnpm status` changes the figures of the page.
 
