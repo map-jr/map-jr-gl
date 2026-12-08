@@ -49,6 +49,8 @@ export interface TileRequest { id: number; source: string; url: string; z: numbe
     state?: {layers: string[]; changed?: string[]} }
 
 /** Fetches and parses tiles. The same class backs tile workers, the main-thread fallback and server rendering. */
+/** The time that a tile waits for the tiles around it, for the outlines of its buildings (roof shapes), in milliseconds. */
+const NEAR_WAIT = 3000;
 export class TileBuilder {
     private bySource = new Map<string, CompiledLayer[]>();
     private aborts = new Map<number, AbortController>();
@@ -297,11 +299,20 @@ export class TileBuilder {
         const home = this.decoded(key, bytes, req.source, decode), near = req.near;
         // (The neighbors come from the tiles that this builder keeps, or else from a request, which the cache of the
         // browser can answer. A neighbor that is missing or fails leaves the flat roof on the pieces that reach into it.)
-        if (near) await (home.near ??= R!.gather(home.layers, names, async cell => {
-            const url = near[cell], k = req.source + '|' + url;
-            const b = url ? this.recent.get(k) ?? await (this.loading.get(k) ?? fetchTile(url, this.fetchFn, undefined, undefined, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined, this.pm)) : null;
-            return b?.length ? this.decoded(k, b, req.source, decode).layers : null;
-        }));
+        if (near) {
+            // (The requests for the outlines stop when this tile is canceled or its map is removed, and after NEAR_WAIT: a neighbor that does not answer leaves the flat roof, and does not hold the tile for the timeout of the fetch.)
+            const ctl = new AbortController(), stop = () => ctl.abort(), timer = setTimeout(stop, NEAR_WAIT), stopped = new Promise<null>(done => ctl.signal.addEventListener('abort', () => done(null), {once: true}));
+            signal.addEventListener('abort', stop, {once: true});
+            try {
+                await (home.near ??= R!.gather(home.layers, names, async cell => {
+                    const url = near[cell], k = req.source + '|' + url;
+                    const b = url ? this.recent.get(k) ?? await Promise.race([stopped, this.loading.get(k) ?? fetchTile(url, this.fetchFn, ctl.signal, undefined, false, this.mlt.has(req.source) ? 'application/vnd.maplibre-tile' : undefined, this.pm)]) : null;
+                    return b?.length ? this.decoded(k, b, req.source, decode).layers : null;
+                }));
+            } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
+            // (A gather that a cancel cut short is not kept: the next build of these bytes gathers again.)
+            if (signal.aborted) home.near = undefined;
+        }
         signal.throwIfAborted();
         return req.cut ? (await part('geojson')).cutLayers(home.layers, req.cut, req.at!, R!.whole, names) : home.layers;
     }
