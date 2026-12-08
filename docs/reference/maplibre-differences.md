@@ -132,47 +132,25 @@ A heatmap is drawn over an opaque fill or background layer above it, as in MapLi
 
 ### Feature queries
 
-- **MapLibre GL JS:** `queryRenderedFeatures` and `querySourceFeatures` return their result synchronously.
-- **This library:** The two methods have the same arguments and return the same features, but the complete result is a promise. Add `await`. The promise is a decision and will stay. Without `await`, the value of each method is an array that can lack features:
-  - The array of `queryRenderedFeatures` has the answer to the same question asked before (the same view, place and layers), and the current features of GeoJSON sources whose data the page has. The map asks ahead at a `mousedown` or `touchstart` and where the pointer rests for 50 ms, so a `click`, `dblclick` or `contextmenu` listener that queries `e.point` gets the features. Such an event waits up to 300 ms for the answer, and after that the array has GeoJSON features only.
-  - A `mousemove` listener that reads the array receives the same `mousemove` a second time when the answer arrives and the pointer has not moved, so hover through react-map-gl (`interactiveLayerIds`, `onMouseEnter`, `cursor`) works. The first event has an empty array.
-  - A symbol layer has features in the array only from an answer to the same question before, because placement decides which labels are shown. A GeoJSON source with its data at a URL gives an empty array at the first call.
-  - When an array did not have the complete result, the map fires `idle` again, so code that queries on `idle` gets the features on its next call.
-  - The array of `querySourceFeatures` has the last answer for the same source and options (`sourceLayer`, `filter`), from any view, once the promise of an earlier call has settled, or else the features of GeoJSON sources only. A change of the style keeps that answer, and new data of the source (`setData`, `refreshTiles`, `removeSource`) drops that answer. When a later answer has more features, the map fires `sourcedata` and `data` once more for the last tile of the source that loaded, so code that queries when a tile loads, as Maputnik does, gets the features on its next call.
-  - A feature that several tiles hold is in the result once when it has an id or comes from a GeoJSON source, and a feature of a vector source without an id once for each tile that holds a part of it. MapLibre GL JS returns a feature without an id once for each tile whose area it touches: a GeoJSON polygon over the corner of four tiles comes four times from its `queryRenderedFeatures`, and `querySourceFeatures` gives each feature once for each loaded tile that holds it. Two GeoJSON features with the same id are two results, as in MapLibre GL JS.
-  - `querySource`, a method of this library, also reads data that the style does not draw.
-- **After a change of `visibility` or of a filter:** `queryRenderedFeatures` answers with the old `visibility` and the old filter of that layer until the tiles have loaded again, which the map reports with `idle`. MapLibre GL JS builds its feature index when a tile loads and answers the same way. A change with `setPaintProperty` does not change the answer.
-- **A large `fill-translate`, `line-translate` or `fill-extrusion-translate`:** in `@map-jr/map-jr-gl/maplibre-compat`, `queryRenderedFeatures` finds a feature where it is drawn, also when the translate moves it from a tile outside the view into the view. MapLibre GL JS 6.17 draws such a feature, but its query can miss it: with `fill-translate` `[-500, 0]` at pitch 60 and the feature 1.1° east of the view, a grid query finds 12 points here and none in MapLibre GL JS.
+- **MapLibre GL JS:** `queryRenderedFeatures` and `querySourceFeatures` return an array.
+- **This library:** The two methods take the same arguments and return the same features, but the complete result is a promise. Add `await`. The promise is a decision and will stay.
+- Without `await`, the value is an array that can lack features, such as labels and the features of vector tiles that no earlier query asked about. A `click`, `dblclick` or `contextmenu` listener that queries `e.point` gets the features. When an array lacked features, the map fires `idle` again, so code that queries on `idle` gets them on its next call.
+- A feature of a GeoJSON source is in the result once, where MapLibre GL JS returns it once for each tile that it touches.
 
 ### Queries on a `GeometryCollection`
 
 - **MapLibre GL JS:** A `GeometryCollection` feature comes back as one result for each of its parts and each layer that draws the feature. When a part is a line or a polygon that crosses the edge of a tile, the result has one copy of that part for each tile that it crosses. A line of a collection with a point, drawn by a circle layer and a line layer, gives six results on a view where the line crosses two tiles.
 - **This library:** The result has one entry for each part and each layer, so the same view gives four results. Code that counts the results of a `GeometryCollection` must not depend on the number of tiles.
 
-### Queries on labels
-
-- **MapLibre GL JS:** A label is found on the collision boxes of its text and of its icon.
-- **This library:** A label is found on the collision boxes that placement made for its text and its icon, each with the feature that made the label, as in MapLibre GL JS. Text that follows a line is found on each of its collision circles. Between two placements, each box moves with the point of its label. A label that collision hid is not found. An icon without text that may overlap is found on its own box. Where a collision box differs from the one of MapLibre GL JS, the query differs in the same way: an icon along a line on a map with pitch, an icon with `icon-pitch-alignment: map` at pitch, and text along a line with `text-rotation-alignment: map`. In a layer with `text-variable-anchor` and `icon-text-fit`, the icon of a feature that has no text is placed and not drawn, as in MapLibre GL JS, and its box keeps other labels away. MapLibre GL JS finds that feature on the box of the icon, and this library does not find it.
-
 ### Feature state
 
-- **MapLibre GL JS:** The GPU applies the state. An `id` can be text.
-- **This library:** `setFeatureState` and the `feature-state` expression work. A change builds the tiles of the source again in the background when a layer of that source reads feature state, so it shows after a short time. On a GeoJSON source, the `id` of a feature is its `id`, or the value of the property that `promoteId` names. Each can be a number or a string. A string `id` of a GeoJSON feature that is decimal digits and a safe integer becomes the number, as in MapLibre GL JS: `'12'` and `'012'` give `12`. Any other string `id` stays the string in `queryRenderedFeatures` and `querySourceFeatures`, and `setFeatureState` takes it. MapLibre GL JS 6.17.0 reads a string `id` with `parseInt` and gives a number for every one, so there a string needs `promoteId`: it gives `0` for `'square-a'`, `1` for `'1.5'`, `7` for `' 7'`, `18446744073709552000` for `'-3'` and `9007199254740992` for `'9007199254740993'`, where this library keeps the string. `promoteId` can also be an object, as in MapLibre GL JS: a GeoJSON source reads the property under the key `_geojsonTileLayer`. On a vector source, the `id` is the numeric `id` of the feature in the tile, or the value of the property that `promoteId` names, as in MapLibre GL JS: `promoteId` is a property name, or an object with a property name for each source layer. A string value stays the string, a boolean becomes `0` or `1`, and a feature without the property has no id. Without `promoteId`, a `setFeatureState` call with an `id` that is text (not digits) on a vector source changes nothing and writes one warning for the map. `setFeatureState` and `getFeatureState` with a feature that has no `id` change nothing and write one warning; MapLibre GL JS fires `error`.
-
-### Property names that every JavaScript object has
-
-- **MapLibre GL JS:** For a feature without a property named `constructor`, `toString`, `hasOwnProperty`, `__proto__` or another member of `Object.prototype`, `["has", "constructor"]` is `true`, and `["get", "toString"]` gives the function of `Object.prototype`.
-- **This library:** Both entries treat such a name as any other. For a feature without the property, `["has", "constructor"]` is `false` and `["get", "toString"]` is `null`. The same holds for `feature-state`, `global-state`, the `has` filter of the old syntax, property functions and `{name}` tokens of `text-field`. A source id or a layer id such as `__proto__` or `constructor` also works as any other id.
+- **MapLibre GL JS:** A change of feature state shows in the next frame. A string `id` of a GeoJSON feature is read with `parseInt`, so a string that is not a decimal integer needs `promoteId`.
+- **This library:** A change shows after a short time, because the map builds the tiles of the source again for the layers that read feature state. A string `id` of a GeoJSON feature stays a string unless it is a decimal integer, so `setFeatureState` takes it without `promoteId`.
 
 ### Style changes
 
 - **MapLibre GL JS:** Applied step by step.
 - **This library:** A paint value that is the same for all of a layer is applied immediately. Other changes build the tiles of that source again. The old tiles stay on the screen until the new tiles are ready.
-
-### Color values
-
-- **MapLibre GL JS:** `rgb()` and `hsl()` accept one separator style at a time (all commas, or spaces with an optional `/` before the alpha), `hsl()` needs `%` after the saturation and the lightness, and a channel or an alpha outside its range is clamped.
-- **This library:** Both entries read `rgb()` and `hsl()` as MapLibre GL JS does (see [Color values](description.md#color-values)): the same separators, the clamping, the required `%` and the unit `deg` for the hue. A string that does not follow these rules is not a color.
 
 ### 3D terrain
 
