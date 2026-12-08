@@ -20,13 +20,8 @@ The [status table](../../README.md#status) gives the current test results.
 
 ### Equal Earth and equirectangular projections
 
-- **MapLibre GL JS:** The projection `type` has `mercator`, `globe`, `vertical-perspective` and `identity`. It does not know `equal-earth` or `equirectangular`, so it ignores them and draws Mercator.
-- **This library:** The two names draw the Mercator tiles in the new projection, in both entries, and turn into Mercator between zoom 4 and 8 by default. See [`projection`](description.md#projection).
-- **MapLibre GL JS:** `addProjection` needs `tileMatrixSet`: the tiles of every source must come in the registered projection.
-- **This library:** `addProjection` of both entries also takes a projection with `glsl` and no `tileMatrixSet`, and the map draws the Mercator tiles in it as in `equal-earth`. A call that MapLibre GL JS accepts means the same here. See [A projection of the world without a tile grid](exports.md#a-projection-of-the-world-without-a-tile-grid).
-- **This library:** The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.21 ships neither, and a later MapLibre GL JS may use other names for these projections (the issue 1623 of the repository `maplibre/maplibre-style-spec` is open).
-- **This library:** The style's `sky` has no effect in these projections, and the page background shows past the edge of the world. The sky draws again once the map has turned into Mercator. The library does not warn about it.
-- **This library:** The edge of the world is not smoothed: the outline has no antialiasing.
+- **MapLibre GL JS:** The projection `type` does not have `equal-earth` or `equirectangular`, and the map draws Mercator for them. `addProjection` needs a `tileMatrixSet`, so the tiles of every source must use the registered projection.
+- **This library:** The two names draw the Mercator tiles in the new projection, in both entries, and turn into Mercator between zoom 4 and 8 by default. See [`projection`](description.md#projection). `addProjection` of both entries also accepts a projection with `glsl` and no `tileMatrixSet`, and draws the Mercator tiles in it. The `sky` of the style has no effect in these projections.
 
 ### Worker rendering
 
@@ -51,10 +46,6 @@ An SVG string with slots (`{{name}}`) is a template. Each feature gives the slot
 ### The global state property `color-scheme`
 
 A map of `@map-jr/map-jr-gl` sets the global state property `color-scheme` of the style to `'light'` or `'dark'`, the resolved `colorScheme` of the description. The compat entry does not set it. The name is not reserved in the MapLibre style specification: MapLibre GL JS shows such a style with the default in `state` of the style, so give one (`state: {'color-scheme': {default: 'light'}}`). See [Dark mode](../guide/color-scheme.md).
-
-### Fonts
-
-Text uses the glyph files of the style (`glyphs`), as in MapLibre GL JS. A style without `glyphs` needs no glyph files: text then uses the fonts of the browser. The option `glyphs` of earlier versions is removed; to use the fonts of the browser, remove `glyphs` from the style. The style can also give font files in `font-faces`.
 
 ### `queryFeatures`, `querySource`
 
@@ -87,10 +78,6 @@ A source URL that starts with `pmtiles://` reads a PMTiles archive. You do not n
 
 `metadata["map-jr:images"]` of a style gives images by name. The main entry (`@map-jr/map-jr-gl`), the compat entry (`@map-jr/map-jr-gl/maplibre-compat`) and the server renderer draw them; MapLibre GL JS ignores the key. An image of the style wins over the sprite image of the same name. In the compat entry, an image that the page adds with `addImage` wins over an image of the style with the same name, and `setMissingStyleImageResolver` gets only the names that the style does not have. See [Images in the style](../guide/images-and-fonts.md#put-images-into-a-style).
 
-### Icons generated on demand
-
-`setMissingStyleImageResolver` supplies an image for a name that the sprite does not contain.
-
 ### `toBlob(type, quality)`
 
 Gives the map as an image: it waits until the map is idle, draws one frame and resolves to a `Blob` of the canvas, with both renderers. Use it instead of `preserveDrawingBuffer`, which has no effect (see "Reading the canvas" in [What is different](#what-is-different)).
@@ -111,9 +98,7 @@ The other rules (the groups, the attribution, the scale, the icons) have no spec
 
 ### The look of the controls
 
-The controls, the popup, the scale and the attribution of the compat entry keep the look of MapLibre GL JS. The round, translucent look, the compass with a dial and the control `colorScheme()` belong to the main API (`@map-jr/map-jr-gl`) only. The popup of both entries fades and grows from its tip when it opens and closes, where the popup of MapLibre GL JS has no animation; `animate: false` turns it off.
-
-The box of the compat popup has the corners, padding, shadow and font of MapLibre GL JS. The tip is a rotated square instead of a border triangle, the corner next to the tip stays rounded, and the close button has no color change under the pointer.
+The controls of the compat entry keep the look of MapLibre GL JS, except that the popup of both entries fades and grows from its tip when it opens and closes (`animate: false` turns this off).
 
 ## What is different
 
@@ -124,57 +109,21 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ### Text
 
-- MapLibre GL JS reads glyph files from the `glyphs` URL.
-- This library does the same: glyphs and their widths come from the glyph files. Two cases use the fonts of the browser, or the web fonts of `fonts` (the option of the compat entry, or the field of the description of the main API): a character, font stack or range that the files do not have (most ideographs, emoji), and text that the browser must shape (Arabic, Hebrew, Indic scripts). This library draws Arabic and the other scripts that the browser shapes with a font of the browser, where MapLibre GL JS draws Arabic from the glyph files of the style. Such a label can therefore be wider than in MapLibre GL JS (about 12% wider for an Arabic street name) and break into more lines with `text-max-width`.
-  This is like `localIdeographFontFamily` of MapLibre GL JS. A label waits for its glyph file, as in MapLibre GL JS. The map requests the file of the first 256 characters (`0-255`) of each font stack of the symbol layers in view when it starts, at the same time as the first tiles; MapLibre GL JS requests a glyph file only once a tile needs it.
-- In both, text drawn with the fonts of the browser uses each name of the `text-font` list in order, with the weight and the style of the first name.
-- This library takes the weight and style words out of each name (`Open Sans Bold` is the family `Open Sans`, where MapLibre GL JS asks for a family named `Open Sans Bold`).
-- This library quotes every name except a CSS generic family keyword (MapLibre GL JS leaves nearly every name unquoted, and a name that is not a valid CSS identifier, such as one that starts with a digit, makes the font string invalid).
-- This library tries `fontFamily` after the list, where MapLibre GL JS tries `sans-serif`.
-- MapLibre GL JS shapes the whole text of `text-field`. This library draws the first 1000 characters of a label and leaves out the rest. An image in the text counts as one character. The map warns once (E2732) when it cuts a label.
-- MapLibre GL JS keeps the glyphs of each tile in its own atlas. This library keeps the glyphs of the labels that it places at one time in one atlas of 2048 × 2048 pixels, where each glyph is drawn at a font size of 24 pixels, with a border of 4 pixels, whatever its `text-size`. Text of one view that needs more glyphs than that, such as several thousand different ideographs, or a font with very tall glyphs, does not fit: the map shows the labels that come first in the order of placement, leaves out the others, and warns once (E3046).
-- MapLibre GL JS uses `localIdeographFontFamily` alone for ideographs of the default font stack. This library draws them with the same family list, so the option `localIdeographFontFamily` of `new Map()` and of `setStyle` (`@map-jr/map-jr-gl/maplibre-compat`) has no effect. This is a decision and will stay.
+- **MapLibre GL JS:** Text uses the glyph files of the style (`glyphs`), Arabic included.
+- **This library:** Text uses the glyph files too. Characters that the files do not have (most ideographs, emoji) and the scripts that the browser shapes (Arabic, Hebrew, Indic scripts) use a font of the browser, or a web font of `fonts`. A label in Arabic can therefore be wider than in MapLibre GL JS and break into more lines with `text-max-width`. The option `localIdeographFontFamily` of `new Map()` and of `setStyle` (`@map-jr/map-jr-gl/maplibre-compat`) has no effect.
 
-### Images in `format` text
+### A pattern or a `line-dasharray` for each feature
 
-- **MapLibre GL JS:** An image that is taller than the text of its line makes the line taller, and `vertical-align` places each section within that height.
-- **This library:** The map does the same. In the SVG of the server renderer (`renderToSVG`), a tall image does not make its line taller: the image reaches above the line into the line before it or above the label, and the label's box keeps the height of the text.
-
-### `fill-sort-key` and `line-sort-key` with a pattern or a `line-dasharray` for each feature
-
-- **MapLibre GL JS:** The sort key orders all features of the layer.
-- **This library:** The sort key orders all features of the layer while the features of a tile, in the order of the key, form at most 64 runs that have the same image (or the same `line-dasharray`). With more runs, the key orders the features only within each value, the features of each value are drawn together, and the layer warns once.
-- **Without a sort key:** The features of each value are drawn together, so overlapping features that have different values can be drawn in another order than in MapLibre GL JS.
+- **MapLibre GL JS:** The features of a layer are drawn in the order of the tile, or of `fill-sort-key` or `line-sort-key`.
+- **This library:** A layer whose pattern or `line-dasharray` differs between features draws the features of each value together. Without a sort key, overlapping features that have different values can therefore be drawn in another order than in MapLibre GL JS.
 
 ### Order of symbol layers
 
-- **MapLibre GL JS:** A symbol layer draws at its position in the layer list.
-- This library does the same without 3D terrain: a fill, line or other layer between two symbol layers draws over the labels of the symbol layers before it and below the labels of those after it. Symbol layers that follow each other with no other visible layer between them draw their labels together. With 3D terrain, the labels of all symbol layers draw together, at the position of the last symbol layer that has labels, and the layers on the ground draw below all labels.
+With 3D terrain, the labels of all symbol layers draw above every layer on the ground, where MapLibre GL JS draws each symbol layer at its position in the layer list.
 
 ### A heatmap below an opaque layer
 
-- **MapLibre GL JS:** A heatmap is drawn over an opaque fill or background layer that is above it in the style (one color with alpha 1, opacity 1 and no pattern), up to the first `fill-extrusion` layer or layer with a blend mode. Other layers between the heatmap and that opaque layer are drawn over the heatmap where the opaque layer does not cover them.
-- **This library:** The heatmap is drawn over those opaque layers too, but the layers between them are drawn below the heatmap. A heatmap does not move past a symbol layer that is shown. With 3D terrain, the heatmap is drawn on the screen over the terrain, as in MapLibre GL JS, so no layer on the ground covers it.
-
-### The fade of raster tiles
-
-- **MapLibre GL JS:** `raster-fade-duration` (default 300 ms) fades a new raster tile in: over its loaded parent or children, or over nothing at the edge of the view. It mixes the two images in one draw. The fade belongs to the source: a style that loads gives each source the `raster-fade-duration` of its last raster layer, and `setPaintProperty` of `raster-fade-duration` gives the source of the layer the new value. A source that `addSource` or the diff of `setStyle` adds has no fade, so the tiles of a layer added with `addLayer` show at once until `setPaintProperty` sets `raster-fade-duration`.
-- **This library:** In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`) the default is 300 ms, as in MapLibre GL JS. In the main entry (`@map-jr/map-jr-gl`) the default is 0, so a raster tile shows at once when it has loaded, unless the style sets `raster-fade-duration` on the layer. The fade is the same as in MapLibre GL JS, and `idle` waits for it. In both entries the fade belongs to the source, as in MapLibre GL JS. In the main entry, a raster source that an update adds in `sources` has no fade, as a source that `addSource` adds. The tile below is drawn at full opacity and the new tile over it with the fading opacity, so a translucent image looks slightly different during the fade. With 3D terrain a tile shows at once, as in MapLibre GL JS. The server renderer draws no fade.
-
-### Label placement
-
-- **MapLibre GL JS:** Changes gradually, tile by tile.
-- **This library:** The library decides about four times each second. Labels fade between decisions.
-
-### A symbol layer at its minzoom while the camera zooms in
-
-- **MapLibre GL JS:** A tile of a level below the `minzoom` of a layer (rounded down) does not have that layer. While the camera zooms in, the labels of the layer show from its `minzoom` once the tiles of that level have arrived. In a zoom of the style Liberty, they arrived when the zoom was 0.23 to 0.31 levels past the level.
-- **This library (both entries):** While the camera zooms in, a symbol layer whose `minzoom` the camera passes shows when the zoom is 0.25 levels past the level of the `minzoom` (rounded down), or when the camera stops. A `minzoom` of 15 or 15.1 shows at 15.25, and a `minzoom` of 15.5 shows at 15.5. At rest, and in a movement that stays at or above that level, the layer shows from its `minzoom`. Icons without text that always show (`icon-allow-overlap` with no `text-field`, at a point) show from the `minzoom` too.
-
-### The icon of a label with text while the map moves
-
-- **MapLibre GL JS:** An upright icon that is not a distance field (`sdf`) is drawn on whole device pixels, and its text on fractions of a pixel. While the map pans slowly, the text moves by up to one device pixel against its icon, for example the number on a road shield.
-- **This library (both entries):** At rest the icon is on whole device pixels in the same way. While the map moves, the icon of a label that has text is drawn on fractions of a pixel with a filtered texture, so it moves with its text, and its outlines can look slightly softer. About 200 ms after the last move the icon moves back onto whole device pixels, by at most half a device pixel. An icon without text stays on whole device pixels while the map moves, as in MapLibre GL JS.
+A heatmap is drawn over an opaque fill or background layer above it, as in MapLibre GL JS, but the layers between the heatmap and that opaque layer are drawn below the heatmap, where MapLibre GL JS draws them over it.
 
 ### Labels outside the view
 
@@ -183,67 +132,37 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ### Feature queries
 
-- **MapLibre GL JS:** `queryRenderedFeatures` and `querySourceFeatures` return their result synchronously.
-- **This library:** The two methods have the same arguments and return the same features, but the complete result is a promise. Add `await`. The promise is a decision and will stay. Without `await`, the value of each method is an array that can lack features:
-  - The array of `queryRenderedFeatures` has the answer to the same question asked before (the same view, place and layers), and the current features of GeoJSON sources whose data the page has. The map asks ahead at a `mousedown` or `touchstart` and where the pointer rests for 50 ms, so a `click`, `dblclick` or `contextmenu` listener that queries `e.point` gets the features. Such an event waits up to 300 ms for the answer, and after that the array has GeoJSON features only.
-  - A `mousemove` listener that reads the array receives the same `mousemove` a second time when the answer arrives and the pointer has not moved, so hover through react-map-gl (`interactiveLayerIds`, `onMouseEnter`, `cursor`) works. The first event has an empty array.
-  - A symbol layer has features in the array only from an answer to the same question before, because placement decides which labels are shown. A GeoJSON source with its data at a URL gives an empty array at the first call.
-  - When an array did not have the complete result, the map fires `idle` again, so code that queries on `idle` gets the features on its next call.
-  - The array of `querySourceFeatures` has the last answer for the same source and options (`sourceLayer`, `filter`), from any view, once the promise of an earlier call has settled, or else the features of GeoJSON sources only. A change of the style keeps that answer, and new data of the source (`setData`, `refreshTiles`, `removeSource`) drops that answer. When a later answer has more features, the map fires `sourcedata` and `data` once more for the last tile of the source that loaded, so code that queries when a tile loads, as Maputnik does, gets the features on its next call.
-  - A feature that several tiles hold is in the result once when it has an id or comes from a GeoJSON source, and a feature of a vector source without an id once for each tile that holds a part of it. MapLibre GL JS returns a feature without an id once for each tile whose area it touches: a GeoJSON polygon over the corner of four tiles comes four times from its `queryRenderedFeatures`, and `querySourceFeatures` gives each feature once for each loaded tile that holds it. Two GeoJSON features with the same id are two results, as in MapLibre GL JS.
-  - `querySource`, a method of this library, also reads data that the style does not draw.
-- **After a change of `visibility` or of a filter:** `queryRenderedFeatures` answers with the old `visibility` and the old filter of that layer until the tiles have loaded again, which the map reports with `idle`. MapLibre GL JS builds its feature index when a tile loads and answers the same way. A change with `setPaintProperty` does not change the answer.
-- **A large `fill-translate`, `line-translate` or `fill-extrusion-translate`:** in `@map-jr/map-jr-gl/maplibre-compat`, `queryRenderedFeatures` finds a feature where it is drawn, also when the translate moves it from a tile outside the view into the view. MapLibre GL JS 6.17 draws such a feature, but its query can miss it: with `fill-translate` `[-500, 0]` at pitch 60 and the feature 1.1° east of the view, a grid query finds 12 points here and none in MapLibre GL JS.
+- **MapLibre GL JS:** `queryRenderedFeatures` and `querySourceFeatures` return an array.
+- **This library:** The two methods take the same arguments and return the same features, but the complete result is a promise. Add `await`. The promise is a decision and will stay.
+- Without `await`, the value is an array that can lack features, such as labels and the features of vector tiles that no earlier query asked about. A `click`, `dblclick` or `contextmenu` listener that queries `e.point` gets the features. When an array lacked features, the map fires `idle` again, so code that queries on `idle` gets them on its next call.
+- A feature of a GeoJSON source is in the result once, where MapLibre GL JS returns it once for each tile that it touches.
 
 ### Queries on a `GeometryCollection`
 
 - **MapLibre GL JS:** A `GeometryCollection` feature comes back as one result for each of its parts and each layer that draws the feature. When a part is a line or a polygon that crosses the edge of a tile, the result has one copy of that part for each tile that it crosses. A line of a collection with a point, drawn by a circle layer and a line layer, gives six results on a view where the line crosses two tiles.
 - **This library:** The result has one entry for each part and each layer, so the same view gives four results. Code that counts the results of a `GeometryCollection` must not depend on the number of tiles.
 
-### Queries on labels
-
-- **MapLibre GL JS:** A label is found on the collision boxes of its text and of its icon.
-- **This library:** A label is found on the collision boxes that placement made for its text and its icon, each with the feature that made the label, as in MapLibre GL JS. Text that follows a line is found on each of its collision circles. Between two placements, each box moves with the point of its label. A label that collision hid is not found. An icon without text that may overlap is found on its own box. Where a collision box differs from the one of MapLibre GL JS, the query differs in the same way: an icon along a line on a map with pitch, an icon with `icon-pitch-alignment: map` at pitch, and text along a line with `text-rotation-alignment: map`. In a layer with `text-variable-anchor` and `icon-text-fit`, the icon of a feature that has no text is placed and not drawn, as in MapLibre GL JS, and its box keeps other labels away. MapLibre GL JS finds that feature on the box of the icon, and this library does not find it.
-
 ### Feature state
 
-- **MapLibre GL JS:** The GPU applies the state. An `id` can be text.
-- **This library:** `setFeatureState` and the `feature-state` expression work. A change builds the tiles of the source again in the background when a layer of that source reads feature state, so it shows after a short time. On a GeoJSON source, the `id` of a feature is its `id`, or the value of the property that `promoteId` names. Each can be a number or a string. A string `id` of a GeoJSON feature that is decimal digits and a safe integer becomes the number, as in MapLibre GL JS: `'12'` and `'012'` give `12`. Any other string `id` stays the string in `queryRenderedFeatures` and `querySourceFeatures`, and `setFeatureState` takes it. MapLibre GL JS 6.17.0 reads a string `id` with `parseInt` and gives a number for every one, so there a string needs `promoteId`: it gives `0` for `'square-a'`, `1` for `'1.5'`, `7` for `' 7'`, `18446744073709552000` for `'-3'` and `9007199254740992` for `'9007199254740993'`, where this library keeps the string. `promoteId` can also be an object, as in MapLibre GL JS: a GeoJSON source reads the property under the key `_geojsonTileLayer`. On a vector source, the `id` is the numeric `id` of the feature in the tile, or the value of the property that `promoteId` names, as in MapLibre GL JS: `promoteId` is a property name, or an object with a property name for each source layer. A string value stays the string, a boolean becomes `0` or `1`, and a feature without the property has no id. Without `promoteId`, a `setFeatureState` call with an `id` that is text (not digits) on a vector source changes nothing and writes one warning for the map. `setFeatureState` and `getFeatureState` with a feature that has no `id` change nothing and write one warning; MapLibre GL JS fires `error`.
-
-### Property names that every JavaScript object has
-
-- **MapLibre GL JS:** For a feature without a property named `constructor`, `toString`, `hasOwnProperty`, `__proto__` or another member of `Object.prototype`, `["has", "constructor"]` is `true`, and `["get", "toString"]` gives the function of `Object.prototype`.
-- **This library:** Both entries treat such a name as any other. For a feature without the property, `["has", "constructor"]` is `false` and `["get", "toString"]` is `null`. The same holds for `feature-state`, `global-state`, the `has` filter of the old syntax, property functions and `{name}` tokens of `text-field`. A source id or a layer id such as `__proto__` or `constructor` also works as any other id.
+- **MapLibre GL JS:** A change of feature state shows in the next frame. A string `id` of a GeoJSON feature is read with `parseInt`, so a string that is not a decimal integer needs `promoteId`.
+- **This library:** A change shows after a short time, because the map builds the tiles of the source again for the layers that read feature state. A string `id` of a GeoJSON feature stays a string unless it is a decimal integer, so `setFeatureState` takes it without `promoteId`.
 
 ### Style changes
 
 - **MapLibre GL JS:** Applied step by step.
 - **This library:** A paint value that is the same for all of a layer is applied immediately. Other changes build the tiles of that source again. The old tiles stay on the screen until the new tiles are ready.
 
-### Color values
-
-- **MapLibre GL JS:** `rgb()` and `hsl()` accept one separator style at a time (all commas, or spaces with an optional `/` before the alpha), `hsl()` needs `%` after the saturation and the lightness, and a channel or an alpha outside its range is clamped.
-- **This library:** Both entries read `rgb()` and `hsl()` as MapLibre GL JS does (see [Color values](description.md#color-values)): the same separators, the clamping, the required `%` and the unit `deg` for the hue. A string that does not follow these rules is not a color.
-
 ### 3D terrain
 
-- MapLibre GL JS draws the map at height 0 at once while the elevation tile under the center loads.
-- This library keeps the last picture for up to 3 s while that tile loads. After 3 s it draws all layers on flat ground until the tile arrives. When the tile fails (an HTTP error or a network error), the ground there is at height 0 at once, as in MapLibre GL JS, and the tile is requested again after 0.5 s, 1 s and 2 s, and then every 15 s while the view needs it. MapLibre GL JS does not request a failed elevation tile again.
+While the elevation tile under the center loads, this library keeps the last picture for up to 3 s, where MapLibre GL JS draws the map at height 0 at once. An elevation tile whose request fails is requested again, and MapLibre GL JS does not request it again.
 
 ### The tiles of the ground with 3D terrain
 
-- **MapLibre GL JS:** The ground has tiles of several levels, chosen by their distance from the camera. Whether a tile is in view is decided with the frustum and with the lowest and highest elevation of the tile.
-- **This library:** The level by distance is the same as in MapLibre GL JS. A tile is in view when it overlaps the area that the screen shows on the lowest and on the highest ground, and the ground has at most the 96 tiles nearest to the camera. The set of tiles can therefore differ from that of MapLibre GL JS, and a view with much relief or a high pitch can show a lower level at some distance. This is a decision and will stay.
-
-### Heights of elevation images wider than 1024 pixels
-
-- **MapLibre GL JS:** The mesh of 3D terrain, the camera and `queryTerrainElevation` read the height of each pixel of an elevation image, bilinear between the centers of the pixels.
-- **This library:** The same for an image of up to 1024 pixels a side. A wider image, or one that is not square, is read from a grid of 1024 heights a side (or of its larger side, when that is smaller), each the mean of the pixels that it covers.
+The ground has at most the 96 tiles nearest to the camera, so a view with much relief or a high pitch can show a lower level of detail at some distance than MapLibre GL JS shows. This is a decision and will stay.
 
 ### Camera
 
-- **MapLibre GL JS:** Tilt to 180 degrees with `maxPitch: 180` (the default `maxPitch` is 60). Roll. Field of view.
-- **This library:** Tilt to 180 degrees with `maxPitch: 180` (the default `maxPitch` is 60, as in MapLibre GL JS). A larger `maxPitch` stops at 180, and the development build writes one warning, where MapLibre GL JS throws an error. The map center is on the ground unless `setCenterClampedToGround(false)` and then `setCenterElevation` or the option `elevation` of `jumpTo` give it a height, as in MapLibre GL JS (`easeTo` and `flyTo` do not read `elevation`, as in MapLibre GL JS 6.17). The camera does not go below sea level, or below the ground with 3D terrain, as in MapLibre GL JS. Without terrain, a pitch or a center height that would put it lower gives a smaller pitch and another zoom with the camera over the same point, and the pitch stops at 90 as in MapLibre GL JS. During an `easeTo` or a drag above 90 the zoom can end differently, because MapLibre GL JS raises the zoom on every frame of the ease. With 3D terrain, a gesture raises the center instead. The camera rolls with `setRoll`, the option `roll` of `jumpTo`, `easeTo` and `flyTo`, and the root `roll` of the style in the compat entry, and with the field `roll` of `view` and of `moveTo` in the main API, as in MapLibre GL JS: an animation takes the shorter way, and `rollstart`, `roll` and `rollend` fire. `setVerticalFieldOfView` sets the field of view in degrees from 0.1 to 150, as in MapLibre GL JS, and the default is 36.87. The main API (`@map-jr/map-jr-gl`) has no field of view option and keeps the default. Padding is available.
+The main API (`@map-jr/map-jr-gl`) has no option for the field of view and keeps the default of MapLibre GL JS, 36.87 degrees. The compat entry has `setVerticalFieldOfView`.
 
 ### Miter joins longer than about 2
 
@@ -257,15 +176,7 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ### The pixel ratio
 
-- **MapLibre GL JS:** Without the option `pixelRatio`, the canvas follows `devicePixelRatio` with no limit. A
-  `pixelRatio` of 0, a negative number or `NaN` is used as it is, with no message.
-- **This library (`@map-jr/map-jr-gl/maplibre-compat`):** Without the option, the canvas follows `devicePixelRatio` up
-  to 3. A `pixelRatio` that is not a number above 0 makes the map follow `devicePixelRatio`, and the development build writes a warning.
-
-### The lowest zoom
-
-- **MapLibre GL JS:** `minZoom` is -2 by default. The world is never less tall than the map.
-- This library does the same.
+Without the option `pixelRatio`, the canvas follows `devicePixelRatio` up to 3 in both entries, where MapLibre GL JS has no limit.
 
 ### The `renderWorldCopies` option
 
@@ -274,48 +185,16 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ### The `cooperativeGestures` option
 
-- **MapLibre GL JS:** The wheel zooms only with Ctrl (⌘ on a Mac), one finger scrolls the page, two fingers move the map, and a hint shows over the map. `map.cooperativeGestures` has `enable()`, `disable()`, `isEnabled()` and `isBypassed()`.
-- This library does the same behavior and the same hint. The option `locale` changes the text of the hint, with the keys of MapLibre GL JS (`CooperativeGesturesHandler.WindowsHelpText`, `MacHelpText` and `MobileHelpText`). The event `cooperativegestureprevented` fires with `gestureType` (`'wheel_zoom'` or `'touch_pan'`) and `originalEvent`. The code of the hint loads on demand when the option is on. Until it has loaded, the gestures are blocked and the hint does not show. The hint has its look in its `style` attribute, and the class `maplibregl-cooperative-gesture-screen` for stylesheets. While the option is on, three fingers that move up or down together change the pitch, and two fingers that move up or down in parallel pan the map, in both libraries. In this library, three fingers also tilt the map when the third finger lands after the first two have begun to move it. MapLibre GL JS fires `cooperativegestureprevented` for each movement of one finger; this library fires it from 150 ms after the first finger touches the map, and not at all for a touch that has had two fingers by then.
-
-### The `hash` option
-
-- **MapLibre GL JS:** The camera in the fragment of the URL.
-- This library does the same, with the same format.
-
-### Tile URLs
-
-- **MapLibre GL JS:** `{z}`, `{x}`, `{y}`, `{bbox-epsg-3857}`, `{quadkey}`, `{ratio}`, `{prefix}`; the `scheme` `tms`.
-- This library does the same. `{bbox-epsg-3857}` is for WMS servers. `{ratio}` is `@2x` when the pixel ratio of the map is above 1, for every kind of source, as in MapLibre GL JS.
-
-### The `bounds` of a source
-
-- **MapLibre GL JS:** A tile outside the bounds is not requested.
-- This library does the same, for bounds in the style and in the TileJSON. Not for the bounds in the header of a PMTiles file.
-
-### MapLibre Tiles (MLT)
-
-- **MapLibre GL JS:** A `vector` source with `encoding: 'mlt'` (in the style or in its TileJSON) has MapLibre Tiles, which the decoder of the MLT project (`@maplibre/mlt`) reads. The request of each tile sends the header `Accept: application/vnd.maplibre-tile`.
-- **This library (both entries):** The same decoder reads the tiles, and they draw and answer queries as tiles of `encoding: 'mvt'` do. The decoder is the file `map-jr-gl-worker-mlt.js`, which loads only when the style has such a source. When it does not load, the map reports one error that names the file, and the tiles of that source are not drawn. As in MapLibre GL JS, the request of each tile sends the header `Accept: application/vnd.maplibre-tile`, and an `Accept` header that `transformRequest` returns replaces it. A tile that is not valid MapLibre Tiles is skipped, and the map reports one error that names the source and the other tiles are drawn. The library patches the decoder, so that a tile that declares more values than it has fails at once.
+The behavior and the hint are those of MapLibre GL JS. For a touch with one finger, `cooperativegestureprevented` fires from 150 ms after the finger touches the map, and not when a second finger has touched by then; MapLibre GL JS fires it for each movement of one finger.
 
 ### An image source with a corner past longitude 180
 
 - **MapLibre GL JS:** A corner of `coordinates` with a longitude above 180 (or below -180) fails. The map throws an error such as `x=16, y=8, z=4 outside of bounds` and never fires `idle`.
 - **This library (both entries):** The image is drawn at the longitudes that the corners give, past the antimeridian, and the map does not throw. A page that also runs with MapLibre GL JS keeps each corner within -180 to 180, and covers an area across the antimeridian with two image sources, one on each side of it.
 
-### An image tile that the server does not have (404)
-
-- **MapLibre GL JS:** The nearest tile above it is drawn in its place.
-- This library does the same, for raster and elevation tiles.
-
 ### A vector tile that the server does not have, and the source property `sparse`
 
-- **MapLibre GL JS:** A `vector` source with `sparse: true` (in the style or in its TileJSON) draws the nearest ancestor tile in place of a tile that the server answers with 404, at most 10 levels up and not above `minzoom`. MapLibre GL JS 6.20 does this for 404 only: a response of 204 stays an empty tile there. Without `sparse`, a 404 leaves the area blank.
-- **This library (both entries):** The same: with `sparse: true`, a tile with a 404 response, or without a tile in a PMTiles archive, is built from the nearest ancestor tile that has data. As in MapLibre GL JS, the features of the ancestor are cut to the tile, and the tile is built for its own zoom, so its filters, labels, `queryRenderedFeatures` and `querySourceFeatures` are those of that zoom. The ancestor is drawn in its place until the tile is built. A 204 is an empty tile and draws nothing. A source without `sparse` leaves the area blank. A tile that expires and answers 404 on its reload is drawn from the ancestor too. MapLibre GL JS 6.20 requests the ancestors after such a reload and still draws nothing there.
-
-### An empty tile (204) and the source property `emptyResponse`
-
-- **MapLibre GL JS:** A response of HTTP 204 is an empty tile, and nothing is drawn there. Version 6.17 does not read the source property `emptyResponse`, so `"missing"` has the same result as the default `"blank"`.
-- This library does the same. The value `"missing"` writes a warning one time for each source.
+As in MapLibre GL JS, `sparse: true` draws the nearest ancestor in place of a tile that the server answers with 404. When a tile expires and answers 404 on its reload, this library draws the ancestor too, and MapLibre GL JS draws nothing there.
 
 ### A tile whose request fails
 
@@ -332,48 +211,16 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ### A glyph file whose request fails
 
-- **MapLibre GL JS:** The labels draw the characters of the file with the fonts of the device, and the console has a
-  warning for each character. The map fires no `error`, and it does not request the file again until the style
-  changes (MapLibre GL JS 6.20).
-- **This library:** The labels draw the characters with the fonts of the device too. The compat entry fires no `error`,
-  as in MapLibre GL JS, and writes one warning for each file that fails, with its URL and the reason (for example
-  `HTTP 503`). The main entry (`@map-jr/map-jr-gl`) fires `error` once for each file instead.
-- In both entries, a network error or an HTTP status 5xx requests the file again in the background after 0.5 s, 1 s
-  and 2 s, and then every 15 s, up to 12 times. When one of these requests loads the file, the labels are drawn with
-  its glyphs. MapLibre GL JS does not request the file again. A status 4xx is final.
+- **MapLibre GL JS:** The labels draw the characters of the file with the fonts of the device. The map fires no `error` and does not request the file again.
+- **This library:** The labels draw the characters with the fonts of the device too. The main entry (`@map-jr/map-jr-gl`) fires `error` once for each file. In both entries, a file that fails with a network error or an HTTP status 5xx is requested again in the background, up to 12 times, and the labels then use its glyphs.
 
 ### A tile that expires
 
-- **MapLibre GL JS:** A vector, raster or elevation tile whose response has `max-age` in `Cache-Control`, or else an
-  `Expires` header, is requested again when that time has passed, while the tile is in the view. The old tile stays
-  drawn until the new one has loaded. A response that is out of date when it arrives is requested again after 1 s,
-  2 s, 4 s and so on. The map option `refreshExpiredTiles: false` turns this off.
-
-  A reload of a vector tile whose response has the same `ETag` as before (the server answered 304, not modified, which
-  the browser gives as a 200 with the cached tile) fires no `sourcedata` with `tile`, and the tile is not parsed again.
-  Every other successful reload fires one.
-
-  A failed request of an expired tile fires one `error` with `sourceId`, `source`, `tile`, `isSourceLoaded` and
-  `style`, and the tile is not requested again, so each tile is requested twice in all.
-- **This library:** The same, for vector, raster and elevation tiles of both entries. `idle` waits for each new tile,
-  as `idle` of MapLibre GL JS comes after it. GeoJSON sources, tiles of PMTiles archives and the elevation tiles that
-  contour lines are made from are not requested again.
-
-  A reload of a vector tile with the same `ETag` fires no `sourcedata` with `tile` in the compat entry, as in MapLibre
-  GL JS. The library builds such a tile again all the same.
-
-  A failed request of an expired tile keeps the old tile and is made again after 1 s, 2 s, 4 s and so on. The first
-  failure fires one `error` with `sourceId` (and `source` in the compat entry), and the failures after it fire none
-  until a request succeeds. The `error` event of the compat entry has no `tile`, `isSourceLoaded` or `style`, which
-  the event of MapLibre GL JS has.
-
-  The option `refreshExpiredTiles: false` of `@map-jr/map-jr-gl/maplibre-compat` turns this off, as in MapLibre GL JS.
-  The main entry has no such option.
+A tile is requested again when its `Cache-Control` or `Expires` header says that it is out of date, as in MapLibre GL JS. When that request fails, this library keeps the old tile and requests it again after 1 s, 2 s, 4 s and so on, and MapLibre GL JS does not request it again. The option `refreshExpiredTiles` belongs to the compat entry only.
 
 ### GeoJSON sources
 
-- **MapLibre GL JS:** `setData`, `getData`, `updateData`, the cluster methods.
-- This library does the same. `updateData` makes the new data from the old data and the changes, and then replaces the data of the source in one step. The `buffer` option sets how far past its edges a tile keeps the features, in pixels of a tile 512 pixels wide, as in MapLibre GL JS (at most 512). Without `buffer`, a tile keeps 128 pixels, as in MapLibre GL JS (the main entry `@map-jr/map-jr-gl` keeps 16). The `tolerance` option simplifies lines and polygons for each zoom level as geojson-vt does. The default is 0.375 in both entries, as in MapLibre GL JS. As in geojson-vt, a tile leaves out a line that is shorter than its tolerance and a ring whose area is under the square of its tolerance.
+Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`).
 
 ### `Marker` and `Popup`
 
@@ -389,11 +236,6 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
   `map-jr-gl` for its icons, its attribution and its worker files, so that such a page works with no call. See
   [Trusted Types](../guide/loading.md#trusted-types).
 
-### `Point`
-
-- MapLibre GL JS re-exports `Point` of `@mapbox/point-geometry`.
-- This library does the same: its `Point` has every method of `@mapbox/point-geometry` with the same results, including the methods that start with `_` and change the point.
-
 ### Private members that wrappers read
 
 - **MapLibre GL JS:** `Marker._map`, `Marker._lngLat`, `Map._controls` are internal fields.
@@ -403,11 +245,6 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 - MapLibre GL JS exports types and classes such as `MapMouseEvent`, `StyleSpecification`, `GeoJSONSource`.
 - This library exports types with the same names (`src/compat/compat-types.ts`). The event names are types only: you cannot use them with `new` or `instanceof`. The source names are also values for `instanceof`, which tests the `type` of the source, and `new` does not make a source. `new Event(type, data)` works, but the events that the map fires are not instances of `Event`. The style types do not check each property: `LayerSpecification` accepts any string as `type` and any names in `paint` and `layout`. `map.on`, `map.once` and `map.off` give the listener the event type that belongs to the name of the event (`MapEventType`, `MapLayerEventType`), and an event name that is not in those lists gets an event of the type `any`. The `Geometry` type has a `GeometryCollection` member, as the GeoJSON types of MapLibre GL JS do, but the geometry of a feature from `queryRenderedFeatures` or `querySourceFeatures` is never a `GeometryCollection`: the query returns each part as its own feature. A GeoJSON source accepts a `GeometryCollection`. The compat types accept values that are typed with `maplibre-gl`, such as a `StyleSpecification`, a layer, a source or a filter. The reverse direction does not work: a value typed with the compat entry is not always assignable to a type of `maplibre-gl`, and a compat `MapLayerMouseEvent` is not assignable to the one of react-map-gl. A project that uses react-map-gl therefore keeps `maplibre-gl` installed and imports its types from `maplibre-gl`.
-
-### `isSourceLoaded`
-
-- MapLibre GL JS gives a result for one source. An id that the style does not have fires `error`, and the result is `undefined`.
-- This library does the same. The message of the error is `There is no source with ID "<id>"`, and MapLibre GL JS 6.17 writes `There is no tile manager with ID '<id>'`.
 
 ### `addImage`
 
@@ -467,11 +304,6 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 - **MapLibre GL JS:** More than 100 pixels above or below the center of the map, the map turns by the angle that the pointer makes around that center. Nearer to the center, the map turns by 0.8 degrees for each pixel sideways: a drag to the right increases the bearing below the center and decreases it above the center. The map pitches by 0.5 degrees for each pixel up. After the drag, the map turns on with inertia. A drag with Ctrl and the right button rolls the map. The compass of `NavigationControl` turns the map by the angle around the center of the button.
 - **This library:** In both entries, the drag turns and pitches the map by the same angles as MapLibre GL JS 6.17.0. After a drag that is released while it moves, the map turns and pitches on with the inertia of MapLibre GL JS 6.21. The speed is that of the last 60 ms. The pitch goes at most 90 degrees per second and decelerates by 1000 degrees per second. The bearing goes at most 1200 degrees per second, slows with friction that halves its speed every 140 ms, and does not go on after a turn slower than 60 degrees per second. A drag with Ctrl and the right button turns and pitches the map as a drag with the right button does, and does not roll it: the map option `rollEnabled` has no effect and writes one warning for `true`. The options `rotateSpeed`, `pitchSpeed` and `aroundCenter`, an object as `dragPan` or `dragRotate`, and the options of `map.dragPan.enable(options)` and `map.dragRotate.enable(options)` have no effect. Each warns once for any object, and for a value other than the default. As in MapLibre GL JS, a drag with Ctrl and the left button pans the map while `dragRotate` is disabled. The compass of both entries turns the map by 0.4 degrees for each pixel sideways, and a drag to the right decreases the bearing: an angle around the center of the button makes the map jump when the pointer passes near that center.
-
-### Pointer events
-
-- **MapLibre GL JS:** `mousedown`, `mouseup`, `touchstart` and others, with `preventDefault()`.
-- This library does the same events. A listener that calls `preventDefault()` on `mousedown`, `touchstart`, `wheel` or `dblclick` stops the map from acting on that gesture.
 
 ### `setWorkerUrl`
 
