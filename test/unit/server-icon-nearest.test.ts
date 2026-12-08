@@ -62,3 +62,16 @@ test('the density of the render, not the name of the sheet, decides: an @2x shee
         for (const p of ps) assert.equal(p.attrs, PIXELATED, `inlineImages ${inlineImages}: not smoothed`);
     }
 });
+
+test('an upright icon that the map smooths has its edges on whole device pixels, so that the seams of its parts are sharp (#3757)', async () => {
+    for (const [what, svg, d] of [
+        ['pixelRatio 2 in a render at 1', await render({}, {pixelRatio: 2, stretch: true}), 1],
+        ['icon-size of the zoom', await render({'icon-size': ['interpolate', ['linear'], ['zoom'], 0, 1, 22, 1]}, {stretch: true}), 1],
+        ['pitch', await render({}, {pitch: 30, stretch: true}), 1],
+        ['pixelRatio 1 in a render at 2', await render({}, {highDensity: true, stretch: true}), 2],
+    ] as const) {
+        const ps = parts(svg.replace(/<use href="#sprite"( width="\d+" height="\d+")?/g, '<use href="#sprite"'));
+        assert.equal(ps.length, 9, `${what}: the icon is drawn in nine parts`);
+        for (const p of ps) assert.ok(p.box.every(v => Number.isInteger(v * d)), `${what}: the part ${p.box.join(' ')} is on whole device pixels`);
+    }
+});
