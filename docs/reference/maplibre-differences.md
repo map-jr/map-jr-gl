@@ -187,45 +187,14 @@ Without the option `pixelRatio`, the canvas follows `devicePixelRatio` up to 3 i
 
 The behavior and the hint are those of MapLibre GL JS. For a touch with one finger, `cooperativegestureprevented` fires from 150 ms after the finger touches the map, and not when a second finger has touched by then; MapLibre GL JS fires it for each movement of one finger.
 
-### The `hash` option
-
-- **MapLibre GL JS:** The camera in the fragment of the URL.
-- This library does the same, with the same format.
-
-### Tile URLs
-
-- **MapLibre GL JS:** `{z}`, `{x}`, `{y}`, `{bbox-epsg-3857}`, `{quadkey}`, `{ratio}`, `{prefix}`; the `scheme` `tms`.
-- This library does the same. `{bbox-epsg-3857}` is for WMS servers. `{ratio}` is `@2x` when the pixel ratio of the map is above 1, for every kind of source, as in MapLibre GL JS.
-
-### The `bounds` of a source
-
-- **MapLibre GL JS:** A tile outside the bounds is not requested.
-- This library does the same, for bounds in the style and in the TileJSON. Not for the bounds in the header of a PMTiles file.
-
-### MapLibre Tiles (MLT)
-
-- **MapLibre GL JS:** A `vector` source with `encoding: 'mlt'` (in the style or in its TileJSON) has MapLibre Tiles, which the decoder of the MLT project (`@maplibre/mlt`) reads. The request of each tile sends the header `Accept: application/vnd.maplibre-tile`.
-- **This library (both entries):** The same decoder reads the tiles, and they draw and answer queries as tiles of `encoding: 'mvt'` do. The decoder is the file `map-jr-gl-worker-mlt.js`, which loads only when the style has such a source. When it does not load, the map reports one error that names the file, and the tiles of that source are not drawn. As in MapLibre GL JS, the request of each tile sends the header `Accept: application/vnd.maplibre-tile`, and an `Accept` header that `transformRequest` returns replaces it. A tile that is not valid MapLibre Tiles is skipped, and the map reports one error that names the source and the other tiles are drawn. The library patches the decoder, so that a tile that declares more values than it has fails at once.
-
 ### An image source with a corner past longitude 180
 
 - **MapLibre GL JS:** A corner of `coordinates` with a longitude above 180 (or below -180) fails. The map throws an error such as `x=16, y=8, z=4 outside of bounds` and never fires `idle`.
 - **This library (both entries):** The image is drawn at the longitudes that the corners give, past the antimeridian, and the map does not throw. A page that also runs with MapLibre GL JS keeps each corner within -180 to 180, and covers an area across the antimeridian with two image sources, one on each side of it.
 
-### An image tile that the server does not have (404)
-
-- **MapLibre GL JS:** The nearest tile above it is drawn in its place.
-- This library does the same, for raster and elevation tiles.
-
 ### A vector tile that the server does not have, and the source property `sparse`
 
-- **MapLibre GL JS:** A `vector` source with `sparse: true` (in the style or in its TileJSON) draws the nearest ancestor tile in place of a tile that the server answers with 404, at most 10 levels up and not above `minzoom`. MapLibre GL JS 6.20 does this for 404 only: a response of 204 stays an empty tile there. Without `sparse`, a 404 leaves the area blank.
-- **This library (both entries):** The same: with `sparse: true`, a tile with a 404 response, or without a tile in a PMTiles archive, is built from the nearest ancestor tile that has data. As in MapLibre GL JS, the features of the ancestor are cut to the tile, and the tile is built for its own zoom, so its filters, labels, `queryRenderedFeatures` and `querySourceFeatures` are those of that zoom. The ancestor is drawn in its place until the tile is built. A 204 is an empty tile and draws nothing. A source without `sparse` leaves the area blank. A tile that expires and answers 404 on its reload is drawn from the ancestor too. MapLibre GL JS 6.20 requests the ancestors after such a reload and still draws nothing there.
-
-### An empty tile (204) and the source property `emptyResponse`
-
-- **MapLibre GL JS:** A response of HTTP 204 is an empty tile, and nothing is drawn there. Version 6.17 does not read the source property `emptyResponse`, so `"missing"` has the same result as the default `"blank"`.
-- This library does the same. The value `"missing"` writes a warning one time for each source.
+As in MapLibre GL JS, `sparse: true` draws the nearest ancestor in place of a tile that the server answers with 404. When a tile expires and answers 404 on its reload, this library draws the ancestor too, and MapLibre GL JS draws nothing there.
 
 ### A tile whose request fails
 
@@ -242,48 +211,16 @@ The behavior and the hint are those of MapLibre GL JS. For a touch with one fing
 
 ### A glyph file whose request fails
 
-- **MapLibre GL JS:** The labels draw the characters of the file with the fonts of the device, and the console has a
-  warning for each character. The map fires no `error`, and it does not request the file again until the style
-  changes (MapLibre GL JS 6.20).
-- **This library:** The labels draw the characters with the fonts of the device too. The compat entry fires no `error`,
-  as in MapLibre GL JS, and writes one warning for each file that fails, with its URL and the reason (for example
-  `HTTP 503`). The main entry (`@map-jr/map-jr-gl`) fires `error` once for each file instead.
-- In both entries, a network error or an HTTP status 5xx requests the file again in the background after 0.5 s, 1 s
-  and 2 s, and then every 15 s, up to 12 times. When one of these requests loads the file, the labels are drawn with
-  its glyphs. MapLibre GL JS does not request the file again. A status 4xx is final.
+- **MapLibre GL JS:** The labels draw the characters of the file with the fonts of the device. The map fires no `error` and does not request the file again.
+- **This library:** The labels draw the characters with the fonts of the device too. The main entry (`@map-jr/map-jr-gl`) fires `error` once for each file. In both entries, a file that fails with a network error or an HTTP status 5xx is requested again in the background, up to 12 times, and the labels then use its glyphs.
 
 ### A tile that expires
 
-- **MapLibre GL JS:** A vector, raster or elevation tile whose response has `max-age` in `Cache-Control`, or else an
-  `Expires` header, is requested again when that time has passed, while the tile is in the view. The old tile stays
-  drawn until the new one has loaded. A response that is out of date when it arrives is requested again after 1 s,
-  2 s, 4 s and so on. The map option `refreshExpiredTiles: false` turns this off.
-
-  A reload of a vector tile whose response has the same `ETag` as before (the server answered 304, not modified, which
-  the browser gives as a 200 with the cached tile) fires no `sourcedata` with `tile`, and the tile is not parsed again.
-  Every other successful reload fires one.
-
-  A failed request of an expired tile fires one `error` with `sourceId`, `source`, `tile`, `isSourceLoaded` and
-  `style`, and the tile is not requested again, so each tile is requested twice in all.
-- **This library:** The same, for vector, raster and elevation tiles of both entries. `idle` waits for each new tile,
-  as `idle` of MapLibre GL JS comes after it. GeoJSON sources, tiles of PMTiles archives and the elevation tiles that
-  contour lines are made from are not requested again.
-
-  A reload of a vector tile with the same `ETag` fires no `sourcedata` with `tile` in the compat entry, as in MapLibre
-  GL JS. The library builds such a tile again all the same.
-
-  A failed request of an expired tile keeps the old tile and is made again after 1 s, 2 s, 4 s and so on. The first
-  failure fires one `error` with `sourceId` (and `source` in the compat entry), and the failures after it fire none
-  until a request succeeds. The `error` event of the compat entry has no `tile`, `isSourceLoaded` or `style`, which
-  the event of MapLibre GL JS has.
-
-  The option `refreshExpiredTiles: false` of `@map-jr/map-jr-gl/maplibre-compat` turns this off, as in MapLibre GL JS.
-  The main entry has no such option.
+A tile is requested again when its `Cache-Control` or `Expires` header says that it is out of date, as in MapLibre GL JS. When that request fails, this library keeps the old tile and requests it again after 1 s, 2 s, 4 s and so on, and MapLibre GL JS does not request it again. The option `refreshExpiredTiles` belongs to the compat entry only.
 
 ### GeoJSON sources
 
-- **MapLibre GL JS:** `setData`, `getData`, `updateData`, the cluster methods.
-- This library does the same. `updateData` makes the new data from the old data and the changes, and then replaces the data of the source in one step. The `buffer` option sets how far past its edges a tile keeps the features, in pixels of a tile 512 pixels wide, as in MapLibre GL JS (at most 512). Without `buffer`, a tile keeps 128 pixels, as in MapLibre GL JS (the main entry `@map-jr/map-jr-gl` keeps 16). The `tolerance` option simplifies lines and polygons for each zoom level as geojson-vt does. The default is 0.375 in both entries, as in MapLibre GL JS. As in geojson-vt, a tile leaves out a line that is shorter than its tolerance and a ring whose area is under the square of its tolerance.
+Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past its edges in the compat entry, as in MapLibre GL JS, and 16 pixels in the main entry (`@map-jr/map-jr-gl`).
 
 ### `Marker` and `Popup`
 
