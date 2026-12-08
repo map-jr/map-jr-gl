@@ -163,6 +163,22 @@ export default async function controls({page, mode}) {
             dev.length === 2 && dev[0].startsWith('[map-jr-gl] E11139 layers.c.paint.circle-colour: unknown property "circle-colour".') && dev[0].endsWith('Write "circle-color".')
             && dev[1].startsWith('[map-jr-gl] E11139 layers.c.paint.circle-opacityy: unknown property "circle-opacityy".') && dev[1].endsWith('Write "circle-opacity".') && prod.length === 0, JSON.stringify(unknown));
     }
+    // The style of `new Map({style})` is checked when it loads, before `load`, as in MapLibre GL JS, and not only after a
+    // later change of the style (#3843). A listener added right after `new Map()` gets each error.
+    {
+        const atLoad = await page.evaluate(async mode => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: mode, center: [0, 0], zoom: 2, attributionControl: false, style: {version: 8, sources: {s: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}}, layers: [{id: 'l', type: 'line', source: 's', paint: {'line-width': -1}, layout: {'line-cap': 'foo'}}]}});
+            const errors = [];
+            m.on('error', e => errors.push(e.error.message));
+            await new Promise((r, j) => { m.once('load', r); setTimeout(() => j(new Error('no load within 30 s before the check "maplibre-compat: the development build checks the style of new Map({style}) when it loads"')), 30000); });
+            m.remove(); el.remove();
+            return errors;
+        }, mode);
+        check(`[${mode}] maplibre-compat: the development build checks the style of new Map({style}) when it loads, before load, with E1748 for each invalid value (#3843)`,
+            atLoad.length === 2 && atLoad[0].startsWith('[map-jr-gl] E1748 layers[0].paint.line-width: ') && atLoad[1].startsWith('[map-jr-gl] E1748 layers[0].layout.line-cap: '), JSON.stringify(atLoad));
+    }
     // `validate` of setStyle wins over the option of `new Map()` for that style, in the development build (#1748).
     if (mode === 'main') {
         const v = await page.evaluate(async () => {
