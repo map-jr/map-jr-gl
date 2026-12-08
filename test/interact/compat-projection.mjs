@@ -2,6 +2,7 @@
 // setTransformCameraUpdate. test/interact.mjs runs them in each renderer, on the page of the demo (see
 // docs/development.md).
 import {browser, check, openDemo, skip} from './setup.mjs';
+import {workerRenders} from '../launch.mjs';
 
 export default async function compatProjection({page, mode, workerCan}) {
     // The projection in the API of MapLibre GL JS (#463): getProjection() gives what the style has, setProjection()
@@ -312,8 +313,10 @@ export default async function compatProjection({page, mode, workerCan}) {
     // react-map-gl 8 gives every map a function with setTransformCameraUpdate (#210). With the worker renderer the map
     // warns only when the function changes the camera, and goes to the camera that it returns when a movement ends (#1962); on the main thread it draws the camera that the function returns,
     // as MapLibre GL JS does (#1711): no move event, and so no frame, has a latitude past the limit.
+    // A worker map that fell back to the main thread (E798, as in WebKit on Linux; NO_WORKER_WEBGL=1) draws the camera the same way (#3807).
     {
-        const hook = await page.evaluate(async renderer => {
+        const fell = mode === 'worker' && !(await workerRenders(page));
+        const hook = await page.evaluate(async ([renderer, fell]) => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
             const m = new mod.Map({container: el, renderer, center: [0, 0], zoom: 2, style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}});
@@ -322,7 +325,7 @@ export default async function compatProjection({page, mode, workerCan}) {
             try {
                 await new Promise(r => m.once('load', r));
                 const moved = () => new Promise(r => m.once('moveend', () => setTimeout(r, 50)));
-                if (renderer === 'main') {
+                if (renderer === 'main' || fell) {
                     // A controlled map that limits the latitude to 30 and the zoom to 5.
                     let maxLat = -90;
                     m.on('move', () => { maxLat = Math.max(maxLat, m.getCenter().lat); });
@@ -375,8 +378,8 @@ export default async function compatProjection({page, mode, workerCan}) {
                 out.warnings = warnings.filter(w => w.startsWith('[map-jr-gl] E210 setTransformCameraUpdate')).length;
             } finally { console.warn = warn; m.remove(); el.remove(); }
             return out;
-        }, mode).catch(e => ({error: String(e)}));
-        if (mode === 'main') check('[main] maplibre-compat: setTransformCameraUpdate draws the camera that its function returns when the camera changed, goes idle, and null removes the function (#1711, #1970)',
+        }, [mode, fell]).catch(e => ({error: String(e)}));
+        if (mode === 'main' || fell) check(`[${mode}] maplibre-compat: setTransformCameraUpdate draws the camera that its function returns when the camera changed, goes idle, and null removes the function (#1711, #1970, #3807)`,
             Math.abs(hook.applied?.lat - 30) < 1e-6 && hook.applied.zoom === 5 && hook.applied.maxLat <= 30 + 1e-9 && Math.abs(hook.cleared - 50) < 1e-6 && hook.warnings === 0 && hook.idle === true && hook.turns < 10 && hook.padded > 0 && hook.loop.ends === 1 && hook.loop.bearing === 1, JSON.stringify(hook));
         else if (!workerCan) skip('[worker] maplibre-compat: setTransformCameraUpdate warns once when its function changes the camera, not when it returns an earlier camera, and the map goes to the camera that it returns when a movement ends (#1962)', 'this browser cannot render in a worker: the map draws on the main thread');
         else check(`[${mode}] maplibre-compat: setTransformCameraUpdate warns once when its function changes the camera, not when it returns an earlier camera, and the map goes to the camera that it returns when a movement ends (#1962)`,
