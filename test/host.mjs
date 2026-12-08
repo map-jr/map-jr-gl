@@ -5734,6 +5734,55 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('a composite fill-extrusion-color and the labels: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// fill-extrusion-roof-color (the style specification 27.1, #3815): the roofs take it and the walls keep fill-extrusion-color,
+// also with an expression of the feature and during a transition from fill-extrusion-color.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const sq = (x, roof) => ({type: 'Feature', properties: {roof}, geometry: {type: 'Polygon', coordinates: [[[x, 0], [x + 0.002, 0], [x + 0.002, 0.002], [x, 0.002], [x, 0]]]}});
+            const spec = (paint, pitch) => ({style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [sq(-0.003, '#ff0000'), sq(0.001, '#00ff00')]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'g', paint: {'fill-extrusion-height': 100, 'fill-extrusion-color': '#0000ff', ...paint}}]},
+            initialView: {center: [0, 0.001], zoom: 16, pitch}, attribution: false});
+            let host;
+            const idle = () => new Promise((resolve, reject) => {
+                if (host.state.get().idle) return resolve();
+                const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
+                const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            window.roofMap = async (paint, pitch = 0) => { host?.destroy(); host = lib.createMap(el, spec(paint, pitch)); await idle(); await new Promise(r => setTimeout(r, 300)); };
+            window.roofUpdate = paint => host.update(spec(paint, 0));
+        });
+        // The colors of the screen: the middle of the left roof and of the right roof, and the count of red and of blue pixels.
+        const shot = async () => {
+            const b64 = (await page.screenshot()).toString('base64');
+            return page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+                const d = c.getImageData(0, 0, 400, 400).data, at = (x, y) => Array.from(d.slice((y * 400 + x) * 4, (y * 400 + x) * 4 + 3));
+                let red = 0, blue = 0;
+                for (let i = 0; i < d.length; i += 4) { if (d[i] > 150 && d[i + 1] < 100 && d[i + 2] < 100) red++; else if (d[i + 2] > 100 && d[i + 2] > d[i] + 40 && d[i + 2] > d[i + 1] + 40) blue++; }
+                return {left: at(60, 200), right: at(340, 200), red, blue};
+            }, b64);
+        };
+        const red = c => c[0] > 150 && c[1] < 100 && c[2] < 100, green = c => c[1] > 150 && c[0] < 100 && c[2] < 100;
+        await page.evaluate(() => window.roofMap({'fill-extrusion-roof-color': '#ff0000'}, 60));
+        const tilted = await shot();
+        await page.evaluate(() => window.roofMap({'fill-extrusion-roof-color': ['get', 'roof']}));
+        const each = await shot();
+        await page.evaluate(() => window.roofMap({}));
+        await page.evaluate(() => window.roofUpdate({'fill-extrusion-roof-color': '#ff0000', 'fill-extrusion-roof-color-transition': {duration: 3000}}));
+        await new Promise(r => setTimeout(r, 1200));
+        const mid = await shot();
+        check('fill-extrusion-roof-color: the roofs are in the roof color and the walls in fill-extrusion-color (#3815)', tilted.red > 1000 && tilted.blue > 1000, JSON.stringify(tilted));
+        check('fill-extrusion-roof-color: an expression gives each roof the color of its feature (#3815)', red(each.left) && green(each.right), JSON.stringify(each));
+        check('fill-extrusion-roof-color: a transition goes from fill-extrusion-color to the roof color (#3815)', mid.left[0] > 40 && mid.left[2] > 40, JSON.stringify(mid));
+    } catch (e) { check('fill-extrusion-roof-color: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The action and the store for Svelte, called as Svelte calls them (they do not need the Svelte package).
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});

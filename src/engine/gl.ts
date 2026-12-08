@@ -426,8 +426,8 @@ void main() {
 
     // Buildings: roofs and walls with a height in meters and a baked light level.
     extrusion: [`${VS_COMMON} ${TERRAIN_GLSL}
-layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_p; out float v_side;
-uniform mat3 u_pat; uniform float u_hf; uniform float u_pattern; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
+layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; layout(location=4) in vec4 a_roof; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_p; out float v_side;
+uniform vec4 u_roof; uniform mat3 u_pat; uniform float u_hf; uniform float u_pattern; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
 void main() {
   // The light model of MapLibre. A face is brighter when it looks at the light; a dark color is made brighter by
   // more than a light color. Walls are darker near the ground (the vertical gradient).
@@ -441,6 +441,9 @@ void main() {
   v_p = (u_pat * vec3(roof ? a_v.xy : vec2(a_ed, max(z, 0.0) * u_hf), 1.0)).xy;
   // (As in MapLibre, a translucent color is multiplied by its alpha and then drawn solid; only the opacity of the layer shows through.)
   vec4 color = mix(a_color, a_color1, u_ct.xxxy), c = u_pattern > 0.5 ? vec4(1.0, 1.0, 1.0, u_color.a) : vec4(color.rgb * u_color.rgb, color.a * u_color.a);
+  // fill-extrusion-roof-color: a roof takes the color of a_roof (for each feature, or 1) times u_roof, and keeps the opacity.
+  // (u_roof.a is 0 when the layer has no roof color, and a pattern ignores it.)
+  if (roof && u_roof.a > 0.5 && u_pattern < 0.5) c.rgb = a_roof.rgb * u_roof.rgb;
   float value = u_pattern > 0.5 ? 0.5 : dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   vec3 rgb = c.rgb + 0.03 * (1.0 - u_pattern);
   float lit = clamp(dot(normal, u_lightPos), 0.0, 1.0);
@@ -683,7 +686,7 @@ interface IconBuffers {
     seen?: number; fresh?: boolean;
 }
 interface GLBuffers {
-    type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; /** A fill with a buffer of `Batch.opacity`. */ opacity?: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature. */ stroke?: number; bufs: WebGLBuffer[];
+    type: GLBatch['type']; vao: WebGLVertexArrayObject; count: number; /** UNSIGNED_SHORT or UNSIGNED_INT. */ indexType: number; color: boolean; /** A fill with a buffer of `Batch.opacity`. */ opacity?: boolean; scalar: boolean; /** A circle with a buffer of the stroke color (1) or of the stroke width and blur (2) for each feature, an extrusion with a buffer of `Batch.roof` (1). */ stroke?: number; bufs: WebGLBuffer[];
     edgeVao?: WebGLVertexArrayObject; edgeCount?: number; /** The edges have the outline color of each feature (`Batch.edge`). */ edge?: boolean; pat?: string; /** See `Batch.dash`. */ dash?: number[]; /** See `Batch.lift`. */ lift?: boolean;
     /** A heatmap on a globe below zoom 6: each point is a grid of corners in sevenths (see `tessellate`). */ grid?: boolean;
     /** See `cellsOf` in tile.ts. */ cells?: Float32Array;
@@ -1004,6 +1007,7 @@ export class GLRenderer {
                 attr(0, b.v, 4, gl.FLOAT);
                 colors(b);
                 if (b.ed) attr(2, b.ed, 1, gl.FLOAT);
+                if (b.roof) attr(4, b.roof, 4, gl.UNSIGNED_BYTE, true);
                 attr(3, b.c, 2, gl.SHORT);
                 index(b.idx);
                 count = b.idx.length;
@@ -1033,7 +1037,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
+            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' && b.roof ? 1 : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1684,6 +1688,9 @@ export class GLRenderer {
                         gl.uniform1f(u.u_gradient, L.p.gradient.eval(zoom) === false ? 0 : 1);
                         const base = L.p.color.dd ? [1, 1, 1, 1] : L.p.color.eval(zoom);
                         gl.uniform4f(u.u_color, base[0] * base[3], base[1] * base[3], base[2] * base[3], L.p.opacity.eval(zoom));
+                        // fill-extrusion-roof-color, also while it transitions from or to fill-extrusion-color (see compileLayer).
+                        const roof = !L.roofed && !('end' in L.p.roof) ? [0, 0, 0, 0] : L.p.roof.dd ? [1, 1, 1, 1] : L.p.roof.eval(zoom);
+                        gl.uniform4f(u.u_roof, roof[0] * roof[3], roof[1] * roof[3], roof[2] * roof[3], L.roofed || 'end' in L.p.roof ? 1 : 0);
                         // fill-extrusion-pattern: nothing is drawn while the image is not available. A pattern for each
                         // feature has a batch for each image (see `patternKey`).
                         const name = L.p.pattern.dd ? '' : L.p.pattern.eval(zoom), img = name ? s.icon?.(name) : undefined;
@@ -1749,7 +1756,8 @@ export class GLRenderer {
                 // is set until the layer is drawn: nothing else sets one between two batches of a layer.)
                 if (!b.color && !ones1) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); ones1 = true; }
                 if (!b.scalar && !ones3) { gl.vertexAttrib1f(3, 1); gl.vertexAttrib1f(5, 1); ones3 = true; }
-                if (b.type === 'circle') { if (!(b.stroke! & 1) && !ones4) { gl.vertexAttrib4f(4, 1, 1, 1, 1); ones4 = true; } if (!(b.stroke! & 2) && !zero6) { gl.vertexAttrib2f(6, 0, 0); zero6 = true; } }
+                if ((b.type === 'circle' || extrude) && !(b.stroke! & 1) && !ones4) { gl.vertexAttrib4f(4, 1, 1, 1, 1); ones4 = true; }
+                if (b.type === 'circle' && !(b.stroke! & 2) && !zero6) { gl.vertexAttrib2f(6, 0, 0); zero6 = true; }
                 // A number of `Batch.feat` that the batch does not have reads 0. (A custom layer can leave another value
                 // at these locations. An attribute with a buffer does not read the value.)
                 // (The factors depend on the zoom of the tile alone in a frame: see paintT.)

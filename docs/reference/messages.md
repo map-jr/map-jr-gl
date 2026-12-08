@@ -657,6 +657,14 @@ images: a layer gives the parameter "<parameter>" to the image "<image id>", but
 queryElevation(): the style has no "raster-dem" source "<source>". Name a source of type "raster-dem".
 ```
 
+## E3814
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "<property>" has no effect, because this library does not draw roof shapes yet and the roof stays flat. Remove the property.
+```
+
 ## E11214
 
 `Error` `Both entries`
