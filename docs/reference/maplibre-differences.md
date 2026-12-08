@@ -85,7 +85,7 @@ A source URL that starts with `pmtiles://` reads a PMTiles archive. You do not n
 
 ### Changes for the server in the style
 
-`metadata["map-jr:ssr"]` on a layer changes that layer only on the server.
+`metadata["map-jr:ssr"]` on a layer changes that layer only on the server. At the root of the style, it sets defaults of the server render for all layers. See [Defaults of the style](server.md#defaults-of-the-style).
 
 ### Images in the style
 

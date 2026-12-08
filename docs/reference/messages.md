@@ -489,6 +489,34 @@ querySource(): "<option>" has an effect only in a query at a point or a position
 setAnisotropicFilterPitch(<pitch>): the pitch is not from 0 to 180. Pass degrees from 0 to 180, or null for the default (20).
 ```
 
+## E3711
+
+`Warning` `Server renderer`
+
+```text
+server render: <where> has the key <key>, which the server render does not read, so it has no effect. Did you mean "<near>"? Write one of <keys>.
+```
+
+```text
+server render: <where> has the key <key>, which the server render does not read, so it has no effect. Write one of <keys>.
+```
+
+## E13711
+
+`Warning` `Server renderer`
+
+```text
+server render: "<k>" in <where> is <x>, so the render ignores it. Write <example>.
+```
+
+## E23711
+
+`Warning` `Server renderer`
+
+```text
+server render: <where> is <wrongValue>, so the render ignores it. Write an object, for example {"precision": 2}.
+```
+
 ## E12
 
 `Warning` `Main API` `Development build only`
@@ -3092,7 +3120,7 @@ locale: <problem>. Pass an object of strings by the keys of MapLibre GL JS, such
 `Error` `Server renderer`
 
 ```text
-tileZoomOffset: <dz> is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.
+tileZoomOffset: <tileZoomOffset> is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.
 ```
 
 ## E3286

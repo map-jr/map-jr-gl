@@ -209,6 +209,12 @@ export interface SSROverrides {
      * piece is tested on its own, so a large value on a line layer leaves gaps in the roads; keep it to a few pixels there.
      */
     minSize?: number;
+    /**
+     * The step in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10, as `precision`
+     * of the render. In `overrides` it comes before the `precision` option of the render, and in `map-jr:ssr` of the layer after
+     * it. `precision` in `metadata["map-jr:ssr"]` of the style comes last.
+     */
+    precision?: number;
 }
 export const SSR_KEY = 'map-jr:ssr';
 
