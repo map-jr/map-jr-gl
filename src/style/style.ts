@@ -50,6 +50,8 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
     },
     'fill-extrusion': {
         color: ['fill-extrusion-color', 'color', '#000'],
+        // (Unset, it is the compiled fill-extrusion-color: see compileLayer.)
+        roof: ['fill-extrusion-roof-color', 'color', '#000'],
         opacity: ['fill-extrusion-opacity', 'number', 1],
         height: ['fill-extrusion-height', 'number', 0],
         base: ['fill-extrusion-base', 'number', 0],
@@ -242,6 +244,8 @@ export interface CompiledLayer {
     paint: Record<string, string>;
     /** Fill layers: the style sets `fill-outline-color` (also to a transparent color, which draws no edges). Unset, the edges take the fill color. */
     outlined?: boolean;
+    /** Fill-extrusion layers: the style sets `fill-extrusion-roof-color`. Unset, the roofs take `fill-extrusion-color`. */
+    roofed?: boolean;
     ssr?: SSROverrides;
     /** Heatmap layers: the color for each density (see colorRamp). Line layers: the colors of `line-gradient` along the line. */
     ramp?: Uint8Array;
@@ -316,6 +320,8 @@ export function compileLayer(l: LayerJSON): CompiledLayer | null {
         const [name, kind, def, values] = spec[k];
         const v = l.paint?.[name] ?? l.layout?.[name];
         // These properties of a hillshade layer take one value or a list of values, one for each light. A list is kept as it is.
+        // fill-extrusion-roof-color that the style does not set is fill-extrusion-color, so that a transition to or from it starts or ends there.
+        if (k === 'roof' && v == null) { p.roof = p.color; continue; }
         p[k] = l.type === 'hillshade' && LIGHT_PROPS.includes(k) && Array.isArray(v) ? compileProp(typeof v[0] !== 'string' || parseColor(v[0]) ? ['literal', v] : v, 'string', def) : compileProp(v, kind, def, values);
     }
     // A server-only extra filter is compiled separately, so it can be an expression even when the layer's own filter is legacy syntax.
@@ -346,6 +352,7 @@ export function compileLayer(l: LayerJSON): CompiledLayer | null {
         visible: (Array.isArray(l.layout?.visibility) ? compileProp(l.layout.visibility, 'string', 'visible').eval(0) : l.layout?.visibility) !== 'none', keep: l.keep, filter: own && extra ? c => own(c) && extra(c) : own ?? extra, p,
         paint: Object.fromEntries(Object.entries(l.paint ?? {}).map(([k, v]) => [k, JSON.stringify(v)])),
         outlined: l.type === 'fill' && l.paint?.['fill-outline-color'] != null,
+        roofed: l.type === 'fill-extrusion' && l.paint?.['fill-extrusion-roof-color'] != null,
     };
 }
 
