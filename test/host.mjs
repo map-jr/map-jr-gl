@@ -2123,6 +2123,23 @@ for (const renderer of renderers) {
             unknownProps.length === 2 && unknownProps[0].startsWith('[map-jr-gl] E1139 the circle layer "p-circle", paint property "circle-colour":') && unknownProps[0].endsWith('Write "circle-color".')
             && unknownProps[1].startsWith('[map-jr-gl] E1139 the line layer "p-line", layout property "line-capp":') && unknownProps[1].endsWith('Write "line-cap".'), JSON.stringify(unknownProps));
 
+        // 3d'. A value that the style specification does not allow warns once in the development build, with the id of the layer (#3830).
+        const badValues = await page.evaluate(async renderer => {
+            const t = window.t, el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:200px;height:150px'}));
+            const said = [], warn = console.warn;
+            console.warn = (...a) => { said.push(String(a[0])); warn(...a); };
+            const spec = {style: t.style, initialView: {center: [-74.0065, 40.7085], zoom: 13}, renderer, attribution: false, data: {p: {type: 'Point', coordinates: [-74.0065, 40.7085]}},
+                layers: [{id: 'p-line', type: 'line', source: 'p', paint: {'line-width': -1}, layout: {'line-cap': 'foo'}}]};
+            const host = t.lib.createMap(el, spec);
+            await t.idle(host);
+            host.update({...spec, layers: spec.layers.map(l => ({...l}))});
+            await new Promise(r => setTimeout(r, 300));
+            console.warn = warn; host.destroy(); el.remove();
+            return said.filter(w => w.includes('E3830'));
+        }, renderer);
+        check(`[${renderer}] a line-width of -1 and an unknown line-cap in the description warn once each in the development build (#3830)`,
+            badValues.length === 2 && badValues[0].startsWith('[map-jr-gl] E3830 the layer "p-line", paint.line-width: ') && badValues[1].startsWith('[map-jr-gl] E3830 the layer "p-line", layout.line-cap: '), JSON.stringify(badValues));
+
         // 3d. A layer that an update() adds as an edit is checked at the update() call, before the map is next idle: its
         // unknown property (#1139) and its zoom curve (#1087) warn then, once each (#1684).
         const editChecked = await page.evaluate(async renderer => {
