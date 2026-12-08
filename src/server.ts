@@ -825,19 +825,26 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // tiles meet edge to edge in a flat view (svg.ts). Elsewhere the server draws the tiles into one image of the view, as
         // for a hillshade (#3637), when each tile decodes; a tile that does not leaves the layer to the SVG.
         const warp = src.type === 'raster' && (tr.pitch || tr.heightAt || tr.globeness || list.some(it => it.matrix[1] || it.matrix[2]));
-        // (Most PNG tiles are RGBA without a pixel of alpha: the first tile whose header allows alpha is decoded, and when it has
-        // none, the layer is drawn as opaque. Decoding each tile took twice the time of the render; #3727.)
-        const first = warp ? list.find(it => (it.tile as TileImage).alpha) : undefined;
+        // (Most PNG tiles are RGBA without a pixel of alpha: the tiles whose header allows alpha are decoded one after the other until one
+        // has a pixel of alpha, and when none has, the layer is drawn as opaque. Decoding each tile took twice the time of the render, #3727.
+        // A tile that does not decode leaves the layer to the SVG, with the lines of #3731 where its tiles overlap: `decodeImage` reads it.)
         const decode = async (t: TileImage) => builder.decodeImage!(tileBytes.get(t) ?? Uint8Array.from(atob(t.href.slice(t.href.indexOf(',') + 1)), c => c.charCodeAt(0)));
-        const one = first && await Promise.resolve(decode(first.tile as TileImage)).catch(() => undefined);
-        if (first && !(one && one.data.some((v, i) => (i & 3) === 3 && v < 255))) for (const it of list) delete (it.tile as TileImage).alpha;
-        else if (first) {
+        const decoded = new Map<TileImage, Awaited<ReturnType<typeof decode>>>();
+        let translucent = false;
+        if (warp) for (const t of new Set(list.map(it => it.tile as TileImage).filter(t => t.alpha))) {
+            const px = await Promise.resolve(decode(t)).catch(() => undefined);
+            if (!px) break;
+            decoded.set(t, px);
+            if (translucent = px.data.some((v, i) => (i & 3) === 3 && v < 255)) break;
+        }
+        if (warp && !translucent) for (const it of list) delete (it.tile as TileImage).alpha;
+        else if (warp) {
             const k = o.highDensity ? 2 : 1, w = Math.round(tr.width * k), h = Math.round(tr.height * k), seen = warpParts(tr, list, w, h), [x0, y0, x1, y1] = seen.rect;
-            const decoded = await Promise.all(list.map(it => it.tile === first.tile ? one! : decode(it.tile as TileImage))).catch(() => undefined);
-            if (decoded) for (const nearest of [false, true]) {
+            const all = await Promise.all(list.map(it => decoded.get(it.tile as TileImage) ?? decode(it.tile as TileImage))).catch(() => undefined);
+            if (all) for (const nearest of [false, true]) {
                 const on = layers.filter(l => l.source === source && l.type === 'raster' && ((l.p.resampling?.eval(tr.zoom) ?? l.p.rasterResampling?.eval(tr.zoom)) === 'nearest') === nearest);
                 if (!on.length || x1 <= x0) continue;
-                const px = warpView(tr, list.map((it, n) => ({...it, tile: {...decoded[n], data: decoded[n].data as Uint8Array, cover: [0, 0, 1, 1] as [number, number, number, number]}})), list, w, seen.rect, nearest);
+                const px = warpView(tr, list.map((it, n) => ({...it, tile: {...all[n], data: all[n].data as Uint8Array, cover: [0, 0, 1, 1] as [number, number, number, number]}})), list, w, seen.rect, nearest);
                 const view = {href: base64(await encodePNG(x1 - x0, y1 - y0, px), 'image/png'), rect: [x0 / k, y0 / k, (x1 - x0) / k, (y1 - y0) / k]};
                 for (const L of on) views.set(L.id, view);
             }

@@ -72,6 +72,16 @@ hole in the first view until the map draws, and the render gives no warning. The
 tile there. Set `inlineImages: true`, or serve the tiles from a PMTiles archive, to get the same fallback in the first
 view.
 
+A `raster` layer whose tiles have alpha, in a turned or tilted view, on 3D terrain and on the globe, is drawn as one image of the
+view that the server makes from the pixels of its tiles, so that the tiles meet without a dark line where they overlap. Two kinds of
+tile keep those dark lines:
+
+- A tile that the SVG links (without `inlineImages`). The server does not request it, so the render cannot know that it has alpha.
+- A tile that the built-in decoder cannot read, such as a palette PNG with `tRNS` or a lossy WebP. The built-in decoder reads 8-bit
+  RGB(A) PNG and lossless WebP. The layer is drawn in cells unless `decodeImage` decodes the tile.
+
+Set `inlineImages: true` and `decodeImage` for such a layer.
+
 The promise also rejects in these cases:
 
 - A [limit for requests](#limits-for-requests) is reached, or the value of a limit is not valid.
