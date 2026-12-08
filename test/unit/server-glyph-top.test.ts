@@ -64,3 +64,23 @@ test('the middle of a font stack is the median over all its glyph files, whichev
     assert.deepEqual(await ys(first('/12288-'), 'あ一'), noto);
     assert.deepEqual(await ys(first('/19968-'), 'あ一'), noto);
 });
+
+/** The `y` and the content of each horizontal label of `text` (its <text> element), with the glyph file `file`. */
+async function horizontal(file: Uint8Array, text: string) {
+    const fetch = (async () => new Response(file)) as typeof globalThis.fetch, s = style(text);
+    delete (s.layers[0].layout as Record<string, unknown>)['text-writing-mode'];
+    const {svg} = await renderToSVG({style: s, center: [0, 0], zoom: 2, width: 200, height: 200, fetch});
+    return [...svg.matchAll(/<text x="[\d.]+" y="([\d.-]+)"[^>]*>(.*?)<\/text>/g)].map(m => [Number(m[1]), m[2]]);
+}
+
+test('a horizontal kana is drawn by the middle of the ink of its glyph file, and a Latin letter after it is not (#3762)', async () => {
+    // A glyph file whose kana have the middle of ink -18 px at 24 px keeps the place of the browser's font. "a" and "b" have no
+    // glyph in the file, so the map draws them with the font of the browser, as the server does.
+    const label = async (top: number, height: number) => (await horizontal(glyphFile(top, height), 'aあいb'))[0];
+    const keep = await label(-8, 20);
+    assert.deepEqual(keep, [keep[0], 'aあいb']);
+    // Noto Sans CJK (-19) is 1 px lower, a middle of -15 is 3 px higher, and one of -22 is 4 px lower.
+    assert.deepEqual(await label(-9, 20), [keep[0], 'a<tspan dy="1">あい</tspan><tspan dy="-1">b</tspan>']);
+    assert.deepEqual(await label(-6, 18), [keep[0], 'a<tspan dy="-3">あい</tspan><tspan dy="3">b</tspan>']);
+    assert.deepEqual(await label(-12, 20), [keep[0], 'a<tspan dy="4">あい</tspan><tspan dy="-4">b</tspan>']);
+});

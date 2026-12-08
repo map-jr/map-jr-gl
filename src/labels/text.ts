@@ -56,7 +56,8 @@ export interface ShapedLine {
     exact?: boolean;
     /**
      * For each glyph of the line, how far (at EM) the map draws it below where a CJK font of the browser draws it, when its
-     * glyph file places CJK glyphs otherwise (`EstimateShaper.drop`; #3674). Absent when no glyph of the line has a distance.
+     * glyph file places CJK glyphs otherwise (`EstimateShaper.drop`; #3674, and #3762 in a horizontal line). Absent when no glyph
+     * of the line has a distance.
      */
     drops?: number[];
 }
@@ -482,7 +483,7 @@ function arabicAdvance(chars: string[], i: number): number | undefined {
 export class EstimateShaper extends BaseShaper {
     /** The advance (at EM) of a character in the glyph file of its font, when the server has that file (#3689). */
     exact(_ch: string, _font: string): number | undefined { return undefined; }
-    /** How far (at EM) the map draws an upright CJK character of a glyph file below the place of a CJK font of the browser (#3674). */
+    /** How far (at EM) the map draws a CJK character of a glyph file below the place of a CJK font of the browser (#3674, #3762). */
     drop(_ch: string, _font: string) { return 0; }
     protected line(text: string, font: string, spacing: number, rtl?: boolean): ShapedLine {
         // The map draws a line that the browser must shape with the canvas, not with the glyph files (see `GlyphAtlas`).

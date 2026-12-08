@@ -60,8 +60,8 @@ The reasons for the differences are these:
 - The render cannot draw the view as the style describes it without the style, a source or the sprite.
 - An image of `images` is one icon, and the map loads it in the browser. An image source that the server does not
   have is left out, so that one missing picture does not stop the first view.
-- A glyph file changes the widths of the labels, and the height of the upright CJK characters of a vertical label. The
-  server estimates the widths of its characters.
+- A glyph file changes the widths of the labels and the height of their CJK characters. The server estimates the widths
+  of its characters.
 - Where an elevation tile fails, the ground takes its heights from the tile of the level above that loads, down to the
   `minzoom` of the source, and else it is at sea level, as in the map (see [3D terrain](#3d-terrain)).
 
@@ -273,8 +273,10 @@ The labels name their font family in the SVG (`font-family`). The server loads n
 widths of the glyph files of the style (`glyphs`), which the map draws with, and with an estimate of the widths where it has no
 glyph file. The fonts come from `font-faces` of the style and from `fonts` of the options, as in the map.
 
-In a vertical label (`text-writing-mode`), the server moves each upright CJK character of a glyph file, punctuation included,
-up or down by the height at which the font of that file places its kana and ideographs, as the map draws it.
+The server moves each character of a glyph file that stands upright in a vertical label (CJK characters and Hangul,
+punctuation included) up or down by the height at which the font of that file places its kana and ideographs, as the map
+draws it. This holds in a vertical label (`text-writing-mode`) and in a horizontal line of a point label. A label along a line
+(`symbol-placement` of `line` or `line-center`) keeps the place of the font of the browser.
 
 | Entry | What it does with a web font |
 |---|---|

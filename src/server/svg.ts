@@ -793,18 +793,20 @@ export function svgParts(s: SVGScene): SVGParts {
                 const span = (at: string, text: string) => at ? `<tspan${at}>${escapeXML(text)}</tspan>` : escapeXML(text);
                 // The text of a line, with a <tspan> for each run of glyphs that share a section style. (`keep` keeps every
                 // character, for a label along a line, whose characters each have a place.)
+                // A CJK glyph of a glyph file whose font places its ideographs otherwise than the font of the browser on the baseline
+                // moves down by its `drops` with a `dy` at the start of its run, as the map draws it by `top` of the file (#3762).
                 const sections = (line: ShapedLine, keep?: boolean) => {
-                    const gs = rich(line);
-                    if (!gs) return escapeXML(keep ? line.chars.join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
-                    let out = '', run = '', cur = '';
+                    const gs = rich(line), drops = keep ? undefined : line.drops;
+                    if (!gs && !drops) return escapeXML(keep ? line.chars.join('') : line.text.replace(/[\uE000-\uF8FF]/g, ''));
+                    let out = '', run = '', cur = '', open = '', moved = 0;
                     line.chars.forEach((ch, j) => {
-                        const g = gs[j];
-                        if (!keep && (g.image || /[\uE000-\uF8FF]/.test(ch))) return;
-                        const at = look(g);
-                        if (at !== cur) { out += span(cur, run); cur = at; run = ''; }
+                        const g = gs?.[j];
+                        if (!keep && (g?.image || /[\uE000-\uF8FF]/.test(ch))) return;
+                        const at = g ? look(g) : '', d = (drops?.[j] ?? 0) * k * (g?.scale ?? 1);
+                        if (at !== cur || d !== moved) { out += span(open, run); open = (cur = at) + (d !== moved ? ` dy="${num(d - moved)}"` : ''); moved = d; run = ''; }
                         run += ch;
                     });
-                    return out + span(cur, run);
+                    return out + span(open, run);
                 };
                 const halo = src.haloWidth > 0 && src.halo[3] > 0
                     ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
