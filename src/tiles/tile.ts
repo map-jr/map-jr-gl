@@ -214,6 +214,8 @@ export interface TileImage {
     href: string;
     /** The place (x, y) and the size (width, height) of the image, in tiles: the server's hillshade reaches past the tile (#3210). */
     cover?: [number, number, number, number];
+    /** The server's raster tile has pixels with alpha (#3633): its pixels when they were decoded, or else true. */
+    alpha?: true | {width: number; height: number; data: Uint8Array | Uint8ClampedArray};
 }
 
 function pushColor(out: number[], c: RGBA, alpha: number) {
