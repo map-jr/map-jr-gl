@@ -3426,7 +3426,10 @@ for (const renderer of renderers) {
         check(`[${renderer}] a draggable overlay: a click is a click, a drag after a move calls onDragStart, onDrag and onDragEnd with [lng, lat], the map does not pan, and the same lngLat keeps the dropped place; defaultPin() is the pin of Marker`,
             dClick === 'click' && dEarly === 0 && dragged.seq === 'start 2 drags' && dragged.endOk && !dragged.panned && dragged.keptOk && dragged.fill === 'rgb(200, 0, 0)', JSON.stringify({dClick, dEarly, dragged}));
         // `interactive` (#213): update() turns the gestures off and on again, and the grab cursor class follows.
-        const dragMoved = async () => { const c = () => page.evaluate(() => window.t.host.state.get().view.center); const [x, y] = await c(); await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.mouse.up(); await page.waitForTimeout(400); const [x2, y2] = await c(); return Math.abs(x2 - x) + Math.abs(y2 - y) > 1e-6; };
+        // (A drag that starts while the map still moves, from the wheel or the inertia of the drag before, is not a drag: each
+        // gesture waits until the map has stopped; #3809.)
+        const stopped = () => page.waitForFunction(() => !window.t.host.state.get().moving, null, {timeout: 10000});
+        const dragMoved = async () => { await stopped(); const c = () => page.evaluate(() => window.t.host.state.get().view.center); const [x, y] = await c(); await page.mouse.move(450, 300); await page.mouse.down(); await page.mouse.move(600, 400, {steps: 8}); await page.mouse.up(); await page.waitForTimeout(400); const [x2, y2] = await c(); return Math.abs(x2 - x) + Math.abs(y2 - y) > 1e-6; };
         const grab = () => page.evaluate(() => document.querySelector('#host canvas').classList.contains('map-jr-interactive'));
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, interactive: false}); });
         const liveOff = {moved: await dragMoved(), grab: await grab()};
@@ -3436,7 +3439,7 @@ for (const renderer of renderers) {
             !liveOff.moved && !liveOff.grab && liveOn.moved && liveOn.grab, JSON.stringify({liveOff, liveOn}));
         // `interactive` as an object (#2412): a key that is `false` turns that gesture off, a missing key is on.
         const viewBefore = await page.evaluate(() => window.t.host.state.get().view);
-        const wheelZoomed = async () => { const z = await page.evaluate(() => window.t.host.state.get().view.zoom); await page.mouse.move(450, 300); await page.mouse.wheel(0, -300); await page.waitForTimeout(900); return Math.abs(await page.evaluate(() => window.t.host.state.get().view.zoom) - z) > 0.05; };
+        const wheelZoomed = async () => { await stopped(); const z = await page.evaluate(() => window.t.host.state.get().view.zoom); await page.mouse.move(450, 300); await page.mouse.wheel(0, -300); await page.waitForTimeout(900); return Math.abs(await page.evaluate(() => window.t.host.state.get().view.zoom) - z) > 0.05; };
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, interactive: {scrollZoom: false}}); });
         const noWheel = {moved: await dragMoved(), zoomed: await wheelZoomed(), grab: await grab()};
         await page.evaluate(() => { const t = window.t; t.host.update(t.spec = {...t.spec, interactive: {dragPan: false}}); });
@@ -6280,11 +6283,12 @@ for (const renderer of renderers) {
             if (kind === 'touch') await touch('touchStart', box.x, box.y); else { await page.mouse.move(box.x, box.y); await page.mouse.down(); }
             // 500 pixels to the left, downwards in a shallow arc, as a hand moves a mouse.
             // (With 5 moves, each move waits for a frame: 5 moves in one frame turn the map by 200 degrees between two
-            // recorded frames, and a step over 180 degrees reads as a step back. Playwright's WebKit sends them in one frame, #779.)
+            // recorded frames, and a step over 180 degrees reads as a step back. Playwright's WebKit sends them in one frame, #779.
+            // With 25 moves, a frame is awaited after every 10 moves: all 25 in one frame turn the map by 200 degrees; #3808.)
             for (let i = 1; i <= moves; i++) {
                 const x = box.x - 500 * i / moves, y = box.y + 200 * (i / moves) ** 2;
                 if (kind === 'touch') await touch('touchMove', x, y); else await page.mouse.move(x, y);
-                if (moves === 5) await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+                if (moves === 5 || (moves === 25 && i % 10 === 0)) await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
             }
             if (kind === 'touch') await touch('touchEnd'); else await page.mouse.up();
             await page.waitForTimeout(400);

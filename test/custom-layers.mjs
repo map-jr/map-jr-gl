@@ -2,8 +2,10 @@
 // with a GPU (Chromium with a window). `page` is a page of the demo server.
 
 /** Runs the page part and reports each check with `check(name, ok, detail)`. */
-export async function checkCustomLayers(page, check, label = '[main]') {
-    const r = await page.evaluate(run);
+export async function checkCustomLayers(page, check, label = '[main]', {workerCan = true, skip} = {}) {
+    // (`workerCan` is false in a browser whose worker cannot make a WebGL context: a map that asks for the worker renderer
+    // draws on the main thread from the start, so no move to the main thread happens and #1993 has nothing to test; #3806.)
+    const r = await page.evaluate(run, workerCan);
     // (The values of MercatorCoordinate are those of MapLibre GL JS 6.17 for the same calls.)
     const near = (a, b, d = 1e-9) => Math.abs(a - b) <= d * Math.max(1, Math.abs(b));
     check(`${label} maplibre-compat: a custom layer between two style layers draws in its place, with the matrix of MapLibre GL JS (flat, and with bearing and pitch)`,
@@ -25,7 +27,9 @@ export async function checkCustomLayers(page, check, label = '[main]') {
             && w.camera === '2,1,10' && w.image && w.state && w.sky && w.marker && w.moves > 0 && w.notLoaded === 0), JSON.stringify(r.worker));
     check(`${label} maplibre-compat: the first idle after addLayer of a custom layer that moves the map to the main thread follows a frame that drew the layer (#2134)`,
         r.firstIdle.atIdle > 0 && r.firstIdle.renderer === 'main', JSON.stringify(r.firstIdle));
-    check(`${label} maplibre-compat: a context lost before the first frame after the move to the main thread for a custom layer restarts the map once more, and it draws (#1993)`,
+    const retryName = `${label} maplibre-compat: a context lost before the first frame after the move to the main thread for a custom layer restarts the map once more, and it draws (#1993)`;
+    if (!workerCan) skip(retryName, 'this browser cannot render in a worker: no move to the main thread happens');
+    else check(retryName,
         !r.retry.errors.length && r.retry.events === 'webglcontextlost,webglcontextrestored' && r.retry.renderer === 'main' && r.retry.renders > 0, JSON.stringify(r.retry));
     check(`${label} maplibre-compat: a query of rendered features that the worker engine has not answered when a custom layer moves the map to the main thread gets the features from the new engine (#1998)`,
         !r.pendingQuery.error && r.pendingQuery.ids === 'top' && r.pendingQuery.renderer === 'main' && !r.pendingQuery.errors.length, JSON.stringify(r.pendingQuery));
@@ -36,7 +40,7 @@ export async function checkCustomLayers(page, check, label = '[main]') {
 }
 
 /** In the page. A white background, the custom layer with a red square, and a blue fill over the east part of the square. */
-async function run() {
+async function run(workerCan) {
     const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
     const wait = ms => new Promise(r => setTimeout(r, ms));
     const square = [[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]];
@@ -212,7 +216,7 @@ async function run() {
     }
     // #1993: the move for a custom layer is not a lost context, so it does not use up the one restart after a loss.
     // (The context of the new canvas is lost at once, before the engine on this thread draws its first frame.)
-    {
+    if (workerCan) {
         const w = make('worker'), errors = [], events = [];
         w.on('error', e => errors.push(e.error.message));
         for (const type of ['webglcontextlost', 'webglcontextrestored']) w.on(type, () => events.push(type));
