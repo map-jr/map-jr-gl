@@ -293,7 +293,7 @@ export interface MapJrSSROptions {
     maxTiles?: number;
     /** Whether raster tiles and the images of `image` sources are embedded as data URIs, as `inlineImages` of `renderFirstView`. @default false */
     inlineImages?: boolean;
-    /** A function that decodes elevation tiles, and raster tiles with alpha in a warped view, of another format than PNG and lossless WebP, as `decodeImage` of `renderToSVG`. */
+    /** A function that decodes elevation tiles, raster tiles with alpha in a warped view and the size of an `image` source, of another format than PNG and lossless WebP, as `decodeImage` of `renderToSVG`. */
     decodeImage?: ImageDecoder;
     /** A function that returns an SVG icon for an image name that the sprite does not have, as `resolveImage` of `renderToSVG`. */
     resolveImage?: (name: string) => {svg: string; width: number; height: number} | undefined;
