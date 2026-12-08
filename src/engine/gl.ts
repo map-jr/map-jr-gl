@@ -1987,6 +1987,22 @@ export class GLRenderer {
     /** Gives the memory of the GPU back at once. Without this, a map that was removed keeps it until the browser collects the context. */
     destroy() { if (!this.gl.isContextLost()) this.gl.getExtension(LOSE_CONTEXT)?.loseContext(); }
 
+    /** A fence after each frame, with its time, until the GPU has finished the frame (see `gpuBehind`). */
+    private fences: [WebGLSync, number][] = [];
+    /**
+     * The GPU has not finished the frame before the last one. The contexts of a page share one queue of the GPU, and on a
+     * slow GPU (software WebGL under load) a map that moves made that queue longer with each frame: the context of the
+     * next map waited for seconds (#3612). A fence older than 3 s counts as finished, so that a fence that a browser
+     * does not signal cannot stop the map.
+     */
+    gpuBehind() {
+        const gl = this.gl, f = this.fences, now = performance.now();
+        while (f.length && (gl.isContextLost() || now - f[0][1] > 3000 || gl.getSyncParameter(f[0][0], gl.SYNC_STATUS) === gl.SIGNALED)) gl.deleteSync(f.shift()![0]);
+        return f.length > 1;
+    }
+    /** Puts a fence after the commands of a frame. (The flush sends it: a frame that shows nothing new is not sent otherwise.) */
+    framed() { const s = this.gl.fenceSync(this.gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (s) this.fences.push([s, performance.now()]), this.gl.flush(); }
+
     private drapeWaits = new Map<string, number>();
     private gap = 33;
     private drapedAt = 0;

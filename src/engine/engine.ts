@@ -1470,7 +1470,19 @@ export class Engine {
         this.scheduled = true;
         // (A resize draws its frame at once. When nothing has asked for a frame since that frame started, the frame
         // that was asked for before it would draw the same picture a second time.)
-        raf(t => { this.scheduled = false; this.idleSend?.(); if (this.wants !== this.served) this.frame(t); });
+        raf(t => this.next(t));
+    }
+    /**
+     * The animation frame that `repaint` asked for. While the GPU is two frames behind, the frame waits for the next
+     * animation frame, and the engine answers a `ping` (it still takes messages and has its context; #3612).
+     */
+    private next(t: number) {
+        this.idleSend?.();
+        if (this.wants === this.served) return void (this.scheduled = false);
+        if (this.renderer.gpuBehind()) { this.pong(); raf(t => this.next(t)); return; }
+        this.scheduled = false;
+        this.frame(t);
+        this.renderer.framed();
     }
     /** The `idle` of the last frame, waiting for the next animation frame of the worker (see `frame`). */
     private idleSend?: () => void;

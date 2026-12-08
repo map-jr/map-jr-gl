@@ -493,6 +493,34 @@ export default async function raster({page, mode}) {
         await page.unroute('**/tiles/11/**', count);
         check(`[${mode}] a map that keeps moving from the start still requests its overview tiles`, asked > 0 && idles === 0, `requests=${asked}, idle events=${idles}`);
     }
+    // A map that moves draws no frame while the GPU is two frames behind (#3612). On software WebGL under load, the
+    // rotating map above made the queue of the GPU longer with each frame, and the context of the next map waited 10 to
+    // 22 s for it, so that the watchdog moved that map to the main thread. Here a hook on `getSyncParameter` says that
+    // no fence has signaled: the map draws at most two frames, and draws again once the fences signal. (The hook is on
+    // the page's WebGL, so the check runs with the main renderer; the worker runs the same engine.)
+    if (mode === 'main') {
+        const r = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
+            const m = new mod.Map({container: el, renderer: 'main', attributionControl: false, center: [0, 0], zoom: 1,
+                style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#808080'}}]}});
+            await new Promise(r => { m.once('idle', r); setTimeout(r, 15000); });
+            const proto = WebGL2RenderingContext.prototype, original = proto.getSyncParameter;
+            let renders = 0;
+            m.on('render', () => renders++);
+            proto.getSyncParameter = function (sync, name) { return name === this.SYNC_STATUS ? this.UNSIGNALED : original.call(this, sync, name); };
+            try {
+                m.easeTo({bearing: 170, duration: 60000, easing: t => t});
+                await new Promise(r => setTimeout(r, 1500));
+            } finally { proto.getSyncParameter = original; }
+            const held = renders;
+            for (let i = 0; i < 100 && renders < held + 5; i++) await new Promise(r => setTimeout(r, 50));
+            m.remove(); el.remove();
+            return {held, after: renders - held};
+        });
+        check(`[${mode}] a map that moves draws no frame while the GPU is two frames behind, and draws again when the GPU catches up (#3612)`,
+            r.held >= 1 && r.held <= 2 && r.after >= 5, JSON.stringify(r));
+    }
     // After the first idle, a move to another overview tile requests that tile while the tiles of the view are still on
     // their way, so that the new area shows blurry map and not the background (#360).
     {

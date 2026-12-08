@@ -8,7 +8,7 @@ import {Engine} from '../../src/engine/engine.ts';
 
 const engine = () => {
     const skips: boolean[] = [];
-    const e = Object.assign(Object.create(Engine.prototype), {scheduled: false, skipPreFrame: false, frame(this: {skipPreFrame: boolean}) { skips.push(this.skipPreFrame); }});
+    const e = Object.assign(Object.create(Engine.prototype), {scheduled: false, skipPreFrame: false, renderer: {gpuBehind: () => false, framed() {}}, frame(this: {skipPreFrame: boolean}) { skips.push(this.skipPreFrame); }});
     return {e, skips};
 };
 // (Without `requestAnimationFrame`, the engine plans a frame with a timer of 16 ms.)
