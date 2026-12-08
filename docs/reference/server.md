@@ -336,9 +336,12 @@ These lines keep the width of the font of the page:
 `renderToSVG` and `renderToImage` write no `textLength`.
 
 A label in a font of other widths is drawn wider or narrower than the server computed, and so are the `icon-text-fit`
-boxes around it. The map measures each label at 24 px and scales it to its size. San Francisco, the font of
-`system-ui` on macOS, is wider at a small size than at 24 px. So in the first view, the browser draws a label of
-`system-ui` at 16 px about 5% wider than the map draws it, and a label at 12 px about 9% wider.
+boxes around it.
+
+The map measures and draws each label at 24 px and scales it to its size, and the server render does the same: each
+`<text>` has `font-size="24"` and a `transform` that scales it to the size of the label. A font whose width changes with
+the size, such as San Francisco (the font of `system-ui` on macOS), therefore has the same width in the first view as in the
+map. (Drawn at 12 px, San Francisco is about 9% wider than at 24 px scaled to 12 px.)
 
 A relative URL in `fonts` is left out: write an absolute URL. The first view keeps `http:`, `https:` and `data:` URLs only, and an `http:` or `https:` URL only when its host is in `allowHosts`
 (the server does not load the font). It writes at most 64 rules, leaves out the other fonts and warns once (E3206).

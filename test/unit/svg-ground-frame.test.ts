@@ -13,6 +13,7 @@ test('renderToSVG draws text and icons with their ground frame', () => {
     const label = {x: 20, y: 10, angle: 0, frame, size: 16, shaped, src, icon, key: 'k', layer: 'l', tile: 't', ax: 20, ay: 10, depth: 1, opacity: 1};
     const sprite = {image: 'data:image/png;base64,', width: 8, height: 8, icons: {dot: {}}};
     const svg = renderSVG({tr, layers: [], items: new Map(), labels: [label as any], sprite: sprite as any, fontFamily: 'sans-serif'});
-    const m = svg.match(/transform="matrix\(1 0 0 0\.5 0 5\)"/g) ?? [];
+    // (The text has the scale from 24 px to its size after the frame, #3691.)
+    const m = svg.match(/transform="matrix\(1 0 0 0\.5 0 5\)( matrix\(0\.6667 0 0 0\.6667 [^)]*\))?"/g) ?? [];
     assert.equal(m.length, 2, 'the text and the icon carry the frame about their centre: ' + svg);
 });

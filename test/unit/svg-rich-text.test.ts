@@ -20,13 +20,13 @@ test('each section of a format label is a tspan with its own size and color', ()
     const svg = draw(['format', 'Big', {'font-scale': 2, 'text-color': '#ff0000'}, ' small', {'font-scale': 1, 'text-color': '#0000ff'}]);
     const spans = [...svg.matchAll(/<tspan([^>]*)>([^<]*)<\/tspan>/g)];
     assert.equal(spans.length, 2, svg);
-    assert.match(spans[0][1], /font-size="32"/); assert.match(spans[0][1], /fill="#ff0000"/); assert.equal(spans[0][2], 'Big');
-    assert.match(spans[1][1], /font-size="16"/); assert.match(spans[1][1], /fill="#0000ff"/); assert.equal(spans[1][2], ' small');
+    assert.match(spans[0][1], /font-size="48"/); assert.match(spans[0][1], /fill="#ff0000"/); assert.equal(spans[0][2], 'Big');
+    assert.match(spans[1][1], /font-size="24"/); assert.match(spans[1][1], /fill="#0000ff"/); assert.equal(spans[1][2], ' small');
 });
 
 test('the font of a section is mapped as the font of the layer, and the text is escaped', () => {
     const svg = draw(['format', 'a<b', {'text-font': ['literal', ['Arial Bold']]}, '&c', {'text-color': '#00ff00'}]);
-    assert.match(svg, /<tspan font-size="16" font-family="[^"]*Arial[^"]*"[^>]*>a&#60;b<\/tspan>/);
+    assert.match(svg, /<tspan font-size="24" font-family="[^"]*Arial[^"]*"[^>]*>a&#60;b<\/tspan>/);
     assert.match(svg, />&#38;c<\/tspan>/);
 });
 
@@ -49,21 +49,21 @@ const curve = (shaped: any) => ({curve: shaped.lines[0].chars.flatMap((_: string
 
 test('a label along a line has the color and size of each section', () => {
     const svg = drawAs(red, curve);
-    assert.match(svg, /<tspan font-size="32" fill="#ff0000">ab<\/tspan><tspan font-size="16">cd<\/tspan>/, svg);
-    assert.match(svg, /x="100 110 120 130"/);
+    assert.match(svg, /<tspan font-size="48" fill="#ff0000">ab<\/tspan><tspan font-size="24">cd<\/tspan>/, svg);
+    assert.match(svg, /x="100 115 130 145"/);
 });
 
 test('a label along a line on a tilted map has the color and size of each section', () => {
     const svg = drawAs(red, shaped => ({...curve(shaped), ground: shaped.lines[0].chars.flatMap(() => [1, 0, 1])}));
-    assert.equal([...svg.matchAll(/<tspan font-size="32" fill="#ff0000">[ab]<\/tspan>/g)].length, 2, svg);
-    assert.equal([...svg.matchAll(/<tspan font-size="16">[cd]<\/tspan>/g)].length, 2, svg);
+    assert.equal([...svg.matchAll(/<tspan font-size="48" fill="#ff0000">[ab]<\/tspan>/g)].length, 2, svg);
+    assert.equal([...svg.matchAll(/<tspan font-size="24">[cd]<\/tspan>/g)].length, 2, svg);
 });
 
 test('a vertical label has the color and size of each section', async () => {
     await loadColumns();
     const svg = drawAs(['format', '地図', {'text-color': '#ff0000', 'font-scale': 2}, '東京', {}], () => ({}), true);
     // (Each upright glyph of a column is a <text> of its own, #3474.)
-    for (const ch of '地図') assert.match(svg, new RegExp(`<tspan font-size="32" fill="#ff0000">${ch}</tspan></text>`), svg);
-    for (const ch of '東京') assert.match(svg, new RegExp(`<tspan font-size="16">${ch}</tspan></text>`), svg);
+    for (const ch of '地図') assert.match(svg, new RegExp(`<tspan font-size="48" fill="#ff0000">${ch}</tspan></text>`), svg);
+    for (const ch of '東京') assert.match(svg, new RegExp(`<tspan font-size="24">${ch}</tspan></text>`), svg);
     assert.doesNotMatch(svg, /text-orientation/, svg);
 });

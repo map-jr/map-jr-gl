@@ -159,7 +159,7 @@ test('renderFirstView with a nonce has no style attribute, so that style-src \'n
     const rich = {version: 8, glyphs: 'http://localhost/{fontstack}/{range}.pbf', sources: {s: {type: 'geojson', data: {type: 'Point', coordinates: [0, 0]}}},
         layers: [{id: 'l', type: 'symbol', source: 's', layout: {'text-field': ['format', 'Big', {'font-scale': 2}], 'text-size': 16}}]};
     const text = (await renderFirstView({...view, style: rich as any})).html;
-    assert.match(text, /<text [^>]*font-size="32"/);
+    assert.match(text, /<text [^>]*font-size="48"/);
     assert.doesNotMatch(text, /\sstyle=/);
     // Without a nonce the sizes stay in style attributes, as before.
     assert.match((await renderFirstView({...view, nonce: undefined})).html, /<svg[^>]* style="position:absolute;left:50%/);
