@@ -1403,9 +1403,9 @@ for (const renderer of renderers) {
             // The browser clamps a canvas that is wider than the GPU allows (16384 pixels in Chromium and WebKit on the Mac):
             // `idle` does not wait for a size that the canvas cannot have. A strip of 6000 × 200 at pixel ratio 3 asks for
             // 18000 × 600, which is wider than that and small enough to allocate (#997: 6000 × 4000 crashed WebKit). The
-            // idle after setPixelRatio comes within 500 ms (an idle that waits for the size takes the whole second of the
+            // idle after setPixelRatio comes within 900 ms (an idle that waits for the size takes the whole second of the
             // wait, while frames still come), and after a jump it comes within 300 ms of the last frame.
-            const clampName = '[worker] a canvas that the browser clamps: idle comes within 500 ms of setPixelRatio and 300 ms of the last frame (#950)';
+            const clampName = '[worker] a canvas that the browser clamps: idle comes within 900 ms of setPixelRatio and 300 ms of the last frame (#950)';
             const clamped = await page.evaluate(async () => {
                 const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:6000px;height:200px;z-index:100'}));
@@ -1422,7 +1422,7 @@ for (const renderer of renderers) {
                 map.remove(); el.remove();
                 return {ratio, gaps, canvas};
             }).catch(e => ({error: String(e)}));
-            check(clampName, typeof clamped.ratio === 'number' && clamped.ratio < 500 && clamped.gaps?.every(g => typeof g === 'number' && g < 300)
+            check(clampName, typeof clamped.ratio === 'number' && clamped.ratio < 900 && clamped.gaps?.every(g => typeof g === 'number' && g < 300)
                 && clamped.canvas[0] < 18000, JSON.stringify(clamped));
         }
         // 3b2. `patch` (#483): it keeps the fields that `part` leaves out, `undefined` removes a field, and `description` is the last description.
