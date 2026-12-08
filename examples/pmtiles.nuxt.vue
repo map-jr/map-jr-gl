@@ -27,6 +27,6 @@ async function ask(event) {
 </script>
 
 <template>
-  <MapJr ref="map" :map-style="style" v-bind="boundaries" :initial-view="{center: [-98, 39], zoom: 3.2}" @click="ask" />
+  <MapJr ref="map" :map-style="style" v-bind="boundaries" :initial-view="{center: [-98, 39], zoom: 3.2}" :attribution="{compact: true}" @click="ask" />
   <p>{{ names }}</p>
 </template>
