@@ -82,3 +82,33 @@ test('renderToSVG and a style without glyphs write no textLength, and keep lette
         assert.doesNotMatch((await renderFirstView({style: style(false), ...view})).html, /textLength/);
     } finally { console.warn = warn; }
 });
+
+// San Francisco (`system-ui` on macOS) is 10% wider at 11 px than at 24 px, at which the map draws its glyphs (#3691).
+test('the text of a label is drawn at 24 px and scaled to its size about its place, as the map draws its glyphs (#3691)', async () => {
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+        const sized = (glyphs: boolean) => { const st = style(glyphs); for (const l of st.layers) l.layout['text-size'] = 12; return st; }, small = sized(true);
+        for (const glyphs of [true, false]) {
+            const {html} = await renderFirstView({style: sized(glyphs), ...view});
+            // (Without geometricPrecision, WebKit takes the widths of the size on the screen.)
+            assert.match(html, /<g font-family="[^"]*" text-anchor="middle" paint-order="stroke" stroke-linejoin="round" text-rendering="geometricPrecision">/);
+            assert.doesNotMatch(html, /font-size="(?!24")/, 'every text and section is at 24 px');
+            const tag = texts(html, 'Market Street')[0], m = / x="([\d.]+)" y="([\d.]+)" transform="matrix\(0\.5 0 0 0\.5 ([\d.]+) ([\d.]+)\)"/.exec(tag);
+            assert.ok(m, tag);
+            // The scale keeps the anchor of the label in its place: the middle of the line (x), and on the page the baseline is less
+            // than one em of 12 px below the anchor (the point that the scale keeps, `ty / (1 - 0.5)`).
+            const anchorY = +m[4] * 2, baseline = +m[2] * 0.5 + +m[4];
+            assert.ok(Math.abs(+m[1] * 0.5 + +m[3] - +m[1]) < 0.01 && baseline > anchorY && baseline < anchorY + 12, tag);
+            // The width that the map draws is in the units of 24 px, so it is half of that on the page.
+            if (glyphs) assert.equal(length(tag), sum('Market Street'));
+            else assert.doesNotMatch(tag, /textLength/);
+            // A label along a line has its places in the same frame.
+            assert.match(html, /<text text-anchor="start" xml:space="preserve" x="[^"]*" y="[^"]*" transform="matrix\(0\.5 0 0 0\.5 [^"]*\)" rotate=/);
+        }
+        // renderToSVG draws the text at its size, with the hinting of the browser.
+        const {svg} = await renderToSVG({style: small, ...view});
+        assert.match(texts(svg, 'Market Street')[0], /^<text x="[\d.]+" y="[\d.]+" font-size="12"/);
+        assert.doesNotMatch(svg, /text-rendering|matrix\(0\.5 /);
+    } finally { console.warn = warn; }
+});
