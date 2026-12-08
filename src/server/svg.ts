@@ -593,6 +593,10 @@ export function svgParts(s: SVGScene): SVGParts {
     // Lines drawn as [body index, attributes, path data]; path data written by two layers (a road and its casing) goes once into <defs>.
     const lines: [number, string, string][] = [], seen = new Map<string, number>();
     const clipIds = new Map<RenderItem<TileIR | TileImage>, string>();
+    // The keys of the raster tiles that can have alpha in a view without bearing and pitch (#3754): a source with a tile whose header
+    // allows alpha, or with a tile that the SVG links, whose alpha the server cannot know. (In a turned or tilted view, edges that meet
+    // and add up left light lines along the tiles in Chromium with or without a GPU, measured; there the tiles still overlap.)
+    const blends = new Set(tilt ? [] : [...s.items].filter(([k, l]) => !k.startsWith(HILLSHADE) && l.every(it => !it.matrix[1] && !it.matrix[2]) && l.some(it => 'href' in it.tile && (it.tile.alpha || !it.tile.href.startsWith('data:')))).map(([k]) => k));
     // With 3D terrain, what the ground of the view covers (see `hider`).
     const hide = hider(tr);
     // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
@@ -608,7 +612,7 @@ export function svgParts(s: SVGScene): SVGParts {
         for (const it of list) {
             const id = 'c' + clipIds.size, image = 'href' in it.tile, u = image ? 1 : unit(it);
             clipIds.set(it, id);
-            defs.push(clipDef(it, id, u, image ? 1 / Q : u, image && !key.startsWith(HILLSHADE) && !(it.tile as TileImage).alpha ? padOf(it.matrix) : 0));
+            defs.push(clipDef(it, id, u, image ? 1 / Q : u, image && !key.startsWith(HILLSHADE) && !(it.tile as TileImage).alpha && !blends.has(key) ? padOf(it.matrix) : 0));
         }
     }
     // The clip of a tile in the path units of a layer whose step `1 / r` is not that of the scene (#3711).
@@ -1057,6 +1061,8 @@ export function svgParts(s: SVGScene): SVGParts {
         // neighbors (`wideClip`). The clips of two tiles then cover their shared edge, with no lighter line along it (#3321), and
         // what two tiles draw twice there is not darker. `wide` is the opacity text of the paths, or null when one differs.
         let wide: string | null | undefined;
+        // (`blended`: the place in `body` of the first tile of `blends`, whose tiles add up in an isolated group.)
+        let blended = -1;
         const wideAt = body.length, wideLines = lines.length, tiles: [number, RenderItem<TileIR | TileImage>][] = [], lineKeys = new Set<string>();
         const one = (a: string) => { wide = wide === undefined || wide === a ? a : null; };
                 for (const it of s.items.get(key) ?? []) {
@@ -1064,7 +1070,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (image) {
                     // (A raster tile reaches a pixel under its neighbors, so that no hairline shows between them. The images of a hillshade
                     // and a raster tile with alpha (#3633) would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
-                    const pad = L.type === 'raster' && !it.tile.alpha ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
+                    const blend = blends.has(key), pad = L.type === 'raster' && !it.tile.alpha && !blend ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
                     // The image in the unit `u` by `v` for a tile (the pixels of the path, or with 3D terrain and on the globe a cell, see below).
                     // (`px`, `py`: how far the image reaches past the right and the bottom edge of the tile, `pad` but in a tilted view, see below.)
                     // (`lx`, `ly`: how far it reaches past the left and the top edge, 0 but in a tilted view.)
@@ -1082,7 +1088,17 @@ export function svgParts(s: SVGScene): SVGParts {
                         });
                         m = [k[0][0], 0, 0, k[1][0], k[0][1], k[1][1]].map(v => +v.toFixed(6));
                     }
-                    if (!tilt) { body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})">${img()}</g>`); continue; }
+                    // A tile of `blends` adds its color to the others in an isolated group of the layer (`mix-blend-mode:plus-lighter`),
+                    // so that the anti-aliased edges of two tiles add up to the color of the image: where each reached a pixel under the
+                    // next, a tile with alpha drew a dark line (#3754). Its edges are on whole pixels (see above), and a tile whose image
+                    // ends at its clip has no clip: at a device pixel ratio of 1.25 or 1.5, the edges of the clip and of the image on one
+                    // pixel let the background show through.
+                    if (!tilt) {
+                        const [x0, y0, x1, y1] = it.clip, bare = blend && !ox && !oy && cx === 1 && cy === 1 && x0 <= 0 && y0 <= 0 && x1 >= EXTENT && y1 >= EXTENT;
+                        if (blend && blended < 0) blended = body.length;
+                        body.push(`<g transform="matrix(${m.join(' ')})"${bare ? '' : ` clip-path="url(#${clipIds.get(it)})"`}${blend ? ' style="mix-blend-mode:plus-lighter"' : ''}>${img()}</g>`);
+                        continue;
+                    }
                     // A tilted view has no affine map for a whole tile: the tile is drawn in cells, each as two triangles with the
                     // map of their corners (see 3D terrain below), which use the image in <defs>. A rasterizer decodes the whole
                     // image again for each triangle (resvg and Takumi take about 3 ms for a tile of 512 px, whatever part of it
@@ -1454,6 +1470,7 @@ export function svgParts(s: SVGScene): SVGParts {
         }
         // (From the farthest, so that a ridge near the camera hides the ground behind it, as the depth buffer of the map does.)
         if (ground.length) body.push(ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join(''));
+        if (blended >= 0) { body[blended] = '<g style="isolation:isolate">' + body[blended]; body.push('</g>'); }
         if (wide != null && lineKeys.size < 2 && (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion')) {
             const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide), mark = marks[marks.length - 1];
             for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipOf(it, r)})`, `url(#${wideClip(it, r)})`);
