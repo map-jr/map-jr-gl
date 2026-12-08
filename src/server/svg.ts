@@ -62,7 +62,7 @@ function pathData(b: Batch, f: number, close: boolean, box: number[], u: number,
 function ringPath(pts: number[], close: boolean, box: number[], u: number, minSize: number, tol: number, cap?: Cap, P?: (pts: number[], close: boolean) => number[][]): string {
     if (!P) return ringData(pts, 0, pts.length, u, close, box, minSize, tol, cap);
     let d = '';
-    for (const q of P(pts, close)) d += ringData(q, 0, q.length, u, close, box, minSize, tol, cap);
+    for (const q of P(pts, close)) d += ringData(q, 0, q.length, u, close, box, minSize, tol, cap, false);
     return d;
 }
 
@@ -70,13 +70,21 @@ function ringPath(pts: number[], close: boolean, box: number[], u: number, minSi
 let nx = new Int32Array(0), pv = nx, hv = nx, ar = new Float64Array(0), hk = ar;
 
 /** The path data of the points `q[from..to)` (`x, y` pairs) times `scale`, in path units, as `pathData` describes it. */
-function ringData(q: ArrayLike<number>, from: number, to: number, scale: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap): string {
+function ringData(q: ArrayLike<number>, from: number, to: number, scale: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, clip = true): string {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = from; i < to; i += 2) {
         const x = q[i] * scale, y = q[i + 1] * scale;
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
     if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) return '';
+    // In a flat view (`clip`), a closed ring that reaches past the viewport (with its margin) is clipped to it, so that the points off screen add no
+    // bytes: a tile of a lower zoom (`tileZoomOffset`) covers many times the view (#3716). The edges along the box are off screen.
+    if (clip && close && (x0 < box[0] || y0 < box[1] || x1 > box[2] || y1 > box[3])) {
+        const pts: number[] = [];
+        for (let i = from; i < to; i++) pts.push(q[i]);
+        const c = clipBox(pts, box[0] / scale, box[2] / scale, box[1] / scale, box[3] / scale);
+        return c.length ? ringData(c, 0, c.length, scale, close, [-Infinity, -Infinity, Infinity, Infinity], 0, tol, cap) : '';
+    }
     // The method of Visvalingam (#3636): the vertex whose triangle with its neighbors has the smallest area goes, again and again,
     // while that area is under (tol / 2)² (with a `tol` of 0 or less, none goes). A spike or a zigzag is a thin triangle, so it goes before a corner of the outline. The
     // first and the last point stay. `N` links the vertices that are left, and a heap orders them by `A`, twice the area in the

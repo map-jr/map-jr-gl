@@ -79,6 +79,42 @@ test('tileZoomOffset: with -2 the style is evaluated at the zoom of the render, 
     assert.ok(widths.every(w => Math.abs(w - 1) < 0.01), `the line width of zoom 10 is 1, not ${widths}`);
 });
 
+// A vector tile with one layer "water" and one polygon: a circle of 2000 points that fills the tile (#3716).
+function circleTile(): Uint8Array {
+    const out: number[] = [], varint = (to: number[], v: number) => { for (; v > 127; v = Math.floor(v / 128)) to.push(v & 127 | 128); to.push(v); };
+    const field = (to: number[], key: number, body: number[]) => { varint(to, key << 3 | 2); varint(to, body.length); to.push(...body); };
+    const geom: number[] = [], zz = (v: number) => v << 1 ^ v >> 31, n = 2000;
+    let px = 0, py = 0;
+    for (let i = 0; i < n; i++) {
+        const x = Math.round(2048 + 2000 * Math.cos(i / n * 2 * Math.PI)), y = Math.round(2048 + 2000 * Math.sin(i / n * 2 * Math.PI));
+        if (i === 0) geom.push(1 | 1 << 3); else if (i === 1) geom.push(2 | (n - 1) << 3);
+        geom.push(zz(x - px), zz(y - py)); px = x; py = y;
+    }
+    geom.push(7 | 1 << 3);
+    const packed: number[] = [], feature: number[] = [], layer: number[] = [];
+    for (const v of geom) varint(packed, v);
+    feature.push(3 << 3, 3); field(feature, 4, packed);
+    varint(layer, 15 << 3); varint(layer, 2); field(layer, 1, [...new TextEncoder().encode('water')]); field(layer, 2, feature); varint(layer, 5 << 3); varint(layer, 4096);
+    field(out, 3, layer);
+    return new Uint8Array(out);
+}
+
+test('tileZoomOffset: 2 writes no point of a fill far off the view, so a lower tile zoom adds no bytes for it (#3716)', async () => {
+    const tile = circleTile();
+    const {svg} = await renderToSVG({style: style(), center, zoom: 14, width: 300, height: 200, tileZoomOffset: 2, fetch: (async () => new Response(tile)) as typeof fetch});
+    const [, a, tx, ty, d] = svg.match(/matrix\(([\d.]+) 0 0 [\d.]+ (-?[\d.]+) (-?[\d.]+)\)"[^>]*><path fill="#00aaff" d="([^"]+)"/)!;
+    // The points on the screen, in pixels (the path has M, l, h, v and z).
+    let x = 0, y = 0;
+    const pts: number[][] = [];
+    for (const [, c, args] of d.matchAll(/([Mlhvz])([^Mlhvz]*)/g)) {
+        const n = (args.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+        if (c === 'M') [x, y] = n; else if (c === 'l') { x += n[0]; y += n[1]; } else if (c === 'h') x += n[0]; else if (c === 'v') y += n[0]; else continue;
+        pts.push([x * +a + +tx, y * +a + +ty]);
+    }
+    assert.ok(pts.length > 2);
+    for (const [px, py] of pts) assert.ok(px > -50 && px < 350 && py > -50 && py < 250, `the point ${px}, ${py} is far off the view of 300 by 200`);
+});
+
 // `tileZoomOffset` in `metadata["map-jr:ssr"]` at the root of the style (#3711): 0 or more only, so a style lowers the
 // number of tile requests and never raises it. The option of the render comes first, and `overrides: false` ignores it.
 const rooted = (ssr: unknown, s: any = style()) => ({...s, metadata: {'map-jr:ssr': ssr}});
