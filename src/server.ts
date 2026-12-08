@@ -93,7 +93,8 @@ export interface RenderOptionsBase {
     padding?: PaddingInput;
     /**
      * The highest zoom of the fit to `bounds`, as `initialView.fitMaxZoom` of the description.
-     * @default `maxZoom` of `renderFirstView`, else 22
+     * In `renderFirstView`, `maxZoom` is the default.
+     * @default 22
      */
     fitMaxZoom?: number | null;
     /**
@@ -152,8 +153,9 @@ export interface RenderOptionsBase {
      */
     inlineImages?: boolean;
     /**
-     * Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x.
-     * @default false in `renderToSVG`; in `renderToImage`, true when `pixelRatio` is above 1
+     * Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x. In `renderToImage`, the
+     * default is `true` when `pixelRatio` is above 1.
+     * @default false
      */
     highDensity?: boolean;
     /**
@@ -230,7 +232,8 @@ export interface RenderOptionsBase {
      * fewer bytes, and a point moves by up to half of it. A page that shows a first view larger than `width` by `height` (an
      * element that is larger, or `bounds`) shows the step larger by the same factor. It overrides `precision` in `map-jr:ssr` of a layer
      * and of the style, and `overrides` of a layer overrides it.
-     * @default 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe
+     * The default is 1 in `renderFirstView` and `renderElement`.
+     * @default `0.25`; `0.5` with pitch, 3D terrain or the globe
      */
     precision?: number;
 }
