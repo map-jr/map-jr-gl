@@ -426,8 +426,8 @@ void main() {
 
     // Buildings: roofs and walls with a height in meters and a baked light level.
     extrusion: [`${VS_COMMON} ${TERRAIN_GLSL}
-layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; layout(location=4) in vec4 a_roof; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_p; out float v_side;
-uniform vec4 u_roof; uniform mat3 u_pat; uniform float u_hf; uniform float u_pattern; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
+layout(location=0) in vec4 a_v; layout(location=1) in vec4 a_color; layout(location=2) in float a_ed; layout(location=3) in vec2 a_centroid; layout(location=4) in vec4 a_roof; layout(location=7) in vec4 a_rs; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_p; out float v_side;
+uniform vec4 u_roof; uniform float u_rh; uniform mat3 u_pat; uniform float u_hf; uniform float u_pattern; uniform vec3 u_hb; uniform vec4 u_color; uniform vec3 u_lightPos; uniform vec3 u_lightColor; uniform float u_lightIntensity; uniform float u_gradient;
 void main() {
   // The light model of MapLibre. A face is brighter when it looks at the light; a dark color is made brighter by
   // more than a light color. Walls are darker near the ground (the vertical gradient).
@@ -436,6 +436,11 @@ void main() {
   // (The height and the base of the layer, when the tile has 1 and 0 for them: see Batch.lift.)
   if (u_hb.x > 0.5) { height = u_hb.y; base = min(u_hb.z, height); z = roof || t > 0.5 ? height : base; }
   vec3 normal = roof ? vec3(0.0, 0.0, 1.0) : vec3(cos(angle), sin(angle), 0.0);
+  // fill-extrusion-roof-shape: the roof lies inside fill-extrusion-height. A vertex of a roof, or of the top of a wall
+  // under it, is lower than the height by the roof height times (1 - a_rs.x). The roof height is a_rs.y, or
+  // fill-extrusion-roof-height of the layer (u_rh) clamped to the height of the building, -1 - a_rs.y (as in the draft
+  // of MapLibre GL JS), and the normal of a roof face scales with it.
+  if (a_rs.x >= 0.0) { float r = a_rs.y < 0.0 ? min(max(u_rh, 0.0), -1.0 - a_rs.y) : a_rs.y; z -= r * (1.0 - a_rs.x); if (roof) normal = normalize(vec3(a_rs.zw * r, 1.0)); }
   // fill-extrusion-pattern: the image lies flat on the roof and runs along the ring on the walls, as in MapLibre,
   // and the light alone sets the shade.
   v_p = (u_pat * vec3(roof ? a_v.xy : vec2(a_ed, max(z, 0.0) * u_hf), 1.0)).xy;
@@ -1011,6 +1016,7 @@ export class GLRenderer {
                 colors(b);
                 if (b.ed) attr(2, b.ed, 1, gl.FLOAT);
                 if (b.roof) attr(4, b.roof, 4, gl.UNSIGNED_BYTE, true);
+                if (b.rs) attr(7, b.rs, 4, gl.FLOAT);
                 attr(3, b.c, 2, gl.SHORT);
                 index(b.idx);
                 count = b.idx.length;
@@ -1040,7 +1046,7 @@ export class GLRenderer {
                 index(b.idx);
                 count = b.idx.length;
             }
-            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' && b.roof ? 1 : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
+            batches[id] = {type: b.type, vao, count, indexType, color: !!b.color, opacity: b.type === 'fill' && !!b.opacity, scalar, stroke: b.type === 'circle' ? (b.stroke ? 1 : 0) | (b.sb ? 2 : 0) : b.type === 'extrusion' ? (b.roof ? 1 : 0) | (b.rs ? 2 : 0) : 0, bufs, edgeVao, edgeCount: b.type === 'fill' ? b.edges?.length : undefined, edge: b.type === 'fill' && !!b.edge, pat: b.pat, dash: b.dash, cells: b.cells, grid: b.type === 'circle' && b.grid, lift: b.type === 'extrusion' && b.lift};
         }
         let icons: Record<string, IconBuffers> | undefined;
         for (const id in t.icons) {
@@ -1693,6 +1699,8 @@ export class GLRenderer {
                         gl.uniform4f(u.u_color, base[0] * base[3], base[1] * base[3], base[2] * base[3], L.p.opacity.eval(zoom));
                         // fill-extrusion-roof-color, also while it transitions from or to fill-extrusion-color (see compileLayer).
                         const roof = !L.roofed && !('end' in L.p.roof) ? [0, 0, 0, 0] : L.p.roof.dd ? [1, 1, 1, 1] : L.p.roof.eval(zoom);
+                        // fill-extrusion-roof-height that does not depend on the feature, with its transition (see `buildTile`).
+                        gl.uniform1f(u.u_rh, L.p.roofHeight.dd ? 0 : L.p.roofHeight.eval(zoom));
                         gl.uniform4f(u.u_roof, roof[0] * roof[3], roof[1] * roof[3], roof[2] * roof[3], L.roofed || 'end' in L.p.roof ? 1 : 0);
                         // fill-extrusion-pattern: nothing is drawn while the image is not available. A pattern for each
                         // feature has a batch for each image (see `patternKey`).
@@ -1760,6 +1768,8 @@ export class GLRenderer {
                 if (!b.color && !ones1) { gl.vertexAttrib4f(1, 1, 1, 1, 1); gl.vertexAttrib4f(12, 1, 1, 1, 1); ones1 = true; }
                 if (!b.scalar && !ones3) { gl.vertexAttrib1f(3, 1); gl.vertexAttrib1f(5, 1); ones3 = true; }
                 if ((b.type === 'circle' || extrude) && !(b.stroke! & 1) && !ones4) { gl.vertexAttrib4f(4, 1, 1, 1, 1); ones4 = true; }
+                // (A batch without roof shapes reads -1 for the part of the roof height: its vertices keep their heights.)
+                if (extrude && !(b.stroke! & 2)) { gl.vertexAttrib4f(7, -1, 0, 0, 0); zero7 = false; }
                 if (b.type === 'circle' && !(b.stroke! & 2) && !zero6) { gl.vertexAttrib2f(6, 0, 0); zero6 = true; }
                 // A number of `Batch.feat` that the batch does not have reads 0. (A custom layer can leave another value
                 // at these locations. An attribute with a buffer does not read the value.)
