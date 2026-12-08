@@ -949,24 +949,24 @@ A fixture is within 1 % or within 5 % when at most that percent of its pixels di
 <!-- server-areas:start -->
 | Area | Fixtures | Within 1 % | Within 5 % | Median |
 |---|---:|---:|---:|---:|
-| `background` | 17 | 15 | 16 | 0.0% |
+| `background` | 17 | 16 | 16 | 0.0% |
 | `circle` | 62 | 11 | 49 | 3.4% |
 | `combinations` | 102 | 50 | 101 | 1.1% |
 | `fill` | 78 | 40 | 74 | 0.9% |
 | `geojson` | 24 | 18 | 24 | 0.0% |
 | `hillshade` | 20 | 20 | 20 | 0.2% |
-| `icon` | 133 | 84 | 105 | 0.0% |
+| `icon` | 133 | 85 | 111 | 0.0% |
 | `line` | 139 | 56 | 113 | 1.5% |
 | `projection` | 95 | 53 | 86 | 1.0% |
-| `raster` | 36 | 11 | 13 | 11.7% |
-| `regressions` | 65 | 34 | 60 | 0.9% |
+| `raster` | 36 | 27 | 28 | 0.0% |
+| `regressions` | 65 | 36 | 61 | 0.9% |
 | `sprites` | 10 | 10 | 10 | 0.0% |
 | `symbol` | 30 | 26 | 29 | 0.3% |
 | `terrain` | 22 | 3 | 13 | 4.1% |
-| `text` | 257 | 40 | 148 | 4.2% |
-| `visibility` | 19 | 13 | 17 | 0.0% |
-| Other | 65 | 22 | 57 | 1.6% |
-| All | 1174 | 506 | 935 | 1.6% |
+| `text` | 257 | 40 | 150 | 4.1% |
+| `visibility` | 19 | 14 | 18 | 0.0% |
+| Other | 65 | 23 | 59 | 1.6% |
+| All | 1174 | 528 | 962 | 1.4% |
 <!-- server-areas:end -->
 
 ## `renderFirstView`
