@@ -61,6 +61,39 @@ export function sizesBlock(f) {
 }
 
 /**
+ * The figures of the speed tables, from the files of the branch bench-results (`<system>-<browser>.json`).
+ * A system and browser that has a file gets a row when the run has a figure of Map Jr. GL for any measure. A figure
+ * that MapLibre GL JS did not produce in that run is `null` in the pair, and its cells stay empty, so one failed
+ * measurement does not remove the row (#3775). A file that is not valid JSON is skipped with a warning.
+ * @param show reads a file of the branch and returns its text, or null when it is missing.
+ * @returns `{date, commit, maplibre?, rows}`, or null when no file has a figure.
+ */
+export function speedFigures(show) {
+    const systems = {darwin: 'macOS', linux: 'Linux', win32: 'Windows'}, browsers = {chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit'}, rows = [];
+    let commit = '', date = '', maplibre = '';
+    const figure = v => typeof v === 'number' && isFinite(v) ? v : null;
+    for (const os in systems) for (const b in browsers) {
+        const text = show(`${os}-${b}.json`);
+        let r = null;
+        try { r = text && JSON.parse(text); } catch { console.warn(`status: ${os}-${b}.json on bench-results is not valid JSON; the row is left out.`); }
+        if (!r) continue;
+        // (The page of #29 has one entry for each scenario and library, with the median of each measure as a field.)
+        const at = (scenario, lib, field) => figure(r.bench?.find(x => x.scenario === scenario && x.lib === lib)?.[field]);
+        // The worker renderer where the run measured it, and the main thread otherwise.
+        const pair = (scenario, field) => {
+            const a = at(scenario, 'maplibre', field), c = at(scenario, 'worker', field) ?? at(scenario, 'main', field);
+            return c === null ? null : {maplibre: a, mapJr: c};
+        };
+        const load = pair('load', 'load'), moving = pair('camera', 'panFps'), markers = pair('markers10000', 'panFps');
+        if (!load && !moving && !markers) continue;
+        // (The run names the MapLibre GL JS it measured in `env`, which can differ from the one installed here: #2765.)
+        if (r.date > date) { date = r.date; commit = r.commit; maplibre = /MapLibre GL JS (\S+)/.exec(r.env ?? '')?.[1] ?? ''; }
+        rows.push({system: systems[os], browser: browsers[b], renderer: at('load', 'worker', 'load') === null ? 'main' : 'worker', load, moving, markers});
+    }
+    return rows.length ? {date, commit, ...maplibre ? {maplibre} : {}, rows} : null;
+}
+
+/**
  * The speed block of the README: one table for each measure, with one number in each cell.
  * @param speed `date`, `commit`, `maplibre` (the version that the run measured, when it recorded one) and `rows`. A row has `system`, `browser` and, for each key of `speedMeasures`, the
  * pair `{maplibre, mapJr}` or null when the run has no result for it.
