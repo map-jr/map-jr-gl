@@ -106,7 +106,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `roll` | `number` | `0` | The roll of the view in degrees: the turn of the camera about its line of sight. |
 | [`bounds`](#bounds-padding-and-viewpadding) | `LngLatBoundsInput` | | A box `[west, south, east, north]` to fit into the view. |
 | [`padding`](#bounds-padding-and-viewpadding) | `PaddingInput` | `0` | Space in CSS pixels around `bounds` for the fit: one number, or `{top, right, bottom, left}`. |
-| `fitMaxZoom` | `number \| null` | `maxZoom` of `renderFirstView`, else 22 | The highest zoom of the fit to `bounds`, as `initialView.fitMaxZoom` of the description. |
+| `fitMaxZoom` | `number \| null` | `22` | The highest zoom of the fit to `bounds`, as `initialView.fitMaxZoom` of the description. |
 | [`viewPadding`](#bounds-padding-and-viewpadding) | `PaddingInput \| null` | `0` | Space in CSS pixels at the sides of the view that the map keeps free, as `padding` of the description: one number, or `{top, right, bottom, left}`. |
 | `renderWorldCopies` | `boolean \| null` | `true` | Whether copies of the world are drawn beside it, as `renderWorldCopies` of the description. |
 | `maxBounds` | `LngLatBoundsInput \| null` | | A box that the view cannot leave, as `maxBounds` of the description: `[[west, south], [east, north]]` or `[west, south, east, north]`. |
@@ -119,7 +119,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `label` | `string` | `'Map'` | The `aria-label` of the SVG, which has `role="img"`. |
 | `layerFilter` | `(layerId: string) => boolean` | | A function that returns `false` for the ids of style layers to leave out of the render, for example dense building footprints. |
 | `inlineImages` | `boolean` | `false` | Whether raster tiles, the images of `image` sources and the icon sheet are embedded as data URIs instead of linked. |
-| `highDensity` | `boolean` | false in `renderToSVG`; in `renderToImage`, true when `pixelRatio` is above 1 | Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x. |
+| `highDensity` | `boolean` | `false` | Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x. |
 | `resolveImage` | `(name: string) => {svg: string; width: number; height: number} \| undefined` | | A function that returns an SVG icon for an image name that the sprite does not have, or `undefined` for a name that it does not handle. |
 | [`overrides`](#overrides) | `false \| Record<string, `[`SSROverrides`](#overrides)`>` | | Changes for the server render, for each id of a style layer: the same values as `map-jr:ssr` in the metadata of a layer, for example `{building: {hidden: true}, 'road-minor': {minzoom: 15}}`. |
 | `sources` | `Record<string, object>` | | Sources to add to the style, by id, as `sources` in the description of a map (`MapDescription`). |
@@ -135,7 +135,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `allowHosts` | `string[]` | | The host names that the render can request, for example `['tiles.openfreemap.org']`, compared with the host of the URL without the port. |
 | `decodeImage` | `ImageDecoder` | | A function that decodes images of another format than PNG and lossless WebP, such as lossy WebP. |
 | [`tileZoomOffset`](#tilezoomoffset) | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as a whole number. |
-| `precision` | `number` | 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe | The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. |
+| `precision` | `number` | `0.25`; `0.5` with pitch, 3D terrain or the globe | The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. |
 <!-- ref:RenderOptions:end -->
 
 ### `style`
@@ -311,8 +311,8 @@ ignores this key.
 | `maxzoom` | `number` | | Replaces the `maxzoom` of the layer in server output. |
 | `paint` | `Record<string, unknown>` | | Paint properties for server output; each replaces the property of the same name of the layer, and the others stay. |
 | `layout` | `Record<string, unknown>` | | Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. |
-| `simplify` | `number` | | How much of fills and lines to drop, in pixels (default 0.6; in `renderFirstView` 3 for fills, 2 for lines), or the size of a shaded pixel of a `hillshade` layer (default 1; 3 in `renderFirstView`). |
-| `minSize` | `number` | | Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion layers). |
+| `simplify` | `number` | `0.6`; `1` on a `hillshade` layer | How much of fills and lines to drop in pixels, or the size of a shaded pixel of a `hillshade` layer. |
+| `minSize` | `number` | `0.8` | Drop features smaller than this many pixels. |
 | [`precision`](#precision) | `number` | | The step in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10, as `precision` of the render. |
 <!-- ref:SSROverrides:end -->
 
@@ -323,6 +323,9 @@ In `filter`, `["zoom"]` is the zoom of the render rounded down to a whole number
 makes with its two neighbors has an area under (`simplify` / 2)² square pixels. The first and the last point of each
 ring and line stay. With a `simplify` of 0 or less, only a vertex that rounds to the same point of the grid of
 [`precision`](#precision) as the one before it goes.
+
+The defaults in the table are those of `renderToSVG` and `renderToImage`. `renderFirstView` and `renderElement` use
+larger values of `simplify` and `minSize`: see [`renderFirstView`](#renderfirstview) and [Hillshade](#hillshade).
 
 Before `minSize` applies, the render joins the lines of one tile and one layer that have the same paint and meet end
 to end with a slight turn, so the short pieces of a long road stay. Lines of two tiles are not joined, so a `minSize`
@@ -1130,7 +1133,7 @@ the first view, writes the error to the console of the server, and emits it as `
 | `allowHosts` | `string[]` | | The host names that the render can request, as `allowHosts` of `renderToSVG`. |
 | `tileZoomOffset` | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as `tileZoomOffset` of `renderToSVG`. |
 | `precision` | `number` | `1` | The step in pixels to which the points of fills and lines are rounded, as `precision` of `renderFirstView`. |
-| `label` | `string` | the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'` | The `aria-label` of the SVG, as `label` of `renderToSVG`. |
+| `label` | `string` | `Map.Title` of the prop `locale`, else `'Map'` | The `aria-label` of the SVG, as `label` of `renderToSVG`. |
 | `fetch` | `typeof fetch` | `globalThis.fetch` | The function that the render uses for its requests, as `fetch` of `renderToSVG`. |
 | `maxTiles` | `number` | `1000` | The most tiles that the view can need from one source, as `maxTiles` of `renderToSVG`. |
 | `inlineImages` | `boolean` | `false` | Whether raster tiles and the images of `image` sources are embedded as data URIs, as `inlineImages` of `renderFirstView`. |
