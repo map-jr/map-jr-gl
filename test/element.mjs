@@ -94,9 +94,12 @@ const textNames = [['Philadelphia'], ['Rittenhouse Square'], ['Schuylkill Expres
 const textStyle = origin => ({version: 8, glyphs: origin + '/fonts/{fontstack}/{range}.pbf', sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f4f1ea'}},
     ...textNames.map(([name, layout], i) => ({id: 'name' + i, type: 'symbol', source: 'names', layout: {'text-field': ['get', 'name'], 'text-font': ['Open Sans Semibold'], 'text-size': 20, 'text-padding': 0, 'text-allow-overlap': true, ...layout}, filter: ['==', ['get', 'name'], name]}))]});
 // The same labels without glyph files, in the fonts of the system at 11 and 16 px (#3691): San Francisco, `system-ui` on macOS,
-// is wider at a small size than at the 24 px at which the map draws its glyphs.
+// is wider at a small size than at the 24 px at which the map draws its glyphs. Each label keeps its `text-max-width`, so that
+// "Schuylkill Expressway" stays one line in both: the server breaks lines by its table of widths and the map by the font that the
+// browser has, and with DejaVu Sans on the Linux runner of CI the map broke it at the default of 10 ems (110 px at 11 px) and the
+// first view did not, so the check compared one line with two.
 const systemStyle = () => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f4f1ea'}},
-    ...textNames.map(([name], i) => ({id: 'name' + i, type: 'symbol', source: 'names', layout: {'text-field': ['get', 'name'], 'text-font': ['system-ui Regular', 'Segoe UI Regular', 'Roboto Regular', 'sans-serif'], 'text-size': i % 2 ? 16 : 11, 'text-padding': 0, 'text-allow-overlap': true}, filter: ['==', ['get', 'name'], name]}))]});
+    ...textNames.map(([name, layout], i) => ({id: 'name' + i, type: 'symbol', source: 'names', layout: {'text-field': ['get', 'name'], 'text-font': ['system-ui Regular', 'Segoe UI Regular', 'Roboto Regular', 'sans-serif'], 'text-size': i % 2 ? 16 : 11, 'text-padding': 0, 'text-allow-overlap': true, ...layout?.['text-max-width'] && {'text-max-width': layout['text-max-width']}}, filter: ['==', ['get', 'name'], name]}))]});
 const textData = {type: 'FeatureCollection', features: textNames.map(([name], i) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-60 + (i % 2) * 120, 45 - Math.floor(i / 2) * 45]}}))};
 // A style whose background reads the global state `color-scheme`, for the take-over of a page that is dark by a class (#3232).
 const schemeStyle = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': ['case', ['==', ['global-state', 'color-scheme'], 'dark'], '#101010', '#f0f0f0']}}]};
