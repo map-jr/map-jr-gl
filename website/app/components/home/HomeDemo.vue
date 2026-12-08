@@ -1,5 +1,5 @@
 <!--
-  The panel beside the map of the home page. It has six demos (utils/home-scenes.ts), and each choice changes the map
+  The panel beside the map of the home page. It has seven demos (utils/home-scenes.ts), and each choice changes the map
   (`update:mapProps`, `update:camera`, `update:scheme`). Below the choices is the description of `@map-jr/map-jr-gl` that
   makes the same map; a line that a choice changed is marked for a moment.
 
@@ -11,11 +11,12 @@
   - "markers": a click on the map adds a marker.
   - "camera": a slider sets one value of the view, and a place is a flight.
   - "query": a click asks the map for the features and the elevation at the point.
+  - Above the demos, "Server render" shows the SVG of the server renderer for the scene in place of the live map.
   - "worker": the button turns the map and then blocks the thread of the page for two seconds. The bar of that demo moves
     one step in each frame of the page, so it stands still while the page is blocked.
 -->
 <script setup lang="ts">
-import {countChoices, demoCamera, demoCode, demoProps, exaggerationChoices, firstState, languageChoices, paletteChoices, placeChoices, shapeChoices, styleChoices, type Camera, type DemoId, type HomeClick, type HomeView} from '~/utils/home-scenes';
+import {countChoices, projectionChoices, demoCamera, demoCode, demoProps, exaggerationChoices, firstState, languageChoices, paletteChoices, placeChoices, shapeChoices, styleChoices, type Camera, type DemoId, type HomeClick, type HomeView} from '~/utils/home-scenes';
 
 type Feature = {properties: Record<string, unknown>; layer: {id: string; type: string}; sourceLayer?: string};
 type MapLike = {
@@ -25,7 +26,11 @@ type MapLike = {
     toBlob: (type?: string) => Promise<Blob>;
 };
 const props = defineProps<{map: () => MapLike | null; view?: HomeView; click?: HomeClick; renderer: string}>();
-const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']}>();
+const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']; 'update:serverRender': [boolean]}>();
+
+// The view of the stage: the live map, or the SVG of the server renderer for the same scene (components/home/HomeServerRender.vue).
+const serverRender = ref(false);
+watch(serverRender, next => emit('update:serverRender', next));
 
 const demos: {id: DemoId; label: string; icon: string; text: string; link: string; linkLabel: string}[] = [
     {id: 'styles', label: 'Styles', icon: 'i-lucide-palette', link: '/styles', linkLabel: 'The styles',
@@ -34,6 +39,8 @@ const demos: {id: DemoId; label: string; icon: string; text: string; link: strin
         text: 'One symbol layer draws every marker from an SVG template, and each point fills the slot {{color}} of the template from its data. Click the map to add a marker of your own.'},
     {id: 'terrain', label: 'Terrain', icon: 'i-lucide-mountain', link: '/guide/terrain', linkLabel: 'Guide: terrain and elevation',
         text: '3D terrain, hillshade and contour lines come from one elevation source. The library makes the contour lines in the browser.'},
+    {id: 'buildings', label: 'Buildings', icon: 'i-lucide-building-2', link: '/reference/description#geometryseed', linkLabel: 'Reference: geometrySeed',
+        text: 'Each building takes its color from its seed (geometrySeed), and fill-extrusion-rounded-corner-distance rounds its corners.'},
     {id: 'camera', label: 'Camera', icon: 'i-lucide-video', link: '/guide/view-and-camera', linkLabel: 'Guide: the view and the camera',
         text: 'The view of the map is state that your code reads and sets. Drag a slider or the map, and the numbers follow.'},
     {id: 'query', label: 'Query', icon: 'i-lucide-mouse-pointer-click', link: '/recipes/query', linkLabel: 'Recipe: query what is at a position',
@@ -153,7 +160,13 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
 
 <template>
   <section class="home-demo" aria-labelledby="home-demo-title" data-home-demo :data-demo="demo">
-    <h2 id="home-demo-title" class="label-text font-medium text-muted">Try it on the map</h2>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="home-demo-title" class="label-text font-medium text-muted">Try it on the map</h2>
+      <div class="home-choices" role="group" aria-label="What the stage shows">
+        <button type="button" class="home-choice" :aria-pressed="!serverRender" data-choice="live-map" @click="serverRender = false">Live map</button>
+        <button type="button" class="home-choice" :aria-pressed="serverRender" data-choice="server-render" @click="serverRender = true">Server render</button>
+      </div>
+    </div>
     <div class="home-tabs mt-3" role="tablist" aria-label="Demos">
       <button
         v-for="item in demos" :id="`home-tab-${item.id}`" :key="item.id" type="button" role="tab" :aria-selected="demo === item.id" aria-controls="home-demo-panel"
@@ -190,9 +203,8 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
           <div class="home-row">
             <span class="home-row-label">Projection</span>
             <div class="home-choices" role="group" aria-label="Projection">
-              <button type="button" class="home-choice" :aria-pressed="!state.globe" data-choice="mercator" @click="state.globe = false">Mercator</button>
-              <button type="button" class="home-choice" :aria-pressed="state.globe" data-choice="globe" @click="state.globe = true">Globe</button>
-              <button v-if="state.globe" type="button" class="home-choice" data-choice="spin" @click="spin"><UIcon name="i-lucide-rotate-3d" class="size-4" />Spin</button>
+              <button v-for="choice in projectionChoices" :key="choice.id" type="button" class="home-choice" :aria-pressed="state.projection === choice.id" :data-choice="choice.id" @click="state.projection = choice.id">{{ choice.label }}</button>
+              <button v-if="state.projection === 'globe'" type="button" class="home-choice" data-choice="spin" @click="spin"><UIcon name="i-lucide-rotate-3d" class="size-4" />Spin</button>
             </div>
           </div>
         </template>
@@ -258,6 +270,23 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
             <div class="home-choices" role="group" aria-label="Unit of the peak labels">
               <button type="button" class="home-choice" :aria-pressed="state.unit === 'm'" data-choice="unit-m" @click="state.unit = 'm'">Meters</button>
               <button type="button" class="home-choice" :aria-pressed="state.unit === 'ft'" data-choice="unit-ft" @click="state.unit = 'ft'">Feet</button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="demo === 'buildings'">
+          <div class="home-row">
+            <span class="home-row-label">Colors</span>
+            <div class="home-choices" role="group" aria-label="Colors of the buildings">
+              <button type="button" class="home-choice" :aria-pressed="state.seedColors" data-choice="seed-colors" @click="state.seedColors = true">One for each building</button>
+              <button type="button" class="home-choice" :aria-pressed="!state.seedColors" data-choice="one-color" @click="state.seedColors = false">One for all</button>
+            </div>
+          </div>
+          <div class="home-row">
+            <span class="home-row-label">Corners</span>
+            <div class="home-choices" role="group" aria-label="Corners of the buildings">
+              <button type="button" class="home-choice" :aria-pressed="state.rounded" data-choice="rounded" @click="state.rounded = true">Rounded</button>
+              <button type="button" class="home-choice" :aria-pressed="!state.rounded" data-choice="sharp" @click="state.rounded = false">Sharp</button>
             </div>
           </div>
         </template>
@@ -328,8 +357,10 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
 </template>
 
 <style>
-.home-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--ui-border-accented); background: var(--ui-border-accented); }
+.home-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--ui-border-accented); background: var(--ui-border-accented); }
 .home-tab { display: flex; align-items: center; justify-content: center; gap: 0.375rem; padding: 0.5rem 0.25rem; font-size: 0.8125rem; font-weight: 500; color: var(--ui-text-muted); background: var(--ui-bg); }
+/* With seven demos, the last tab fills the second row. */
+.home-tab:last-child:nth-child(4n + 3) { grid-column: span 2; }
 .home-tab:hover { color: var(--ui-text-highlighted); }
 .home-tab[aria-selected="true"] { color: var(--ui-primary); background: var(--site-sheet); box-shadow: inset 0 -2px 0 var(--ui-primary); }
 .home-tab:focus-visible, .home-choice:focus-visible { outline: 2px solid var(--ui-primary); outline-offset: 2px; }

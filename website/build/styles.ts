@@ -281,91 +281,9 @@ export function specPage(markdown: string): string {
     return frontmatter({editUrl: githubUrl(sources.spec, specFile)}) + body;
 }
 
-// The road shields of the figure on the home page (components/home/HomeShield.vue). They are read as data from
-// dist/styles/elevation.json of the checkout of map-jr-styles, so that the figure follows each release, and no file of that
-// repository runs: the templates of each shape for each number of characters (`metadata["map-jr:images"]`, the names
-// `shield_<shape>_<size>`), and for five networks the colors (the `params` of the arm of the network in `icon-image`), the
-// color of the number (`text-color`) and the offset of the number (`text-offset`) of the layer `road_shield`. The templates are
-// input, so each one must have only the markup of a shield before it reaches `v-html`.
-export interface ShieldShape {
-    // The numbers of characters that the shape is drawn for; a shorter number gets the first, a longer one the last.
-    sizes: number[];
-    // Where the number sits in relation to the middle of the image, in ems.
-    offset: [number, number];
-    // The template of each size, with the slots {{background}}, {{border}}, {{color}} and {{shade}}.
-    svgs: string[];
-}
-export interface ShieldLook {
-    network: string;
-    name: string;
-    shape: string;
-    background: string;
-    border: string;
-    color?: string;
-    text: string;
-}
-export interface Shields {
-    shapes: Record<string, ShieldShape>;
-    looks: ShieldLook[];
-    // The size of the number in pixels: up to 3 characters, and from 4.
-    textSize: [number, number];
-}
-const shieldNetworks = [['US:I', 'US Interstate'], ['US:US', 'US Highway'], ['US:IA', 'State route'], ['BAB', 'Autobahn'], ['CA:transcanada', 'Trans-Canada']] as const;
-const shieldMarkup = /^<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg' viewBox='0 0 \d+ \d+'>(<\/?(defs|linearGradient|stop|path|use|clipPath|g|rect)(\s[\w-]+='[^'<>]*')*\/?>)*<\/svg>$/;
-const hexColor = /^#[0-9a-f]{6}$/;
-export function readShields(style: any): Shields {
-    const where = 'dist/styles/elevation.json of map-jr-styles';
-    const layer = style?.layers?.find((l: any) => l.id === 'road_shield') ?? fail(`${where} has no layer "road_shield", which the home page reads.`);
-    // The value of the arm of a `match` for a network: an arm label is a name or a list of names.
-    const arm = (expression: any, network: string): any => {
-        if (!Array.isArray(expression) || expression[0] !== 'match') return undefined;
-        for (let i = 2; i < expression.length - 1; i += 2) if (expression[i] === network || (Array.isArray(expression[i]) && expression[i].includes(network))) return expression[i + 1];
-        return expression.at(-1);
-    };
-    const images: Record<string, unknown> = style.metadata?.['map-jr:images'] ?? {};
-    const byShape: Record<string, {size: number; svg: string}[]> = {};
-    for (const [name, svg] of Object.entries(images)) {
-        const found = /^shield_([a-z_]+)_(\d+)$/.exec(name);
-        if (!found) continue;
-        if (typeof svg !== 'string' || !shieldMarkup.test(svg)) fail(`the image "${name}" of ${where} has markup that the home page does not draw. Change the check in website/build/styles.ts.`);
-        (byShape[found[1]!] ??= []).push({size: Number(found[2]), svg});
-    }
-    const image = layer.layout?.['icon-image'];
-    const match = Array.isArray(image) && image[0] === 'let' ? image[3] : undefined;
-    const looks = shieldNetworks.map(([network, name]): ShieldLook => {
-        const value = arm(match, network);
-        // The plate of the network: the value itself, or the second term of a `coalesce` that has the artwork first.
-        const plate = Array.isArray(value) && value[0] === 'coalesce' ? value[2] : value;
-        const shape = /^shield_([a-z_]+)_$/.exec(plate?.[1]?.[1] ?? '')?.[1];
-        const params = plate?.[2]?.params;
-        const text = arm(layer.paint?.['text-color'], network);
-        if (!shape || !byShape[shape] || !hexColor.test(params?.background) || !hexColor.test(params?.border) || !hexColor.test(text) || (params.color !== undefined && !hexColor.test(params.color))) {
-            fail(`the layer "road_shield" of ${where} has no plate with a shape and colors for the network "${network}", which the home page draws. Change shieldNetworks in website/build/styles.ts.`);
-        }
-        return {network, name, shape, background: params.background, border: params.border, ...(params.color ? {color: params.color} : {}), text};
-    });
-    const shapes: Record<string, ShieldShape> = {};
-    for (const look of looks) {
-        const offset = arm(layer.layout?.['text-offset'], look.network)?.[1] ?? [0, 0];
-        const found = [...byShape[look.shape]!].sort((a, b) => a.size - b.size);
-        if (!Array.isArray(offset) || offset.length !== 2 || !offset.every(v => typeof v === 'number')) fail(`the \`text-offset\` of the layer "road_shield" of ${where} has no offset for the network "${look.network}".`);
-        shapes[look.shape] = {sizes: found.map(f => f.size), offset: offset as [number, number], svgs: found.map(f => f.svg)};
-    }
-    const size = layer.layout?.['text-size']?.at?.(-1);
-    const textSize: [number, number] = [size?.[3], size?.[2]];
-    if (size?.[0] !== 'case' || !textSize.every(v => typeof v === 'number')) fail(`the layer "road_shield" of ${where} has no \`case\` as the last arm of its \`text-size\`, which the home page reads.`);
-    return {shapes, looks, textSize};
-}
-
 // Fetches the three repositories and writes the pages. It runs once for each start of Nuxt,
 // and returns the styles for the switch of /styles.
 let written: StyleChoice[] | undefined;
-let shieldsRead: Shields | undefined;
-// The shields of the figure on the home page. They are read when the pages are written.
-export function styleShields(): Shields {
-    writeStylePages();
-    return shieldsRead!;
-}
 export function writeStylePages(): StyleChoice[] {
     if (written) return written;
     const stylesDir = checkout(sources.styles);
@@ -381,7 +299,6 @@ export function writeStylePages(): StyleChoice[] {
     const choices = rows.map(row => {
         if (!built.has(row.name + '.json')) fail(`the table of the styles names "${row.name}", and dist/styles/ has no ${row.name}.json.`);
         const style = JSON.parse(readFileSync(resolve(stylesDir, 'dist/styles', row.name + '.json'), 'utf8'));
-        if (row.name === 'elevation') shieldsRead = readShields(style);
         return styleChoice(row, style, stateRows);
     });
 

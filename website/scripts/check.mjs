@@ -1081,12 +1081,12 @@ try {
             const idle = await page.locator('[data-home-map][data-map-state="idle"]').waitFor({timeout: 90000}).then(() => true, () => false);
             check('home page: the map reaches idle', idle, idle ? `${Date.now() - started} ms after the load event` : await page.locator('[data-home-map]').getAttribute('data-map-state'));
             check('home page: the map has a canvas', await page.locator('[data-home-map] canvas').count() > 0);
-            // The card of the size shows the figure of docs/status.json (`pnpm status` computes it from the built files), and the page
+            // The figure of the size shows the figure of docs/status.json (`pnpm status` computes it from the built files), and the page
             // measures nothing: the page script and the worker file of the main entry, in KB (gzip).
             const status = JSON.parse(readFileSync(new URL('../../docs/status.json', import.meta.url), 'utf8'));
             const expected = (status.sizes.find(row => row.file.startsWith('Page script and worker file of `@map-jr/map-jr-gl`')).bytes / 1024).toFixed(1);
             const shown = await page.locator('[data-home-size]').textContent();
-            check('home page: the card of the size shows the page script and the worker file of docs/status.json in KB', shown === expected, `${shown} shown, ${expected} in docs/status.json`);
+            check('home page: the figure of the size shows the page script and the worker file of docs/status.json in KB', shown === expected, `${shown} shown, ${expected} in docs/status.json`);
             const fetched = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
             check('home page: no development file of the library is fetched', !fetched.some(path => /\.dev\.js$|mistakes/.test(path)), fetched.filter(path => /\.dev\.js$|mistakes/.test(path)).join(' '));
 
@@ -1145,13 +1145,6 @@ try {
             await page.locator('[data-home-block]').click();
             const blockedText = await page.getByText('The page drew no frame for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
             check('home page: the button of the demo "Worker" blocks the page and reports it', blockedText);
-            // The shields of the section of the styles take the template for the number of characters of the route number (2 to 4: a wider shield).
-            const shieldWidth = () => page.locator('[data-home-shields] svg').first().evaluate(element => element.getBoundingClientRect().width);
-            const narrow = await shieldWidth();
-            await page.locator('[data-home-route]').fill('1234');
-            check('home page: a road shield is wider around a longer route number', await shieldWidth() > narrow + 5, `${narrow} -> ${await shieldWidth()}`);
-            await page.locator('[data-home-route-up]').click();
-            check('home page: the button "One higher" steps the route number', await page.locator('[data-home-route]').inputValue() === '1235');
             check('home page: no failed request and no error', problems.length === 0, problems.join(' | '));
             await close();
         }
@@ -1313,11 +1306,12 @@ try {
             await page.locator('[data-home-demo] [data-choice="globe"]').scrollIntoViewIfNeeded();
             await page.evaluate(() => document.querySelector('[data-home-demo] [data-choice="globe"]').scrollIntoView({block: 'end'}));
             await page.waitForTimeout(300);
+            // The map is 44svh high, so the edges can fall between pixels: each comparison allows 1 px.
             const together = await page.evaluate(() => {
                 const map = document.querySelector('[data-home-map]').getBoundingClientRect(), choice = document.querySelector('[data-home-demo] [data-choice="globe"]').getBoundingClientRect();
                 const header = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
                 const hit = document.elementFromPoint(choice.x + choice.width / 2, choice.y + choice.height / 2);
-                return {map: Math.min(map.bottom, innerHeight) - Math.max(map.top, header), choice: choice.top >= map.bottom - 1 && choice.bottom <= innerHeight && !!hit?.closest('[data-choice="globe"]')};
+                return {map: Math.min(map.bottom, innerHeight) - Math.max(map.top, header), choice: choice.top >= map.bottom - 1 && choice.bottom <= innerHeight + 1 && !!hit?.closest('[data-choice="globe"]')};
             });
             check('home page at 390 px: a choice of the panel and at least 200 px of the map are in the window together', together.choice && together.map >= 200, JSON.stringify(together));
             const wide = await overflow(page);

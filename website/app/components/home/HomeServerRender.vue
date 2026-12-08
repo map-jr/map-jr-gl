@@ -1,0 +1,91 @@
+<!--
+  The view "Server render" of the home page: the SVG that the server renderer (`renderToSVG` of `@map-jr/map-jr-gl/server`)
+  draws for the scene and the view of the live map, in place of the map, so that a visitor can compare the two. The renderer
+  runs in the browser, and its file loads with `import()` when the visitor first chooses this view, so the first load of the
+  page does not have it.
+
+  `mapProps` are the props of the live map (utils/home-scenes.ts), `view` is the view of the map (`camera` until the map reports one), and `scheme` its color scheme.
+  The SVG is shown as an image of a blob URL, so its markup does not enter the page, and the render embeds the raster tiles
+  (`inlineImages`), which an image cannot load. The render follows a change of each, after a pause, and an older render that ends later is dropped. A scene that the renderer
+  draws in another way gets one line that says how (`note`), and a render that fails shows its message in place of the SVG.
+-->
+<script setup lang="ts">
+import type {Camera, HomeView} from '~/utils/home-scenes';
+
+const props = defineProps<{mapProps: Record<string, unknown>; view?: HomeView; camera: Camera; scheme: 'light' | 'dark'}>();
+
+const root = useTemplateRef<HTMLElement>('root');
+const url = ref('');
+const status = ref<'rendering' | 'done' | 'failed'>('rendering');
+const failure = ref('');
+
+// What the renderer draws in another way than the map, for the props of a scene (docs/reference/server.md).
+const note = computed(() => {
+    const projection = (props.mapProps.projection as {type?: string} | undefined)?.type;
+    if (projection === 'equal-earth') return 'The server renderer draws Equal Earth as Mercator.';
+    const layers = (props.mapProps.layers as {type?: string}[] | undefined) ?? [];
+    if (layers.some(layer => layer.type === 'fill-extrusion')) return 'The server renderer draws buildings flat, without walls and roofs.';
+    return '';
+});
+
+// The styles by URL, each fetched once: a scene with a projection gets a copy with the projection, as the map applies it.
+const styles = new Map<string, Promise<Record<string, unknown>>>();
+const styleOf = (url: string) => {
+    let style = styles.get(url);
+    if (!style) styles.set(url, style = fetch(url).then(response => response.json()));
+    return style;
+};
+
+let asked = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+async function render() {
+    const mine = ++asked;
+    const element = root.value;
+    if (!element) return;
+    // The view of the map, or the camera of the scene before the map has reported a view.
+    const view = props.view ?? {bearing: 0, pitch: 0, ...props.camera};
+    status.value = 'rendering';
+    try {
+        const {renderToSVG} = await import('@map-jr/map-jr-gl/server');
+        const {mapStyle, projection, globalState, maxZoom: _maxZoom, maxPitch: _maxPitch, ...rest} = props.mapProps as Record<string, any>;
+        const style = projection ? {...await styleOf(mapStyle), projection} : mapStyle;
+        if (mine !== asked) return;
+        const result = await renderToSVG({
+            ...rest,
+            style,
+            colorScheme: props.scheme,
+            globalState: {'color-scheme': props.scheme, ...globalState},
+            center: view.center, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch,
+            maxPitch: 85,
+            width: Math.round(element.clientWidth), height: Math.round(element.clientHeight),
+            label: 'The server render of the map',
+            inlineImages: true,
+        });
+        // A newer render has started, or the view was closed.
+        if (mine !== asked) return;
+        const blob = new Blob([result.svg], {type: 'image/svg+xml'});
+        if (url.value) URL.revokeObjectURL(url.value);
+        url.value = URL.createObjectURL(blob);
+        status.value = 'done';
+    } catch (error) {
+        if (mine !== asked) return;
+        failure.value = error instanceof Error ? error.message : String(error);
+        status.value = 'failed';
+    }
+}
+const later = () => { clearTimeout(timer); timer = setTimeout(render, 300); };
+watch(() => [props.mapProps, props.view, props.scheme], later);
+onMounted(render);
+onBeforeUnmount(() => { asked++; clearTimeout(timer); if (url.value) URL.revokeObjectURL(url.value); });
+</script>
+
+<template>
+  <div ref="root" class="absolute inset-0 z-20 overflow-hidden" :style="{backgroundColor: scheme === 'dark' ? '#17181a' : '#f6f5f2'}" data-home-server :data-render="status">
+    <img v-if="status !== 'failed' && url" :src="url" alt="The server render of the map" class="absolute inset-0 size-full" data-home-server-svg>
+    <p class="absolute inset-x-0 top-3 mx-auto w-fit max-w-[90%] border border-accented bg-default/90 px-3 py-1 text-center text-sm text-toned" role="status">
+      <template v-if="status === 'failed'">The server renderer cannot draw this view: {{ failure }}</template>
+      <template v-else-if="status === 'rendering'">Rendering the SVG…</template>
+      <template v-else>The SVG of the server renderer. {{ note }}</template>
+    </p>
+  </div>
+</template>

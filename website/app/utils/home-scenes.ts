@@ -1,12 +1,12 @@
 // What the map of the home page shows (components/home/HomeMap.vue). The panel beside the map (components/home/HomeDemo.vue)
-// has six demos. Each demo has its own choices, a camera, the props of `MapJr` that the choices give, and the description
+// has seven demos. Each demo has its own choices, a camera, the props of `MapJr` that the choices give, and the description
 // of the main API (`@map-jr/map-jr-gl`) that makes the same map, as text. The first view of the page is the demo "styles"
 // with its first choices: scripts/first-paint.mjs renders that view as the SVG of the first paint.
 export type Camera = {center: [number, number]; zoom: number; bearing?: number; pitch?: number};
 /** A click on the map and the view of the map, as components/home/HomeMap.vue reports them. */
 export type HomeClick = {point: {x: number; y: number}; lngLat: [number, number]};
 export type HomeView = {center: [number, number]; zoom: number; bearing: number; pitch: number};
-export type DemoId = 'styles' | 'markers' | 'terrain' | 'camera' | 'query' | 'worker';
+export type DemoId = 'styles' | 'markers' | 'terrain' | 'buildings' | 'camera' | 'query' | 'worker';
 
 const base = 'https://styles.map-jr.org/1/';
 export const flatStyle = base + 'elevation-zero.json';
@@ -38,11 +38,19 @@ export const paletteChoices = [
     {id: 'survey', label: 'One hue', colors: ['#f5ab87', '#ee8a5c', '#d95f30', '#b4441c', '#752f18']},
 ] as const;
 export const exaggerationChoices = [1, 1.5, 2] as const;
+export const projectionChoices = [
+    {id: 'mercator', label: 'Mercator'},
+    {id: 'globe', label: 'Globe'},
+    {id: 'equal-earth', label: 'Equal Earth'},
+] as const;
 
 export interface DemoState {
     style: typeof styleChoices[number]['id'];
     language: string;
-    globe: boolean;
+    projection: typeof projectionChoices[number]['id'];
+    /** The demo "buildings": a color for each building from its seed, and rounded corners. */
+    seedColors: boolean;
+    rounded: boolean;
     count: number;
     shape: typeof shapeChoices[number]['id'];
     palette: typeof paletteChoices[number]['id'];
@@ -57,7 +65,7 @@ export interface DemoState {
     /** The position of the last click of the demo "query". */
     picked: [number, number] | null;
 }
-export const firstState = (): DemoState => ({style: 'elevation-zero', language: '', globe: false, count: 10000, shape: 'pin', palette: 'signs', markerSize: 1, added: [], terrain: true, contours: true, exaggeration: 1.5, unit: 'm', picked: null});
+export const firstState = (): DemoState => ({style: 'elevation-zero', language: '', projection: 'mercator', seedColors: true, rounded: true, count: 10000, shape: 'pin', palette: 'signs', markerSize: 1, added: [], terrain: true, contours: true, exaggeration: 1.5, unit: 'm', picked: null});
 
 const lucerne: [number, number] = [8.33, 47.03];
 const newYork: [number, number] = [-74.0065, 40.7085];
@@ -65,6 +73,8 @@ const newYork: [number, number] = [-74.0065, 40.7085];
 export const firstCamera: Camera = {center: lucerne, zoom: 10.6};
 const cameras = {
     globe: {center: [10, 30], zoom: 1.5},
+    'equal-earth': {center: [10, 15], zoom: 0.9},
+    buildings: {center: [-73.9855, 40.7505], zoom: 15.3, pitch: 55, bearing: -20},
     markers: {center: newYork, zoom: 11.4},
     terrain: {center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25},
     camera: {center: [-74.0119, 40.7069], zoom: 15.2, pitch: 50, bearing: 30},
@@ -81,7 +91,7 @@ export const placeChoices: {label: string; camera: Camera}[] = [
 
 /** The camera of a demo. The same object comes back while the choices that move the camera stay as they are. */
 export function demoCamera(id: DemoId, state: DemoState): Camera {
-    if (id === 'styles') return state.globe ? cameras.globe : firstCamera;
+    if (id === 'styles') return state.projection === 'mercator' ? firstCamera : cameras[state.projection];
     return cameras[id];
 }
 
@@ -116,13 +126,28 @@ const contours = {
     ],
 };
 
+// The demo "buildings": the buildings of the tiles as a fill-extrusion layer of the page. The source of the style has
+// `geometrySeed: true`, so each building has a seed of its own, also where the tiles merge buildings into one feature. The
+// style draws its own 3D buildings from zoom 15.5, so the demo keeps the map below that zoom.
+const buildingColors = ['#e8c37a', '#e39a76', '#86b8a8', '#a3aee0', '#d8d2c6'];
+const buildingsMaxZoom = 15.45;
+const buildingLayer = (state: DemoState) => ({
+    id: 'my-buildings', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building',
+    paint: {
+        'fill-extrusion-color': state.seedColors ? ['match', ['%', ['get', '$seed'], 5], 0, buildingColors[0], 1, buildingColors[1], 2, buildingColors[2], 3, buildingColors[3], buildingColors[4]] : buildingColors[4],
+        'fill-extrusion-height': ['get', 'render_height'],
+        'fill-extrusion-base': ['get', 'render_min_height'],
+        'fill-extrusion-rounded-corner-distance': state.rounded ? 12 : 0,
+    },
+});
+
 /** The props of `MapJr` for a demo. A prop that a demo does not name is not set. */
 export function demoProps(id: DemoId, state: DemoState): Record<string, unknown> {
     if (id === 'styles') {
         return {
             mapStyle: `${base}${state.style}.json`,
             ...(state.language ? {globalState: {language: state.language}} : {}),
-            ...(state.globe ? {projection: {type: 'globe'}} : {}),
+            ...(state.projection !== 'mercator' ? {projection: {type: state.projection}} : {}),
         };
     }
     if (id === 'markers') {
@@ -148,6 +173,7 @@ export function demoProps(id: DemoId, state: DemoState): Record<string, unknown>
             ...(state.contours ? contours : {}),
         };
     }
+    if (id === 'buildings') return {mapStyle: flatStyle, maxZoom: buildingsMaxZoom, layers: [buildingLayer(state)]};
     if (id === 'camera') return {mapStyle: flatStyle, maxPitch: 85};
     if (id === 'query') {
         return {
@@ -175,7 +201,7 @@ export function demoCode(id: DemoId, state: DemoState, scheme: 'light' | 'dark')
         add(`initialView: {${view}},`);
         add(`colorScheme: '${scheme}',`);
         if (state.language) add(`globalState: {language: '${state.language}'},`);
-        if (state.globe) add("projection: {type: 'globe'},");
+        if (state.projection !== 'mercator') add(`projection: {type: '${state.projection}'},`);
     } else if (id === 'markers') {
         const shape = shapeChoices.find(choice => choice.id === state.shape)!;
         const palette = paletteChoices.find(choice => choice.id === state.palette)!;
@@ -201,6 +227,19 @@ export function demoCode(id: DemoId, state: DemoState, scheme: 'light' | 'dark')
             add("sources: {contours: {type: 'contour', source: 'terrarium', …}},");
             add("layers: [{id: 'contour-lines', type: 'line', source: 'contours', …}],");
         }
+    } else if (id === 'buildings') {
+        add(`style: '${flatStyle}',  // its source has geometrySeed: true`);
+        add(`initialView: {${view}},`);
+        add(`maxZoom: ${buildingsMaxZoom},`);
+        add('layers: [{');
+        add("  id: 'my-buildings', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building',");
+        add('  paint: {');
+        if (state.seedColors) add(`    'fill-extrusion-color': ['match', ['%', ['get', '$seed'], 5], 0, '${buildingColors[0]}', …],`);
+        else add(`    'fill-extrusion-color': '${buildingColors[4]}',`);
+        add("    'fill-extrusion-height': ['get', 'render_height'],");
+        if (state.rounded) add("    'fill-extrusion-rounded-corner-distance': 12,");
+        add('  },');
+        add('}],');
     } else if (id === 'camera') {
         lines[0] = "const map = createMap('map', {";
         add(`style: '${flatStyle}',`);
