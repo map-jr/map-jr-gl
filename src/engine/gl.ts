@@ -1997,7 +1997,9 @@ export class GLRenderer {
      */
     gpuBehind() {
         const gl = this.gl, f = this.fences, now = performance.now();
-        while (f.length && (gl.isContextLost() || now - f[0][1] > 3000 || gl.getSyncParameter(f[0][0], gl.SYNC_STATUS) === gl.SIGNALED)) gl.deleteSync(f.shift()![0]);
+        try {
+            while (f.length && (gl.isContextLost() || now - f[0][1] > 3000 || gl.getSyncParameter(f[0][0], gl.SYNC_STATUS) === gl.SIGNALED)) gl.deleteSync(f.shift()![0]);
+        } catch { f.length = 0; } // (a throw must not stop the frame loop: `scheduled` would stay true)
         return f.length > 1;
     }
     /** Puts a fence after the commands of a frame. (The flush sends it: a frame that shows nothing new is not sent otherwise.) */

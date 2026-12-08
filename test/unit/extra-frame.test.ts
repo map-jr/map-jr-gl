@@ -29,6 +29,14 @@ test('extra frame: a repaint after the extra frame was planned makes the frame c
     assert.deepEqual(skips, [false]);
 });
 
+test('gpuBehind: a throw of the GPU fence check does not stop the frames (the fences are dropped)', async () => {
+    const {GLRenderer} = await import('../../src/engine/gl.ts');
+    const gl = {isContextLost: () => false, getSyncParameter() { throw new Error('boom'); }, deleteSync() {}, SYNC_STATUS: 1, SIGNALED: 2};
+    const r = Object.assign(Object.create(GLRenderer.prototype), {gl, fences: [[{}, performance.now()], [{}, performance.now()]]});
+    assert.equal(r.gpuBehind(), false);
+    assert.equal(r.fences.length, 0);
+});
+
 test('extra frame: a frame that is already planned stays a usual frame', async () => {
     const {e, skips} = engine();
     e.repaint();
