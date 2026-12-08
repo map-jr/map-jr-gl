@@ -89,3 +89,16 @@ test('the vertical forms of CJK punctuation are 1 em wide, as ideographs (#3463)
     const width = (s: string) => new EstimateShaper().shape(s, '400|Open Sans', 100, 0, 1.2, 24).width;
     for (const ch of ['︐', '︒', '︱', '︵', '﹏']) assert.equal(width(ch), EM, `U+${ch.charCodeAt(0).toString(16).toUpperCase()}`);
 });
+
+// The widths in em of Arabic words in Noto Sans Arabic (the font of the server-vs-map suite) at 24 px, as Chromium measures them with
+// `measureText` of a 2D canvas (2026-12-08). A letter has a width for each of its forms, which its neighbors decide (#3475).
+test('the server estimates the width of Arabic words within 0.05 em, and breaks text-arabic/line-break in 2 lines (#3475)', () => {
+    const words: Record<string, number> = {'مجتمع': 2.644, 'آپارتمانهای': 4.157, 'مرتفع': 2.216, 'بغداد': 2.037, 'مستشفى': 3.83, 'الشارع': 2.51, 'خیابان': 2.5};
+    for (const [word, em] of Object.entries(words)) {
+        const estimate = new EstimateShaper().shape(word, '400|Open Sans', 100, 0, 1.2, 24).width / EM;
+        assert.ok(Math.abs(estimate - em) <= 0.05, `"${word}": estimated ${estimate.toFixed(2)} em, measured ${em} em`);
+    }
+    // The fixture has text-max-width 5 em, which the map breaks into 2 lines.
+    const shaped = new EstimateShaper().shape('مجتمع آپارتمانهای مرتفع', '600|Open Sans Semibold', 5, 0, 1.2, 24);
+    assert.equal(shaped.lines.length, 2);
+});
