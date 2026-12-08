@@ -102,7 +102,7 @@ keeps the view and the other fields of the description.
 
 In the main entry (`@map-jr/map-jr-gl`), a raster layer that does not set `raster-fade-duration` shows a new tile at
 once, because the default is 0. The compat entry (`@map-jr/map-jr-gl/maplibre-compat`) fades the tile in over 300 ms,
-as MapLibre GL JS does. See [Differences from MapLibre GL JS](maplibre-differences.md#the-fade-of-raster-tiles).
+as MapLibre GL JS does.
 
 As in MapLibre GL JS, the fade belongs to the source: when the style loads, each source takes the
 `raster-fade-duration` of its last raster layer. A raster source that is added later (in `sources`, or by a change of
@@ -136,7 +136,7 @@ The expression `['to-color', …]` and the colors of `['interpolate-oklab', …]
 
 `rgb()` and `hsl()` clamp a saturation, a lightness, a channel and an alpha that is outside its range, and they read no unit for the hue other than `deg`. They use one separator style: all commas, or spaces with an optional `/` before the alpha.
 
-A string that cannot be read is not a color, and the property uses its default value. A number that is not valid, such as `rgb(a, b, c)`, makes the string unreadable. See [Differences from MapLibre GL JS](maplibre-differences.md#color-values) for the rules of `rgb()` and `hsl()`.
+A string that cannot be read is not a color, and the property uses its default value. A number that is not valid, such as `rgb(a, b, c)`, makes the string unreadable.
 
 ## `sources`
 

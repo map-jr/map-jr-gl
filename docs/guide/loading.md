@@ -479,7 +479,11 @@ The package contains its type declarations. TypeScript finds the types of every 
 ## The development build
 
 The development build of `@map-jr/map-jr-gl` writes warnings for common mistakes, such as an id in
-`interactiveLayers` that is not in the style. The development build of `@map-jr/map-jr-gl/maplibre-compat` writes the
+`interactiveLayers` that is not in the style. It also checks the style and the `sources` and `layers` of the description
+against the style specification, and writes one warning ([E3830](../reference/messages.md#e3830)) for each value that the
+specification does not allow, such as a `line-width` of -1 or a `line-cap` of `"foo"`. The map draws what it can.
+
+The development build of `@map-jr/map-jr-gl/maplibre-compat` writes the
 warnings for mistakes and for options and methods of MapLibre GL JS that have no effect, such as the options
 `fadeDuration` and `rollEnabled`; the production build of that entry writes none of them. With the map option
 `strict: true`, these cases throw in both builds, and in the production build the error names only the option or

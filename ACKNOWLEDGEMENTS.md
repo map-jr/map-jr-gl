@@ -8,7 +8,8 @@ Map Jr. GL is possible because of the work of other projects. Thank you to the p
 BSD-3-Clause.
 
 - Map Jr. GL reads the MapLibre style specification and has an API that follows the API of MapLibre GL JS.
-- Map Jr. GL contains no files of MapLibre GL JS. All the code is new, except the CSS named below.
+- Map Jr. GL contains no files of MapLibre GL JS. All the code is new, except the CSS, the tables of code points and the
+  translations that the items below name.
 - `update()` of the main API changes the layers of a new style object in place where only their `paint`, `layout` and
   `filter` differ, and moves the layers of `layers` to a new order without a new style. This follows the method of `diff` in the MapLibre style specification (BSD-3-Clause). The code is new.
 - The development build of the compat entry checks the required fields of a style, the types of its values and the types
@@ -20,7 +21,7 @@ BSD-3-Clause.
   `within.ts`, `distance.ts` and `geometry_util.ts` of the MapLibre style specification (BSD-3-Clause), and their
   distances of `cheap_ruler.ts` there, which comes from [cheap-ruler](https://github.com/mapbox/cheap-ruler) (ISC,
   Mapbox). `THIRD-PARTY-LICENSES.md` has both license texts.
-- Vertical text (`text-writing-mode`, in `src/labels/text.ts`, `src/labels/placement.ts` and `src/engine/gl.ts`) follows the shaping and the
+- Vertical text (`text-writing-mode`, in `src/labels/vertical.ts`, `src/labels/text.ts`, `src/labels/placement.ts` and `src/engine/gl.ts`) follows the shaping and the
   placement of vertical text of MapLibre GL JS 6.17 (BSD-3-Clause): the table of vertical punctuation
   (`verticalizedCharacterMap`) and the code point ranges of upright and neutral characters
   (`codePointHasUprightVerticalOrientation`, `codePointHasNeutralVerticalOrientation`) are copied from it, and the
@@ -31,7 +32,13 @@ BSD-3-Clause.
   building whole, and the scale of the roof height and of the normals in the shader. The outline of a building that
   the edge of a tile cuts (`gather` in `src/tiles/roof-shapes.ts`, `layersOf` in `src/tiles/tiles.ts`) follows its
   `roof_outlines.ts`: the pieces with the same feature id in the 3 by 3 tiles around, the limit of 2 by 2 tiles, the
-  points that are not on a side where a tile cut the building, and the flat roof when a tile is missing. The code is new.
+  points that are not on a side where a tile cut the building, and the flat roof when a tile is missing. The code is new,
+  except `reached` in `src/tiles/roof-shapes.ts`, which is a close translation of the test of 2 by 2 tiles in
+  `roof_outlines.ts`. `THIRD-PARTY-LICENSES.md` has its license text.
+- The code point ranges where a line of text may break between ideographs (`IDEO_BREAK` in `src/labels/text.ts`) and
+  the code point ranges of cursive scripts (`CURSIVE` in `src/tiles/tile.ts`) are copied from
+  `codePointAllowsIdeographicBreaking` and `codePointIsInCursiveScript` of `util/script_detection.ts` in MapLibre GL JS
+  (BSD-3-Clause). `THIRD-PARTY-LICENSES.md` has its license text.
 - The colors `oklab()` and `oklch()`, the expressions `interpolate-oklab` and `interpolate-oklch`, and the `colorSpace`
   values `oklab` and `oklch` of legacy functions (`src/style/expr.ts`) follow `parse_css_color.ts`, `color_spaces.ts` and
   `Color.interpolate` of the MapLibre style specification (BSD-3-Clause): the grammar of the two colors, the matrices

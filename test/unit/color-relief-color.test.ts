@@ -3,6 +3,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {check, type Checked} from '../../src/page/mistakes.ts';
+import {NAMED} from '../../src/style/color-names.ts';
+import {useColorNames} from '../../src/style/expr.ts';
+useColorNames(NAMED); // (Node has no canvas to ask for the value of a color name)
 
 test('color-relief-color: the main API warns once for a value that is not interpolate, and for more than 2048 stops', () => {
     const warnings: string[] = [], warn = console.warn;

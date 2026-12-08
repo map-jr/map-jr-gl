@@ -2646,7 +2646,26 @@ export class Map {
             const {cx, cy} = this.tr, y = b.y - cy, x0 = a.x - cx, x1 = b.x - cx;
             return Math.abs(cy - a.y) > 100 ? Math.atan2(y * (x1 - x0), x1 * x0 + y * y) * 180 / Math.PI : (x1 - x0) * (y < 0 ? -.8 : .8);
         };
-        listen('pointerdown', e => {
+        // With `cooperativeGestures`, a finger on a control counts toward the two fingers that move the map (#3849): it joins
+        // the gesture, and the canvas captures it, once a finger on the canvas is down too. A finger alone on a control stays
+        // with the control, so a tap works and a drag does not pan.
+        const aside = new globalThis.Map<number, PointerEvent>(), c = this.container;
+        const onControl = (t: EventTarget | null) => Object.values(this.corners).some(k => k!.contains(t as Node));
+        const join = () => { for (const [id, ev] of aside) { aside.delete(id); down(ev); } };
+        // (The end of a finger is heard on the window, in the capture phase: a control that is removed under the finger, or
+        // that stops the propagation of `pointerup`, would otherwise leave the finger aside, and the next finger on the canvas
+        // would join a finger that is not there.)
+        const near = (type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel', fn: (e: PointerEvent) => void, on: EventTarget = c) => {
+            on.addEventListener(type, fn as EventListener, on !== c);
+            this.inputCleanup.push(() => on.removeEventListener(type, fn as EventListener, on !== c));
+        };
+        near('pointerdown', e => { if (e.pointerType === 'touch' && this.gated && onControl(e.target)) { aside.set(e.pointerId, e); if (pointers.size) join(); } });
+        near('pointermove', e => { if (aside.has(e.pointerId)) aside.set(e.pointerId, e); });
+        near('pointerup', e => aside.delete(e.pointerId), window);
+        near('pointercancel', e => aside.delete(e.pointerId), window);
+        this.inputCleanup.push(() => aside.clear());
+        listen('pointerdown', e => { if (e.pointerType === 'touch') join(); down(e); });
+        const down = (e: PointerEvent) => {
             this.flushRelease();
             try { el.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capturable pointer */ }
             const p = pos(e), now = performance.now();
@@ -2687,7 +2706,7 @@ export class Map {
                 pinchFrom = undefined; pinchMoved.clear(); pinchSamples = []; samples = []; rest();
                 gesture = {mode: 'undecided', dist: f.dist, angle: f.angle, startAngle: f.angle, rotating: false, mid: f.mid, sum: {x: 0, y: 0}, start: [{...f.a}, {...f.b}], t0: now, travel: 0, three: true};
             } else if (gesture) gesture.three = true; // (a tap of three fingers does not zoom out, as in MapLibre GL JS)
-        });
+        };
         listen('pointermove', e => {
             // A mouse button released where we could not see it (outside the window, over a native dialog) leaves a
             // pointer we still think is down. No buttons pressed means the drag is over.
@@ -2953,9 +2972,10 @@ export class Map {
         // While `cooperativeGestures` is on, the canvas has `touch-action: pan-x pan-y` so that one finger scrolls the
         // page. A move of two fingers that started on the canvas cancels its default, as MapLibre GL JS does, so that
         // the browser does not take the gesture and end it with `pointercancel` (iOS Safari, #1286).
-        const hold = (e: TouchEvent) => { if (e.targetTouches.length > 1 && e.cancelable) e.preventDefault(); };
-        (this.holdTouch = () => { el.removeEventListener('touchmove', hold); if (this.gated) el.addEventListener('touchmove', hold, {passive: false}); })();
-        this.inputCleanup.push(() => { el.removeEventListener('touchmove', hold); this.holdTouch = undefined; });
+        // (A finger on a control counts too, #3849: the listener is on the container, where the moves of both arrive.)
+        const hold = (e: TouchEvent) => { if ([...e.touches].filter(t => t.target === el || onControl(t.target)).length > 1 && e.cancelable) e.preventDefault(); };
+        (this.holdTouch = () => { c.removeEventListener('touchmove', hold); if (this.gated) c.addEventListener('touchmove', hold, {passive: false}); })();
+        this.inputCleanup.push(() => { c.removeEventListener('touchmove', hold); this.holdTouch = undefined; });
         listen('pointerup', up);
         // (The pointers that stay down after `stop()` move nothing until they lift, as a gesture that a listener took.)
         this.dropGesture = () => { inert = pointers.size > 0; gesture = tapDrag = movePan = pendingPan = null; rotating = false; samples = []; this.held = null; this.dragMove = undefined; cancelAnimationFrame(panFrame); panFrame = 0; rest(); };

@@ -28,8 +28,11 @@ export interface RenderItem<T> {
 export interface PlacedIcon {
     /** Center, size and rotation on screen. */
     x: number; y: number; w: number; h: number; angle: number;
-    /** Source rectangle in the sprite sheet, in its pixels. */
-    rect: [number, number, number, number];
+    /**
+     * The image in the sprite sheet or in the texture of images (its place and size in pixels). It is the image of the map
+     * and not a copy, so that the icon follows its image when the texture is packed again before the next placement (#3676).
+     */
+    img: Pick<SpriteIcon, 'x' | 'y' | 'width' | 'height'>;
     /** For stretchable icons: (source pixel, screen pixel) pairs along each axis, measured from the icon's left/top edge. */
     gx?: number[]; gy?: number[];
     /** The `icon-opacity` of the feature (1 when it is the same for the layer: the page draws that one at the zoom of the map). */
@@ -330,7 +333,7 @@ export function groundCorners(tr: Transform, p: Placed, depth: number): number[]
  * quad goes through the sphere: near the horizon, where an icon is seen edge on, the larger quad gives the drawn icon
  * another shape (#2575). (The engine draws the border transparent: see `iconQuads` in gl.ts, which takes the same border.)
  */
-export const groundBorder = (i: PlacedIcon) => i.gx || i.gy || i.color ? [0, 0] : [1 / i.rect[2], 1 / i.rect[3]];
+export const groundBorder = (i: PlacedIcon) => i.gx || i.gy || i.color ? [0, 0] : [1 / i.img.width, 1 / i.img.height];
 /**
  * Sizes one axis of an icon so that its content range [c0, c1] (image pixels) becomes `target` screen pixels long,
  * growing only the stretch zones. Returns the icon's length, where its content starts, the cut points, and `scale`.
@@ -1216,7 +1219,7 @@ export function* placing(
                     }
                     if (inView(box) && (ic.overlap || !grid.hitsBox(box))) {
                         iconBox = box;
-                        icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, rect: [meta.x, meta.y, meta.width, meta.height], custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
+                        icon = {x: bx, y: by, w: iw, h: ih, angle, frame: iframe, merc, fixedSize: L.fixedSize, img: meta, custom: meta.custom, name: ic.name, gx, gy, tt: itt, opacity: ic.opacity, color: meta.sdf ? ic.color : undefined, k: isize / meta.pixelRatio};
                     } else {
                         rejected?.push([...box, 0]);
                         // (A required icon that is not placed drops its text too, as in MapLibre.)

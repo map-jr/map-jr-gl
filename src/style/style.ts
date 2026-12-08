@@ -202,19 +202,20 @@ export interface SSROverrides {
     /** Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. */
     layout?: Record<string, unknown>;
     /**
-     * How much of fills and lines to drop, in pixels (default 0.6; in `renderFirstView` 3 for fills, 2 for lines), or
-     * the size of a shaded pixel of a `hillshade` layer (default 1; 3 in `renderFirstView`). With `3`, a tile of 256
-     * pixels that covers 256 pixels of the view is shaded at 86 pixels, which makes its image about a seventh of the size
-     * of `1` and blurs the relief. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
+     * How much of fills and lines to drop in pixels, or the size of a shaded pixel of a `hillshade` layer. In
+     * `renderFirstView` and `renderElement`, the default is 3 for fills and for a `hillshade` layer, and 2 for lines. With `3`,
+     * the image of a `hillshade` layer is about a seventh of the size of `1` and the relief is blurred. On fills, which include fill-extrusion layers, and on lines, a larger value drops more
      * vertices: a vertex goes when the triangle that it makes with its two neighbors has an area under (`simplify` / 2)²
      * square pixels, so that spikes and zigzags go and corners stay. The first and the last point of each ring and line
      * stay. With a value of 0 or less, only a vertex that rounds to the same point as the one before it goes.
+     * @default `0.6`; `1` on a `hillshade` layer
      */
     simplify?: number;
     /**
-     * Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion
-     * layers). The tiles cut a road into many short pieces, and each
+     * Drop features smaller than this many pixels. In `renderFirstView` and `renderElement`, the default is 8 for fill and
+     * fill-extrusion layers. The tiles cut a road into many short pieces, and each
      * piece is tested on its own, so a large value on a line layer leaves gaps in the roads; keep it to a few pixels there.
+     * @default 0.8
      */
     minSize?: number;
     /**

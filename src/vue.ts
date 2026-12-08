@@ -284,7 +284,7 @@ export interface MapJrSSROptions {
     precision?: number;
     /**
      * The `aria-label` of the SVG, as `label` of `renderToSVG`. Say what the map shows, for example "Map of the hotels in Bern".
-     * @default the text `Map.Title` of the prop `locale`, as the canvas of the map has it, else `'Map'`
+     * @default `Map.Title` of the prop `locale`, else `'Map'`
      */
     label?: string;
     /** The function that the render uses for its requests, as `fetch` of `renderToSVG`. @default globalThis.fetch */
