@@ -49,8 +49,9 @@ const sizes = [
     // The files below are not part of that download. Their ceilings are wide and only catch an accident (a dependency
     // in the bundle, a table that is not on demand).
     // Only when the engine runs on the main thread (no worker is possible).
-    // (104 KB: the owner's decision of 2026-12-04, #1007. 106 KB: the owner's decision of 2026-12-07 in #3290.)
-    ['engine on the main thread, on demand', gz(engine), 106],
+    // (104 KB: the owner's decision of 2026-12-04, #1007. 106 KB: the owner's decision of 2026-12-07 in #3290.
+    // 108 KB: the owner's decision of 2026-12-08 in #3814, for the roof shapes.)
+    ['engine on the main thread, on demand', gz(engine), 108],
     // The control functions (`@map-jr/map-jr-gl/controls`). They load the control classes, and with them the map,
     // only when the map adds a control, so a page can import them before it makes the map (#160).
     ['controls.js, up front (' + [...withStaticImports('controls.js')].length + ' files)', gz(withStaticImports('controls.js')), 4],
