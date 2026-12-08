@@ -11,13 +11,13 @@ const styles = [
 ];
 const schemes = ['light', 'dark'] as const;
 // The shields: shields/networks.json of map-jr/map-jr-styles lists 780 networks of 76 countries and territories (2026-12-08).
-const points: {icon: string; title: string; to: string; link: string; text: string; more?: {to: string; link: string}}[] = [
+const points: {icon: string; title: string; to?: string; link?: string; text: string; more?: {to: string; link: string}}[] = [
     {icon: 'i-lucide-sun-moon', title: 'Light and dark in one style', to: '/guide/color-scheme', link: 'Color scheme',
-        text: 'Each style has a light and a dark branch. With <code>colorScheme: \'auto\'</code>, the map, its controls and its popups follow the setting of the system, and the map loads no second style.'},
-    {icon: 'i-lucide-shield', title: 'Road shields of more than 70 countries', to: '/styles', link: 'Every style',
-        text: 'The styles draw the shields of the road networks of more than 70 countries and territories on six continents, each with the shape and the colors of its signs, from the shield definitions of OSM Americana. A shield has an SVG template for each number of characters, so it does not stretch. A road of a network that the styles do not list gets a plain plate.'},
+        text: 'Each style has a light and a dark branch. With the automatic color scheme, the map, its controls and its popups follow the setting of the system, and the map loads no second style.'},
+    {icon: 'i-lucide-shield', title: 'Road shields of more than 70 countries',
+        text: 'The styles draw the road shields of 780 networks in more than 70 countries and territories on six continents, with no setup. Each shield has the shape and the colors of the real sign, from the shield definitions of OSM Americana, and an SVG template for each number of characters, so it does not stretch.'},
     {icon: 'i-lucide-server', title: 'A small first view', to: '/guide/server-rendering', link: 'Server rendering',
-        text: 'Each layer says in its metadata what the server renderer keeps of it for the first view. The prop <code>ssr</code> draws that view as SVG into the page.', more: {to: '/ssr', link: 'Tune the first view'}},
+        text: 'Each layer says in its metadata what the server renderer keeps of it for the first view. The server renderer draws that view as SVG into the page.', more: {to: '/ssr', link: 'Tune the first view'}},
 ];
 </script>
 
@@ -46,7 +46,7 @@ const points: {icon: string; title: string; to: string; link: string; text: stri
             <!-- eslint-disable-next-line vue/no-v-html -- the text of this file, not input -->
             <p class="mt-1 text-sm text-pretty text-toned home-styles-text" v-html="point.text" />
             <p class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-              <NuxtLink :to="point.to" class="text-sm font-medium text-primary hover:underline">{{ point.link }} →</NuxtLink>
+              <NuxtLink v-if="point.to" :to="point.to" class="text-sm font-medium text-primary hover:underline">{{ point.link }} →</NuxtLink>
               <NuxtLink v-if="point.more" :to="point.more.to" class="text-sm font-medium text-primary hover:underline" data-home-tune>{{ point.more.link }} →</NuxtLink>
             </p>
           </div>
