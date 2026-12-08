@@ -230,13 +230,16 @@ async function readPNG(bytes: Uint8Array) {
     }
     checkSize(width, height);
     // The rows of the image are read up to the length that the header needs: the data must not be shorter, and more
-    // data (a body that inflates to gigabytes) is not read.
-    const need = height * (width * channels + 1), raw = new Uint8Array(need), reader = new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
-    let got = 0;
+    // data (a body that inflates to gigabytes) is not read. The buffer grows with the data that arrives, so that a header
+    // that claims 64 MB over a few bytes of data does not take the 64 MB (#3750).
+    const need = height * (width * channels + 1), reader = new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+    let got = 0, raw = new Uint8Array(Math.min(need, 1 << 16));
     while (got < need) {
         const {done, value} = await reader.read();
         if (done) break;
-        raw.set(value.subarray(0, need - got), got);
+        const end = Math.min(need, got + value.length);
+        if (end > raw.length) { const more = new Uint8Array(Math.min(need, Math.max(end, raw.length * 2))); more.set(raw.subarray(0, got)); raw = more; }
+        raw.set(value.subarray(0, end - got), got);
         got += value.length;
     }
     reader.cancel().catch(() => {});

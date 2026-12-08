@@ -43,3 +43,24 @@ test('pngTranslucent: a PNG without an alpha channel gives no answer', async () 
     assert.equal(await pngTranslucent(png(8, 8, () => [1, 2, 3, 255], () => 0, 3)), undefined);
     assert.equal(await pngTranslucent(Uint8Array.from([1, 2, 3])), undefined);
 });
+
+// A header of 8192 x 2048 pixels over 5 bytes of data fails without taking the 64 MB that the header claims (#3750), and a
+// valid tile still decodes as before. A subclass in the place of Uint8Array records the largest array that the decoder makes.
+test('decodePNG, pngTranslucent: a header larger than the data does not allocate its size', async () => {
+    const head = Buffer.alloc(13); head.writeUInt32BE(8192, 0); head.writeUInt32BE(2048, 4); head[8] = 8; head[9] = 6;
+    const bad = Uint8Array.from(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.from([0, 1, 2, 3, 4]))), chunk('IEND', Buffer.alloc(0))]));
+    const Original = globalThis.Uint8Array;
+    let largest = 0;
+    globalThis.Uint8Array = class extends Original { constructor(...a: unknown[]) { super(...(a as [number])); if (typeof a[0] === 'number') largest = Math.max(largest, a[0]); } } as Uint8ArrayConstructor;
+    try {
+        for (const f of [decodePNG, pngTranslucent]) {
+            largest = 0;
+            await assert.rejects(f(bad), /has 5 bytes of pixel data where its header of 8192 x 2048 pixels needs 67110912/);
+            assert.ok(largest <= 1 << 16, `${f.name} allocated ${largest} bytes`);
+        }
+    } finally { globalThis.Uint8Array = Original; }
+    const tile = png(300, 300, (x, y) => [...color(x, y), 255], y => y % 5), px = await decodePNG(tile);
+    assert.deepEqual([px.width, px.height, px.data.length], [300, 300, 360000]);
+    assert.deepEqual([...px.data.subarray(4 * (299 * 300 + 299), 4 * 300 * 300)], [...color(299, 299), 255]);
+    assert.equal(await pngTranslucent(tile), false);
+});
