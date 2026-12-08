@@ -974,7 +974,7 @@ Without `controls`, the HTML has the credits in a plain box and no controls. Wit
 
 - The markup of the attribution and the controls, in the corners and the look of the map, and the style sheet of the
   controls. The markup has no `style` attribute.
-- The scale with the length that it has at the center of the view, and the compass with the bearing of the view, turned by the roll and the pitch as the live control turns it (`visualizeRoll`, `visualizePitch`).
+- The scale with the length that it has at the center of the view, and the compass with the bearing of the view, also turned by the roll (unless `visualizeRoll` is `false`) and, with `visualizePitch: true`, tilted by the pitch, as the live control does.
 - The attribution in the form that the map shows at the width of the element. It is folded to a button when the
   width of the element, rounded to a whole CSS pixel, is 640 or less (an element narrower than 640.5 pixels), and in
   full otherwise. The HTML has both forms, and a container query shows one, so the form does not depend on `width`.
