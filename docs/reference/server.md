@@ -74,14 +74,16 @@ tile there. Set `inlineImages: true`, or serve the tiles from a PMTiles archive,
 view.
 
 A `raster` layer whose tiles have alpha, in a turned or tilted view, on 3D terrain and on the globe, is drawn as one image of the
-view that the server makes from the pixels of its tiles, so that the tiles meet without a dark line where they overlap. Two kinds of
-tile keep those dark lines:
+view that the server makes from the pixels of its tiles, so that the tiles meet without a dark line where they overlap.
 
-- A tile that the SVG links (without `inlineImages`). The server does not request it, so the render cannot know that it has alpha.
-- A tile that the built-in decoder cannot read, such as a palette PNG with `tRNS` or a lossy WebP. The built-in decoder reads 8-bit
-  RGB(A) PNG and lossless WebP. The layer is drawn in cells unless `decodeImage` decodes the tile.
+The server does not request a tile that the SVG links (without `inlineImages`), so it cannot know whether the tile has alpha. In a
+view without bearing and pitch, the tiles of such a layer meet edge to edge on whole pixels and add their colors with
+`mix-blend-mode: plus-lighter`, so that no dark line shows where they meet. In a turned or tilted view, on 3D terrain and on the
+globe, linked tiles with alpha keep a dark line where they overlap: set `inlineImages: true` for such a layer.
 
-Set `inlineImages: true` for the first kind of tile, and pass a `decodeImage` function for the second.
+A tile that the built-in decoder cannot read, such as a palette PNG with `tRNS` or a lossy WebP, also keeps the dark lines in a
+turned or tilted view, on 3D terrain and on the globe, because the layer is then drawn as if it were opaque. The built-in decoder
+reads 8-bit RGB(A) PNG and lossless WebP. Pass a `decodeImage` function to read the other formats.
 
 The promise also rejects in these cases:
 
