@@ -6,7 +6,15 @@
 
 function hook(where) {
     if (self.__glDiag) return;
-    const G = self.__glDiag = {recs: [], where};
+    const G = self.__glDiag = {recs: [], where}, light = where.startsWith('light');
+    const clock = () => Math.round((performance.timeOrigin + performance.now()) % 1e6);
+    // (Whether the thread lives: the frames it asks for and gets, the messages in and out by type, and its errors.)
+    const L = G.life = {rafReq: 0, rafFired: 0, lastReq: 0, lastFired: 0, longest: 0, msgIn: {}, msgOut: {}, errs: []};
+    const count = (o, e) => { const k = String(e?.type ?? typeof e).slice(0, 20), c = o[k] ??= [0, 0, 0]; if (!c[0]) c[1] = clock(); c[0]++; c[2] = clock(); };
+    self.addEventListener('message', e => count(L.msgIn, e.data));
+    self.addEventListener('error', e => L.errs.length < 10 && L.errs.push([clock(), String(e.message), e.filename?.slice(-40), e.lineno]));
+    self.addEventListener('unhandledrejection', e => L.errs.length < 10 && L.errs.push([clock(), 'rejection', String(e.reason?.stack ?? e.reason).slice(0, 300)]));
+    if (where !== 'page' && self.postMessage) { const pm = self.postMessage; self.postMessage = function (m, ...rest) { count(L.msgOut, m); return pm.call(self, m, ...rest); }; }
     const recOf = gl => G.recs.find(r => r.gl === gl);
     const W = self.WebGL2RenderingContext?.prototype, saved = [];
     const wrap = (obj, name, make) => { if (!obj?.[name]) return; const orig = obj[name]; saved.push([obj, name, orig]); obj[name] = make(orig); };
@@ -19,10 +27,13 @@ function hook(where) {
     wrap(W, 'linkProgram', orig => function (p) { const r = recOf(this); if (r) r.programs.push(p); return orig.call(this, p); });
     wrap(W, 'compileShader', orig => function (s) { const r = recOf(this); if (r) r.shaders.push(s); return orig.call(this, s); });
     wrap(self, 'requestAnimationFrame', orig => function (cb) {
+        L.rafReq++; L.lastReq = clock();
         return orig.call(self, t => {
-            const before = G.recs.map(r => r.draws);
-            try { cb(t); } finally {
-                G.recs.forEach((r, i) => {
+            L.rafFired++; L.lastFired = clock();
+            const before = G.recs.map(r => r.draws), t0 = performance.now();
+            try { cb(t); } catch (err) { L.errs.length < 10 && L.errs.push([clock(), 'frame', String(err?.stack ?? err).slice(0, 400)]); throw err; } finally {
+                L.longest = Math.max(L.longest, Math.round(performance.now() - t0));
+                (light ? [] : G.recs).forEach((r, i) => {
                     const gl = r.gl;
                     if (gl.isContextLost()) { r.lost = true; return; }
                     r.frames++;
@@ -35,8 +46,8 @@ function hook(where) {
                     gl.readPixels(w >> 1, h >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
                     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
                     const e2 = gl.getError();
-                    r.reads.push([Math.round(t), r.draws - (before[i] ?? 0), ...px, e2]);
-                    if (r.reads.length > 6) r.reads.shift();
+                    r.reads.push([Math.round((performance.timeOrigin + performance.now()) % 1e6), r.draws - (before[i] ?? 0), ...px, e2]);
+                    if (r.reads.length > 12) r.reads.shift();
                 });
             }
         });
@@ -57,7 +68,7 @@ function hook(where) {
             return p;
         } catch (e) { return String(e); }
     };
-    G.report = () => G.recs.map((r, i) => {
+    G.report = () => [{life: {...L, now: clock()}}, ...G.recs.map((r, i) => {
         const gl = r.gl, out = {i, type: r.type, made: r.made, lost: gl.isContextLost(), size: [gl.drawingBufferWidth, gl.drawingBufferHeight], draws: r.draws, frames: r.frames, drawFrames: r.drawFrames, errors: r.errors, reads: r.reads};
         if (out.lost) return out;
         out.params = G.params(gl);
@@ -69,10 +80,10 @@ function hook(where) {
         const left = []; for (let k = 0, e; k < 8 && (e = gl.getError()); k++) left.push(e);
         out.errorsAtReport = left;
         return out;
-    });
+    })];
     if (where !== 'page' && self.BroadcastChannel) {
         const ch = new BroadcastChannel('gl-diag');
-        ch.onmessage = e => { if (e.data === 'report:' + where && G.recs.length) try { ch.postMessage({where, report: G.report()}); } catch (err) { ch.postMessage({where, error: String(err)}); } };
+        ch.onmessage = e => { if (e.data === 'report:' + where.replace(/^light-/, '')) try { ch.postMessage({where, report: G.report()}); } catch (err) { ch.postMessage({where, error: String(err)}); } };
     }
 }
 
@@ -105,6 +116,28 @@ export async function install(page) {
                 ch.close();
             }
             return {fresh: self.__glDiag?.fresh(), page: self.__glDiag?.report() ?? null, workers: got};
+        };
+    }, hook.toString());
+}
+
+/** For a page before it loads: only its workers get the hook, without reads of pixels (`light`). */
+export async function installWorkersAtStart(page) {
+    await page.addInitScript(src => {
+        const id = 'worker-' + Math.random().toString(36).slice(2, 8), Orig = window.Worker;
+        const Wrapped = function (url, opts) {
+            if (opts?.type === 'module') return new Orig(url, opts);
+            const abs = new URL(String(url), location.href).href;
+            return new Orig(URL.createObjectURL(new Blob([`(${src})(${JSON.stringify('light-' + id)});\nimportScripts(${JSON.stringify(abs)});`], {type: 'text/javascript'})), opts);
+        };
+        Wrapped.prototype = Orig.prototype;
+        window.Worker = Wrapped;
+        window.__glDiagWorkers = async () => {
+            const got = [], ch = new BroadcastChannel('gl-diag');
+            ch.onmessage = e => got.push(e.data);
+            ch.postMessage('report:' + id);
+            await new Promise(r => setTimeout(r, 1000));
+            ch.close();
+            return {now: Math.round((performance.timeOrigin + performance.now()) % 1e6), workers: got};
         };
     }, hook.toString());
 }

@@ -53,6 +53,8 @@ export async function openDemo(mode, errors) {
     let noOffscreen = false;
     const noDecoding = m => noOffscreen && /E2106 .*Elevation tiles need a browser or decodeImage/.test(m.text());
     page.on('console', m => { if (m.type() === 'error' && !webkitList(m) && !noDecoding(m) && !(m.text().startsWith('Failed to load resource') && (m.location().url?.includes('/no-such-') || /\/sparse\d+-/.test(m.location().url ?? '') || m.location().url?.endsWith('/favicon.ico')))) errors.push(m.text() + (m.location().url ? ' (' + m.location().url + ')' : '')); });
+    // (Diagnosis of #3011: the workers of the page count their frames, messages and errors.)
+    await (await import('../gl-diag.mjs')).installWorkersAtStart(page);
     await page.goto(`${origin}/?renderer=${mode}`);
     noOffscreen = await page.evaluate(() => typeof OffscreenCanvas === 'undefined');
     await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});

@@ -51,6 +51,7 @@ export default async function terrain({page, mode, decodes}) {
         d.states = [d.state()];
     });
     await page.waitForTimeout(400);
+    const lives = [['before', await page.evaluate(() => window.__glDiagWorkers?.())]];
     const centres = [];
     for (let k = 0; k < 3; k++) {
         await page.mouse.move(500, 200); await page.mouse.down();
@@ -62,6 +63,7 @@ export default async function terrain({page, mode, decodes}) {
         centres.push(await page.evaluate(() => { const c = window.map.getCenter(); window.__diag3011.states.push(window.__diag3011.state()); return [c.lng, c.lat]; }));
         await page.mouse.up(); await page.waitForTimeout(300);
         await page.evaluate(() => window.__diag3011.states.push(window.__diag3011.state()));
+        lives.push(['drag ' + k, await page.evaluate(() => window.__glDiagWorkers?.())]);
     }
     await page.unroute(slow, late);
     const d3011 = await page.evaluate(() => {
@@ -73,6 +75,7 @@ export default async function terrain({page, mode, decodes}) {
         return {states: d.states, moves: d.moves.length, movesFirstLast: [d.moves.slice(0, 3), d.moves.slice(-3)], movesSample: d.moves.filter((_, i) => i % 10 === 0).slice(0, 40), renders: d.renders.length, rendersSample: d.renders.filter((_, i) => i % 10 === 0).slice(0, 40), data: d.data.slice(0, 30), ptr, ptrFirst: d.ptr.slice(0, 6), drag: d.drag.slice(0, 40)};
     });
     console.log(`DIAG  #3011 [${mode}] ${JSON.stringify({routes, centres, ...d3011})}`);
+    console.log(`DIAG  #3011 [${mode}] workers ${JSON.stringify(lives)}`);
     // Each drag pulls the far ground towards the viewer by a good part of the view: the centre goes on each time.
     const moved = centres.map((c, i) => Math.hypot(c[0] - (i ? centres[i - 1][0] : 8.45), c[1] - (i ? centres[i - 1][1] : 46.55)));
     check(`[${mode}] 3D terrain: a drag moves the map over ground whose elevation has not arrived`, moved.every(d => d > 0.01), JSON.stringify(moved.map(d => +d.toFixed(4))));

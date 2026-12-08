@@ -138,12 +138,18 @@ export default async function linesPatterns({page, mode, decodes}) {
                 const g = (x, y) => c.getImageData(x, y, 1, 1).data[1];
                 const run = (x, y, dx, dy) => { let n = 0; while (x >= 0 && y >= 0 && g(x, y) > 243) { x += dx; y += dy; } for (; x >= 0 && y >= 0 && g(x, y) >= 12; x += dx, y += dy) n++; return {n, x, y}; };
                 const across = run(cv.width >> 2, cv.height - 1, 0, -1), toward = run(cv.width - 1, across.y - 3, -1, 0);
+                // (Diagnosis of #3008: the same column by gl.readPixels in the same task, bottom row first, and the copy's.)
+                const gl = cv.getContext('webgl2'), col = new Uint8Array(cv.height * 4);
+                gl.readPixels(cv.width >> 2, 0, 1, cv.height, gl.RGBA, gl.UNSIGNED_BYTE, col);
+                const glGreen = [...col].filter((_, i) => i % 4 === 1), copyGreen = Array.from({length: cv.height}, (_, i) => g(cv.width >> 2, cv.height - 1 - i));
+                const sum = a => a.reduce((x, y) => x + y, 0), dark = a => a.filter(v => v < 128).length;
+                (window.__diag2064 ??= []).push({gap, size: [cv.width, cv.height], gl: {sum: sum(glGreen), dark: dark(glGreen)}, copy: {sum: sum(copyGreen), dark: dark(copyGreen)}});
                 m.remove(); el.remove();
                 return {across: across.n, toward: toward.n, y: across.y};
             };
             return {line: await edges(0), gap: await edges(4)};
         });
-        glDiag.print('#3008 #2064 raw', r); glDiag.print('#3008 #2064 gl', await glDiag.report(page)); await glDiag.uninstall(page);
+        glDiag.print('#3008 #2064 raw', r); glDiag.print('#3008 #2064 column', await page.evaluate(() => window.__diag2064)); glDiag.print('#3008 #2064 gl', await glDiag.report(page)); await glDiag.uninstall(page);
         const same = e => e.across >= 6 && e.toward >= 6 && Math.abs(e.across - e.toward) <= 1;
         check('[main] compat: on a pitched map the soft edge of a line is as wide on the screen whichever way the line runs, as in MapLibre GL JS (#2064)',
             same(r.line) && same(r.gap), JSON.stringify(r));

@@ -1123,12 +1123,33 @@ for (const renderer of renderers) {
                 const style = {version: 8, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: props, geometry}}},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'l', type, source: 'p', paint}]};
                 const host = t.lib.createMap(el, {style, initialView: {center: [0, 0], zoom: 5.5}, renderer, attribution: false});
+                // (Diagnosis of #3009: the order of the frames, the idle state, and the image, in ms of the clock of the hook.)
+                const now = () => Math.round((performance.timeOrigin + performance.now()) % 1e6), ev = [['made', now(), host.state.get().idle]];
+                const cv = el.querySelector('canvas'), gl = renderer === 'main' ? cv?.getContext('webgl2') : null;
+                const pad = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+                const offR = host.listen('render', () => {
+                    let px = null, copy = null;
+                    if (gl) {
+                        const a = new Uint8Array(4); gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, a); px = [...a];
+                        pad.clearRect(0, 0, 1, 1); pad.drawImage(cv, cv.width >> 1, cv.height >> 1, 1, 1, 0, 0, 1, 1); copy = [...pad.getImageData(0, 0, 1, 1).data];
+                    }
+                    if (ev.length < 40) ev.push(['render', now(), px, copy]);
+                });
+                const offI = host.state.subscribe(s => s.idle, v => ev.push(['idle', now(), v]));
+                const offL = host.state.subscribe(s => s.loaded, v => ev.push(['loaded', now(), v]));
                 await t.idle(host);
-                const bmp = await createImageBitmap(await host.toBlob()), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
+                ev.push(['t.idle', now()]);
+                const blob = await host.toBlob();
+                ev.push(['blob', now()]);
+                offR(); offI(); offL();
+                const bmp = await createImageBitmap(blob), g = Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height}).getContext('2d');
                 g.drawImage(bmp, 0, 0);
                 out[type] = [...g.getImageData(bmp.width / 2, bmp.height / 2, 1, 1).data.slice(0, 3)];
-                // (Diagnosis of #3009: the GL state of the page and of the render worker before the worker ends.)
-                if (window.__glDiagReport) (window.__diag3009 ??= {})[type] = {blob: [bmp.width, bmp.height, ...out[type]], gl: await window.__glDiagReport()};
+                const corners = [[5, 5], [bmp.width - 5, 5], [5, bmp.height - 5], [bmp.width - 5, bmp.height - 5]].map(([x, y]) => [...g.getImageData(x, y, 1, 1).data.slice(0, 4)]);
+                const later = await createImageBitmap(await host.toBlob()), g2 = Object.assign(document.createElement('canvas'), {width: later.width, height: later.height}).getContext('2d');
+                g2.drawImage(later, 0, 0);
+                const second = [...g2.getImageData(later.width / 2, later.height / 2, 1, 1).data.slice(0, 4)];
+                if (window.__glDiagReport) (window.__diag3009 ??= {})[type] = {blob: [bmp.width, bmp.height, ...out[type]], corners, second, ev, gl: await window.__glDiagReport()};
                 host.destroy(); el.remove();
             }
             return out;
