@@ -1066,7 +1066,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         return deep ? 0 : s === Infinity ? pad : Math.min(u / 4, u / 8 / s);
                     });
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
-                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img(px, py));
+                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num, px, py) : img(px, py));
                     const zooms = tr.heightAt && !H ? sideZooms(s.items.get(key)!, it.id) : [];
                     let cells = '';
                     if (!tri) {
@@ -1121,11 +1121,27 @@ export function svgParts(s: SVGScene): SVGParts {
                         }
                     } else {
                         // A cell `f` of the size of a cell of the grid, at `u`, `v` (tile units). (A part of a cell has the image at the scale `1 / f`.)
+                        // A cell of a `deep` tile on 3D terrain is also cut in four until the middle of each side and of the cell is within
+                        // `FIT` px of where its two triangles put it, or it is 8 px across or `fine`, at most 1024 times for a tile (`left`): a cell of
+                        // 1/8 of such a tile spans screens, and one affine map for it put the image tens of px from its place (#3694).
+                        const at = (x: number, y: number) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y));
+                        const bent = (u: number, v: number, f: number, q: number[][]) => {
+                            if (H || !deep || left <= 0 || Math.max(Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]), Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) < 8) return false;
+                            return [[0.5, 0], [0, 0.5], [0.5, 0.5], [1, 0.5], [0.5, 1]].some(([s, t]) => {
+                                const e = at(u + s * w * f, v + t * h * f), [o, x, y, a, b] = s + t <= 1 ? [q[0], q[1], q[2], s, t] : [q[3], q[2], q[1], 1 - s, 1 - t];
+                                return Math.hypot(o[0] + (x[0] - o[0]) * a + (y[0] - o[0]) * b - e[0], o[1] + (x[1] - o[1]) * a + (y[1] - o[1]) * b - e[1]) > FIT;
+                            });
+                        };
+                        let left = 1024;
                         const part = (u: number, v: number, f: number): void => {
-                            const q = [[u, v], [u + w * f, v], [u, v + h * f], [u + w * f, v + h * f]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
+                            // (A part draws the image at the scale `1 / f`, so its place in the image has 5 decimals instead of 2: a step of 1/100
+                            // of a cell was 5 px on the screen at 16 times the scale of the tile.)
+                            const g = (n: number) => f < 1 ? String(+n.toFixed(5)) : num(n);
+                            const q = [[u, v], [u + w * f, v], [u, v + h * f], [u + w * f, v + h * f]].map(([x, y]) => at(x, y));
                             if (f < 1 && off(q)) return;
-                            if (f > fine && Math.min(...q.map(e => e[2])) < near) for (let k = 0; k < 4; k++) part(u + (k & 1) * w * f / 2, v + (k >> 1) * h * f / 2, f / 2);
-                            else cell(q[0], q[1], q[2], q[3], `<use href="#${id}"${f < 1 ? ` transform="scale(${1 / f})"` : ''} x="${num(-u / w)}" y="${num(-v / h)}"/>`);
+                            const close = Math.min(...q.map(e => e[2])) < near;
+                            if (f > fine && (close || bent(u, v, f, q) && left--)) for (let k = 0; k < 4; k++) part(u + (k & 1) * w * f / 2, v + (k >> 1) * h * f / 2, f / 2);
+                            else cell(q[0], q[1], q[2], q[3], `<use href="#${id}"${f < 1 ? ` transform="scale(${1 / f})"` : ''} x="${g(-u / w)}" y="${g(-v / h)}"/>`);
                         };
                         for (let i = 0; i < N * N; i++) part(x0 + i % N * w, y0 + Math.floor(i / N) * h, 1);
                     }
