@@ -16,7 +16,7 @@ Sizes in KB, compressed with gzip, next to MapLibre GL JS 6.20.0. The page scrip
 | Page script and worker file of `@map-jr/map-jr-gl` | 161.6 | 463.2 | 34.9% |
 | Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 171.5 | 463.2 | 37.0% |
 | Target for the page script and the worker file (a third of MapLibre GL JS) | 154.4 | 463.2 | 33.3% |
-| Server renderer | 135.2 |  |  |
+| Server renderer | 137.0 |  |  |
 <!-- sizes:end -->
 
 - A usual map downloads the page script of its entry and the worker file. The [loading guide](loading.md#the-files-that-a-map-loads)
@@ -62,46 +62,43 @@ the style Liberty of OpenFreeMap with a `hillshade` layer of the terrain tiles o
 ## Speed in browsers
 
 <!-- speed:start -->
-The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with both libraries after each change, next to MapLibre GL JS 6.20.0. These figures are from the run of 2026-12-08, for commit 9a82370. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
+The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with both libraries after each change, next to MapLibre GL JS 6.20.0. These figures are from the run of 2026-12-08, for commit a254711. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
 
 Load to idle, in milliseconds. A ratio below 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 894 | 276 | 0.31 |
-| macOS, WebKit | 1925 | 764 | 0.40 |
-| Linux, Chromium | 678 | 384 | 0.57 |
-| Linux, Firefox | 1889 | 558 | 0.30 |
-| Linux, WebKit | 1264 | 414 | 0.33 |
-| Windows, Chromium | 940 | 540 | 0.57 |
-| Windows, Firefox | 1522 | 1041 | 0.68 |
-| Windows, WebKit | 1635 | 832 | 0.51 |
+| macOS, Chromium | 1929 | 562 | 0.29 |
+| macOS, WebKit | 2476 | 943 | 0.38 |
+| Linux, Firefox | 1917 | 717 | 0.37 |
+| Linux, WebKit | 1398 | 466 | 0.33 |
+| Windows, Chromium | 982 | 577 | 0.59 |
+| Windows, Firefox | 949 | 665 | 0.70 |
+| Windows, WebKit | 1329 | 732 | 0.55 |
 
 Frames per second while the map moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 25 | 17 | 0.68 |
-| macOS, WebKit | 47 | 54 | 1.14 |
-| Linux, Chromium | 8 | 10 | 1.14 |
-| Linux, Firefox | 14 | 57 | 4.13 |
-| Linux, WebKit | 16 | 16 | 0.99 |
-| Windows, Chromium | 24 | 19 | 0.76 |
-| Windows, Firefox | 18 | 7 | 0.40 |
-| Windows, WebKit | 12 | 8 | 0.66 |
+| macOS, Chromium | 31 | 26 | 0.85 |
+| macOS, WebKit | 49 | 56 | 1.13 |
+| Linux, Firefox | 14 | 50 | 3.53 |
+| Linux, WebKit | 14 | 15 | 1.08 |
+| Windows, Chromium | 24 | 17 | 0.73 |
+| Windows, Firefox | 26 | 20 | 0.77 |
+| Windows, WebKit | 15 | 12 | 0.81 |
 
 Frames per second while a map with 10,000 markers moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 6 | 16 | 2.72 |
-| macOS, WebKit | 3 | 53 | 18.61 |
-| Linux, Chromium | 2 | 10 | 4.18 |
-| Linux, Firefox | 5 | 45 | 8.93 |
-| Linux, WebKit | 3 | 28 | 9.25 |
-| Windows, Chromium | 3 | 40 | 14.82 |
-| Windows, Firefox | 5 | 25 | 4.99 |
-| Windows, WebKit | 2 | 20 | 8.10 |
+| macOS, Chromium | 1 | 22 | 20.12 |
+| macOS, WebKit | 3 | 55 | 17.09 |
+| Linux, Firefox | 5 | 44 | 8.62 |
+| Linux, WebKit | 2 | 24 | 10.61 |
+| Windows, Chromium | 2 | 39 | 16.91 |
+| Windows, Firefox | 6 | 35 | 5.66 |
+| Windows, WebKit | 3 | 25 | 8.19 |
 <!-- speed:end -->
 
 Load to idle is the time from the start of the page until the map has drawn its first view completely. The
