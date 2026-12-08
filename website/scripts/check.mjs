@@ -1087,6 +1087,10 @@ try {
             const expected = (status.sizes.find(row => row.file.startsWith('Page script and worker file of `@map-jr/map-jr-gl`')).bytes / 1024).toFixed(1);
             const shown = await page.locator('[data-home-size]').textContent();
             check('home page: the figure of the size shows the page script and the worker file of docs/status.json in KB', shown === expected, `${shown} shown, ${expected} in docs/status.json`);
+            // "N× smaller": the download of MapLibre GL JS divided by that of Map Jr. GL, to one decimal, from docs/status.json.
+            const mainRow = status.sizes.find(row => row.file.startsWith('Page script and worker file of `@map-jr/map-jr-gl`'));
+            const smaller = (mainRow.maplibreBytes / mainRow.bytes).toFixed(1) + '× smaller';
+            check('home page: the figure "smaller" is the download of MapLibre GL JS divided by that of the library', (await page.locator('[data-home-smaller]').textContent()) === smaller, `${await page.locator('[data-home-smaller]').textContent()}, expected ${smaller}`);
             const fetched = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
             check('home page: no development file of the library is fetched', !fetched.some(path => /\.dev\.js$|mistakes/.test(path)), fetched.filter(path => /\.dev\.js$|mistakes/.test(path)).join(' '));
 
@@ -1145,6 +1149,22 @@ try {
             await page.locator('[data-home-block]').click();
             const blockedText = await page.getByText('The page drew no frame for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
             check('home page: the button of the demo "Worker" blocks the page and reports it', blockedText);
+            // The view "Server render" loads the server renderer only when it is chosen, and shows the SVG as an image.
+            check('home page: the server renderer is not fetched before the view "Server render"', !fetched.some(path => /map-jr-gl-server/.test(path)), fetched.filter(path => /server/.test(path)).join(' '));
+            await page.locator('[data-demo-tab="buildings"]').click();
+            await page.locator('[data-choice="server-render"]').click();
+            const rendered = await page.locator('[data-home-server][data-render="done"] [data-home-server-svg]').waitFor({timeout: 60000}).then(() => true, () => false);
+            check('home page: the view "Server render" shows the SVG as an image of a blob URL', rendered && (await page.locator('[data-home-server-svg]').getAttribute('src')).startsWith('blob:'));
+            check('home page: the view "Server render" says that buildings are flat', (await page.locator('[data-home-server] p').textContent()).includes('buildings flat'));
+            await page.locator('[data-choice="live-map"]').click();
+            check('home page: the choice "Live map" removes the server render', await page.locator('[data-home-server]').count() === 0);
+            // Equal Earth is the whole world in the stage, also at the width of a phone.
+            await page.locator('[data-demo-tab="styles"]').click();
+            await page.locator('[data-choice="equal-earth"]').click();
+            const earth = await page.waitForFunction(() => (document.querySelector('[data-home-code]')?.textContent ?? '').includes('equal-earth'), null, {timeout: 5000}).then(() => page.locator('[data-home-code]').textContent(), () => '');
+            const earthZoom = Number(earth.match(/zoom: (-?[\d.]+)/)?.[1]);
+            const stageWidth = await page.locator('[data-home-map]').evaluate(element => element.getBoundingClientRect().width);
+            check('home page: the zoom of Equal Earth shows the whole width of the stage', 512 * 2 ** earthZoom <= stageWidth, `zoom ${earthZoom}, world ${Math.round(512 * 2 ** earthZoom)} px, stage ${Math.round(stageWidth)} px`);
             check('home page: no failed request and no error', problems.length === 0, problems.join(' | '));
             await close();
         }
