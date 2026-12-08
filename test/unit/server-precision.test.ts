@@ -170,7 +170,7 @@ test('precision: an unknown key or a bad value of map-jr:ssr warns in the same w
         check((await renderToSVG({...view, style: styled({precison: 2, precision: '2'}, {precison: 1, precision: 20})})).svg, 0.25, 'bad values');
     } finally { console.warn = warn; }
     const layerKeys = '"hidden", "filter", "minzoom", "maxzoom", "paint", "layout", "simplify", "minSize", "precision"';
-    for (const [where, keys] of [['metadata["map-jr:ssr"] of the style', '"precision", "simplify", "minSize"'], ['metadata["map-jr:ssr"] of the layer "fill"', layerKeys]]) {
+    for (const [where, keys] of [['metadata["map-jr:ssr"] of the style', '"precision", "simplify", "minSize", "tileZoomOffset"'], ['metadata["map-jr:ssr"] of the layer "fill"', layerKeys]]) {
         const text = `[map-jr-gl] E3711 server render: ${where} has the key "precison", which the server render does not read, so it has no effect. Did you mean "precision"? Write one of ${keys}.`;
         assert.ok(warnings.includes(text), `${where}: ${warnings.join('\n')}`);
     }

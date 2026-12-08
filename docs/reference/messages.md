@@ -3112,7 +3112,7 @@ locale: <problem>. Pass an object of strings by the keys of MapLibre GL JS, such
 `Error` `Server renderer`
 
 ```text
-tileZoomOffset: <dz> is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.
+tileZoomOffset: <tileZoomOffset> is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.
 ```
 
 ## E3286

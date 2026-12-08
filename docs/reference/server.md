@@ -384,7 +384,7 @@ MapLibre GL JS and the map in the browser ignore it.
 ```json
 {
   "version": 8,
-  "metadata": {"map-jr:ssr": {"precision": 2}},
+  "metadata": {"map-jr:ssr": {"precision": 2, "tileZoomOffset": 1}},
   "sources": {},
   "layers": []
 }
@@ -395,8 +395,10 @@ MapLibre GL JS and the map in the browser ignore it.
 | `precision` | `number` | The step in pixels of the points of fills and lines, from 0.01 to 10, for each layer that sets no `precision`. See [`precision`](#precision). |
 | `simplify` | `number` | How much of fills and lines to drop, in pixels, for each fill, fill-extrusion and line layer that sets no `simplify`. A `hillshade` layer does not take it. See `simplify` of [`overrides`](#overrides). |
 | `minSize` | `number` | The size in pixels under which a feature of a fill, fill-extrusion or line layer is left out, for each layer that sets no `minSize`. See `minSize` of [`overrides`](#overrides). |
+| `tileZoomOffset` | `number` | A whole number of 0 or more. The render loads vector tiles that many zoom levels lower. The option of the render comes first. See [`tileZoomOffset`](#tilezoomoffset). |
 
-For each layer and each key, the render takes the first value that is set, in this order:
+For each layer and each of `precision`, `simplify` and `minSize`, the render takes the first value that is set, in this
+order:
 
 1. The key of the layer in `overrides`.
 2. The option `precision` of the render.
@@ -407,10 +409,13 @@ For each layer and each key, the render takes the first value that is set, in th
 So a page can pass `precision: 2` and keep one layer at 1 pixel with `overrides: {water: {precision: 1}}`. `simplify` and
 `minSize` have no option of the render, so for them `overrides` is the only value of the render, and it comes first.
 
-A value of the style that is not a number in the range of its key is ignored, and the next value in the list applies.
+A value of the style that is not a number in the range of its key is ignored with a warning (E13711), and the next
+value in the list applies. A negative `tileZoomOffset` is such a value, because it would multiply the tile requests by
+four for each step.
 `overrides: false` ignores the root of the style too.
 
-This render of OpenFreeMap Liberty rounds the points of all layers to 2 pixels, and those of the water to half a pixel:
+This render of OpenFreeMap Liberty rounds the points of all layers to 2 pixels, and those of the water to half a pixel.
+It draws from the tiles of zoom 13:
 
 ```js
 import {renderToSVG} from '@map-jr/map-jr-gl/server';
@@ -418,7 +423,10 @@ import {renderToSVG} from '@map-jr/map-jr-gl/server';
 const style = await (
   await fetch('https://tiles.openfreemap.org/styles/liberty')
 ).json();
-style.metadata = {...style.metadata, 'map-jr:ssr': {precision: 2}};
+style.metadata = {
+  ...style.metadata,
+  'map-jr:ssr': {precision: 2, tileZoomOffset: 1},
+};
 
 const {svg} = await renderToSVG({
   style,
@@ -444,6 +452,9 @@ many tiles.
 - The style is evaluated at the zoom of the render, so the filters, the widths and the other values of the zoom are
   those of the live map.
 - The `tiles` of the result are the tiles of the zoom of the render, which the live map requests.
+- A style sets a value of 0 or more in `metadata["map-jr:ssr"]` at its root
+  ([Defaults of the style](#defaults-of-the-style)), so it can lower the number of tile requests and cannot raise it.
+  The option of the render comes before it.
 
 ### `precision`
 
