@@ -782,19 +782,20 @@ export function svgParts(s: SVGScene): SVGParts {
         }
 
         if (labels.some(l => l.shaped)) {
-            // (In the first view, `text-rendering="geometricPrecision"` makes WebKit take the widths of the `font-size` of 24 px and not those of
-            // the size on the screen, as Chromium does without it (#3691). It turns off the hinting of the text, which leaves the text of
-            // Chromium on Linux thinner than the map's, by up to 4 points in the render tests of the server render, so only the first view has it.)
+            // (`text-rendering="geometricPrecision"` makes WebKit take the widths of the `font-size` of 24 px and not those of the size on the
+            // screen, as Chromium does without it; see `grow` below.)
             body.push(`<g font-family="${escapeXML(s.fontFamily)}" text-anchor="middle" paint-order="stroke" stroke-linejoin="round"${s.firstView ? ' text-rendering="geometricPrecision"' : ''}>`);
             for (const l of labels) {
                 const shaped = l.shaped;
                 if (!shaped) continue;
                 const src = l.src, k = l.size / EM, [variant, family, stack] = splitFontKey(src.font), list = cssFamilies(stack ?? family);
-                // The text is drawn at 24 px (`font-size`, the size at which the map draws its glyphs; see `GlyphAtlas`) and scaled to the
-                // size of the label about its anchor (`grow`), because a font whose width changes with the size (San Francisco, `system-ui`
-                // on macOS) is 10% wider at 11 px than at 24 px, and the first view would be wider than the map (#3691). The places and
-                // lengths of the text are in the frame of 24 px: `X` and `Y` move a place of the page there, and `z` scales a length.
-                const sc = l.size > 0 ? Math.round(l.size / 24 * 1e4) / 1e4 : 1, z = 1 / sc, X = (v: number) => num(l.x + (v - l.x) * z), Y = (v: number) => num(l.y + (v - l.y) * z);
+                // In the first view, the text is drawn at 24 px (`font-size`, the size at which the map draws its glyphs; see `GlyphAtlas`) and
+                // scaled to the size of the label about its anchor (`grow`), because a font whose width changes with the size (San Francisco,
+                // `system-ui` on macOS) is 10% wider at 11 px than at 24 px, and the first view would be wider than the map (#3691). The places
+                // and lengths of the text are in the frame of 24 px: `X` and `Y` move a place of the page there, and `z` scales a length.
+                // (The other renders draw the text at its size: Chromium on Linux hints the glyphs at 24 px, and 6 render tests of the server
+                // render with text were 1 to 3 points worse with the scale. The geometric text of the first view made 32 of them up to 4 points worse.)
+                const sc = s.firstView && l.size > 0 ? Math.round(l.size / 24 * 1e4) / 1e4 : 1, z = 1 / sc, X = (v: number) => num(l.x + (v - l.x) * z), Y = (v: number) => num(l.y + (v - l.y) * z);
                 const grow = sc === 1 ? '' : `matrix(${sc} 0 0 ${sc} ${num(l.x * (1 - sc))} ${num(l.y * (1 - sc))})`, framed = (r: string) => !grow ? r : r ? r.slice(0, -1) + ' ' + grow + '"' : ` transform="${grow}"`;
                 const [style, weight] = variant.includes(' ') ? variant.split(' ') : ['', variant];
                 // The style of a section of `format` (its scale, color or font) for each glyph of a line, or nothing when the line has none.

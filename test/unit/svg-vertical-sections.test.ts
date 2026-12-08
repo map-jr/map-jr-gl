@@ -34,26 +34,20 @@ test('EstimateShaper: a glyph of font-scale 2 takes 2 em of a column', () => {
     assert.equal(big.height - plain.height, EM, `the column is ${big.height}, a plain one ${plain.height}`);
 });
 
-/** The place of a <text> on the page: its `x` and `y` in the frame of 24 px, scaled to the size of the label by its transform (#3691). */
-const onPage = (at: string) => {
-    const m = / transform="matrix\(([\d.]+) 0 0 [\d.]+ ([\d.-]+) ([\d.-]+)\)"/.exec(at), [s, e, f] = m ? m.slice(1).map(Number) : [1, 0, 0];
-    return {x: +at.match(/ ?x="([^"]*)"/)![1] * s + e, y: +at.match(/ y="([^"]*)"/)![1] * s + f};
-};
-
 test('renderToSVG draws a Latin letter of a vertical column upright, one em below the glyph before it (#3389)', () => {
     const tr = new Transform(); tr.width = 200; tr.height = 200; tr.set([0, 0], 2, 0, 0);
     const shaped = shape(['format', '上Lo', {}], false);
     const src = {font, haloWidth: 0, halo: [0, 0, 0, 0], color: [0, 0, 0, 1], spacing: 0, justify: 0};
     const label = {x: 100, y: 100, angle: 0, size: 16, shaped, src, key: 'k', layer: 'l', tile: 't', ax: 100, ay: 100, depth: 1, opacity: 1};
     const svg = renderSVG({tr, layers: [], items: new Map(), labels: [label as any], images: new Map(), fontFamily: 'sans-serif'});
-    const texts = [...svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map(([, at, t]) => ({t, at, ...onPage(at)}));
+    const texts = [...svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map(([, at, t]) => ({t, at, x: +at.match(/ ?x="([^"]*)"/)![1], y: +at.match(/ y="([^"]*)"/)![1]}));
     const up = texts.find(e => e.t === '上'), L = texts.find(e => e.t === 'L'), o = texts.find(e => e.t === 'o');
     assert.ok(up && L && o, 'the ideograph and each Latin letter are a <text> of their own: ' + svg);
     assert.ok(!/writing-mode/.test(L.at + o.at), 'a Latin letter is horizontal text, so that it stands upright: ' + L.at);
     assert.equal(L.x, up.x, 'the letter is in the middle of the column');
     // (16 px is one em at the size 16: the ideograph has its baseline 0.88 em below the y of its run, #3462, and the letter is on
     // the baseline of the next em.)
-    assert.ok(Math.abs(o.y - L.y - 16) < 0.01, `the next letter is one em lower: ${o.y - L.y}`);
+    assert.equal(o.y - L.y, 16, 'the next letter is one em lower');
     assert.ok(Math.abs(L.y - (up.y + 0.88 * 16 + 16)) < 0.01, `the letter is on the baseline of the second em: ${L.y}, the run of the ideograph starts at ${up.y}`);
 });
 
@@ -69,7 +63,7 @@ test('renderToSVG puts each upright glyph of a column on the baseline of the map
     const src = {font, haloWidth: 0, halo: [0, 0, 0, 0], color: [0, 0, 0, 1], spacing: 0, justify: 0};
     const label = {x: 100, y: 100, angle: 0, size: 16, shaped, src, key: 'k', layer: 'l', tile: 't', ax: 100, ay: 100, depth: 1, opacity: 1};
     const svg = renderSVG({tr, layers: [], items: new Map(), labels: [label as any], images: new Map(), fontFamily: 'sans-serif'});
-    const texts = [...svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map(([, at, t]) => ({t, at, y: onPage(at).y}));
+    const texts = [...svg.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)].map(([, at, t]) => ({t, at, y: +at.match(/ y="([^"]*)"/)![1]}));
     // ("（" has its vertical form "︵" in a column.)
     const up = ['上', '︵', '下'].map(ch => texts.find(e => e.t === ch)), side = texts.find(e => e.t.includes('ب'));
     assert.ok(up.every(Boolean) && side, 'each upright glyph is a <text> of its own, and the glyphs on their side a run: ' + svg);

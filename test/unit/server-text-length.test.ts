@@ -106,9 +106,9 @@ test('the text of a label is drawn at 24 px and scaled to its size about its pla
             // A label along a line has its places in the same frame.
             assert.match(html, /<text text-anchor="start" xml:space="preserve" x="[^"]*" y="[^"]*" transform="matrix\(0\.5 0 0 0\.5 [^"]*\)" rotate=/);
         }
-        // renderToSVG scales the text too, and keeps the hinting of the text (no `text-rendering`).
+        // renderToSVG draws the text at its size, with the hinting of the browser.
         const {svg} = await renderToSVG({style: small, ...view});
-        assert.match(texts(svg, 'Market Street')[0], /transform="matrix\(0\.5 0 0 0\.5 [^"]*\)" font-size="24"/);
-        assert.doesNotMatch(svg, /text-rendering/);
+        assert.match(texts(svg, 'Market Street')[0], /^<text x="[\d.]+" y="[\d.]+" font-size="12"/);
+        assert.doesNotMatch(svg, /text-rendering|matrix\(0\.5 /);
     } finally { console.warn = warn; }
 });
