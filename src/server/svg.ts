@@ -830,10 +830,12 @@ export function svgParts(s: SVGScene): SVGParts {
                 };
                 if (l.curve) {
                     // Text along a line: one position and rotation per character, which SVG text supports directly.
-                    const c = l.curve, g = l.ground, line = shaped.lines[0], chars = line.chars, gs = rich(line), at = (k: number) => chars.map((_, i) => num(c[i * 3 + k] + (k ? l.y : l.x))).join(' ');
+                    // A CJK glyph of a glyph file moves down by its `drops` in its own frame, as in a horizontal line (#3768).
+                    const c = l.curve, g = l.ground, line = shaped.lines[0], chars = line.chars, gs = rich(line), d = (i: number) => (line.drops?.[i] ?? 0) * k * (gs?.[i].scale ?? 1),
+                        at = (j: number) => chars.map((_, i) => num(c[i * 3 + j] + (j ? l.y + d(i) * Math.cos(c[i * 3 + 2]) : l.x - d(i) * Math.sin(c[i * 3 + 2])))).join(' ');
                     // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
                     // (A glyph behind the horizon of the globe has the scale 0 and is not drawn.)
-                    if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})">${span(gs ? look(gs[i]) : '', ch)}</text>`).join('')}</g>`);
+                    if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})"${d(i) ? ` y="${num(d(i))}"` : ''}>${span(gs ? look(gs[i]) : '', ch)}</text>`).join('')}</g>`);
                     else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}" rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${sections(line, true)}</text>`);
                     soften();
                     continue;
