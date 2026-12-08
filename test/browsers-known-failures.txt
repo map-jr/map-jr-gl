@@ -29,31 +29,12 @@ firefox|the test of elevation tiles that expire was completed page.evaluate: T |
 firefox|browser: the first view of a raster layer at pitch 60 shows no pixel | #3527
 firefox|browser: map-hover has {point, lngLat, features}, with the position | #3540
 firefox|browser: map-click bubbles to a listener on the document, added afte | #3540
-webkit|3D terrain: jumpTo with the camera inside a cone solves the pitch and | #2875
-webkit|3D terrain: the check of a building in the buffer of a tile ran (#2287 | #2875
-webkit|3D terrain: the check of idle and the tiles of the ground pictures ran | #2875
-webkit|3D terrain: the check of the ground past the edge of an elevation tile | #2875
-webkit|3D terrain: the check of the walls of a building on the real ground ra | #2875
 webkit|GeoJSON source: 50 calls of setData in a loop send only the last data | #2910
 webkit|a lost WebGL context during an easeTo and a restart slower than the ea | #3012
 webkit|a raster-dem tile that cannot be decoded is requested once and gives o | #3014
-webkit|addProjection without a tile grid: Mollweide renders in the worker mod | #2875
-webkit|addProjection without a tile grid: a projection without definition, or | #2875
 webkit|an elevation tile whose reload answers 404 leaves the terrain and is n | #3014
 webkit|an elevation tile with max-age=2 is requested again, and the terrain k | #3014
 webkit|an elevation tile with max-age=3600 is requested once (#1988) | #3014
-webkit|colorScheme sets the global state property color-scheme: a background | #2875
-webkit|compat: at the idle after setData of another source, getCanvas().toBlo | #2875
-webkit|each of the 148 CSS color names gives the value of the table in a work | #2875
-webkit|examples, harness page: the svelte form of each example runs in the st | #2875
-webkit|examples, hover, back and fit examples (svelte): the test run was comp | #2875
 webkit|maplibre-compat: the inertia of a fast and of a slow pan goes as far a | #3010
 webkit|on the globe a large icon on the ground far from the center has the wi | #2575
-webkit|queryElevation reads the raster-dem source that the option source name | #2875
-webkit|queryElevation without a raster-dem source rejects with a [map-jr-gl] | #2875
-webkit|text along a line on the ground at pitch 85 has the soft glyph edges o | #2875
 webkit|the globe shows no pinholes along the seam between tiles of zoom 2 and | #2873
-webkit|the parts of the worker: a map with 3D terrain loads the part dem (its | #2875
-webkit|the parts of the worker: a map with 3D terrain loads the part dem (one | #2875
-webkit|the test run was completed page.evaluate: ReferenceError: Can't find v | #2875
-webkit|only | #2875
