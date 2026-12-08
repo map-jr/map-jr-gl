@@ -114,7 +114,7 @@ A position in an event is `[lng, lat]`, and a box is `[[west, south], [east, nor
   `status` (the HTTP status, or 0 when the request got no response) and the string `url` (the URL before
   `transformRequest` changes it). A timeout, a rejection by a protocol or by `transformRequest`, and a failure that is
   not a request have neither. The main entry gives plain `Error` objects; the class `AJAXError` exists only in
-  `@map-jr/map-jr-gl/maplibre-compat`.
+  `@map-jr/map-jr-gl/maplibre-compat`. A tile that answers 404 fires no `error`.
 
 ## A lost WebGL context
 

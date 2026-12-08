@@ -890,7 +890,7 @@ for each anchor. The type `PopupOffset` is the same as `Offset` of `@map-jr/map-
 One number moves the popup away from the position on the side that it has, so that `offset: 16` keeps 16 pixels from
 the position on every side, also when the popup chooses its own anchor. An object such as
 `{bottom: [0, -16], top: [0, 16]}` gives the pair for the anchor that the popup has, and a side that it leaves out has
-`[0, 0]`. A marker with an offset that is not a pair has no offset.
+`[0, 0]`. A marker with an offset that is not a pair has no offset, and the development build warns ([E214](messages.md#e214)).
 
 `closeButton` and `closeOnClick` are options of a popup. A popup has a close button when `closeButton` is `true`, and
 by default when `onClose` is set. With `closeOnClick: true`, a click on the map closes the popup and calls `onClose`.
@@ -898,6 +898,8 @@ The click that opens the popup does not close it. By default a click on the map 
 `Popup` of the compat entry closes on a click.
 
 ### `MapOverlay`
+
+An option that is not in the table of options has no effect, and the development build warns once for each such option ([E1647](messages.md#e1647)).
 
 `overlay` returns a `MapOverlay`. Its `update` replaces all options of the overlay with its argument, so pass the
 complete options each time. Its `patch` changes only the options that its argument has, and keeps the others.

@@ -38,7 +38,7 @@ The map shows the controls of the last description, and each item of `controls` 
   last in the new corner. A control that is added again starts in its initial state, so a button that was turned
   on is off again. This is also true of a built-in control whose `position` changes.
 - **A duplicate.** When the list has the same control twice, the map shows it once. For two items of
-  [`custom`](#custom) with the same `key`, it shows the first.
+  [`custom`](#custom) with the same `key`, it shows the first. The development build warns once for each duplicate ([E1195](messages.md#e1195)).
 - **Order.** When the map is created, the first control of a corner in the list is nearest to the corner. A control
   that a later description adds goes after the controls that the corner has.
 - **Loading.** Each control except [`custom`](#custom) appears a moment after the map adds it. When the code of the
@@ -426,7 +426,7 @@ the label of the entry, and a sun or a moon on the picture marks the form. Their
 example "Paper, Dark", with the texts `StylesControl.Light` and `StylesControl.Dark` of `locale`.
 
 `colorSchemes` is a field of each entry (the objects of `entries`), and not an option of `styles()`. An entry has no
-field `colorScheme`.
+field `colorScheme`. The development build warns about such a field ([E2867](messages.md#e2867)).
 
 A choice of a picture sets `style`, `terrain`, `globalState` and `colorScheme` of the description with one `patch`,
 calls `onStyleChange` when the entry changed, and calls `onColorSchemeChange` of the description when the scheme changed. A choice of the other

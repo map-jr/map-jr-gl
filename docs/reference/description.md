@@ -354,7 +354,7 @@ createMap('map', {
 Two other fields can override `initialView` when the map is created:
 
 - When the description also has [`view`](#view-and-onviewchange), each member of `view` overrides the same member of
-  `initialView`, and the map ignores `bounds`.
+  `initialView`, and the map ignores `bounds`. The development build warns once ([E1148](messages.md#e1148)).
 - With [`hash`](#hash), a view in the URL of the page overrides `center`, `zoom`, `bearing`, `pitch` and
   `bounds`. The map then does not fit `bounds`.
 
@@ -839,7 +839,8 @@ createMap('map', {
 
 In the Vue component, write `:interactive="{scrollZoom: false}"`. A change in `update` turns the gestures on or off at
 once: `false` also turns off a gesture that a plugin had enabled alone, and `true` turns on every gesture. An object
-that has the same keys as before changes nothing. The element `<map-jr>` has the attribute `no-interactive` for
+that has the same keys as before changes nothing. In the development build, a key that is not a gesture, or a value
+that is not `true` or `false`, logs a warning once ([E2412](messages.md#e2412)). The element `<map-jr>` has the attribute `no-interactive` for
 `false`, and the property `interactive` takes an object.
 
 ### `Gestures`
@@ -910,7 +911,8 @@ createMap('map', {
 - The selector has at most 200 characters, and it cannot have `<`, `>`, `{`, `}`, `;`, `@`, `\`, a comment, or a quote
   or a bracket that is not closed. A value
   that is not such a string, or a selector that the browser cannot read (such as `'..dark'`), matches nothing, so
-  `'auto'` is light on the map and in the first view of the server.
+  `'auto'` is light on the map and in the first view of the server. The development build of the map warns for such a
+  value ([E3232](messages.md#e3232)), and the server warns for it ([E1425](messages.md#e1425)).
 - The [first view of the server](../guide/server-rendering.md) reads the same field, so the page shows the same scheme
   before and after the map takes over.
 
