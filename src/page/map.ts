@@ -2900,7 +2900,7 @@ export class Map {
             // whose `around` then leaves out the pan inertia: a pinch without them goes on with the pan inertia of a drag.
             // (The zoom goes on from the zoom that the engine has when the ease starts, not from the sum of the page, which differs on
             // the globe and in a flat projection, and which the engine may not have reached yet, #2812.)
-            const mid = lastMid, endB = pinchB, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: [mid.x, mid.y], duration: flung.duration, easing: bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
+            const mid = lastMid, endB = pinchB, inertiaAt = (t: number) => { const flung = pinchInertia(zs, samples, t); return flung && (() => { this.inertial = true; try { this.easeTo({zoom: flung.zoom ? this.tr.zoom + flung.zoom : undefined, zoomBy: flung.zoom || undefined, bearing: flung.bearing ? this.spinBearing(endB + flung.bearing) : undefined, aroundPoint: [mid.x, mid.y], duration: flung.duration, easing: flung.easing ?? bezier(0, 0, 0.3, 1)}); } finally { this.inertial = false; } }); };
             pinched = false;
             this.dragging = false;
             // (A move that the engine has not reported yet gets its `move` here, so that `drag` follows a `move`, #2157.)
@@ -2924,7 +2924,7 @@ export class Map {
             // that the drag asked for, because the view of a worker renderer can be a frame behind.
             const spin = rotating && this.dragRotate.isEnabled() && turnInertia(samples, now);
             if (rotating) samples = [];
-            if (spin) this.easeTo({bearing: this.spinBearing(last.x + spin.bearing), pitch: last.y + spin.pitch, duration: spin.duration, easing: bezier(0, 0, 0.3, 1)});
+            if (spin) this.easeTo({bearing: this.spinBearing(last.x + spin.bearing), pitch: last.y + spin.pitch, duration: spin.duration, easing: spin.easing ?? bezier(0, 0, 0.3, 1)});
             // A rotate drag released after a pause ends here; one released while the engine still turns ends at its next report.
             else if (rotating && this.moving && !this.engineMoving && !this.dragging && !this.turnPending()) this.settle();
             if (wasDragging && !rotating && !this.easedDuringDrag) {

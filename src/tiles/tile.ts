@@ -410,9 +410,13 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     };
                     // symbol-spacing is in pixels; tiles are EXTENT units across TILE_SIZE pixels.
                     const g = geometry(f), spacing = p.symbolSpacing.eval(zs, f) * EXTENT / 512 * 2 ** (tz - z), key = sorted ? +p.sortKey.eval(zs, f) || 0 : 0;
-                    let start = g.p0;
+                    let start = g.p0, outer = 0;
                     for (let r = g.r0; r < g.r1; r++) {
-                        const end = g.ringEnds[r], ring = g.coords.slice(start * 2, end * 2);
+                        const end = g.ringEnds[r];
+                        // A point label of a polygon sits in each outer ring and in no hole, so a MultiPolygon gets one label for each
+                        // polygon, as in MapLibre GL JS (`classifyRings`; the first ring of area other than 0 sets the turn of an outer ring; #3647).
+                        if (f.type === 3 && !along) { const sign = Math.sign(ringArea(g.coords, start, end)); if (!sign || sign !== (outer ||= sign)) { start = end; continue; } }
+                        const ring = g.coords.slice(start * 2, end * 2);
                         // A ring of a polygon comes without its closing edge. As in MapLibre GL JS, a label along it follows the whole ring (#3091).
                         if (f.type === 3 && along && ring.length > 2 && (ring[0] !== ring[ring.length - 2] || ring[1] !== ring[ring.length - 1])) ring.push(ring[0], ring[1]);
                         const piece: Piece = {base, ring, type: f.type, along: along && (placement === 'line' || 'center'), spacing, key};
@@ -439,7 +443,6 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                             } else { starts.set(from, piece); ends.set(to, piece); }
                         }
                         start = end;
-                        if (f.type === 3 && !along) break; // one label per polygon: outer ring only
                     }
                 }
             }
@@ -599,7 +602,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                     }
                     if (round > 0 && corners.code && !shape) {
                         const ring: number[] = [];
-                        corners.code.roundRing(c, start, end, round, ring, extrude ? 2 : 1);
+                        corners.code.roundRing(c, start, end, round, ring);
                         for (let i = 0; i < ring.length; i += 2) xy(ring[i], ring[i + 1]);
                     } else for (let i = start * 2; i < end * 2; i += 2) xy(c[i], c[i + 1]);
                     // Polygon rings drawn as lines need an explicit closing point.
@@ -793,7 +796,7 @@ export function ringSeed(c: ArrayLike<number>, start: number, end: number, at: n
     return h >>> 0;
 }
 
-function ringArea(c: Int16Array, start: number, end: number) {
+function ringArea(c: ArrayLike<number>, start: number, end: number) {
     let a = 0;
     for (let i = start, j = end - 1; i < end; j = i++) a += (c[j * 2] - c[i * 2]) * (c[i * 2 + 1] + c[j * 2 + 1]);
     return a;
