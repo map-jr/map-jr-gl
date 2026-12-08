@@ -5787,7 +5787,8 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     await page.close();
 }
 // fill-extrusion-roof-shape, -direction and -height (the style specification 27.1, #3814): each shape draws sloped faces,
-// which the light shades differently, and a roof that stands above the walls; a direction turns the slope.
+// which the light shades differently, and a roof that lies inside the height (the height is the top of the roof); a direction
+// turns the slope, and a roof height is at most the height minus the base.
 {
     const page = await browser.newPage({viewport: {width: 400, height: 400}});
     try {
@@ -5795,20 +5796,32 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
         await page.evaluate(async () => {
             const lib = await import('/dist/map-jr-gl.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
-            const building = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-0.0015, 0], [0.0015, 0], [0.0015, 0.0015], [-0.0015, 0.0015], [-0.0015, 0]]]}};
+            const building = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[0.001, 0.001], [0.004, 0.001], [0.004, 0.0025], [0.001, 0.0025], [0.001, 0.001]]]}};
             let host;
             const idle = () => new Promise((resolve, reject) => {
                 if (host.state.get().idle) return resolve();
                 const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
                 const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
             });
+            let spec;
             window.shapeMap = async (layout, paint, pitch) => {
                 host?.destroy();
-                host = lib.createMap(el, {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [building]}}},
+                spec = {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [building]}}},
                     layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'g', layout,
                         paint: {'fill-extrusion-height': 20, 'fill-extrusion-color': '#0000ff', 'fill-extrusion-roof-color': '#993333', ...paint}}]},
-                initialView: {center: [0, 0.00075], zoom: 16, pitch, bearing: pitch ? 20 : 0}, attribution: false});
+                initialView: {center: [0.0025, 0.00175], zoom: 16, pitch, bearing: pitch ? 20 : 0}, attribution: false};
+                host = lib.createMap(el, spec);
                 await idle(); await new Promise(r => setTimeout(r, 300));
+            };
+            // Sets paint values of the layer at run time, and tells which tile steps this caused ('req', 'rebuild', ...).
+            window.shapePaint = async paint => {
+                const steps = {};
+                host._map._tileReport(true);
+                host._map.on('tile', e => { if (e.kind !== 'frame') steps[e.kind] = (steps[e.kind] ?? 0) + 1; });
+                spec = {...spec, style: {...spec.style, layers: spec.style.layers.map(l => l.id === 'b' ? {...l, paint: {...l.paint, ...paint}} : l)}};
+                host.update(spec);
+                await new Promise(r => setTimeout(r, 1200)); await idle(); await new Promise(r => setTimeout(r, 300));
+                return steps;
             };
         });
         // The shades of red of the roof with more than 100 pixels each, the mean red, and the pixels that are not white.
@@ -5833,19 +5846,31 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
             flat[pitch] = await shot();
             for (const s of shapes) { await page.evaluate(([s, p]) => window.shapeMap({'fill-extrusion-roof-shape': s}, {}, p), [s, pitch]); (each[s] ??= {})[pitch] = await shot(); }
         }
-        for (const s of shapes) check(`fill-extrusion-roof-shape "${s}": the roof has sloped faces, which take another light than a flat roof, and stands above the walls (#3814)`,
-            flat[0].shades === 1 && (each[s][0].shades >= 2 || Math.abs(each[s][0].red - flat[0].red) > 8) && each[s][60].drawn > flat[60].drawn * 1.02, JSON.stringify({flat, shape: each[s]}));
+        for (const s of shapes) check(`fill-extrusion-roof-shape "${s}": the roof has sloped faces, which take another light than a flat roof, and lies inside the height (#3814)`,
+            flat[0].shades === 1 && (each[s][0].shades >= 2 || Math.abs(each[s][0].red - flat[0].red) > 4 || each[s][0].drawn !== flat[0].drawn) && each[s][60].drawn < flat[60].drawn, JSON.stringify({flat, shape: each[s]}));
         await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'skillion', 'fill-extrusion-roof-direction': 0}, {}, 0));
         const north = await shot();
         await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'skillion', 'fill-extrusion-roof-direction': 180}, {}, 0));
         const south = await shot();
-        check('fill-extrusion-roof-direction: a skillion that faces north and one that faces south take different light (#3814)', Math.abs(north.red - south.red) > 10, JSON.stringify({north, south}));
+        check('fill-extrusion-roof-direction: a skillion that faces north and one that faces south take different light (#3814)', Math.abs(north.red - south.red) > 4, JSON.stringify({north, south}));
         await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': 0}, 60));
         const none = await shot();
-        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': 60}, 60));
-        const high = await shot();
-        check('fill-extrusion-roof-height: 0 draws the flat roof, and 60 m a higher roof than the default (#3814)',
-            Math.abs(none.drawn - flat[60].drawn) < flat[60].drawn * 0.01 && high.drawn > each.gabled[60].drawn, JSON.stringify({flat: flat[60], none, high, auto: each.gabled[60]}));
+        check('fill-extrusion-roof-height: 0 draws the flat roof (#3814)', none.drawn === flat[60].drawn && none.shades === 1, JSON.stringify({flat: flat[60], none}));
+        // The roof is inside fill-extrusion-height: a roof height above the height minus the base (20 m here) is cut to it, so
+        // 60 m and 20 m draw the same roof, and the default height of a gabled roof (30 degrees over 165 m) is cut to it as well.
+        const heights = {};
+        for (const h of [10, 20, 60]) { await page.evaluate(h => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': h}, 60), h); heights[h] = await shot(); }
+        check('fill-extrusion-roof-height: a roof height above the height minus the base is cut to it (#3814)',
+            JSON.stringify(heights[60]) === JSON.stringify(heights[20]) && JSON.stringify(heights[60]) === JSON.stringify(each.gabled[60]) && JSON.stringify(heights[10]) !== JSON.stringify(heights[20]), JSON.stringify({heights, auto: each.gabled[60]}));
+        // A roof height that is the same for the whole layer is a uniform of the shader: a change to another value above 0 applies at
+        // draw time, and a change to 0 builds the tiles again (the positive control, because the report could be empty).
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': 5}, 60));
+        const low = await shot();
+        const changed = await page.evaluate(() => window.shapePaint({'fill-extrusion-roof-height': 12}));
+        const raised = await shot();
+        const zeroed = await page.evaluate(() => window.shapePaint({'fill-extrusion-roof-height': 0}));
+        check('fill-extrusion-roof-height: a change of a constant value at run time shows at once and builds no tile again (#3814)',
+            JSON.stringify(raised) !== JSON.stringify(low) && !changed.rebuild && !changed.req && (zeroed.rebuild ?? 0) > 0, JSON.stringify({low, raised, changed, zeroed}));
     } catch (e) { check('fill-extrusion-roof-shape: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
