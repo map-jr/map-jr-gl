@@ -6,6 +6,8 @@ export type Camera = {center: [number, number]; zoom: number; bearing?: number; 
 /** A click on the map and the view of the map, as components/home/HomeMap.vue reports them. */
 export type HomeClick = {point: {x: number; y: number}; lngLat: [number, number]};
 export type HomeView = {center: [number, number]; zoom: number; bearing: number; pitch: number};
+/** What the stage shows: the live map, the server render, or the server render with the settings of the style for it. */
+export type StageView = 'live' | 'server' | 'tuned';
 export type DemoId = 'styles' | 'markers' | 'terrain' | 'buildings' | 'camera' | 'query';
 
 const base = 'https://styles.map-jr.org/1/';
@@ -16,6 +18,8 @@ export const styleChoices = [
     {id: 'elevation-zero', label: 'Elevation · zero'},
     {id: 'elevation', label: 'Elevation'},
     {id: 'elevation-radar', label: 'Elevation · radar'},
+    {id: 'elevation-atlas', label: 'Elevation · atlas'},
+    {id: 'elevation-radar-atlas', label: 'Elevation · atlas radar'},
 ] as const;
 // The language codes are those of the names in the tiles (the global state `language` of the elevation styles).
 export const languageChoices = [
@@ -48,9 +52,10 @@ export interface DemoState {
     style: typeof styleChoices[number]['id'];
     language: string;
     projection: typeof projectionChoices[number]['id'];
-    /** The demo "buildings": a color for each building from its seed, and rounded corners. */
+    /** The demo "buildings": a color for each building from its seed, rounded corners, and the shape of the roofs. */
     seedColors: boolean;
     rounded: boolean;
+    roof: typeof roofChoices[number]['id'];
     count: number;
     shape: typeof shapeChoices[number]['id'];
     palette: typeof paletteChoices[number]['id'];
@@ -65,7 +70,7 @@ export interface DemoState {
     /** The position of the last click of the demo "query". */
     picked: [number, number] | null;
 }
-export const firstState = (): DemoState => ({style: 'elevation-zero', language: '', projection: 'mercator', seedColors: true, rounded: true, count: 10000, shape: 'pin', palette: 'signs', markerSize: 1, added: [], terrain: true, contours: true, exaggeration: 1.5, unit: 'm', picked: null});
+export const firstState = (): DemoState => ({style: 'elevation-zero', language: '', projection: 'mercator', seedColors: true, rounded: true, roof: 'flat', count: 10000, shape: 'pin', palette: 'signs', markerSize: 1, added: [], terrain: true, contours: true, exaggeration: 1.5, unit: 'm', picked: null});
 
 const lucerne: [number, number] = [8.33, 47.03];
 const newYork: [number, number] = [-74.0065, 40.7085];
@@ -77,7 +82,8 @@ const cameras = {
     buildings: {center: [-73.9855, 40.7505], zoom: 15.3, pitch: 55, bearing: -20},
     markers: {center: newYork, zoom: 11.4},
     terrain: {center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25},
-    camera: {center: [-74.0119, 40.7069], zoom: 15.2, pitch: 50, bearing: 30},
+    // elevation-zero fades its 3D buildings in from zoom 15.5 to 16.5, so the demo starts where they are whole.
+    camera: {center: [-74.0119, 40.7069], zoom: 16.5, pitch: 50, bearing: 30},
     query: {center: [8.3093, 47.0502], zoom: 12.6},
 } satisfies Record<string, Camera>;
 // The places of the demo "camera".
@@ -127,29 +133,26 @@ const pointsOf = (positions: [number, number][]) => ({type: 'FeatureCollection',
 const pickSvg = '<svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="none" stroke="#fff" stroke-width="5"/><circle cx="11" cy="11" r="8" fill="none" stroke="#b4441c" stroke-width="2.5"/><circle cx="11" cy="11" r="2" fill="#b4441c"/></svg>';
 const colorOfKind = (colors: readonly string[]) => ['match', ['get', 'kind'], 0, colors[0], 1, colors[1], 2, colors[2], 3, colors[3], colors[4]];
 
-// A contour source and two layers for the Alps (the recipe "Show terrain and contours").
-const contours = {
-    sources: {contours: {type: 'contour', source: 'terrarium', multiplier: 1, thresholds: {9: [200, 1000], 11: [100, 500], 12: [50, 200], 14: [20, 100], 15: [10, 50]}}},
-    layers: [
-        {id: 'contour-lines', type: 'line', source: 'contours', 'source-layer': 'contours', before: 'water', paint: {'line-color': 'hsla(25, 30%, 35%, 0.55)', 'line-width': ['match', ['get', 'level'], 1, 1.2, 0.5]}},
-        {id: 'contour-labels', type: 'symbol', source: 'contours', 'source-layer': 'contours', filter: ['>', ['get', 'level'], 0],
-            layout: {'symbol-placement': 'line', 'text-size': 10, 'text-font': ['Noto Sans Bold'], 'text-field': ['concat', ['number-format', ['get', 'ele'], {}], ' m']},
-            paint: {'text-color': '#6b5a48', 'text-halo-color': '#fff', 'text-halo-width': 1.5}},
-    ],
-};
-
 // The demo "buildings": the buildings of the tiles as a fill-extrusion layer of the page. The source of the style has
 // `geometrySeed: true`, so each building has a seed of its own, also where the tiles merge buildings into one feature. The
 // style draws its own 3D buildings from zoom 15.5, so the demo keeps the map below that zoom.
 const buildingColors = ['#e8c37a', '#e39a76', '#86b8a8', '#a3aee0', '#d8d2c6'];
 const buildingsMaxZoom = 15.45;
+const roofColor = '#8f6f62';
+export const roofChoices = [
+    {id: 'flat', label: 'Flat'},
+    {id: 'hipped', label: 'Hipped'},
+    {id: 'dome', label: 'Dome'},
+] as const;
 const buildingLayer = (state: DemoState) => ({
     id: 'my-buildings', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building',
+    // The corners and the roof shape are layout properties. Rounded corners apply only to a flat roof.
+    layout: {'fill-extrusion-rounded-corner-distance': state.rounded ? 12 : 0, 'fill-extrusion-roof-shape': state.roof},
     paint: {
         'fill-extrusion-color': state.seedColors ? ['match', ['%', ['get', '$seed'], 5], 0, buildingColors[0], 1, buildingColors[1], 2, buildingColors[2], 3, buildingColors[3], buildingColors[4]] : buildingColors[4],
         'fill-extrusion-height': ['get', 'render_height'],
         'fill-extrusion-base': ['get', 'render_min_height'],
-        'fill-extrusion-rounded-corner-distance': state.rounded ? 12 : 0,
+        ...(state.roof === 'flat' ? {} : {'fill-extrusion-roof-color': roofColor}),
     },
 });
 
@@ -180,9 +183,9 @@ export function demoProps(id: DemoId, state: DemoState): Record<string, unknown>
     if (id === 'terrain') {
         return {
             mapStyle: terrainStyle,
-            globalState: {'elevation-unit': state.unit},
+            // The style draws contour lines in feet or in meters, and the global state `contours` turns them on and off.
+            globalState: {'elevation-unit': state.unit, contours: state.contours},
             ...(state.terrain ? {terrain: {source: 'terrarium', exaggeration: state.exaggeration}} : {}),
-            ...(state.contours ? contours : {}),
         };
     }
     if (id === 'buildings') return {mapStyle: flatStyle, maxZoom: buildingsMaxZoom, layers: [buildingLayer(state)]};
@@ -233,24 +236,26 @@ export function demoCode(id: DemoId, state: DemoState, scheme: 'light' | 'dark')
     } else if (id === 'terrain') {
         add(`style: '${terrainStyle}',`);
         add(`initialView: {${view}},`);
-        add(`globalState: {'elevation-unit': '${state.unit}'},`);
+        add(`globalState: {'elevation-unit': '${state.unit}', contours: ${state.contours}},`);
         if (state.terrain) add(`terrain: {source: 'terrarium', exaggeration: ${state.exaggeration}},`);
-        if (state.contours) {
-            add("sources: {contours: {type: 'contour', source: 'terrarium', …}},");
-            add("layers: [{id: 'contour-lines', type: 'line', source: 'contours', …}],");
-        }
     } else if (id === 'buildings') {
         add(`style: '${flatStyle}',  // its source has geometrySeed: true`);
         add(`initialView: {${view}},`);
         add(`maxZoom: ${buildingsMaxZoom},`);
         add('layers: [{');
         add("  id: 'my-buildings', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building',");
+        if (state.rounded || state.roof !== 'flat') {
+            add('  layout: {');
+            if (state.rounded) add("    'fill-extrusion-rounded-corner-distance': 12,");
+            if (state.roof !== 'flat') add(`    'fill-extrusion-roof-shape': '${state.roof}',`);
+            add('  },');
+        }
         add('  paint: {');
         if (state.seedColors) add(`    'fill-extrusion-color': ['match', ['%', ['get', '$seed'], 5], 0, '${buildingColors[0]}', …],`);
         else add(`    'fill-extrusion-color': '${buildingColors[4]}',`);
         add("    'fill-extrusion-height': ['get', 'render_height'],");
         add("    'fill-extrusion-base': ['get', 'render_min_height'],");
-        if (state.rounded) add("    'fill-extrusion-rounded-corner-distance': 12,");
+        if (state.roof !== 'flat') add(`    'fill-extrusion-roof-color': '${roofColor}',`);
         add('  },');
         add('}],');
     } else if (id === 'camera') {

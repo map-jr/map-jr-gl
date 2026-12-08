@@ -15,7 +15,7 @@
   - Above the demos, "Server render" shows the SVG of the server renderer for the scene in place of the live map.
 -->
 <script setup lang="ts">
-import {countChoices, projectionChoices, demoCamera, demoCode, demoProps, exaggerationChoices, firstState, languageChoices, paletteChoices, placeChoices, shapeChoices, styleChoices, type Camera, type DemoId, type HomeClick, type HomeView} from '~/utils/home-scenes';
+import {countChoices, projectionChoices, roofChoices, demoCamera, demoCode, demoProps, exaggerationChoices, firstState, languageChoices, type StageView, paletteChoices, placeChoices, shapeChoices, styleChoices, type Camera, type DemoId, type HomeClick, type HomeView} from '~/utils/home-scenes';
 
 type Feature = {properties: Record<string, unknown>; layer: {id: string; type: string}; sourceLayer?: string};
 type MapLike = {
@@ -25,11 +25,17 @@ type MapLike = {
     toBlob: (type?: string) => Promise<Blob>;
 };
 const props = defineProps<{map: () => MapLike | null; view?: HomeView; click?: HomeClick; renderer: string}>();
-const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']; 'update:serverRender': [boolean]}>();
+const emit = defineEmits<{'update:mapProps': [Record<string, unknown>]; 'update:camera': [Camera]; 'update:scheme': ['light' | 'dark']; 'update:stageView': [StageView]}>();
 
 // The view of the stage: the live map, or the SVG of the server renderer for the same scene (components/home/HomeServerRender.vue).
-const serverRender = ref(false);
-watch(serverRender, next => emit('update:serverRender', next));
+const stageView = ref<StageView>('live');
+watch(stageView, next => emit('update:stageView', next));
+const stageViews: {id: StageView; label: string; icon: string}[] = [
+    {id: 'live', label: 'Live map', icon: 'i-lucide-map'},
+    {id: 'server', label: 'Server render', icon: 'i-lucide-server'},
+    {id: 'tuned', label: 'Tuned', icon: 'i-lucide-sliders-horizontal'},
+];
+const pill = (on: boolean) => on ? 'border-primary bg-primary/10 text-highlighted' : 'border-muted text-toned hover:border-accented';
 
 const demos: {id: DemoId; label: string; icon: string; text: string; link: string; linkLabel: string}[] = [
     {id: 'styles', label: 'Styles', icon: 'i-lucide-palette', link: '/styles', linkLabel: 'The styles',
@@ -39,7 +45,7 @@ const demos: {id: DemoId; label: string; icon: string; text: string; link: strin
     {id: 'terrain', label: 'Terrain', icon: 'i-lucide-mountain', link: '/guide/terrain', linkLabel: 'Guide: terrain and elevation',
         text: '3D terrain, hillshade and contour lines come from one elevation source. The library makes the contour lines in the browser.'},
     {id: 'buildings', label: 'Buildings', icon: 'i-lucide-building-2', link: '/reference/description#geometryseed', linkLabel: 'Reference: geometrySeed',
-        text: 'Each building takes its color from its seed (geometrySeed), and fill-extrusion-rounded-corner-distance rounds its corners.'},
+        text: 'Each building takes its color from its seed (geometrySeed). fill-extrusion-rounded-corner-distance rounds the corners of a flat roof, and fill-extrusion-roof-shape shapes the roofs.'},
     {id: 'camera', label: 'Camera', icon: 'i-lucide-video', link: '/guide/view-and-camera', linkLabel: 'Guide: the view and the camera',
         text: 'The view of the map is state that your code reads and sets. Where the browser allows it, the map draws in a worker and keeps moving while the page is busy.'},
     {id: 'query', label: 'Query', icon: 'i-lucide-mouse-pointer-click', link: '/recipes/query', linkLabel: 'Recipe: query what is at a position',
@@ -153,9 +159,16 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
   <section class="home-demo" aria-labelledby="home-demo-title" data-home-demo :data-demo="demo">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 id="home-demo-title" class="label-text font-medium text-muted">Try it on the map</h2>
-      <div class="home-choices" role="group" aria-label="What the stage shows">
-        <button type="button" class="home-choice" :aria-pressed="!serverRender" data-choice="live-map" @click="serverRender = false">Live map</button>
-        <button type="button" class="home-choice" :aria-pressed="serverRender" data-choice="server-render" @click="serverRender = true">Server render</button>
+      <!-- The views of the stage: the live map, the server render without the settings of the style for the server, and with them. -->
+      <div class="flex flex-wrap gap-1.5" role="group" aria-label="What the stage shows">
+        <button
+          v-for="item in stageViews" :key="item.id" type="button" :aria-pressed="stageView === item.id" :data-choice="`stage-${item.id}`"
+          class="flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          :class="pill(stageView === item.id)" @click="stageView = item.id"
+        >
+          <UIcon :name="item.icon" class="size-4 shrink-0" />
+          {{ item.label }}
+        </button>
       </div>
     </div>
     <!-- The demos are pills as the places of /ssr (pages/ssr.vue), and they wrap into rows. -->
@@ -163,7 +176,7 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
       <button
         v-for="item in demos" :id="`home-tab-${item.id}`" :key="item.id" type="button" role="tab" :aria-selected="demo === item.id" aria-controls="home-demo-panel"
         class="flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        :class="demo === item.id ? 'border-primary bg-primary/10 text-highlighted' : 'border-muted text-toned hover:border-accented'" :data-demo-tab="item.id" @click="demo = item.id"
+        :class="pill(demo === item.id)" :data-demo-tab="item.id" @click="demo = item.id"
       >
         <UIcon :name="item.icon" class="size-4 shrink-0" />
         <span>{{ item.label }}</span>
@@ -259,8 +272,8 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
             </div>
           </div>
           <div class="home-row">
-            <span class="home-row-label">Peak labels</span>
-            <div class="home-choices" role="group" aria-label="Unit of the peak labels">
+            <span class="home-row-label">Unit</span>
+            <div class="home-choices" role="group" aria-label="Unit of the contour lines and the peaks">
               <button type="button" class="home-choice" :aria-pressed="state.unit === 'm'" data-choice="unit-m" @click="state.unit = 'm'">Meters</button>
               <button type="button" class="home-choice" :aria-pressed="state.unit === 'ft'" data-choice="unit-ft" @click="state.unit = 'ft'">Feet</button>
             </div>
@@ -278,8 +291,14 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
           <div class="home-row">
             <span class="home-row-label">Corners</span>
             <div class="home-choices" role="group" aria-label="Corners of the buildings">
-              <button type="button" class="home-choice" :aria-pressed="state.rounded" data-choice="rounded" @click="state.rounded = true">Rounded</button>
-              <button type="button" class="home-choice" :aria-pressed="!state.rounded" data-choice="sharp" @click="state.rounded = false">Sharp</button>
+              <button type="button" class="home-choice" :aria-pressed="state.rounded" :disabled="state.roof !== 'flat'" data-choice="rounded" @click="state.rounded = true">Rounded</button>
+              <button type="button" class="home-choice" :aria-pressed="!state.rounded" :disabled="state.roof !== 'flat'" data-choice="sharp" @click="state.rounded = false">Sharp</button>
+            </div>
+          </div>
+          <div class="home-row">
+            <span class="home-row-label">Roofs</span>
+            <div class="home-choices" role="group" aria-label="Shape of the roofs">
+              <button v-for="choice in roofChoices" :key="choice.id" type="button" class="home-choice" :aria-pressed="state.roof === choice.id" :data-choice="`roof-${choice.id}`" @click="state.roof = choice.id">{{ choice.label }}</button>
             </div>
           </div>
         </template>

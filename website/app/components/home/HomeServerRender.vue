@@ -4,15 +4,20 @@
   runs in the browser, and its file loads with `import()` when the visitor first chooses this view, so the first load of the
   page does not have it.
 
-  `mapProps` are the props of the live map (utils/home-scenes.ts), `view` is the view of the map (`camera` until the map reports one), and `scheme` its color scheme.
+  `mapProps` are the props of the live map (utils/home-scenes.ts), `view` is the view of the map (`camera` until the map
+  reports one), and `scheme` its color scheme. Without `tuned`, the render leaves out the settings that the layers of the
+  style carry for the server render (`map-jr:ssr` in their metadata: `overrides: false`), so it draws every layer as the
+  map does. With `tuned`, it applies them, as the first view of a page does.
+
   The SVG is shown as an image of a blob URL, so its markup does not enter the page, and the render embeds the raster tiles
-  (`inlineImages`), which an image cannot load. The render follows a change of each, after a pause, and an older render that ends later is dropped. A scene that the renderer
-  draws in another way gets one line that says how (`note`), and a render that fails shows its message in place of the SVG.
+  (`inlineImages`), which an image cannot load. The render follows a change of each prop, after a pause, and an older
+  render that ends later is dropped. A scene that the renderer draws in another way gets one line that says how (`note`),
+  and a render that fails shows its message in place of the SVG.
 -->
 <script setup lang="ts">
 import type {Camera, HomeView} from '~/utils/home-scenes';
 
-const props = defineProps<{mapProps: Record<string, unknown>; view?: HomeView; camera: Camera; scheme: 'light' | 'dark'}>();
+const props = defineProps<{mapProps: Record<string, unknown>; view?: HomeView; camera: Camera; scheme: 'light' | 'dark'; tuned?: boolean}>();
 
 const root = useTemplateRef<HTMLElement>('root');
 const url = ref('');
@@ -60,6 +65,7 @@ async function render() {
             width: Math.round(element.clientWidth), height: Math.round(element.clientHeight),
             label: 'The server render of the map',
             inlineImages: true,
+            ...(props.tuned ? {} : {overrides: false as const}),
         });
         // A newer render has started, or the view was closed.
         if (mine !== asked) return;
@@ -75,6 +81,7 @@ async function render() {
 }
 const later = () => { clearTimeout(timer); timer = setTimeout(render, 300); };
 watch(() => [props.mapProps, props.view, props.scheme], later);
+watch(() => props.tuned, render);
 onMounted(render);
 onBeforeUnmount(() => { asked++; clearTimeout(timer); if (url.value) URL.revokeObjectURL(url.value); });
 </script>
@@ -85,7 +92,8 @@ onBeforeUnmount(() => { asked++; clearTimeout(timer); if (url.value) URL.revokeO
     <p class="absolute inset-x-0 top-3 mx-auto w-fit max-w-[90%] border border-accented bg-default/90 px-3 py-1 text-center text-sm text-toned" role="status">
       <template v-if="status === 'failed'">The server renderer cannot draw this view: {{ failure }}</template>
       <template v-else-if="status === 'rendering'">Rendering the SVG…</template>
-      <template v-else>This is the SVG of the server renderer. {{ note }} <NuxtLink to="/ssr" class="font-medium text-primary hover:underline" data-home-tune>Tune the first view →</NuxtLink></template>
+      <template v-else-if="tuned">The server render with the settings of the style for a small first view. {{ note }} <NuxtLink to="/ssr" class="font-medium text-primary hover:underline" data-home-tune>Tune the first view →</NuxtLink></template>
+      <template v-else>The server render of every layer of the style. {{ note }}</template>
     </p>
   </div>
 </template>

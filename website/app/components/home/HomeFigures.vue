@@ -46,7 +46,8 @@ const share = (row?: {passing: number; total: number}) => row ? `${row.passing.t
 
 <style>
 .home-figure-card { align-items: flex-start; gap: 0.5rem; padding: 1.25rem 1.25rem 0.75rem; }
-.home-figure-number { font-family: var(--font-sans); font-weight: 600; font-size: 2.75rem; line-height: 1.05; color: var(--ui-primary); font-variant-numeric: tabular-nums; }
+/* The font of the system, which the labels of the elevation styles use. */
+.home-figure-number { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-weight: 600; font-size: 2.75rem; line-height: 1.05; color: var(--ui-primary); font-variant-numeric: tabular-nums; }
 .home-figure-card h3 { font-size: 1.25rem; line-height: 1.25; color: var(--ui-text-highlighted); }
 .home-figure-card p:not(.home-figure-number) { flex: 1; font-size: 0.9375rem; line-height: 1.55; color: var(--ui-text-toned); text-wrap: pretty; }
 </style>

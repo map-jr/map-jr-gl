@@ -1163,11 +1163,19 @@ try {
             // The view "Server render" loads the server renderer only when it is chosen, and shows the SVG as an image.
             check('home page: the server renderer is not fetched before the view "Server render"', !fetched.some(path => /map-jr-gl-server/.test(path)), fetched.filter(path => /server/.test(path)).join(' '));
             await page.locator('[data-demo-tab="buildings"]').click();
-            await page.locator('[data-choice="server-render"]').click();
+            await page.locator('[data-choice="stage-server"]').click();
             const rendered = await page.locator('[data-home-server][data-render="done"] [data-home-server-svg]').waitFor({timeout: 60000}).then(() => true, () => false);
             check('home page: the view "Server render" shows the SVG as an image of a blob URL', rendered && (await page.locator('[data-home-server-svg]').getAttribute('src')).startsWith('blob:'));
             check('home page: the view "Server render" says that buildings are flat', (await page.locator('[data-home-server] p').textContent()).includes('buildings flat'));
-            await page.locator('[data-choice="live-map"]').click();
+            // The view "Tuned" renders with the settings of the style for the first view, and links to /ssr.
+            const plainSrc = await page.locator('[data-home-server-svg]').getAttribute('src');
+            await page.locator('[data-choice="stage-tuned"]').click();
+            const tuned = await page.waitForFunction(previous => {
+                const image = document.querySelector('[data-home-server][data-render="done"] [data-home-server-svg]');
+                return !!image && image.getAttribute('src') !== previous;
+            }, plainSrc, {timeout: 60000}).then(() => true, () => false);
+            check('home page: the view "Tuned" renders again and links to /ssr', tuned && await page.locator('[data-home-server] a[href="/ssr"]').count() === 1);
+            await page.locator('[data-choice="stage-live"]').click();
             check('home page: the choice "Live map" removes the server render', await page.locator('[data-home-server]').count() === 0);
             // Equal Earth is the whole world in the stage, also at the width of a phone.
             await page.locator('[data-demo-tab="styles"]').click();

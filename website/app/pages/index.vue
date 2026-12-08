@@ -8,7 +8,7 @@
   narrower window the map comes between the title and the panel, and it stays at the top while the panel scrolls.
 -->
 <script setup lang="ts">
-import {demoProps, firstCamera, firstState, type Camera, type HomeClick, type HomeView} from '~/utils/home-scenes';
+import {demoProps, firstCamera, firstState, type Camera, type HomeClick, type HomeView, type StageView} from '~/utils/home-scenes';
 
 const {site} = useAppConfig();
 const {start} = await useDocs();
@@ -27,8 +27,8 @@ const camera = shallowRef<Camera>(firstCamera);
 // The panel sets it when the page runs in the browser, before the map is made.
 const scheme = ref<'light' | 'dark'>('light');
 const renderer = ref('');
-// Whether the stage shows the SVG of the server renderer in place of the live map (the choice of the panel).
-const serverRender = ref(false);
+// What the stage shows (the choice of the panel): the live map, or the SVG of the server renderer in its place.
+const stageView = ref<StageView>('live');
 const view = shallowRef<HomeView>();
 const click = shallowRef<HomeClick>();
 const map = useTemplateRef<{instance: () => any}>('map');
@@ -49,10 +49,10 @@ const instance = () => map.value?.instance() ?? null;
       </div>
       <div class="home-stage-map">
         <HomeMap ref="map" :map-props="mapProps" :camera="camera" :scheme="scheme" @renderer="renderer = $event" @view="view = $event" @click="click = $event" />
-        <HomeServerRender v-if="serverRender" :map-props="mapProps" :view="view" :camera="camera" :scheme="scheme" />
+        <HomeServerRender v-if="stageView !== 'live'" :tuned="stageView === 'tuned'" :map-props="mapProps" :view="view" :camera="camera" :scheme="scheme" />
       </div>
       <div class="home-stage-panel">
-        <HomeDemo :map="instance" :view="view" :click="click" :renderer="renderer" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:server-render="serverRender = $event" />
+        <HomeDemo :map="instance" :view="view" :click="click" :renderer="renderer" @update:map-props="mapProps = $event" @update:camera="camera = $event" @update:scheme="scheme = $event" @update:stage-view="stageView = $event" />
       </div>
     </div>
 
