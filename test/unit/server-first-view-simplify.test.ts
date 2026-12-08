@@ -51,3 +51,21 @@ test('renderFirstView: simplify and minSize of the layer come before the default
     assert.deepEqual(shapes(bySSR), shapes(full));
     assert.deepEqual(shapes(byOverrides), shapes(full));
 });
+
+/** The style of `styleWith` with `map-jr:ssr` at its root (#3711). */
+const rootWith = (root: object, ssr?: {fill?: object; line?: object}) => ({...styleWith(ssr), metadata: {'map-jr:ssr': root}});
+
+test('minSize at the root of the style is the default of each layer, and a value of the layer overrides it (#3711)', async () => {
+    const full = shapes((await renderToSVG({style: styleWith(), ...view})).svg);
+    // The square of 5 pixels goes with a root minSize of 6, as with a minSize of 6 in the layer.
+    const byRoot = shapes((await renderToSVG({style: rootWith({minSize: 6}), ...view})).svg);
+    assert.deepEqual(byRoot, shapes((await renderToSVG({style: styleWith({fill: {minSize: 6}, line: {minSize: 6}}), ...view})).svg));
+    assert.ok(byRoot.fill.numbers < full.fill.numbers, 'a root minSize of 6 drops the square');
+    // The layer, and `overrides`, override the root; `overrides: false` ignores it.
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({minSize: 6}, {fill: {minSize: 0.8}}), ...view})).svg).fill, full.fill);
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({minSize: 6}), ...view, overrides: {fill: {minSize: 0.8}}})).svg).fill, full.fill);
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({minSize: 6}), ...view, overrides: false})).svg), full);
+    // A first view takes the root in place of its default of 8 pixels for fills.
+    const first = shapes((await renderFirstView({style: styleWith(), ...view})).html).fill;
+    assert.ok(shapes((await renderFirstView({style: rootWith({minSize: 0.8}), ...view})).html).fill.numbers > first.numbers, 'a root minSize of 0.8 keeps the square in a first view');
+});

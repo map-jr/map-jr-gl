@@ -434,7 +434,7 @@ function checkOptions(fn: string, o: unknown, known: string[]) {
 }
 // The keys of `map-jr:ssr` of a layer and of `overrides`, and those of `map-jr:ssr` at the root of the style (#3711), and for each
 // key that is a number, the lowest and the highest value and an example.
-const LAYER_SSR = ['hidden', 'filter', 'minzoom', 'maxzoom', 'paint', 'layout', 'simplify', 'minSize', 'precision'], STYLE_SSR = ['precision'];
+const LAYER_SSR = ['hidden', 'filter', 'minzoom', 'maxzoom', 'paint', 'layout', 'simplify', 'minSize', 'precision'], STYLE_SSR = ['precision', 'minSize'];
 const SSR_NUMBERS: Record<string, [number, number, string]> = {precision: [0.01, 10, 'a step in pixels from 0.01 to 10, for example "precision": 0.5'], simplify: [-Infinity, Infinity, 'a number of pixels, for example "simplify": 2'], minSize: [-Infinity, Infinity, 'a number of pixels, for example "minSize": 4']};
 
 /**
