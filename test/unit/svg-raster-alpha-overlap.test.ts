@@ -73,4 +73,10 @@ test('svg: a tile that the built-in decoder cannot read has no dark lines when d
     const px = (await renderToImage({...base, decodeImage})).image;
     assert.ok(px.some((v, i) => i % 4 === 0 && v === expected), 'the tiles show');
     assert.equal(darkPixels(px), 0, 'no pixel is darker than the gray of one tile');
+    // Without a decoder the tiles keep their alpha flag (#3765): the SVG does not pad their images, so that they do not overlap.
+    const unread = (await renderToSVG({...options(tilted), fetch, inlineImages: true})).svg;
+    const opaque = (async () => new Response(rgbaPNG(256, 256, () => [80, 80, 80, 255]), {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
+    const flat = (await renderToSVG({...options(tilted), fetch: opaque, inlineImages: true})).svg;
+    assert.match(unread, /<image id="r\d+" href="[^"]*" width="2048" height="2048"/, 'the image of a tile with alpha ends at its tile');
+    assert.doesNotMatch(flat, /<image id="r\d+" href="[^"]*" width="2048" height="2048"/, 'an opaque tile reaches under its neighbors');
 });
