@@ -786,17 +786,27 @@ export function svgParts(s: SVGScene): SVGParts {
         }
 
         if (labels.some(l => l.shaped)) {
-            body.push(`<g font-family="${escapeXML(s.fontFamily)}" text-anchor="middle" paint-order="stroke" stroke-linejoin="round">`);
+            // (`text-rendering="geometricPrecision"` makes WebKit take the widths of the `font-size` of 24 px and not those of the size on the
+            // screen, as Chromium does without it; see `grow` below.)
+            body.push(`<g font-family="${escapeXML(s.fontFamily)}" text-anchor="middle" paint-order="stroke" stroke-linejoin="round"${s.firstView ? ' text-rendering="geometricPrecision"' : ''}>`);
             for (const l of labels) {
                 const shaped = l.shaped;
                 if (!shaped) continue;
                 const src = l.src, k = l.size / EM, [variant, family, stack] = splitFontKey(src.font), list = cssFamilies(stack ?? family);
+                // In the first view, the text is drawn at 24 px (`font-size`, the size at which the map draws its glyphs; see `GlyphAtlas`) and
+                // scaled to the size of the label about its anchor (`grow`), because a font whose width changes with the size (San Francisco,
+                // `system-ui` on macOS) is 10% wider at 11 px than at 24 px, and the first view would be wider than the map (#3691). The places
+                // and lengths of the text are in the frame of 24 px: `X` and `Y` move a place of the page there, and `z` scales a length.
+                // (The other renders draw the text at its size: Chromium on Linux hints the glyphs at 24 px, and 6 render tests of the server
+                // render with text were 1 to 3 points worse with the scale. The geometric text of the first view made 32 of them up to 4 points worse.)
+                const sc = s.firstView && l.size > 0 ? Math.round(l.size / 24 * 1e4) / 1e4 : 1, z = 1 / sc, X = (v: number) => num(l.x + (v - l.x) * z), Y = (v: number) => num(l.y + (v - l.y) * z);
+                const grow = sc === 1 ? '' : `matrix(${sc} 0 0 ${sc} ${num(l.x * (1 - sc))} ${num(l.y * (1 - sc))})`, framed = (r: string) => !grow ? r : r ? r.slice(0, -1) + ' ' + grow + '"' : ` transform="${grow}"`;
                 const [style, weight] = variant.includes(' ') ? variant.split(' ') : ['', variant];
                 // The style of a section of `format` (its scale, color or font) for each glyph of a line, or nothing when the line has none.
                 const rich = (line: ShapedLine) => { const gs = line.glyphs; return gs && gs.length === line.chars.length && gs.some(g => g.color || g.font || (g.scale ?? 1) !== 1) ? gs : undefined; };
                 const look = (g: Glyph) => {
                     const [v, f, st] = g.font ? splitFontKey(g.font) : [], fam = g.font ? cssFamilies(st ?? f!) : '', [fs, fw] = v?.includes(' ') ? v.split(' ') : ['', v];
-                    return ` font-size="${num(l.size * (g.scale ?? 1))}"` + (fam ? ` font-family="${escapeXML(`${fam}, ${s.fontFamily}`)}"` : '') + (fw ? ` font-weight="${fw}"` : '') + (fs ? ` font-style="${fs}"` : '') +
+                    return ` font-size="${num(l.size * z * (g.scale ?? 1))}"` + (fam ? ` font-family="${escapeXML(`${fam}, ${s.fontFamily}`)}"` : '') + (fw ? ` font-weight="${fw}"` : '') + (fs ? ` font-style="${fs}"` : '') +
                         (g.color ? ` fill="${hex(g.color)}"${alpha('fill-opacity', g.color[3] * (l.alpha ?? 1))}` : '');
                 };
                 const span = (at: string, text: string) => at ? `<tspan${at}>${escapeXML(text)}</tspan>` : escapeXML(text);
@@ -811,17 +821,17 @@ export function svgParts(s: SVGScene): SVGParts {
                     line.chars.forEach((ch, j) => {
                         const g = gs?.[j];
                         if (!keep && (g?.image || /[\uE000-\uF8FF]/.test(ch))) return;
-                        const at = g ? look(g) : '', d = (drops?.[j] ?? 0) * k * (g?.scale ?? 1);
+                        const at = g ? look(g) : '', d = (drops?.[j] ?? 0) * k * z * (g?.scale ?? 1);
                         if (at !== cur || d !== moved) { out += span(open, run); open = (cur = at) + (d !== moved ? ` dy="${num(d - moved)}"` : ''); moved = d; run = ''; }
                         run += ch;
                     });
                     return out + span(open, run);
                 };
                 const halo = src.haloWidth > 0 && src.halo[3] > 0
-                    ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
+                    ? ` stroke="${hex(src.halo)}" stroke-width="${num(src.haloWidth * 2 * z)}"${alpha('stroke-opacity', src.halo[3] * (l.alpha ?? 1))}` : '';
                 // (`letter-spacing` comes last, so that a line with `textLength` can leave it out; `tail` is the rest after `font-size`.)
-                const spacing = src.spacing ? ` letter-spacing="${num(src.spacing * l.size)}"` : '';
-                const common = `font-size="${num(l.size)}"${list ? ` font-family="${escapeXML(`${list}, ${s.fontFamily}`)}"` : ''}${weight !== '400' ? ` font-weight="${weight}"` : ''}${style ? ` font-style="${style}"` : ''}` +
+                const spacing = src.spacing ? ` letter-spacing="${num(src.spacing * l.size * z)}"` : '';
+                const common = `font-size="${num(l.size * z)}"${list ? ` font-family="${escapeXML(`${list}, ${s.fontFamily}`)}"` : ''}${weight !== '400' ? ` font-weight="${weight}"` : ''}${style ? ` font-style="${style}"` : ''}` +
                     ` fill="${hex(src.color)}"${alpha('fill-opacity', src.color[3] * (l.alpha ?? 1))}${halo}${spacing}`;
                 // A blurred halo (`text-halo-blur`) is a blurred copy of the text in the halo color under the text, as the map draws it.
                 const blur = halo ? at(L?.p.haloBlur, src.haloBlur) : 0, start = body.length, tail = common.slice(common.indexOf('"', 11) + 1, common.length - spacing.length);
@@ -838,11 +848,11 @@ export function svgParts(s: SVGScene): SVGParts {
                     // Text along a line: one position and rotation per character, which SVG text supports directly.
                     // A CJK glyph of a glyph file moves down by its `drops` in its own frame, as in a horizontal line (#3768).
                     const c = l.curve, g = l.ground, line = shaped.lines[0], chars = line.chars, gs = rich(line), d = (i: number) => (line.drops?.[i] ?? 0) * k * (gs?.[i].scale ?? 1),
-                        at = (j: number) => chars.map((_, i) => num(c[i * 3 + j] + (j ? l.y + d(i) * Math.cos(c[i * 3 + 2]) : l.x - d(i) * Math.sin(c[i * 3 + 2])))).join(' ');
+                        at = (j: number) => chars.map((_, i) => (j ? Y : X)(c[i * 3 + j] + (j ? l.y + d(i) * Math.cos(c[i * 3 + 2]) : l.x - d(i) * Math.sin(c[i * 3 + 2])))).join(' ');
                     // On the ground of a tilted map each glyph has its own frame on the screen (`Placed.ground`), as the map draws it.
                     // (A glyph behind the horizon of the globe has the scale 0 and is not drawn.)
-                    if (g) body.push(`<g text-anchor="start" ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2], c[i * 3] + l.x, c[i * 3 + 1] + l.y].map(num).join(' ')})"${d(i) ? ` y="${num(d(i))}"` : ''}>${span(gs ? look(gs[i]) : '', ch)}</text>`).join('')}</g>`);
-                    else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}" rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${sections(line, true)}</text>`);
+                    if (g) body.push(`<g text-anchor="start"${framed('')} ${common}>${chars.map((ch, i) => g[i * 3] === 0 ? '' : `<text transform="matrix(${[g[i * 3] * Math.cos(c[i * 3 + 2]), g[i * 3] * Math.sin(c[i * 3 + 2]), g[i * 3 + 1], g[i * 3 + 2]].map(num).join(' ')} ${X(c[i * 3] + l.x)} ${Y(c[i * 3 + 1] + l.y)})"${d(i) ? ` y="${num(d(i) * z)}"` : ''}>${span(gs ? look(gs[i]) : '', ch)}</text>`).join('')}</g>`);
+                    else body.push(`<text text-anchor="start" xml:space="preserve" x="${at(0)}" y="${at(1)}"${framed('')} rotate="${chars.map((_, i) => num(c[i * 3 + 2] * 180 / Math.PI)).join(' ')}" ${common}>${sections(line, true)}</text>`);
                     soften();
                     continue;
                 }
@@ -858,7 +868,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     let run = '', from = 0, cur = '';
                     const gs = rich(line), base = (j: number, sc: number) => top + (col.at[j] + (10 + EM * BASELINE) * sc - (27.5 - EM) * (sc - 1)) * k;
                     const flush = () => {
-                        if (run) body.push(`<text x="${num(cx)}" y="${num(top + col.at[from] * k)}" writing-mode="vertical-rl" text-anchor="start" xml:space="preserve"${rot} ${common}>${span(cur, run)}</text>`);
+                        if (run) body.push(`<text x="${X(cx)}" y="${Y(top + col.at[from] * k)}" writing-mode="vertical-rl" text-anchor="start" xml:space="preserve"${framed(rot)} ${common}>${span(cur, run)}</text>`);
                         run = '';
                     };
                     line.chars.forEach((ch, j) => {
@@ -877,8 +887,8 @@ export function svgParts(s: SVGScene): SVGParts {
                             // run, is horizontal text, centered in the column (#3389).
                             if (col.up[j]) {
                                 flush();
-                                const sc = gs?.[j].scale ?? 1, cjk = UPRIGHT.test(ch);
-                                body.push(`<text x="${num(cx)}" y="${num(base(j, sc) - (cjk ? (VERTICAL_ORIGIN * EM - (line.drops?.[j] ?? 0)) * k * sc : 0))}"${cjk ? ' writing-mode="vertical-rl" text-anchor="start"' : ''}${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
+                                const m = gs?.[j].scale ?? 1, cjk = UPRIGHT.test(ch);
+                                body.push(`<text x="${X(cx)}" y="${Y(base(j, m) - (cjk ? (VERTICAL_ORIGIN * EM - (line.drops?.[j] ?? 0)) * k * m : 0))}"${cjk ? ' writing-mode="vertical-rl" text-anchor="start"' : ''}${framed(rot)} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
                                 return;
                             }
                             if (at !== cur) { flush(); cur = at; }
@@ -903,7 +913,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         pen += a + src.spacing * l.size;
                     });
                     // Rich text: the line takes the size of its largest section, and each section is a <tspan> with its own size, color and font.
-                    const own = line.scale && line.scale !== 1 ? common.replace(/^font-size="[^"]*"/, `font-size="${num(l.size * line.scale)}"`) : common;
+                    const own = line.scale && line.scale !== 1 ? common.replace(/^font-size="[^"]*"/, `font-size="${num(l.size * z * line.scale)}"`) : common;
                     // A line of a right-to-left paragraph is written from right to left, as the map draws it (#3464).
                     // In the first view, a line of two or more glyphs whose advances all come from the glyph files of the map has the
                     // width that the map draws (`textLength`, with the letter spacing; #3688): the browser spreads the difference from its
@@ -911,7 +921,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     // count it after the last glyph too, and WebKit does not). A difference below 0 moves the glyphs closer, and a font of
                     // the page that is much wider than the glyph files makes them overlap.
                     const fit = s.firstView && line.exact && line.chars.length > 1;
-                    body.push(`<text x="${num(x)}" y="${num(y)}"${line.rtl ? ' direction="rtl"' : ''}${rot}${fit ? ` textLength="${num(line.width * k)}"` : ''} ${fit ? own.slice(0, own.length - spacing.length) : own}>${sections(line)}</text>`);
+                    body.push(`<text x="${X(x)}" y="${Y(y)}"${line.rtl ? ' direction="rtl"' : ''}${framed(rot)}${fit ? ` textLength="${num(line.width * k * z)}"` : ''} ${fit ? own.slice(0, own.length - spacing.length) : own}>${sections(line)}</text>`);
                 });
                 soften();
             }

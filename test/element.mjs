@@ -93,6 +93,13 @@ let ssrPage = '', controlsPage = '', darkPage = '', textPage = '';
 const textNames = [['Philadelphia'], ['Rittenhouse Square'], ['Schuylkill Expressway', {'text-letter-spacing': 0.1, 'text-max-width': 30}], ['washington', {'text-transform': 'uppercase'}], ['Zürich'], ['Reykjavík']];
 const textStyle = origin => ({version: 8, glyphs: origin + '/fonts/{fontstack}/{range}.pbf', sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f4f1ea'}},
     ...textNames.map(([name, layout], i) => ({id: 'name' + i, type: 'symbol', source: 'names', layout: {'text-field': ['get', 'name'], 'text-font': ['Open Sans Semibold'], 'text-size': 20, 'text-padding': 0, 'text-allow-overlap': true, ...layout}, filter: ['==', ['get', 'name'], name]}))]});
+// The same labels without glyph files, in the fonts of the system at 11 and 16 px (#3691): San Francisco, `system-ui` on macOS,
+// is wider at a small size than at the 24 px at which the map draws its glyphs. Each label keeps its `text-max-width`, so that
+// "Schuylkill Expressway" stays one line in both: the server breaks lines by its table of widths and the map by the font that the
+// browser has, and with DejaVu Sans on the Linux runner of CI the map broke it at the default of 10 ems (110 px at 11 px) and the
+// first view did not, so the check compared one line with two.
+const systemStyle = () => ({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f4f1ea'}},
+    ...textNames.map(([name, layout], i) => ({id: 'name' + i, type: 'symbol', source: 'names', layout: {'text-field': ['get', 'name'], 'text-font': ['system-ui Regular', 'Segoe UI Regular', 'Roboto Regular', 'sans-serif'], 'text-size': i % 2 ? 16 : 11, 'text-padding': 0, 'text-allow-overlap': true, ...layout?.['text-max-width'] && {'text-max-width': layout['text-max-width']}}, filter: ['==', ['get', 'name'], name]}))]});
 const textData = {type: 'FeatureCollection', features: textNames.map(([name], i) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-60 + (i % 2) * 120, 45 - Math.floor(i / 2) * 45]}}))};
 // A style whose background reads the global state `color-scheme`, for the take-over of a page that is dark by a class (#3232).
 const schemeStyle = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': ['case', ['==', ['global-state', 'color-scheme'], 'dark'], '#101010', '#f0f0f0']}}]};
@@ -131,13 +138,15 @@ const server = http.createServer((req, res) => {
 </script>`, 'text/html');
         if (url.pathname === '/scheme.json') return send(JSON.stringify(schemeStyle), 'application/json');
         if (url.pathname === '/text.json') return send(JSON.stringify(textStyle(`http://${req.headers.host}`)), 'application/json');
+        if (url.pathname === '/system-text.json') return send(JSON.stringify(systemStyle()), 'application/json');
         if (url.pathname.startsWith('/fonts/')) { if (!url.pathname.endsWith('/0-255.pbf')) throw 404; return send(readFileSync(path.join(root, 'test/fixtures/glyphs/open-sans-semibold-0-255.pbf')), 'application/x-protobuf'); }
-        // (The width of each line of the first view, then that of the box of its label in the map, from the edges where a query finds it.)
+        // (The width of each line of the first view on the page, then that of the box of its label in the map, from the edges where a query finds it.
+        // The text of a label is drawn at 24 px and scaled by its transform, so the width is that in its own units times the scale; #3691.)
         if (url.pathname === '/ssrtext') return send(`<!doctype html><meta charset="utf-8"><body style="margin:0">${textPage}<script type="module">
   const a = document.querySelector('map-jr');
   window.lines = [...a.querySelectorAll('[data-map-jr-ssr] text')].map(t => {
-    const n = t.getNumberOfChars(), box = t.getBoundingClientRect();
-    return {text: t.textContent, textLength: t.getAttribute('textLength'), x: +t.getAttribute('x'), y: box.y + box.height / 2, first: Math.abs(t.getEndPositionOfChar(n - 1).x - t.getStartPositionOfChar(0).x), box: [box.x, box.y, box.width, box.height]};
+    const n = t.getNumberOfChars(), box = t.getBoundingClientRect(), m = t.getCTM();
+    return {text: t.textContent, textLength: t.getAttribute('textLength'), x: box.x + box.width / 2, y: box.y + box.height / 2, first: Math.abs(t.getEndPositionOfChar(n - 1).x - t.getStartPositionOfChar(0).x) * Math.hypot(m.a, m.b), box: [box.x, box.y, box.width, box.height]};
   });
   a.data = {names: ${JSON.stringify(textData)}};
   a.addEventListener('map-idle', async () => {
@@ -326,6 +335,16 @@ try {
     const textLines = await page.evaluate(() => window.lines.map(l => ({...l, off: l.map ? +(l.first / l.map - 1).toFixed(4) : null})));
     check('browser: each label of the first view is within 1% of the width of the same label in the map, with letter spacing and text-transform (#3688)',
         textLines.length === textNames.length && textLines.every(l => l.textLength && l.map && Math.abs(l.off) <= 0.01) && !page.errors.length, JSON.stringify(textLines.map(l => [l.text, l.textLength, +l.first.toFixed(1), l.map && +l.map.toFixed(1), l.off])));
+    await page.close();
+    // Without glyph files, the first view draws a label of a font of the system as wide as the map does at 11 and 16 px, because both draw
+    // its glyphs at 24 px and scale them (#3691). (Without it, `system-ui` on macOS was 5% to 11% wider in the first view; the fonts of
+    // Linux have the same width at each size, so the check shows the fault on macOS only.)
+    textPage = await renderElement({style: origin + '/system-text.json', initialView: {center: [0, 10], zoom: 1.2}, data: {names: textData}, attribution: false}, {width: 900, height: 600, attributes: {style: 'width:900px;height:600px'}});
+    page = await open('/ssrtext');
+    await page.waitForFunction(() => window.measured, null, {timeout: 60000});
+    const systemLines = await page.evaluate(() => window.lines.map(l => ({...l, off: l.map ? +(l.first / l.map - 1).toFixed(4) : null})));
+    check('browser: each label of a font of the system in the first view is within 2% of the width of the same label in the map, at 11 and 16 px (#3691)',
+        systemLines.length === textNames.length && systemLines.every(l => l.map && Math.abs(l.off) <= 0.02) && !page.errors.length, JSON.stringify(systemLines.map(l => [l.text, +l.first.toFixed(1), l.map && +l.map.toFixed(1), l.off])));
     await page.close();
 
     // With padding, the first view draws the center in the middle of the part that the padding leaves free, as the map does,
