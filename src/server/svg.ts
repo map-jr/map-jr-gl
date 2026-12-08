@@ -854,13 +854,14 @@ export function svgParts(s: SVGScene): SVGParts {
                             // A CJK glyph (ideograph, kana, vertical form of punctuation) is a vertical run of one glyph, whose
                             // vertical origin the browser puts VERTICAL_ORIGIN em above the map's baseline. With the fonts of CI it
                             // is nearer the map's glyph there than as horizontal text on the baseline (#3474: 9.9 against 11.7 in
-                            // `cjk-punctuation-vertical-mode`, and equal or better in the other vertical fixtures).
+                            // `cjk-punctuation-vertical-mode`, and equal or better in the other vertical fixtures). A glyph file whose
+                            // font places its ideographs otherwise moves the glyph by `drops` (#3674).
                             // A Latin letter that the map stands upright, which the browser would lay on its side in a vertical
                             // run, is horizontal text, centered in the column (#3389).
                             if (col.up[j]) {
                                 flush();
                                 const sc = gs?.[j].scale ?? 1, cjk = UPRIGHT.test(ch);
-                                body.push(`<text x="${num(cx)}" y="${num(base(j, sc) - (cjk ? VERTICAL_ORIGIN * l.size * sc : 0))}"${cjk ? ' writing-mode="vertical-rl" text-anchor="start"' : ''}${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
+                                body.push(`<text x="${num(cx)}" y="${num(base(j, sc) - (cjk ? (VERTICAL_ORIGIN * EM - (line.drops?.[j] ?? 0)) * k * sc : 0))}"${cjk ? ' writing-mode="vertical-rl" text-anchor="start"' : ''}${rot} ${common}>${span(at + (src.spacing ? ' letter-spacing="0"' : ''), ch)}</text>`);
                                 return;
                             }
                             if (at !== cur) { flush(); cur = at; }
