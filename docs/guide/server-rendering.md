@@ -287,7 +287,7 @@ and `attribution` of the description, and no option is needed. With React or Sve
 description is `attribution: false` of the options, and its other `attribution` options are `attributionOptions`).
 Without the helper, pass these fields to `renderFirstView` by hand.
 
-- The scale has the length that it has at the center of the first view. The compass shows the bearing of the view.
+- The scale has the length that it has at the center of the first view. The compass shows the bearing of the view and, as the live control does, the roll (unless `visualizeRoll` is `false`) and, with `visualizePitch: true`, the pitch.
 - A button of the first view does nothing until the map takes over. When the map never takes over (the style does not
   load, or the script does not run), the markup stays, its buttons stay without effect, and the buttons of the map stay
   hidden. The map fires `error` for a style that does not load, and the page can listen for it and remove the markup. A control from `custom()` is left out, because

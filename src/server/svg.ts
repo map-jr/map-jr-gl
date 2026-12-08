@@ -973,6 +973,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 const t = [px - ox, py - oy, qx - ox, qy - oy, ox, oy];
                 // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
                 if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = ox - t[0] - t[2]; t[5] = oy - t[1] - t[3]; }
+                tiers.add(0);
                 ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`]);
             }
         };
@@ -980,7 +981,6 @@ export function svgParts(s: SVGScene): SVGParts {
         if (typeof pic === 'string') s.skipped?.(L.id, pic);
         else if (pic?.g) {
             const [x, y, ux, uy, vx, vy] = pic.g, det = ux * vy - uy * vx, all = pic.tiles;
-            tiers.add(0);
             if (!all) {
                 // An image source on the globe is drawn in cells of at most 1/16 of the world on a side, as a raster tile is (#3365).
                 const nx = Math.min(64, Math.ceil(Math.hypot(ux, uy) * 16)) || 1, ny = Math.min(64, Math.ceil(Math.hypot(vx, vy) * 16)) || 1, id = 'r' + defs.length;
@@ -1419,8 +1419,7 @@ export function svgParts(s: SVGScene): SVGParts {
         if (tintAt >= 0) { if (body.length > tintAt) body.push('</g>'); else body.pop(); }
     }
     // The clips of the two triangles of a cell on 3D terrain (see above), 0.03 of the cell larger on their long side.
-    // A raster of a tilted view also has clips that reach farther past a small cell (`EDGES`).
-    if (tr.heightAt || H) tiers.add(0);
+    // A raster of a tilted view also has clips that reach farther past a small cell (`EDGES`). Only the clips that a cell uses are written (#3672).
     for (const k of tiers) {
         const e = EDGES[k], n = k || '';
         defs.push(`<clipPath id="t0${n}"><path d="M${num(-e)} ${num(-e)}H${num(1 + 2 * e)}L${num(-e)} ${num(1 + 2 * e)}z"/></clipPath>`, `<clipPath id="t1${n}"><path d="M${num(1 + e)} ${num(1 + e)}H${num(-2 * e)}L${num(1 + e)} ${num(-2 * e)}z"/></clipPath>`);
