@@ -1,7 +1,6 @@
 # Size and speed
 
-This page gives the download size of each built file and the speed of Map Jr. GL next to MapLibre GL JS. The
-figures on this page are the only place in the docs that states them.
+This page gives the download size of each built file and the speed of Map Jr. GL next to MapLibre GL JS.
 
 ## Download size
 
@@ -36,15 +35,14 @@ Liberty at 1024 by 768 pixels, they make the first view smaller after gzip as fo
 | Paris, zoom 13 | 291 KB | 214 KB (−27%) |
 | Germany, zoom 5 | 345 KB | 193 KB (−44%) |
 
- Three overrides of the server render (no buildings, no
-building outlines, no small roads) make a page of 245 KB into one of 115 KB. The export of the browser example in
+Three overrides of the server render (no buildings, no building outlines, no small roads) make a page of 245 KB into
+one of 115 KB. The export of the browser example in
 [Server rendering](server-rendering.md#export-an-svg-in-the-browser) gives an SVG of 428 KB in 0.8 s in Chromium and
 0.4 s in WebKit; Firefox and Safari on a device are not tested.
 
-The server render draws a [`hillshade` layer](../reference/server.md#hillshade) as one PNG image for each elevation
-tile in a flat view, and as one PNG image of the view with `pitch`, with 3D terrain and on the globe, embedded in the
-SVG as base64. `simplify` of the layer is the size of a shaded pixel in pixels of the view. It is
-1 by default in `renderToSVG` and `renderToImage`, and 3 in `renderFirstView`, whose bytes are in the page.
+The server render embeds a [`hillshade` layer](../reference/server.md#hillshade) in the SVG as PNG images.
+`simplify` of the layer is the size of a shaded pixel in pixels of the view. It is 1 by default in `renderToSVG` and
+`renderToImage`, and 3 in `renderFirstView`, whose bytes are in the page.
 
 The table gives the sizes for a view of 1024 by 768 pixels of Innsbruck at zoom 10 (center [11.4, 47.25]):
 the style Liberty of OpenFreeMap with a `hillshade` layer of the terrain tiles of `demotiles.maplibre.org`, with
@@ -106,7 +104,7 @@ Frames per second while a map with 10,000 markers moves. A ratio above 1 means t
 
 Load to idle is the time from the start of the page until the map has drawn its first view completely. The
 computers of the workflow are virtual machines, and those for Linux and Windows have no GPU: they draw WebGL in
-software, which explains low frame rates such as those of Linux, Chromium. Use these tables to compare the two
+software. Use these tables to compare the two
 libraries, not as the speed of a real device.
 
 ## Measure on your device
@@ -116,7 +114,8 @@ want to test. The page loads the same map with MapLibre GL JS and with each rend
 time to idle and the frames per second of each. It also shows the GPU that the browser reports.
 
 > [!WARNING]
-> Test on a phone over https. Safari on iOS 27 runs the JavaScript of a page without the JIT compiler when the page is not a secure context, such as a page served over plain http from the network address of your computer. Every browser on iOS uses WebKit, so this applies to all of them. On such a page a map draws fewer frames per second. The same page served over https draws at the speed of a normal page. See [Browser support](browser-support.md#a-page-over-plain-http-on-ios).
+> Test on a phone over https. On iOS, a page over plain http draws fewer frames per second: see
+> [Browser support](browser-support.md#a-page-over-plain-http-on-ios).
 
 ## See also
 
