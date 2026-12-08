@@ -48,3 +48,29 @@ test('svg: a tilted raster layer with alpha is one image of the view in its colo
     const opaque = (async () => new Response(rgbaPNG(256, 256, () => [80, 80, 80, 255]), {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
     assert.match((await renderToSVG({...options({pitch: 50}), inlineImages: true, fetch: opaque})).svg, /clip-path="url\(#t0/);
 });
+
+// The number of pixels that show the tiles darker than the gray of one tile with alpha.
+const darkPixels = (px: Uint8Array) => { let n = 0; for (let i = 0; i < px.length; i += 4) if (px[i] <= 250 && px[i] < expected - 3) n++; return n; };
+const tilted = {pitch: 50, bearing: 20};
+
+test('svg: a tilted raster layer whose first tile with an alpha header is opaque has no dark lines where tiles overlap (#3731)', async () => {
+    // The tiles of an even column are RGBA without alpha, in the gray that the tile with alpha gives over white.
+    const opaque = rgbaPNG(256, 256, () => [expected, expected, expected, 255]);
+    const mixed = (async (url: string) => new Response(Number(/\/(\d+)\/\d+\.png/.exec(url)![1]) % 2 ? tile : opaque, {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
+    const px = (await renderToImage({...options(tilted), fetch: mixed, rasteriser: raw, format: 'png'})).image;
+    assert.equal(darkPixels(px), 0, 'no pixel is darker than the gray of one tile');
+});
+
+test('svg: a tile that the built-in decoder cannot read has no dark lines when decodeImage reads it (#3731)', async () => {
+    // A palette PNG with a chunk tRNS: the header allows alpha, and the built-in decoder reads only 8-bit RGB(A).
+    const palette = Uint8Array.from(tile);
+    palette[25] = 3;
+    const bytes = new Uint8Array(palette.length + 13);
+    bytes.set(palette.subarray(0, 33)); bytes.set([0, 0, 0, 1, 0x74, 0x52, 0x4e, 0x53, 0, 0, 0, 0, 0], 33); bytes.set(palette.subarray(33), 46);
+    const fetch = (async () => new Response(bytes, {headers: {'content-type': 'image/png'}})) as unknown as typeof globalThis.fetch;
+    const decodeImage = () => ({width: 256, height: 256, data: Uint8Array.from({length: 256 * 256 * 4}, (_, i) => [80, 80, 80, 102][i & 3])});
+    const base = {...options(tilted), fetch, rasteriser: raw, format: 'png'} as const;
+    const px = (await renderToImage({...base, decodeImage})).image;
+    assert.ok(px.some((v, i) => i % 4 === 0 && v === expected), 'the tiles show');
+    assert.equal(darkPixels(px), 0, 'no pixel is darker than the gray of one tile');
+});
