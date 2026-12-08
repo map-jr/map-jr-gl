@@ -85,7 +85,7 @@ onBeforeUnmount(() => { asked++; clearTimeout(timer); if (url.value) URL.revokeO
     <p class="absolute inset-x-0 top-3 mx-auto w-fit max-w-[90%] border border-accented bg-default/90 px-3 py-1 text-center text-sm text-toned" role="status">
       <template v-if="status === 'failed'">The server renderer cannot draw this view: {{ failure }}</template>
       <template v-else-if="status === 'rendering'">Rendering the SVG…</template>
-      <template v-else>The SVG of the server renderer. {{ note }}</template>
+      <template v-else>This is the SVG of the server renderer. {{ note }}</template>
     </p>
   </div>
 </template>
