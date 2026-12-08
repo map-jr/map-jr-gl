@@ -80,7 +80,7 @@ tile keep those dark lines:
 - A tile that the built-in decoder cannot read, such as a palette PNG with `tRNS` or a lossy WebP. The built-in decoder reads 8-bit
   RGB(A) PNG and lossless WebP. The layer is drawn in cells unless `decodeImage` decodes the tile.
 
-Set `inlineImages: true` and `decodeImage` for such a layer.
+Set `inlineImages: true` for the first kind of tile, and pass a `decodeImage` function for the second.
 
 The promise also rejects in these cases:
 
@@ -155,7 +155,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `maxBytes` | `number` | `0` | The largest body of one response in bytes, after decompression. |
 | `maxTiles` | `number` | `1000` | The most tiles that the view can need from one source. |
 | `allowHosts` | `string[]` | | The host names that the render can request, for example `['tiles.openfreemap.org']`, compared with the host of the URL without the port. |
-| `decodeImage` | `ImageDecoder` | | A function that decodes elevation tile images of another format than PNG and lossless WebP, such as lossy WebP. |
+| `decodeImage` | `ImageDecoder` | | A function that decodes elevation tiles, and raster tiles with alpha in a warped view, of another format than PNG and lossless WebP, such as lossy WebP. |
 | [`tileZoomOffset`](#tilezoomoffset) | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as a whole number. |
 | `precision` | `number` | 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe | The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. |
 <!-- ref:RenderOptions:end -->
@@ -932,21 +932,21 @@ A fixture is within 1 % or within 5 % when at most that percent of its pixels di
 | `background` | 17 | 15 | 16 | 0.0% |
 | `circle` | 62 | 11 | 49 | 3.4% |
 | `combinations` | 102 | 50 | 101 | 1.1% |
-| `fill` | 78 | 40 | 73 | 0.9% |
+| `fill` | 78 | 40 | 74 | 0.9% |
 | `geojson` | 24 | 18 | 24 | 0.0% |
 | `hillshade` | 20 | 20 | 20 | 0.2% |
-| `icon` | 133 | 83 | 103 | 0.0% |
-| `line` | 139 | 54 | 112 | 1.6% |
-| `projection` | 95 | 52 | 85 | 1.0% |
+| `icon` | 133 | 84 | 105 | 0.0% |
+| `line` | 139 | 56 | 113 | 1.5% |
+| `projection` | 95 | 53 | 86 | 1.0% |
 | `raster` | 36 | 11 | 13 | 11.7% |
-| `regressions` | 65 | 32 | 59 | 1.1% |
+| `regressions` | 65 | 34 | 60 | 0.9% |
 | `sprites` | 10 | 10 | 10 | 0.0% |
-| `symbol` | 30 | 25 | 29 | 0.3% |
-| `terrain` | 22 | 3 | 13 | 4.4% |
-| `text` | 257 | 38 | 147 | 4.3% |
+| `symbol` | 30 | 26 | 29 | 0.3% |
+| `terrain` | 22 | 3 | 13 | 4.1% |
+| `text` | 257 | 40 | 148 | 4.2% |
 | `visibility` | 19 | 13 | 17 | 0.0% |
-| Other | 64 | 21 | 54 | 1.8% |
-| All | 1173 | 496 | 925 | 1.6% |
+| Other | 65 | 22 | 57 | 1.6% |
+| All | 1174 | 506 | 935 | 1.6% |
 <!-- server-areas:end -->
 
 ## `renderFirstView`
@@ -1343,7 +1343,7 @@ the first view, writes the error to the console of the server, and emits it as `
 | `fetch` | `typeof fetch` | `globalThis.fetch` | The function that the render uses for its requests, as `fetch` of `renderToSVG`. |
 | `maxTiles` | `number` | `1000` | The most tiles that the view can need from one source, as `maxTiles` of `renderToSVG`. |
 | `inlineImages` | `boolean` | `false` | Whether raster tiles and the images of `image` sources are embedded as data URIs, as `inlineImages` of `renderFirstView`. |
-| `decodeImage` | `ImageDecoder` | | A function that decodes elevation tile images of another format than PNG and lossless WebP, as `decodeImage` of `renderToSVG`. |
+| `decodeImage` | `ImageDecoder` | | A function that decodes elevation tiles, and raster tiles with alpha in a warped view, of another format than PNG and lossless WebP, as `decodeImage` of `renderToSVG`. |
 | `resolveImage` | `(name: string) => {svg: string; width: number; height: number} \| undefined` | | A function that returns an SVG icon for an image name that the sprite does not have, as `resolveImage` of `renderToSVG`. |
 | `layerFilter` | `(layerId: string) => boolean` | | A function that returns `false` for the ids of style layers to leave out of the render, as `layerFilter` of `renderToSVG`. |
 | `highDensity` | `boolean` | `false` | Whether the render uses the high-density (@2x) icon sheet and requests raster tiles at @2x, as `highDensity` of `renderToSVG`. |

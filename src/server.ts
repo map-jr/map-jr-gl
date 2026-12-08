@@ -214,7 +214,7 @@ export interface RenderOptionsBase {
      */
     allowHosts?: string[];
     /**
-     * A function that decodes elevation tile images of another format than PNG and lossless WebP, such as lossy WebP.
+     * A function that decodes elevation tiles, and raster tiles with alpha in a warped view, of another format than PNG and lossless WebP, such as lossy WebP.
      * It returns `{width, height, data}` with RGBA bytes.
      */
     decodeImage?: ImageDecoder;

@@ -10,13 +10,13 @@ Sizes in KB, compressed with gzip, next to MapLibre GL JS 6.20.0. The page scrip
 
 | File | Map Jr. GL | MapLibre GL JS | Share |
 |---|---:|---:|---:|
-| Page script of `@map-jr/map-jr-gl` | 56.0 | 306.6 | 18.3% |
-| Page script of `@map-jr/map-jr-gl/maplibre-compat` | 65.5 | 306.6 | 21.4% |
-| Worker file | 102.5 | 156.6 | 65.5% |
-| Page script and worker file of `@map-jr/map-jr-gl` | 158.5 | 463.2 | 34.2% |
-| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 168.0 | 463.2 | 36.3% |
+| Page script of `@map-jr/map-jr-gl` | 57.1 | 306.6 | 18.6% |
+| Page script of `@map-jr/map-jr-gl/maplibre-compat` | 66.9 | 306.6 | 21.8% |
+| Worker file | 104.6 | 156.6 | 66.8% |
+| Page script and worker file of `@map-jr/map-jr-gl` | 161.6 | 463.2 | 34.9% |
+| Page script and worker file of `@map-jr/map-jr-gl/maplibre-compat` | 171.5 | 463.2 | 37.0% |
 | Target for the page script and the worker file (a third of MapLibre GL JS) | 154.4 | 463.2 | 33.3% |
-| Server renderer | 126.1 |  |  |
+| Server renderer | 135.2 |  |  |
 <!-- sizes:end -->
 
 - A usual map downloads the page script of its entry and the worker file. The [loading guide](loading.md#the-files-that-a-map-loads)
@@ -62,46 +62,46 @@ the style Liberty of OpenFreeMap with a `hillshade` layer of the terrain tiles o
 ## Speed in browsers
 
 <!-- speed:start -->
-The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with both libraries after each change, next to MapLibre GL JS 6.20.0. These figures are from the run of 2026-12-06, for commit e0e24db. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
+The workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the same page with both libraries after each change, next to MapLibre GL JS 6.20.0. These figures are from the run of 2026-12-08, for commit 9a82370. Map Jr. GL uses the worker renderer where the browser has it. The ratio is the number of Map Jr. GL divided by the number of MapLibre GL JS.
 
 Load to idle, in milliseconds. A ratio below 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 1041 | 495 | 0.48 |
-| macOS, WebKit | 1303 | 525 | 0.40 |
-| Linux, Chromium | 781 | 482 | 0.62 |
-| Linux, Firefox | 1774 | 731 | 0.41 |
-| Linux, WebKit | 2782 | 651 | 0.23 |
-| Windows, Chromium | 1402 | 668 | 0.48 |
-| Windows, Firefox | 1425 | 938 | 0.66 |
-| Windows, WebKit | 1374 | 628 | 0.46 |
+| macOS, Chromium | 894 | 276 | 0.31 |
+| macOS, WebKit | 1925 | 764 | 0.40 |
+| Linux, Chromium | 678 | 384 | 0.57 |
+| Linux, Firefox | 1889 | 558 | 0.30 |
+| Linux, WebKit | 1264 | 414 | 0.33 |
+| Windows, Chromium | 940 | 540 | 0.57 |
+| Windows, Firefox | 1522 | 1041 | 0.68 |
+| Windows, WebKit | 1635 | 832 | 0.51 |
 
 Frames per second while the map moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 29 | 28 | 0.95 |
-| macOS, WebKit | 59 | 54 | 0.92 |
-| Linux, Chromium | 6 | 6 | 1.01 |
-| Linux, Firefox | 15 | 56 | 3.85 |
-| Linux, WebKit | 11 | 12 | 1.11 |
-| Windows, Chromium | 19 | 16 | 0.80 |
-| Windows, Firefox | 18 | 10 | 0.54 |
-| Windows, WebKit | 15 | 14 | 0.97 |
+| macOS, Chromium | 25 | 17 | 0.68 |
+| macOS, WebKit | 47 | 54 | 1.14 |
+| Linux, Chromium | 8 | 10 | 1.14 |
+| Linux, Firefox | 14 | 57 | 4.13 |
+| Linux, WebKit | 16 | 16 | 0.99 |
+| Windows, Chromium | 24 | 19 | 0.76 |
+| Windows, Firefox | 18 | 7 | 0.40 |
+| Windows, WebKit | 12 | 8 | 0.66 |
 
 Frames per second while a map with 10,000 markers moves. A ratio above 1 means that Map Jr. GL is faster.
 
 | System, browser | MapLibre GL JS | Map Jr. GL | Ratio |
 |---|---:|---:|---:|
-| macOS, Chromium | 2 | 19 | 10.69 |
-| macOS, WebKit | 5 | 52 | 9.70 |
-| Linux, Chromium | 2 | 8 | 3.27 |
-| Linux, Firefox | 5 | 44 | 8.81 |
-| Linux, WebKit | 2 | 17 | 9.43 |
-| Windows, Chromium | 2 | 32 | 13.92 |
-| Windows, Firefox | 5 | 27 | 5.87 |
-| Windows, WebKit | 3 | 24 | 7.90 |
+| macOS, Chromium | 6 | 16 | 2.72 |
+| macOS, WebKit | 3 | 53 | 18.61 |
+| Linux, Chromium | 2 | 10 | 4.18 |
+| Linux, Firefox | 5 | 45 | 8.93 |
+| Linux, WebKit | 3 | 28 | 9.25 |
+| Windows, Chromium | 3 | 40 | 14.82 |
+| Windows, Firefox | 5 | 25 | 4.99 |
+| Windows, WebKit | 2 | 20 | 8.10 |
 <!-- speed:end -->
 
 Load to idle is the time from the start of the page until the map has drawn its first view completely. The

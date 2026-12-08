@@ -100,19 +100,37 @@ export function firstViewDefault(type: string, key: 'simplify' | 'minSize'): num
 }
 
 /**
- * The change that undoes `map-jr:ssr` of the style for one layer: each key that the style sets goes back to the value
- * that the first view uses for a layer without it. The render of the result is the same as with `overrides: false`
- * for that layer, because a key of `overrides` replaces the same key of `map-jr:ssr`.
+ * The values that a layer without `map-jr:ssr` gets in a first view of the page: `precision` is that of the page when it
+ * is not 1 (the option `precision` replaces that of the style), else that of `map-jr:ssr` at the root of the style, else 1.
+ * `simplify` and `minSize` are those of the root, when it sets them.
  */
-export function withoutStyle(layer: LayerInfo, style: Record<string, unknown>): Change {
+export type LayerDefaults = {precision: number; simplify?: number; minSize?: number};
+
+/** The `LayerDefaults` of a style object for a precision of the page. A style comes from anyone, so each value is checked. */
+export function layerDefaults(style: unknown, pagePrecision: number): LayerDefaults {
+    const root = (style as {metadata?: Record<string, unknown>})?.metadata?.['map-jr:ssr'] as Record<string, unknown> | undefined;
+    const own = root && typeof root === 'object' && !Array.isArray(root) ? root : {};
+    // (The render ignores a `precision` outside 0.01 to 10, with a warning.)
+    const rootPrecision = finite(own.precision), precision = pagePrecision !== 1 ? pagePrecision : rootPrecision !== undefined && rootPrecision >= 0.01 && rootPrecision <= 10 ? rootPrecision : 1;
+    return {precision, simplify: finite(own.simplify), minSize: finite(own.minSize)};
+}
+
+/**
+ * The change that undoes `map-jr:ssr` of the style for one layer: each key that the style sets goes back to the value
+ * that the first view uses for a layer without it (`defaults`, else the default of a first view). The render of the
+ * result is the same as with `overrides: false` for that layer, because a key of `overrides` replaces the same key of
+ * `map-jr:ssr`.
+ */
+export function withoutStyle(layer: LayerInfo, style: Record<string, unknown>, defaults: LayerDefaults = {precision: 1}): Change {
     const change: Change = {};
     if ('hidden' in style) change.hidden = false;
     if ('filter' in style) change.filter = null;
     if ('minzoom' in style) change.minzoom = layer.minzoom ?? 0;
     if ('maxzoom' in style) change.maxzoom = layer.maxzoom ?? 24;
-    if ('simplify' in style) change.simplify = firstViewDefault(layer.type, 'simplify');
-    if ('minSize' in style) change.minSize = firstViewDefault(layer.type, 'minSize');
-    if ('precision' in style) change.precision = 1;
+    // (The render does not give `simplify` of the root to a hillshade layer, where it would be the size of a shaded pixel.)
+    if ('simplify' in style) change.simplify = (layer.type !== 'hillshade' ? defaults.simplify : undefined) ?? firstViewDefault(layer.type, 'simplify');
+    if ('minSize' in style) change.minSize = defaults.minSize ?? firstViewDefault(layer.type, 'minSize');
+    if ('precision' in style) change.precision = defaults.precision;
     if ('paint' in style) change.paint = {};
     if ('layout' in style) change.layout = {};
     return change;
@@ -133,12 +151,12 @@ export function effective(layer: LayerInfo, changes: Record<string, Change>, key
  * The `overrides` for the render and for the code: for each layer, the changes of the visitor whose value differs from
  * `map-jr:ssr` of the style. A layer without such a change is not in the result.
  */
-export function overridesOf(layers: LayerInfo[], changes: Record<string, Change>): Record<string, Change> {
+export function overridesOf(layers: LayerInfo[], changes: Record<string, Change>, defaults?: LayerDefaults): Record<string, Change> {
     const result: Record<string, Change> = {};
     for (const layer of layers) {
         const own = changes[layer.id];
         // A layer whose `map-jr:ssr` the page ignores gets the change that undoes it, under the changes of the visitor.
-        const reset = layer.ignored ? withoutStyle(layer, layer.ignored) : undefined;
+        const reset = layer.ignored ? withoutStyle(layer, layer.ignored, defaults) : undefined;
         if (!own) { if (reset) result[layer.id] = reset; continue; }
         const entry: Change = {...reset};
         for (const key of changeKeys) {
