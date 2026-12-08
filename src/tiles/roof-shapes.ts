@@ -346,3 +346,19 @@ export async function gather(layers: Layers, names: string[], load: (cell: numbe
         if (pts.length >= 6) for (const f of byId.get(name)!.get(id) ?? []) f.outline = () => pts;
     }
 }
+
+/** The time that a tile waits for the tiles around it, for the outlines of its buildings, in milliseconds. */
+const NEAR_WAIT = 3000;
+/**
+ * `gather` for a tile `home` (its `near` keeps the result for later builds of the same bytes): `load(url, stop, stopped)`
+ * gives the layers of a tile around, and its request stops when `signal` aborts (the tile is canceled or its map is removed)
+ * and after NEAR_WAIT. A neighbor that does not answer leaves the flat roof, and does not hold the tile for the timeout of the fetch.
+ */
+export async function gatherNear(home: {layers: Layers; near?: Promise<void>}, names: string[], near: (string | null)[], signal: AbortSignal,
+    load: (url: string, stop: AbortSignal, stopped: Promise<null>) => Promise<Layers | null>): Promise<void> {
+    const ctl = new AbortController(), stop = () => ctl.abort(), timer = setTimeout(stop, NEAR_WAIT), stopped = new Promise<null>(done => ctl.signal.addEventListener('abort', () => done(null), {once: true}));
+    signal.addEventListener('abort', stop, {once: true});
+    try { await (home.near ??= gather(home.layers, names, cell => near[cell] ? load(near[cell]!, ctl.signal, stopped) : Promise.resolve(null))); } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
+    // (A gather that a cancel cut short is not kept: the next build of these bytes gathers again.)
+    if (signal.aborted) home.near = undefined;
+}
