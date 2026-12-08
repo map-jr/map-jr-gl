@@ -29,9 +29,8 @@ uses the same renderer and has its own tests in a browser.
 
 - **It is small.** A page with a map transfers the page script and the worker file, which together are about a third
   of what MapLibre GL JS transfers (page script, worker and CSS, gzip). The table of sizes in [Status](#status) has
-  the current numbers for each entry. [What is not available](docs/reference/maplibre-differences.md#what-is-not-available) lists what MapLibre GL JS has and this library does not. Custom layers are in the entry
-  `@map-jr/map-jr-gl/maplibre-compat` and draw on the main thread: a map that draws in a worker moves to the main
-  thread at its first custom layer. Their code loads with the first custom layer.
+  the current numbers for each entry. [What is not available](docs/reference/maplibre-differences.md#what-is-not-available) lists what MapLibre GL JS has and this library does not. Custom layers are only in the entry
+  `@map-jr/map-jr-gl/maplibre-compat`, and a map with a custom layer draws on the main thread.
 - **It does not block your page.** The map draws in a worker. Your page stays responsive while the map moves.
 - **It draws many markers.** A symbol layer with an SVG template as its image draws 100,000 SVG markers at 60 frames
   per second.
@@ -128,12 +127,11 @@ The build writes the library to the `dist` folder. Then use one of these methods
   script (or `dist/map-jr-gl-maplibre-compat.js` for the API of MapLibre GL JS).
 
 The package contains ES modules only (`"type": "module"`). It has no CommonJS build, so `require('@map-jr/map-jr-gl')` does
-not work: use `import`. The tests of the server renderer (`@map-jr/map-jr-gl/server`) run with Node.js 22, and `engines` in
-`package.json` asks for Node.js 22 or later. The module for Nuxt (`@map-jr/map-jr-gl/nuxt`) imports `@nuxt/kit`, which a Nuxt
-application has already. `package.json` names it as an optional peer dependency (version 3 or 4).
+not work: use `import`. The server renderer (`@map-jr/map-jr-gl/server`) needs Node.js 22 or later. The module for
+Nuxt (`@map-jr/map-jr-gl/nuxt`) needs `@nuxt/kit` version 3 or 4, which a Nuxt application has already.
 
-A browser must have WebGL2. [Browser support](docs/guide/browser-support.md) says what each renderer needs and in which
-browsers the library was run.
+A browser must have WebGL2. See [Browser support](docs/guide/browser-support.md) for the browsers that the library
+supports.
 
 Each built file has a source map beside it (`dist/<file>.js.map`), so that an error tracker can show the lines of the
 source for a stack trace.
