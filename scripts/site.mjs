@@ -10,7 +10,7 @@ import {renderToImage} from '../dist/server.js';
 import makeStyle from '../demo/style.mjs';
 import {markers, images, view, asSpec} from '../demo/markers.mjs';
 import {shield} from '../demo/shields.mjs';
-import {alias, examplesAsFunctions, svelteExamples} from './examples-plugins.mjs';
+import {alias, examplesAsFunctions, svelteExamples, vueReactExamples} from './examples-plugins.mjs';
 import {survive} from './undici-assert.mjs';
 import {makeFetchRetry} from './fetch-retry.mjs';
 
@@ -40,7 +40,7 @@ console.log(`server picture: JPEG ${(image.length / 1024).toFixed(0)} KB`);
 
 // The harness page (examples/run.html?id=&form=) runs one form of one example, into site-dist/examples/.
 // (fileURLToPath: a URL's pathname is not a path on Windows.)
-await build({configFile: false, root: fileURLToPath(new URL('../examples', import.meta.url)), base: './', resolve: {alias}, plugins: [examplesAsFunctions, svelteExamples], logLevel: 'warn',
+await build({configFile: false, root: fileURLToPath(new URL('../examples', import.meta.url)), base: './', resolve: {alias}, plugins: [examplesAsFunctions, svelteExamples, vueReactExamples], logLevel: 'warn', esbuild: {jsx: 'automatic'}, define: {__VUE_OPTIONS_API__: false, __VUE_PROD_DEVTOOLS__: false, __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false},
     build: {outDir: fileURLToPath(new URL('../site-dist/examples', import.meta.url)), emptyOutDir: true, target: 'es2022', rollupOptions: {input: fileURLToPath(new URL('../examples/run.html', import.meta.url))}}});
 
 // The benchmark page (demo/bench.html), at bench/: a phone or a device farm can open it with no

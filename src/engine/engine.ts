@@ -337,6 +337,8 @@ export class Engine {
     private warmed?: CompiledLayer[];
     private scheduled = false;
     private nextReq = 1;
+    /** The sources and the messages of failures that are final and not from a request, which are reported once (see the tile error). */
+    private reportedFinal = new Set<string>();
     private nextBackend = 0;
     /**
      * The tile worker of each GeoJSON source. One worker has the data of a source and builds its tiles, as in MapLibre GL
@@ -1662,7 +1664,8 @@ export class Engine {
             if (err.message === 'aborted' || err.name === 'AbortError') return this.repaint();
             // A tile reports its failure once, at its first failed request, as MapLibre GL JS 6.17 fires one `error` for
             // each failed tile (and makes no request again). The retries below are silent (#2007).
-            if (!t.tries) this.emit({type: 'error', message: tileMessage(source, err), source, ...failed(err)});
+            // (A failure of the browser itself, which is the same for each tile of a source, is reported once for the source, #3784.)
+            if (!t.tries && !(err.final && err.status === undefined && this.reportedFinal.size === this.reportedFinal.add(source + err.message).size)) this.emit({type: 'error', message: tileMessage(source, err), source, ...failed(err)});
             // A failed request (a lost connection, an HTTP status 5xx) is made again while the view needs the tile:
             // after 0.5 s, 1 s and 2 s. Without this, one failed request left a hole in the map until the tile left the view (#360).
             // A status 4xx other than 408 and 429, or a rejection by a protocol, would fail again, so it is final (#652). A `Retry-After` of the answer lengthens the wait (#1637).

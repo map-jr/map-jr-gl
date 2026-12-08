@@ -28,7 +28,7 @@ const tablist = useTemplateRef<HTMLElement>('tablist');
 // change of size does not scroll the page back to the tab bar. A scroll that leaves the tab bar at its place (the
 // hold's own, or the scroll anchoring of the browser) does not end it.
 let release: (() => void) | undefined;
-function chooseInPlace(slug: string) {
+function chooseInPlace(slug: string, origin?: Event) {
     release?.();
     const bar = tablist.value;
     const place = bar?.getBoundingClientRect().top;
@@ -48,17 +48,19 @@ function chooseInPlace(slug: string) {
     const observer = new ResizeObserver(hold);
     observer.observe(document.body);
     const stop = () => release?.();
+    // The keydown that chooses a tab reaches `window` after this function has run, and it must not end the hold.
+    const onKey = (event: KeyboardEvent) => { if (event !== origin) stop(); };
     addEventListener('pointerdown', stop, {passive: true});
     addEventListener('wheel', stop, {passive: true});
     addEventListener('touchmove', stop, {passive: true});
-    addEventListener('keydown', stop);
+    addEventListener('keydown', onKey);
     addEventListener('scroll', onScroll, {passive: true});
     release = () => {
         observer.disconnect();
         removeEventListener('pointerdown', stop);
         removeEventListener('wheel', stop);
         removeEventListener('touchmove', stop);
-        removeEventListener('keydown', stop);
+        removeEventListener('keydown', onKey);
         removeEventListener('scroll', onScroll);
         release = undefined;
     };
@@ -73,7 +75,7 @@ function onKeydown(event: KeyboardEvent, index: number) {
     if (next === undefined) return;
     event.preventDefault();
     const target = next < 0 ? last : next > last ? 0 : next;
-    chooseInPlace(slugs.value[target]!);
+    chooseInPlace(slugs.value[target]!, event);
     tabs.value?.[target]?.focus();
 }
 </script>

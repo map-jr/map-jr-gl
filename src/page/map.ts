@@ -539,6 +539,8 @@ export class Map {
                 // The commands that the page sent so far went to the worker, which does not answer them. Until the new
                 // engine runs, commands wait. It then gets the style as it is now, and what `resend` sends.
                 this.ready = false;
+                // (The queries that the worker did not answer go to the new engine; as a move for a custom layer does, #1998, #3805.)
+                const asked = [...this.pending.values()];
                 this.watchTurn++; // (the watch of the worker must not count while the engine chunk loads; #146)
                 w.terminate();
                 // (The ports went to the worker and end with it. New ones keep the tiles in the tile workers; #812.)
@@ -547,6 +549,7 @@ export class Map {
                     this.ready = true;
                     for (const [c, t] of this.queue.splice(0)) this.deliver(c, t);
                     this.resend();
+                    for (const p of asked) if (p.sent && [...this.pending.values()].includes(p)) this.post(p.sent);
                     // (The data of GeoJSON sources and changes of the style since the start. It is also a numbered command:
                     // the new engine reports `idle` with the number that the page waits for. It sends the style that the
                     // map has resolved, so a source that failed is not fetched and reported again; #777.)

@@ -1,7 +1,10 @@
 // Tests of the main API (`createMap`, see src/page/host.ts) in a real browser: node test/host.mjs (demo server running)
-import {launch, browserName, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
+import {launch, browserName, noWorkerWebGLOn, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
+import {readdirSync, existsSync} from 'node:fs';
+import {PNG} from 'pngjs';
+import pixelmatch from 'pixelmatch';
 import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
 
 const browser = await launch();
@@ -5194,6 +5197,25 @@ for (const renderer of renderers) {
     } catch (e) { check(`[${renderer}] the test of warnings once on the page was completed`, false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// A querySource that is asked right after createMap is answered when the engine falls back to the main thread (#3805). It is
+// the case of NO_WORKER_WEBGL=1 (WebKit on Linux and Windows); elsewhere the worker renders and the answer comes at once.
+for (const renderer of renderers) {
+    const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    if (renderer === 'worker') await noWorkerWebGLOn(page); // (the engine worker gets no WebGL and the map falls back, as in WebKit on Linux)
+    try {
+        await page.goto(origin + '/bench');
+        const got = await page.evaluate(async renderer => {
+            const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0'}));
+            const map = lib.createMap(el, {style, renderer, attribution: false});
+            const source = Object.keys(style.sources)[0];
+            const answer = await Promise.race([map.querySource(source).then(f => Array.isArray(f), () => 'rejected'), new Promise(r => setTimeout(() => r('pending'), 15000))]);
+            map.destroy(); el.remove();
+            return answer;
+        }, renderer);
+        check(`[${renderer}] a querySource asked right after createMap is answered, also when the engine falls back to the main thread (#3805)`, got === true, String(got));
+    } finally { await page.close(); }
+}
 // The tile workers serve every map of the page. A warning of a live map still comes after another map was removed (#1141).
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
@@ -6437,9 +6459,9 @@ for (const code of ['core', 'compat', 'svelte', 'element']) {
     const page = await browser.newPage({viewport: {width: 1200, height: 800}});
     try {
         const errorOf = async query => { await page.goto(`${origin}/site/examples/run.html?${query}`); await page.waitForFunction(() => window.exampleError || window.maps, null, {timeout: 30000}); return page.evaluate(() => [window.exampleError, document.querySelector('.readout').textContent]); };
-        const noForm = await errorOf('id=query&form=vue'), noId = await errorOf('id=nothing&form=core');
+        const noForm = await errorOf('id=query&form=nuxt'), noId = await errorOf('id=nothing&form=core');
         check('examples, harness page: a form that does not run and an unknown example each give a message on the page and in window.exampleError (#1114)',
-            /^\[map-jr-gl\] examples: the form "vue" does not run here\. Use one of: core, compat, svelte, element\.$/.test(noForm[0]) && noForm[1] === noForm[0] && /^\[map-jr-gl\] examples: no example has the id "nothing"/.test(noId[0]) && noId[1] === noId[0], JSON.stringify({noForm: noForm[0], noId: noId[0]}));
+            /^\[map-jr-gl\] examples: the form "nuxt" does not run here\. Use one of: core, compat, svelte, element, vue, react\.$/.test(noForm[0]) && noForm[1] === noForm[0] && /^\[map-jr-gl\] examples: no example has the id "nothing"/.test(noId[0]) && noId[1] === noId[0], JSON.stringify({noForm: noForm[0], noId: noId[0]}));
     } catch (e) { check('examples, harness page (#1114): the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
@@ -6460,6 +6482,48 @@ for (const form of ['svelte', 'element']) {
     check(`examples, harness page: the ${form} form of each example runs in the stage and reaches idle (#1115)`,
         results.join(' ') === 'basic:ok reactive:ok/2 markers:ok draggable:ok images:ok terrain:ok/2 globe:ok query:ok hover:ok fit:ok/1 back:ok/1 pmtiles:ok styles:ok' && !errors.length, `${results.join(' ')} ${errors.join(' | ')}`);
     await page.close();
+}
+// The Vue and React forms of each example run on the harness page (#720) and draw what the plain form draws: the
+// image of the map, at idle, differs from the image of the `.js` form by at most 1% of its pixels. (A Nuxt form needs a
+// Nuxt app, so it is checked by test/examples.mjs only.) Three examples are not compared with it. `equal-earth` has a
+// <select> that the harness page does not take. `markers` places its markers at random. `pmtiles` has a legend
+// in its plain, Svelte and <map-jr> forms that the Vue and React forms do not have, so its limit is 4%.
+{
+    const looks = {markers: Infinity, pmtiles: 4}, left = new Set(['equal-earth']);
+    const ids = readdirSync(new URL('../examples/', import.meta.url)).filter(f => /^[\w-]+\.vue$/.test(f) && !f.endsWith('.nuxt.vue')).map(f => f.slice(0, -4)).filter(id => !left.has(id)).sort();
+    const missing = ids.filter(id => !existsSync(new URL(`../examples/${id}.jsx`, import.meta.url)) || !existsSync(new URL(`../examples/${id}.js`, import.meta.url)));
+    const shot = async (id, form) => {
+        const page = await browser.newPage({viewport: {width: 800, height: 600}}), errors = [];
+        page.on('pageerror', e => errors.push(e.message));
+        try {
+            await page.goto(`${origin}/site/examples/run.html?id=${id}&form=${form}`);
+            const idle = await page.waitForFunction(id => window.exampleError || window.maps?.[id]?.state.get().idle, id, {timeout: 40000}).then(() => true, () => false);
+            await page.waitForTimeout(800); // (the controls and the labels settle after idle)
+            const error = await page.evaluate(() => window.exampleError);
+            return {error: error ?? (idle ? errors[0] : 'no idle map'), png: idle && !error ? PNG.sync.read(await page.locator('.live').screenshot()) : null};
+        } finally { await page.close(); }
+    };
+    check('examples, harness page: every example has a Vue form and a React form', ids.length >= 19 && !missing.length, `${ids.length} examples; missing: ${missing.join() || 'none'}`);
+    // (One check for each example, so that the time limit of the suite counts for one example at a time.)
+    for (const id of ids) {
+        const results = [];
+        try {
+            const plain = await shot(id, 'core');
+            for (const form of ['vue', 'react']) {
+                const other = await shot(id, form);
+                let result = `${form}: `;
+                if (other.error || !other.png) result += `error ${other.error}`;
+                else if (looks[id] === Infinity) result += 'ok';
+                else if (!plain.png || plain.png.width !== other.png.width || plain.png.height !== other.png.height) result += `the plain form gave ${plain.error ?? 'another size'}`;
+                else {
+                    const percent = pixelmatch(plain.png.data, other.png.data, null, plain.png.width, plain.png.height, {threshold: 0.1}) / (plain.png.width * plain.png.height) * 100;
+                    result += percent <= (looks[id] ?? 1) ? 'ok' : `${percent.toFixed(2)}% of the pixels differ from the plain form`;
+                }
+                results.push(result);
+            }
+        } catch (e) { results.push(String(e.message).split('\n')[0]); }
+        check(`examples, harness page (#720): the Vue and React forms of "${id}" run, reach idle and draw the image of the plain form`, results.length === 2 && results.every(r => r.endsWith(': ok')), results.join(' | '));
+    }
 }
 // Tiles before they are in view (#361). (1) The tiles of the destination of an `easeTo` and of a `flyTo` are requested
 // when it starts. The movement goes 0.3 degrees east at zoom 13 in 5 s: for the first 1500 ms
@@ -6680,6 +6744,29 @@ for (const status of [404, 403, 503]) {
             && got.errors.every(e => e.source === 'dem' && e.message.startsWith('[map-jr-gl] E2106 https://map-jr.org/e/2106 source="dem" E1163 https://map-jr.org/e/1163 what="tile" url="http') && e.message.includes('reason="undecodable image"')),
             JSON.stringify({tiles: seen.size, most, idle: got.idle, errors: got.errors.slice(0, 2)}));
     } catch (e) { check('the test of a raster-dem tile that cannot be decoded was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
+// Without OffscreenCanvas, every elevation tile of a source fails the same way (#3014). The map reports it once for the
+// source, not once for each tile (#3784). Only a browser without OffscreenCanvas shows it (`NO_OFFSCREENCANVAS=1`).
+{
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    try {
+        await page.goto(`${origin}/bench`);
+        const seen = new Set(), name = 'a source whose elevation tiles cannot be decoded in this browser gives one E2106 for all its tiles (#3784)';
+        await page.route(/\/dem-3784\//, route => { seen.add(route.request().url()); return route.fulfill({status: 200, contentType: 'image/png', body: solidPNG(256, [1, 134, 160])}); });
+        const noDecoding = !await inWorker(page, 'typeof OffscreenCanvas !== "undefined" && typeof createImageBitmap !== "undefined"');
+        const errors = await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js'), errors = [];
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:800px;height:500px'}));
+            const m = lib.createMap(el, {style: {version: 8, sources: {dem: {type: 'raster-dem', tiles: [`${location.origin}/dem-3784/{z}/{x}/{y}.png`], tileSize: 256}}, layers: [{id: 'h', type: 'hillshade', source: 'dem'}]},
+                view: {center: [0, 0], zoom: 4}, attribution: false, onError: (e, info) => errors.push({source: info.sourceId, message: e.message})});
+            await new Promise(r => setTimeout(r, 4000));
+            m.destroy();
+            return errors;
+        });
+        if (noDecoding) check(name, seen.size > 1 && errors.length === 1 && errors[0].source === 'dem', JSON.stringify({tiles: seen.size, errors}));
+        else skip(name, 'OffscreenCanvas exists in workers');
+    } catch (e) { check('the test of one E2106 for each source was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
 // The tile workers start from a blob: URL, and a request from such a worker sends no Referer unless it names one.

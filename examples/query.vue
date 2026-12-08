@@ -24,7 +24,7 @@ async function ask(event) {
 </script>
 
 <template>
-  <MapJr ref="map" :map-style="style" :initial-view="{center: NYC, zoom: 16.2}" cursor="crosshair" @click="ask">
+  <MapJr ref="map" :map-style="style" :initial-view="{center: NYC, zoom: 16.2}" :attribution="{compact: true}" cursor="crosshair" @click="ask">
     <div v-if="found" :style="box">
       <div v-for="f in found.features?.slice(0, 8)"><b>{{ f.sourceLayer }}</b> {{ f.properties.name ?? f.properties.class }}</div>
       <div v-if="!found.features">The tile data did not load</div>

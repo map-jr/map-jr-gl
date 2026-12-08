@@ -36,7 +36,7 @@ export default function Terrain() {
   const map = useRef(null);
 
   return <>
-    <MapJr ref={map} mapStyle={style} {...additions} initialView={{center: MATTERHORN, zoom: 12.4, pitch: 60, bearing: 25}}
+    <MapJr ref={map} mapStyle={style} {...additions} initialView={{center: MATTERHORN, zoom: 12.4, pitch: 60, bearing: 25}} attribution={{compact: true}}
       onClick={async e => setHeight(await map.current.queryElevation(e.lngLat))} />
     <p>{height === null ? 'Click the map to read the elevation' : `${height.toFixed(0)} m above sea level`}</p>
     <button onClick={() => setUnit(unit === 'ft' ? 'm' : 'ft')}>Contours in {unit === 'ft' ? 'meters' : 'feet'}</button>
