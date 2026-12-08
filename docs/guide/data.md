@@ -187,22 +187,19 @@ tile. It is an option of the source, so declare the source in [`sources`](#set-t
 The unit is the pixel of a tile 512 pixels wide. The default applies to every GeoJSON source that does not set
 `buffer`: a source that `data` creates, and a source of `sources` or of the style.
 
-`tolerance` sets how far a simplified line or polygon edge may stray from the data, in the same unit. A tile keeps
-fewer vertices at low zoom levels, as in MapLibre GL JS (the Douglas-Peucker method of geojson-vt). The default is
-`0.375` in both entries, as in MapLibre GL JS. `0` turns simplification off. A tile at
-the `maxzoom` of the source and the tiles drawn above it keep every vertex.
+`tolerance` sets how far a simplified line or polygon edge may stray from the data, in the same unit. The default is
+`0.375` in both entries, as in MapLibre GL JS, and `0` turns simplification off. Below the `maxzoom` of the source, a
+tile keeps fewer vertices and leaves out very short lines and very small rings (see
+[`data`](../reference/description.md#data)); a tile at the `maxzoom` and the tiles drawn above it keep every vertex.
 
-Below the `maxzoom` of the source, a tile also leaves out a line shorter than the tolerance and a ring (an outer ring
-or a hole) whose area is under the square of the tolerance, as geojson-vt does. `queryRenderedFeatures` and
-`querySourceFeatures` return the simplified coordinates of the tile at the zoom that was queried, and they do not
-return a line or a ring that the tile leaves out.
+`queryRenderedFeatures` and `querySourceFeatures` return the simplified features of the tile at the zoom that was
+queried, and not a line or a ring that the tile leaves out.
 
 ## Set the options of a source
 
 To set options of a GeoJSON source, such as `cluster`, `promoteId` or `attribution`, declare the source in
 [`sources`](../reference/description.md#sources) with the same id as the key in `data`. The source in `sources` needs
-no `data` of its own, because `data` sets the features, and the options stay when the data changes. In the
-development build, a GeoJSON source with no `data` and no key in `data` writes a warning.
+no `data` of its own, because `data` sets the features, and the options stay when the data changes.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -1536,8 +1533,7 @@ export default function Hover() {
 ## Show a video or a canvas
 
 A source of the type `video` or `canvas` draws a video or a `<canvas>` of the page at four corners on the map, as in
-MapLibre GL JS. Declare it in the style, and draw it with a `raster` layer. The code of these sources loads only when
-a map has one of them.
+MapLibre GL JS. Declare it in the style, and draw it with a `raster` layer.
 
 **Map Jr**
 
@@ -1595,8 +1591,8 @@ map.on('load', () => {
   each frame; with `animate: false`, it copies it once.
 - While a video or an animated canvas plays, the map does not become idle.
 - In `@map-jr/map-jr-gl/maplibre-compat`, `getSource(id)` of a video source has `getVideo`, `play`, `pause`, `seek` and
-  `setCoordinates`, and a canvas source has `getCanvas`, `play`, `pause` and `setCoordinates`. These methods exist once
-  the code of the source has loaded, which the map requests when the style with the source has loaded.
+  `setCoordinates`, and a canvas source has `getCanvas`, `play`, `pause` and `setCoordinates`. These methods exist only
+  after the style with the source has loaded and the map has then loaded the code of the source.
 
 ## See also
 
