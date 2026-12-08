@@ -1151,30 +1151,24 @@ try {
             // the SVG (the page without JavaScript) are where the places of the idle map are: every label has the same horizontal
             // distance (within 3 px) to its place, so the scale and the center agree, and most labels have the same vertical
             // distance to their place, which is the offset of the label from the dot. (A label of two lines has another offset.)
-            // Windows up to 1000 by 1060 px have the inline SVG of 1000 by 1000. The others have the SVG of 2560 by 1600 from /home-first-paint-wide.svg
-            // as the background of the stage; the check puts that file where the style puts it (centered on the stage, 1:1) and measures it.
-            const wideSvg = await (await fetch(base + '/home-first-paint-wide.svg')).text();
-            for (const [width, height] of [[390, 844], [768, 1024], [1024, 768], [1440, 900]]) {
+            // The first paint is one inline SVG of 2560 by 1600 at every size (#3704): it is centered on the stage at 1:1, and the stage crops it.
+            for (const [width, height] of [[390, 844], [768, 1024], [1024, 768], [1440, 900], [2560, 1440]]) {
                 const plain = await browser.newContext({viewport: {width, height}, javaScriptEnabled: false});
                 const first = await plain.newPage();
                 await first.goto(base + '/');
-                const painted = await first.evaluate(wideSvg => {
-                    const background = getComputedStyle(document.querySelector('.home-first-wide'));
+                const painted = await first.evaluate(() => {
                     const stage = document.querySelector('[data-home-map]').getBoundingClientRect();
-                    if (background.display !== 'none') {
-                        // The style of the wide picture: centered, 2560 by 1600, no repeat.
-                        if (background.backgroundSize !== '2560px 1600px' || background.backgroundRepeat !== 'no-repeat' || background.backgroundPositionX !== '50%' || background.backgroundPositionY !== '50%') return {wrong: `${background.backgroundSize} ${background.backgroundRepeat} ${background.backgroundPosition}`};
-                        const holder = document.createElement('div');
-                        holder.style.cssText = `position:absolute;left:${stage.x + stage.width / 2 - 1280}px;top:${stage.y + stage.height / 2 - 800}px;width:2560px;height:1600px`;
-                        holder.innerHTML = wideSvg;
-                        document.body.append(holder);
-                    }
-                    return {wide: background.display !== 'none', stage: [stage.width, stage.height], left: stage.left, labels: Object.fromEntries([...document.querySelectorAll('svg text')].map(label => {
+                    const svg = document.querySelector('[data-home-first] svg[data-map-jr-ssr]')?.getBoundingClientRect();
+                    if (!svg) return {wrong: 'no SVG'};
+                    // The center of the SVG and the center of the stage agree within half a pixel, and the SVG has its own size.
+                    const off = [svg.x + svg.width / 2 - (stage.x + stage.width / 2), svg.y + svg.height / 2 - (stage.y + stage.height / 2)];
+                    return {size: [svg.width, svg.height], off, stage: [stage.width, stage.height], left: stage.left, labels: Object.fromEntries([...document.querySelectorAll('svg text')].map(label => {
                         const box = label.getBoundingClientRect();
                         return [label.textContent.trim(), [box.x + box.width / 2, box.y + box.height / 2]];
                     }))};
-                }, wideSvg);
-                check(`home page at ${width} px: the first paint is the ${painted.wide ? 'wide' : 'inline'} picture, centered at 1:1 and larger than the stage`, !painted.wrong && (painted.wide ? 2560 >= painted.stage[0] && 1600 >= painted.stage[1] : 1000 >= painted.stage[0] && 1000 >= painted.stage[1]), painted.wrong ?? `stage ${painted.stage?.map(Math.round).join(' x ')}`);
+                });
+                check(`home page at ${width} px: the first paint is the inline picture of 2560 by 1600, centered at 1:1 and larger than the stage`, !painted.wrong && painted.size[0] === 2560 && painted.size[1] === 1600 && painted.off.every(value => Math.abs(value) <= 0.5) && 2560 >= painted.stage[0] && 1600 >= painted.stage[1],
+                    painted.wrong ?? `SVG ${painted.size.join(' x ')}, center off by ${painted.off.map(value => value.toFixed(1)).join(', ')}, stage ${painted.stage.map(Math.round).join(' x ')}`);
                 await plain.close();
                 const {page, close} = await open('/', {width, height});
                 await page.locator('[data-home-map][data-map-state="idle"]').waitFor({timeout: 90000}).catch(() => {});
@@ -1187,8 +1181,6 @@ try {
                     }
                     return places;
                 });
-                const fetchedWide = await page.evaluate(() => performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/home-first-paint-wide.svg')));
-                check(`home page at ${width} px: the wide first paint is ${painted.wide ? '' : 'not '}fetched`, fetchedWide === painted.wide);
                 const matches = Object.keys(live).filter(name => painted.labels?.[name]).map(name => ({name, dx: painted.labels[name][0] - painted.left - live[name].x, dy: painted.labels[name][1] - live[name].y}));
                 const dys = matches.map(match => match.dy).sort((x, y) => x - y);
                 const median = dys[Math.floor(dys.length / 2)];
@@ -1225,13 +1217,15 @@ try {
                             const box = found?.getBoundingClientRect();
                             if (box) rects[name] = [box.x, box.y, box.width, box.height];
                         }
-                        // The scheme of the page and of the first paint (the controls layer that shows has the class of its scheme).
-                        // The browser can draw a frame while it still parses the HTML of the first paint, before its controls
-                        // layers (#1516): that frame is "parsing" and shows only the picture of the first paint.
-                        const layers = first ? [...first.querySelectorAll('.map-jr-ssr-layer')] : [];
-                        const shown = layers.find(element => element.getClientRects().length > 0);
+                        // The scheme of the page and of the first paint: the picture and its controls have both schemes, and the class "dark"
+                        // on <html> selects one. A dark background (of the picture) and light text (of a control) is "dark", the reverse is
+                        // "light", and the two together in another way is "mixed". The browser can draw a frame while it still parses the
+                        // HTML of the first paint, before its controls layer (#1516): that frame is "parsing" and shows only the picture.
+                        const light = color => { const [r, g, b] = color.match(/[\\d.]+/g).map(Number); return 0.2126 * r + 0.7152 * g + 0.0722 * b > 128; };
+                        const ground = first?.querySelector('svg[data-map-jr-ssr] [data-layer="background"] rect'), control = first?.querySelector('.map-jr-ssr-layer .map-jr-ctrl-zoom-in');
+                        const scheme = ground && control ? (light(getComputedStyle(ground).fill) ? (light(getComputedStyle(control).color) ? 'mixed' : 'light') : (light(getComputedStyle(control).color) ? 'dark' : 'mixed')) : '';
                         window.__frames.push({first: !!first, state: stage.dataset.mapState, live: live.length, rects, page: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
-                            paint: first ? (shown ? (shown.classList.contains('map-jr-dark') ? 'dark' : 'light') : layers.length === 0 && document.readyState === 'loading' ? 'parsing' : 'none') : '',
+                            paint: first ? scheme || (!control && document.readyState === 'loading' ? 'parsing' : 'none') : '',
                             uncovered: first ? live.filter(element => element !== first && !(z(first) > z(element) || (z(first) === z(element) && order(first, element)))).length : 0});
                         if (stage.dataset.mapState === 'idle' && window.__frames.length > 5 && !first) { window.__frames.done = true; return; }
                     }
@@ -1243,7 +1237,7 @@ try {
             // the stored choice or else from `prefers-color-scheme`. `stored` is the choice in localStorage, and `system` the media query.
             const stores = value => `try { localStorage.setItem('nuxt-color-mode', '${value}'); } catch {}`;
             const cases = [
-                ...['light', 'dark'].flatMap(scheme => [[390, 844], [1024, 768], [1440, 900]].map(([width, height]) => ({scheme, width, height, system: scheme, expect: scheme}))),
+                ...['light', 'dark'].flatMap(scheme => [[390, 844], [1024, 768], [1440, 900], [2560, 1440]].map(([width, height]) => ({scheme, width, height, system: scheme, expect: scheme}))),
                 {scheme: 'dark', width: 1024, height: 768, system: 'light', stored: 'dark', expect: 'dark'},
                 {scheme: 'light', width: 1024, height: 768, system: 'dark', stored: 'light', expect: 'light'},
             ];
@@ -1256,14 +1250,9 @@ try {
                 const wrongScheme = frames.filter(frame => frame.page !== expect || (frame.first && frame.paint !== expect && frame.paint !== 'parsing'));
                 check(`${label}: the first paint has the colors of the page in every frame`, frames.length > 5 && wrongScheme.length === 0,
                     `${frames.length} frames, ${wrongScheme.length} wrong (${[...new Set(wrongScheme.map(frame => `page ${frame.page}, paint ${frame.paint}`))].join('; ')})`);
-                // The page fetches the wide picture of its scheme only. The inline picture of a small window is part of the HTML and has
-                // both schemes (#3630), so a small window fetches no picture file.
+                // The first paint is part of the HTML and has both schemes (#3630, #3704), so the page fetches no picture file for it.
                 const fetchedPictures = (await page.evaluate(() => performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname))).filter(path => path.startsWith('/home-first-paint'));
-                const small = width <= 1000 && height <= 1060;
-                const picture = scheme => small ? [] : [scheme === 'dark' ? '/home-first-paint-wide-dark.svg' : '/home-first-paint-wide.svg'];
-                // A stored choice that differs from the system has the preload of the system's picture too: the preload reads the media query and not the class.
-                const wanted = [...new Set([...picture(expect), ...picture(system)])].sort();
-                check(`${label}: it fetches ${wanted.join(' ') || 'no picture file'}`, [...new Set(fetchedPictures)].sort().join(' ') === wanted.join(' '), [...new Set(fetchedPictures)].join(' ') || 'none');
+                check(`${label}: it fetches no picture file for the first paint`, fetchedPictures.length === 0, fetchedPictures.join(' ') || 'none');
                 const live = frames.filter(frame => frame.live > 0).length;
                 const uncovered = frames.filter(frame => frame.first && frame.uncovered > 0).length;
                 const bare = frames.filter(frame => !frame.first && frame.state !== 'idle').length;
@@ -1453,6 +1442,61 @@ try {
                 await until(async () => at(await mapView(), ...place));
                 check(`/ssr: after a drag, a pick of ${label} (shown before) moves the map there`, at(await mapView(), ...place), JSON.stringify(await mapView()));
             }
+        } finally {
+            await context.close();
+        }
+    });
+
+    // /ssr: the setting `precision` of the render (#3712). With 2, the preview is smaller after gzip, its fills have whole path
+    // numbers under a transform of scale 2 (points on a grid of 2 px), each form of the code has `precision: 2`, and a
+    // reload of the address keeps it. The style is a grid of GeoJSON blocks at Manhattan, so that the page needs no other host.
+    await runGroup('28 /ssr: precision', async () => {
+        const features = [];
+        for (let i = 0; i < 20; i++) for (let j = 0; j < 20; j++) {
+            const x = -74.03 + i * 0.0025, y = 40.69 + j * 0.002;
+            features.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x, y], [x + 0.0013 + i % 3 * 1e-4, y + 3e-4], [x + 0.0011, y + 0.0014 + j % 5 * 1e-4], [x + 2e-4, y + 0.0011], [x, y]]]}});
+        }
+        const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+        await context.route('https://styles.map-jr.org/1/elevation-zero.json', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({
+            version: 8, sources: {blocks: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+            layers: [{id: 'background', type: 'background', paint: {'background-color': '#ddd'}}, {id: 'blocks', type: 'fill', source: 'blocks', paint: {'fill-color': '#c66'}}],
+        })}));
+        const page = await context.newPage();
+        try {
+            // The preview of the first view: the bytes of its SVG after gzip, the scales of the transforms of its fills, and
+            // whether every number of their paths is whole.
+            const preview = () => page.evaluate(async () => {
+                const doc = document.querySelector('iframe[title^="The first view"]')?.srcdoc ?? '';
+                const svg = doc.match(/<svg[\s\S]*<\/svg>/)?.[0] ?? '';
+                const gzip = svg ? (await new Response(new Blob([svg]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()).byteLength : 0;
+                const group = doc.match(/<g data-layer="blocks">[\s\S]*?<\/g><\/g>/)?.[0] ?? '';
+                const scales = [...new Set([...group.matchAll(/matrix\(([^ ]+) 0 0 ([^ ]+) /g)].map(match => `${match[1]},${match[2]}`))];
+                const numbers = [...group.matchAll(/ d="([^"]*)"/g)].flatMap(match => match[1].match(/-?[\d.]+/g) ?? []);
+                return {gzip, scales, paths: numbers.length, whole: numbers.every(number => /^-?\d+$/.test(number))};
+            });
+            const radio = step => page.locator('[role=radiogroup][aria-label^="Precision"] [role=radio]').filter({hasText: `${step} px`});
+            await page.goto(base + '/ssr', {waitUntil: 'load'});
+            await until(async () => (await preview()).scales.join() === '1,1', 30000);
+            const before = await preview();
+            check('/ssr: the preview has the fills of the style at precision 1', before.paths > 0 && before.scales.join() === '1,1', JSON.stringify({...before, paths: before.paths}));
+            await radio(2).click();
+            await until(async () => (await preview()).scales.join() === '2,2', 30000);
+            const after = await preview();
+            check('/ssr: precision 2 makes the preview smaller after gzip', after.gzip > 0 && after.gzip < before.gzip, `${before.gzip} B → ${after.gzip} B`);
+            check('/ssr: precision 2 puts the points of the preview on a grid of 2 px', after.paths > 0 && after.whole && after.scales.join() === '2,2', JSON.stringify(after));
+            await page.getByRole('button', {name: 'Get the code'}).click();
+            for (const form of ['Vue', 'Server']) {
+                await page.getByRole('dialog').getByRole('button', {name: form, exact: true}).click();
+                const code = await page.getByRole('dialog').locator('pre').textContent();
+                check(`/ssr: the ${form} code has precision: 2`, /\n {2}precision: 2,\n/.test(code), code.slice(0, 300));
+            }
+            await page.keyboard.press('Escape');
+            await until(async () => new URL(page.url()).hash.includes('precision=2'));
+            const address = page.url();
+            await page.goto('about:blank');
+            await page.goto(address, {waitUntil: 'load'});
+            await until(async () => await radio(2).getAttribute('aria-checked') === 'true' && (await preview()).scales.join() === '2,2', 30000);
+            check('/ssr: a reload of the address keeps precision 2', await radio(2).getAttribute('aria-checked') === 'true' && (await preview()).scales.join() === '2,2', `${address} ${JSON.stringify(await preview())}`);
         } finally {
             await context.close();
         }
