@@ -632,8 +632,9 @@ image for it, when all of these are true:
 - `icon-size` is the constant 1 and `icon-rotate` is the constant 0.
 - The `pixelRatio` of the image is that of the sheet: 2 for a sheet whose name ends in `@2x.png`, else 1.
 
-An upright icon of `pixelRatio` 1 then covers whole pixels. Shown at another density than its sheet, such an icon has
-hard edges where the map draws it smoothed. The SVG scales every other icon with smoothing.
+The sharp drawing applies to an image whose `pixelRatio` matches its sheet. An upright icon of `pixelRatio` 1 is also
+cut at whole pixels, which an icon of `pixelRatio` 2 is not. The SVG draws every other icon smoothed, including an SDF icon
+and an image that the caller added.
 
 A header that is
 shorter than 24 bytes or is not the header of a PNG leaves the size that the icons of the JSON file reach.
