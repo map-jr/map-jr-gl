@@ -713,7 +713,7 @@
 "raster-loading/missing": 99.8,
 "raster-masking/overlapping": 38,
 "raster-masking/overlapping-vector": 46.4,
-"raster-npot-mipmap/pitch-60": 35,
+"raster-npot-mipmap/pitch-60": 32.8,
 "raster-opacity/default": 12.2,
 "raster-opacity/function": 5.3,
 "raster-opacity/literal": 3.6,
