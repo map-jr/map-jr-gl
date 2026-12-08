@@ -470,15 +470,18 @@ export default async function labelQueries({page, mode}) {
             ['main', 'worker'].every(r => crossedLabel[r].join() === 'Main street,Main street'), JSON.stringify(crossedLabel));
         // The glyph boxes of text on a line stay on the line: long text does not widen the query of a line with an icon of
         // the same layer, a glyph belongs to the street under it and not to a street that crosses the label's middle, and
-        // on a map tilted by 60 degrees the boxes are centered on the line (#1735).
+        // on a map tilted by 60 degrees the boxes are centered on the line (#1735). The text uses the Open Sans Semibold glyph
+        // file of the repository (routed above), so its width is the same on every machine: the label fits on its line in each
+        // of the two tiles with a few pixels to spare, as in MapLibre GL JS. (With the fonts of the system the width depended
+        // on the machine: with DejaVu Sans as the only font it was 206 px, and MapLibre GL JS places no label then; #2419.)
         const lineText = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const line = (c, name) => ({type: 'Feature', properties: {name}, geometry: {type: 'LineString', coordinates: c}}), A = line([[-40, 0], [40, 0]], 'A long label along the line');
             const make = async (features, layout, pitch = 0) => {
                 const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:600px;height:300px'}));
                 const m = new mod.Map({container: el, renderer: 'main', center: [0, 0], zoom: 2, pitch, attributionControl: false, fadeDuration: 0, style: {version: 8,
-                    sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
-                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-size': 16, ...layout}}]}});
+                    glyphs: location.origin + '/test-glyphs-2942/{fontstack}/{range}.pbf', sources: {p: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+                    layers: [{id: 't', type: 'symbol', source: 'p', layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': ['Open Sans Semibold'], 'text-size': 16, ...layout}}]}});
                 m.addImage('dot', {width: 8, height: 8, data: new Uint8Array(256).fill(255)});
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
                 return {m, done: () => { m.remove(); el.remove(); }};
