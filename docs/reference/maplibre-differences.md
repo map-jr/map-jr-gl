@@ -694,11 +694,23 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
   |---|---|---|
   | `fill-extrusion-roof-shape` (layout) | `flat`, `skillion`, `gabled`, `hipped`, `half_hipped`, `pyramidal`, `mansard`, `gambrel`, `saltbox`, `round`, `dome`. Any other value is `flat`. | `flat` |
   | `fill-extrusion-roof-direction` (layout) | The bearing of the main slope in degrees clockwise from north, as `roof:direction` of OpenStreetMap. The ridge runs across it. | The ridge runs along the longest side of the footprint. |
-  | `fill-extrusion-roof-height` (paint) | Meters from the top of the walls to the highest point of the roof. `0` draws a flat roof. | A pitch of about 30 degrees over half the width of the roof frame for `gabled`, `hipped`, `half_hipped`, `pyramidal` and `saltbox`, 0.54 of the half width for `skillion`, 0.85 for `mansard` and `gambrel`, 0.5 for `round` and 1 for `dome`. |
+  | `fill-extrusion-roof-height` (paint) | Meters from the top of the walls to the highest point of the roof. `0` draws a flat roof. | A part of the half width of the roof frame for each shape (see the list below). |
 
-  The specification leaves the exact form of each shape open, and this library draws them as follows. The roof frame is the rectangle around the footprint along the ridge. A footprint that is not a rectangle gets the roof of its frame, cut at its outline, and gable walls close the roof where it stands above the walls. `half_hipped` has gable walls up to half the roof height. `mansard` and `gambrel` have a steep lower slope over the outer quarter of the half width, up to 0.6 of the roof height. The ridge of `saltbox` is a third of the half width behind the middle, so the long slope faces the direction. `round` is a vault of 8 flat strips across the ridge, and `dome` follows a quarter circle in 4 steps from each side of the frame toward the middle.
+  The specification leaves the exact form of each shape open. The roof frame is the rectangle around the footprint along the ridge. A footprint that is not a rectangle gets the roof of its frame, cut at its outline, and gable walls close the roof where it stands above the walls. This library draws the shapes as follows, with the height that each has when `fill-extrusion-roof-height` is not set:
 
-  The code is a part of the worker, `map-jr-gl-worker-roofs.js`, which each tile worker loads once when a fill-extrusion layer of the style has a `fill-extrusion-roof-shape` other than `flat`; the tiles of that map wait for it. When the part does not load, the map writes one warning that names the file, and the roofs stay flat. The roof is built with the tile, so `fill-extrusion-roof-height` has no transition and does not read feature state. A building that crosses the edge of a tile gets a roof frame for each piece, so the ridge can break at the edge of the tile. On the globe at the zoom levels where the tiles are cut for the sphere, the roofs stay flat. The server renderer draws the footprint.
+  | Shape | Form | Height when unset, of the half width |
+  |---|---|---|
+  | `skillion` | One slope down toward the direction. | 0.54 |
+  | `gabled`, `hipped`, `pyramidal` | Slopes of one pitch from each long side, and also from each end for `hipped` and `pyramidal`. | 0.58 (a pitch of 30 degrees) |
+  | `half_hipped` | A gable wall up to half the roof height, and a hip above it. | 0.58 |
+  | `mansard`, `gambrel` | A steep lower slope over the outer quarter of the half width, up to 0.6 of the roof height. `mansard` has it on all four sides, `gambrel` on the two long sides. | 0.85 |
+  | `saltbox` | The ridge is a third of the half width behind the middle, so the long slope faces the direction. | 0.58 |
+  | `round` | A vault of 8 flat strips across the ridge. | 0.5 |
+  | `dome` | A quarter circle in 4 steps from each side of the frame toward the middle. | 1 |
+
+  The code is a part of the worker, `map-jr-gl-worker-roofs.js`. Each tile worker loads it once when a fill-extrusion layer of the style has a `fill-extrusion-roof-shape` other than `flat`, and the tiles of that map wait for it. When the part does not load, the map writes one warning that names the file, and the roofs stay flat.
+
+  The roof is built with the tile, so `fill-extrusion-roof-height` has no transition and does not read feature state. A building that crosses the edge of a tile gets a roof frame for each piece, so the ridge can break at the edge of the tile. On the globe, at the zoom levels where the tiles are cut for the sphere, the roofs stay flat. The server renderer draws the footprint.
 
 
 ## What is not available
