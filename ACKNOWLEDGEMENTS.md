@@ -28,7 +28,10 @@ BSD-3-Clause.
 - The roof shapes of fill-extrusion layers (`src/tiles/roof-shapes.ts` and the extrusion program of `src/engine/gl.ts`)
   follow the draft pull request maplibre/maplibre-gl-js#9213 of MapLibre GL JS (BSD-3-Clause): the frame of a roof,
   the planes and the constants of each shape, the default pitches, the fallbacks, the test whether a tile holds a
-  building whole, and the scale of the roof height and of the normals in the shader. The code is new.
+  building whole, and the scale of the roof height and of the normals in the shader. The outline of a building that
+  the edge of a tile cuts (`gather` in `src/tiles/roof-shapes.ts`, `layersOf` in `src/tiles/tiles.ts`) follows its
+  `roof_outlines.ts`: the pieces with the same feature id in the 3 by 3 tiles around, the limit of 2 by 2 tiles, the
+  points that are not on a side where a tile cut the building, and the flat roof when a tile is missing. The code is new.
 - The colors `oklab()` and `oklch()`, the expressions `interpolate-oklab` and `interpolate-oklch`, and the `colorSpace`
   values `oklab` and `oklch` of legacy functions (`src/style/expr.ts`) follow `parse_css_color.ts`, `color_spaces.ts` and
   `Color.interpolate` of the MapLibre style specification (BSD-3-Clause): the grammar of the two colors, the matrices
