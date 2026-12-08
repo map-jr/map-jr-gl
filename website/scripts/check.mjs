@@ -1517,11 +1517,11 @@ try {
     // 500 gets none. Apply sets precision 2: its radio is checked and the address has it.
     await runGroup('28 /ssr: suggested precision', async () => {
         const features = [];
-        for (let i = 0; i < 40; i++) for (let j = 0; j < 25; j++) {
-            // A block of 24 points with a pseudo-random outline, so that the numbers of the path do not repeat.
-            const x = -74.062 + i * 0.0028, y = 40.676 + j * 0.0025, ring = [];
+        for (let i = 0; i < 100; i++) for (let j = 0; j < 62; j++) {
+            // A block of 24 points with a pseudo-random outline of about 14 px, so that the numbers of the path do not repeat.
+            const x = -74.062 + i * 0.0014, y = 40.676 + j * 0.0013, ring = [];
             for (let k = 0; k < 24; k++) {
-                const radius = 0.001 + ((i * 7 + j * 13 + k * 31) % 17) * 4e-5, angle = k / 24 * 2 * Math.PI;
+                const radius = 0.0006 + ((i * 7 + j * 13 + k * 31) % 17) * 2e-5, angle = k / 24 * 2 * Math.PI;
                 ring.push([x + radius * Math.cos(angle) * 1.3, y + radius * Math.sin(angle)]);
             }
             features.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[...ring, ring[0]]]}});
