@@ -278,6 +278,11 @@ Keep out of: `src/compat/compat-map.ts` (another worker, #7).
 - **Keep about eight pull requests in CI at once, over all coordinators.** The account ran at most 27 jobs at the same time on 2026-11-24, and
   a pull request that changes `src/` uses about 40 runner-minutes, so 25 open pull requests made each job wait up to
   30 minutes. Start new workers as pull requests merge, not all at once.
+- **Keep the workers busy when CI has no free place** (the owner, 2026-12-08). A coordinator can tell a worker to
+  push its branch with no pull request and to write the body of the pull request into its report. The coordinator
+  opens the pull request when a place in CI is free. A coordinator can also start a worker on a branch that builds on
+  an open pull request (see "A pull request on top of an open one"), so that the count of running workers stays up
+  while the pull requests wait. The limit of eight counts open pull requests, not workers or branches.
 - **Read the source diff before you merge** (`git diff origin/main...origin/<branch> -- src | grep -E "^[+-]"`), and
   merge with the head SHA that you read.
 - **Test the merge after a worker rebased or force-pushed.** `t=$(git merge-tree --write-tree origin/main
