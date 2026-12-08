@@ -392,9 +392,8 @@ const {svg} = await renderToSVG({
 ```
 
 The render rejects when a limit is reached, with a message that names the option. `allowHosts` must name every host
-of the style: the host of the style, of its TileJSON files, of its tiles and of its sprite. `maxTiles` (default
-`1000`) limits the tiles that the view can need from one source, and `width` and `height` are at most 16384 CSS
-pixels. See [Limits for requests](../reference/server.md#limits-for-requests) for what each limit measures.
+of the style: the host of the style, of its TileJSON files, of its tiles and of its sprite. See
+[Limits for requests](../reference/server.md#limits-for-requests) for what each limit measures.
 
 ### Cache the requests of the server in a Vue or Nuxt page
 
@@ -702,23 +701,21 @@ it. To have a marker in the first view, draw it with a symbol layer.
 
 ## What the server renderer does not draw
 
-The server renderer leaves out color relief and heatmap layers, `line-pattern`, and video and canvas sources. The live
-map draws them when it takes over. [What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw)
+The server renderer leaves out color relief and heatmap layers, `line-pattern`, video and canvas sources, and image
+sources in a view with pitch. It writes one warning for each layer that it leaves out. The live map draws them when it takes over. [What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw)
 lists each case and what the render shows instead.
 
-A view with `pitch` is drawn with the projection of the map, up to `maxPitch` (60 by default). `renderToSVG` and
-`renderToImage` draw lines thinner farther from the camera, as the map does. In a first view (`renderFirstView` and
-`renderElement`), a solid line has one width. [A view with pitch](../reference/server.md#a-view-with-pitch) lists
-each difference.
+A view with `pitch` is drawn with the projection of the map, up to a pitch of 60. In the render, lines keep their
+width over their whole length, where the map draws them thinner farther from the camera.
+[A view with pitch](../reference/server.md#a-view-with-pitch) lists each difference.
 
 The first view of `renderFirstView` writes an `@font-face` rule for each web font of `font-faces` of the style and of
 `fonts` of the description, so that it shows the labels in those fonts before the map loads
 ([Web fonts](../reference/server.md#web-fonts)). The SVG of `renderToSVG` has no `@font-face` and uses the fonts of the
 page that shows it. Set `fontFamily` to the font of the live map.
 
-The server measures each label with the glyph files of the style (`glyphs`), and it estimates the width of a character
-that no glyph file has. Where labels are close together and the server estimated their widths, it can show a different
-label than the live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
+The server estimates the width of each label, so where labels are close together it can show a different label than
+the live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
 render. Text in a script that is not Latin needs this. In Nuxt, the option
 [`image.fonts`](../reference/nuxt.md#fonts-of-the-labels-imagefonts) of the module registers fonts for `MapJrImage`.
 
