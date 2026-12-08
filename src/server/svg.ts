@@ -710,7 +710,7 @@ export function svgParts(s: SVGScene): SVGParts {
     };
     // (`fx`: the attributes of the look of the icon, `filter` and `opacity`.)
     // (`gx`, `gy`: the cuts of an icon that `icon-text-fit` stretches, pairs of a pixel of the image and a pixel of the screen; see `PlacedIcon`.)
-    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '', gx?: number[], gy?: number[], whole = false) => {
+    const put = (name: string, sprite: boolean, rect: number[] | undefined, x: number, y: number, w: number, h: number, rot: string, fx = '', gx?: number[], gy?: number[], whole = 0) => {
         const img = s.images?.get(name), sp = s.sprite;
         const at = `x="${num(x - w / 2)}" y="${num(y - h / 2)}" width="${num(w)}" height="${num(h)}"`;
         if (img && !sprite) body.push(`<use href="#${symbolOf(name, img)}" ${at}${rot}${fx}/>`);
@@ -721,9 +721,10 @@ export function svgParts(s: SVGScene): SVGParts {
             // parts outside the stretch zones keep their size (#3196).
             const [sx, sy, sw, sh] = rect, cx = gx ?? [0, 0, sw, w], cy = gy ?? [0, 0, sh, h];
             let icon = '';
-            // (With `whole`, each part covers the pixels whose centers it covers, as the map fills a triangle without
-            // smoothing its edge: the part is cut at whole pixels, and its view of the image with it.)
-            const cut = (v: number) => whole ? Math.ceil(v - 0.5) : v;
+            // (With `whole`, the device pixels to a pixel of the SVG, each part covers the device pixels whose centers it
+            // covers, as the map fills a triangle without smoothing its edge: the part is cut at whole device pixels, and
+            // its view of the image with it, so that an edge on a fraction of a pixel and the seam of two parts are sharp, #3757.)
+            const cut = (v: number) => whole ? Math.ceil(v * whole - 0.5) / whole : v;
             for (let a = 0; a + 3 < cx.length; a += 2) for (let b = 0; b + 3 < cy.length; b += 2) {
                 const u = cx[a + 2] - cx[a], v = cy[b + 2] - cy[b], pw = cx[a + 3] - cx[a + 1], ph = cy[b + 3] - cy[b + 1];
                 if (!(u > 0 && v > 0 && pw > 0 && ph > 0)) continue;
@@ -772,10 +773,10 @@ export function svgParts(s: SVGScene): SVGParts {
             // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327.)
             const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up ? Math.round(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? Math.round(i.y - i.h / 2) + i.h / 2 : i.y;
             // (The map reads single texels only for an image at its own pixel ratio; the SVG is for the density of its sheet,
-            // which is `density`, 2 for the @2x sheet of `highDensity`. An upright part of an image at 1 is then cut at whole pixels.)
+            // which is `density`, 2 for the @2x sheet of `highDensity`. Every upright icon of the sheet is cut at whole device pixels.)
             const r = i.rect, si = s.sprite?.icons[i.name], pr = si?.pixelRatio || 1;
             const near = still && !i.custom && !i.color && !!r && pr === (s.density ?? 1) && (Math.abs(i.w - r[2] / pr) > 0.01 || Math.abs(i.h - r[3] / pr) > 0.01), rot = turn(x, y, i.angle, i.frame);
-            put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, rot, near ? fx + ' style="image-rendering:pixelated"' : fx, i.gx, i.gy, near && !rot && pr === 1);
+            put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, rot, near ? fx + ' style="image-rendering:pixelated"' : fx, i.gx, i.gy, rot ? 0 : s.density ?? 1);
         }
 
         if (labels.some(l => l.shaped)) {
