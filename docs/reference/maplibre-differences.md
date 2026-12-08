@@ -25,7 +25,7 @@ The [status table](../../README.md#status) gives the current test results.
 - **MapLibre GL JS:** `addProjection` needs `tileMatrixSet`: the tiles of every source must come in the registered projection.
 - **This library:** `addProjection` of both entries also takes a projection with `glsl` and no `tileMatrixSet`, and the map draws the Mercator tiles in it as in `equal-earth`. A call that MapLibre GL JS accepts means the same here. See [A projection of the world without a tile grid](exports.md#a-projection-of-the-world-without-a-tile-grid).
 - **This library:** The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.21 ships neither, and a later MapLibre GL JS may use other names for these projections (the issue 1623 of the repository `maplibre/maplibre-style-spec` is open).
-- **This library:** The style's `sky` has no effect in these projections, because the world is a finite shape and the page background shows past its edge. The sky draws again once the map has turned into Mercator. The library does not warn about it.
+- **This library:** The style's `sky` has no effect in these projections, and the page background shows past the edge of the world. The sky draws again once the map has turned into Mercator. The library does not warn about it.
 - **This library:** The edge of the world is not smoothed: the outline has no antialiasing.
 
 ### Worker rendering
@@ -36,9 +36,6 @@ The renderer can run in a worker. The option is `renderer: 'auto'`, `'worker'` o
 
 `renderToSVG` and `renderToImage` draw a map without a browser. See [Server rendering](../guide/server-rendering.md).
 
-### Many markers
-
-A symbol layer draws icons that are always shown from a buffer on the GPU: the cost of a frame does not grow with their number. See [Which icons are fast](../guide/markers-and-popups.md#keep-many-markers-fast).
 
 ### SVG images
 
@@ -46,7 +43,7 @@ A symbol layer draws icons that are always shown from a buffer on the GPU: the c
 
 ### Many icons
 
-A symbol layer draws an icon that is always shown (no text, `icon-allow-overlap`) from a buffer on the GPU. Such an icon is not hidden by ground in front of it with 3D terrain, does not fade in, and is drawn below the labels of the symbol layers next to its layer (those with no other visible layer between them) unless its layer is above each layer with labels. See [Markers and popups](../guide/markers-and-popups.md).
+A symbol layer draws an icon that is always shown (no text, `icon-allow-overlap`) at a cost per frame that does not grow with the number of icons. Such an icon is not hidden by ground in front of it with 3D terrain, does not fade in, and is drawn below the labels of the symbol layers next to its layer (those with no other visible layer between them) unless its layer is above each layer with labels. See [Which icons are fast](../guide/markers-and-popups.md#keep-many-markers-fast).
 
 ### SVG templates
 
@@ -135,7 +132,7 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 - This library takes the weight and style words out of each name (`Open Sans Bold` is the family `Open Sans`, where MapLibre GL JS asks for a family named `Open Sans Bold`).
 - This library quotes every name except a CSS generic family keyword (MapLibre GL JS leaves nearly every name unquoted, and a name that is not a valid CSS identifier, such as one that starts with a digit, makes the font string invalid).
 - This library tries `fontFamily` after the list, where MapLibre GL JS tries `sans-serif`.
-- MapLibre GL JS shapes the whole text of `text-field`. This library draws the first 1000 characters of a label and leaves out the rest, because the time to break a long text into lines grows with the square of its length. An image in the text counts as one character. The map warns once (E2732) when it cuts a label.
+- MapLibre GL JS shapes the whole text of `text-field`. This library draws the first 1000 characters of a label and leaves out the rest. An image in the text counts as one character. The map warns once (E2732) when it cuts a label.
 - MapLibre GL JS keeps the glyphs of each tile in its own atlas. This library keeps the glyphs of the labels that it places at one time in one atlas of 2048 × 2048 pixels, where each glyph is drawn at a font size of 24 pixels, with a border of 4 pixels, whatever its `text-size`. Text of one view that needs more glyphs than that, such as several thousand different ideographs, or a font with very tall glyphs, does not fit: the map shows the labels that come first in the order of placement, leaves out the others, and warns once (E3046).
 - MapLibre GL JS uses `localIdeographFontFamily` alone for ideographs of the default font stack. This library draws them with the same family list, so the option `localIdeographFontFamily` of `new Map()` and of `setStyle` (`@map-jr/map-jr-gl/maplibre-compat`) has no effect. This is a decision and will stay.
 
@@ -188,7 +185,14 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 ### Feature queries
 
 - **MapLibre GL JS:** `queryRenderedFeatures` and `querySourceFeatures` return their result synchronously.
-- **This library:** The two methods have the same arguments and return the same features, but the complete result is a promise. Add `await`. The tile data is in a worker. Without `await`, the value of each of the two methods is an array. For `queryRenderedFeatures` the array has the answer of the engine to the same question before (the same view, place and layers). Two rules make that answer present for usual MapLibre code. The map asks the engine about the place of a `mousedown` or `touchstart` and where the pointer rests for 50 ms. A `click`, `dblclick` or `contextmenu` listener that queries `e.point` therefore gets the features at once. When the answer is not there yet, the event waits for it for at most 300 ms, and after that the array has GeoJSON features only. A `mousemove` listener that reads the array gets the same `mousemove` a second time when the answer arrives and the pointer has not moved since, so hover through react-map-gl (`interactiveLayerIds`, `onMouseEnter`, `cursor`) works; the listener sees the first event with an empty array. When an array did not have the complete result, the map fires `idle` again, so code that queries on `idle` gets the features on its next call. For `querySourceFeatures` the array has the last answer of the engine for the same source and options (`sourceLayer`, `filter`), from any view, once the promise of an earlier call has settled. A change of the style keeps that answer, and new data of the source (`setData`, `refreshTiles`, `removeSource`) drops it. When that answer has more features than the array that the earlier call gave, the map fires `sourcedata` and `data` again for the last tile of the source that loaded, one time for that question, so code that queries when a tile loads, as Maputnik does, gets the features on its next call. Without an answer before, the array has the features of GeoJSON sources only. The features of a GeoJSON source whose data the page has are always read from that data, so they are current after `setData`: this is sufficient for plugins such as mapbox-gl-draw and for code that makes HTML markers from clusters. A symbol layer is the exception: placement decides which of its labels are shown and where each icon is drawn, and only the engine has placement. The array of `queryRenderedFeatures` therefore has the features of a symbol layer only from the answer of the engine to the same question before, and none when there is no such answer. (For a GeoJSON source with its data at a URL, the first call gives an empty array; the source then fires its data events again, and the next call has the features.) A feature that several tiles hold is in the result one time when it has an id or comes from a GeoJSON source. A feature of a vector source without an id is in the result once for each tile that holds a part of it, as in MapLibre GL JS. MapLibre GL JS returns a feature without an id once for each tile whose area it touches: a GeoJSON polygon over the corner of four tiles comes four times from `queryRenderedFeatures` of MapLibre GL JS and one time here, and `querySourceFeatures` of MapLibre GL JS gives each feature once for each loaded tile that holds it. Two GeoJSON features with the same id are two results, as in MapLibre GL JS. `querySource` is also available: it reads data that the style does not draw. The promise is a decision and will stay: the tile data is in a worker, so the library has no synchronous result.
+- **This library:** The two methods have the same arguments and return the same features, but the complete result is a promise. Add `await`. The promise is a decision and will stay. Without `await`, the value of each method is an array that can lack features:
+  - The array of `queryRenderedFeatures` has the answer to the same question asked before (the same view, place and layers), and the current features of GeoJSON sources whose data the page has. The map asks ahead at a `mousedown` or `touchstart` and where the pointer rests for 50 ms, so a `click`, `dblclick` or `contextmenu` listener that queries `e.point` gets the features; such an event waits up to 300 ms for them.
+  - A `mousemove` listener that reads the array receives the same `mousemove` a second time when the answer arrives and the pointer has not moved, so hover through react-map-gl (`interactiveLayerIds`, `onMouseEnter`, `cursor`) works. The first event has an empty array.
+  - A symbol layer has features in the array only from an answer to the same question before, because placement decides which labels are shown. A GeoJSON source with its data at a URL gives an empty array at the first call.
+  - When an array did not have the complete result, the map fires `idle` again, so code that queries on `idle` gets the features on its next call.
+  - The array of `querySourceFeatures` has the last answer for the same source and options (`sourceLayer`, `filter`), from any view, or else the features of GeoJSON sources only. New data of the source (`setData`, `refreshTiles`, `removeSource`) drops that answer. When a later answer has more features, the map fires `sourcedata` and `data` once more for the last tile of the source that loaded, so code that queries when a tile loads, as Maputnik does, gets the features on its next call.
+  - A feature that several tiles hold is in the result once when it has an id or comes from a GeoJSON source, and a feature of a vector source without an id once for each tile that holds a part of it. MapLibre GL JS returns a feature without an id once for each tile whose area it touches. Two GeoJSON features with the same id are two results, as in MapLibre GL JS.
+  - `querySource`, a method of this library, also reads data that the style does not draw.
 - **After a change of `visibility` or of a filter:** `queryRenderedFeatures` answers with the old `visibility` and the old filter of that layer until the tiles have loaded again, which the map reports with `idle`. MapLibre GL JS builds its feature index when a tile loads and answers the same way. A change with `setPaintProperty` does not change the answer.
 - **A large `fill-translate`, `line-translate` or `fill-extrusion-translate`:** in `@map-jr/map-jr-gl/maplibre-compat`, `queryRenderedFeatures` finds a feature where it is drawn, also when the translate moves it from a tile outside the view into the view. MapLibre GL JS 6.17 draws such a feature, but its query can miss it: with `fill-translate` `[-500, 0]` at pitch 60 and the feature 1.1° east of the view, a grid query finds 12 points here and none in MapLibre GL JS.
 
@@ -225,18 +229,18 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 ### 3D terrain
 
 - MapLibre GL JS draws the map at height 0 at once while the elevation tile under the center loads.
-- This library keeps the last picture for up to 3 s while that tile loads, so that the view does not jump when the height arrives. After 3 s it draws all layers on flat ground until the tile arrives. When the tile fails (an HTTP error or a network error), the ground there is at height 0 at once, as in MapLibre GL JS, and the tile is requested again after 0.5 s, 1 s and 2 s, and then every 15 s while the view needs it. MapLibre GL JS does not request a failed elevation tile again.
+- This library keeps the last picture for up to 3 s while that tile loads. After 3 s it draws all layers on flat ground until the tile arrives. When the tile fails (an HTTP error or a network error), the ground there is at height 0 at once, as in MapLibre GL JS, and the tile is requested again after 0.5 s, 1 s and 2 s, and then every 15 s while the view needs it. MapLibre GL JS does not request a failed elevation tile again.
 
 ### The tiles of the ground with 3D terrain
 
-- **MapLibre GL JS:** It descends the tile quadtree and keeps a tile when the level that its distance from the camera asks for has been reached (`coveringTiles` with `createCalculateTileZoomFunction(9.314, 3)`). Whether a tile is in view is decided with the frustum and with the lowest and highest elevation of the tile.
-- **This library:** The ground of 3D terrain (`tileCover(0, 22, 512)` of the engine) follows the same rule and the same constants for the level by distance, so the ground has tiles of several levels, as in MapLibre GL JS. It differs in two ways. The area to cover is the hull of the footprints of the screen on the lowest and on the highest ground, and not the frustum with the elevation of each tile. A tile is in the cover when it overlaps that hull. The cover is capped at the 96 tiles nearest to the camera, so that an odd view stays affordable, and a faster `idle` is worth more than the same tiles as MapLibre GL JS. The set of tiles can therefore differ from that of MapLibre GL JS, and a view with much relief or a high pitch can show a lower level at some distance. This is a decision and will stay.
+- **MapLibre GL JS:** The ground has tiles of several levels, chosen by their distance from the camera. Whether a tile is in view is decided with the frustum and with the lowest and highest elevation of the tile.
+- **This library:** The level by distance is the same as in MapLibre GL JS. A tile is in view when it overlaps the area that the screen shows on the lowest and on the highest ground, and the ground has at most the 96 tiles nearest to the camera. The set of tiles can therefore differ from that of MapLibre GL JS, and a view with much relief or a high pitch can show a lower level at some distance. This is a decision and will stay.
 - **Measured:** for the view of the render test `terrain/skirts-auto` (zoom 9.64, pitch 36, bearing 27.8, 512 by 512 pixels), `map.coveringTiles({tileSize: 512})` of the compat entry returned 21 tiles at `idle` (levels 4 to 10), and the ground of MapLibre GL JS 6.20 had 22 tiles (levels 4 to 10). The render test matches.
 
 ### Heights of elevation images wider than 1024 pixels
 
 - **MapLibre GL JS:** The mesh of 3D terrain, the camera and `queryTerrainElevation` read the height of each pixel of an elevation image, bilinear between the centers of the pixels.
-- **This library:** The same for an image of up to 1024 pixels a side. A wider image, or one that is not square, is read from a grid of 1024 heights a side (or of its larger side, when that is smaller), each the mean of the pixels that it covers, so that one tile keeps at most 4 MB of heights on each thread.
+- **This library:** The same for an image of up to 1024 pixels a side. A wider image, or one that is not square, is read from a grid of 1024 heights a side (or of its larger side, when that is smaller), each the mean of the pixels that it covers.
 
 ### Camera
 
@@ -245,7 +249,7 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
 ### Miter joins longer than about 2
 
-- **MapLibre GL JS:** A miter join whose length is more than 127/63 (about 2.02) times the line width breaks into a notch, because the extrusion of the vertex overflows its byte (the render test `line-miter-limit/global-state` shows it).
+- **MapLibre GL JS:** A miter join whose length is more than 127/63 (about 2.02) times the line width breaks into a notch.
 - This library draws the full miter up to `line-miter-limit`.
 
 ### `line-gradient` and the GeoJSON option `lineMetrics`
