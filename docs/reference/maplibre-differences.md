@@ -20,13 +20,8 @@ The [status table](../../README.md#status) gives the current test results.
 
 ### Equal Earth and equirectangular projections
 
-- **MapLibre GL JS:** The projection `type` has `mercator`, `globe`, `vertical-perspective` and `identity`. It does not know `equal-earth` or `equirectangular`, so it ignores them and draws Mercator.
-- **This library:** The two names draw the Mercator tiles in the new projection, in both entries, and turn into Mercator between zoom 4 and 8 by default. See [`projection`](description.md#projection).
-- **MapLibre GL JS:** `addProjection` needs `tileMatrixSet`: the tiles of every source must come in the registered projection.
-- **This library:** `addProjection` of both entries also takes a projection with `glsl` and no `tileMatrixSet`, and the map draws the Mercator tiles in it as in `equal-earth`. A call that MapLibre GL JS accepts means the same here. See [A projection of the world without a tile grid](exports.md#a-projection-of-the-world-without-a-tile-grid).
-- **This library:** The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.21 ships neither, and a later MapLibre GL JS may use other names for these projections (the issue 1623 of the repository `maplibre/maplibre-style-spec` is open).
-- **This library:** The style's `sky` has no effect in these projections, and the page background shows past the edge of the world. The sky draws again once the map has turned into Mercator. The library does not warn about it.
-- **This library:** The edge of the world is not smoothed: the outline has no antialiasing.
+- **MapLibre GL JS:** The projection `type` does not have `equal-earth` or `equirectangular`, and the map draws Mercator for them. `addProjection` needs a `tileMatrixSet`, so the tiles of every source must use the registered projection.
+- **This library:** The two names draw the Mercator tiles in the new projection, in both entries, and turn into Mercator between zoom 4 and 8 by default. See [`projection`](description.md#projection). `addProjection` of both entries also accepts a projection with `glsl` and no `tileMatrixSet`, and draws the Mercator tiles in it. The `sky` of the style has no effect in these projections.
 
 ### Worker rendering
 
@@ -51,10 +46,6 @@ An SVG string with slots (`{{name}}`) is a template. Each feature gives the slot
 ### The global state property `color-scheme`
 
 A map of `@map-jr/map-jr-gl` sets the global state property `color-scheme` of the style to `'light'` or `'dark'`, the resolved `colorScheme` of the description. The compat entry does not set it. The name is not reserved in the MapLibre style specification: MapLibre GL JS shows such a style with the default in `state` of the style, so give one (`state: {'color-scheme': {default: 'light'}}`). See [Dark mode](../guide/color-scheme.md).
-
-### Fonts
-
-Text uses the glyph files of the style (`glyphs`), as in MapLibre GL JS. A style without `glyphs` needs no glyph files: text then uses the fonts of the browser. The option `glyphs` of earlier versions is removed; to use the fonts of the browser, remove `glyphs` from the style. The style can also give font files in `font-faces`.
 
 ### `queryFeatures`, `querySource`
 
@@ -87,10 +78,6 @@ A source URL that starts with `pmtiles://` reads a PMTiles archive. You do not n
 
 `metadata["map-jr:images"]` of a style gives images by name. The main entry (`@map-jr/map-jr-gl`), the compat entry (`@map-jr/map-jr-gl/maplibre-compat`) and the server renderer draw them; MapLibre GL JS ignores the key. An image of the style wins over the sprite image of the same name. In the compat entry, an image that the page adds with `addImage` wins over an image of the style with the same name, and `setMissingStyleImageResolver` gets only the names that the style does not have. See [Images in the style](../guide/images-and-fonts.md#put-images-into-a-style).
 
-### Icons generated on demand
-
-`setMissingStyleImageResolver` supplies an image for a name that the sprite does not contain.
-
 ### `toBlob(type, quality)`
 
 Gives the map as an image: it waits until the map is idle, draws one frame and resolves to a `Blob` of the canvas, with both renderers. Use it instead of `preserveDrawingBuffer`, which has no effect (see "Reading the canvas" in [What is different](#what-is-different)).
@@ -111,9 +98,7 @@ The other rules (the groups, the attribution, the scale, the icons) have no spec
 
 ### The look of the controls
 
-The controls, the popup, the scale and the attribution of the compat entry keep the look of MapLibre GL JS. The round, translucent look, the compass with a dial and the control `colorScheme()` belong to the main API (`@map-jr/map-jr-gl`) only. The popup of both entries fades and grows from its tip when it opens and closes, where the popup of MapLibre GL JS has no animation; `animate: false` turns it off.
-
-The box of the compat popup has the corners, padding, shadow and font of MapLibre GL JS. The tip is a rotated square instead of a border triangle, the corner next to the tip stays rounded, and the close button has no color change under the pointer.
+The controls of the compat entry keep the look of MapLibre GL JS, except that the popup of both entries fades and grows from its tip when it opens and closes (`animate: false` turns this off).
 
 ## What is different
 
