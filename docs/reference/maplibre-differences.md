@@ -109,57 +109,21 @@ The controls of the compat entry keep the look of MapLibre GL JS, except that th
 
 ### Text
 
-- MapLibre GL JS reads glyph files from the `glyphs` URL.
-- This library does the same: glyphs and their widths come from the glyph files. Two cases use the fonts of the browser, or the web fonts of `fonts` (the option of the compat entry, or the field of the description of the main API): a character, font stack or range that the files do not have (most ideographs, emoji), and text that the browser must shape (Arabic, Hebrew, Indic scripts). This library draws Arabic and the other scripts that the browser shapes with a font of the browser, where MapLibre GL JS draws Arabic from the glyph files of the style. Such a label can therefore be wider than in MapLibre GL JS (about 12% wider for an Arabic street name) and break into more lines with `text-max-width`.
-  This is like `localIdeographFontFamily` of MapLibre GL JS. A label waits for its glyph file, as in MapLibre GL JS. The map requests the file of the first 256 characters (`0-255`) of each font stack of the symbol layers in view when it starts, at the same time as the first tiles; MapLibre GL JS requests a glyph file only once a tile needs it.
-- In both, text drawn with the fonts of the browser uses each name of the `text-font` list in order, with the weight and the style of the first name.
-- This library takes the weight and style words out of each name (`Open Sans Bold` is the family `Open Sans`, where MapLibre GL JS asks for a family named `Open Sans Bold`).
-- This library quotes every name except a CSS generic family keyword (MapLibre GL JS leaves nearly every name unquoted, and a name that is not a valid CSS identifier, such as one that starts with a digit, makes the font string invalid).
-- This library tries `fontFamily` after the list, where MapLibre GL JS tries `sans-serif`.
-- MapLibre GL JS shapes the whole text of `text-field`. This library draws the first 1000 characters of a label and leaves out the rest. An image in the text counts as one character. The map warns once (E2732) when it cuts a label.
-- MapLibre GL JS keeps the glyphs of each tile in its own atlas. This library keeps the glyphs of the labels that it places at one time in one atlas of 2048 × 2048 pixels, where each glyph is drawn at a font size of 24 pixels, with a border of 4 pixels, whatever its `text-size`. Text of one view that needs more glyphs than that, such as several thousand different ideographs, or a font with very tall glyphs, does not fit: the map shows the labels that come first in the order of placement, leaves out the others, and warns once (E3046).
-- MapLibre GL JS uses `localIdeographFontFamily` alone for ideographs of the default font stack. This library draws them with the same family list, so the option `localIdeographFontFamily` of `new Map()` and of `setStyle` (`@map-jr/map-jr-gl/maplibre-compat`) has no effect. This is a decision and will stay.
+- **MapLibre GL JS:** Text uses the glyph files of the style (`glyphs`), Arabic included.
+- **This library:** Text uses the glyph files too. Characters that the files do not have (most ideographs, emoji) and the scripts that the browser shapes (Arabic, Hebrew, Indic scripts) use a font of the browser, or a web font of `fonts`. A label in Arabic can therefore be wider than in MapLibre GL JS and break into more lines with `text-max-width`. The option `localIdeographFontFamily` of `new Map()` and of `setStyle` (`@map-jr/map-jr-gl/maplibre-compat`) has no effect.
 
-### Images in `format` text
+### A pattern or a `line-dasharray` for each feature
 
-- **MapLibre GL JS:** An image that is taller than the text of its line makes the line taller, and `vertical-align` places each section within that height.
-- **This library:** The map does the same. In the SVG of the server renderer (`renderToSVG`), a tall image does not make its line taller: the image reaches above the line into the line before it or above the label, and the label's box keeps the height of the text.
-
-### `fill-sort-key` and `line-sort-key` with a pattern or a `line-dasharray` for each feature
-
-- **MapLibre GL JS:** The sort key orders all features of the layer.
-- **This library:** The sort key orders all features of the layer while the features of a tile, in the order of the key, form at most 64 runs that have the same image (or the same `line-dasharray`). With more runs, the key orders the features only within each value, the features of each value are drawn together, and the layer warns once.
-- **Without a sort key:** The features of each value are drawn together, so overlapping features that have different values can be drawn in another order than in MapLibre GL JS.
+- **MapLibre GL JS:** The features of a layer are drawn in the order of the tile, or of `fill-sort-key` or `line-sort-key`.
+- **This library:** A layer whose pattern or `line-dasharray` differs between features draws the features of each value together. Without a sort key, overlapping features that have different values can therefore be drawn in another order than in MapLibre GL JS.
 
 ### Order of symbol layers
 
-- **MapLibre GL JS:** A symbol layer draws at its position in the layer list.
-- This library does the same without 3D terrain: a fill, line or other layer between two symbol layers draws over the labels of the symbol layers before it and below the labels of those after it. Symbol layers that follow each other with no other visible layer between them draw their labels together. With 3D terrain, the labels of all symbol layers draw together, at the position of the last symbol layer that has labels, and the layers on the ground draw below all labels.
+With 3D terrain, the labels of all symbol layers draw above every layer on the ground, where MapLibre GL JS draws each symbol layer at its position in the layer list.
 
 ### A heatmap below an opaque layer
 
-- **MapLibre GL JS:** A heatmap is drawn over an opaque fill or background layer that is above it in the style (one color with alpha 1, opacity 1 and no pattern), up to the first `fill-extrusion` layer or layer with a blend mode. Other layers between the heatmap and that opaque layer are drawn over the heatmap where the opaque layer does not cover them.
-- **This library:** The heatmap is drawn over those opaque layers too, but the layers between them are drawn below the heatmap. A heatmap does not move past a symbol layer that is shown. With 3D terrain, the heatmap is drawn on the screen over the terrain, as in MapLibre GL JS, so no layer on the ground covers it.
-
-### The fade of raster tiles
-
-- **MapLibre GL JS:** `raster-fade-duration` (default 300 ms) fades a new raster tile in: over its loaded parent or children, or over nothing at the edge of the view. It mixes the two images in one draw. The fade belongs to the source: a style that loads gives each source the `raster-fade-duration` of its last raster layer, and `setPaintProperty` of `raster-fade-duration` gives the source of the layer the new value. A source that `addSource` or the diff of `setStyle` adds has no fade, so the tiles of a layer added with `addLayer` show at once until `setPaintProperty` sets `raster-fade-duration`.
-- **This library:** In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`) the default is 300 ms, as in MapLibre GL JS. In the main entry (`@map-jr/map-jr-gl`) the default is 0, so a raster tile shows at once when it has loaded, unless the style sets `raster-fade-duration` on the layer. The fade is the same as in MapLibre GL JS, and `idle` waits for it. In both entries the fade belongs to the source, as in MapLibre GL JS. In the main entry, a raster source that an update adds in `sources` has no fade, as a source that `addSource` adds. The tile below is drawn at full opacity and the new tile over it with the fading opacity, so a translucent image looks slightly different during the fade. With 3D terrain a tile shows at once, as in MapLibre GL JS. The server renderer draws no fade.
-
-### Label placement
-
-- **MapLibre GL JS:** Changes gradually, tile by tile.
-- **This library:** The library decides about four times each second. Labels fade between decisions.
-
-### A symbol layer at its minzoom while the camera zooms in
-
-- **MapLibre GL JS:** A tile of a level below the `minzoom` of a layer (rounded down) does not have that layer. While the camera zooms in, the labels of the layer show from its `minzoom` once the tiles of that level have arrived. In a zoom of the style Liberty, they arrived when the zoom was 0.23 to 0.31 levels past the level.
-- **This library (both entries):** While the camera zooms in, a symbol layer whose `minzoom` the camera passes shows when the zoom is 0.25 levels past the level of the `minzoom` (rounded down), or when the camera stops. A `minzoom` of 15 or 15.1 shows at 15.25, and a `minzoom` of 15.5 shows at 15.5. At rest, and in a movement that stays at or above that level, the layer shows from its `minzoom`. Icons without text that always show (`icon-allow-overlap` with no `text-field`, at a point) show from the `minzoom` too.
-
-### The icon of a label with text while the map moves
-
-- **MapLibre GL JS:** An upright icon that is not a distance field (`sdf`) is drawn on whole device pixels, and its text on fractions of a pixel. While the map pans slowly, the text moves by up to one device pixel against its icon, for example the number on a road shield.
-- **This library (both entries):** At rest the icon is on whole device pixels in the same way. While the map moves, the icon of a label that has text is drawn on fractions of a pixel with a filtered texture, so it moves with its text, and its outlines can look slightly softer. About 200 ms after the last move the icon moves back onto whole device pixels, by at most half a device pixel. An icon without text stays on whole device pixels while the map moves, as in MapLibre GL JS.
+A heatmap is drawn over an opaque fill or background layer above it, as in MapLibre GL JS, but the layers between the heatmap and that opaque layer are drawn below the heatmap, where MapLibre GL JS draws them over it.
 
 ### Labels outside the view
 
