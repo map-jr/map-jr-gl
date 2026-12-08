@@ -659,6 +659,8 @@ queryElevation(): the style has no "raster-dem" source "<source>". Name a source
 
 ## E3814
 
+Removed after 0.12.0.
+
 `Warning` `Main API` `Development build only`
 
 ```text

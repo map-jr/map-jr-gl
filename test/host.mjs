@@ -5783,6 +5783,69 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('fill-extrusion-roof-color: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// fill-extrusion-roof-shape, -direction and -height (the style specification 27.1, #3814): each shape draws sloped faces,
+// which the light shades differently, and a roof that stands above the walls; a direction turns the slope.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const building = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-0.0015, 0], [0.0015, 0], [0.0015, 0.0015], [-0.0015, 0.0015], [-0.0015, 0]]]}};
+            let host;
+            const idle = () => new Promise((resolve, reject) => {
+                if (host.state.get().idle) return resolve();
+                const timer = setTimeout(() => { off(); reject(new Error('the map was not idle after 15000 ms')); }, 15000);
+                const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            window.shapeMap = async (layout, paint, pitch) => {
+                host?.destroy();
+                host = lib.createMap(el, {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [building]}}},
+                    layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'g', layout,
+                        paint: {'fill-extrusion-height': 20, 'fill-extrusion-color': '#0000ff', 'fill-extrusion-roof-color': '#993333', ...paint}}]},
+                initialView: {center: [0, 0.00075], zoom: 16, pitch, bearing: pitch ? 20 : 0}, attribution: false});
+                await idle(); await new Promise(r => setTimeout(r, 300));
+            };
+        });
+        // The shades of red of the roof with more than 100 pixels each, the mean red, and the pixels that are not white.
+        const shot = async () => {
+            const b64 = (await page.screenshot()).toString('base64');
+            return page.evaluate(async b64 => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+                const d = c.getImageData(0, 0, 400, 400).data, shades = new Map();
+                let drawn = 0, red = 0, n = 0;
+                for (let i = 0; i < d.length; i += 4) {
+                    if (d[i] < 245 || d[i + 1] < 245 || d[i + 2] < 245) drawn++;
+                    if (d[i] > d[i + 1] + 40 && d[i] > d[i + 2] + 40) { const k = d[i] >> 3; shades.set(k, (shades.get(k) ?? 0) + 1); red += d[i]; n++; }
+                }
+                return {shades: [...shades.values()].filter(v => v > 100).length, red: Math.round(red / Math.max(1, n)), drawn};
+            }, b64);
+        };
+        const shapes = ['skillion', 'gabled', 'hipped', 'half_hipped', 'pyramidal', 'mansard', 'gambrel', 'saltbox', 'round', 'dome'];
+        const flat = {}, each = {};
+        for (const pitch of [0, 60]) {
+            await page.evaluate(p => window.shapeMap({}, {}, p), pitch);
+            flat[pitch] = await shot();
+            for (const s of shapes) { await page.evaluate(([s, p]) => window.shapeMap({'fill-extrusion-roof-shape': s}, {}, p), [s, pitch]); (each[s] ??= {})[pitch] = await shot(); }
+        }
+        for (const s of shapes) check(`fill-extrusion-roof-shape "${s}": the roof has sloped faces, which take another light than a flat roof, and stands above the walls (#3814)`,
+            flat[0].shades === 1 && (each[s][0].shades >= 2 || Math.abs(each[s][0].red - flat[0].red) > 8) && each[s][60].drawn > flat[60].drawn * 1.02, JSON.stringify({flat, shape: each[s]}));
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'skillion', 'fill-extrusion-roof-direction': 0}, {}, 0));
+        const north = await shot();
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'skillion', 'fill-extrusion-roof-direction': 180}, {}, 0));
+        const south = await shot();
+        check('fill-extrusion-roof-direction: a skillion that faces north and one that faces south take different light (#3814)', Math.abs(north.red - south.red) > 10, JSON.stringify({north, south}));
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': 0}, 60));
+        const none = await shot();
+        await page.evaluate(() => window.shapeMap({'fill-extrusion-roof-shape': 'gabled'}, {'fill-extrusion-roof-height': 60}, 60));
+        const high = await shot();
+        check('fill-extrusion-roof-height: 0 draws the flat roof, and 60 m a higher roof than the default (#3814)',
+            Math.abs(none.drawn - flat[60].drawn) < flat[60].drawn * 0.01 && high.drawn > each.gabled[60].drawn, JSON.stringify({flat: flat[60], none, high, auto: each.gabled[60]}));
+    } catch (e) { check('fill-extrusion-roof-shape: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The action and the store for Svelte, called as Svelte calls them (they do not need the Svelte package).
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});

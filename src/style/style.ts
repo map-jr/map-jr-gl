@@ -59,6 +59,11 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         translate: ['fill-extrusion-translate', 'string', [0, 0]],
         translateAnchor: ['fill-extrusion-translate-anchor', 'string', 'map'],
         round: ['fill-extrusion-rounded-corner-distance', 'number', 0],
+        // (Read in the tile worker by the part `roofs`: see roof-shapes.ts. Below 0, the direction and the height are not set.)
+        // (An unknown shape is flat: see `ROOF_SHAPES` of roof-shapes.ts.)
+        roofShape: ['fill-extrusion-roof-shape', 'string', 'flat'],
+        roofDirection: ['fill-extrusion-roof-direction', 'number', -1],
+        roofHeight: ['fill-extrusion-roof-height', 'number', -1],
     },
     circle: {
         color: ['circle-color', 'color', '#000'],

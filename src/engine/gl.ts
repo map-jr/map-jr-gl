@@ -436,6 +436,9 @@ void main() {
   // (The height and the base of the layer, when the tile has 1 and 0 for them: see Batch.lift.)
   if (u_hb.x > 0.5) { height = u_hb.y; base = min(u_hb.z, height); z = roof || t > 0.5 ? height : base; }
   vec3 normal = roof ? vec3(0.0, 0.0, 1.0) : vec3(cos(angle), sin(angle), 0.0);
+  // fill-extrusion-roof-shape: a sloped face of a roof has its angle in degrees and the direction of its normal in
+  // thousandths of a turn (see roof-shapes.ts).
+  if (a_v.w < -1.5) { float k = -a_v.w - 2.0, s = floor(k / 1000.0), d = (k - s * 1000.0) * ${2 * Math.PI / 1000}; s = radians(s); normal = vec3(cos(d) * sin(s), sin(d) * sin(s), cos(s)); }
   // fill-extrusion-pattern: the image lies flat on the roof and runs along the ring on the walls, as in MapLibre,
   // and the light alone sets the shade.
   v_p = (u_pat * vec3(roof ? a_v.xy : vec2(a_ed, max(z, 0.0) * u_hf), 1.0)).xy;

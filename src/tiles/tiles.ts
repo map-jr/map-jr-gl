@@ -1,6 +1,6 @@
 import {compileLayer, type CompiledLayer, type LayerJSON} from '../style/style.ts';
 import {compileFor, geo, mergeFeatureState, warnOnce, type MapStates} from '../style/expr.ts';
-import {buildTile, corners, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
+import {buildTile, corners, roofs, packLabels, toGL, unpackLabels, type GlobeBuild, type GlobeCut, type TileGL, type TileIR, type TileLayers} from './tile.ts';
 import {labelShape} from '../labels/label-shape.ts';
 import {decodeElevation, type DemEncoding} from './elevation.ts';
 import type {QueriedFeature, TileBoxes, TileQuery} from './query.ts';
@@ -230,8 +230,11 @@ export class TileBuilder {
         this.geo = geo.wanted ? this.loadGeo() : undefined;
         // The code of fill-extrusion-rounded-corner-distance loads in the same way. Without it, the corners stay sharp.
         if (!corners.code && layers.some(l => l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-rounded-corner-distance'] ?? 0) !== 0)) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
+        // And the code of fill-extrusion-roof-shape (#3814). Without it, the roofs stay flat.
+        if (!roofs.code && layers.some(l => l.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape'] != null && l.layout['fill-extrusion-roof-shape'] !== 'flat')) this.roofs = part('roofs').then(m => { roofs.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
     }
     private corners?: Promise<void>;
+    private roofs?: Promise<void>;
     private loadGeo() { return part('within').then(m => { geo.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, ''))); }
     /** The load of the code of `within` and `distance`, when the style of this map uses one of them. */
     private geo?: Promise<void>;
@@ -252,6 +255,7 @@ export class TileBuilder {
     async loadIR(req: TileRequest): Promise<TileIR> {
         if (this.geo) await this.geo;
         await this.corners;
+        await this.roofs;
         if (req.url.startsWith(GEOJSON_PREFIX)) return this.build(await this.slice(req.url), req);
         if (req.url.startsWith('contour://')) { const {layers, expires} = await this.contour(req.url); return {...this.build(layers, req), expires}; }
         const ac = new AbortController();
