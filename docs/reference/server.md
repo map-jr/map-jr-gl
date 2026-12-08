@@ -625,6 +625,16 @@ The SVG shows an icon of the sprite as a part of the PNG of its sheet. With `inl
 the sheet from the header of the PNG. Without `inlineImages`, the server does not fetch the PNG, and the `<image>` of the
 sheet has no `width` and `height`, so that the browser uses the size of the PNG.
 
+An icon that `icon-text-fit` scales is drawn with `image-rendering: pixelated`, as the map reads single pixels of the
+image for it, when all of these are true:
+
+- The view has no pitch, and the icon is not aligned with the map in pitch.
+- `icon-size` is the constant 1 and `icon-rotate` is the constant 0.
+- The `pixelRatio` of the image is that of the sheet: 2 for a sheet whose name ends in `@2x.png`, else 1.
+
+An upright icon of `pixelRatio` 1 then covers whole pixels. Shown at another density than its sheet, such an icon has
+hard edges where the map draws it smoothed. The SVG scales every other icon with smoothing.
+
 A header that is
 shorter than 24 bytes or is not the header of a PNG leaves the size that the icons of the JSON file reach.
 
