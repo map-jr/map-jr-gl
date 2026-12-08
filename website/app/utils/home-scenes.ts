@@ -89,9 +89,22 @@ export const placeChoices: {label: string; camera: Camera}[] = [
     {label: 'Lucerne', camera: {center: [8.3093, 47.0502], zoom: 13.2, pitch: 0, bearing: 0}},
 ];
 
+// Equal Earth is as wide as the Mercator world at the same zoom (512 px at zoom 0). The zoom is the largest one, to 0.1, at which
+// 95% of the width of the stage holds the world. Below the width `lg` the stage is as wide as the window, and above it the
+// window less the widest panel (31rem, pages/index.vue). The zoom of `cameras` is the limit for a wide window.
+const equalEarthCameras = new Map<number, Camera>();
+function equalEarth(): Camera {
+    const width = typeof innerWidth !== 'number' ? 1024 : innerWidth < 1024 ? innerWidth : innerWidth - 496;
+    const zoom = Math.min(cameras['equal-earth'].zoom, Math.floor(Math.log2(width * 0.95 / 512) * 10) / 10);
+    let camera = equalEarthCameras.get(zoom);
+    if (!camera) equalEarthCameras.set(zoom, camera = {...cameras['equal-earth'], zoom});
+    return camera;
+}
+
 /** The camera of a demo. The same object comes back while the choices that move the camera stay as they are. */
 export function demoCamera(id: DemoId, state: DemoState): Camera {
-    if (id === 'styles') return state.projection === 'mercator' ? firstCamera : cameras[state.projection];
+    if (id === 'styles' && state.projection === 'equal-earth') return equalEarth();
+    if (id === 'styles') return state.projection === 'mercator' ? firstCamera : cameras.globe;
     return cameras[id];
 }
 
@@ -237,6 +250,7 @@ export function demoCode(id: DemoId, state: DemoState, scheme: 'light' | 'dark')
         if (state.seedColors) add(`    'fill-extrusion-color': ['match', ['%', ['get', '$seed'], 5], 0, '${buildingColors[0]}', …],`);
         else add(`    'fill-extrusion-color': '${buildingColors[4]}',`);
         add("    'fill-extrusion-height': ['get', 'render_height'],");
+        add("    'fill-extrusion-base': ['get', 'render_min_height'],");
         if (state.rounded) add("    'fill-extrusion-rounded-corner-distance': 12,");
         add('  },');
         add('}],');
