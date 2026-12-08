@@ -4,7 +4,7 @@
 import {browser, check, skip} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 
-export default async function linesPatterns({page, mode}) {
+export default async function linesPatterns({page, mode, decodes}) {
     // #1698: line-gradient on a GeoJSON source is drawn whether `lineMetrics` is true, false or missing (the library
     // measures the line for each source that a gradient uses). MapLibre GL JS rejects the style without `lineMetrics: true`.
     if (mode === 'main') {
@@ -290,7 +290,10 @@ export default async function linesPatterns({page, mode}) {
     // #3580: the same for a hillshade and a color-relief layer, which draw half-black on white over a flat elevation tile
     // (terrarium, elevation 0). Before the fix SwiftShader (CI, or SWIFTSHADER=1 on macOS) gave 13 to 32 holes in each view;
     // the GPU of a Mac gives 0 or 1, so the check shows the fault only in software GL.
-    if (mode === 'main') {
+    // (The tile workers decode elevation tiles with OffscreenCanvas; WebKit on Windows has none, #2875.)
+    const demEdgeName = '[main] compat: on a pitched map each pixel at the edge of two hillshade or color-relief tiles is drawn once, with no hole and no pixel drawn twice (#3580)';
+    if (mode === 'main' && !decodes) skip(demEdgeName, 'no OffscreenCanvas in workers');
+    else if (mode === 'main') {
         const pg = await browser.newPage({viewport: {width: 600, height: 400}, deviceScaleFactor: 2});
         await pg.goto(page.url());
         const r = await pg.evaluate(async () => {
@@ -326,7 +329,7 @@ export default async function linesPatterns({page, mode}) {
             return out;
         });
         await pg.close();
-        check('[main] compat: on a pitched map each pixel at the edge of two hillshade or color-relief tiles is drawn once, with no hole and no pixel drawn twice (#3580)',
+        check(demEdgeName,
             r.length === 10 && r.every(v => v.w === 1200 && v.inside > 100000 && !v.holes && !v.twice), JSON.stringify(r));
     }
     // #1450: a removed image source frees its picture and its texture. The probe counts live textures that hold a 3x5

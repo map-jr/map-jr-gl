@@ -93,11 +93,13 @@ export default async function workerFallback({page, mode, workerCan}) {
     }
     // A worker that cannot make a WebGL2 context: the map goes to the main thread, `load` and `idle` fire, and what the
     // page sent before the fall back (the rules for requests, a change of the style) is not lost.
+    // (The workers of these checks change OffscreenCanvas only where it exists: a worker without it, as in WebKit on
+    // Windows, has no WebGL anyway, and the patch threw a ReferenceError that the page reported; #2875.)
     if (mode === 'worker') {
         const fell = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const seen = [], asked = [], warnings = [], warn = console.warn;
             console.warn = (...a) => warnings.push(a.join(' ')); // (with the default renderer 'auto' the map does not warn; #792)
@@ -121,7 +123,7 @@ export default async function workerFallback({page, mode, workerCan}) {
     if (mode === 'worker') {
         const data = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
             const m = new mod.Map({container: el, attributionControl: false, center: [0, 0], zoom: 2, createWorker: () => new Worker(url),
@@ -143,7 +145,7 @@ export default async function workerFallback({page, mode, workerCan}) {
         const same = {};
         for (const kind of ['main', 'fallback']) same[kind] = await page.evaluate(async kind => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:600px;height:400px;z-index:1000'}));
             const wait = ms => new Promise(r => setTimeout(r, ms)), errors = [], idles = [];
@@ -174,7 +176,7 @@ export default async function workerFallback({page, mode, workerCan}) {
         // Two maps that fall back and share one style object, with a GeoJSON source that fails: each fires its own one error.
         const pair = await page.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const style = {version: 8, sources: {bad: {type: 'geojson', data: '/no-such-shared.geojson'}}, layers: [{id: 'b', type: 'background', paint: {'background-color': '#ccc'}}]};
             const maps = [0, 1].map(() => {
@@ -203,7 +205,7 @@ export default async function workerFallback({page, mode, workerCan}) {
         const late = await slow.evaluate(async () => {
             const mod = await import('/dist/map-jr-gl-maplibre-compat.js');
             const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'}));
-            const code = `const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
+            const code = `if (self.OffscreenCanvas) { const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; } importScripts(${JSON.stringify(location.origin + '/dist/map-jr-gl-worker.js')});`;
             const url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
             const seen = [], warnings = [], warn = console.warn;
             console.warn = (...a) => warnings.push(a.join(' '));

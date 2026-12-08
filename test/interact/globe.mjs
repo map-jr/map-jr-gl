@@ -4,7 +4,7 @@ import {browser, origin, check} from './setup.mjs';
 import {browserName} from '../launch.mjs';
 import {readFileSync} from 'node:fs';
 
-export default async function globe({page, mode}) {
+export default async function globe({page, mode, workerCan}) {
     // The globe (#463): a map with the projection globe draws a sphere (the corners of the canvas stay empty), places
     // a point where `project` says, turns under a drag as in MapLibre GL JS, and turns into Mercator at zoom 12.
     // A second map on the page with Mercator is not affected.
@@ -542,10 +542,13 @@ export default async function globe({page, mode}) {
                 return out;
             }, [mode, mollweide, handler]).catch(e => ({error: String(e)}));
             await own.close();
-            const moved = (name, why) => flat.moves?.some(([n, renderer, dx]) => n === name && renderer === 'main' && Math.abs(dx) < 0.01) && (mode === 'main' || said.some(t => t.includes('E798') && t.includes(name) && t.includes(why)));
+            // (A browser that cannot render in a worker draws the map of the worker mode on the main thread from the start,
+            // so no map moves there and none writes E798; #2875.)
+            const drawsIn = workerCan ? mode : 'main';
+            const moved = (name, why) => flat.moves?.some(([n, renderer, dx]) => n === name && renderer === 'main' && Math.abs(dx) < 0.01) && (drawsIn === 'main' || said.some(t => t.includes('E798') && t.includes(name) && t.includes(why)));
             check(`[${mode}] addProjection without a tile grid: Mollweide renders in the ${mode} mode, draws its outline and a circle where project puts it, project gives the point of forward and unproject takes it back, also after setProjection in the compat entry (#2825)`,
-                flat.renderer === mode && flat.inside?.every(v => v) && flat.outside?.every(v => !v) && flat.project.every(v => Math.abs(v) < 0.01) && flat.circle[0] && flat.circle.slice(1).every(v => v) && flat.back.flat().every(v => Math.abs(v) < 0.001)
-                && flat.compat?.renderer === mode && JSON.stringify(flat.compat.events) === JSON.stringify([fixture.MOLLWEIDE.name]) && Math.abs(flat.compat.project) < 0.01, JSON.stringify({flat, said}));
+                flat.renderer === drawsIn && flat.inside?.every(v => v) && flat.outside?.every(v => !v) && flat.project.every(v => Math.abs(v) < 0.01) && flat.circle[0] && flat.circle.slice(1).every(v => v) && flat.back.flat().every(v => Math.abs(v) < 0.001)
+                && flat.compat?.renderer === drawsIn && JSON.stringify(flat.compat.events) === JSON.stringify([fixture.MOLLWEIDE.name]) && Math.abs(flat.compat.project) < 0.01, JSON.stringify({flat, said}));
             check(`[${mode}] addProjection without a tile grid: a projection without definition, or one that the handler refuses, moves a map in a worker to the main thread with E798 (#2825)`,
                 moved('custom:no-definition', 'has no') && moved('custom:refused', 'unknown definition +proj=refused'), JSON.stringify({moves: flat.moves, said}));
             check(`[${mode}] addProjection without a tile grid: GLSL that does not compile writes E42825 once with the log of the compiler of the map, and the map draws Mercator (#2825)`,
