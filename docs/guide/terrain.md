@@ -491,8 +491,9 @@ to the zoom level of the next entry. In the example, zoom 12 and zoom 13 have a 
 every 500 feet. Below the lowest zoom level of `thresholds`, the source has no lines.
 
 A contour tile has no lines when they would be too dense, and the map warns one time for each source id on the page.
-This usually means that the `encoding` of the `raster-dem` source is wrong, for example `terrarium` tiles read as
-`mapbox`. It can also mean that the interval is too small for the zoom level, for example a line every 10 feet at zoom
+The limit is 1,000,000 crossings of the cells of the tile's grid, which has at most 256 cells a side.
+A tile that reaches it usually comes from a `raster-dem` source with a wrong `encoding`, for example `terrarium` tiles read as
+`mapbox`. It can also have an interval that is too small for the zoom level, for example a line every 10 feet at zoom
 11 in high mountains.
 
 Each line has the property `ele`, its height, and the property `level`, which is 1 for a major line and 0 for

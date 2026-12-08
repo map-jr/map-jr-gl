@@ -130,8 +130,9 @@ The map draws on the main thread when the worker file is not at its URL, when a 
 allow workers, or when the browser cannot draw WebGL2 in a worker. It then loads the renderer as one more file and
 writes a warning to the console that says what to change.
 
-On a slow network, a worker has up to 30 s to download its file and start. After that, the map draws on the main
-thread.
+A worker that starts from a blob has 8 s after its file has arrived. When it fails, the worker starts from the URL of
+the file and has 30 s to download the file and start. On a slow network, the map draws on the main thread when these
+30 s pass.
 
 With `renderer: 'auto'`, a browser that cannot draw WebGL2 in a worker gets no warning.
 [Browser support](browser-support.md#what-each-renderer-needs) lists what each renderer needs.
@@ -497,7 +498,10 @@ The development server of Vite takes the development build, and `vite build` tak
 takes it with `--conditions=development`.
 
 Warnings about what happens at run time are in both builds, such as a failed request, a style that cannot load, a
-layer type that the library does not draw, or a worker file of another version.
+layer type that the library does not draw, or a worker file of another version. A few warnings for a mistake of
+configuration or for a call with no effect are in the development build only, for example a `maxPitch` above 180, a
+`pixelRatio` that is not a number above 0, `configure({tileWorkers})` after the tile workers exist, and
+`addProtocol('pmtiles')`. [Messages](../reference/messages.md) tags each of them `Development build only`.
 
 ## See also
 
