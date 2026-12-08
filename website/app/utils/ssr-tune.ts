@@ -298,7 +298,7 @@ export function toCode(value: unknown, indent = ''): string {
     return String(value);
 }
 
-export type CodeOptions = {embed?: boolean; style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change> | false; detail?: DetailLevel; scheme?: 'light' | 'dark'; flat?: boolean};
+export type CodeOptions = {embed?: boolean; style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; precision?: number; overrides: Record<string, Change> | false; detail?: DetailLevel; scheme?: 'light' | 'dark'; flat?: boolean};
 
 const round = (value: number, places: number) => Number(value.toFixed(places));
 
@@ -356,6 +356,7 @@ export function codeOf(form: 'vue' | 'server', options: CodeOptions): string {
     const lines = (fields: string[]) => fields.map(field => `  ${field},`).join('\n');
     const ssr = [`width: ${options.width}`, `height: ${options.height}`];
     if (options.tileZoomOffset) ssr.push(`tileZoomOffset: ${options.tileZoomOffset}`);
+    if (options.precision !== undefined && options.precision !== 1) ssr.push(`precision: ${options.precision}`);
     if (options.embed) ssr.push('inlineImages: true');
     if (options.flat && form === 'vue') ssr.push('terrain: null');
     const dark = options.scheme === 'dark';
@@ -469,6 +470,18 @@ export function suggestedLevel(sizes: (number | undefined)[], lightest: DetailLe
 
 /** The values of `tileZoomOffset` that the page offers: the zoom levels below the zoom of the render. */
 export const tileOffsets = [0, 1, 2, 3] as const;
+
+/**
+ * The values of `precision` that the page offers, in pixels of the render. 1 is the default of a first view; 0.5 suits an
+ * element twice as large as the render, and 2 and 3 give shorter numbers and coarser outlines.
+ */
+export const precisionSteps = [0.5, 1, 2, 3] as const;
+
+/** The `precision` of a value of the address, or 1 (the default of a first view) when it is not one of `precisionSteps`. */
+export function precisionOf(value: string | null): number {
+    const step = Number(value);
+    return value !== null && (precisionSteps as readonly number[]).includes(step) ? step : 1;
+}
 
 /**
  * The `tileZoomOffset` that the page suggests from the size of the first view at each offset (gzip, in the order of
