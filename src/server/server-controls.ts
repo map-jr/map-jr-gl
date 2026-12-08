@@ -13,6 +13,8 @@ import {EARTH_CIRCUMFERENCE} from '../geo/geo.ts';
 export interface FirstViewControls {
     controls: readonly ControlSpec[];
     lat: number; zoom: number; bearing: number;
+    /** The pitch and the roll of the view in degrees: the compass shows them as the live control does (`visualizePitch`, `visualizeRoll`). */
+    pitch?: number; roll?: number;
     colorScheme: ColorScheme;
     locale?: Record<string, string> | null;
     nonce?: string | null;
@@ -43,13 +45,13 @@ const CORNERS: ControlPosition[] = ['top-left', 'top-right', 'bottom-left', 'bot
 const UNITS: Record<string, string> = {Meters: 'm', Kilometers: 'km', Feet: 'ft', Miles: 'mi', NauticalMiles: 'nm'};
 
 /** The compass of the main API (`NavigationControl`: a dial with ticks), with the letter of the direction that the view faces. */
-function compass(bearing: number): string {
+function compass(bearing: number, turn: string): string {
     let ticks = '', light = '';
     for (let a = 30; a < 360; a += 30) {
         const s = Math.sin(a * Math.PI / 180), c = -Math.cos(a * Math.PI / 180), major = !(a % 90), r = major ? 6.6 : 8, at = (k: number) => `${+(12 + s * k).toFixed(2)} ${+(12 + c * k).toFixed(2)}`;
         if (major) ticks += `M${at(r)}L${at(10.4)}`; else light += `M${at(r)}L${at(10.4)}`;
     }
-    return `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><g class="map-jr-ssr-g map-jr-ssr-r${name(bearing)}"><path d="${light}" stroke-width="1.1" opacity=".45"/><path d="${ticks}" stroke-width="1.2"/><path d="M12 .9l1.9 4.3h-3.8z" stroke="none"/></g><text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-size="10" font-weight="600" font-family="system-ui,sans-serif" stroke="none">${'NESW'[Math.round((bearing + 360) / 90) % 4]}</text></svg>`;
+    return `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><g class="map-jr-ssr-g map-jr-ssr-r${turn}"><path d="${light}" stroke-width="1.1" opacity=".45"/><path d="${ticks}" stroke-width="1.2"/><path d="M12 .9l1.9 4.3h-3.8z" stroke="none"/></g><text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-size="10" font-weight="600" font-family="system-ui,sans-serif" stroke="none">${'NESW'[Math.round((bearing + 360) / 90) % 4]}</text></svg>`;
 }
 
 /** A name made from a text (FNV-1a in base 36): two maps on one page share an attribute named this way only when their texts are equal. */
@@ -119,8 +121,6 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
     const corners: Record<string, string[]> = {};
     const maxZoom = o.maxZoom ?? 22, minZoom = o.minZoom ?? -2;
     const view = Number.isFinite(o.bearing) ? o.bearing : 0;
-    // (The same transform as the map gives the dial, also at bearing 0: it changes how the browser draws the ticks.)
-    rule(`.map-jr-ssr-r${name(view)}{transform:rotateX(0deg) rotate(${-view || 0}deg)}`);
     for (const spec of o.controls) {
         // (The key of a control is its function name and its options as JSON: see control-specs.ts. A control from `custom()` has no static markup.)
         if (typeof spec?.key !== 'string') { console.warn('[map-jr-gl] E3241 first view: an item of "controls" has no "key", so the first view leaves it out. Build each item with a function such as navigation() or custom().'); continue; }
@@ -133,7 +133,13 @@ export function controlsParts(o: FirstViewControls): {css: string; markup: strin
             if (options.showZoom !== false) html += group(
                 button('zoom-in', ui('NavigationControl.ZoomIn', 'Zoom in'), ICONS['zoom-in'], o.zoom >= maxZoom ? ' disabled' : '') +
                 button('zoom-out', ui('NavigationControl.ZoomOut', 'Zoom out'), ICONS['zoom-out'], o.zoom <= minZoom ? ' disabled' : ''));
-            if (options.showCompass !== false) html += group(button('compass', ui('NavigationControl.ResetBearing', 'Reset bearing to north'), compass(view)));
+            if (options.showCompass !== false) {
+                // (The same transform as the live control gives the dial (`NavigationControl`), also at bearing 0: it changes how the browser draws the ticks.)
+                const roll = options.visualizeRoll !== false && o.roll || 0, pitch = options.visualizePitch ? o.pitch || 0 : 0;
+                const turn = pitch && roll ? `rotate(${-roll}deg) rotateX(${pitch}deg) rotate(${-view}deg)` : `rotateX(${pitch}deg) rotate(${-view - roll || 0}deg)`, key = name(pitch || roll ? turn : view);
+                rule(`.map-jr-ssr-r${key}{transform:${turn}}`);
+                html += group(button('compass', ui('NavigationControl.ResetBearing', 'Reset bearing to north'), compass(view, key)));
+            }
             html = `<div class="${cls('ctrl')} map-jr-ssr-nav">${html}</div>`;
         } else if (m[1] === 'scale') {
             // The bar, as ScaleControl computes it: the largest 1, 2, 3 or 5 times a power of ten that fits in `maxWidth`.

@@ -172,6 +172,14 @@ test('the raster cells on 3D terrain are triangles that meet without a gap', asy
     assert.match((await renderToSVG({...view, style: gray, fetch: demFetch})).svg, /<g filter="url\(#f\d+\)"><g transform="matrix\([^)]*\)" clip-path="url\(#t[01]\)">/);
 });
 
+test('on 3D terrain the SVG has only the clip paths that a cell uses (#3672)', async () => {
+    const clips = (svg: string) => [...svg.matchAll(/<clipPath id="(t\d+)"/g)].map(m => m[1]).filter(id => !svg.includes(`url(#${id})`));
+    const plain = {...style, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#abcdef'}}]};
+    const bare = (await renderToSVG({...view, style: plain, fetch: demFetch})).svg;
+    assert.doesNotMatch(bare, /<clipPath id="t/);
+    assert.deepEqual(clips((await renderToSVG({...view, style: imagery, fetch: demFetch})).svg), []);
+});
+
 test('an image source on 3D terrain whose corners have different heights is drawn in cells on the ground, without E2434 (#3608)', async () => {
     // The first corner of the image is at the top of the mountain (600 m) and the others are near sea level. Without pitch the
     // corners are then not a parallelogram on the screen: the first is about 24 px farther from the center than on flat ground.

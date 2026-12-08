@@ -298,7 +298,7 @@ export function toCode(value: unknown, indent = ''): string {
     return String(value);
 }
 
-export type CodeOptions = {embed?: boolean; style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; overrides: Record<string, Change> | false; detail?: DetailLevel; scheme?: 'light' | 'dark'; flat?: boolean};
+export type CodeOptions = {embed?: boolean; style: string; center: [number, number]; zoom: number; width: number; height: number; tileZoomOffset: number; precision?: number; overrides: Record<string, Change> | false; detail?: DetailLevel; scheme?: 'light' | 'dark'; flat?: boolean};
 
 const round = (value: number, places: number) => Number(value.toFixed(places));
 
@@ -356,6 +356,7 @@ export function codeOf(form: 'vue' | 'server', options: CodeOptions): string {
     const lines = (fields: string[]) => fields.map(field => `  ${field},`).join('\n');
     const ssr = [`width: ${options.width}`, `height: ${options.height}`];
     if (options.tileZoomOffset) ssr.push(`tileZoomOffset: ${options.tileZoomOffset}`);
+    if (options.precision !== undefined && options.precision !== 1) ssr.push(`precision: ${options.precision}`);
     if (options.embed) ssr.push('inlineImages: true');
     if (options.flat && form === 'vue') ssr.push('terrain: null');
     const dark = options.scheme === 'dark';
@@ -471,6 +472,18 @@ export function suggestedLevel(sizes: (number | undefined)[], lightest: DetailLe
 export const tileOffsets = [0, 1, 2, 3] as const;
 
 /**
+ * The values of `precision` that the page offers, in pixels of the render. 1 is the default of a first view; 0.5 suits an
+ * element twice as large as the render, and 2 and 3 give shorter numbers and coarser outlines.
+ */
+export const precisionSteps = [0.5, 1, 2, 3] as const;
+
+/** The `precision` of a value of the address, or 1 (the default of a first view) when it is not one of `precisionSteps`. */
+export function precisionOf(value: string | null): number {
+    const step = Number(value);
+    return value !== null && (precisionSteps as readonly number[]).includes(step) ? step : 1;
+}
+
+/**
  * The `tileZoomOffset` that the page suggests from the size of the first view at each offset (gzip, in the order of
  * `tileOffsets`): 1 when it saves at least 10% of the size at 0, else 0. The page suggests no more than 1: with tiles of
  * two levels lower, a view loses most of its labels and the shape of coasts and islands (Liberty at the Stockholm
@@ -480,6 +493,21 @@ export function suggestedOffset(sizes: (number | undefined)[]): number | undefin
     const [first, second] = sizes;
     if (!first || second === undefined) return undefined;
     return (first - second) / first >= 0.1 ? 1 : 0;
+}
+
+/**
+ * The `precision` that the page suggests from the size of the first view at each step of `precisionSteps` (gzip): 2 for a
+ * stage of at least 1,000,000 pixels (1440 by 900) when it saves at least 10% of the size at the step in use, else
+ * `undefined`. A step of 2 moves a point by 1 px at most and is not seen on a large stage; on a small one it is, so the
+ * page suggests none there. The page never suggests 3. Measured with the server renderer on 2026-12-08 (Liberty, Bright,
+ * Positron and Elevation Zero at four views): 2 saves 7% to 22% at 800 by 500, 10% to 22% at 1440 by 900 and 11% to 23%
+ * at 2560 by 1600 against 1; 3 saves 12% to 37%, with a grid of 3 px.
+ */
+export function suggestedPrecision(sizes: (number | undefined)[], current: number, width: number, height: number): number | undefined {
+    const now = sizes[precisionSteps.indexOf(current as typeof precisionSteps[number])];
+    const next = sizes[precisionSteps.indexOf(2)];
+    if (current >= 2 || width * height < 1_000_000 || !now || next === undefined) return undefined;
+    return (now - next) / now >= 0.1 ? 2 : undefined;
 }
 
 /** The bytes of a text after gzip, as a server sends it. */
