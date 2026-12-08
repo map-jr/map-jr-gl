@@ -5,7 +5,7 @@
 import {execSync} from 'node:child_process';
 import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {gzipSync} from 'node:zlib';
-import {serverBlock, serverFigures, serverRow, sizesBlock, speedBlock, statusBlock} from './status-tables.mjs';
+import {serverBlock, serverFigures, serverRow, sizesBlock, speedBlock, speedFigures, statusBlock} from './status-tables.mjs';
 import {trackedSummary} from '../test/conformance/render-summary.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
@@ -61,21 +61,7 @@ const tests = {text: 'Tests against MapLibre GL JS', href: 'docs/development.md#
 const speed = (() => {
     const show = file => { try { return execSync(`git show origin/bench-results:${file}`, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1e8}); } catch { return null; } };
     try { execSync('git fetch -q origin +bench-results:refs/remotes/origin/bench-results', {cwd: root, stdio: 'ignore', timeout: 60000}); } catch { /* without a network, the results that are there are used */ }
-    const systems = {darwin: 'macOS', linux: 'Linux', win32: 'Windows'}, browsers = {chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit'}, rows = [];
-    let commit = '', date = '', maplibre = '';
-    for (const os in systems) for (const b in browsers) {
-        const text = show(`${os}-${b}.json`), r = text && JSON.parse(text);
-        // (The page of #29 has one entry for each scenario and library, with the median of each measure as a field.)
-        const at = (scenario, lib) => r?.bench?.find(x => x.scenario === scenario && x.lib === lib);
-        const renderer = r && (at('load', 'worker')?.load ? 'worker' : 'main');
-        const pair = (scenario, field) => { const a = at(scenario, 'maplibre')?.[field], c = renderer && at(scenario, renderer)?.[field]; return a && c ? {maplibre: a, mapJr: c} : null; };
-        const load = pair('load', 'load');
-        if (!load) continue;
-        // (The run names the MapLibre GL JS it measured in `env`, which can differ from the one installed here: #2765.)
-        if (r.date > date) { date = r.date; commit = r.commit; maplibre = /MapLibre GL JS (\S+)/.exec(r.env ?? '')?.[1] ?? ''; }
-        rows.push({system: systems[os], browser: browsers[b], renderer, load, moving: pair('camera', 'panFps'), markers: pair('markers10000', 'panFps')});
-    }
-    return rows.length ? {date, commit, ...maplibre ? {maplibre} : {}, rows} : null;
+    return speedFigures(show);
 })();
 const jsonFile = root + 'docs/status.json', before = existsSync(jsonFile) ? JSON.parse(readFileSync(jsonFile, 'utf8')) : {};
 const figures = withServer({
