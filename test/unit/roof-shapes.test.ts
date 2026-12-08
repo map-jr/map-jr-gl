@@ -95,3 +95,22 @@ test('the slopes carry their normal for the light, and an L-shaped footprint is 
     const l = [0, 0, 400, 0, 400, 100, 100, 100, 100, 300, 0, 300, 0, 0];
     for (const shape of ROOF_SHAPES.slice(1)) assert.ok(Math.abs(area(build(shape, 20, NaN, l)) - 60000) < 1, shape);
 });
+
+test('each shape covers an L-shaped footprint and a footprint with a hole, with no gap and nothing outside', () => {
+    // (L: 400 × 400 with a quarter of 200 × 200 cut away, so 120000. The hole: 400 × 400 with 100 × 100 cut away, so 150000.)
+    const L = [1000, 1000, 1400, 1000, 1400, 1200, 1200, 1200, 1200, 1400, 1000, 1400, 1000, 1000];
+    const holed = [1000, 1000, 1400, 1000, 1400, 1400, 1000, 1400, 1000, 1000, 1150, 1150, 1150, 1250, 1250, 1250, 1250, 1150, 1150, 1150];
+    const inside = (x: number, y: number, rings: number[][]) => rings.reduce((n, r) => { for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > y) !== (r[j + 1] > y) && x < (r[j] - r[i]) * (y - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) n++; return n; }, 0) % 2 === 1;
+    for (const [name, coords, bounds, want, rings] of [['L', L, [0, 7], 120000, [L]], ['hole', holed, [0, 5, 10], 150000, [holed.slice(0, 10), holed.slice(10)]]] as const) {
+        for (const shape of ROOF_SHAPES.slice(1)) {
+            const m = roof(coords, [...bounds], ROOF_SHAPES.indexOf(shape), 50, NaN, 1, 10, (d, h) => earcut(d, h), (f, z, high) => WALL + (high ? 8 : 0) + z)!;
+            assert.ok(Math.abs(area(m) - want) < 1, `${name} ${shape}: the faces cover ${area(m)} of ${want}`);
+            for (let i = 0; i < m.idx.length; i += 3) {
+                const t = [m.idx[i], m.idx[i + 1], m.idx[i + 2]].map(k => m.v.slice(k * 4, k * 4 + 4));
+                if (t[0][3] >= 0 || Math.abs((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])) < 1e-3) continue;
+                const cx = (t[0][0] + t[1][0] + t[2][0]) / 3, cy = (t[0][1] + t[1][1] + t[2][1]) / 3;
+                assert.ok(inside(cx, cy, rings as number[][]), `${name} ${shape}: a face stands outside the footprint at ${cx}, ${cy}`);
+            }
+        }
+    }
+});

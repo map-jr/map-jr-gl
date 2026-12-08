@@ -93,13 +93,18 @@ export function roof(coords: ArrayLike<number>, bounds: number[], shape: number,
     const at = (p: number[], x: number, y: number) => p[0] + p[1] * x + p[2] * y;
     const z = (x: number, y: number) => { let m = Infinity; for (const p of P) m = Math.min(m, at(p, x, y)); return top + Math.max(0, m); };
     const out: RoofMesh = {v: [], idx: []};
-    // Each plane draws the piece of the polygon where it is the lowest: each ring is cut by the half planes where the
-    // plane is below each other plane (Sutherland–Hodgman; the region is convex, so the cut of a ring is one ring).
+    // Each plane draws the piece of the polygon where it is the lowest. The polygon is cut into triangles first, and each
+    // triangle is cut by the half planes where the plane is below each other plane (Sutherland-Hodgman; a triangle and the
+    // region are convex, so the cut is one convex piece, which a fan fills. A cut of a concave ring would not be one ring).
+    const flat = Array.from(coords as ArrayLike<number>).slice(0, bounds[bounds.length - 1] * 2), base = earcut(flat, bounds.slice(1, -1));
     for (const p of P) {
-        const data: number[] = [], holes: number[] = [];
-        for (let r = 0; r + 1 < bounds.length; r++) {
+        const g = Math.hypot(p[1], p[2]) * upm;
+        // The face: a flat roof is -1 (ROOF of tile.ts), and a slope is -2 - (its angle in degrees · 1000 + the
+        // direction of its normal in thousandths of a turn), for the light (see the extrusion program of gl.ts).
+        const face = g < 1e-6 ? -1 : -2 - (Math.round(Math.atan(g) * 180 / Math.PI) * 1000 + Math.round((Math.atan2(-p[2], -p[1]) / (2 * Math.PI) + 1) * 1000) % 1000);
+        for (let t = 0; t < base.length; t += 3) {
             let ring: number[] = [];
-            for (let i = bounds[r]; i < bounds[r + 1]; i++) ring.push(coords[i * 2], coords[i * 2 + 1]);
+            for (let k = 0; k < 3; k++) ring.push(flat[base[t + k] * 2], flat[base[t + k] * 2 + 1]);
             for (const q of P) {
                 if (q === p || ring.length < 6) continue;
                 const d = (x: number, y: number) => at(p, x, y) - at(q, x, y), next: number[] = [];
@@ -111,17 +116,11 @@ export function roof(coords: ArrayLike<number>, bounds: number[], shape: number,
                 }
                 ring = next;
             }
-            if (ring.length < 6) { if (r) continue; break; }
-            if (r) holes.push(data.length / 2);
-            for (const c of ring) data.push(c);
+            if (ring.length < 6) continue;
+            const at0 = out.v.length / 4;
+            for (let i = 0; i < ring.length; i += 2) out.v.push(ring[i], ring[i + 1], z(ring[i], ring[i + 1]), face);
+            for (let i = 2; i < ring.length / 2; i++) out.idx.push(at0, at0 + i - 1, at0 + i);
         }
-        if (!data.length) continue;
-        const first = out.v.length / 4, g = Math.hypot(p[1], p[2]) * upm;
-        // The face: a flat roof is -1 (ROOF of tile.ts), and a slope is -2 - (its angle in degrees · 1000 + the
-        // direction of its normal in thousandths of a turn), for the light (see the extrusion program of gl.ts).
-        const face = g < 1e-6 ? -1 : -2 - (Math.round(Math.atan(g) * 180 / Math.PI) * 1000 + Math.round((Math.atan2(-p[2], -p[1]) / (2 * Math.PI) + 1) * 1000) % 1000);
-        for (let i = 0; i < data.length; i += 2) out.v.push(data[i], data[i + 1], z(data[i], data[i + 1]), face);
-        for (const t of earcut(data, holes)) out.idx.push(first + t);
     }
     // The gable walls: on each side of each ring, the wall from the top of the walls up to the roof, in a piece for each
     // plane of the roof along the side.
