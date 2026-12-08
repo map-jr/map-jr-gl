@@ -41,7 +41,7 @@ async function read(event) {
 </script>
 
 <template>
-  <MapJr ref="map" :map-style="style" v-bind="additions" :initial-view="{center: MATTERHORN, zoom: 12.4, pitch: 60, bearing: 25}" @click="read" />
+  <MapJr ref="map" :map-style="style" v-bind="additions" :initial-view="{center: MATTERHORN, zoom: 12.4, pitch: 60, bearing: 25}" :attribution="{compact: true}" @click="read" />
   <p>{{ height === null ? 'Click the map to read the elevation' : `${height.toFixed(0)} m above sea level` }}</p>
   <button @click="unit = unit === 'ft' ? 'm' : 'ft'">Contours in {{ unit === 'ft' ? 'meters' : 'feet' }}</button>
   <button @click="terrain = !terrain">{{ terrain ? 'Flat map' : '3D terrain' }}</button>

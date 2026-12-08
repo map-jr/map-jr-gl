@@ -11,22 +11,33 @@
 // module script. The build loads it with `?mount` as its markup and its script as a function (the same plugin), and
 // the harness puts the element into the container, the other elements after it, and then runs the script. A Svelte
 // form (examples/<id>.svelte) is compiled by the plugin `svelteExamples` of scripts/examples-plugins.mjs, which also gives it
-// examples/harness/svelte.js as `@map-jr/map-jr-gl/svelte`, so that the harness gets the map that the action makes.
+// examples/harness/svelte.js as `@map-jr/map-jr-gl/svelte`, so that the harness gets the map that the action makes. A Vue
+// form (examples/<id>.vue) is compiled by the plugin `vueReactExamples` of the same file and a React form (examples/<id>.jsx)
+// by Vite. Both get a wrapper of `MapJr` (examples/harness/vue.js, react.js) that gives the harness the map that it makes,
+// and the harness mounts them with the application of their framework. A Nuxt form needs a Nuxt app and does not run here.
 import {mount as mountSvelte, flushSync} from 'svelte';
+import {createApp} from 'vue';
+import {createElement} from 'react';
+import {createRoot} from 'react-dom/client';
+import {flushSync as flushReact} from 'react-dom';
 import {made} from './svelte.js';
+import {nextMap as nextVueMap} from './vue.js';
+import {nextMap as nextReactMap} from './react.js';
 
-const modules = import.meta.glob(['../*.js', '../*.svelte', '../*.html', '!../run.html'], {query: '?mount'});
+const modules = import.meta.glob(['../*.js', '../*.svelte', '../*.html', '../*.vue', '../*.jsx', '!../run.html', '!../*.nuxt.vue'], {query: '?mount'});
 
 /** The forms of an example: the name in the address, the label, and the ending of the file (examples/<id><ending>). */
 export const FORMS = [['core', 'Map Jr', '.js'], ['compat', 'MapLibre', '.compat.js'], ['vue', 'Vue', '.vue'], ['nuxt', 'Nuxt', '.nuxt.vue'], ['react', 'React', '.jsx'], ['svelte', 'Svelte', '.svelte'], ['element', '<map-jr>', '.html']];
 
 // How each form that runs is mounted: `(module, stage) => map`, where `module` is the imported file of the form. A form
-// with no entry here is shown as text only: the Vue, Nuxt and React forms need an application of their framework.
+// with no entry here does not run: the Nuxt form needs a Nuxt app (examples/<id>.nuxt.vue is checked by test/examples.mjs only).
 const runners = {
     core: (module, stage) => runPageScript(module.default, stage),
     compat: (module, stage) => runPageScript(module.default, stage),
     svelte: (module, stage) => runSvelte(module.default, stage),
     element: (module, stage) => runElementPage(module.default, stage),
+    vue: (module, stage) => runApplication(stage, host => { createApp(module.default).mount(host); }, nextVueMap),
+    react: (module, stage) => runApplication(stage, host => { flushReact(() => createRoot(host).render(createElement(module.default))); }, nextReactMap),
 };
 
 /**
@@ -72,6 +83,25 @@ function runSvelte(Component, stage) {
     return map;
 }
 
+/**
+ * Runs a Vue or React form: `start(host)` mounts the component into `stage`, so that the map has its size when it
+ * starts, as the map of a plain form has. The first element, which is the one of `MapJr`, stays in `stage` and fills
+ * it. The nodes after it (the <p> and the buttons of the example) move to directly after `stage`, where the other forms
+ * have them. `nextMap()` (examples/harness/vue.js and react.js) resolves with the map.
+ */
+function runApplication(stage, start, nextMap) {
+    const map = nextMap();
+    start(stage);
+    const element = stage.firstElementChild;
+    if (!element) throw new Error('[map-jr-gl] examples: the form made no element.');
+    // (`flow-root`: a <p> of the example inside the map element, with the margin of a <p>, would move the whole element.)
+    Object.assign(element.style, {height: '100%', display: 'flow-root'});
+    let rest = [];
+    for (let node = element.nextSibling; node; node = node.nextSibling) rest.push(node);
+    stage.after(...rest);
+    return map;
+}
+
 /** Whether the harness can run this form. */
 export const runs = form => Object.hasOwn(runners, form);
 
@@ -95,8 +125,8 @@ export async function mount(id, form, {stage, actions, readout}) {
         const next = node.nextSibling;
         if (node.nodeName === 'P' && readout) { node.classList.add(...readout.classList); readout.replaceWith(node); readout = null; }
         else if (node.nodeName === 'BUTTON') actions.append(node);
-        // (A Svelte form also leaves comments and spaces there.)
-        else if (node.nodeType !== Node.ELEMENT_NODE && !node.textContent.trim()) { /* left where it is */ }
+        // (A Svelte, Vue or React form also leaves comments and spaces there.)
+        else if (node.nodeType === Node.COMMENT_NODE || (node.nodeType !== Node.ELEMENT_NODE && !node.textContent.trim())) { /* left where it is */ }
         else throw new Error(`[map-jr-gl] examples: the example "${id}" puts a <${node.nodeName.toLowerCase()}> after its container. Put one <p> for a line of text and <button> elements there.`);
         node = next;
     }
