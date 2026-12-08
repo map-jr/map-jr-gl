@@ -404,7 +404,11 @@ let warnedProjection = false, warnedExtrusion = false;
 const GLYPH_FILES_RENDER = 32, GLYPH_BYTES = 1 << 20;
 // The kana and the ideographs (#3674), and the median middle of their ink in the glyph files of Noto Sans CJK, in pixels at 24 px
 // (`top` minus half the height: -19 in each file of "NotoCJK" of the render tests of MapLibre GL JS, from 3000-30FF to 8F00-8FFF).
-const KANA_IDEOGRAPH = /[\u3041-\u30FA\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/, NOTO_MIDDLE = -19;
+const KANA_IDEOGRAPH = /[\u3041-\u30FA\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/, NOTO_MIDDLE = -19,
+    // A horizontal CJK glyph of the browser sits on the baseline of the SVG text, and its ink is where that of a glyph file with the
+    // middle -18 is (#3762, measured in the render tests: the files of "NotoCJK" (-19) are 1 px too high at 24 px, and those of
+    // "Arial Unicode MS" (-17) 1 px too low; -18 scores better than -19 and -17 in each fixture of horizontal CJK that moves).
+    LINE_MIDDLE = -18;
 // The hosts of glyph files that warned E3689, each once per process (at most 100), and no state of a map.
 const warnedGlyphs = new Set<string>();
 // The options that warned E3184, each once per process (no state of a map).
@@ -1115,10 +1119,11 @@ class NotingShaper extends EstimateShaper {
      * ideographs of Noto Sans CJK (NOTO_MIDDLE) to that of the file's font. This holds for every upright character of the
      * file, punctuation included: the map places each glyph by its own `top`, and the font places its punctuation with its
      * ideographs ("。" of "Arial Unicode MS" sits 2 px higher than in Noto Sans CJK at 24 px, as its kana do).
+     * A CJK character of a horizontal line moves by the distance from LINE_MIDDLE instead (#3762).
      */
     drop(ch: string, font: string) {
         const middle = UPRIGHT.test(ch) ? this.middles.get(splitFontKey(font)[2]!) : undefined;
-        return middle === undefined ? 0 : NOTO_MIDDLE - middle;
+        return middle === undefined ? 0 : (this.upright ? NOTO_MIDDLE : LINE_MIDDLE) - middle;
     }
     exact(ch: string, font: string) {
         const code = ch.codePointAt(0)!, stack = splitFontKey(font)[2], key = stack + '|' + (code >> 8);
