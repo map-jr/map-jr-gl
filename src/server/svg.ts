@@ -973,7 +973,21 @@ export function svgParts(s: SVGScene): SVGParts {
                 const nx = Math.min(64, Math.ceil(Math.hypot(ux, uy) * 16)) || 1, ny = Math.min(64, Math.ceil(Math.hypot(vx, vy) * 16)) || 1, id = 'r' + defs.length;
                 defs.push(`<image id="${id}" href="${escapeXML(pic.href)}" width="${nx}" height="${ny}" preserveAspectRatio="none"${pixelated}/>`);
                 const at = (i: number, j: number) => onGlobe(tr, {z: 0, x: 0, y: 0, w: 0} as TileID, (x + ux * i / nx + vx * j / ny) * EXTENT, (y + uy * i / nx + vy * j / ny) * EXTENT, H);
-                for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) cell(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), `<use href="#${id}" x="${-i}" y="${-j}"/>`);
+                // A cell that reaches past the near plane, or whose middle and the middles of its sides are more than `FIT` px from where
+                // its two triangles put them, is cut in four until it fits or is 8 px across or 1/2048 of a cell, at most 1024 times (#3697).
+                // (A part draws the image at the scale `1 / f`, so its place in the image has 5 decimals.)
+                let left = 1024;
+                const part = (i: number, j: number, f: number): void => {
+                    const q = [at(i, j), at(i + f, j), at(i, j + f), at(i + f, j + f)];
+                    if (off(q)) return;
+                    const big = f > 1 / 2048 && left > 0 && Math.max(Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]), Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) >= 8;
+                    if (big && (Math.min(...q.map(e => e[2])) < near || [[0.5, 0], [0, 0.5], [0.5, 0.5], [1, 0.5], [0.5, 1]].some(([a, b]) => {
+                        const e = at(i + a * f, j + b * f), [o, x, y, g, h] = a + b <= 1 ? [q[0], q[1], q[2], a, b] : [q[3], q[2], q[1], 1 - a, 1 - b];
+                        return e[2] >= near && Math.hypot(o[0] + (x[0] - o[0]) * g + (y[0] - o[0]) * h - e[0], o[1] + (x[1] - o[1]) * g + (y[1] - o[1]) * h - e[1]) > FIT;
+                    })) && left--) for (let k = 0; k < 4; k++) part(i + (k & 1) * f / 2, j + (k >> 1) * f / 2, f / 2);
+                    else cell(q[0], q[1], q[2], q[3], `<use href="#${id}"${f < 1 ? ` transform="scale(${1 / f})"` : ''} x="${+(-i).toFixed(5)}" y="${+(-j).toFixed(5)}"/>`);
+                };
+                for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) part(i, j, 1);
             } else {
                 // On 3D terrain and with pitch the image is drawn as a raster source of 512 px would be (#3608): each tile of the view
                 // (`tiles`, less detailed far from the camera) has 8 by 8 cells, as a raster tile on 3D terrain, and each cell that

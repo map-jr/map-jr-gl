@@ -67,3 +67,17 @@ test('svg: a part of a raster cell at the near plane draws the image of its tile
         assert.ok(most <= 1.001, `${terrain ? 'terrain' : 'flat'} zoom ${zoom}: a part draws its tile at ${(most * 16384).toFixed(0)} times its size`);
     }
 });
+
+// On the globe, an image source of 6 degrees left out its cells that reached past the near plane, so the lower half of a tilted
+// view at zoom 10 showed none of the image (measured: 0% from pitch 20; #3697). Those cells are now cut in four, as a raster tile's are.
+test('svg: on the globe, the cells of an image source that reach past the near plane are cut and drawn (#3697)', async () => {
+    const coordinates = [[4.2, 49], [10.2, 49], [10.2, 43], [4.2, 43]];
+    const style = {version: 8, projection: {type: 'globe'}, sources: {i: {type: 'image', url: 'https://i.test/photo.png', coordinates}},
+        layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 'i', type: 'raster', source: 'i'}]};
+    for (const pitch of [20, 45]) {
+        const w = 300, h = 200, px = (await renderToImage({center: [7.2, 46], zoom: 10, pitch, bearing: 15, width: w, height: h, style, fetch, format: 'png', rasteriser: raw} as any)).image;
+        let lower = 0;
+        for (let i = w * h / 2; i < w * h; i++) if (px[i * 4] > 200 && px[i * 4 + 1] < 40) lower++;
+        assert.ok(lower / (w * h / 2) > 0.99, `pitch ${pitch}: ${(lower / (w * h / 2) * 100).toFixed(1)}% of the lower half shows the image`);
+    }
+});
