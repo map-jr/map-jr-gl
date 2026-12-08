@@ -1,7 +1,8 @@
 // The checks of the camera of the compat Map: maxBounds, fitBounds, calculateCameraOptions…, constraints,
 // coveringTiles, zoomIn, bearingSnap, zoomSnap, inertia, eventData. test/interact.mjs runs them in each renderer,
 // on the page of the demo (see docs/development.md).
-import {check} from './setup.mjs';
+import {check, skip} from './setup.mjs';
+import {workerRenders, noWorkerRender} from '../launch.mjs';
 import {solidPNG} from '../png.mjs';
 
 export default async function compatCamera({page, mode}) {
@@ -353,6 +354,27 @@ export default async function compatCamera({page, mode}) {
         });
         check('[main] maplibre-compat: setTransformConstrain on a map that draws in a worker warns once and fires no error (#1020)',
             w1020.warnings.length === 1 && w1020.warnings[0].includes("renderer: 'main'") && !w1020.errors.length && w1020.zoom === 2, JSON.stringify(w1020));
+        // A worker map that fell back to the main thread (E798; NO_WORKER_WEBGL=1) takes the function, as a main map does (#3807).
+        if (await workerRenders(page)) skip('[main] maplibre-compat: setTransformConstrain on a worker map that fell back to the main thread limits the camera (#3807)', noWorkerRender);
+        else {
+            const f3807 = await page.evaluate(async () => {
+                const compat = await import('/dist/map-jr-gl-maplibre-compat.dev.js');
+                const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;left:0;top:0;width:300px;height:200px'}));
+                const m = new compat.Map({container: el, renderer: 'worker', style: {version: 8, sources: {}, layers: [{id: 'bg', type: 'background'}]}, center: [10, 45], zoom: 2, fadeDuration: 0});
+                const warnings = [], warn = console.warn;
+                console.warn = (...a) => { warnings.push(String(a[0])); warn(...a); };
+                await new Promise(r => m.loaded() ? r() : m.once('load', r));
+                m.setTransformConstrain((lngLat, zoom) => ({center: lngLat, zoom: Math.min(zoom, 3)}));
+                m.jumpTo({zoom: 6});
+                await new Promise(r => { m.once('idle', r); setTimeout(r, 5000); });
+                console.warn = warn;
+                const zoom = m.getZoom();
+                m.remove(); el.remove();
+                return {zoom, renderer: m.renderer, warnings: warnings.filter(w => w.includes('E1020'))};
+            });
+            check('[main] maplibre-compat: setTransformConstrain on a worker map that fell back to the main thread limits the camera and does not warn (#3807)',
+                f3807.zoom === 3 && !f3807.warnings.length, JSON.stringify(f3807));
+        }
         // #1050: after a lost WebGL context, the new engine keeps the constrain function and the padding that calls set.
         const l1050 = await page.evaluate(async () => {
             const compat = await import('/dist/map-jr-gl-maplibre-compat.js');

@@ -1,9 +1,9 @@
 // The checks of what the compat entry warns about or refuses (strict), and custom layers. test/interact.mjs runs
 // them in each renderer, on the page of the demo (see docs/development.md).
-import {check} from './setup.mjs';
+import {check, skip} from './setup.mjs';
 import {checkCustomLayers} from '../custom-layers.mjs';
 
-export default async function compatWarnings({page, mode}) {
+export default async function compatWarnings({page, mode, canWorker}) {
     // maplibre-compat does not accept in silence what it cannot do: options with no effect warn, style calls that MapLibre
     // refuses fire `error`, and `strict: true` throws.
     if (mode === 'main') {
@@ -190,7 +190,7 @@ export default async function compatWarnings({page, mode}) {
             !r[3000]?.error && hidden?.[0] > 100 && hidden[1] < 50 && shown?.[1] > 200 && shown[0] < 50, JSON.stringify(r));
     }
     // Custom layers (#45): with renderer: 'main' they draw in their place; with the worker renderer they are an error.
-    if (mode === 'main') await checkCustomLayers(page, check);
+    if (mode === 'main') await checkCustomLayers(page, check, '[main]', {workerCan: canWorker, skip});
     // #1431: on the globe a custom layer draws with the projection data of the globe, as in MapLibre GL JS 6.17, and
     // the map writes no warning; in Mercator it gets the Mercator data again.
     if (mode === 'main') {
