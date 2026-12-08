@@ -752,7 +752,7 @@ export class Map {
         this.lostAt = now;
         if (__DEV__) this.note('decision', drew || worker || !this.retried ? toMain ? 'restart on the main thread' : 'restart with the same renderer' : 'error, no restart');
         if (drew || worker || !this.retried) {
-            if (toMain && !this.partFailed) this.fellBack('the WebGL context was lost');
+            if (toMain && !this.partFailed) this.fellBack(silent ? 'the worker did not draw or answer within 5 seconds' : 'the WebGL context was lost');
             this.partFailed = false;
             this.restart(toMain);
         } else {
