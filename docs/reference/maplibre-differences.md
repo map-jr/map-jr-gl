@@ -708,6 +708,8 @@ The box of the compat popup has the corners, padding, shadow and font of MapLibr
 
   A piece gets a flat cap at half of `fill-extrusion-roof-height`, or a flat roof at the top of the walls when the layer does not set it, if the feature has no id, a neighboring tile is missing or fails to load, the building lies in more than 2 by 2 tiles, or the shape is `dome`.
 
+  `queryRenderedFeatures`, `queryFeatures`, clicks and hovers treat a building with a roof shape as the box of its full `fill-extrusion-height`, as they do without a roof: a point on a sloped roof finds the building, and so does a point in the space above the eaves where the roof is lower than the top of the box. (Measured in Chromium on a gabled roof: the points that find the building are the same with and without the roof shape.)
+
   On the globe, at the zoom levels where the tiles are cut for the sphere, the roofs stay flat, and the development build warns once for each layer. From zoom 12, where the map draws Mercator, the roofs show. The server renderer draws the flat footprint and warns once for the process when a layer has a roof shape other than `flat`.
 
 ## What is not available
