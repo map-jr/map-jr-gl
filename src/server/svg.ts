@@ -474,6 +474,8 @@ export interface SVGScene {
     sky?: Record<string, unknown>;
     /** Sprite sheet for icons; `image` may be a URL or a data URI. */
     sprite?: Sprite | null;
+    /** The pixel ratio of the sheets of `sprite`: 2 for the `@2x` sheets that `highDensity` loads, else 1. */
+    density?: number;
     /** Icons supplied as SVG by name (e.g. generated highway shields); emitted as vector symbols. */
     images?: Map<string, {svg: string; width: number; height: number}>;
     fontFamily: string;
@@ -770,9 +772,9 @@ export function svgParts(s: SVGScene): SVGParts {
             // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327.)
             const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up ? Math.round(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? Math.round(i.y - i.h / 2) + i.h / 2 : i.y;
             // (The map reads single texels only for an image at its own pixel ratio; the SVG is for the density of its sheet,
-            // which is 2 for the @2x sheet of `highDensity`. An upright part of an image at 1 is then cut at whole pixels.)
-            const r = i.rect, si = s.sprite?.icons[i.name], pr = si?.pixelRatio || 1, sheet = s.sprite?.sheets?.[si?.sheet ?? 0] ?? s.sprite;
-            const near = still && !i.custom && !i.color && !!r && pr === (/@2x\.png([?#]|$)/.test(sheet?.image ?? '') ? 2 : 1) && (Math.abs(i.w - r[2] / pr) > 0.01 || Math.abs(i.h - r[3] / pr) > 0.01), rot = turn(x, y, i.angle, i.frame);
+            // which is `density`, 2 for the @2x sheet of `highDensity`. An upright part of an image at 1 is then cut at whole pixels.)
+            const r = i.rect, si = s.sprite?.icons[i.name], pr = si?.pixelRatio || 1;
+            const near = still && !i.custom && !i.color && !!r && pr === (s.density ?? 1) && (Math.abs(i.w - r[2] / pr) > 0.01 || Math.abs(i.h - r[3] / pr) > 0.01), rot = turn(x, y, i.angle, i.frame);
             put(i.name, !i.custom, i.custom ? undefined : i.rect, x, y, i.w, i.h, rot, near ? fx + ' style="image-rendering:pixelated"' : fx, i.gx, i.gy, near && !rot && pr === 1);
         }
 

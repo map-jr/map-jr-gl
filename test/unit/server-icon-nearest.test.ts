@@ -8,10 +8,11 @@ import {renderToSVG} from '../../src/server.ts';
 import {sdfSheetPNG} from '../png.mjs';
 
 const sheet: Uint8Array = sdfSheetPNG();
-const fetchWith = (icons: unknown) => (async (url: string) => String(url).endsWith('sprite.json')
+const fetchWith = (icons: unknown) => (async (url: string) => /sprite(@2x)?\.json$/.test(String(url))
     ? new Response(JSON.stringify(icons))
-    : String(url).endsWith('sprite.png') ? new Response(sheet, {headers: {'content-type': 'image/png'}}) : new Response('', {status: 404})) as unknown as typeof globalThis.fetch;
-const render = (layout: Record<string, unknown>, {pitch = 0, pixelRatio = 1, stretch = false} = {}) => renderToSVG({
+    : /sprite(@2x)?\.png$/.test(String(url)) ? new Response(sheet, {headers: {'content-type': 'image/png'}}) : new Response('', {status: 404})) as unknown as typeof globalThis.fetch;
+const render = (layout: Record<string, unknown>, {pitch = 0, pixelRatio = 1, stretch = false, highDensity = false, inlineImages = false} = {}) => renderToSVG({
+    highDensity, inlineImages,
     center: [0, 0], zoom: 2, pitch, width: 300, height: 100,
     fetch: fetchWith({box: {x: 8, y: 4, width: 16, height: 16, pixelRatio, ...stretch && {stretchX: [[4, 12]], stretchY: [[4, 12]]}}}),
     style: {version: 8, sprite: 'https://example.test/sprite',
@@ -52,4 +53,12 @@ test('an icon that is turned for vertical text is drawn with whole pixels, and w
     const turned = svg.match(/<g transform="rotate\(90 [^"]+"><svg [^>]+><use href="#sprite"([^>]*)\/>/);
     assert.ok(turned, 'the icon of the vertical text is turned');
     assert.equal(turned[1], PIXELATED);
+});
+
+test('the density of the render, not the name of the sheet, decides: an @2x sheet of pixel ratio 2 is read as single texels, inline or linked (#3756)', async () => {
+    for (const inlineImages of [false, true]) {
+        const ps = parts(await render({}, {pixelRatio: 2, highDensity: true, inlineImages}).then(svg => svg.replace(/<use href="#sprite"( width="\d+" height="\d+")?/g, '<use href="#sprite"')));
+        assert.ok(ps.length > 0, 'the icon is drawn');
+        for (const p of ps) assert.equal(p.attrs, PIXELATED, `inlineImages ${inlineImages}: not smoothed`);
+    }
 });
