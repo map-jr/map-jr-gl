@@ -697,10 +697,13 @@ export default async function labelQueries({page, mode}) {
         check('[main] on the globe at pitch 0 an icon that faces the viewer 55 degrees from the center has the size of MapLibre GL JS within 1 pixel, and 40 pixels on Mercator (#2201)',
             globeFacing['ml globe'].every(v => v < 39) && ['main', 'worker', 'overlap'].every(n => globeFacing[n].every((v, i) => Math.abs(v - globeFacing['ml globe'][i]) <= 1))
             && globeFacing.mercator.every((v, i) => v === 40 && globeFacing['ml mercator'][i] === 40), JSON.stringify(globeFacing));
-        // A large icon on the ground far from the center of the globe has each corner where MapLibre GL JS 6.17 projects it:
-        // a red icon of 60 pixels at pitch 40 and one of 100 pixels at pitch 0 have the width and the height of MapLibre's
-        // within 1.5 pixels, with both renderers. (With corners from the frame at the center of the icon, they were 5 to 12
-        // pixels larger, #2297.)
+        // A large icon on the ground far from the center of the globe is drawn on the pixels where MapLibre GL JS 6.17 draws
+        // it: of a red icon of 60 pixels at pitch 40, which the globe shows edge on near the horizon, and one of 100 pixels at
+        // pitch 0, at most a tenth of the pixels that are at least half red in one library are not in the other, with both
+        // renderers. (With corners from the frame at the center of the icon, they were 5 to 12 pixels larger, #2297. With
+        // the quad of the image alone, without MapLibre's border of one pixel, which goes through the sphere too, and with
+        // its texture interpolated on the screen, 55 of 73 and 112 of 337 pixels differed, #2575. The size of the edge-on
+        // icon is no measure: it comes from a few faint pixels at its ends, and it was 2 to 4 pixels off in either direction.)
         const globeBigIcon = await page.evaluate(async () => {
             const out = {};
             for (const [lib, renderer] of [['ml', 'main'], ['mjr', 'main'], ['mjr', 'worker']]) for (const [at, pitch, size] of [[[-60, 20], 40, 60], [[-75, 30], 0, 100]]) {
@@ -716,18 +719,21 @@ export default async function labelQueries({page, mode}) {
                 await new Promise(r => { m.once('idle', r); setTimeout(r, 8000); });
                 const bmp = await createImageBitmap(await new Promise(r => m.getCanvas().toBlob(r))), k = bmp.width / 512, c = (typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(bmp.width, bmp.height) : Object.assign(document.createElement('canvas'), {width: bmp.width, height: bmp.height})).getContext('2d');
                 c.drawImage(bmp, 0, 0);
-                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, box = [Infinity, Infinity, -Infinity, -Infinity];
-                for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
-                    const i = (y * bmp.width + x) * 4;
-                    if (d[i] > 200 && d[i + 1] < 100 && d[i + 2] < 100) box.splice(0, 4, Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1));
-                }
-                out[`${lib} ${renderer} ${at}`] = [(box[2] - box[0]) / k, (box[3] - box[1]) / k];
+                const d = c.getImageData(0, 0, bmp.width, bmp.height).data, shown = [];
+                for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] < 128 && d[i + 2] < 128) shown.push(i / 4);
+                out[`${lib} ${renderer} ${at}`] = shown;
                 m.remove(); el.remove();
             }
-            return out;
+            // (For each icon of map-jr-gl: the pixels of MapLibre's, and those that are in one of the two only.)
+            const diff = {};
+            for (const key of Object.keys(out).filter(key => key.startsWith('mjr'))) {
+                const ml = new Set(out['ml main ' + key.split(' ')[2]]), mjr = new Set(out[key]);
+                diff[key] = [ml.size, [...ml].filter(p => !mjr.has(p)).length + [...mjr].filter(p => !ml.has(p)).length];
+            }
+            return diff;
         });
-        check('[main] on the globe a large icon on the ground far from the center has the width and the height of MapLibre GL JS within 1.5 pixels, with both renderers (#2297)',
-            ['-60,20', '-75,30'].every(at => globeBigIcon['ml main ' + at].every((v, i) => v > 10 && ['main', 'worker'].every(r => Math.abs(v - globeBigIcon[`mjr ${r} ${at}`][i]) <= 1.5))), JSON.stringify(globeBigIcon));
+        check('[main] on the globe a large icon on the ground far from the center is drawn on the pixels of MapLibre GL JS, also edge on, with both renderers (#2297, #2575)',
+            Object.keys(globeBigIcon).length === 4 && Object.values(globeBigIcon).every(([n, off]) => n > 50 && off <= n / 10), JSON.stringify(globeBigIcon));
         // With `text-pitch-alignment: map` the query box of an icon on the ground has its corners where MapLibre GL JS 6.17
         // projects them: the edges of the box of a red icon of 100 pixels (left, up, right and down from its point, where
         // `queryRenderedFeatures` still finds it) are within 1 pixel of MapLibre's, on the globe at pitch 0, 40 and 30 with
