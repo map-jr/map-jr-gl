@@ -44,16 +44,14 @@ The worker renderer draws the map in a worker, and the main-thread renderer draw
 | Main-thread renderer | WebGL2 on the page | The container shows "This browser cannot show the map." (a bar over the first view, when the page has one). |
 | Tile workers | A page that is allowed to start workers | The map builds the tiles on the main thread and writes a warning. |
 | 3D terrain | `OffscreenCanvas` in a worker | The terrain is flat. Elevation queries still return heights. |
-| CSS color names in tile workers, such as `"red"` in a style or in the properties of a feature | `OffscreenCanvas` with a 2d context in a worker | Each tile worker loads the table of the names, `map-jr-gl-worker-colors.js`, before it builds its first tile. The colors are the same. |
+| CSS color names, such as `"red"` in a style or in the properties of a feature | `OffscreenCanvas` with a 2d context in a worker | The tile workers load one more file, `map-jr-gl-worker-colors.js`. The colors are the same. |
 
-The map also changes to the main thread after it started, when the worker loses its WebGL context before its first
-frame, loses it twice in 10 seconds, or draws nothing in the 5 seconds after its start. With `renderer: 'worker'`, it
-then writes a warning, as at the start: see [When a worker cannot start](loading.md#when-a-worker-cannot-start).
+The map also changes to the main thread after it started when the worker renderer fails, for example when it loses
+its WebGL context twice within 10 seconds. See [A lost WebGL context](../reference/events.md#a-lost-webgl-context) for each case.
 
 To read the renderer that the map uses, read `map.state.get().renderer` in `@map-jr/map-jr-gl`, or `map.renderer` in
 `@map-jr/map-jr-gl/maplibre-compat`. The state has the value once the map has loaded, and `undefined` before. The
-compat `map.renderer` is `undefined` until the map has chosen the renderer, which happens after the constructor returns
-and before the map loads.
+compat `map.renderer` is `undefined` directly after `new Map()` returns, and has its value before the map loads.
 
 ```js
 import {createMap} from '@map-jr/map-jr-gl';
@@ -71,10 +69,10 @@ map.state.subscribe(
 
 ## Browsers that the tests run in
 
-After each change, the workflow [Browsers](https://github.com/map-jr/map-jr-gl/tree/bench-results) runs the
-behavior tests and the benchmark page in the builds of Chromium, Firefox and WebKit that Playwright ships, on
-virtual machines. The machines for Linux and Windows draw WebGL in software. The branch lists the result of each
-test.
+The tests run after each change in the builds of Chromium, Firefox and WebKit that Playwright ships, on virtual
+machines. The machines for Linux and Windows draw WebGL in software. The
+[results](https://github.com/map-jr/map-jr-gl/tree/bench-results) list each test. The table shows the renderer that
+each browser uses there.
 
 | System | Chromium | Firefox | WebKit |
 |---|---|---|---|
@@ -84,8 +82,6 @@ test.
 
 > [!NOTE]
 > The WebKit of Playwright is not Safari.
-
-The workflow runs Safari itself only when someone starts it by hand, on a macOS runner with no real GPU. No result of that run is a statement of support.
 
 ## Browsers that no test covers
 
@@ -100,9 +96,9 @@ To try a browser of this list, open [the benchmark page](https://map-jr.org/benc
 
 ## A page over plain http on iOS
 
-Safari on iOS 27 runs the JavaScript of a page without the JIT compiler when the page is not a secure context. A page that you open over plain http at the network address of your computer is such a page. The map then draws fewer frames per second than the same page over https, and the page itself runs slower. Every browser on iOS uses WebKit, so the rule holds for all of them.
-
-To test on a phone, serve the page over https.
+Every browser on iOS 27 runs the JavaScript of a page that is not a secure context without the JIT compiler. A page
+that you open over plain http at the network address of your computer is such a page, and the map draws fewer frames
+per second there than over https. To test on a phone, serve the page over https.
 
 ## See also
 
