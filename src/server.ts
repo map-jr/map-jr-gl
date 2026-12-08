@@ -382,6 +382,26 @@ function pngSize(b: Uint8Array): [number, number] | undefined {
 /** The type of an image by its first bytes: JPEG, WebP, AVIF, or else PNG (the types of the raster tiles of a PMTiles archive). */
 const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x52 ? 'image/webp' : b[4] === 0x66 ? 'image/avif' : 'image/png';
 
+/**
+ * Whether a raster tile has pixels with alpha (#3633): its pixels when the header of the PNG or the WebP allows alpha and the
+ * decoder finds a pixel below 255, true when the header allows alpha and the image does not decode, or else undefined.
+ */
+async function alphaOf(b: Uint8Array, decode: ImageDecoder) {
+    const tag = (o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+    let maybe = false;
+    if (pngSize(b)) {
+        maybe = b[25] === 4 || b[25] === 6;
+        // (A palette or a gray image has alpha in a chunk tRNS before its pixels.)
+        for (let o = 8; !maybe && o + 8 <= b.length && tag(o + 4) !== 'IDAT'; o += 12 + new DataView(b.buffer, b.byteOffset + o, 4).getUint32(0)) maybe = tag(o + 4) === 'tRNS';
+    } else if (tag(0) === 'RIFF' && tag(8) === 'WEBP') maybe = tag(12) === 'VP8X' ? !!(b[20] & 0x10) : tag(12) === 'VP8L' && !!(b[24] & 0x10);
+    if (!maybe) return;
+    try {
+        const px = await decode(b);
+        for (let i = 3; i < px.data.length; i += 4) if (px.data[i] < 255) return px;
+        return;
+    } catch { return true as const; }
+}
+
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
 let warnedPitch = false;
 // The warnings about a projection and a layer that the server render does not draw are shown once per process (#3208).
@@ -623,11 +643,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const items = new Map<string, RenderItem<TileIR | TileImage>[]>(), all: RenderItem<TileIR>[] = [], urls: string[] = [];
     // With `missing`, an image that the server does not have (404) or that is empty (204) gives '', as a vector tile of 404 or
     // 204 is an empty tile: a raster tile draws nothing, and an image source is left out with a warning (#3203).
-    const dataURI = async (kind: string, url: string, missing?: boolean) => {
+    // (`seen` gets the bytes of the image.)
+    const dataURI = async (kind: string, url: string, missing?: boolean, seen?: (b: Uint8Array) => void) => {
         const res = await request(kind, missing)(url);
         if (res.status === 404 || res.status === 204) return '';
         if (!res.ok) throw httpError(kind, show(url), res.status);
-        return base64(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') ?? 'image/png');
+        const b = new Uint8Array(await res.arrayBuffer());
+        seen?.(b);
+        return base64(b, res.headers.get('content-type') ?? 'image/png');
     };
     let req = 0, sprite: Sprite | null = null;
     const pictures: SVGScene['pictures'] = new Map(), views: SVGScene['views'] = new Map();
@@ -726,7 +749,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         const rasterTile = async (url: string) => {
             if (src.type === 'raster-dem') return ground ? demTile(url, src.encoding!).catch(() => null) : demTile(url, src.encoding!);
             const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, request('tile', true), undefined, undefined, undefined, undefined, builder.pm);
-            return pm === false ? o.inlineImages ? await dataURI('tile', url, true) : url : pm?.length && base64(pm, imageType(pm));
+            let bytes: Uint8Array | undefined;
+            const href = pm === false ? o.inlineImages ? await dataURI('tile', url, true, b => bytes = b) : url : pm?.length && base64(bytes = pm, imageType(pm));
+            const alpha = href && bytes && await alphaOf(bytes, builder.decodeImage!);
+            return alpha ? {href, alpha} : href;
         };
         await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i && !outside(src, id.z, id.x, id.y)).map(async id => {
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
@@ -751,6 +777,22 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             loaded.set(id.key, await builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
+        // A raster tile reaches a pixel under its neighbors, and in a turned or tilted view, on 3D terrain and on the globe its
+        // cells are triangles whose clips overlap: a tile with alpha drew those parts twice, as dark lines (#3633, #3578). Its
+        // tiles meet edge to edge in a flat view (svg.ts). Elsewhere the server draws the tiles into one image of the view, as
+        // for a hillshade (#3637), when each tile decodes; a tile that does not leaves the layer to the SVG.
+        const warp = src.type === 'raster' && (tr.pitch || tr.heightAt || tr.globeness || list.some(it => it.matrix[1] || it.matrix[2]));
+        if (warp && list.some(it => (it.tile as TileImage).alpha) && list.every(it => typeof (it.tile as TileImage).alpha === 'object' || (it.tile as TileImage).alpha === undefined)) {
+            const k = o.highDensity ? 2 : 1, w = Math.round(tr.width * k), h = Math.round(tr.height * k), seen = warpParts(tr, list, w, h), [x0, y0, x1, y1] = seen.rect;
+            const decoded = await Promise.all(list.map(async it => { const t = it.tile as TileImage; return t.alpha && t.alpha !== true ? t.alpha : await builder.decodeImage!(Uint8Array.from(atob(t.href.slice(t.href.indexOf(',') + 1)), c => c.charCodeAt(0))); })).catch(() => undefined);
+            if (decoded) for (const nearest of [false, true]) {
+                const on = layers.filter(l => l.source === source && l.type === 'raster' && ((l.p.resampling?.eval(tr.zoom) ?? l.p.rasterResampling?.eval(tr.zoom)) === 'nearest') === nearest);
+                if (!on.length || x1 <= x0) continue;
+                const px = warpView(tr, list.map((it, n) => ({...it, tile: {...decoded[n], data: decoded[n].data as Uint8Array, cover: [0, 0, 1, 1] as [number, number, number, number]}})), list, w, seen.rect, nearest);
+                const view = {href: base64(await encodePNG(x1 - x0, y1 - y0, px), 'image/png'), rect: [x0 / k, y0 / k, (x1 - x0) / k, (y1 - y0) / k]};
+                for (const L of on) views.set(L.id, view);
+            }
+        }
         // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
         for (const L of src.type === 'raster-dem' ? shades : []) {
             const parts = new Map<object, number[]>(), shown: typeof list = [];

@@ -585,7 +585,7 @@ export function svgParts(s: SVGScene): SVGParts {
     const hide = hider(tr);
     for (const [key, list] of s.items) {
         for (const it of list) {
-            const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, image = 'href' in it.tile, pad = image && !key.startsWith(HILLSHADE) ? padOf(it.matrix) : 0;
+            const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, image = 'href' in it.tile, pad = image && !key.startsWith(HILLSHADE) && !(it.tile as TileImage).alpha ? padOf(it.matrix) : 0;
             clipIds.set(it, id);
             // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
             // globe it is also the part in front of the horizon, which can be more than one ring. The clip of a tile of vectors is
@@ -920,8 +920,9 @@ export function svgParts(s: SVGScene): SVGParts {
             if (lo <= 0) continue;
             marks[marks.length - 1][2] = alpha('opacity', lo) + (BLENDS.has(lb) ? ` style="mix-blend-mode:${lb}"` : '');
         }
-        const view = s.views?.get(L.id);
-        if (view) { const [x, y, w, h] = view.rect; body.push(`<image href="${escapeXML(view.href)}" width="${num(w)}" height="${num(h)}" x="${num(x)}" y="${num(y)}" preserveAspectRatio="none"/>`); continue; }
+        // (The image of the view of a hillshade, or of a raster layer with alpha, which is in the group of its color matrix.)
+        const view = s.views?.get(L.id), viewed = view && `<image href="${escapeXML(view.href)}" width="${num(view.rect[2])}" height="${num(view.rect[3])}" x="${num(view.rect[0])}" y="${num(view.rect[1])}" preserveAspectRatio="none"/>`;
+        if (viewed && L.type !== 'raster') { body.push(viewed); continue; }
         const pixelated = image && (p.resampling.eval(zoom) ?? p.rasterResampling?.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
         // `raster-hue-rotate`, `-saturation`, `-contrast` and `-brightness-min`/`-max` are one color matrix, composed in the order of the
         // map's shader (hue, saturation, contrast, brightness). One filter for each look, shared by the layers that have it. It is on one
@@ -943,6 +944,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 tintAt = body.push(`<g${tint}>`);
             }
         }
+        if (viewed) { body.push(viewed); if (tintAt >= 0) body.push('</g>'); continue; }
         // With 3D terrain and on the globe: the triangles of the raster tiles of the layer with their distance from the camera, drawn after the tiles from the farthest.
         const ground: [number, string][] = [];
         // A cell of a raster on 3D terrain or the globe (`a`, `b`, `c`, `d`: its corners on the screen in the order of the corners of
@@ -1005,8 +1007,8 @@ export function svgParts(s: SVGScene): SVGParts {
             if ('href' in it.tile) {
                 if (image) {
                     // (A raster tile reaches a pixel under its neighbors, so that no hairline shows between them. The images of a hillshade
-                    // have alpha, which would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
-                    const pad = L.type === 'raster' ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
+                    // and a raster tile with alpha (#3633) would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
+                    const pad = L.type === 'raster' && !it.tile.alpha ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
                     // The image in the unit `u` by `v` for a tile (the pixels of the path, or with 3D terrain and on the globe a cell, see below).
                     // (`px`, `py`: how far the image reaches past the right and the bottom edge of the tile, `pad` but in a tilted view, see below.)
                     const image = (u: number, v: number, f: (n: number) => number | string, px = pad, py = pad) => `<image${tilt ? ` id="${id}"` : ''} href="${href}"${ox ? ` x="${f(ox * u)}"` : ''}${oy ? ` y="${f(oy * v)}"` : ''} width="${f((cx + px * Q / EXTENT) * u)}" height="${f((cy + py * Q / EXTENT) * v)}" preserveAspectRatio="none"${pixelated}/>`;
