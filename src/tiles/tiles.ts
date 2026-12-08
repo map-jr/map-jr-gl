@@ -228,8 +228,8 @@ export class TileBuilder {
         // The code of `within` and `distance` starts to load with the style, and tiles and queries wait for it. A failed
         // load warns once, and the map draws on with false and NaN for the two (#1707).
         this.geo = geo.wanted ? this.loadGeo() : undefined;
-        // The code of fill-extrusion-rounded-corner-distance loads in the same way. Without it, the corners stay sharp.
-        if (!corners.code && layers.some(l => l.type === 'fill-extrusion' && (l.layout?.['fill-extrusion-rounded-corner-distance'] ?? 0) !== 0)) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
+        // The code of fill-extrusion-rounded-corner-distance and fill-rounded-corner-distance loads in the same way. Without it, the corners stay sharp.
+        if (!corners.code && layers.some(l => (l.type === 'fill-extrusion' ? l.layout?.['fill-extrusion-rounded-corner-distance'] : l.type === 'fill' ? l.paint?.['fill-rounded-corner-distance'] : 0))) this.corners = part('corners').then(m => { corners.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
         // And the code of fill-extrusion-roof-shape (#3814). Without it, the roofs stay flat.
         if (!roofs.code && layers.some(l => l.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape'] != null && l.layout['fill-extrusion-roof-shape'] !== 'flat')) this.roofs = part('roofs').then(m => { roofs.code = m; }, (err: Error) => warnOnce(err.message.replace(/^\[map-jr-gl\] /, '')));
     }
