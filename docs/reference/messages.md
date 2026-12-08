@@ -1509,6 +1509,18 @@ hoverState: a feature of the layer "<layer id>" has no id, so it gets no feature
 configure(): tileWorkers: <n> has no effect while a map uses the <count> tile workers that exist. Call configure() before the first map is created, or destroy every map first.
 ```
 
+## E3830
+
+`Warning` `Main API` `Development build only`
+
+```text
+<where>: <why> The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.
+```
+
+```text
+<where>: <why>. The style specification does not allow this, so the map draws what it can. Correct it as the style specification requires.
+```
+
 ## E2732
 
 `Warning` `Both entries`
