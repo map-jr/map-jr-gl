@@ -84,6 +84,8 @@ export async function install(page) {
         const id = 'worker-' + Math.random().toString(36).slice(2, 8);
         const Orig = window.Worker;
         const Wrapped = function (url, opts) {
+            // (A module worker, as MapLibre GL JS starts, cannot importScripts: it runs as it is.)
+            if (opts?.type === 'module') return new Orig(url, opts);
             const abs = new URL(String(url), location.href).href;
             const b = URL.createObjectURL(new Blob([`(${src})(${JSON.stringify(id)});\nimportScripts(${JSON.stringify(abs)});`], {type: 'text/javascript'}));
             return new Orig(b, opts);
