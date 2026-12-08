@@ -107,8 +107,8 @@ GL JS. This holds for `update`, `patch`, and in the compat entry for `setPaintPr
 - These change at once: a value that depends on the feature (`get` or `feature-state`, before or after the change),
   `*-pattern`, `line-dasharray`, and a value of any other type.
 - An icon halo of a symbol layer that had none (`icon-halo-width` from 0, or a first `icon-halo-color`) shows at
-  once, because the tiles of the layer are built again.
-- The map draws a frame for each animation frame until the last transition ends, and `idle` comes after it.
+  once.
+- `idle` comes after the last transition ends.
 - `{duration: 0}` in `transition` or in a `*-transition` makes changes instant. In the compat entry, `setStyle` with
   `diff: false` changes every value at once, as in MapLibre GL JS.
 - A new style that differs in more than its layers loads again, and its values change at once.
@@ -138,10 +138,9 @@ is removed, as in `map.patch({cursor: undefined})`.
 `data` and `images` are merged by key. `map.patch({data: {pins}})` changes only the source `pins` and keeps the other
 keys of `data`, and a key that is `null` removes the data of its source, as in `map.patch({data: {pins: null}})`.
 `map.patch({images: {pin}})` adds or replaces the image `pin` and keeps the other images, and
-`map.patch({images: {pin: null}})` removes it. Code that passed the whole set to `patch({images})` now has to call
-`update` or set the removed keys to `null`.
+`map.patch({images: {pin: null}})` removes it.
 
-Every other field, `layers` included, is replaced whole, because the order of `layers` matters. `map.description` holds
+Every other field, `layers` included, is replaced whole. `map.description` holds
 the merged `data` and `images` afterwards, so `map.update(map.description)` gives the same map.
 
 ```js
@@ -206,9 +205,8 @@ closing animation of a popup, and it does not call `onClose`. After `destroy`:
 - [`watchFeatures`](#watchfeatures) and [`watchSource`](#watchsource) no longer call their listeners.
 - [`setFeatureState`](#setfeaturestate) and [`removeFeatureState`](#removefeaturestate) have no effect.
 
-The tile workers are shared by the maps of the page. They end 3 s after the last map of the page was destroyed. A map
-that is created in that time uses them and does not wait for new workers to start. The compat entry
-(`@map-jr/map-jr-gl/maplibre-compat`) keeps the workers in the same way after `remove()`.
+A map that is created within 3 s after the last map of the page was destroyed starts sooner, because it reuses the
+workers of that map. The same holds after `remove()` in the compat entry (`@map-jr/map-jr-gl/maplibre-compat`).
 
 ## `state`
 
@@ -892,17 +890,12 @@ for each anchor. The type `PopupOffset` is the same as `Offset` of `@map-jr/map-
 One number moves the popup away from the position on the side that it has, so that `offset: 16` keeps 16 pixels from
 the position on every side, also when the popup chooses its own anchor. An object such as
 `{bottom: [0, -16], top: [0, 16]}` gives the pair for the anchor that the popup has, and a side that it leaves out has
-`[0, 0]`. A marker with an offset that is not a
-pair warns in the development build and has no offset.
+`[0, 0]`. A marker with an offset that is not a pair has no offset.
 
 `closeButton` and `closeOnClick` are options of a popup. A popup has a close button when `closeButton` is `true`, and
 by default when `onClose` is set. With `closeOnClick: true`, a click on the map closes the popup and calls `onClose`.
 The click that opens the popup does not close it. By default a click on the map leaves the popup open, where
 `Popup` of the compat entry closes on a click.
-
-An option that is not in this table has no effect. In the development build (the `development` export condition,
-`dist/*.dev.js`), `overlay`, `update` and `patch` warn once for each such option on each map, and the warning lists the
-options. The production build does not warn.
 
 ### `MapOverlay`
 
@@ -997,8 +990,8 @@ const map = createMap('map', {
 await map.once('idle');
 ```
 
-The promise rejects with `[map-jr-gl] E484 once("idle"): the map was removed.` when the map is destroyed before the event,
-or when `once` is called after `destroy`.
+The promise rejects with the error [E484](messages.md#e484) when the map is destroyed before the event, or when `once`
+is called after `destroy`.
 
 ## `container`
 
