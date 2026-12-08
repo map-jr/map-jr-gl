@@ -129,7 +129,9 @@ export class NavigationControl implements Control {
             // (When the page draws the compass as the background of the span, the span turns, as in MapLibre GL JS.)
             // (As in MapLibre GL JS, the roll turns the compass on the screen, outside the tilt of the pitch.)
             const roll = this.roll ? map.getRoll() : 0, bearing = map.getBearing();
-            if (needle) (icon!.style.color ? icon! : needle).style.transform = this.pitch && roll ? `rotate(${-roll}deg) rotateX(${map.getPitch()}deg) rotate(${-bearing}deg)` : `rotateX(${this.pitch ? map.getPitch() : 0}deg) rotate(${-bearing - roll}deg)`;
+            // (With visualizePitch, the compass also grows by 1 / sqrt(cos(pitch)), as in MapLibre GL JS.)
+            const pitch = this.pitch ? map.getPitch() : 0, grow = this.pitch ? `scale(${1 / Math.cos(pitch * Math.PI / 180) ** .5}) ` : '';
+            if (needle) (icon!.style.color ? icon! : needle).style.transform = grow + (this.pitch && roll ? `rotate(${-roll}deg) rotateX(${pitch}deg) rotate(${-bearing}deg)` : `rotateX(${pitch}deg) rotate(${-bearing - roll}deg)`);
             if (letter) letter.textContent = 'NESW'[Math.round((bearing + 360) / 90) % 4];
         };
         map.on('move', this.update);

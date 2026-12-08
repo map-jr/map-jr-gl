@@ -513,12 +513,17 @@ export default async function popupsMarkers({page, mode}) {
         };
         let r = await compass(undefined, false);
         check('[main] compat: without visualizePitch, dragging the compass only rotates, the needle shows no pitch, and a click resets only the bearing', Math.abs(r.dragged.bearing) > 1 && Math.abs(r.dragged.pitch - 20) < 0.01 && !r.dragged.panned && r.dragged.needle.startsWith('rotateX(0deg)') && Math.abs(r.clicked.bearing) < 0.01 && Math.abs(r.clicked.pitch - 20) < 0.01, JSON.stringify(r));
+        const r1 = r;
         r = await compass(true, false);
+        const r0 = r;
         check('[main] compat: with visualizePitch, dragging the compass rotates and pitches the map, and a click resets both', Math.abs(r.dragged.bearing) > 1 && r.dragged.pitch > 21 && !r.dragged.panned && Math.abs(r.clicked.bearing) < 0.01 && r.clicked.pitch < 0.01, JSON.stringify(r));
         if (browserName === 'chromium') {
             r = await compass(true, true);
             check('[main] compat: a touch drag on the compass rotates and pitches the map without panning it', Math.abs(r.dragged.bearing) > 1 && r.dragged.pitch > 21 && !r.dragged.panned, JSON.stringify(r));
         } else skip('[main] compat: a touch drag on the compass rotates and pitches the map without panning it', noCDP);
+        // #3639: with visualizePitch, the compass also scales by 1 / sqrt(cos(pitch)), as in MapLibre GL JS; without it, no scale.
+        const grown = +(/^scale\(([\d.]+)\)/.exec(r0.dragged.needle) ?? [])[1];
+        check('[main] compat: with visualizePitch, the compass scales by 1 / sqrt(cos(pitch)), and without it has no scale', Math.abs(grown - 1 / Math.cos(r0.dragged.pitch * Math.PI / 180) ** .5) < 1e-3 && grown > 1 && !r1.dragged.needle.includes('scale'), r0.dragged.needle + ' | ' + r1.dragged.needle);
         // #3548: the compass turns by the bearing plus the roll unless visualizeRoll is false, as in MapLibre GL JS
         // (navigation_control.ts: `rotate(${-bearing - roll}deg)`, and with visualizePitch the roll outside the tilt). The
         // control of navigation() in the main API is the same class.
@@ -546,7 +551,7 @@ export default async function popupsMarkers({page, mode}) {
         });
         check('[main] NavigationControl: the compass turns by the bearing plus the roll, visualizeRoll: false turns it by the bearing only, and with visualizePitch the roll turns it outside the tilt, in both entries (#3548)',
             rolled.default === 'rotateX(0deg) rotate(-50deg)' && rolled.defaultAfter === 'rotateX(0deg) rotate(-60deg)' && rolled.off === 'rotateX(0deg) rotate(-20deg)' && rolled.offAfter === rolled.off
-            && rolled.pitch === 'rotate(-30deg) rotateX(10deg) rotate(-20deg)' && rolled.main === 'rotateX(0deg) rotate(-50deg)' && rolled.mainOff === 'rotateX(0deg) rotate(-20deg)', JSON.stringify(rolled));
+            && rolled.pitch.replace(/^scale\(1\.0076\d*\) /, '') === 'rotate(-30deg) rotateX(10deg) rotate(-20deg)' && rolled.main === 'rotateX(0deg) rotate(-50deg)' && rolled.mainOff === 'rotateX(0deg) rotate(-20deg)', JSON.stringify(rolled));
         // #3548: with visualizePitch, a click on the compass also resets the roll (resetNorthPitch of MapLibre GL JS);
         // without it, the roll stays (resetNorth). Both libraries run the same click (MapLibre GL JS is served at /ml/).
         const clicked = await page.evaluate(async () => {
@@ -569,7 +574,7 @@ export default async function popupsMarkers({page, mode}) {
         const same = k => ['bearing', 'pitch', 'roll'].every(p => clicked[`ml ${k}`][p] === clicked[`mjr ${k}`][p]);
         check('[main] compat: a click on the compass with visualizePitch resets the bearing, the pitch and the roll, and without it only the bearing, as in MapLibre GL JS (#3548)',
             same('plain') && same('pitch') && clicked['mjr plain'].roll === 30 && clicked['mjr pitch'].roll === 0
-            && clicked['mjr plain'].needle === 'rotateX(0deg) rotate(-30deg)' && clicked['mjr pitch'].needle === 'rotateX(0deg) rotate(0deg)', JSON.stringify(clicked));
+            && clicked['mjr plain'].needle === 'rotateX(0deg) rotate(-30deg)' && clicked['mjr pitch'].needle === 'scale(1) rotateX(0deg) rotate(0deg)', JSON.stringify(clicked));
     }
     // #557: a rotate drag (the right mouse button, or Ctrl with the left one) turns the map of the compat entry as it
     // turns MapLibre GL JS (served at /ml/): the same way and by the same angle, at five heights of the map. Two fingers
