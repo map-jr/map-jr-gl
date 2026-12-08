@@ -1458,6 +1458,61 @@ try {
         }
     });
 
+    // /ssr: the setting `precision` of the render (#3712). With 2, the preview is smaller after gzip, its fills have whole path
+    // numbers under a transform of scale 2 (points on a grid of 2 px), each form of the code has `precision: 2`, and a
+    // reload of the address keeps it. The style is a grid of GeoJSON blocks at Manhattan, so that the page needs no other host.
+    await runGroup('28 /ssr: precision', async () => {
+        const features = [];
+        for (let i = 0; i < 20; i++) for (let j = 0; j < 20; j++) {
+            const x = -74.03 + i * 0.0025, y = 40.69 + j * 0.002;
+            features.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x, y], [x + 0.0013 + i % 3 * 1e-4, y + 3e-4], [x + 0.0011, y + 0.0014 + j % 5 * 1e-4], [x + 2e-4, y + 0.0011], [x, y]]]}});
+        }
+        const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+        await context.route('https://styles.map-jr.org/1/elevation-zero.json', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({
+            version: 8, sources: {blocks: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+            layers: [{id: 'background', type: 'background', paint: {'background-color': '#ddd'}}, {id: 'blocks', type: 'fill', source: 'blocks', paint: {'fill-color': '#c66'}}],
+        })}));
+        const page = await context.newPage();
+        try {
+            // The preview of the first view: the bytes of its SVG after gzip, the scales of the transforms of its fills, and
+            // whether every number of their paths is whole.
+            const preview = () => page.evaluate(async () => {
+                const doc = document.querySelector('iframe[title^="The first view"]')?.srcdoc ?? '';
+                const svg = doc.match(/<svg[\s\S]*<\/svg>/)?.[0] ?? '';
+                const gzip = svg ? (await new Response(new Blob([svg]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()).byteLength : 0;
+                const group = doc.match(/<g data-layer="blocks">[\s\S]*?<\/g><\/g>/)?.[0] ?? '';
+                const scales = [...new Set([...group.matchAll(/matrix\(([^ ]+) 0 0 ([^ ]+) /g)].map(match => `${match[1]},${match[2]}`))];
+                const numbers = [...group.matchAll(/ d="([^"]*)"/g)].flatMap(match => match[1].match(/-?[\d.]+/g) ?? []);
+                return {gzip, scales, paths: numbers.length, whole: numbers.every(number => /^-?\d+$/.test(number))};
+            });
+            const radio = step => page.locator('[role=radiogroup][aria-label^="Precision"] [role=radio]').filter({hasText: `${step} px`});
+            await page.goto(base + '/ssr', {waitUntil: 'load'});
+            await until(async () => (await preview()).scales.join() === '1,1', 30000);
+            const before = await preview();
+            check('/ssr: the preview has the fills of the style at precision 1', before.paths > 0 && before.scales.join() === '1,1', JSON.stringify({...before, paths: before.paths}));
+            await radio(2).click();
+            await until(async () => (await preview()).scales.join() === '2,2', 30000);
+            const after = await preview();
+            check('/ssr: precision 2 makes the preview smaller after gzip', after.gzip > 0 && after.gzip < before.gzip, `${before.gzip} B → ${after.gzip} B`);
+            check('/ssr: precision 2 puts the points of the preview on a grid of 2 px', after.paths > 0 && after.whole && after.scales.join() === '2,2', JSON.stringify(after));
+            await page.getByRole('button', {name: 'Get the code'}).click();
+            for (const form of ['Vue', 'Server']) {
+                await page.getByRole('dialog').getByRole('button', {name: form, exact: true}).click();
+                const code = await page.getByRole('dialog').locator('pre').textContent();
+                check(`/ssr: the ${form} code has precision: 2`, /\n {2}precision: 2,\n/.test(code), code.slice(0, 300));
+            }
+            await page.keyboard.press('Escape');
+            await until(async () => new URL(page.url()).hash.includes('precision=2'));
+            const address = page.url();
+            await page.goto('about:blank');
+            await page.goto(address, {waitUntil: 'load'});
+            await until(async () => await radio(2).getAttribute('aria-checked') === 'true' && (await preview()).scales.join() === '2,2', 30000);
+            check('/ssr: a reload of the address keeps precision 2', await radio(2).getAttribute('aria-checked') === 'true' && (await preview()).scales.join() === '2,2', `${address} ${JSON.stringify(await preview())}`);
+        } finally {
+            await context.close();
+        }
+    });
+
     await runGroup('29 screenshots', async () => {
         if (screenshots) {
             for (const [name, path] of [['home', '/'], ['docs', docsPage]]) {
