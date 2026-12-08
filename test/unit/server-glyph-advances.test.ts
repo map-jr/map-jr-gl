@@ -1,7 +1,7 @@
 // The server render places labels with the advances of the glyph files of the style, which the map draws with (#3689).
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {renderToSVG} from '../../src/server.ts';
+import {renderFirstView, renderToSVG} from '../../src/server.ts';
 import {EM, EstimateShaper} from '../../src/labels/text.ts';
 
 /** A glyph file (the protobuf of MapLibre) with a glyph of no bitmap and the advance `advance(code)` for each code of `codes`. */
@@ -153,7 +153,7 @@ test('a render keeps its own "requestTimeout" and "timeout" while another render
 });
 
 test('a render that needs more than 32 glyph files requests 32 and warns once (#3689)', async () => {
-    const text = Array.from({length: 40}, (_, r) => String.fromCodePoint(r * 256 + 0x41)).join(''), urls: string[] = [], warned: string[] = [], warn = console.warn;
+    const text = Array.from({length: 40}, (_, r) => String.fromCodePoint(0x4E00 + r * 256 + 0x41)).join(''), urls: string[] = [], warned: string[] = [], warn = console.warn;
     const fetch = (async (url: string) => { urls.push(url); return new Response(glyphFile([Number(/\/(\d+)-/.exec(url)![1]) + 0x41], () => 20)); }) as typeof globalThis.fetch;
     console.warn = (m: string) => warned.push(m);
     try {
@@ -250,4 +250,15 @@ test('a glyph file is read up to 1 MB of its decoded bytes, and the request is a
         assert.ok(aborted, 'the request is aborted');
         assert.match(warned.join('\n'), /E3689 .*glyphs-huge\.test.*E13689 .*larger than 1048576 bytes/);
     } finally { console.warn = warn; }
+});
+
+test('a line that the map draws with the canvas (Arabic, Hebrew, Devanagari) lists and requests no glyph file of its range (#3695)', async () => {
+    for (const [text, range] of [['القاهرة', '1536-1791'], ['ירושלים', '1280-1535'], ['दिल्ली', '2304-2559'], ['Cairo القاهرة', '1536-1791']]) {
+        const urls: string[] = [];
+        const fetch = (async (url: string) => { urls.push(url); return new Response(glyphFile([], () => 10)); }) as typeof globalThis.fetch;
+        const {resources} = await renderFirstView({style: style('glyphs-complex.test', text), ...view, fetch});
+        const glyphs = resources.filter(r => r.type === 'Glyphs').map(r => r.url);
+        assert.ok(!glyphs.some(u => u.includes(range)), `${text}: ${glyphs.join(', ')}`);
+        assert.ok(!urls.some(u => u.includes(range)), `${text}: ${urls.join(', ')}`);
+    }
 });
