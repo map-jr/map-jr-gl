@@ -47,11 +47,14 @@ export async function openDemo(mode, errors) {
     // so a page that makes and removes more than 16 maps gets these two lines from WebKit itself, about contexts that
     // the library has already lost; #776.)
     const webkitList = m => browserName === 'webkit' && /too many active WebGL contexts|loseContext: context already lost/.test(m.text());
-    // (A browser without OffscreenCanvas in workers, as WebKit on Windows, cannot decode elevation tiles, and the map says
-    // so with E2106 when the checks of the demo map turn on its terrain. The checks that need the heights print SKIP; #2875.)
-    const noDecoding = m => /E2106 .*Elevation tiles need a browser or decodeImage/.test(m.text());
+    // (A browser without OffscreenCanvas, as WebKit on Windows, cannot decode elevation tiles, and the map says so with
+    // E2106 when the checks of the demo map turn on its terrain. The checks that need the heights print SKIP; #2875. In a
+    // browser that has OffscreenCanvas, E2106 stays a page error.)
+    let noOffscreen = false;
+    const noDecoding = m => noOffscreen && /E2106 .*Elevation tiles need a browser or decodeImage/.test(m.text());
     page.on('console', m => { if (m.type() === 'error' && !webkitList(m) && !noDecoding(m) && !(m.text().startsWith('Failed to load resource') && (m.location().url?.includes('/no-such-') || /\/sparse\d+-/.test(m.location().url ?? '') || m.location().url?.endsWith('/favicon.ico')))) errors.push(m.text() + (m.location().url ? ' (' + m.location().url + ')' : '')); });
     await page.goto(`${origin}/?renderer=${mode}`);
+    noOffscreen = await page.evaluate(() => typeof OffscreenCanvas === 'undefined');
     await page.waitForFunction(() => window.mapLoaded, null, {timeout: 30000});
     // (An area starts when the demo map has its tiles and stands still, as it did for the checks after the first ones when
     // all of them ran on one page. A map that loads its tiles takes time on the thread of the page.)
