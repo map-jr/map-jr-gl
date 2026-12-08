@@ -303,22 +303,34 @@ function stretch(from: number[] | undefined, to: number[] | undefined, k: number
 }
 /**
  * The corners of the icon of the placed label `p` on the ground of the globe, whose anchor is now at the distance
- * `depth`: x, y on the screen and the side of the horizon (`side` of globe.ts) for the top left, top right, bottom left
- * and bottom right corner. As in MapLibre GL JS each corner goes through the sphere on its own, and the horizon cuts
- * the icon where the side is negative (#2297). Between placements the icon keeps its size on the ground (`flatSize`).
+ * `depth`: x, y on the screen, w (the distance from the camera) and the side of the horizon times w, for the top left,
+ * top right, bottom left and bottom right corner. As in MapLibre GL JS each corner goes through the sphere on its own,
+ * and the horizon cuts the icon where the side is negative (#2297). The side times w is what MapLibre GL JS's clipping
+ * puts into clip space (`globeComputeClippingZ`, with its limit of 0.5 radii), and it changes linearly along an edge
+ * there, not on the screen: the cut is where it is 0 (#2575). Between placements the icon keeps its size on the ground (`flatSize`).
  */
 export function groundCorners(tr: Transform, p: Placed, depth: number): number[] {
     const i = p.icon!, m = i.merc!, n = 2 ** p.tile.z, ax = (p.tile.x + p.src.x / EXTENT) / n, ay = (p.tile.y + p.src.y / EXTENT) / n;
     const k = i.fixedSize ? 1 : flatSize(tr, depth) / flatSize(tr, p.depth), cx = ax + (m[0] - ax) * k, cy = ay + (m[1] - ay) * k, out: number[] = [];
     // (The corners take the height of the anchor, as the points of `groundFrame` do.)
     const h = liftOf(tr, p.tile, p.src) ?? tr.heightAt?.(ax, ay), hz = tr.globe!.frame(tr).horizon, side = tr.globe!.side;
+    // (A plain icon has a border of one pixel of the image on each side, as in MapLibre GL JS: see `groundBorder`.)
+    const [ex, ey] = groundBorder(i), w = i.w * (1 + 2 * ex), hh = i.h * (1 + 2 * ey);
     for (let c = 0; c < 4; c++) {
-        const x = (c & 1 ? i.w : -i.w) / 2 * k, y = (c & 2 ? i.h : -i.h) / 2 * k, mx = cx + x * m[2] + y * m[4], my = cy + x * m[3] + y * m[5];
-        const [sx, sy] = tr.projectTile(p.tile, (mx * n - p.tile.x) * EXTENT, (my * n - p.tile.y) * EXTENT, h);
-        out.push(sx, sy, side(tr, mx, my, hz));
+        const x = (c & 1 ? w : -w) / 2 * k, y = (c & 2 ? hh : -hh) / 2 * k, mx = cx + x * m[2] + y * m[4], my = cy + x * m[3] + y * m[5];
+        const [sx, sy, cw] = tr.projectTile(p.tile, (mx * n - p.tile.x) * EXTENT, (my * n - p.tile.y) * EXTENT, h);
+        out.push(sx, sy, cw, Math.min(side(tr, mx, my, hz), 0.5) * cw);
     }
     return out;
 }
+/**
+ * The border of the quad of an icon on the ground of the globe, as fractions of its width and its height: one pixel of
+ * the image on each side of a plain icon, and none for a stretched one or one with a distance field. MapLibre GL JS draws
+ * a plain icon on a quad that reaches one pixel beyond the image (`getIconQuads`), and on the globe each corner of that
+ * quad goes through the sphere: near the horizon, where an icon is seen edge on, the larger quad gives the drawn icon
+ * another shape (#2575). (The engine draws the border transparent: see `iconQuads` in gl.ts, which takes the same border.)
+ */
+export const groundBorder = (i: PlacedIcon) => i.gx || i.gy || i.color ? [0, 0] : [1 / i.rect[2], 1 / i.rect[3]];
 /**
  * Sizes one axis of an icon so that its content range [c0, c1] (image pixels) becomes `target` screen pixels long,
  * growing only the stretch zones. Returns the icon's length, where its content starts, the cut points, and `scale`.
