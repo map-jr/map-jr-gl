@@ -125,12 +125,14 @@ This entry covers the changes after 0.12.0 (the tag `v0.12.0`).
   on the globe stay in place ([#3520]), and a heatmap is drawn over the opaque layers above it ([#3078]).
 - Both entries, gestures: a pinch or a two-finger turn keeps its center ([#3651]), a fling in the flat projections and
   a long drag past the edge of the world move the map as far as it can go ([#3161], [#3595]), and the camera at
-  `dragend` has the move of the release ([#3146]).
+  `dragend` has the move of the release ([#3146]). With `cooperativeGestures`, a finger that rests on a map control
+  counts toward the two fingers that move the map ([#3854]).
 - Both entries, tiles and requests: a sparse vector tile draws its ancestor when its own tile is missing ([#2898],
   [#2935], [#2944]), a source whose layers start at the zoom of a flight is requested ([#3100]), a failed glyph file or
   worker part is requested again ([#2904], [#2955], [#2968]), and a style that replaces another asks for none of the
   images of the old one ([#3593]). Names such as `__proto__` and `constructor` in a style or a tile are read like any
-  other name ([#2957], [#3598]).
+  other name ([#2957], [#3598]). A placed icon keeps its image when the texture of the images is packed again, where
+  it could show another image after a zoom ([#3856]).
 - Both entries, queries: text along a line is found on its collision circles ([#3034]), and a symbol layer without
   icon and text, or a line of one with only an icon, is found as in MapLibre GL JS ([#3508], [#3523]). A hover query
   that is answered after the pointer left the canvas fires no event ([#3684]).
@@ -140,7 +142,10 @@ This entry covers the changes after 0.12.0 (the tag `v0.12.0`).
   component sends no `update()` for a description that did not change ([#3033]).
 - `@map-jr/map-jr-gl/maplibre-compat`: the popup has the look of MapLibre GL JS ([#3032]), several sprite sheets load
   without OffscreenCanvas ([#3094]), and the development build checks functions, `coalesce` and `line-gradient` as
-  MapLibre GL JS does ([#3565], [#3624], [#3685], [#3698]).
+  MapLibre GL JS does ([#3565], [#3624], [#3685], [#3698]). It also checks the style of `new Map({style})` when the
+  style loads ([#3855]).
+- `@map-jr/map-jr-gl`: the development build checks the values of the style against the style specification and warns
+  with E3830 ([#3858]).
 - `@map-jr/map-jr-gl/server`: the render agrees more closely with the map for raster tiles, icons, CJK and
   right-to-left text, fills, lines and hillshade ([#3307] and the pull requests after it). The first view has the
   padding, `renderWorldCopies`, `maxBounds` and `centerElevation` of the description, and it fits bounds at the bearing
@@ -148,7 +153,7 @@ This entry covers the changes after 0.12.0 (the tag `v0.12.0`).
   compares the render with the map ([#3340]). On macOS, the labels of the first view have the width of the labels of
   the map ([#3832]), and Safari draws the edge of a magnified SDF icon without steps ([#3833]).
 - The pages of the documentation are shorter: they leave out internals, history and measurements ([#3836], [#3838],
-  [#3840], [#3842]).
+  [#3840], [#3842], [#3847]). The reference of messages marks the warnings of the development build ([#3853]).
 
 [#2887]: https://github.com/map-jr/map-jr-gl/pull/2887
 [#2894]: https://github.com/map-jr/map-jr-gl/pull/2894
@@ -331,6 +336,12 @@ This entry covers the changes after 0.12.0 (the tag `v0.12.0`).
 [#3840]: https://github.com/map-jr/map-jr-gl/pull/3840
 [#3842]: https://github.com/map-jr/map-jr-gl/pull/3842
 [#3845]: https://github.com/map-jr/map-jr-gl/pull/3845
+[#3847]: https://github.com/map-jr/map-jr-gl/pull/3847
+[#3853]: https://github.com/map-jr/map-jr-gl/pull/3853
+[#3854]: https://github.com/map-jr/map-jr-gl/pull/3854
+[#3855]: https://github.com/map-jr/map-jr-gl/pull/3855
+[#3856]: https://github.com/map-jr/map-jr-gl/pull/3856
+[#3858]: https://github.com/map-jr/map-jr-gl/pull/3858
 
 ## 0.12.0 (2026-12-01)
 
