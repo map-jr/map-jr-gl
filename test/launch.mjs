@@ -101,8 +101,7 @@ export const noWorkerRender = 'this browser cannot render in a worker';
 // checks that need it can be seen in Chromium (#2875).
 const noWorkerWebGL = 'const get = OffscreenCanvas.prototype.getContext; OffscreenCanvas.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); };';
 const noOffscreenCanvas = 'delete self.OffscreenCanvas;';
-function withWorkerPatch(browser, patch, inPage) {
-    const script = ([patch, inPage]) => {
+const workerPatchScript = ([patch, inPage]) => {
         if (inPage) delete self.OffscreenCanvas;
         // (A function with the prototype of Worker, not a subclass: checks read the properties of Worker.prototype.)
         const W = self.Worker;
@@ -119,7 +118,11 @@ function withWorkerPatch(browser, patch, inPage) {
             return new W(make(URL.createObjectURL(new Blob([`${patch}\n${here}\n${body}`], {type: 'text/javascript'}))), options);
         };
         self.Worker.prototype = W.prototype;
-    };
+};
+// Makes each worker that the page starts unable to get WebGL, as NO_WORKER_WEBGL=1 does, for one page (#3805).
+export const noWorkerWebGLOn = page => page.addInitScript(workerPatchScript, [noWorkerWebGL, false]);
+function withWorkerPatch(browser, patch, inPage) {
+    const script = workerPatchScript;
     const newContext = browser.newContext.bind(browser);
     browser.newContext = async options => { const context = await newContext(options); await context.addInitScript(script, [patch, inPage]); return context; };
     browser.newPage = async options => { const context = await browser.newContext(options), page = await context.newPage(); page.once('close', () => context.close().catch(() => {})); return page; };

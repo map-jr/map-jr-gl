@@ -1,5 +1,5 @@
 // Tests of the main API (`createMap`, see src/page/host.ts) in a real browser: node test/host.mjs (demo server running)
-import {launch, browserName, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
+import {launch, browserName, noWorkerWebGLOn, workerRenders, inWorker, noWorkerRender} from './launch.mjs';
 import {watchdog} from './watchdog.mjs';
 import {guard} from './suite-guard.mjs';
 import {halvesPNG, sdfSheetPNG, solidPNG} from './png.mjs';
@@ -5198,6 +5198,7 @@ for (const renderer of renderers) {
 // the case of NO_WORKER_WEBGL=1 (WebKit on Linux and Windows); elsewhere the worker renders and the answer comes at once.
 for (const renderer of renderers) {
     const page = await browser.newPage({viewport: {width: 600, height: 400}});
+    if (renderer === 'worker') await noWorkerWebGLOn(page); // (the engine worker gets no WebGL and the map falls back, as in WebKit on Linux)
     try {
         await page.goto(origin + '/bench');
         const got = await page.evaluate(async renderer => {
