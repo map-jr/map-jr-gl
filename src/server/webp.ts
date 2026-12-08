@@ -264,6 +264,21 @@ const pngPredict = (filter: number, a: number, b: number, c: number) => {
  */
 export async function pngTranslucent(bytes: Uint8Array): Promise<boolean | undefined> {
     if (bytes[25] !== 6) return;
+    // The answer is kept by the length of the file and the CRC of each chunk that the file carries (no pixel is read for it), so that
+    // a tile that a later render fetches again costs no inflate (#3732). The cache holds no state of a map, as `warnedPitch` does not.
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    let key = `${bytes.length}`;
+    for (let o = 8, n: number; o + 12 <= bytes.length && o + 12 + (n = view.getUint32(o)) <= bytes.length; o += n + 12) key += view.getUint32(o + 8 + n).toString(36);
+    const known = translucentSeen.get(key);
+    if (known !== undefined) return known;
+    const found = await scanPNG(bytes);
+    if (found !== undefined) { if (translucentSeen.size >= 256) translucentSeen.delete(translucentSeen.keys().next().value!); translucentSeen.set(key, found); }
+    return found;
+}
+
+const translucentSeen = new Map<string, boolean>();
+
+async function scanPNG(bytes: Uint8Array): Promise<boolean | undefined> {
     const {width, height, raw} = await readPNG(bytes), stride = width * 4 + 1;
     let same = true;
     for (let y = 0; y < height && same; y++) {
