@@ -58,7 +58,16 @@ async function render() {
     // The view of the map, or the camera of the scene before the map has reported a view.
     const view = props.view ?? {bearing: 0, pitch: 0, ...props.camera};
     const width = Math.round(element.clientWidth), height = Math.round(element.clientHeight);
-    const key = JSON.stringify([props.mapProps, view, props.scheme, width, height]);
+    // A stage that is hidden or not laid out yet has no size, and the renderer needs one (E1670): the render waits a frame.
+    if (!width || !height) {
+        status.value = 'rendering';
+        timer = setTimeout(render, 50);
+        return;
+    }
+    // The view is rounded, so that a change too small to see after the map has stopped keeps the cache.
+    const round = (value: number, step: number) => Math.round(value / step) * step;
+    const near = [round(view.center[0], 1e-6), round(view.center[1], 1e-6), round(view.zoom, 1e-3), round(view.bearing, 0.1), round(view.pitch, 0.1)];
+    const key = JSON.stringify([props.mapProps, near, props.scheme, width, height]);
     if (key !== cache.key) {
         retired.push(...cache.urls.values());
         cache.urls.clear();
@@ -104,7 +113,8 @@ async function render() {
 }
 const later = () => { clearTimeout(timer); timer = setTimeout(render, 300); };
 watch(() => [props.mapProps, props.view, props.scheme], later);
-watch(() => [props.tuned, props.active], () => { clearTimeout(timer); render(); });
+// After the update of the page, so that the stage is shown again (v-show) before the render measures it.
+watch(() => [props.tuned, props.active], () => { clearTimeout(timer); render(); }, {flush: 'post'});
 onMounted(render);
 onBeforeUnmount(() => {
     asked++;

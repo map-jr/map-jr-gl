@@ -1,25 +1,23 @@
 <!--
   The section of the home page about the styles of https://styles.map-jr.org/1/ (the repository map-jr/map-jr-styles): a
-  picture of the style elevation-zero in the light and the dark scheme, and three points with one line of code each. The pictures
+  picture of the style elevation-zero in the light and the dark scheme, and three points. The pictures
   are SVG files of the server renderer of one view with road shields, which scripts/style-previews.mjs writes into
   public/home/. The images have `loading="lazy"`, so the browser fetches them when the section comes near the window
   (about 24 KB with gzip each).
 -->
 <script setup lang="ts">
 const styles = [
-    {name: 'elevation-zero', label: 'Elevation · zero'},
+    {name: 'elevation-zero', label: 'Elevation Zero'},
 ];
 const schemes = ['light', 'dark'] as const;
-const points: {icon: string; title: string; to: string; link: string; text: string; code: string; more?: {to: string; link: string}}[] = [
+// The shields: shields/networks.json of map-jr/map-jr-styles lists 780 networks of 76 countries and territories (2026-12-08).
+const points: {icon: string; title: string; to: string; link: string; text: string; more?: {to: string; link: string}}[] = [
     {icon: 'i-lucide-sun-moon', title: 'Light and dark in one style', to: '/guide/color-scheme', link: 'Color scheme',
-        text: 'Each style has a light and a dark branch. With <code>colorScheme: \'auto\'</code>, the map, its controls and its popups follow the setting of the system, and the map loads no second style.',
-        code: "colorScheme: 'auto'"},
-    {icon: 'i-lucide-shield', title: 'Road shields', to: '/styles', link: 'Every style',
-        text: 'A shield has one SVG template for each number of characters, so it does not stretch, and it has the colors of the signs of its road network. The icons are templates in the style, so the map requests no sprite.',
-        code: "style: 'https://styles.map-jr.org/1/elevation.json'"},
+        text: 'Each style has a light and a dark branch. With <code>colorScheme: \'auto\'</code>, the map, its controls and its popups follow the setting of the system, and the map loads no second style.'},
+    {icon: 'i-lucide-shield', title: 'Road shields of more than 70 countries', to: '/styles', link: 'Every style',
+        text: 'The styles draw the shields of the road networks of more than 70 countries and territories on six continents, each with the shape and the colors of its signs, from the shield definitions of OSM Americana. A shield has an SVG template for each number of characters, so it does not stretch. A road of a network that the styles do not list gets a plain plate.'},
     {icon: 'i-lucide-server', title: 'A small first view', to: '/guide/server-rendering', link: 'Server rendering',
-        text: 'Each layer says in its metadata what the server renderer keeps of it for the first view. The prop <code>ssr</code> draws that view as SVG into the page.',
-        code: '<MapJr :map-style="style" color-scheme="auto" ssr />', more: {to: '/ssr', link: 'Tune the first view'}},
+        text: 'Each layer says in its metadata what the server renderer keeps of it for the first view. The prop <code>ssr</code> draws that view as SVG into the page.', more: {to: '/ssr', link: 'Tune the first view'}},
 ];
 </script>
 
@@ -31,7 +29,7 @@ const points: {icon: string; title: string; to: string; link: string; text: stri
           <template v-for="style in styles" :key="style.name">
             <figure v-for="scheme in schemes" :key="`${style.name}-${scheme}`" class="min-w-0">
               <img :src="`/home/style-${style.name}-${scheme}.svg`" :alt="`The style ${style.label}, ${scheme}`" width="360" height="240" loading="lazy" decoding="async" class="block aspect-[3/2] w-full border border-accented bg-(--site-sheet) object-cover">
-              <figcaption class="mt-1 truncate figure-text text-muted">{{ style.label }} · {{ scheme }}</figcaption>
+              <figcaption class="mt-1 truncate figure-text text-muted">{{ style.label }}, {{ scheme }}</figcaption>
             </figure>
           </template>
         </div>
@@ -48,7 +46,6 @@ const points: {icon: string; title: string; to: string; link: string; text: stri
             <!-- eslint-disable-next-line vue/no-v-html -- the text of this file, not input -->
             <p class="mt-1 text-sm text-pretty text-toned home-styles-text" v-html="point.text" />
             <p class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-              <code class="home-styles-code">{{ point.code }}</code>
               <NuxtLink :to="point.to" class="text-sm font-medium text-primary hover:underline">{{ point.link }} →</NuxtLink>
               <NuxtLink v-if="point.more" :to="point.more.to" class="text-sm font-medium text-primary hover:underline" data-home-tune>{{ point.more.link }} →</NuxtLink>
             </p>
@@ -60,6 +57,5 @@ const points: {icon: string; title: string; to: string; link: string; text: stri
 </template>
 
 <style>
-.home-styles-text code, .home-styles-code { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--site-code-fg); overflow-wrap: anywhere; }
-.home-styles-code { padding: 0.125rem 0.375rem; border: 1px solid var(--ui-border-accented); background: var(--site-pre-bg); }
+.home-styles-text code { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--site-code-fg); overflow-wrap: anywhere; }
 </style>

@@ -14,17 +14,18 @@ const base = 'https://styles.map-jr.org/1/';
 export const flatStyle = base + 'elevation-zero.json';
 const terrainStyle = base + 'elevation.json';
 
-// The names and the text follow the table of the styles in the README of map-jr/map-jr-styles (/styles).
+// The names and the text follow the table of the styles in the README of map-jr/map-jr-styles (/styles). `short` is one
+// line at the width of a phone.
 export const styleChoices = [
-    {id: 'elevation-zero', label: 'Elevation Zero',
+    {id: 'elevation-zero', label: 'Elevation Zero', short: 'Streets and 3D buildings, without terrain.',
         text: 'A street map with 3D buildings, without elevation tiles: no hillshade, contour lines or 3D terrain.'},
-    {id: 'elevation', label: 'Elevation',
+    {id: 'elevation', label: 'Elevation', short: 'Terrain with hillshade and contour lines.',
         text: 'A full-color terrain map with hillshade, contour lines and the names of mountain ranges.'},
-    {id: 'elevation-radar', label: 'Elevation Radar',
+    {id: 'elevation-radar', label: 'Elevation Radar', short: 'A gray base for an overlay, with relief.',
         text: 'A neutral gray base for an overlay, such as a choropleth or snowfall, with relief and peaks for context.'},
-    {id: 'elevation-atlas', label: 'Elevation Atlas',
+    {id: 'elevation-atlas', label: 'Elevation Atlas', short: 'An atlas that needs no credit, without streets.',
         text: 'An atlas from data in the public domain, so the map needs no credit. It has no streets or buildings, and its detail ends at about zoom 9 (zoom 10 in the United States).'},
-    {id: 'elevation-radar-atlas', label: 'Elevation Radar Atlas',
+    {id: 'elevation-radar-atlas', label: 'Elevation Radar Atlas', short: 'Elevation Radar that needs no credit.',
         text: 'Elevation Radar on the data of Elevation Atlas: a gray base with relief and peaks that needs no credit, without streets.'},
 ] as const;
 // The language codes are those of the names in the tiles (the global state `language` of the elevation styles).
@@ -90,7 +91,8 @@ const cameras = {
     terrain: {center: [7.6586, 45.9763], zoom: 12.4, pitch: 60, bearing: 25},
     // elevation-zero fades its 3D buildings in from zoom 15.5 to 16.5, so the demo starts where they are whole.
     camera: {center: [-74.0119, 40.7069], zoom: 16.5, pitch: 50, bearing: 30},
-    worker: {center: [-74.0119, 40.7069], zoom: 16.5, pitch: 50, bearing: 30},
+    // Midtown Manhattan: dense, tall 3D buildings in each width of the stage, so the map has work while the page is blocked.
+    worker: {center: [-73.9845, 40.757], zoom: 16.5, pitch: 60, bearing: 30},
     query: {center: [8.3093, 47.0502], zoom: 12.6},
 } satisfies Record<string, Camera>;
 // The places of the demo "camera".

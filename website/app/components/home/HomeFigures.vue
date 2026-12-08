@@ -37,8 +37,8 @@ const share = (row?: {passing: number; total: number}) => row ? `${row.passing.t
 
     <article class="home-card home-figure-card" data-figure="render-tests">
       <p class="home-figure-number" data-home-render-tests>{{ shareOf(renderTests) }}</p>
-      <h3>{{ share(renderTests) }} render tests of MapLibre GL JS drawn the same or nearly the same</h3>
-      <p>The library passes {{ shareOf(expressions) }} of the expression tests of MapLibre GL JS ({{ share(expressions) }}).</p>
+      <h3>of the render tests of MapLibre GL JS drawn the same or nearly the same</h3>
+      <p>The map draws {{ share(renderTests) }} render tests the same or nearly the same, and it passes {{ shareOf(expressions) }} of the expression tests of MapLibre GL JS ({{ share(expressions) }}).</p>
       <UButton to="/reference/maplibre-differences" variant="link" trailing-icon="i-lucide-arrow-right" class="px-0">Every difference from MapLibre GL JS</UButton>
     </article>
   </div>

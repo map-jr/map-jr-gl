@@ -60,6 +60,9 @@ const demos: {id: DemoId; label: string; icon: string; text: string; link: strin
         text: 'Click the map. The map answers with the features that it draws at the point and the elevation of the ground there, each as a promise.'},
 ];
 const demo = ref<DemoId>('styles');
+// A server render is a still picture: the demos that need the live map (a thread that draws, a click that asks) have none.
+const serverApplies = computed(() => demo.value !== 'worker' && demo.value !== 'query');
+watch(serverApplies, applies => { if (!applies) stageView.value = 'live'; });
 const current = computed(() => demos.find(item => item.id === demo.value)!);
 const currentStyle = computed(() => styleChoices.find(item => item.id === state.style)!);
 const state = reactive(firstState());
@@ -146,11 +149,18 @@ async function save() {
 }
 
 // The thread of the demo "camera": the button turns the map and then blocks the thread of the page.
+// The bar of the demo "worker" moves one step in each frame of the page, so it stands still while the page is blocked.
 const blocked = ref<'' | 'turning' | 'done' | 'still'>('');
-watch(demo, () => {
+const frames = ref(0);
+let frame = 0;
+const tick = () => { frames.value++; frame = requestAnimationFrame(tick); };
+watch(demo, now => {
+    cancelAnimationFrame(frame);
+    if (now === 'worker') frame = requestAnimationFrame(tick);
     blocked.value = '';
     answer.value = null;
 }, {flush: 'post'});
+onBeforeUnmount(() => cancelAnimationFrame(frame));
 const blockMs = 2000;
 function block() {
     if (blocked.value === 'turning') return;
@@ -169,44 +179,61 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
 
 <template>
   <section class="home-demo" aria-labelledby="home-demo-title" data-home-demo :data-demo="demo">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 id="home-demo-title" class="label-text font-medium text-muted">Try it on the map</h2>
-      <!-- The views of the stage, as a segmented control. -->
+    <h2 id="home-demo-title" class="label-text font-medium text-muted">Try it on the map</h2>
+    <!-- The views of the stage, as a segmented control, and beside it the option "First view" of the server render. -->
+    <div class="mt-2 flex items-center gap-3" data-home-stage>
       <div class="home-choices" role="group" aria-label="What the stage shows">
-        <button v-for="item in stageViews" :key="item.id" type="button" class="home-choice" :aria-pressed="stageView === item.id" :data-choice="`stage-${item.id}`" @click="stageView = item.id">
-          <UIcon :name="item.icon" class="size-4 shrink-0" />
+        <button
+          v-for="item in stageViews" :key="item.id" type="button" class="home-choice" :aria-pressed="stageView === item.id" :data-choice="`stage-${item.id}`"
+          :disabled="item.id === 'server' && !serverApplies" :title="item.id === 'server' && !serverApplies ? 'A server render is a still picture, so this demo has none.' : undefined" @click="stageView = item.id"
+        >
+          <UIcon :name="item.icon" class="hidden size-4 shrink-0 sm:block" />
           {{ item.label }}
         </button>
       </div>
+      <span class="flex shrink-0 items-center gap-0.5">
+        <label class="flex items-center gap-1.5 text-sm" :class="server ? 'text-toned' : 'text-dimmed'" data-home-tuned>
+          <input v-model="tuned" type="checkbox" :disabled="!server" class="size-4 accent-(--ui-primary)" data-choice="stage-tuned">
+          First view
+        </label>
+        <UPopover :content="{side: 'bottom', align: 'end'}">
+          <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-info" aria-label="What the option First view does" data-home-tuned-info />
+          <template #content>
+            <div class="max-w-72 space-y-2 p-3 text-sm">
+              <p>A page can show a server render as the first view of a map, until the map replaces it. This option applies the settings that the style has for that render, which keep the SVG small.</p>
+              <NuxtLink to="/ssr" class="text-primary hover:underline">Tune the first view</NuxtLink>
+            </div>
+          </template>
+        </UPopover>
+      </span>
     </div>
-    <label v-if="server" class="mt-2 flex items-center justify-end gap-2 text-sm text-toned" data-home-tuned>
-      <input v-model="tuned" type="checkbox" class="size-4 accent-(--ui-primary)" data-choice="stage-tuned">
-      Apply the settings of the style for the server render
-    </label>
-    <!-- The demos are pills as the places of /ssr (pages/ssr.vue), and they wrap into rows. -->
-    <div class="mt-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Demos" data-home-demo-tabs>
+    <!-- The demos are pills as the places of /ssr (pages/ssr.vue). They wrap into rows, and below the width sm they are one row
+         in which only the chosen pill has its name. -->
+    <div class="mt-3 flex gap-1 sm:flex-wrap sm:gap-1.5" role="tablist" aria-label="Demos" data-home-demo-tabs>
       <button
         v-for="item in demos" :id="`home-tab-${item.id}`" :key="item.id" type="button" role="tab" :aria-selected="demo === item.id" aria-controls="home-demo-panel"
-        class="flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        :class="pill(demo === item.id)" :data-demo-tab="item.id" @click="demo = item.id"
+        class="flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-1.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:px-3"
+        :class="pill(demo === item.id)" :data-demo-tab="item.id" :title="item.label" @click="demo = item.id"
       >
         <UIcon :name="item.icon" class="size-4 shrink-0" />
-        <span>{{ item.label }}</span>
+        <span :class="demo === item.id ? '' : 'sr-only sm:not-sr-only'">{{ item.label }}</span>
       </button>
     </div>
 
     <div id="home-demo-panel" role="tabpanel" :aria-labelledby="`home-tab-${demo}`" class="mt-4">
       <p class="text-sm text-pretty text-toned">{{ current.text }}</p>
 
-      <div class="mt-4 space-y-3">
+      <div class="mt-3 space-y-2 sm:mt-4 sm:space-y-3">
         <template v-if="demo === 'styles'">
           <div class="home-row">
             <span class="home-row-label">Style</span>
-            <div class="home-choices" role="group" aria-label="Style">
-              <button v-for="choice in styleChoices" :key="choice.id" type="button" class="home-choice" :aria-pressed="state.style === choice.id" :data-choice="choice.id" @click="state.style = choice.id">{{ choice.label }}</button>
+            <!-- Plain buttons in one row that scrolls sideways: the names are too long for a segmented control. -->
+            <div class="home-actions" role="group" aria-label="Style">
+              <button v-for="choice in styleChoices" :key="choice.id" type="button" class="home-action" :aria-pressed="state.style === choice.id" :data-choice="choice.id" @click="state.style = choice.id">{{ choice.label }}</button>
             </div>
           </div>
-          <p class="text-sm text-pretty text-muted" data-home-style-text>{{ currentStyle.text }}</p>
+          <p class="truncate text-sm text-muted sm:hidden" data-home-style-text>{{ currentStyle.short }}</p>
+          <p class="hidden text-sm text-pretty text-muted sm:block" data-home-style-text>{{ currentStyle.text }}</p>
           <div class="home-row">
             <span class="home-row-label">Colors</span>
             <div class="home-choices" role="group" aria-label="Color scheme of the map">
@@ -342,11 +369,16 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
           </div>
           <div class="flex flex-wrap items-center gap-3">
             <UButton icon="i-lucide-hourglass" size="sm" :disabled="blocked === 'turning'" data-home-block @click="block">Block the page for 2 seconds</UButton>
-            <span class="min-w-0 flex-1 text-sm text-muted" role="status">
-              <template v-if="blocked === 'done'">The page was busy for 2 seconds. {{ renderer === 'main' ? 'The map stopped with it, because it draws on the thread of the page.' : 'The map in its worker kept turning.' }}</template>
-              <template v-else-if="blocked === 'still'">The page was busy for 2 seconds. The map did not turn, because it has not loaded or your system asks for reduced motion.</template>
-            </span>
           </div>
+          <div>
+            <div class="flex justify-between gap-3 figure-text text-muted"><span>Frames of the page</span><span data-home-frames>{{ frames.toLocaleString('en') }}</span></div>
+            <div class="relative mt-1 h-3 rounded-full border border-accented bg-(--site-sheet)" aria-hidden="true"><div class="absolute inset-y-0 w-3 rounded-full bg-primary" :style="{left: `calc(${(frames % 120) / 120} * (100% - 0.75rem))`}" /></div>
+          </div>
+          <p class="min-h-10 text-sm text-muted" role="status">
+            <template v-if="blocked === 'done'">The page was busy for 2 seconds, and the bar stood still. {{ renderer === 'main' ? 'The map stopped with it, because it draws on the thread of the page.' : 'The map in its worker kept turning.' }}</template>
+            <template v-else-if="blocked === 'still'">The page was busy for 2 seconds. The map did not turn, because it has not loaded or your system asks for reduced motion.</template>
+            <template v-else>Watch the map while the bar stands still.</template>
+          </p>
         </template>
 
         <template v-else>
@@ -403,6 +435,12 @@ const degrees = (value: number) => value.toLocaleString('en', {maximumFractionDi
 .home-actions { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; gap: 0.375rem; }
 .home-actions::-webkit-scrollbar { display: none; }
 .home-action { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.375rem; min-height: 1.875rem; padding: 0.125rem 0.75rem; font-size: 0.8125rem; white-space: nowrap; border: 1px solid var(--ui-border-accented); border-radius: 9999px; background: var(--ui-bg); color: var(--ui-text-toned); }
-.home-action:hover { border-color: var(--ui-primary); color: var(--ui-primary); }
+.home-action:hover:not([aria-pressed="true"]) { border-color: var(--ui-primary); color: var(--ui-primary); }
+.home-action[aria-pressed="true"] { border-color: var(--ui-primary); background: color-mix(in oklab, var(--ui-primary) 10%, transparent); color: var(--ui-text-highlighted); }
+/* Below the width sm the rows are closer and their labels narrower. */
+@media (max-width: 639.98px) {
+  .home-row { grid-template-columns: 5.25rem minmax(0, 1fr); gap: 0.375rem; }
+  .home-choice, .home-action { min-height: 1.625rem; padding-inline: 0.625rem; }
+}
 .home-range { flex: 1; min-width: 0; accent-color: var(--ui-primary); }
 </style>

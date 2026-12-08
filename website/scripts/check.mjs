@@ -66,6 +66,14 @@ async function launchOther(type, what) {
 // The server of the styles answers 404 for a tile of the names of regions (Natural Earth) that has no region, over the sea,
 // and the map draws nothing there. A flight over the sea loads such tiles, and the browser writes each 404 to the console.
 const emptyTile = message => message.text().startsWith('Failed to load resource') && /^https:\/\/styles\.map-jr\.org\/data\/ne-regions-[\d.]+\/\d+\/\d+\/\d+\.pbf$/.test(message.location().url ?? '');
+// Waits until the map of the home page has stopped and drawn (a flight between demos takes 4 seconds).
+async function homeStopped(page) {
+    await page.waitForTimeout(300);
+    await page.waitForFunction(() => {
+        const state = document.querySelector('[data-home-map]')?.__homeMap?.state.get();
+        return !!state && !state.moving && state.idle;
+    }, null, {timeout: 30000, polling: 200}).catch(() => {});
+}
 async function open(path, {width = 1440, height = 900, scheme = 'light', reducedMotion = 'no-preference', init = ''} = {}) {
     const context = await browser.newContext({viewport: {width, height}, deviceScaleFactor: 2, colorScheme: scheme, reducedMotion});
     const page = await context.newPage();
@@ -1154,8 +1162,8 @@ try {
             await page.locator('[data-demo-tab="query"]').click();
             const answerHeight = () => page.locator('[data-home-answer]').evaluate(element => element.getBoundingClientRect().height);
             const emptyHeight = await answerHeight();
-            await page.waitForFunction(() => document.querySelector('[data-home-map]').dataset.mapState === 'idle', null, {timeout: 60000}).catch(() => {});
-            await page.waitForTimeout(500);
+            // The click waits for the flight to the Alps, which a click would stop.
+            await homeStopped(page);
             await page.mouse.click(stageBox.x + stageBox.width / 2, stageBox.y + stageBox.height / 2);
             const answered = await page.locator('[data-home-answer]').getByText('queryFeatures:').waitFor({timeout: 15000}).then(() => true, () => false);
             // The box of the answer has a fixed height, so the panel and the page do not move when the answer arrives.
@@ -1169,11 +1177,17 @@ try {
             await page.mouse.click(stageBox.x + stageBox.width / 2 + 40, stageBox.y + stageBox.height / 2 + 20);
             await page.waitForTimeout(1500);
             check('home page: a second click in the demo "Query" does not show the empty box', !await page.evaluate(() => window.__homeFlash));
-            check('home page: a click in the demo "Query" shows the features and the elevation at the point', answered && /queryElevation: [\d,]+ m/.test(await page.locator('[data-home-answer]').textContent()), await page.locator('[data-home-answer]').textContent());
+            check('home page: a click in the demo "Query" shows the features and the elevation at the point', answered && /queryElevation: -?[\d,]+ m/.test(await page.locator('[data-home-answer]').textContent()), await page.locator('[data-home-answer]').textContent());
             // The demo "Worker" names the renderer, and its button blocks the page and then says so.
             await page.locator('[data-demo-tab="worker"]').click();
             const renderer = await page.locator('[data-home-renderer]').getAttribute('data-renderer');
             check('home page: the demo "Worker" names the renderer of the map', renderer === 'worker' || renderer === 'main', renderer ?? '');
+            // The demos that need the live map have no server render, and the bar of "Worker" moves with the frames of the page.
+            check('home page: the choice "Server render" is disabled in the demo "Worker"', await page.locator('[data-choice="stage-server"]').isDisabled());
+            const framesAt = async () => Number((await page.locator('[data-home-frames]').textContent()).replace(/,/g, ''));
+            const firstFrames = await framesAt();
+            await page.waitForTimeout(500);
+            check('home page: the bar of the demo "Worker" counts the frames of the page', await framesAt() > firstFrames, `${firstFrames} -> ${await framesAt()}`);
             await page.locator('[data-home-block]').click();
             const blockedText = await page.getByText('The page was busy for 2 seconds').waitFor({timeout: 15000}).then(() => true, () => false);
             check('home page: the button of the demo "Worker" blocks the page and reports it', blockedText);
@@ -1189,11 +1203,7 @@ try {
             await page.locator('[data-demo-tab="buildings"]').click();
             // The map stops first (the flight to the buildings, the turn of the demo "Worker"), so that the view, and with it the
             // scene of the cache, stays.
-            await page.waitForFunction(() => new Promise(done => {
-                const map = document.querySelector('[data-home-map]').__homeMap;
-                const before = JSON.stringify(map.state.get().view);
-                setTimeout(() => done(JSON.stringify(map.state.get().view) === before), 1000);
-            }), null, {timeout: 30000, polling: 1100}).catch(() => {});
+            await homeStopped(page);
             await page.locator('[data-choice="stage-server"]').click();
             const rendered = await page.locator('[data-home-server][data-render="done"] [data-home-server-svg]').waitFor({timeout: 60000}).then(() => true, () => false);
             check('home page: the view "Server render" shows the SVG as an image of a blob URL', rendered && (await page.locator('[data-home-server-svg]').getAttribute('src')).startsWith('blob:'));
@@ -1210,6 +1220,14 @@ try {
             await page.locator('[data-choice="stage-tuned"]').click();
             const again = await page.evaluate(() => ({render: document.querySelector('[data-home-server]').dataset.render, src: document.querySelector('[data-home-server-svg]')?.getAttribute('src')}));
             check('home page: the server render comes from the cache when the checkbox goes back', again.render === 'done' && again.src === plainSrc, JSON.stringify(again));
+            // Quick switches, also while a render runs, end in a drawn render: the hidden stage is never measured (E1670).
+            for (let round = 0; round < 4; round++) {
+                await page.locator('[data-choice="stage-live"]').click();
+                await page.locator('[data-choice="stage-server"]').click();
+                if (round === 1) await page.locator('[data-choice="stage-tuned"]').click();
+            }
+            const switched = await page.locator('[data-home-server][data-render="done"] [data-home-server-svg]').waitFor({timeout: 60000}).then(() => 'done', async () => page.locator('[data-home-server] p').textContent());
+            check('home page: quick switches between "Live map" and "Server render" end in a drawn render', switched === 'done', switched);
             await page.locator('[data-choice="stage-live"]').click();
             check('home page: the choice "Live map" hides the server render', !await page.locator('[data-home-server]').isVisible());
             // Equal Earth is the whole world in the stage, also at the width of a phone.
@@ -1402,7 +1420,15 @@ try {
                 const rects = [...list.querySelectorAll('[data-demo-tab]')].map(pill => pill.getBoundingClientRect());
                 return {count: rects.length, rows: new Set(rects.map(pill => Math.round(pill.top))).size, inside: rects.every(pill => pill.left >= box.left - 0.5 && pill.right <= box.right + 0.5)};
             });
-            check('home page at 390 px: the seven pills of the demos wrap inside the panel', pills.count === 7 && pills.inside && pills.rows <= 3, JSON.stringify(pills));
+            check('home page at 390 px: the seven pills of the demos are one row inside the panel', pills.count === 7 && pills.inside && pills.rows === 1, JSON.stringify(pills));
+            // The option "First view" is beside the switch of the stage, and the description of the style is one line.
+            const stageRow = await page.evaluate(() => {
+                const toggle = document.querySelector('[data-home-stage] [role="group"]').getBoundingClientRect();
+                const option = document.querySelector('[data-home-tuned]').getBoundingClientRect();
+                const text = [...document.querySelectorAll('[data-home-style-text]')].find(each => each.offsetParent);
+                return {sameRow: Math.abs((toggle.top + toggle.bottom) / 2 - (option.top + option.bottom) / 2) < 4, right: Math.round(option.right), width: innerWidth, textHeight: Math.round(text?.getBoundingClientRect().height ?? 0)};
+            });
+            check('home page at 390 px: "First view" is beside the switch of the stage, and the description of the style is one line', stageRow.sameRow && stageRow.right <= stageRow.width && stageRow.textHeight > 0 && stageRow.textHeight <= 24, JSON.stringify(stageRow));
             check('home page at 390 px: no failed request and no error', problems.length === 0, problems.join(' | '));
             await close();
         }
