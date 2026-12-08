@@ -3123,14 +3123,6 @@ locale: <problem>. Pass an object of strings by the keys of MapLibre GL JS, such
 tileZoomOffset: <tileZoomOffset> is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.
 ```
 
-## E3286
-
-`Warning` `Main API` `Development build only`
-
-```text
-<layer>: "fill-extrusion-layer-opacity" has no effect, as in MapLibre GL JS, which does not read it. Use "fill-extrusion-opacity".
-```
-
 ## E387
 
 `Warning` `Compat entry`

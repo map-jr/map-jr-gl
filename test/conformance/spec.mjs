@@ -65,10 +65,9 @@ const OTHER = [
     ['symbol', 'symbol-avoid-edges', null, 'mistakes.ts', /"symbol-avoid-edges" has no effect, as in MapLibre GL JS/],
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #1712.)
     ['root', 'centerAltitude', [], 'mistakes.ts', /"centerAltitude" has no effect, as in MapLibre GL JS/],
-    // (Not read here, as in MapLibre GL JS 6.20, which declares them and does not read them. The names are in src/ only
-    // in the list of known properties of the check for unknown ones, #1139.)
+    // (Not read here. MapLibre GL JS 6.21 reads it (the fill bucket rounds the polygons), so this is a gap of the library. The name
+    // is in src/ only in the list of known properties of the check for unknown ones, #1139.)
     ['fill', 'fill-rounded-corner-distance', null, 'mistakes.ts', /fill: 'fill-rounded-corner-distance'/],
-    ['fill-extrusion', 'fill-extrusion-layer-opacity', null, 'mistakes.ts', /'fill-extrusion': '[^']*fill-extrusion-layer-opacity'/],
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #648.)
     ...['vector', 'raster', 'raster-dem'].map(t => [`source ${t}`, 'volatile', null, 'mistakes.ts', /"volatile" has no effect, as in MapLibre GL JS/]),
 ];
@@ -91,10 +90,10 @@ const rows = [];
 // version of `js` (or "supported") is supported, and so is a property that has no such entry. A `js` that is an
 // issue link, "wontfix" or missing in that entry is not supported.
 // The expression inputs are not compared: MapLibre GL JS counts a property as supported whatever its inputs.
-// Known exceptions, where the reference is wrong about MapLibre GL JS 6.20: the value is whether MapLibre GL JS supports the property.
+// Known exceptions, where the reference is wrong about MapLibre GL JS 6.21: the value is whether MapLibre GL JS supports the property.
 const MAPLIBRE_EXCEPTIONS = {
-    'symbol-avoid-edges': [false, 'declared in the reference as js 0.10.0, but MapLibre GL JS 6.20 never reads it (#3120, #1692)'],
-    'symbol-height-anchor': [true, 'the reference says unsupported, but MapLibre GL JS 6.20 reads it in placement and in the shaders (#3128)'],
+    'symbol-avoid-edges': [false, 'declared in the reference as js 0.10.0, but MapLibre GL JS 6.21 never reads it (#3120, #1692)'],
+    'symbol-height-anchor': [true, 'the reference says unsupported, but MapLibre GL JS 6.21 reads it in placement and in the shaders (#3128)'],
 };
 const maplibreSupports = (name, def) => {
     if (name in MAPLIBRE_EXCEPTIONS) return MAPLIBRE_EXCEPTIONS[name][0];
