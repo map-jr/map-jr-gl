@@ -3,7 +3,7 @@
 // docs/development.md).
 import {browser, check, openDemo, skip} from './setup.mjs';
 
-export default async function compatProjection({page, mode}) {
+export default async function compatProjection({page, mode, workerCan}) {
     // The projection in the API of MapLibre GL JS (#463): getProjection() gives what the style has, setProjection()
     // changes it and fires projectiontransition when the name changes, and GlobeControl switches it. A globe writes no
     // warning (#463).
@@ -378,6 +378,7 @@ export default async function compatProjection({page, mode}) {
         }, mode).catch(e => ({error: String(e)}));
         if (mode === 'main') check('[main] maplibre-compat: setTransformCameraUpdate draws the camera that its function returns when the camera changed, goes idle, and null removes the function (#1711, #1970)',
             Math.abs(hook.applied?.lat - 30) < 1e-6 && hook.applied.zoom === 5 && hook.applied.maxLat <= 30 + 1e-9 && Math.abs(hook.cleared - 50) < 1e-6 && hook.warnings === 0 && hook.idle === true && hook.turns < 10 && hook.padded > 0 && hook.loop.ends === 1 && hook.loop.bearing === 1, JSON.stringify(hook));
+        else if (!workerCan) skip('[worker] maplibre-compat: setTransformCameraUpdate warns once when its function changes the camera, not when it returns an earlier camera, and the map goes to the camera that it returns when a movement ends (#1962)', 'this browser cannot render in a worker: the map draws on the main thread');
         else check(`[${mode}] maplibre-compat: setTransformCameraUpdate warns once when its function changes the camera, not when it returns an earlier camera, and the map goes to the camera that it returns when a movement ends (#1962)`,
             hook.lagging?.calls > 0 && hook.lagging.warnings === 0 && hook.warnings === 1 && hook.zoomed === 1 && Math.abs(hook.limited - 30) < 1e-6, JSON.stringify(hook));
     }
