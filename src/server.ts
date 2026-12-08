@@ -838,15 +838,16 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // (An RGBA PNG is scanned for its alpha channel only, which is a quarter of the work of a decode, and the scans run together.
         // One that gives no answer (another kind of image, or a `decodeImage` of the caller) is decoded below.)
         const scans = await Promise.all(candidates.map(t => !o.decodeImage && tileBytes.has(t) ? pngTranslucent(tileBytes.get(t)!).catch(() => undefined) : undefined));
-        let translucent = scans.includes(true);
+        let translucent = scans.includes(true), unread = false;
         for (const [n, t] of candidates.entries()) {
             if (translucent || scans[n] === false) continue;
             const px = await Promise.resolve(decode(t)).catch(() => undefined);
-            if (!px) break;
+            if (!px) { unread = true; break; }
             decoded.set(t, px);
             translucent = px.data.some((v, i) => (i & 3) === 3 && v < 255);
         }
-        if (warp && !translucent) for (const it of list) delete (it.tile as TileImage).alpha;
+        // (A tile that did not decode may have alpha, so the tiles keep their flag and the SVG draws them as tiles with alpha, #3765.)
+        if (warp && !translucent) { if (!unread) for (const it of list) delete (it.tile as TileImage).alpha; }
         else if (warp) {
             const k = o.highDensity ? 2 : 1, w = Math.round(tr.width * k), h = Math.round(tr.height * k), seen = warpParts(tr, list, w, h), [x0, y0, x1, y1] = seen.rect;
             const all = await Promise.all(list.map(it => decoded.get(it.tile as TileImage) ?? decode(it.tile as TileImage))).catch(() => undefined);
