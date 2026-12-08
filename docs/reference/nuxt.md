@@ -153,9 +153,7 @@ npm install @takumi-rs/core
 
 With the option `cache`, the Nitro server keeps the responses that the server render of `<MapJr ssr>` requests (the
 style, its TileJSON files, the sprite and the glyphs) in the storage of Nitro. A later render of a page reads them
-from the store, which saves the time of the requests: the first view of a page with
-`https://styles.map-jr.org/1/elevation-zero.json` takes about 490 ms without the cache and 33 to 52 ms with every
-request in the cache (Node.js 22). The cache is off by default.
+from the store and saves the time of the requests. The cache is off by default.
 
 ```ts
 // nuxt.config.ts
@@ -216,8 +214,7 @@ options of `defineCachedFunction` of Nitro:
 - **A store that fails.** When a read or a write of the store fails, the render goes on without the cache for one
   minute and then tries the store again. The server warns once for each process with [E3393](messages.md#e3393).
 - **A `fetch` of the page.** A `fetch` in the `ssr` prop of `<MapJr>` replaces the cache for that map.
-- **The client.** The cache runs on the server only: a plugin of Nitro puts its `fetch` on each request, and a plugin of
-  the Vue app of the server gives it to `<MapJr>`. The client bundle has no code of the cache.
+- **The client.** The cache runs on the server only, and the client bundle has no code of it.
 - **A wrong value.** A value of `cache` or of one of its keys that the module does not take turns the cache off, and
   the module warns with [E13393](messages.md#e13393) when Nuxt starts.
 
@@ -236,31 +233,19 @@ export default defineNuxtConfig({
 });
 ```
 
-The links shortened the time to idle of a page with a map of four tiles with labels and icons. The table gives the
-median of nine loads in headless Chromium with software WebGL, and the range of the medians for a row that had more
-than one run. The network had 150 ms of latency and 1.6 Mbit/s, and the file server answered each request after
-300 ms with `Cache-Control: max-age=3600`.
+On a slow network, the links make a map with labels and icons idle sooner. The module writes no links for the style
+and the TileJSON files, because those links do not make the map idle sooner.
 
-| Links | Time to idle |
-|---|---|
-| None | 6017 ms |
-| Tiles | 5846 to 5891 ms |
-| Tiles, glyph files and sprite | 5586 to 5652 ms |
-
-Links for the glyph files alone or for the sprite alone did not shorten the time, because the map waits for both. Links
-for the style and the TileJSON files did not shorten it either, so the module does not write them.
-
-The browser requests each file once. The map usually requests the tiles, the glyph files and the sprite from a worker,
-which finds a preloaded file in the HTTP cache, so the files need a `Cache-Control` header that allows caching. Chromium
-writes the warning "was preloaded using link preload but not used within a few seconds" for each of them.
+The files need a `Cache-Control` header that allows caching, because the map can request them from a worker, which
+reads a preloaded file from the HTTP cache. Chromium writes the warning "was preloaded using link preload but not used
+within a few seconds" for each of them, although it requests each file once.
 
 - **Which files.** The links name the files of `tiles` and `resources` of [`renderFirstView`](server.md#firstviewresult):
   the tiles that the server render requested, the glyph files of the text of the labels, and the sprite. A tile of a
   PMTiles archive has no link. A page with two maps gets the links of both.
 - **The sprite.** The sprite has links for the pixel ratios 1 and 2, each with a `media` query (`(max-resolution: 1dppx)`
   and `(min-resolution: 1.01dppx)`), so that the browser loads only the files that the map uses on its screen.
-- **The client.** The links are written on the server only. A plugin of the Vue app of the server gives the function to
-  `<MapJr>`, and the client bundle has no code of it.
+- **The client.** The links are written on the server only, and the client bundle has no code of them.
 - **Without the module.** In Vue without Nuxt, listen for the event [`tiles`](vue.md#events) of `<MapJr>` and write the links
   with the head tool of the application, as [`FirstViewResource`](server.md#firstviewresource) shows.
 - **A wrong value.** A value of `preload` other than `true` or `false` writes no links, and the module warns with
@@ -323,11 +308,9 @@ How the image is made:
   `cache-control: public, max-age=86400`.
 - The route renders only a hash that a page has written into the storage. It answers 404 for any other hash, and for a
   pixel ratio or a format that the page did not ask for. A visitor cannot make the server render other maps.
-- One image renders at a time in a server process, because each render that runs beside another adds about 60 MB of
-  memory (see [Memory](../guide/server-rendering.md#memory)). The first request of an image of 800 × 500 pixels took
-  about 600 ms at the pixel ratio 1 and 2.1 to 2.25 s at 2 (Node.js 22, Takumi 2.20, the tiles from a cache), so
-  prerender the pages or keep the storage.
-- To find the attribution, the server renders the map as SVG once for each hash. The storage keeps the result.
+- One image renders at a time in a server process, to bound the memory (see
+  [Memory](../guide/server-rendering.md#memory)). The first request of an image takes from a fraction of a second to a
+  few seconds, so prerender the pages or keep the storage.
 - `nuxt generate` writes each image of a prerendered page as a file of `.output/public/_map-jr/`.
 
 Limits:
@@ -339,11 +322,10 @@ Limits:
 - When the browser renders the component without a server render, after a navigation in the application or after a
   change of a prop, the route knows the hash only if a server render has written the same options before. The component
   asks `/_map-jr/<hash>.json` first, and it sets no `src` on the `<img>` before the answer, so that no broken image shows.
-  - When the route answers 404, the component loads `@map-jr/map-jr-gl/vue` with `import()` and draws the same
-    description as a map with `interactive: false` (no gesture) in a box of the same width and height.
-  - The box has `role="img"` and `alt` as its `aria-label`, and the attribution is the one that the map draws.
-  - The map code is a chunk of its own, which a page loads only for this case.
-  - No request makes the server render an unregistered map.
+  - When the route answers 404, the component loads the map code and draws the same description as a map with
+    `interactive: false` (no gesture) in a box of the same width and height. The box has `role="img"` and `alt` as
+    its `aria-label`, and the attribution is the one that the map draws.
+  - A page loads the map code only for this case.
 - When the `<img>` of a server render fails to load, because the storage lost the image in a restart or another
   instance answers, the component asks `/_map-jr/<hash>.json`. When the route answers 404, the component draws the map
   in place of the image, as after a navigation.
@@ -378,30 +360,25 @@ weight 700 in italic.
 With a family name, the module adds the family to `fonts.families` of `@nuxt/fonts` with `global: true` and
 `preload: false`, whatever the order of the two modules in `modules`:
 
-- The styles of a map name their fonts in `text-font`, and no CSS of the application names them, so `@nuxt/fonts`
-  finds the family only with `global: true`. This adds the `@font-face` rules of the family, one rule for each file,
-  to the CSS of every page.
-- `preload: false` keeps the font files out of the `<link rel="preload">` of the pages, so a browser downloads a file
+- `global: true` adds the `@font-face` rules of the family, one rule for each file, to the CSS of every page.
+  `preload: false` keeps the font files out of the `<link rel="preload">` of the pages, so a browser downloads a file
   only when a page uses the family.
 - A family name alone takes the weights of `@nuxt/fonts` (400 and 700 unless `fonts.defaults.weights` changes them).
   A `text-font` name with a weight or a style takes only that weight and style.
-- An entry of the same family in `fonts.families` of `nuxt.config.ts` wins over the one of the module, and it needs
+- An entry of the same family in `fonts.families` of `nuxt.config.ts` overrides the one of the module, and it needs
   `global: true` too.
 
 How the fonts reach the images:
 
-- When Nuxt builds the server (`nuxt build`, `nuxt generate` and `nuxt dev`), the module reads the font files and writes
-  them to the Nitro server assets `map-jr-gl-fonts`. Nitro puts them into the server, so a preset for an edge runtime
-  needs no file system. Each file adds its size to the server.
-- The route registers the fonts with Takumi before its first image, once for each `Renderer`: once in a Node.js server
-  process, and once in each instance of a Worker.
-- The route of `MapJrImage` registers them. A route of the application that renders with
+- The module puts the font files into the server when Nuxt builds it, so a preset for an edge runtime needs no file
+  system. Each file adds its size to the server.
+- The route of `MapJrImage` registers the fonts. A route of the application that renders with
   [`#map-jr-gl/rasteriser`](#images-on-the-server-map-jr-glrasteriser) registers its own fonts with
   `renderer.registerFont()` of Takumi.
-- When Takumi has a registered font, it draws a family that it does not have in a registered font. The default of
+- When fonts are registered, Takumi draws a family that it does not have in a registered font. The default of
   `font-family` starts with `"Noto Sans"`, so with `fonts: ['Noto Sans']` the images draw every label in Noto Sans.
-- Takumi 2.20 reads WOFF2 and WOFF files. The server measures labels with an estimate of the widths, so a label in a
-  font of other widths is drawn wider or narrower than the server computed (see [Web fonts](server.md#web-fonts)).
+- Takumi reads WOFF2 and WOFF files. A label in a font of other widths than the server computed is drawn wider or
+  narrower (see [Web fonts](server.md#web-fonts)).
 
 The module warns when Nuxt builds, and the images then draw the labels of that font in the fallback font:
 
