@@ -649,6 +649,17 @@ try {
                     moves.push(`${(await tab.textContent()).trim()} ${panel} px, bar ${await top() - start}`);
                 }
                 check(`${engine}: recipe: at ${width} a click on a variant tab does not move the tab bar`, moves.every(move => move.endsWith('bar 0')), moves.join('; '));
+                // The same with the arrow keys: the keydown that chooses the tab must not end the hold of the tab bar (#3657).
+                await bar.getByRole('tab').first().click();
+                await drawn();
+                const keyStart = await top();
+                const keyMoves = [];
+                for (const count = await bar.getByRole('tab').count(); keyMoves.length < count - 1;) {
+                    await small.keyboard.press('ArrowRight');
+                    await drawn();
+                    keyMoves.push(`${(await bar.getByRole('tab', {selected: true}).textContent()).trim()} bar ${await top() - keyStart}`);
+                }
+                check(`${engine}: recipe: at ${width} a variant tab chosen with an arrow key does not move the tab bar`, keyMoves.every(move => move.endsWith('bar 0')), keyMoves.join('; '));
                 // The map frame grows 120 px under its map more than 2 s after the click, as when the messages of its code
                 // come late, and then the page changes size after a scroll by a script (#1659).
                 const grow = (selector, size) => small.evaluate(async ({selector, size}) => {
