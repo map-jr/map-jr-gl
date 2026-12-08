@@ -35,3 +35,12 @@ test('svg: overlapping translucent fill extrusions share one path, as the map dr
 test('svg: opaque polygons of a fill still share one path', async () => {
     assert.equal((await svgOf(1)).match(/<path fill="#0000ff"/g)?.length, 1);
 });
+
+test('svg: translucent fill polygons that overlap in a chain share paths by sets in which none overlap (#3629)', async () => {
+    const box = (x: number, r: number) => ({type: 'Polygon', coordinates: [[[x - r, -r], [x - r, r], [x + r, r], [x + r, -r], [x - r, -r]]]});
+    // Ten boxes in a row, each overlapping the next: two sets (even and odd) are enough.
+    const svg = (await renderToSVG({center: [0, 0], zoom: 0, width: 400, height: 400, style: {version: 8,
+        sources: {g: {type: 'geojson', data: {type: 'GeometryCollection', geometries: Array.from({length: 10}, (_, i) => box(-90 + i * 10, 6))}}},
+        layers: [{id: 'f', type: 'fill', source: 'g', paint: {'fill-color': 'blue', 'fill-opacity': 0.5}}]}} as any)).svg;
+    assert.equal(svg.match(/<path fill="#0000ff"/g)?.length, 2, svg.slice(0, 2000));
+});
