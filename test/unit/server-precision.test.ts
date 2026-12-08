@@ -194,3 +194,26 @@ test('precision: an unknown key or a bad value of map-jr:ssr warns in the same w
     assert.ok(warnings.includes('[map-jr-gl] E13711 server render: "precision" in metadata["map-jr:ssr"] of the style is the string "2", so the render ignores it. Write a step in pixels from 0.01 to 10, for example "precision": 0.5.'), warnings.join('\n'));
     assert.ok(warnings.includes('[map-jr-gl] E13711 server render: "precision" in metadata["map-jr:ssr"] of the layer "fill" is 20, so the render ignores it. Write a step in pixels from 0.01 to 10, for example "precision": 0.5.'), warnings.join('\n'));
 });
+
+test('precision: the warnings of map-jr:ssr are once for each place and key in a render, at most 20, and short (#3711)', async () => {
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+        // 300 layers with the same 50 unknown keys: one warning for each key of a layer, and at most 20 in all.
+        const ssr = Object.fromEntries(Array.from({length: 50}, (_, i) => ['k' + i, 1]));
+        const many = {version: 8, sources: {}, layers: Array.from({length: 300}, (_, i) => ({id: 'l' + i, type: 'background', metadata: {'map-jr:ssr': ssr}, paint: {'background-color': '#ffffff'}}))};
+        await renderToSVG({...view, style: many});
+        assert.equal(warnings.length, 20, `${warnings.length} warnings`);
+        assert.equal(new Set(warnings.map(w => /key "(\w+)"/.exec(w)![1])).size, 20, 'each key warns once');
+        // Two layers with one unknown key: one warning, which names the first layer.
+        warnings.length = 0;
+        await renderToSVG({...view, style: {...many, layers: many.layers.slice(0, 2).map(l => ({...l, metadata: {'map-jr:ssr': {precison: 1}}}))}});
+        assert.deepEqual(warnings.map(w => w.slice(0, 80)), ['[map-jr-gl] E3711 server render: metadata["map-jr:ssr"] of the layer "l0" has th']);
+        // A long key and a long id of a layer are cut to 40 characters, and a long key gets no suggestion.
+        warnings.length = 0;
+        const long = 'precision' + 'x'.repeat(1e5), id = 'i'.repeat(1e5);
+        await renderToSVG({...view, style: {version: 8, sources: {}, metadata: {'map-jr:ssr': {[long]: 1}}, layers: [{id, type: 'background', metadata: {'map-jr:ssr': {[long]: 1}}}]}});
+        assert.equal(warnings.length, 2, warnings.join('\n'));
+        assert.ok(warnings.every(w => w.length < 400 && !w.includes('Did you mean')), warnings.join('\n'));
+    } finally { console.warn = warn; }
+});

@@ -411,7 +411,8 @@ So a page can pass `precision: 2` and keep one layer at 1 pixel with `overrides:
 
 A value of the style that is not a number in the range of its key is ignored with a warning (E13711), and the next
 value in the list applies. A negative `tileZoomOffset` is such a value, because it would multiply the tile requests by
-four for each step.
+four for each step. A key that the render does not read warns E3711. In one render, each key warns once at the root,
+once in the layers and once in `overrides`, and the render writes at most 20 of these warnings.
 `overrides: false` ignores the root of the style too.
 
 This render of OpenFreeMap Liberty rounds the points of all layers to 2 pixels, and those of the water to half a pixel.

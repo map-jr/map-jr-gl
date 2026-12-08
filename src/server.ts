@@ -441,19 +441,27 @@ const SSR_NUMBERS: Record<string, [number, number, string]> = {precision: [0.01,
 
 /**
  * The keys of a `map-jr:ssr` object (`where` names it) that the render reads, without a value of the wrong type (#3711). It warns
- * once for each other key and each such value, in the same words for a layer, for `overrides` and for the root of the style.
+ * for each other key and each such value, in the same words for a layer, for `overrides` and for the root of the style. `seen`
+ * belongs to one render: it warns once for each kind of place (`where` without the id of a layer) and key, and at most 20 times.
  */
-function ssrKeys(v: unknown, where: string, known: string[], warn: (message: string) => void): Record<string, unknown> | undefined {
+function ssrKeys(v: unknown, where: string, known: string[], warn: (message: string) => void, seen: Set<string>): Record<string, unknown> | undefined {
+    const once = (k: string) => {
+        const id = where.replace(/"[^"]*"]?$/, '') + '\0' + k, first = seen.size < 20 && !seen.has(id);
+        seen.add(id);
+        return first;
+    };
     if (!v || typeof v != 'object') return undefined;
     const out: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v)) {
         const range = SSR_NUMBERS[k], key = JSON.stringify(k.slice(0, 40)), keys = known.map(n => `"${n}"`).join(', ');
         if (!known.includes(k)) {
-            const near = known.find(n => editDistance(k.toLowerCase(), n.toLowerCase()) <= 2), nearKey = near ? ` Did you mean "${near}"?` : '';
+            if (!once(k.slice(0, 40))) continue;
+            // (A key more than two letters longer than the longest known key is no near miss, and its distance is not computed.)
+            const near = k.length < 17 && known.find(n => editDistance(k.toLowerCase(), n.toLowerCase()) <= 2), nearKey = near ? ` Did you mean "${near}"?` : '';
             warn(`[map-jr-gl] E3711 server render: ${where} has the key ${key}, which the server render does not read, so it has no effect.${nearKey} Write one of ${keys}.`);
         } else if (range && x !== undefined && !(Number.isFinite(x) && (x as number) >= range[0] && (x as number) <= range[1] && (k != 'tileZoomOffset' || Number.isInteger(x)))) {
             const [, , example] = range;
-            warn(`[map-jr-gl] E13711 server render: "${k}" in ${where} is ${given(x)}, so the render ignores it. Write ${example}.`);
+            if (once('=' + k)) warn(`[map-jr-gl] E13711 server render: "${k}" in ${where} is ${given(x)}, so the render ignores it. Write ${example}.`);
         } else out[k] = x;
     }
     return out;
@@ -558,13 +566,13 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const over = o.overrides;
     // The values of `map-jr:ssr` of each layer, in the order of server.md (#3711): the layer in `overrides`, `precision` of the
     // options, `map-jr:ssr` of the layer, and `map-jr:ssr` at the root of the style, whose values are defaults for the layers.
-    const root = over === false ? undefined : ssrKeys(full.metadata?.[SSR_KEY], 'metadata["map-jr:ssr"] of the style', STYLE_SSR, warn);
+    const seen = new Set<string>(), root = over === false ? undefined : ssrKeys(full.metadata?.[SSR_KEY], 'metadata["map-jr:ssr"] of the style', STYLE_SSR, warn, seen);
     // (A `tileZoomOffset` of the root is of 0 or more, so it lowers the zoom of the tiles at most to the `minzoom` of each source.)
     const dz = o.tileZoomOffset ?? (root?.tileZoomOffset as number | undefined) ?? 0;
     // (`false` also removes `map-jr:ssr` from the layers, because `compileLayer` reads `simplify` and `minSize` from it (#723).)
     style.layers = over === false ? style.layers.map(l => l.metadata?.[SSR_KEY] ? {...l, metadata: {...l.metadata, [SSR_KEY]: undefined}} : l)
         : applySSROverrides(style.layers.map(l => {
-            const own = ssrKeys(l.metadata?.[SSR_KEY], `metadata["map-jr:ssr"] of the layer "${l.id}"`, LAYER_SSR, warn), set = over && ssrKeys(over[l.id], `overrides["${l.id}"]`, LAYER_SSR, warn);
+            const id = String(l.id).slice(0, 40), own = ssrKeys(l.metadata?.[SSR_KEY], `metadata["map-jr:ssr"] of the layer "${id}"`, LAYER_SSR, warn, seen), set = over && ssrKeys(over[l.id], `overrides["${id}"]`, LAYER_SSR, warn, seen);
             // (`simplify` of the root is for fills and lines: on a `hillshade` layer it would be the size of a shaded pixel.)
             return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...(l.type == 'hillshade' && {simplify: undefined}), ...own, ...(o.precision && {precision: o.precision}), ...set}}} : l;
         }));
