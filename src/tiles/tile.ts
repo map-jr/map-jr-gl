@@ -105,6 +105,8 @@ export interface Batch {
     ed?: boolean;
     /** Building extrusions with fill-extrusion-rounded-corner-distance: the light blends across the walls of a corner. */
     smooth?: boolean;
+    /** Building extrusions whose fill-extrusion-roof-color depends on the feature: the roof color of each feature, multiplied by its alpha. */
+    roof?: Uint8Array;
     /** A pattern with a value for each feature: the image of the features of this batch (see `patternKey`). */
     pat?: string;
     /** A `line-dasharray` with a value for each feature: the dasharray of the features of this batch (see `patternKey`; empty for a solid line). */
@@ -204,7 +206,7 @@ export interface TileIR { layers: Record<string, Batch>; labels: Record<string, 
 
 export type GLBatch = {/** See `Batch.pat` and `Batch.dash`. */ pat?: string; dash?: number[]; /** See `cellsOf`. */ cells?: Float32Array; /** See `Batch.color1`, for each vertex. */ color1?: Uint8Array} & (
     | {type: 'fill'; /** Whole tile units, or floats where a GeoJSON polygon has halves of a unit. */ pos: Int16Array | Float32Array; idx: Uint32Array; color?: Uint8Array; /** See `Batch.opacity`, for each vertex. */ opacity?: Uint8Array; /** Polygon edges as vertex index pairs, drawn as one-pixel antialiased lines. */ edges?: Uint32Array; /** See `Batch.edge` and `Batch.edge1`: for each vertex. */ edge?: Uint8Array; edge1?: Uint8Array}
-    | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
+    | {type: 'extrusion'; v: Float32Array; idx: Uint32Array; color?: Uint8Array; /** Distance along the ring per vertex, for a pattern. */ ed?: Float32Array; /** See `Batch.lift`. */ lift?: boolean; /** See `Batch.roof`, for each vertex (the walls ignore it). */ roof?: Uint8Array; /** The centroid of each vertex's polygon, in tile units: on 3D terrain the ground under it lifts the polygon. */ c: Int16Array}
     | {type: 'line'; /** Packed vertices, LINE_VERTEX bytes each: see tessellateLine. */ v: Uint8Array; idx: Uint32Array; color?: Uint8Array; width?: Float32Array; width1?: Float32Array; /** See `Batch.feat`, for each vertex. */ feat?: Float32Array; featMask?: number; /** See `Batch.most`. */ most?: number[]}
     | {type: 'circle'; /** x, y, cornerX, cornerY per vertex */ pos: Int16Array; idx: Uint32Array; color?: Uint8Array; radius?: Float32Array; radius1?: Float32Array; /** Each point is a grid of 4 × 4 corners, in sevenths (see `tessellate`). */ grid?: boolean; /** See `Batch.stroke`, `Batch.sb`, `Batch.feat` and `Batch.stroke1`, for each vertex. */ stroke?: Uint8Array; sb?: Float32Array; feat?: Float32Array; featMask?: number; stroke1?: Uint8Array});
 export interface TileGL { layers: Record<string, GLBatch>; labels: Record<string, LabelSrc[]>; icons?: Record<string, IconBatch>; z?: number; expires?: number; etag?: string; /** See `TileIR.empty`. */ empty?: true; /** See `TileIR.same`. */ same?: boolean;
@@ -550,6 +552,8 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 // As in MapLibre GL JS, the alpha of a fill-extrusion-color is multiplied into the color, and the opacity stays the alpha.
                 pushColor(out, extrude ? [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1] : c, op);
             };
+            // fill-extrusion-roof-color for each feature, when the style sets it to an expression of the feature (else the page draws it).
+            const ddRoof = extrude && !!L.roofed && p.roof.dd, roofs: number[] = [];
             let grows = false;
             const most = [0, 0, 0];
             const progress: number[] | null = ramp ? [] : null, caps: number[] | null = line && p.cap.dd ? [] : null;
@@ -590,6 +594,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
                 featEnd(line && f.type === 3 ? 1 : 0);
                 caps?.push(Math.max(0, LINE_CAPS.indexOf(p.cap.eval(zs, f))));
                 if (ddColor) { featureColor(color, zs); if (color1) featureColor(color1, z1); }
+                if (ddRoof) { const c = p.roof.eval(zs, f); pushColor(roofs, [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1], 1); }
                 if (ddOpacity) opacity.push(Math.round((p.opacity.dd ? p.opacity.eval(zs, f) : 1) * 255));
                 if (ddEdge) for (const [out, at] of edge1 ? [[edge, zs], [edge1, z1]] as const : [[edge, zs]] as const) pushColor(out, p.outline.eval(at, f), p.opacity.dd ? p.opacity.eval(at, f) : 1);
                 if (scalarProp?.dd) {
@@ -636,7 +641,7 @@ export function buildTile(data: Uint8Array | TileLayers, tz: number, layers: Com
             if (ddSb) batch.sb = Float32Array.from(sb);
             if (stroke1?.some((c, i) => c !== stroke[i])) batch.stroke1 = Uint8Array.from(stroke1);
             interleaveFeat(batch, feats);
-            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (round > 0) batch.smooth = true; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
+            if (extrude) { batch.height = Float32Array.from(heights); batch.base = Float32Array.from(bases); batch.lift = lift || undefined; if (ddRoof) batch.roof = Uint8Array.from(roofs); if (round > 0) batch.smooth = true; if (pat || p.pattern.zoom || p.pattern.eval(zs)) batch.ed = true; }
             if (line) { batch.cap = p.cap.eval(zs); batch.join = p.join.eval(zs); batch.miterLimit = p.miterLimit.eval(zs); batch.roundLimit = p.roundLimit.eval(zs); batch.sharp = ov > 16 ? 0 : 15 * EXTENT / 512 / ov; if (slices > 1) batch.slices = slices; }
             if (ddEdge) batch.edge = Uint8Array.from(edge);
             if (edge1?.some((c, i) => c !== edge[i])) batch.edge1 = Uint8Array.from(edge1);
@@ -1112,7 +1117,7 @@ function tessellateExtrusion(b: Batch, globe?: GlobeCut, groups?: Groups): GLBat
         eachPolygon(geom, f, polygon);
     }
     if (!used) return null;
-    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, c: c.slice(0, count * 2), lift: b.lift};
+    return {type: 'extrusion', v: v.slice(0, count * 4), idx: idx.slice(0, used), color: perVertex(b.color, feats.subarray(0, count), featEnds.length), color1: perVertex(b.color1, feats.subarray(0, count), featEnds.length), ed: b.ed ? ed.slice(0, count) : undefined, roof: perVertex(b.roof, feats.subarray(0, count), featEnds.length), c: c.slice(0, count * 2), lift: b.lift};
 }
 
 const ARC_STEP = Math.PI / 5;

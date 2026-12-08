@@ -543,6 +543,10 @@ An icon that `icon-text-fit` scales is drawn with `image-rendering: pixelated`, 
 pitch, `icon-size` is the constant 1, `icon-rotate` is the constant 0, and the `pixelRatio` of the image is that of
 its sheet (2 for a sheet whose name ends in `@2x.png`, else 1). The SVG draws every other icon smoothed.
 
+The SVG draws each icon with its `icon-opacity`, and an SDF icon of the sprite in its `icon-color` with the halo of
+`icon-halo-color`, `icon-halo-width` and `icon-halo-blur`. It draws the halo of text, and blurs it when `text-halo-blur`
+is above 0.
+
 Two SVGs of `renderToSVG` on one page use the same ids for their definitions. To show two maps on one page, use
 `renderFirstView`, whose ids differ between maps, or show each SVG of `renderToSVG` in an `<img>` or as a file of its
 own.
