@@ -329,6 +329,13 @@ export async function gather(layers: Layers, names: string[], load: (cell: numbe
         pending = [];
         for (const [b, cells] of next) if (cells.every(c => tiles.get(c))) { for (const c of cells) b.got.set(c, piecesIn(c, b.name).get(b.id) ?? []); pending.push(b); }
     }
+    // (The features by id, once: a loop over every feature for each building takes seconds in a tile of 30,000 buildings.)
+    const byId = new Map<string, Map<unknown, Layers[string]['features']>>();
+    for (const name of names) {
+        const m = new Map<unknown, Layers[string]['features']>();
+        for (const f of layers[name]?.features ?? []) if (f.type === 3 && f.id != null) { const l = m.get(f.id); if (l) l.push(f); else m.set(f.id, [f]); }
+        byId.set(name, m);
+    }
     for (const {name, id, got} of done) {
         // (The points of the building: each point of its pieces but those on a side where a tile cut it, `outlineOf`.)
         const pts: number[] = [];
@@ -336,6 +343,6 @@ export async function gather(layers: Layers, names: string[], load: (cell: numbe
             const n = r.length / 2;
             for (let i = 0; i < n; i++) if (!clipEdge(r, (i + n - 1) % n, i) && !clipEdge(r, i, (i + 1) % n)) pts.push(r[i * 2] + DX(cell) * EXTENT, r[i * 2 + 1] + DY(cell) * EXTENT);
         }
-        if (pts.length >= 6) for (const f of layers[name].features) if (f.id === id) f.outline = () => pts;
+        if (pts.length >= 6) for (const f of byId.get(name)!.get(id) ?? []) f.outline = () => pts;
     }
 }

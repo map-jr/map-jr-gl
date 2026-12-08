@@ -90,3 +90,12 @@ test('GeoJSON: each piece of a polygon has the points of the whole polygon in th
     assert.equal(at(a, E - 10, mid), at(b, -10, mid));
     assert.equal(at(b, 130, mid), 200, 'not the flat cap');
 });
+
+test('gather: a tile with 20,000 buildings that its edge cuts is not slow (the features are grouped by id once)', async () => {
+    const l = layers(...Array.from({length: 20000}, (_, i) => feature([0, 100, 50, 100, 80, 150, 50, 200, 0, 200], i + 1)));
+    const t = performance.now();
+    await gather(l as never, ['building'], async () => ({building: {features: []}}) as never);
+    const ms = performance.now() - t;
+    assert.equal((l.building.features[19999] as {outline?: () => number[]}).outline?.().length, 6, 'each building gets its outline');
+    assert.ok(ms < 2000, `20,000 buildings took ${Math.round(ms)} ms`);
+});
