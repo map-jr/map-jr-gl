@@ -685,8 +685,6 @@ queryElevation(): the style has no "raster-dem" source. Add a source of type "ra
 
 ## E13814
 
-Removed after 0.12.0.
-
 `Warning` `Main API` `Development build only`
 
 ```text
@@ -694,8 +692,6 @@ Removed after 0.12.0.
 ```
 
 ## E23814
-
-Removed after 0.12.0.
 
 `Warning` `Server renderer`
 

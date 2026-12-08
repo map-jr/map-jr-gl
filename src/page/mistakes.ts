@@ -89,6 +89,7 @@ texts[1195] = (control, custom) => custom
 const overlayOption = (option: string) => overlayOptions.find(k => k.toLowerCase() === option.toLowerCase());
 texts[214] = call => `${call}: a marker takes "offset" as a pair, [x, y], so a number or an object with a pair for each anchor has no effect. Write a pair, or add "popup: true".`;
 texts[1647] = (option, call) => `${call}: "${option}" is not an option of an overlay, so it has no effect. ${overlayOption(option) ? `Write "${overlayOption(option)}". ` : ''}The options are ${overlayOptions.join(', ')}.`;
+texts[13814] = layer => `${layer}: "fill-extrusion-roof-shape" has no effect on the globe, which cuts each tile to the sphere, so the roofs stay flat. The roof shapes show where the map draws Mercator, from zoom 12. Remove the property, or use the projection "mercator".`;
 texts[33814] = (layer, property) => `${layer}: "${property}" ${property === 'fill-extrusion-roof-direction' ? 'is below 0 or above 360, so the map draws the roof as if the direction were not set. Write a bearing from 0 to 360 degrees' : 'is below 0, so the map draws the roof at its default height. Write a height of 0 or more'}. MapLibre GL JS rejects the style.`;
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
@@ -540,12 +541,14 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         for (const l of [...layers, ...more]) { params(l.layout?.['icon-image']); params(l.layout?.['text-field']); }
     };
     /** Warns for each property of the layers that the style specification does not have for the type of the layer (#1139). */
-    const properties = (layers: unknown) => {
+    const properties = (layers: unknown, projection?: {type?: unknown}) => {
         // (A roof direction outside 0 to 360 or a negative roof height reads as unset: #3814.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'fill-extrusion') for (const [g, k, bad] of [['layout', 'fill-extrusion-roof-direction', (v: number) => v < 0 || v > 360], ['paint', 'fill-extrusion-roof-height', (v: number) => v < 0]] as const) {
             const v = l[g]?.[k];
             if (typeof v === 'number' && bad(v)) warn(33814, `the fill-extrusion layer "${l.id}"`, k);
         }
+        // (The globe builds each tile cut to the sphere, and that cut keeps a roof flat: #3814.)
+        if (projection?.type === 'globe') for (const l of Array.isArray(layers) ? layers : []) { const s = l?.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape']; if (s && s !== 'flat') warn(13814, `the fill-extrusion layer "${l.id}"`); }
         unknownProperties(layers, (l, g, k, near, right) => right ? warn(1683, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, right) : warn(1139, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, near));
         // (Accepted, and read neither here nor by MapLibre GL JS 6.17: #1692.)
         for (const l of Array.isArray(layers) ? layers : []) if (l?.type === 'symbol' && l.layout?.['symbol-avoid-edges'] != null) warn(1692, `the symbol layer "${l.id}"`);
@@ -570,7 +573,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
         if (!c.ready()) return;
         const spec = c.spec();
         known(1, spec.interactiveLayers);
-        properties(map.getStyle()?.layers);
+        properties(map.getStyle()?.layers, map.getStyle()?.projection);
         seedMistakes(map.getStyle(), warn);
         for (const l of map.getStyle()?.layers ?? []) { const src = (l as {source?: unknown}).source; if (typeof src === 'string' && !map.getSource(src) && !c.warned.has(`6 ${l.id} ${src}`)) warn(2, l.id, src); }
     } else if (kind === 2) {
@@ -638,7 +641,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
     else {
         slots(a.layers, b?.layers);
         for (const l of [...a.layers, ...b?.layers ?? []]) for (const g of ['paint', 'layout'] as const) for (const k in l[g]) { const why = zoomCurveError(l[g][k]); if (why) warn(1057, `the layer "${l.id}", ${g} property "${k}"`, why); }
-        properties([...a.layers, ...b?.layers ?? []]);
+        properties([...a.layers, ...b?.layers ?? []], a.projection);
         // (Accepted, and read neither here nor by MapLibre GL JS 6.17: #1712.)
         if (a.centerAltitude != null) warn(1712);
         // (`volatile` of a source is read neither here nor by MapLibre GL JS 6.17: #648.)
