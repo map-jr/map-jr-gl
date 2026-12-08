@@ -3123,16 +3123,6 @@ locale: <problem>. Pass an object of strings by the keys of MapLibre GL JS, such
 tileZoomOffset: <tileZoomOffset> is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.
 ```
 
-## E3286
-
-Removed after 0.12.0.
-
-`Warning` `Main API` `Development build only`
-
-```text
-<layer>: "fill-extrusion-layer-opacity" has no effect, as in MapLibre GL JS, which does not read it. Use "fill-extrusion-opacity".
-```
-
 ## E387
 
 `Warning` `Compat entry`
@@ -3415,14 +3405,6 @@ fonts: the font "<font>" did not load from <src> (<m>). The labels use the next 
 
 ```text
 server render: the server render draws a fill-extrusion layer as its flat footprint, without walls and a roof, and the map draws them in the browser. This warning is written once. Give the layer a "fill-extrusion-height" of 0 or hide it to write no warning.
-```
-
-## E3794
-
-`Warning` `Main API` `Development build only`
-
-```text
-<layer>: "<property>" has no effect, as in MapLibre GL JS, which does not draw roof shapes. Remove the property.
 ```
 
 ## E10494

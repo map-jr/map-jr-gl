@@ -112,6 +112,9 @@
     "node": ">=22"
   },
   "pnpm": {
+    "overrides": {
+      "@maplibre/maplibre-gl-style-spec": "27.0.0"
+    },
     "onlyBuiltDependencies": [
       "esbuild"
     ],
