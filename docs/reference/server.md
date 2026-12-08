@@ -299,6 +299,23 @@ The server takes the width of each character from the first row of this table th
 A line with a letter of Hebrew, Arabic, Syriac, Thaana, the scripts of India, Thai, Lao, Tibetan, Myanmar or Khmer takes
 the estimate for each of its characters, because the map draws such a line with a font of the system.
 
+The first view of `renderFirstView`, `renderElement` and the `ssr` prop draws the labels in a font of the page, which
+is wider or narrower than the glyph files. So each straight line of two or more characters whose widths all come from
+glyph files has the SVG attribute `textLength`, with the width that the map draws, letter spacing included. The
+browser changes the space between the characters of the line to reach that width, and the label keeps its width when the
+map takes over.
+
+When the font of the page is narrower than the glyph files, the browser spreads the characters. When it is much wider,
+the browser moves the characters closer, and they can overlap. For example, a label "Philadelphia" at 18 px with the
+glyph files of Open Sans Semibold, drawn in Courier New, has characters that overlap by up to 2.6 px.
+
+These lines keep the width of the font of the page:
+
+- a label along a line, and a column of vertical text;
+- a line with an image, a line of one character, and a line with a character that has no glyph file.
+
+`renderToSVG` and `renderToImage` write no `textLength`.
+
 A label in a font of other widths is drawn wider or narrower than the server computed, and so are the `icon-text-fit`
 boxes around it. The map measures each label at 24 px and scales it to its size. San Francisco, the font of
 `system-ui` on macOS, is wider at a small size than at 24 px. So in the first view, the browser draws a label of

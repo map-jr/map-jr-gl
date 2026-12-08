@@ -88,7 +88,12 @@ const pages = {
 };
 
 const types = {'.js': 'text/javascript', '.json': 'application/json', '.map': 'application/json'};
-let ssrPage = '', controlsPage = '', darkPage = '';
+let ssrPage = '', controlsPage = '', darkPage = '', textPage = '';
+// Labels in the glyph file of a fixture, which the server measures and the map draws with (#3688): one in letter spacing and one in capitals.
+const textNames = [['Philadelphia'], ['Rittenhouse Square'], ['Schuylkill Expressway', {'text-letter-spacing': 0.1, 'text-max-width': 30}], ['washington', {'text-transform': 'uppercase'}], ['Zürich'], ['Reykjavík']];
+const textStyle = origin => ({version: 8, glyphs: origin + '/fonts/{fontstack}/{range}.pbf', sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#f4f1ea'}},
+    ...textNames.map(([name, layout], i) => ({id: 'name' + i, type: 'symbol', source: 'names', layout: {'text-field': ['get', 'name'], 'text-font': ['Open Sans Semibold'], 'text-size': 20, 'text-padding': 0, 'text-allow-overlap': true, ...layout}, filter: ['==', ['get', 'name'], name]}))]});
+const textData = {type: 'FeatureCollection', features: textNames.map(([name], i) => ({type: 'Feature', properties: {name}, geometry: {type: 'Point', coordinates: [-60 + (i % 2) * 120, 45 - Math.floor(i / 2) * 45]}}))};
 // A style whose background reads the global state `color-scheme`, for the take-over of a page that is dark by a class (#3232).
 const schemeStyle = {version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': ['case', ['==', ['global-state', 'color-scheme'], 'dark'], '#101010', '#f0f0f0']}}]};
 // A map whose first view the server and the browser draw the same (one colour), so a screenshot compares the controls (#1396).
@@ -125,6 +130,28 @@ const server = http.createServer((req, res) => {
   window.ready = true;
 </script>`, 'text/html');
         if (url.pathname === '/scheme.json') return send(JSON.stringify(schemeStyle), 'application/json');
+        if (url.pathname === '/text.json') return send(JSON.stringify(textStyle(`http://${req.headers.host}`)), 'application/json');
+        if (url.pathname.startsWith('/fonts/')) { if (!url.pathname.endsWith('/0-255.pbf')) throw 404; return send(readFileSync(path.join(root, 'test/fixtures/glyphs/open-sans-semibold-0-255.pbf')), 'application/x-protobuf'); }
+        // (The width of each line of the first view, then that of the box of its label in the map, from the edges where a query finds it.)
+        if (url.pathname === '/ssrtext') return send(`<!doctype html><meta charset="utf-8"><body style="margin:0">${textPage}<script type="module">
+  const a = document.querySelector('map-jr');
+  window.lines = [...a.querySelectorAll('[data-map-jr-ssr] text')].map(t => {
+    const n = t.getNumberOfChars(), box = t.getBoundingClientRect();
+    return {text: t.textContent, textLength: t.getAttribute('textLength'), x: +t.getAttribute('x'), y: box.y + box.height / 2, first: Math.abs(t.getEndPositionOfChar(n - 1).x - t.getStartPositionOfChar(0).x), box: [box.x, box.y, box.width, box.height]};
+  });
+  a.data = {names: ${JSON.stringify(textData)}};
+  a.addEventListener('map-idle', async () => {
+    const at = async (x, y, name) => (await a.map.queryFeatures({x, y}, {radius: 0})).some(f => f.properties.name === name);
+    const edge = async (inside, outside, y, name) => { for (let i = 0; i < 16; i++) { const m = (inside + outside) / 2; if (await at(m, y, name)) inside = m; else outside = m; } return inside; };
+    for (const l of window.lines) {
+      const name = l.text === 'WASHINGTON' ? 'washington' : l.text;
+      l.map = await at(l.x, l.y, name) ? await edge(l.x, 900, l.y, name) - await edge(l.x, 0, l.y, name) : null;
+    }
+    window.measured = true;
+  }, {once: true});
+  await import('/dist/element.js');
+  window.ready = true;
+</script>`, 'text/html');
         // (A page that is dark by the class of its root, whatever the scheme of the browser is. Each frame of the map records the color of the center of the canvas, read in the event of the frame: the frames while the first view is shown too, because the map removes it after its first frame and an idle map draws no more.)
         if (url.pathname === '/ssrdark') return send(`<!doctype html><html class="dark"><meta charset="utf-8"><body style="margin:0">${darkPage}<script type="module">
   const a = document.querySelector('map-jr');
@@ -289,6 +316,16 @@ try {
     await page.waitForFunction(() => window.seen.includes('load'), null, {timeout: 60000});
     const live = await page.evaluate(() => { const a = document.querySelector('map-jr'), p = a.map.project([-74.0065, 40.7085]), r = a.getBoundingClientRect(); return [Math.round(r.x + p.x), Math.round(r.y + p.y)]; });
     check('browser: with initialView.bounds, the dot is at the same place in the first view and in the map', !!drawn && Math.hypot(drawn[0] - live[0], drawn[1] - live[1]) <= 2 && !page.errors.length, JSON.stringify({drawn, live, errors: page.errors}));
+    await page.close();
+
+    // In the first view, a label from glyph files is as wide as the map draws it (`textLength`), whatever font of the system the
+    // browser draws it with (#3688). (Without it, the system fonts are 3% to 14% narrower or wider than the glyph files.)
+    textPage = await renderElement({style: origin + '/text.json', initialView: {center: [0, 10], zoom: 1.2}, data: {names: textData}, attribution: false}, {width: 900, height: 600, attributes: {style: 'width:900px;height:600px'}});
+    page = await open('/ssrtext');
+    await page.waitForFunction(() => window.measured, null, {timeout: 60000});
+    const textLines = await page.evaluate(() => window.lines.map(l => ({...l, off: l.map ? +(l.first / l.map - 1).toFixed(4) : null})));
+    check('browser: each label of the first view is within 1% of the width of the same label in the map, with letter spacing and text-transform (#3688)',
+        textLines.length === textNames.length && textLines.every(l => l.textLength && l.map && Math.abs(l.off) <= 0.01) && !page.errors.length, JSON.stringify(textLines.map(l => [l.text, l.textLength, +l.first.toFixed(1), l.map && +l.map.toFixed(1), l.off])));
     await page.close();
 
     // With padding, the first view draws the center in the middle of the part that the padding leaves free, as the map does,
