@@ -539,9 +539,8 @@ The background and Central Park are light on a light system and dark on a dark s
 
 - A change of the scheme requests neither the style nor the tiles. A paint property that reads `color-scheme` changes
   at the next frame.
-- A layout property, a filter, and a parameter of an [image template](../reference/description.md#images) (a value
-  that `params` of the `image` expression sets) that read `color-scheme` are part of the tiles.
-  The map builds the tiles of their sources again, from the data that it has.
+- When a layout property, a filter or a parameter of an [image template](../reference/description.md#images) reads
+  `color-scheme`, a change of the scheme makes the map build the tiles of its source again, with no request.
 - A style that already uses a state property `color-scheme` for something else receives the value of the map. Rename
   the property of the style.
 
