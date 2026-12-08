@@ -221,7 +221,7 @@ const changeSummary = computed(() => {
 
 function setChange(id: string, key: ChangeKey, value: Change[ChangeKey] | undefined) {
     const next = {...changes.value[id]};
-    if (value === undefined || (typeof value === 'number' && !Number.isFinite(value))) delete next[key];
+    if (value === undefined || (typeof value === 'number' && !Number.isFinite(value)) || (key === 'precision' && typeof value === 'number' && (value < 0.01 || value > 10))) delete next[key];
     else (next as Record<string, unknown>)[key] = value;
     const all = {...changes.value};
     if (Object.keys(next).length) all[id] = next; else delete all[id];
@@ -285,7 +285,10 @@ function render(options: RenderInput): Promise<Render> {
         try {
             const result = await server.renderFirstView({
                 style: options.style, center: options.center, zoom: options.zoom, width: options.width, height: options.height,
-                colorScheme: options.scheme, tileZoomOffset: options.tileZoomOffset, precision: options.precision, overrides: options.overrides, fetch: counted,
+                colorScheme: options.scheme, tileZoomOffset: options.tileZoomOffset,
+                // The option `precision` takes the place of `precision` in `map-jr:ssr` of the style and of its layers, so the page
+                // passes it only when it is not the default, and the step 1 leaves the style and the layers to set theirs.
+                ...options.precision !== 1 ? {precision: options.precision} : {}, overrides: options.overrides, fetch: counted,
                 ...options.flat ? {terrain: null} : {},
                 ...options.embed ? {inlineImages: true} : {},
                 // As the `ssr` prop of the Vue component renders it: the attribution in the look of the map, folded to a button up to
@@ -522,14 +525,15 @@ const rows = computed(() => {
 const quietLayers = computed(() => layers.value.length - rows.value.length);
 // The value that an empty field stands for: the level of detail, the style, or the default of the first view.
 const percent = (share: number) => share >= 0.995 ? '100%' : share >= 0.01 ? `${Math.round(share * 100)}%` : share > 0 ? '<1%' : '';
-function placeholder(layer: LayerInfo, key: 'minzoom' | 'maxzoom' | 'simplify' | 'minSize') {
+function placeholder(layer: LayerInfo, key: 'minzoom' | 'maxzoom' | 'simplify' | 'minSize' | 'precision') {
+    if (key === 'precision') return String(precision.value !== 1 ? precision.value : layer.style.precision ?? 1);
     const value = withDetail([layer], {}, detail.value)[layer.id]?.[key] ?? layer.style[key];
     if (typeof value === 'number') return String(value);
     if (key === 'minzoom') return layer.minzoom !== undefined ? String(layer.minzoom) : '0';
     if (key === 'maxzoom') return layer.maxzoom !== undefined ? String(layer.maxzoom) : '24';
     return layer.type === 'fill' || layer.type === 'fill-extrusion' || layer.type === 'line' || layer.type === 'hillshade' ? String(firstViewDefault(layer.type, key)) : '–';
 }
-const fieldLabels = {minzoom: 'Min zoom', maxzoom: 'Max zoom', simplify: 'Simplify (px)', minSize: 'Min size (px)'} as const;
+const fieldLabels = {minzoom: 'Min zoom', maxzoom: 'Max zoom', simplify: 'Simplify (px)', minSize: 'Min size (px)', precision: 'Precision (px)'} as const;
 const typeIcon: Record<string, string> = {
     fill: 'i-lucide-square', line: 'i-lucide-minus', symbol: 'i-lucide-type', circle: 'i-lucide-circle',
     'fill-extrusion': 'i-lucide-box', raster: 'i-lucide-image', hillshade: 'i-lucide-mountain', background: 'i-lucide-paint-bucket',
@@ -600,8 +604,9 @@ const code = computed(() => {
     const options = {style: pasted.value ? 'https://example.com/your-style.json' : styleUrl.value, center: center.value, zoom: zoom.value, width: width.value, height: height.value, tileZoomOffset: tileZoomOffset.value, precision: precision.value, overrides: codeOverrides.value, detail: detail.value, scheme: scheme.value, flat: flat.value, embed: embed.value};
     if (form.value === 'style') {
         const entries = Object.entries(overrides.value);
-        if (!entries.length) return '// No changes yet. Each changed layer gets "map-jr:ssr" in its metadata.';
-        return `// The "metadata" of each changed layer of the style:\n${JSON.stringify(Object.fromEntries(entries.map(([id, change]) => [id, {metadata: {'map-jr:ssr': ssrWithChange(layers.value.find(layer => layer.id === id)?.style, change)}}])), null, 2)}`;
+        const root = precision.value !== 1 ? `// The "metadata" at the root of the style, for each layer that sets no precision:\n${JSON.stringify({metadata: {'map-jr:ssr': {precision: precision.value}}}, null, 2)}\n\n` : '';
+        if (!entries.length) return root || '// No changes yet. Each changed layer gets "map-jr:ssr" in its metadata.';
+        return `${root}// The "metadata" of each changed layer of the style:\n${JSON.stringify(Object.fromEntries(entries.map(([id, change]) => [id, {metadata: {'map-jr:ssr': ssrWithChange(layers.value.find(layer => layer.id === id)?.style, change)}}])), null, 2)}`;
     }
     return codeOf(form.value, options);
 });
@@ -1075,7 +1080,7 @@ onBeforeUnmount(() => {
                   <label v-for="key in keysOf(row.layer.type)" :key="key" class="space-y-1">
                     <span class="block text-xs text-muted">{{ fieldLabels[key] }}</span>
                     <input
-                      type="number" inputmode="decimal" min="0" max="200" step="any" :value="changes[row.layer.id]?.[key] ?? ''" :placeholder="placeholder(row.layer, key)"
+                      type="number" inputmode="decimal" :min="key === 'precision' ? 0.01 : 0" :max="key === 'precision' ? 10 : 200" step="any" :value="changes[row.layer.id]?.[key] ?? ''" :placeholder="placeholder(row.layer, key)"
                       class="w-full rounded-sm border bg-default px-2 py-1 text-sm placeholder:text-dimmed" :class="changes[row.layer.id]?.[key] !== undefined ? 'border-primary' : 'border-accented'"
                       @change="setChange(row.layer.id, key, numberOf($event))"
                     >

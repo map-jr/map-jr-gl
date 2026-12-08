@@ -1502,6 +1502,51 @@ try {
         }
     });
 
+    // /ssr: the field "Precision" of a fill layer (#3714). A style has two fill layers, "near" and "far", with the same blocks.
+    // With 2 in "near", the paths of that layer are whole under a transform of scale 2, and those of "far" stay whole under
+    // a transform of scale 1. The code of the style form has `"precision": 2` for "near" only.
+    await runGroup('28 /ssr: precision of a layer', async () => {
+        const features = [];
+        for (let i = 0; i < 12; i++) for (let j = 0; j < 8; j++) {
+            const x = -74.03 + i * 0.0025, y = 40.69 + j * 0.002;
+            features.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[x, y], [x + 0.0013 + i % 3 * 1e-4, y + 3e-4], [x + 0.0011, y + 0.0014 + j % 5 * 1e-4], [x + 2e-4, y + 0.0011], [x, y]]]}});
+        }
+        const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+        await context.route('https://styles.map-jr.org/1/elevation-zero.json', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({
+            version: 8, sources: {blocks: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+            layers: [{id: 'background', type: 'background', paint: {'background-color': '#ddd'}}, {id: 'near', type: 'fill', source: 'blocks', paint: {'fill-color': '#c66'}}, {id: 'far', type: 'fill', source: 'blocks', paint: {'fill-color': '#66c', 'fill-translate': [3, 3]}}],
+        })}));
+        const page = await context.newPage();
+        try {
+            const scales = id => page.evaluate(layer => {
+                const doc = document.querySelector('iframe[title^="The first view"]')?.srcdoc ?? '';
+                const group = doc.match(new RegExp(`<g data-layer="${layer}">[\\s\\S]*?</g></g>`))?.[0] ?? '';
+                const numbers = [...group.matchAll(/ d="([^"]*)"/g)].flatMap(match => match[1].match(/-?[\d.]+/g) ?? []);
+                return {scales: [...new Set([...group.matchAll(/matrix\(([^ ]+) 0 0 ([^ ]+) /g)].map(match => `${match[1]},${match[2]}`))].join(), whole: numbers.length > 0 && numbers.every(number => /^-?\d+$/.test(number))};
+            }, id);
+            await page.goto(base + '/ssr', {waitUntil: 'load'});
+            await until(async () => (await scales('near')).scales === '1,1', 30000);
+            const row = page.locator('button[aria-expanded]').filter({hasText: 'near'}).first();
+            await until(async () => /\d B|KB/.test(await row.textContent()), 30000);
+            await row.click();
+            const field = page.locator('label').filter({hasText: 'Precision (px)'}).locator('input');
+            // The page measures the sizes of the other precisions after the first render, and its fields draw again then.
+            await until(async () => !(await page.locator('[role=radiogroup][aria-label^="Precision"]').textContent()).includes('…'), 60000);
+            await field.fill('2');
+            await field.press('Enter');
+            await until(async () => (await scales('near')).scales === '2,2', 30000);
+            const near = await scales('near'), far = await scales('far');
+            check('/ssr: precision 2 of one layer gives its paths a grid of 2 px', near.scales === '2,2' && near.whole, JSON.stringify(near));
+            check('/ssr: the other layer keeps the step of 1 px', far.scales === '1,1' && far.whole, JSON.stringify(far));
+            await page.getByRole('button', {name: 'Get the code'}).click();
+            await page.getByRole('dialog').getByRole('button', {name: 'Style', exact: true}).click();
+            const code = await page.getByRole('dialog').locator('pre').textContent();
+            check('/ssr: the code of the style has precision: 2 for "near" only', /"near"[\s\S]*"precision": 2/.test(code) && !/"far"/.test(code), code.slice(0, 300));
+        } finally {
+            await context.close();
+        }
+    });
+
     // /ssr: a stage of 2560 by 1600 gets the suggestion of precision 2 with the bytes that it saves (#3717); a stage of 800 by
     // 500 gets none. Apply sets precision 2: its radio is checked and the address has it.
     await runGroup('28 /ssr: suggested precision', async () => {

@@ -5,15 +5,15 @@
 
 /** The changes of one layer for the server render, as `SSROverrides` of the reference (the keys that the page edits). */
 /**
- * A change of one layer. The visitor edits the first five keys. The others only undo a key of `map-jr:ssr` of the style
+ * A change of one layer. The visitor edits the first six keys. The others only undo a key of `map-jr:ssr` of the style
  * (see `withoutStyle`): `filter: null` removes its filter, and an empty `paint` or `layout` removes its paint or layout.
  */
 export type Change = {
-    hidden?: boolean; minzoom?: number; maxzoom?: number; simplify?: number; minSize?: number;
+    hidden?: boolean; minzoom?: number; maxzoom?: number; simplify?: number; minSize?: number; precision?: number;
     filter?: null; paint?: Record<string, never>; layout?: Record<string, never>;
 };
-export type ChangeKey = 'hidden' | 'minzoom' | 'maxzoom' | 'simplify' | 'minSize';
-export const changeKeys: ChangeKey[] = ['hidden', 'minzoom', 'maxzoom', 'simplify', 'minSize'];
+export type ChangeKey = 'hidden' | 'minzoom' | 'maxzoom' | 'simplify' | 'minSize' | 'precision';
+export const changeKeys: ChangeKey[] = ['hidden', 'minzoom', 'maxzoom', 'simplify', 'minSize', 'precision'];
 
 export type LayerInfo = {
     id: string;
@@ -112,6 +112,7 @@ export function withoutStyle(layer: LayerInfo, style: Record<string, unknown>): 
     if ('maxzoom' in style) change.maxzoom = layer.maxzoom ?? 24;
     if ('simplify' in style) change.simplify = firstViewDefault(layer.type, 'simplify');
     if ('minSize' in style) change.minSize = firstViewDefault(layer.type, 'minSize');
+    if ('precision' in style) change.precision = 1;
     if ('paint' in style) change.paint = {};
     if ('layout' in style) change.layout = {};
     return change;
@@ -194,9 +195,10 @@ export function linkedImages(html: string): string[] {
     return [...new Set([...html.matchAll(/<image\b[^>]*?\shref="(https?:[^"]+)"/g)].map(match => decodeAttribute(match[1]!)))];
 }
 
-/** The keys of `Change` that a layer of a type uses: `simplify` and `minSize` change only shapes and a hillshade. */
-export function keysOf(type: string): ('minzoom' | 'maxzoom' | 'simplify' | 'minSize')[] {
+/** The keys of `Change` that a layer of a type uses: `simplify` and `minSize` change only shapes and a hillshade, and `precision` only fills and lines. */
+export function keysOf(type: string): ('minzoom' | 'maxzoom' | 'simplify' | 'minSize' | 'precision')[] {
     if (type === 'hillshade') return ['minzoom', 'maxzoom', 'simplify'];
+    if (type === 'fill' || type === 'line' || type === 'fill-extrusion') return ['minzoom', 'maxzoom', 'simplify', 'minSize', 'precision'];
     return type === 'raster' || type === 'background' ? ['minzoom', 'maxzoom'] : ['minzoom', 'maxzoom', 'simplify', 'minSize'];
 }
 
