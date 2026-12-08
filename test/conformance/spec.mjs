@@ -65,8 +65,6 @@ const OTHER = [
     ['symbol', 'symbol-avoid-edges', null, 'mistakes.ts', /"symbol-avoid-edges" has no effect, as in MapLibre GL JS/],
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #1712.)
     ['root', 'centerAltitude', [], 'mistakes.ts', /"centerAltitude" has no effect, as in MapLibre GL JS/],
-    // (Not drawn yet, and not in MapLibre GL JS 6.21, which bundles the specification 27.0.0: the development build says so, #3814.)
-    ...['shape', 'direction', 'height'].map(k => ['fill-extrusion', 'fill-extrusion-roof-' + k, null, 'mistakes.ts', /'fill-extrusion': '[^']*fill-extrusion-roof-/]),
     // (Not read here, as in MapLibre GL JS 6.17, which declares it and does not read it: the development build says so, #648.)
     ...['vector', 'raster', 'raster-dem'].map(t => [`source ${t}`, 'volatile', null, 'mistakes.ts', /"volatile" has no effect, as in MapLibre GL JS/]),
 ];

@@ -39,3 +39,13 @@ test('a visible fill-extrusion layer with a height warns once per process with E
     assert.match(told[0], /^\[map-jr-gl\] E3194 server render: .*fill-extrusion layer as its flat footprint/);
     assert.deepEqual(await warnings(() => renderToSVG({...view, style: ext({'fill-extrusion-height': 30})})), []);
 });
+
+test('a visible fill-extrusion layer with a roof shape other than flat warns once per process with E23814', async () => {
+    const ext = (layout: object) => style({layers: [{id: 'x', type: 'fill-extrusion', source: 'g', layout}], sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: []}}}});
+    const roofs = async (s: object) => (await warnings(() => renderToSVG({...view, style: s}))).filter(w => w.includes('E23814'));
+    for (const s of [ext({}), ext({'fill-extrusion-roof-shape': 'flat'}), ext({visibility: 'none', 'fill-extrusion-roof-shape': 'gabled'})]) assert.deepEqual(await roofs(s), []);
+    const told = await roofs(ext({'fill-extrusion-roof-shape': 'gabled'}));
+    assert.equal(told.length, 1, told.join('\n'));
+    assert.match(told[0], /^\[map-jr-gl\] E23814 server render: the layer "x" sets "fill-extrusion-roof-shape"/);
+    assert.deepEqual(await roofs(ext({'fill-extrusion-roof-shape': 'gabled'})), []);
+});

@@ -221,21 +221,10 @@ createMap('map', {
   own, and a part can have another seed at each level. A point has the same seed in each tile that has it.
 - **Two parts can have the same seed.** The seed is not an id. Feature state and queries work on the whole feature,
   as without the option.
-- **A large polygon on the edge of a tile.** Each tile has its own piece of such a polygon. The pieces get different
-  seeds when the polygon has no corner within 1/64 of the width of the tile from that edge, or when it is wider than
-  a tile. A small polygon, such as a house, is not affected.
-- **A line near the edge of a tile.** A wide line in the buffer of a tile is drawn into that tile, so the seed of a
-  line counts only its points within 1/64 of the width of the tile on either side of the edge, which both tiles
-  have. Such a line keeps one color across the edge, also when it ends just before the edge. The pieces of a line
-  get different seeds in these cases:
-  - The line has no point within 1/64 of the width of the tile on either side of the edge, for example a long
-    straight line that crosses the edge.
-  - The line comes near two edges of a tile, such as a line that bends around a corner, or a line longer than a
-    tile.
-  - The tiles cut the line where it leaves the buffer, and it comes back into the tile. The line is then two lines
-    in the tile, each with a seed of its own. A line that goes into the buffer and back without a cut stays one
-    line.
-- **The buffer of the tiles.** The tiles need a buffer of at least 1/64 of their width (64 of 4096 units), which the
+- **The edge of a tile.** A polygon or a line that crosses the edge of a tile keeps one seed when it has a corner
+  or a point within 1/64 of the width of the tile from that edge. It can have a different seed in each tile when it
+  has no such point, when it is wider than a tile, or when it comes near two edges of a tile. A small polygon, such as
+  a house, is not affected. The tiles need a buffer of at least 1/64 of their width (64 of 4096 units), which the
   tiles of OpenMapTiles have.
 - **In MapLibre GL JS.** MapLibre GL JS accepts the option on a `vector` source and does not read it. With
   `['coalesce', ['get', '$seed'], ['id'], 0]`, as in the example, the same style draws there by the id of the
@@ -365,8 +354,7 @@ createMap('map', {
 Two other fields can override `initialView` when the map is created:
 
 - When the description also has [`view`](#view-and-onviewchange), each member of `view` overrides the same member of
-  `initialView`, and the map ignores `bounds`. The development build warns once when the first description has both
-  `view` and `initialView.bounds`.
+  `initialView`, and the map ignores `bounds`. The development build warns once ([E1148](messages.md#e1148)).
 - With [`hash`](#hash), a view in the URL of the page overrides `center`, `zoom`, `bearing`, `pitch` and
   `bounds`. The map then does not fit `bounds`.
 
@@ -494,9 +482,9 @@ A value (`ImageInput`) is one of these:
 | An `ImageBitmap`, a canvas, an image element or `ImageData` | The pixels of the object. |
 | `{image, width, height, pixelRatio}` | One of the values above as `image`, with its size in CSS pixels. `stretchX`, `stretchY`, `content`, `textFitWidth` and `textFitHeight` work as in `addImage` of MapLibre GL JS. |
 
-An SVG file from a URL is read as text, up to 200 000 bytes, so that it has the size of an SVG document given as a
-string. A longer SVG file has the size that the browser gives it, which is 150 × 150 CSS pixels in Chromium when the
-file has no `width` and `height`.
+An SVG file from a URL of up to 200 000 bytes has the size of an SVG document given as a string. A longer SVG file
+has the size that the browser gives it, which is 150 × 150 CSS pixels in Chromium when the file has no `width` and
+`height`.
 
 An SVG document with slots (`{{name}}`) is a template: each feature fills the slots. See
 [An image that is a template](#an-image-that-is-a-template).
@@ -668,8 +656,7 @@ On a globe:
 
 In `equal-earth`, `equirectangular` and a projection of `addProjection` without a tile grid:
 
-- The map draws the Mercator tiles of the sources on the client. MapLibre GL JS 6 does not have these projections. The
-  code loads on demand when a map uses one of them, as the file `map-jr-gl-worker-reproject.js`.
+- The map draws the Mercator tiles of the sources on the client. MapLibre GL JS 6 does not have these projections.
 - The map turns into Mercator between zoom 4 and 8 by default. A style changes the range with
   `{type: ['interpolate', ['linear'], ['zoom'], a, 'equal-earth', b, 'mercator']}`, where `a` and `b` are the zooms.
 - The central meridian is the longitude of the center of the view, so north is up at the center. A pan to the east or
@@ -686,7 +673,7 @@ In `equal-earth`, `equirectangular` and a projection of `addProjection` without 
   draws again once the map has turned into Mercator. The library does not warn about it.
 - The edge of the world is not smoothed: the outline has no antialiasing.
 - The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.21 ships neither, and a
-  later MapLibre GL JS may use other names (the issue 1623 of the repository `maplibre/maplibre-style-spec` is open).
+  later MapLibre GL JS may use other names.
 
 In `identity`:
 
@@ -853,7 +840,7 @@ createMap('map', {
 In the Vue component, write `:interactive="{scrollZoom: false}"`. A change in `update` turns the gestures on or off at
 once: `false` also turns off a gesture that a plugin had enabled alone, and `true` turns on every gesture. An object
 that has the same keys as before changes nothing. In the development build, a key that is not a gesture, or a value
-that is not `true` or `false`, logs a warning once. The element `<map-jr>` has the attribute `no-interactive` for
+that is not `true` or `false`, logs a warning once ([E2412](messages.md#e2412)). The element `<map-jr>` has the attribute `no-interactive` for
 `false`, and the property `interactive` takes an object.
 
 ### `Gestures`
@@ -876,9 +863,8 @@ on a Mac) is pressed, one finger scrolls the page, and two fingers move the map.
 map, and they do not change the pitch. Three fingers that move up or down together change the pitch, as in MapLibre GL
 JS. When the map blocks a gesture, it shows a hint.
 
-For a touch, the hint shows
-150 ms after the first finger touches the map, and not when a second finger has come by then, because a hand puts its
-two fingers down one after the other. Set the text of the hint in [`locale`](#locale).
+For a touch, the hint shows 150 ms after the first finger touches the map, and not when a second finger has come by
+then. Set the text of the hint in [`locale`](#locale).
 
 ## `colorScheme` and `onColorSchemeChange`
 
@@ -925,10 +911,8 @@ createMap('map', {
 - The selector has at most 200 characters, and it cannot have `<`, `>`, `{`, `}`, `;`, `@`, `\`, a comment, or a quote
   or a bracket that is not closed. A value
   that is not such a string, or a selector that the browser cannot read (such as `'..dark'`), matches nothing, so
-  `'auto'` is light on the map and in the first view of the server.
-- The map warns for each of these values in its development build (E3232). The server warns (E1425) for a value that
-  is not a string, that is longer than 200 characters or that breaks one of the other rules, and it gives no warning for
-  a selector that only the browser cannot read, such as `'..dark'`.
+  `'auto'` is light on the map and in the first view of the server. The development build of the map warns for such a
+  value ([E3232](messages.md#e3232)), and the server warns for it ([E1425](messages.md#e1425)).
 - The [first view of the server](../guide/server-rendering.md) reads the same field, so the page shows the same scheme
   before and after the map takes over.
 
@@ -1015,7 +999,8 @@ new function as a change, so a framework can pass a new function in each render.
 | `'worker'` | As `'auto'`, and the map warns once when it draws on the main thread instead. |
 | `'main'` | On the main thread. |
 
-In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread at its first custom layer, which needs the WebGL context of the page (see [Custom layers](maplibre-differences.md#custom-layers)).
+In the compat entry (`@map-jr/map-jr-gl/maplibre-compat`), a map with `'auto'` or `'worker'` moves to the main thread
+at its first custom layer (see [Custom layers](maplibre-differences.md#custom-layers)).
 
 `renderer` of [the state of the map](state.md#mapstate) is the thread that draws. See [Loading](../guide/loading.md) for the worker file and how the map loads it.
 
