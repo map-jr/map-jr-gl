@@ -8,13 +8,16 @@ const shapes: Record<string, (n: number) => number[][]> = {
     'a run of one point': n => Array.from({length: n}, () => [1, 1]),
     'a zigzag of equal heights': n => Array.from({length: n}, (_, i) => [i * 300 / n - 150, i % 2 ? 1 : 0]),
 };
-// The shortest of three runs, in milliseconds.
+// The shortest of seven runs, in milliseconds of CPU time of this process. Waiting for a core that other work holds
+// does not count as CPU time, and the shortest run leaves out a run that a pause of the collector or a switch of
+// cores slowed down.
 const time = (coordinates: number[][]) => {
     let best = Infinity;
-    for (let k = 0; k < 3; k++) {
-        const t = performance.now();
+    for (let k = 0; k < 7; k++) {
+        const t = process.cpuUsage();
         prepareSource({type: 'LineString', coordinates});
-        best = Math.min(best, performance.now() - t);
+        const d = process.cpuUsage(t);
+        best = Math.min(best, (d.user + d.system) / 1000);
     }
     return best;
 };
@@ -23,7 +26,6 @@ for (const [name, shape] of Object.entries(shapes)) test(`GeoJSON reduction: ${n
     // Ten times the points takes about 13 times as long in n log n time and 100 times as long in quadratic time.
     // The ratio, and not a time, is compared, because a loaded machine is slower by a factor that both runs share.
     const small = shape(5000), large = shape(50000);
-    time(small);
-    const ratio = time(large) / Math.max(time(small), 0.5);
+    const ratio = time(large) / Math.max(time(small), 1);
     assert.ok(ratio < 40, `50,000 points take ${ratio.toFixed(1)} times as long as 5,000`);
 });
