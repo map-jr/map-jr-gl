@@ -81,8 +81,9 @@ view without bearing and pitch, the tiles of such a layer meet edge to edge on w
 `mix-blend-mode: plus-lighter`, so that no dark line shows where they meet. In a turned or tilted view, on 3D terrain and on the
 globe, linked tiles with alpha keep a dark line where they overlap: set `inlineImages: true` for such a layer.
 
-A tile that the built-in decoder cannot read, such as a palette PNG with `tRNS` or a lossy WebP, also keeps the dark lines in a
-turned or tilted view, on 3D terrain and on the globe, because the layer is then drawn as if it were opaque. The built-in decoder
+A tile that the built-in decoder cannot read, such as a palette PNG with `tRNS` or a lossy WebP, is drawn as a tile with alpha, but it
+keeps dark lines where tiles overlap in a turned or tilted view, on 3D terrain and on the globe, even with `inlineImages: true`.
+A `decodeImage` function that reads the tile removes the lines. The built-in decoder
 reads 8-bit RGB(A) PNG and lossless WebP. Pass a `decodeImage` function to read the other formats.
 
 The promise also rejects in these cases:
