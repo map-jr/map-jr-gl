@@ -37,8 +37,7 @@ A browser cannot load a `pmtiles://` URL, so the SVG cannot link to the raster t
 archive out with the warning `E2434`, and the map draws the layer when it takes over.
 
 With `inlineImages: true`, `renderFirstView` and `renderElement` embed the tiles of the archive too, as base64 text that
-gzip does not make smaller. At 1280 by 800 pixels, the HTML of a first view with 30 embedded PNG tiles was 313,323
-bytes after gzip, against 818 bytes for the same view with links to the tiles.
+gzip does not make smaller, so the HTML of the page grows by the size of every tile of the view.
 
 ## Show the first view before the script runs
 
@@ -236,18 +235,10 @@ const {html} = await renderFirstView({
 });
 ```
 
-What both schemes share is in the SVG once, so the dark scheme costs little when the two differ only in colors. The
-table has the size of the first view of four pairs at 1280 by 800 pixels (the view above), in bytes after gzip.
-
-| The two schemes | Light scheme only | Both schemes |
-|---|---|---|
-| One style whose colors read `color-scheme` (`elevation-zero`) | 26,735 | 27,104 |
-| The same style, with a dark form that also drops four layers, adds one, and changes a line width and a dash pattern | 26,735 | 30,384 |
-| Two styles with the same layers (`positron` and `dark` of OpenFreeMap) | 143,759 | 146,995 |
-| Two styles with different layers (`liberty` and `dark` of OpenFreeMap) | 130,254 | 205,619 |
-
-The server renders the view twice. The second render uses the responses of the first, and it added 20 to 65 ms for
-these four pairs on one laptop.
+What both schemes share is in the SVG once. The dark scheme adds a few percent to the first view (gzip) when the two
+schemes differ only in colors, as `elevation-zero` and the pair `positron` and `dark` of OpenFreeMap do, and more than
+half for two styles with different layers. The server renders the view twice, and the second render uses the
+responses of the first.
 
 - A page that sets its scheme with a class, and not from the browser, passes the selector of its dark state:
   `darkModeSelector: '.dark'` shows the dark scheme of the picture, the attribution and the controls inside an element
@@ -391,7 +382,9 @@ const {svg} = await renderToSVG({
 });
 ```
 
-The render rejects when a limit is reached, with a message that names the option. `allowHosts` must name every host
+The render rejects when a limit is reached, with a message that names the option. `maxTiles` (default 1000) limits the
+tiles that the view needs from one source, and `width` and `height` are at most 16384 pixels
+([Options](../reference/server.md#renderoptions)). `allowHosts` must name every host
 of the style: the host of the style, of its TileJSON files, of its tiles and of its sprite. See
 [Limits for requests](../reference/server.md#limits-for-requests) for what each limit measures.
 
@@ -558,53 +551,22 @@ with the detail, and its sharpness is set by `pixelRatio`.
 
 ## Memory
 
-The numbers in this section come from one setup: Linux with glibc 2.39 (Ubuntu), 4 vCPUs, Node.js 22.23 and Takumi
-2.20. The view is Paris at zoom 12 with the Liberty style of OpenFreeMap, 1280 × 800 pixels, with the tiles read from a
-disk cache and a JPEG as the image. The numbers differ on other systems, in particular on musl and on macOS, which use
-other allocators. Read them as an order of magnitude.
+A Node.js server that renders images needs a few hundred MB. On Linux with glibc, 4 vCPUs and the Liberty style of
+OpenFreeMap at 1280 × 800 pixels, these are the orders of magnitude:
 
-An idle Node.js process with the library loaded uses 55 MB of resident memory. The peak of one render, and of four
-renders that start together, is in this table:
+- An idle process with the library loaded uses about 55 MB of resident memory, and one render peaks at about 180 MB.
+- Each render that runs at the same time as another adds about 60 MB for an image and 40 MB for an SVG.
+- After many image renders in a row, the resident memory reaches about 400 MB, and more with parallel renders. The
+  JavaScript heap returns to about 10 MB after each render, so a render keeps no tiles, style or result.
 
-| Render                           | Resident memory at the peak | JavaScript heap at the peak |
-| -------------------------------- | --------------------------- | --------------------------- |
-| One `renderToSVG`                | 176 MB                      | 46 MB                       |
-| One `renderToImage`              | 176 MB                      | 48 MB                       |
-| Four `renderToSVG` in parallel   | 303 MB                      | 119 MB                      |
-| Four `renderToImage` in parallel | 354 MB                      | 123 MB                      |
-
-After each render, the JavaScript heap returns to 9 to 11 MB once the garbage collector has run. It did not grow over
-60 renders of four different views in a row, so a render does not keep its tiles, its style or its result.
-
-The resident memory of the process does not return to its value before the render, and it grows with the number of
-renders. This table gives the highest resident memory of a process after 60 renders:
-
-| Renders                            | Default       | `MALLOC_ARENA_MAX=2` | `MALLOC_ARENA_MAX=1` |
-| ---------------------------------- | ------------- | -------------------- | -------------------- |
-| 60 `renderToSVG`, one at a time    | 317 MB        | 298 MB               | 296 MB               |
-| 60 `renderToImage`, one at a time  | 404 to 420 MB | 326 MB               | 306 MB               |
-| 60 `renderToImage`, four at a time | 582 to 608 MB | 502 MB               | 482 MB               |
-
-The growth of image renders is not a leak of the JavaScript heap. The native threads of Takumi allocate memory, and
-glibc gives each thread its own memory arena. An arena keeps freed memory for reuse instead of returning it to the
-system, so the resident memory adds up the high points of the threads.
-
-On Linux with glibc, set the environment variable `MALLOC_ARENA_MAX` before the process starts, to limit the number of
-arenas. `MALLOC_ARENA_MAX=2` bounds the resident memory of image renders, and `1` bounds it further. This guide did not
-time the renders with the setting, so check the time of your renders when you use it.
+Limit the number of renders that run at once. The resident memory of image renders grows because the threads of Takumi
+each keep their own glibc memory arena. On Linux with glibc, set the environment variable `MALLOC_ARENA_MAX` before the
+process starts to bound it: `2` kept 60 image renders in a row near 330 MB, and `1` lower still. Check the time of your
+renders with the setting.
 
 ```sh
 MALLOC_ARENA_MAX=2 node server.js
 ```
-
-With 150 `renderToImage` renders in a row, one at a time, over four views, the resident memory was 369 MB after 30
-renders and 387 MB after 150 by default. With `MALLOC_ARENA_MAX=2` it was 294 MB after 30 renders and 319 MB after 150.
-The option `cacheMaxBytes: 0` of Takumi did not lower the resident memory of 60 image renders: the peak was 420 MB, and
-415 MB without the option. A run with other views, other sizes or more renders can reach other values.
-
-Each render that runs at once adds to the memory. In these runs, each additional image render added about 60 MB, and
-each additional SVG render about 40 MB. A server that renders images reaches about 400 MB after many renders in a row,
-and more with parallel renders, so limit the number of renders that run at once.
 
 ## Export an SVG in the browser
 
@@ -684,8 +646,7 @@ console.log(svg.includes('#d6453d'), svg.includes('#2f7fd1'));
 ```
 
 The render applies the collision rules of the layer. Without `icon-allow-overlap: true`, a marker that overlaps one
-that is already placed is left out, so two points that are a few pixels apart give one marker. In a test of two such
-points, the SVG had one icon without `icon-allow-overlap` and two with it.
+that is already placed is left out, so two points that are a few pixels apart give one marker.
 
 The server renderer does not draw these, because they are elements of the page and not layers:
 
@@ -701,12 +662,13 @@ it. To have a marker in the first view, draw it with a symbol layer.
 
 ## What the server renderer does not draw
 
-The server renderer leaves out color relief and heatmap layers, `line-pattern`, video and canvas sources, and image
-sources in a view with pitch. It writes one warning for each layer that it leaves out. The live map draws them when it takes over. [What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw)
-lists each case and what the render shows instead.
+The server renderer leaves out color relief and heatmap layers, `line-pattern`, and video and canvas sources. It
+writes one warning for each layer that it leaves out, and the live map draws them when it takes over.
+[What the server renderer does not draw](../reference/server.md#what-the-server-renderer-does-not-draw) lists each
+case and what the render shows instead.
 
-A view with `pitch` is drawn with the projection of the map, up to a pitch of 60. In the render, lines keep their
-width over their whole length, where the map draws them thinner farther from the camera.
+A view with `pitch` is drawn with the projection of the map, up to `maxPitch`. In a first view, a solid line has one
+width over its whole length, where the map draws it thinner farther from the camera.
 [A view with pitch](../reference/server.md#a-view-with-pitch) lists each difference.
 
 The first view of `renderFirstView` writes an `@font-face` rule for each web font of `font-faces` of the style and of
@@ -714,8 +676,9 @@ The first view of `renderFirstView` writes an `@font-face` rule for each web fon
 ([Web fonts](../reference/server.md#web-fonts)). The SVG of `renderToSVG` has no `@font-face` and uses the fonts of the
 page that shows it. Set `fontFamily` to the font of the live map.
 
-The server estimates the width of each label, so where labels are close together it can show a different label than
-the live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
+When the style has `glyphs`, the server measures labels with the advances of its glyph files, as the map does. Where it
+has no glyph file, it estimates the widths, so where labels are close together it can show a different label than the
+live map shows. For an image, register the font files with `renderer.registerFont(bytes)` of Takumi before the
 render. Text in a script that is not Latin needs this. In Nuxt, the option
 [`image.fonts`](../reference/nuxt.md#fonts-of-the-labels-imagefonts) of the module registers fonts for `MapJrImage`.
 
