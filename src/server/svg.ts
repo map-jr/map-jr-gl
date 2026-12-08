@@ -584,6 +584,8 @@ export function svgParts(s: SVGScene): SVGParts {
     // With 3D terrain, what the ground of the view covers (see `hider`).
     const hide = hider(tr);
     for (const [key, list] of s.items) {
+        // (A source whose raster layers each have an image of the view needs no clips; #3633.)
+        if (s.views?.size && s.layers.every(L => L.source !== key || s.views!.has(L.id))) continue;
         for (const it of list) {
             const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, image = 'href' in it.tile, pad = image && !key.startsWith(HILLSHADE) && !(it.tile as TileImage).alpha ? padOf(it.matrix) : 0;
             clipIds.set(it, id);

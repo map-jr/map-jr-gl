@@ -382,24 +382,15 @@ function pngSize(b: Uint8Array): [number, number] | undefined {
 /** The type of an image by its first bytes: JPEG, WebP, AVIF, or else PNG (the types of the raster tiles of a PMTiles archive). */
 const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x52 ? 'image/webp' : b[4] === 0x66 ? 'image/avif' : 'image/png';
 
-/**
- * Whether a raster tile has pixels with alpha (#3633): its pixels when the header of the PNG or the WebP allows alpha and the
- * decoder finds a pixel below 255, true when the header allows alpha and the image does not decode, or else undefined.
- */
-async function alphaOf(b: Uint8Array, decode: ImageDecoder) {
+/** Whether the header of a raster tile (PNG or WebP) allows pixels with alpha (#3633). */
+function alphaOf(b: Uint8Array) {
     const tag = (o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
-    let maybe = false;
-    if (pngSize(b)) {
-        maybe = b[25] === 4 || b[25] === 6;
-        // (A palette or a gray image has alpha in a chunk tRNS before its pixels.)
-        for (let o = 8; !maybe && o + 8 <= b.length && tag(o + 4) !== 'IDAT'; o += 12 + new DataView(b.buffer, b.byteOffset + o, 4).getUint32(0)) maybe = tag(o + 4) === 'tRNS';
-    } else if (tag(0) === 'RIFF' && tag(8) === 'WEBP') maybe = tag(12) === 'VP8X' ? !!(b[20] & 0x10) : tag(12) === 'VP8L' && !!(b[24] & 0x10);
-    if (!maybe) return;
-    try {
-        const px = await decode(b);
-        for (let i = 3; i < px.data.length; i += 4) if (px.data[i] < 255) return px;
-        return;
-    } catch { return true as const; }
+    if (tag(0) === 'RIFF' && tag(8) === 'WEBP') return tag(12) === 'VP8X' ? !!(b[20] & 0x10) : tag(12) === 'VP8L' && !!(b[24] & 0x10);
+    if (!pngSize(b)) return false;
+    if (b[25] === 4 || b[25] === 6) return true;
+    // (A palette or a gray image has alpha in a chunk tRNS before its pixels.)
+    for (let o = 8; o + 8 <= b.length && tag(o + 4) !== 'IDAT'; o += 12 + new DataView(b.buffer, b.byteOffset + o, 4).getUint32(0)) if (tag(o + 4) === 'tRNS') return true;
+    return false;
 }
 
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
@@ -745,14 +736,18 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
         let extra = 0;
+        // (The bytes of the raster tiles whose header allows alpha, for the image of the view below.)
+        const tileBytes = new Map<TileImage, Uint8Array>();
         // An elevation tile of the source of 3D terrain that fails has its warning E3212 and is missing here.
         const rasterTile = async (url: string) => {
             if (src.type === 'raster-dem') return ground ? demTile(url, src.encoding!).catch(() => null) : demTile(url, src.encoding!);
             const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, request('tile', true), undefined, undefined, undefined, undefined, builder.pm);
             let bytes: Uint8Array | undefined;
             const href = pm === false ? o.inlineImages ? await dataURI('tile', url, true, b => bytes = b) : url : pm?.length && base64(bytes = pm, imageType(pm));
-            const alpha = href && bytes && await alphaOf(bytes, builder.decodeImage!);
-            return alpha ? {href, alpha} : href;
+            if (!href || !bytes || !alphaOf(bytes)) return href;
+            const t: TileImage = {href, alpha: true};
+            tileBytes.set(t, bytes);
+            return t;
         };
         await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i && !outside(src, id.z, id.x, id.y)).map(async id => {
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
@@ -782,9 +777,15 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // tiles meet edge to edge in a flat view (svg.ts). Elsewhere the server draws the tiles into one image of the view, as
         // for a hillshade (#3637), when each tile decodes; a tile that does not leaves the layer to the SVG.
         const warp = src.type === 'raster' && (tr.pitch || tr.heightAt || tr.globeness || list.some(it => it.matrix[1] || it.matrix[2]));
-        if (warp && list.some(it => (it.tile as TileImage).alpha) && list.every(it => typeof (it.tile as TileImage).alpha === 'object' || (it.tile as TileImage).alpha === undefined)) {
+        // (Most PNG tiles are RGBA without a pixel of alpha: the first tile whose header allows alpha is decoded, and when it has
+        // none, the layer is drawn as opaque. Decoding each tile took twice the time of the render; #3727.)
+        const first = warp ? list.find(it => (it.tile as TileImage).alpha) : undefined;
+        const decode = async (t: TileImage) => builder.decodeImage!(tileBytes.get(t) ?? Uint8Array.from(atob(t.href.slice(t.href.indexOf(',') + 1)), c => c.charCodeAt(0)));
+        const one = first && await Promise.resolve(decode(first.tile as TileImage)).catch(() => undefined);
+        if (first && !(one && one.data.some((v, i) => (i & 3) === 3 && v < 255))) for (const it of list) delete (it.tile as TileImage).alpha;
+        else if (first) {
             const k = o.highDensity ? 2 : 1, w = Math.round(tr.width * k), h = Math.round(tr.height * k), seen = warpParts(tr, list, w, h), [x0, y0, x1, y1] = seen.rect;
-            const decoded = await Promise.all(list.map(async it => { const t = it.tile as TileImage; return t.alpha && t.alpha !== true ? t.alpha : await builder.decodeImage!(Uint8Array.from(atob(t.href.slice(t.href.indexOf(',') + 1)), c => c.charCodeAt(0))); })).catch(() => undefined);
+            const decoded = await Promise.all(list.map(it => it.tile === first.tile ? one! : decode(it.tile as TileImage))).catch(() => undefined);
             if (decoded) for (const nearest of [false, true]) {
                 const on = layers.filter(l => l.source === source && l.type === 'raster' && ((l.p.resampling?.eval(tr.zoom) ?? l.p.rasterResampling?.eval(tr.zoom)) === 'nearest') === nearest);
                 if (!on.length || x1 <= x0) continue;
