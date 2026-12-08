@@ -236,11 +236,6 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
   `map-jr-gl` for its icons, its attribution and its worker files, so that such a page works with no call. See
   [Trusted Types](../guide/loading.md#trusted-types).
 
-### `Point`
-
-- MapLibre GL JS re-exports `Point` of `@mapbox/point-geometry`.
-- This library does the same: its `Point` has every method of `@mapbox/point-geometry` with the same results, including the methods that start with `_` and change the point.
-
 ### Private members that wrappers read
 
 - **MapLibre GL JS:** `Marker._map`, `Marker._lngLat`, `Map._controls` are internal fields.
@@ -250,11 +245,6 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 
 - MapLibre GL JS exports types and classes such as `MapMouseEvent`, `StyleSpecification`, `GeoJSONSource`.
 - This library exports types with the same names (`src/compat/compat-types.ts`). The event names are types only: you cannot use them with `new` or `instanceof`. The source names are also values for `instanceof`, which tests the `type` of the source, and `new` does not make a source. `new Event(type, data)` works, but the events that the map fires are not instances of `Event`. The style types do not check each property: `LayerSpecification` accepts any string as `type` and any names in `paint` and `layout`. `map.on`, `map.once` and `map.off` give the listener the event type that belongs to the name of the event (`MapEventType`, `MapLayerEventType`), and an event name that is not in those lists gets an event of the type `any`. The `Geometry` type has a `GeometryCollection` member, as the GeoJSON types of MapLibre GL JS do, but the geometry of a feature from `queryRenderedFeatures` or `querySourceFeatures` is never a `GeometryCollection`: the query returns each part as its own feature. A GeoJSON source accepts a `GeometryCollection`. The compat types accept values that are typed with `maplibre-gl`, such as a `StyleSpecification`, a layer, a source or a filter. The reverse direction does not work: a value typed with the compat entry is not always assignable to a type of `maplibre-gl`, and a compat `MapLayerMouseEvent` is not assignable to the one of react-map-gl. A project that uses react-map-gl therefore keeps `maplibre-gl` installed and imports its types from `maplibre-gl`.
-
-### `isSourceLoaded`
-
-- MapLibre GL JS gives a result for one source. An id that the style does not have fires `error`, and the result is `undefined`.
-- This library does the same. The message of the error is `There is no source with ID "<id>"`, and MapLibre GL JS 6.17 writes `There is no tile manager with ID '<id>'`.
 
 ### `addImage`
 
@@ -314,11 +304,6 @@ Without the option `buffer`, a tile of a GeoJSON source keeps 128 pixels past it
 
 - **MapLibre GL JS:** More than 100 pixels above or below the center of the map, the map turns by the angle that the pointer makes around that center. Nearer to the center, the map turns by 0.8 degrees for each pixel sideways: a drag to the right increases the bearing below the center and decreases it above the center. The map pitches by 0.5 degrees for each pixel up. After the drag, the map turns on with inertia. A drag with Ctrl and the right button rolls the map. The compass of `NavigationControl` turns the map by the angle around the center of the button.
 - **This library:** In both entries, the drag turns and pitches the map by the same angles as MapLibre GL JS 6.17.0. After a drag that is released while it moves, the map turns and pitches on with the inertia of MapLibre GL JS 6.21. The speed is that of the last 60 ms. The pitch goes at most 90 degrees per second and decelerates by 1000 degrees per second. The bearing goes at most 1200 degrees per second, slows with friction that halves its speed every 140 ms, and does not go on after a turn slower than 60 degrees per second. A drag with Ctrl and the right button turns and pitches the map as a drag with the right button does, and does not roll it: the map option `rollEnabled` has no effect and writes one warning for `true`. The options `rotateSpeed`, `pitchSpeed` and `aroundCenter`, an object as `dragPan` or `dragRotate`, and the options of `map.dragPan.enable(options)` and `map.dragRotate.enable(options)` have no effect. Each warns once for any object, and for a value other than the default. As in MapLibre GL JS, a drag with Ctrl and the left button pans the map while `dragRotate` is disabled. The compass of both entries turns the map by 0.4 degrees for each pixel sideways, and a drag to the right decreases the bearing: an angle around the center of the button makes the map jump when the pointer passes near that center.
-
-### Pointer events
-
-- **MapLibre GL JS:** `mousedown`, `mouseup`, `touchstart` and others, with `preventDefault()`.
-- This library does the same events. A listener that calls `preventDefault()` on `mousedown`, `touchstart`, `wheel` or `dblclick` stops the map from acting on that gesture.
 
 ### `setWorkerUrl`
 
