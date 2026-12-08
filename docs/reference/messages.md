@@ -187,15 +187,7 @@ layers: the layer "<layer id>" has before: "<before id>", but the style has no l
 
 ## E205
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E205 https://map-jr.org/e/205
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 map.painter does not exist in @map-jr/map-jr-gl/maplibre-compat. To check for WebGL, use supported(); a failed start fires "error" with a GPUInitializationError.
@@ -315,15 +307,7 @@ update(): "<option>" changed, but it is read only when the map is made. To chang
 
 ## E208
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E208 https://map-jr.org/e/208 method=…
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 <method>(): the feature has no "id". Give the source features an id, or set "promoteId" on the source.
@@ -435,15 +419,7 @@ The WebGL context was lost again. Call remove() and create the map again later.
 
 ## E210
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E210 https://map-jr.org/e/210
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 setTransformCameraUpdate: the function changed the camera of a movement. This library draws that camera only when the movement ends (react-map-gl: onMove did not set viewState to e.viewState). To keep the map in a region, use the option maxBounds.
@@ -451,15 +427,7 @@ setTransformCameraUpdate: the function changed the camera of a movement. This li
 
 ## E11510
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E11510 https://map-jr.org/e/11510 type=… option=…
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 <type>: the option <n> has no effect. Remove it; see "What is different" in docs/reference/maplibre-differences.md.
@@ -737,15 +705,7 @@ the request to <input> did not finish within <ms> ms.
 
 ## E216
 
-`Error` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E216 https://map-jr.org/e/216
-```
-
-`Development build`
+`Error` `Both entries` `Development build only`
 
 ```text
 custom(): write custom({key: "my-control", element}) or custom({key: "my-control", onAdd(map) { return element; }, onRemove() {}}).
@@ -753,15 +713,7 @@ custom(): write custom({key: "my-control", element}) or custom({key: "my-control
 
 ## E316
 
-`Warning` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E316 https://map-jr.org/e/316
-```
-
-`Development build`
+`Warning` `Both entries` `Development build only`
 
 ```text
 addProtocol("pmtiles"): the library reads pmtiles:// URLs itself and does not use this protocol. Remove the addProtocol call.
@@ -889,15 +841,7 @@ The description has "glyphs". That field was removed and has no effect: the map 
 
 ## E1020
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E1020 https://map-jr.org/e/1020
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 setTransformConstrain has no effect: the function needs the map to draw on the main thread. Pass renderer: 'main' to new Map().
@@ -945,15 +889,7 @@ setSourceTileLodParams: there is no source "<sourceId>". Add the source first, o
 
 ## E1621
 
-`Warning` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E1621 https://map-jr.org/e/1621 ratio=…
-```
-
-`Development build`
+`Warning` `Both entries` `Development build only`
 
 ```text
 The option pixelRatio is <ratio>. Give a number above 0, or leave it out to follow devicePixelRatio.
@@ -1307,15 +1243,7 @@ server render: the image "<image>" is drawn without <parts> of its SVG, because 
 
 ## E129
 
-`Warning` `React component`
-
-`Production build`
-
-```text
-[map-jr-gl] E129 https://map-jr.org/e/129 image=…
-```
-
-`Development build`
+`Warning` `React component` `Development build only`
 
 ```text
 MapImage "<image name>" is not inside MapJr, so no map gets the image. Put it into the children of MapJr.
@@ -1339,15 +1267,7 @@ addProjection(): the name <projection> has no colon. Name the projection like "E
 
 ## E10129
 
-`Warning` `React component`
-
-`Production build`
-
-```text
-[map-jr-gl] E10129 https://map-jr.org/e/10129 image=…
-```
-
-`Development build`
+`Warning` `React component` `Development build only`
 
 ```text
 MapImage "<image name>" has no image: its content has no <svg> element. Give an <svg> element as the content, or the URL of an image as "src".
@@ -1371,15 +1291,7 @@ addProjection(): a projection named <projection> is registered already. Call rem
 
 ## E20129
 
-`Warning` `Vue component`
-
-`Production build`
-
-```text
-[map-jr-gl] E20129 https://map-jr.org/e/20129 image=…
-```
-
-`Development build`
+`Warning` `Vue component` `Development build only`
 
 ```text
 MapImage "<image name>" is not inside MapJr, so no map gets the image. Put it into the content of MapJr.
@@ -1403,15 +1315,7 @@ addProjection(): the projection <projection> needs a converter "projection" with
 
 ## E30129
 
-`Warning` `Vue component`
-
-`Production build`
-
-```text
-[map-jr-gl] E30129 https://map-jr.org/e/30129 image=…
-```
-
-`Development build`
+`Warning` `Vue component` `Development build only`
 
 ```text
 MapImage "<image name>" has no image: its content has no <svg> element. Write an <svg> in its slot, or give the URL of an image as "src".
@@ -1495,15 +1399,7 @@ hoverState: a feature of the layer "<layer id>" has no id, so it gets no feature
 
 ## E1630
 
-`Warning` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E1630 https://map-jr.org/e/1630 tileWorkers=… count=…
-```
-
-`Development build`
+`Warning` `Both entries` `Development build only`
 
 ```text
 configure(): tileWorkers: <n> has no effect while a map uses the <count> tile workers that exist. Call configure() before the first map is created, or destroy every map first.
@@ -1745,15 +1641,7 @@ server render: the options have "center" but no "zoom", and no "bounds". Pass "c
 
 ## E241
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E241 https://map-jr.org/e/241
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 setWorkerUrl(): this is the worker file of MapLibre GL JS, which this library cannot use. Remove the call; the library finds map-jr-gl-worker.js itself.
@@ -1809,15 +1697,7 @@ first view: an item of "controls" has no "key", so the first view leaves it out.
 
 ## E42
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E42 https://map-jr.org/e/42
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 Map: the option locale is not an object. Pass an object such as {"NavigationControl.ZoomIn": "Zoom avant"}.
@@ -1981,15 +1861,7 @@ setMinPitch(<p>): the pitch must be between 0 and the largest pitch, <maxPitch>.
 
 ## E2145
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E2145 https://map-jr.org/e/2145 member=…
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 <member> has no effect: this library does not have that feature.
@@ -2265,15 +2137,7 @@ Workers are unavailable (<message>); running on the main thread. If the worker f
 
 ## E32148
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E32148 https://map-jr.org/e/32148 method=… had=… has=…
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 <method>: the result was used without `await` and was not complete (<had> of <has> features). Tile data is in a worker. Change const features = map.<method>(...); to const features = await map.<method>(...); (this also works in MapLibre GL JS). See "Feature queries" in docs/reference/maplibre-differences.md.
@@ -2289,15 +2153,7 @@ Workers are unavailable (<message>); running on the main thread. If the worker f
 
 ## E52
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E52 https://map-jr.org/e/52
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 Map: the option glyphs was removed and has no effect; the map loads the glyph files of the style. Remove the option. To draw text with the fonts of the browser, remove "glyphs" from the style.
@@ -2393,15 +2249,7 @@ getSource("<id>").setUrl(url): "url" must be a string.
 
 ## E1855
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E1855 https://map-jr.org/e/1855 option=… todo=…
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 <member> has no effect: the drag handlers here have no options. <todo>.
@@ -2633,15 +2481,7 @@ Style <style>: HTTP <status>
 
 ## E463
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E463 https://map-jr.org/e/463
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 new Map(): the option projection has no effect, as in MapLibre GL JS 6.17. Put "projection": {"type": "globe"} into the style, or call map.setProjection({type: "globe"}) after the style has loaded.
@@ -2749,15 +2589,7 @@ the style: the code for metadata["map-jr:images"] did not load, so the map has n
 
 ## E3064
 
-`Warning` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E3064 https://map-jr.org/e/3064 call=… written=…
-```
-
-`Development build`
+`Warning` `Both entries` `Development build only`
 
 ```text
 <call>: tileWorkers: <written> is not a positive integer, so the map uses the default number of tile workers. Write a whole number from 1 up, for example tileWorkers: 2, or leave it out.
@@ -3171,15 +3003,7 @@ tileZoomOffset: <tileZoomOffset> is not a whole number. Write for example tileZo
 
 ## E387
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E387 https://map-jr.org/e/387
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 new Map(): canvasContextAttributes.preserveDrawingBuffer has no effect. Read the canvas with map.toBlob(), and remove the option.
@@ -3203,15 +3027,7 @@ data: the source "<id>" has the type "<type>", and only a GeoJSON source takes d
 
 ## E10387
 
-`Warning` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E10387 https://map-jr.org/e/10387
-```
-
-`Development build`
+`Warning` `Both entries` `Development build only`
 
 ```text
 Vite's dependency cache does not contain the worker file. Add optimizeDeps: {exclude: ['@map-jr/map-jr-gl', 'maplibre-gl']} to vite.config and restart the dev server.
@@ -3347,15 +3163,7 @@ Server code imports `#map-jr-gl/rasteriser`, and the build of Takumi for the Nit
 
 ## E893
 
-`Warning` `Both entries`
-
-`Production build`
-
-```text
-[map-jr-gl] E893 https://map-jr.org/e/893 pitch=… maxPitch=…
-```
-
-`Development build`
+`Warning` `Both entries` `Development build only`
 
 ```text
 maxPitch <p>: the pitch stops at <MAX_PITCH>. Pass <MAX_PITCH> or less.
@@ -3721,15 +3529,7 @@ The container already has a map. Remove that map first: remove(), or destroy() i
 
 ## E897
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E897 https://map-jr.org/e/897
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 setCenterElevation(): the map center is clamped to the ground, which replaces the height in the next frame, as in MapLibre GL JS. Call setCenterClampedToGround(false) first.
@@ -3737,15 +3537,7 @@ setCenterElevation(): the map center is clamped to the ground, which replaces th
 
 ## E10897
 
-`Warning` `Compat entry`
-
-`Production build`
-
-```text
-[map-jr-gl] E10897 https://map-jr.org/e/10897
-```
-
-`Development build`
+`Warning` `Compat entry` `Development build only`
 
 ```text
 jumpTo(): the map center is clamped to the ground, which replaces "elevation" in the next frame, as in MapLibre GL JS. Call setCenterClampedToGround(false) first.

@@ -210,6 +210,27 @@ for (const file of files) {
         }
         return '';
     };
+    /** `__DEV__` is true when the expression is (`__DEV__`, `__DEV__ && x`), or false when it is (`!__DEV__`, `!__DEV__ || x`). */
+    const isDev = n => n.type === 'Identifier' && n.name === '__DEV__';
+    const devTrue = n => isDev(n) || n.type === 'LogicalExpression' && n.operator === '&&' && (devTrue(n.left) || devTrue(n.right));
+    const devFalse = n => n.type === 'UnaryExpression' && n.operator === '!' && isDev(n.argument) || n.type === 'LogicalExpression' && n.operator === '||' && (devFalse(n.left) || devFalse(n.right));
+    const leaves = s => s.type === 'ReturnStatement' || s.type === 'ThrowStatement' || s.type === 'BlockStatement' && s.body.length > 0 && leaves(s.body.at(-1));
+    /**
+     * The message exists only in the development build (#3839): a `__DEV__` guard is above it (`if (__DEV__ ...)`, `__DEV__ && ...`,
+     * `__DEV__ ? message : ''` with no message in the other branch), or an earlier `if (!__DEV__ ...) return;` of the same block
+     * ends the function first. A function that only guarded callers call is not followed.
+     */
+    const devOnly = node => {
+        if (node.type === 'ConditionalExpression' && devTrue(node.test) && !text(node.alternate).includes(PREFIX)) return true;
+        for (let n = node, p = n.parent; p; n = p, p = p.parent) {
+            if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && p.consequent === n && devTrue(p.test)) return true;
+            if ((p.type === 'IfStatement' || p.type === 'ConditionalExpression') && p.alternate === n && devFalse(p.test)) return true;
+            if (p.type === 'LogicalExpression' && p.operator === '&&' && p.right === n && devTrue(p.left)) return true;
+            if (p.type === 'BlockStatement' || p.type === 'Program')
+                for (const s of p.body) { if (s === n) break; if (s.type === 'IfStatement' && devFalse(s.test) && leaves(s.consequent)) return true; }
+        }
+        return false;
+    };
     const add = (node, message, extra = {}) => {
         if (!/[a-z]{3}/.test(bare(message))) return;
         const kind = extra.kind || kindOf(node);
@@ -220,7 +241,7 @@ for (const file of files) {
         // (The branches of one expression can give texts with codes of their own.)
         const key = file + ' ' + (extra.site ?? node).start + ' ' + code;
         let site = sites.find(x => x.key === key);
-        if (!site) sites.push(site = {key, file, kind, code: code === undefined ? undefined : +code, texts: [], alias: extra.alias});
+        if (!site) sites.push(site = {key, file, kind, code: code === undefined ? undefined : +code, texts: [], alias: extra.alias, dev: devOnly(node)});
         site.texts.push(message);
         if (code === undefined && !extra.later) problems.push(`${file}: "${message.slice(0, 70)}" has no code. Write E and the number of its issue after the prefix, for example "[map-jr-gl] E${2148} ..." (see docs/development/error-codes.md).`);
     };
@@ -337,6 +358,8 @@ for (const site of sites) {
     if (site.code === undefined) continue;
     const owner = byCode.get(site.code);
     if (!owner) { byCode.set(site.code, {...site, texts: [...site.texts]}); continue; }
+    // (A code is for the development build only when every place that raises it is.)
+    owner.dev = owner.dev && site.dev;
     if (site.alias || owner.alias) { owner.texts.push(...site.texts.filter(t => !owner.texts.includes(t))); if (owner.alias && !site.alias) Object.assign(owner, {file: site.file, kind: site.kind, alias: false}); continue; }
     problems.push(`${site.file}: the code E${site.code} of "${site.texts[0].slice(0, 60)}" is also the code of "${owner.texts[0].slice(0, 60)}" in ${owner.file}. Give the newer message the number of its issue, or that number plus 10000.`);
 }
@@ -384,7 +407,7 @@ const entryOf = (code, file) => file === 'server.ts' ? 'the server renderer' : f
 const plain = text => text.replace(/\n/g, ' ').replace(/^\[map-jr-gl\] E\d+ /, '').replace(/^\[map-jr-gl\] (<method>\(\): )E\d+ /, '$1').replace(/^\[map-jr-gl\] (\w+\(\): )/, '$1');
 /** The line of tags under a heading: the kind, the entry, and "Development build only". The site shows the inline code of this line as tags (website/build/messages.ts). */
 const tags = (code, x) => {
-    const entry = entryOf(code, x.file), dev = / \(development build only\)$/.test(entry);
+    const entry = entryOf(code, x.file), dev = x.dev || / \(development build only\)$/.test(entry);
     const name = entry.replace(/ \(development build only\)$/, '').replace(/^the /, '');
     return [x.kind, name[0].toUpperCase() + name.slice(1), ...dev ? ['Development build only'] : []].map(t => '`' + t + '`').join(' ');
 };
@@ -392,7 +415,7 @@ const tags = (code, x) => {
 const valueNames = new Map();
 for (const file of files) for (const [code, names] of productionNames(readSrc(file), srcPath.get(file))) valueNames.set(code, names);
 /** What the production build prints for a code, with each value as `name=…`; nothing for a message that production does not have. */
-const production = (code, x) => /development build only|server renderer/.test(entryOf(code, x.file)) ? ''
+const production = (code, x) => x.dev || /development build only|server renderer/.test(entryOf(code, x.file)) ? ''
     : `\`Production build\`\n\n\`\`\`text\n[map-jr-gl] ${x.texts.some(t => t.startsWith(`${PREFIX} <method>(): `)) ? '<method>(): ' : ''}E${code} ${LINK}${code}${(valueNames.get(code) ?? []).map(n => ` ${n}=…`).join('')}\n\`\`\`\n\n`;
 /**
  * The paragraph of a code (#2484): a comment `// E<code>: <text>` in src/, on the lines before the place that raises the code.
