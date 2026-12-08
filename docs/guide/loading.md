@@ -6,10 +6,8 @@ Content Security Policy and TypeScript for the library.
 ## The files that a map loads
 
 A production build needs no setting of the bundler. In development, Vite can need a setting: see
-[Vite in development](#vite-in-development). The page script finds the worker file next to itself with
-`new URL('./map-jr-gl-worker.js', import.meta.url)`, and Vite, webpack 5, Rollup and Parcel copy the worker file
-into the build when they read that line. The page script names the parts of the worker in the same way, so the
-bundler copies them too.
+[Vite in development](#vite-in-development). Vite, webpack 5, Rollup and Parcel copy the worker file and its parts
+into the build with no setting.
 
 | File | When the map loads it |
 |---|---|
@@ -74,8 +72,7 @@ const map = new Map({
 ```
 
 To use the worker syntax of the bundler, pass `createWorker`. The map calls it for the worker of the renderer and
-for each tile worker. The package exports the worker file as `@map-jr/map-jr-gl/worker`. Vite 8 then writes the
-worker file twice into the build, and the map requests only one of the two.
+for each tile worker. The package exports the worker file as `@map-jr/map-jr-gl/worker`.
 
 ```js
 import {configure, createMap} from '@map-jr/map-jr-gl';
@@ -133,10 +130,8 @@ The map draws on the main thread when the worker file is not at its URL, when a 
 allow workers, or when the browser cannot draw WebGL2 in a worker. It then loads the renderer as one more file and
 writes a warning to the console that says what to change.
 
-A worker that starts from a blob has 8 s after its file has arrived. When the blob worker fails, the worker starts
-from the URL of the file and has 30 s, which include the download, because the page cannot see when the script
-arrives. On a network of 500 kbit/s with 400 ms of latency, three workers need about 12 s to load an uncompressed
-file. The map then falls back to the main thread when the 30 s pass.
+On a slow network, a worker has up to 30 s to download its file and start. After that, the map draws on the main
+thread.
 
 With `renderer: 'auto'`, a browser that cannot draw WebGL2 in a worker gets no warning.
 [Browser support](browser-support.md#what-each-renderer-needs) lists what each renderer needs.
@@ -179,8 +174,8 @@ map from the ref of the component to retry.
 
 ### A service worker
 
-The requests of the tile workers and of the worker of the renderer go through the service worker of the page in the
-same way as the requests of the page. A service worker can therefore answer the style, the tiles, the glyph files and
+The requests of the map go through the service worker of the page, as the requests of the page do. A service worker
+can therefore answer the style, the tiles, the glyph files and
 the files of the library from its cache, and a page that reloads offline draws the map in both entries, with the
 worker renderer. This service worker tries the network first and keeps a copy of each answer:
 
@@ -218,9 +213,6 @@ The cache must hold each file that the map loads, or the map does not start offl
   When that file is also missing, the map does not start and reports the failed import to `onError` or to the `error` event.
 - A service worker controls a page only after the first reload that follows its registration. The first load of a page
   does not go through it.
-
-A service worker that answers a tile request with the status 503 gets the retries above. One that answers with the
-status 404 makes the map treat the tile as empty.
 
 ## Preload the parts of the page script
 
@@ -324,8 +316,7 @@ The map needs no `'unsafe-eval'` and no `'unsafe-inline'`. Both entries need the
 
 Without `blob:` in `worker-src`, the map starts its workers from the URL of the file and still draws with the worker
 renderer. The first map of the page then writes one console error for each worker that it starts, and requests the
-worker file once more for each. On a device with 4 cores, which starts 2 tile workers and the worker of the
-renderer, that is 3 errors and 4 requests.
+worker file once more for each.
 
 Two things of the application need `style-src 'unsafe-inline'`, because the policy blocks `style` attributes:
 
@@ -335,9 +326,8 @@ Two things of the application need `style-src 'unsafe-inline'`, because the poli
 ### Trusted Types
 
 A page with `require-trusted-types-for 'script'` works with both entries. The library creates a Trusted Types policy
-named `map-jr-gl` and uses it for its own icons (the pin of `defaultPin` and the buttons of the controls), for the
-parse of the attribution, and for the URLs of its worker files. The policy passes these values on unchanged. The
-attribution is safe without a change, because the library copies only its text and its http(s) links into the page.
+named `map-jr-gl` for its own icons, the attribution and the URLs of its worker files. The policy passes these values
+on unchanged. Of the attribution, the library copies only the text and the http(s) links into the page.
 
 | The page's policy | What to do |
 |---|---|
@@ -345,16 +335,13 @@ attribution is safe without a change, because the library copies only its text a
 | A `trusted-types` directive that lists the names of policies | Add `map-jr-gl` to the list. The workers need it in every case. |
 | A `trusted-types` directive that does not allow `map-jr-gl` | In `@map-jr/map-jr-gl/maplibre-compat`, pass a policy of the page to `setTrustedTypesPolicy`. The main API has no such call. The workers still need `map-jr-gl` (see below). |
 
-Each worker creates its own policy `map-jr-gl` to load the parts of the worker, because a policy of the page cannot
-reach a worker. A worker that starts from a `blob:` URL has the Content Security Policy of the page, so the
-`trusted-types` directive must allow `map-jr-gl` also when the page passes its own policy to `setTrustedTypesPolicy`.
-
-The same holds for `importScriptInWorkers()`: the worker passes the URL of each classic script through its policy `map-jr-gl`,
-so the directive must allow that name for the script to run. Module scripts load with `import()`, which needs no policy.
+Each worker loads the parts of the worker through its own policy `map-jr-gl`, because a policy of the page cannot
+reach a worker. The `trusted-types` directive must therefore allow `map-jr-gl` also when the page passes its own policy
+to `setTrustedTypesPolicy`. A classic script of `importScriptInWorkers()` needs the same name. A module script needs no
+policy.
 
 When the directive does not allow `map-jr-gl`, a worker cannot load its parts, and the console shows the error
-[E31846](../reference/messages.md#e31846) for each part, for example `map-jr-gl-worker-geojson.js`. In a run in
-Chromium with a GeoJSON source, the map still drew the source and answered a query. Other parts were not checked.
+[E31846](../reference/messages.md#e31846) for each part, for example `map-jr-gl-worker-geojson.js`.
 
 `Popup.setHTML` of `@map-jr/map-jr-gl/maplibre-compat` uses only the policy that `setTrustedTypesPolicy` sets,
 because its HTML comes from the application. Without that policy, pass a `TrustedHTML` to it. A string then throws a
@@ -377,13 +364,12 @@ new Popup().setHTML('<b>Hello</b>');
 
 ## Referrer policy
 
-Most requests of the map are made in its workers. Each of them sends the URL of the page as its referrer under the
-referrer policy of the page, as a request of the page does, in both entries. Some tile servers, such as
+Each request of the map sends the URL of the page as its referrer under the referrer policy of the page, as a request
+of the page does, in both entries. Some tile servers, such as
 tile.openstreetmap.org, refuse a tile request that has no `Referer`.
 
-The map reads the policy from the last `<meta name="referrer">` of the page that has a valid value, when the map
-starts. Chrome and Edge do not apply a `Referrer-Policy` header of the page to the requests of the workers: these
-requests use the default policy `strict-origin-when-cross-origin`, which sends the origin of the page to another
+The map reads the policy from the last valid `<meta name="referrer">` of the page when the map starts. Chrome and Edge
+do not apply a `Referrer-Policy` header of the page to the requests of the map: these requests use the default policy `strict-origin-when-cross-origin`, which sends the origin of the page to another
 origin. To keep the policy of the header in every browser, repeat it in a `<meta name="referrer">` element. Firefox
 and Safari apply the header. MapLibre GL JS behaves the same way.
 
@@ -488,9 +474,6 @@ The package contains its type declarations. TypeScript finds the types of every 
 | `"bundler"`, `"node16"`, `"nodenext"` | 5 and later |
 | `"node"` (or `"node10"`) | 5 and 6 |
 
-Under `"node"`, TypeScript reads the subpaths from `typesVersions` of `package.json`, so you do not need `paths`
-entries for them. TypeScript 7 removed `"node"`.
-
 ## The development build
 
 The development build of `@map-jr/map-jr-gl` writes warnings for common mistakes, such as an id in
@@ -505,27 +488,16 @@ the condition takes it in development and takes the production build otherwise.
 
 | How the page gets `@map-jr/map-jr-gl` | Checks |
 |---|---|
-| A bundler in development that sets the `development` condition | Yes. The map loads the file of the checks after it has started. |
+| A bundler in development that sets the `development` condition | Yes. |
 | A bundler that builds for production | No. |
 | The file `dist/map-jr-gl.js` by URL, with no bundler | No. Import `dist/map-jr-gl.dev.js` instead while you develop. |
 | The file `dist/map-jr-gl-maplibre-compat.js` by URL, with no bundler | No. Import `dist/map-jr-gl-maplibre-compat.dev.js` instead while you develop. |
 
 The development server of Vite takes the development build, and `vite build` takes the production build. Node.js
-takes it with `--conditions=development`. The production build makes no request for the checks
-and writes none of their warnings.
+takes it with `--conditions=development`.
 
-Of the other warnings, these are in both builds:
-
-- A warning about what the map does at run time, such as a failed request, a style that cannot load or a layer type
-  that the library does not draw.
-- A warning about a logic error at run time, such as `setCenterElevation(NaN)` or `setFeatureState` with a text id on
-  a vector source.
-
-In both entries, four warnings for a mistake of configuration or for a call with no effect are in the development
-build only: a `maxPitch` above 180, a `pixelRatio` that is not a number above 0, `configure({tileWorkers})` after the
-tile workers exist, and `addProtocol('pmtiles')`. The warnings about how the files are served (`workerUrl`, a worker
-file of another version) and about a source (`"emptyResponse": "missing"`, a contour source with no `"thresholds"`)
-are in both builds.
+Warnings about what happens at run time are in both builds, such as a failed request, a style that cannot load, a
+layer type that the library does not draw, or a worker file of another version.
 
 ## See also
 
