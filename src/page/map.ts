@@ -2652,14 +2652,17 @@ export class Map {
         const aside = new globalThis.Map<number, PointerEvent>(), c = this.container;
         const onControl = (t: EventTarget | null) => Object.values(this.corners).some(k => k!.contains(t as Node));
         const join = () => { for (const [id, ev] of aside) { aside.delete(id); down(ev); } };
-        const near = (type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel', fn: (e: PointerEvent) => void) => {
-            c.addEventListener(type, fn);
-            this.inputCleanup.push(() => c.removeEventListener(type, fn));
+        // (The end of a finger is heard on the window, in the capture phase: a control that is removed under the finger, or
+        // that stops the propagation of `pointerup`, would otherwise leave the finger aside, and the next finger on the canvas
+        // would join a finger that is not there.)
+        const near = (type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel', fn: (e: PointerEvent) => void, on: EventTarget = c) => {
+            on.addEventListener(type, fn as EventListener, on !== c);
+            this.inputCleanup.push(() => on.removeEventListener(type, fn as EventListener, on !== c));
         };
         near('pointerdown', e => { if (e.pointerType === 'touch' && this.gated && onControl(e.target)) { aside.set(e.pointerId, e); if (pointers.size) join(); } });
         near('pointermove', e => { if (aside.has(e.pointerId)) aside.set(e.pointerId, e); });
-        near('pointerup', e => aside.delete(e.pointerId));
-        near('pointercancel', e => aside.delete(e.pointerId));
+        near('pointerup', e => aside.delete(e.pointerId), window);
+        near('pointercancel', e => aside.delete(e.pointerId), window);
         this.inputCleanup.push(() => aside.clear());
         listen('pointerdown', e => { if (e.pointerType === 'touch') join(); down(e); });
         const down = (e: PointerEvent) => {

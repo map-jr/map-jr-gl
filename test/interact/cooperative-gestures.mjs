@@ -114,8 +114,8 @@ export default async function cooperativeGestures({page, mode}) {
     if (mode === 'main' && browserName !== 'chromium') skip('[main] cooperativeGestures: a two-finger drag over a control and out of the container (#1286)', noCDP);
     // #3849: with cooperativeGestures, a finger that lands on a control counts toward the two fingers: two fingers, one on
     // the zoom-in button, move the map, and their touchmove is defaultPrevented. One finger that starts on the button
-    // does not move the map, and a tap on the button still zooms in.
-    const onControl = '[main] cooperativeGestures: two fingers, one of them on the zoom-in button, move the map; one finger on the button does not, and a tap on it zooms in (#3849)';
+    // does not move the map, and a tap on the button still zooms in. A finger whose control is removed under it is forgotten.
+    const onControl = '[main] cooperativeGestures: two fingers, one of them on the zoom-in button, move the map; one finger on the button does not, a tap on it zooms in, and a finger whose control is removed is forgotten (#3849)';
     if (mode === 'main' && browserName !== 'chromium') skip(onControl, noCDP);
     if (mode === 'main' && browserName === 'chromium') {
         for (const entry of ['host', 'compat']) {
@@ -160,9 +160,17 @@ export default async function cooperativeGestures({page, mode}) {
             await touch('touchStart', [{id: 0, ...btn}]); await touch('touchEnd');
             await page.waitForFunction(z => window.coopCtrl.view().zoom > z + 0.999, z, {timeout: 5000}).catch(() => {});
             out.tap = +((await view()).zoom - z).toFixed(2);
+            // A finger on a control that is removed under it, and that lifts outside the container, leaves nothing behind:
+            // two fingers on the canvas then pan and do not zoom (the finger stayed aside and joined them as a third).
+            await touch('touchStart', [{id: 0, ...btn}]);
+            await page.evaluate(() => window.coopCtrl.el.querySelector('.map-jr-ctrl-zoom-in').closest('.map-jr-ctrl').remove());
+            await touch('touchMove', [{id: 0, x: btn.x, y: 50}]); await touch('touchEnd');
+            const z2 = (await view()).zoom;
+            out.removed = await drag([{x: btn.x - 300, y: btn.y + 150}, {x: btn.x - 200, y: btn.y + 150}]);
+            out.removedZoom = +Math.abs((await view()).zoom - z2).toFixed(2);
             await cdp.detach();
             await page.evaluate(() => { document.removeEventListener('touchmove', window.coopCtrl.record); window.coopCtrl.remove(); window.coopCtrl = undefined; });
-            check(`${onControl} [${entry === 'host' ? 'createMap' : 'maplibre-compat'}]`, out.one === 0 && out.two > 5 && /^(1:false,)*2:true$/.test(out.moves) && Math.abs(out.tap - 1) < 0.01, JSON.stringify(out));
+            check(`${onControl} [${entry === 'host' ? 'createMap' : 'maplibre-compat'}]`, out.one === 0 && out.two > 5 && /^(1:false,)*2:true$/.test(out.moves) && Math.abs(out.tap - 1) < 0.01 && out.removed > 5 && out.removedZoom < 0.05, JSON.stringify(out));
         }
     }
     // #1687: with cooperativeGestures, two fingers that move up in parallel move the map and do not tilt it (MapLibre GL JS
