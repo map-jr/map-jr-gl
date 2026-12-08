@@ -5874,6 +5874,47 @@ for (const renderer of ['main']) { // (A page cannot lose the context of a worke
     } catch (e) { check('fill-extrusion-roof-shape: the test run was completed', false, String(e.message).split('\n')[0]); }
     await page.close();
 }
+// fill-extrusion-roof-shape on a building that a tile edge cuts (#3814): the roof is sloped on both sides of the edge (not the
+// flat cap of a piece) and the ridge goes on across it. The building is long from west to east and lies on the edge at
+// longitude 0, so a sloped roof shows two shades on each side, and the colors next to the edge are the same on both sides.
+{
+    const page = await browser.newPage({viewport: {width: 400, height: 400}});
+    try {
+        await page.goto(`${origin}/style.json`);
+        await page.evaluate(async () => {
+            const lib = await import('/dist/map-jr-gl.js');
+            const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+            const building = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-0.0012, -0.0004], [0.0012, -0.0004], [0.0012, 0.0004], [-0.0012, 0.0004], [-0.0012, -0.0004]]]}};
+            const host = lib.createMap(el, {style: {version: 8, sources: {g: {type: 'geojson', data: {type: 'FeatureCollection', features: [building]}}},
+                layers: [{id: 'bg', type: 'background', paint: {'background-color': '#fff'}}, {id: 'b', type: 'fill-extrusion', source: 'g', layout: {'fill-extrusion-roof-shape': 'gabled'},
+                    paint: {'fill-extrusion-height': 30, 'fill-extrusion-color': '#0000ff', 'fill-extrusion-roof-color': '#993333'}}]},
+                initialView: {center: [0, 0], zoom: 17, pitch: 0, bearing: 0}, attribution: false});
+            await new Promise((resolve, reject) => {
+                if (host.state.get().idle) return resolve();
+                const timer = setTimeout(() => reject(new Error('the map was not idle after 15000 ms')), 15000);
+                const off = host.state.subscribe(s => s.idle, v => { if (v) { clearTimeout(timer); off(); resolve(); } });
+            });
+            await new Promise(r => setTimeout(r, 300));
+        });
+        const b64 = (await page.screenshot()).toString('base64');
+        const m = await page.evaluate(async b64 => {
+            const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+            const c = Object.assign(document.createElement('canvas'), {width: 400, height: 400}).getContext('2d'); c.drawImage(img, 0, 0, 400, 400);
+            const d = c.getImageData(0, 0, 400, 400).data, px = (x, y) => [d[(y * 400 + x) * 4], d[(y * 400 + x) * 4 + 1], d[(y * 400 + x) * 4 + 2]];
+            const isRed = p => p[0] > p[1] + 40 && p[0] > p[2] + 40;
+            const shades = [new Set(), new Set()]; let same = 0, rows = 0;
+            for (let y = 0; y < 400; y++) {
+                const a = px(197, y), b = px(202, y);
+                if (isRed(a) && isRed(b)) { rows++; if (Math.abs(a[0] - b[0]) <= 2) same++; }
+                for (let x = 0; x < 400; x++) { const p = px(x, y); if (isRed(p)) shades[x < 200 ? 0 : 1].add(p[0] >> 3); }
+            }
+            return {left: shades[0].size, right: shades[1].size, rows, same};
+        }, b64);
+        check('fill-extrusion-roof-shape: a building that a tile edge cuts has a sloped roof on both sides and a ridge that goes on across the edge (#3814)',
+            m.left >= 2 && m.right >= 2 && m.rows > 20 && m.same === m.rows, JSON.stringify(m));
+    } catch (e) { check('fill-extrusion-roof-shape across a tile edge: the test run was completed', false, String(e.message).split('\n')[0]); }
+    await page.close();
+}
 // The action and the store for Svelte, called as Svelte calls them (they do not need the Svelte package).
 {
     const page = await browser.newPage({viewport: {width: 900, height: 600}});
