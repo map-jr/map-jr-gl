@@ -2342,7 +2342,7 @@ export class GLRenderer {
                 // (The paint values of the layer: see `paint`. In the distance field of a sprite, one image pixel is one eighth of the range.)
                 const P = this.paint.get(layer) ?? NO_PAINT, ic = src.icon!, hc = P[6] ?? ic.halo, haw = P[7] ?? ic.haloWidth, ring = i.color && haw > 0 && hc[3] > 0;
                 // (An icon on the ground of a tilted map has a frame: where one pixel across and one pixel down it go.)
-                const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, [sx, sy, sw, sh] = i.rect;
+                const fr = i.frame, cos = fr ? fr[0] : Math.cos(i.angle), sin = fr ? fr[1] : Math.sin(i.angle), nx = fr ? fr[2] : -sin, ny = fr ? fr[3] : cos, {x: sx, y: sy, width: sw, height: sh} = i.img;
                 // Plain icons are one quad; stretched ones are a grid whose fixed cells keep their size.
                 // (On the globe a plain icon has a border of one transparent pixel of the image: see `groundBorder`.)
                 const gc = i.corners, ex = gc && !i.gx && !i.gy && !i.color ? 1 / sw : 0, ey = ex && 1 / sh;
