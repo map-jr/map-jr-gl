@@ -191,6 +191,7 @@ The unit is the pixel of a tile 512 pixels wide. The default applies to every Ge
 `0.375` in both entries, as in MapLibre GL JS, and `0` turns simplification off. Below the `maxzoom` of the source, a
 tile keeps fewer vertices and leaves out very short lines and very small rings (see
 [`data`](../reference/description.md#data)); a tile at the `maxzoom` and the tiles drawn above it keep every vertex.
+
 `queryRenderedFeatures` and `querySourceFeatures` return the simplified features of the tile at the zoom that was
 queried, and not a line or a ring that the tile leaves out.
 
