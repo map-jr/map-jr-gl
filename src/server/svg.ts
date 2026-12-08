@@ -382,11 +382,13 @@ function hider(tr: Transform): Hide | undefined {
 }
 
 /**
- * For each feature of a batch, whether its bounding box overlaps the box of another feature (#3311). A sweep over the
- * boxes sorted by their left edge, so that thousands of features apart from each other cost about a sort.
+ * For each feature of a batch, 0 when its bounding box overlaps the box of no other feature (#3311), and otherwise a set
+ * from 1 up in which no two boxes overlap (#3629): the features of one set can share a path and still darken where they
+ * overlap a feature of another set. A sweep over the boxes sorted by their left edge, so that thousands of features apart
+ * from each other cost about a sort.
  */
-function overlaps(b: Batch): Uint8Array {
-    const {coords, ringEnds, featEnds} = b.geom, n = featEnds.length, bx = new Float64Array(n * 4), out = new Uint8Array(n);
+function overlaps(b: Batch): Uint32Array {
+    const {coords, ringEnds, featEnds} = b.geom, n = featEnds.length, bx = new Float64Array(n * 4), out = new Uint32Array(n), near: number[][] = [];
     for (let f = 0, r = 0; f < n; f++) {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (; r < featEnds[f]; r++) for (let i = r ? ringEnds[r - 1] : 0; i < ringEnds[r]; i++) {
@@ -399,9 +401,11 @@ function overlaps(b: Batch): Uint8Array {
     let active: number[] = [];
     for (const f of order) {
         active = active.filter(g => bx[g * 4 + 2] > bx[f * 4]);
-        for (const g of active) if (bx[g * 4 + 1] < bx[f * 4 + 3] && bx[f * 4 + 1] < bx[g * 4 + 3]) out[f] = out[g] = 1;
+        for (const g of active) if (bx[g * 4 + 1] < bx[f * 4 + 3] && bx[f * 4 + 1] < bx[g * 4 + 3]) { (near[f] ??= []).push(g); (near[g] ??= []).push(f); }
         active.push(f);
     }
+    // (The smallest set that no feature of its overlaps has, in the order of the features.)
+    for (let f = 0; f < n; f++) if (near[f]) { const used = new Set(near[f].map(g => out[g])); let k = 1; while (used.has(k)) k++; out[f] = k; }
     return out;
 }
 
@@ -1200,7 +1204,7 @@ export function svgParts(s: SVGScene): SVGParts {
             for (let k = 0, b: Batch; (b = it.tile.layers[k ? L.id + '\0' + k : L.id]); k++) {
                 const n = b.geom.featEnds.length;
                 // Features that end up looking identical share one <path>.
-                const groups = new Map<string, string>(); let lap: Uint8Array | undefined;
+                const groups = new Map<string, string>(); let lap: Uint32Array | undefined;
                 // The lines of each look that are joined where they meet, before `minSize` and `simplify` (#3660). A look keeps its
                 // place among the paths of the tile from its first line.
                 // (`turn`: the cosine of the sharpest turn at which the layer joins; 2 joins none.)
@@ -1373,8 +1377,9 @@ export function svgParts(s: SVGScene): SVGParts {
                     }
                     // A translucent feature of a fill layer whose box overlaps another keeps a path of its own, so that it darkens
                     // where they overlap, as the map blends each feature (#3311). A fill-extrusion layer keeps one path: the map draws
-                    // each pixel of its layer once (stencil). `\n` and the feature end the key and are cut off below.
-                    const own = fill && a < 1 && L.type === 'fill' && (lap ??= overlaps(b))[f];
+                    // each pixel of its layer once (stencil). `\n` and the feature end the key and are cut off below. With one color and
+                    // one opacity for the layer, the order does not change the blend, so the features of one set of `overlaps` share a path.
+                    const own = fill && a < 1 && L.type === 'fill' && (lap ??= overlaps(b))[f], set = own && uniform && !p.opacity.dd ? own : f;
                     if (own || outline) wide = null;
                     one(num(a));
                     // (Where `cut` cuts the rings of the tile in strips or at the edge of the world, the outline is a path of its own
@@ -1386,7 +1391,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     let fg = '';
                     for (const [kt, kd, geom] of pieces ?? [[1, 1, b.geom] as const]) {
                         const [pat, da, wt, sk] = look(kt, kd);
-                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + f : ''}` : sk(col, grp ? 1 : a) + da + (grp ? '' : lc);
+                        const key = fill ? `fill="${col}"${alpha('fill-opacity', a)}${apart ? '' : outline}${own ? '\n' + set : ''}` : sk(col, grp ? 1 : a) + da + (grp ? '' : lc);
                         const cap = dash && fc === 'square' ? {half: wt / 2 * unitsPerPx, pat, px: 1 / unitsPerPx, e: ''} : undefined;
                         // (A solid line without an offset is joined to the lines of its look below: `joins`.)
                         const d = turn <= 1 && !fill && !dash && !off && !grp && (!pieces || single) ? (gather(key, f), '')

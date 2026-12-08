@@ -93,3 +93,13 @@ test('svg: the image of the view has a pixel for each pixel of the view, and hal
     assert.deepEqual(size((await renderFirstView(options as any)).html), ['200 by 150']);
     assert.deepEqual(size((await renderToSVG({...options, overrides: {h: {simplify: 2}}} as any)).svg), ['300 by 225']);
 });
+
+test('svg: a flat hillshade with a bearing is one image of the view, with no light line along the edges of the tiles (#3671)', async () => {
+    // (Each tile was an image under a clip at a slant, which let the background show through along each edge: at 1200 by 800
+    // px with a bearing of 15, about 5900 pixels were on a line.)
+    const flat = {...options, pitch: 0, width: 1200, height: 800, style: {version: 8, sources: {dem}, layers}};
+    const {shaded, lines: n, w, h} = await lines(flat);
+    assert.ok(shaded > w * h * 0.9, `${shaded} pixels show the hillshade`);
+    assert.ok(n < 100, `${n} pixels are on a line`);
+    assert.deepEqual(await parts(flat), {images: 1, uses: 0, masks: 0, view: ['1200 by 800']});
+});

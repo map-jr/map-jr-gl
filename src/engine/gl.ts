@@ -1805,8 +1805,15 @@ export class GLRenderer {
                 gl.enable(gl.STENCIL_TEST);
                 gl.stencilFunc(gl.NOTEQUAL, 1, 0xff);
                 gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+                // The color pass is pulled toward the camera by 8 steps of the depth buffer, so that a surface passes LEQUAL
+                // against the depth that it wrote in the depth pass. On Apple GPUs the two passes differ by a few steps in
+                // places, and roofs and walls failed there and let the ground show through in blocks and stripes (#3738).
+                // Measured on an Apple M4 in WebKit, Chromium and Firefox: 1 step left stripes on walls in WebKit, 8 removed
+                // them, and 16 gave the same image as 8. MapLibre GL JS sets no offset here and shows the same blocks.
                 gl.depthMask(false);
+                gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(0, -8);
                 for (const draw of pending) draw();
+                gl.disable(gl.POLYGON_OFFSET_FILL);
                 gl.depthMask(true);
                 gl.disable(gl.STENCIL_TEST);
                 gl.disable(gl.DEPTH_TEST);
