@@ -15,7 +15,7 @@
 import type {DropdownMenuItem} from '@nuxt/ui';
 import {
     bytesByLayer, changeKeys, codeOf, detailLevels, effective, firstViewDefault, formatBytes, gzipBytes, layersOf,
-    layersOfWarnings, overridesOf, places, presetStyles, styleWithChanges, suggest, suggestedLevel, suggestedOffset, suggestionKinds, tileOffsets, precisionSteps, precisionOf,
+    layersOfWarnings, overridesOf, places, presetStyles, styleWithChanges, suggest, suggestedLevel, suggestedOffset, suggestedPrecision, suggestionKinds, tileOffsets, precisionSteps, precisionOf,
     withDetail, zoomSteps, ignoring, ssrWithChange, linkedImages, keysOf, type Change, type ChangeKey, type DetailLevel, type LayerInfo, type Suggestion, type SuggestionKind,
 } from '~/utils/ssr-tune';
 
@@ -477,13 +477,20 @@ const tilesSuggestion = computed(() => {
     if (offset === undefined || offset <= tileZoomOffset.value) return undefined;
     return {offset, from: offsetSizes.value[tileZoomOffset.value], to: offsetSizes.value[offset]};
 });
-const anySuggestion = computed(() => !!base.value && (suggestions.value.length > 0 || !!detailSuggestion.value || !!tilesSuggestion.value));
+const suggestedStep = computed(() => suggestedPrecision(precisionSizes.value, precision.value, width.value, height.value));
+const precisionSuggestion = computed(() => {
+    const step = suggestedStep.value;
+    if (step === undefined) return undefined;
+    return {step, from: precisionSizes.value[precisionSteps.indexOf(precision.value as typeof precisionSteps[number])], to: precisionSizes.value[precisionSteps.indexOf(step as typeof precisionSteps[number])]};
+});
+const anySuggestion = computed(() => !!base.value && (suggestions.value.length > 0 || !!detailSuggestion.value || !!tilesSuggestion.value || !!precisionSuggestion.value));
 function applyAll() {
     const level = detailSuggestion.value?.id;
     const offset = tilesSuggestion.value?.offset;
     apply(suggestions.value);
     if (level) detail.value = level;
     if (offset !== undefined) tileZoomOffset.value = offset;
+    if (precisionSuggestion.value) precision.value = precisionSuggestion.value.step;
 }
 const openGroup = ref<string>();
 const changeLabel = (change: Change) => Object.entries(change).map(([key, value]) => key === 'hidden' ? (value ? 'hide' : 'show') : `${key} ${value}`).join(', ');
@@ -895,6 +902,14 @@ onBeforeUnmount(() => {
               </span>
               <UButton size="xs" color="neutral" variant="outline" @click="tileZoomOffset = tilesSuggestion.offset">Apply</UButton>
             </li>
+            <li v-if="precisionSuggestion" class="flex items-center gap-2 px-3 py-2">
+              <UIcon name="i-lucide-ruler" class="size-4 shrink-0 text-dimmed" />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-medium text-highlighted">Precision: {{ precisionSuggestion.step }} px</span>
+                <span class="block text-xs text-muted">Shorter numbers in fills and lines; a point moves by 1 px at most<template v-if="precisionSuggestion.from && precisionSuggestion.to">: {{ formatBytes(precisionSuggestion.to) }} instead of {{ formatBytes(precisionSuggestion.from) }} here</template>.</span>
+              </span>
+              <UButton size="xs" color="neutral" variant="outline" @click="precision = precisionSuggestion.step">Apply</UButton>
+            </li>
             <li v-for="group in suggestionGroups" :key="group.kind">
               <div class="flex items-center gap-2 px-3 py-2">
                 <button type="button" class="flex min-w-0 flex-1 items-center gap-2 text-start" :aria-expanded="openGroup === group.kind" @click="openGroup = openGroup === group.kind ? undefined : group.kind">
@@ -958,12 +973,13 @@ onBeforeUnmount(() => {
           <div class="grid grid-cols-4 gap-1" role="radiogroup" aria-label="Precision of the points of fills and lines">
             <button
               v-for="(step, index) in precisionSteps" :key="step" type="button" role="radio" :aria-checked="precision === step"
-              class="rounded-sm border px-1 py-2 text-center transition-colors"
+              class="relative rounded-sm border px-1 py-2 text-center transition-colors"
               :class="precision === step ? 'border-primary bg-primary/10' : 'border-muted hover:border-accented'"
               @click="precision = step"
             >
               <span class="block text-sm font-medium text-highlighted">{{ step }} px</span>
               <span class="figure-text block text-xs text-muted">{{ precisionSizes[index] !== undefined ? formatBytes(precisionSizes[index]!) : '…' }}</span>
+              <span v-if="suggestedStep === step" class="absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-primary px-1.5 text-[10px] font-medium leading-4 text-inverted">Suggested</span>
             </button>
           </div>
           <p class="mt-2 text-xs text-dimmed"><code>precision: {{ precision }}</code><template v-if="precision === 1">: the default of a first view, a step of one CSS pixel.</template><template v-else>: points on a grid of {{ precision }} px of the render.</template></p>

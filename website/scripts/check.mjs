@@ -1502,6 +1502,49 @@ try {
         }
     });
 
+    // /ssr: a stage of 2560 by 1600 gets the suggestion of precision 2 with the bytes that it saves (#3717); a stage of 800 by
+    // 500 gets none. Apply sets precision 2: its radio is checked and the address has it.
+    await runGroup('28 /ssr: suggested precision', async () => {
+        const features = [];
+        for (let i = 0; i < 100; i++) for (let j = 0; j < 62; j++) {
+            // A block of 24 points with a pseudo-random outline of about 14 px, so that the numbers of the path do not repeat.
+            const x = -74.062 + i * 0.0014, y = 40.676 + j * 0.0013, ring = [];
+            for (let k = 0; k < 24; k++) {
+                const radius = 0.0006 + ((i * 7 + j * 13 + k * 31) % 17) * 2e-5, angle = k / 24 * 2 * Math.PI;
+                ring.push([x + radius * Math.cos(angle) * 1.3, y + radius * Math.sin(angle)]);
+            }
+            features.push({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[...ring, ring[0]]]}});
+        }
+        const context = await browser.newContext({viewport: {width: 1440, height: 1000}});
+        await context.route('https://styles.map-jr.org/1/elevation-zero.json', route => route.fulfill({contentType: 'application/json', body: JSON.stringify({
+            version: 8, sources: {blocks: {type: 'geojson', data: {type: 'FeatureCollection', features}}},
+            layers: [{id: 'background', type: 'background', paint: {'background-color': '#ddd'}}, {id: 'blocks', type: 'fill', source: 'blocks', paint: {'fill-color': '#c66'}}],
+        })}));
+        const page = await context.newPage();
+        try {
+            const item = page.locator('li').filter({hasText: /^Precision: 2 px/});
+            const radio = step => page.locator('[role=radiogroup][aria-label^="Precision"] [role=radio]').filter({hasText: `${step} px`});
+            await page.goto(base + '/ssr#size=2560x1600', {waitUntil: 'load'});
+            await until(async () => await item.count() > 0, 60000);
+            const text = await item.count() ? await item.first().textContent() : '';
+            const sizes = text.match(/([\d.]+) (B|KB|MB) instead of ([\d.]+) (B|KB|MB)/);
+            check('/ssr: a stage of 2560 by 1600 suggests precision 2 with the bytes that it saves', !!sizes, text);
+            check('/ssr: the radio of precision 2 has the mark "Suggested"', await radio(2).getByText('Suggested').count() === 1);
+            await item.getByRole('button', {name: 'Apply'}).click();
+            await until(async () => await radio(2).getAttribute('aria-checked') === 'true');
+            check('/ssr: Apply of the suggestion sets precision 2', await radio(2).getAttribute('aria-checked') === 'true');
+            await until(async () => new URL(page.url()).hash.includes('precision=2'));
+            check('/ssr: the address has precision=2 after Apply', new URL(page.url()).hash.includes('precision=2'), page.url());
+            await page.goto('about:blank');
+            await page.goto(base + '/ssr', {waitUntil: 'load'});
+            await until(async () => await radio(2).locator('span').nth(1).textContent().then(value => /\d/.test(value)), 60000);
+            await new Promise(done => setTimeout(done, 1500));
+            check('/ssr: a stage of 800 by 500 suggests no precision', await item.count() === 0);
+        } finally {
+            await context.close();
+        }
+    });
+
     await runGroup('29 screenshots', async () => {
         if (screenshots) {
             for (const [name, path] of [['home', '/'], ['docs', docsPage]]) {
