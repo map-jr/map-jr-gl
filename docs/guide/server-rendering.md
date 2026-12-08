@@ -451,6 +451,9 @@ OpenFreeMap Liberty at 1024 by 768 pixels, this makes the first view 27% to 44% 
 [Size and speed](size-and-speed.md#download-size)). For more detail in a first view, set `simplify` and `minSize` of
 the layer lower, for example `overrides: {water: {simplify: 0.6, minSize: 0.8}}`.
 
+A style sets `simplify`, `minSize` and `precision` for all its layers in `metadata["map-jr:ssr"]` at its root (see
+[Defaults of the style](../reference/server.md#defaults-of-the-style)).
+
 For a style that you do not write yourself, pass the same changes as `overrides`, by the id of the layer. The ids
 and the `map-jr:ssr` entries are in the `layers` of the style JSON, which the URL of the style returns. A value of
 `overrides` overrides the value of `map-jr:ssr` in the style. This render shows the road labels that the style hides:

@@ -434,7 +434,7 @@ function checkOptions(fn: string, o: unknown, known: string[]) {
 }
 // The keys of `map-jr:ssr` of a layer and of `overrides`, and those of `map-jr:ssr` at the root of the style (#3711), and for each
 // key that is a number, the lowest and the highest value and an example.
-const LAYER_SSR = ['hidden', 'filter', 'minzoom', 'maxzoom', 'paint', 'layout', 'simplify', 'minSize', 'precision'], STYLE_SSR = ['precision', 'minSize'];
+const LAYER_SSR = ['hidden', 'filter', 'minzoom', 'maxzoom', 'paint', 'layout', 'simplify', 'minSize', 'precision'], STYLE_SSR = ['precision', 'simplify', 'minSize'];
 const SSR_NUMBERS: Record<string, [number, number, string]> = {precision: [0.01, 10, 'a step in pixels from 0.01 to 10, for example "precision": 0.5'], simplify: [-Infinity, Infinity, 'a number of pixels, for example "simplify": 2'], minSize: [-Infinity, Infinity, 'a number of pixels, for example "minSize": 4']};
 
 /**
@@ -562,7 +562,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     style.layers = over === false ? style.layers.map(l => l.metadata?.[SSR_KEY] ? {...l, metadata: {...l.metadata, [SSR_KEY]: undefined}} : l)
         : applySSROverrides(style.layers.map(l => {
             const own = ssrKeys(l.metadata?.[SSR_KEY], `metadata["map-jr:ssr"] of the layer "${l.id}"`, LAYER_SSR, warn), set = over && ssrKeys(over[l.id], `overrides["${l.id}"]`, LAYER_SSR, warn);
-            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...own, ...set, ...(o.precision && {precision: o.precision})}}} : l;
+            // (`simplify` of the root is for fills and lines: on a `hillshade` layer it would be the size of a shaded pixel.)
+            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...(l.type == 'hillshade' && {simplify: undefined}), ...own, ...set, ...(o.precision && {precision: o.precision})}}} : l;
         }));
     if (o.layerFilter) style.layers = style.layers.filter(l => o.layerFilter!(l.id));
     // The description's global state over the style's defaults, and the color scheme as `color-scheme`, as the map sets them (#1426).

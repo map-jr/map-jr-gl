@@ -69,3 +69,12 @@ test('minSize at the root of the style is the default of each layer, and a value
     const first = shapes((await renderFirstView({style: styleWith(), ...view})).html).fill;
     assert.ok(shapes((await renderFirstView({style: rootWith({minSize: 0.8}), ...view})).html).fill.numbers > first.numbers, 'a root minSize of 0.8 keeps the square in a first view');
 });
+
+test('simplify at the root of the style is the default of each fill and line layer, and a value of the layer overrides it (#3711)', async () => {
+    const full = shapes((await renderToSVG({style: styleWith(), ...view})).svg);
+    const byRoot = shapes((await renderToSVG({style: rootWith({simplify: 3}), ...view})).svg);
+    assert.deepEqual(byRoot, shapes((await renderToSVG({style: styleWith({fill: {simplify: 3}, line: {simplify: 3}}), ...view})).svg));
+    assert.ok(byRoot.fill.numbers < full.fill.numbers / 2 && byRoot.line.numbers < full.line.numbers / 2, 'a root simplify of 3 drops vertices');
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({simplify: 3}, {line: {simplify: 0.6}}), ...view})).svg).line, full.line);
+    assert.deepEqual(shapes((await renderToSVG({style: rootWith({simplify: 3}), ...view, overrides: false})).svg), full);
+});

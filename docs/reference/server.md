@@ -393,6 +393,7 @@ MapLibre GL JS and the map in the browser ignore it.
 | Name | Type | Description |
 |---|---|---|
 | `precision` | `number` | The step in pixels of the points of fills and lines, from 0.01 to 10, for each layer that sets no `precision`. See [`precision`](#precision). |
+| `simplify` | `number` | How much of fills and lines to drop, in pixels, for each fill, fill-extrusion and line layer that sets no `simplify`. A `hillshade` layer does not take it. See `simplify` of [`overrides`](#overrides). |
 | `minSize` | `number` | The size in pixels under which a feature of a fill, fill-extrusion or line layer is left out, for each layer that sets no `minSize`. See `minSize` of [`overrides`](#overrides). |
 
 For each layer and each key, the render takes the first value that is set, in this order:
@@ -401,7 +402,7 @@ For each layer and each key, the render takes the first value that is set, in th
 2. The key of the layer in `overrides`.
 3. `map-jr:ssr` in the metadata of the layer.
 4. `map-jr:ssr` at the root of the style.
-5. The default of the function: see [`precision`](#precision), and `minSize` of [`overrides`](#overrides).
+5. The default of the function: see [`precision`](#precision), and `simplify` and `minSize` of [`overrides`](#overrides).
 
 A value of the style that is not a number in the range of its key is ignored, and the next value in the list applies.
 `overrides: false` ignores the root of the style too.
