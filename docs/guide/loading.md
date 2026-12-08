@@ -501,7 +501,7 @@ Warnings about what happens at run time are in both builds, such as a failed req
 layer type that the library does not draw, or a worker file of another version. A few warnings for a mistake of
 configuration or for a call with no effect are in the development build only, for example a `maxPitch` above 180, a
 `pixelRatio` that is not a number above 0, `configure({tileWorkers})` after the tile workers exist, and
-`addProtocol('pmtiles')`. [Messages](../reference/messages.md) tags each of them `Development build only`.
+`addProtocol('pmtiles')`. [Messages](../reference/messages.md) has the text of each.
 
 ## See also
 
