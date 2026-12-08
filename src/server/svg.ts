@@ -768,10 +768,12 @@ export function svgParts(s: SVGScene): SVGParts {
                 if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB">${look}</filter>`); }
                 fx += ` filter="url(#${id})"`;
             }
-            // (An upright icon has its corner on a whole pixel where the map puts it there, #3224: an image always (`up` in
-            // gl.ts), and a distance field only when the map draws it from the buffers of the tile, whose shader `icon` snaps
-            // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327.)
-            const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up ? Math.round(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? Math.round(i.y - i.h / 2) + i.h / 2 : i.y;
+            // (An upright icon has its corner on a whole device pixel where the map puts it there, #3224: an image always (`up`
+            // in gl.ts), and a distance field only when the map draws it from the buffers of the tile, whose shader `icon` snaps
+            // it (`a == 0.0`); a distance field among the placed labels is drawn where it falls, #3327. A device pixel is half a
+            // pixel of the SVG at the density 2 of `highDensity`, #3771.)
+            const d = s.density ?? 1, snap = (v: number) => Math.round(v * d) / d;
+            const up = i.angle === 0 && (!i.color || !!L && batchedLayer(L.p, zoom) && batchedIcon(src.icon!, src.text, src.angle !== null || !!src.line)), x = up ? snap(i.x - i.w / 2) + i.w / 2 : i.x, y = up ? snap(i.y - i.h / 2) + i.h / 2 : i.y;
             // (The map reads single texels only for an image at its own pixel ratio; the SVG is for the density of its sheet,
             // which is `density`, 2 for the @2x sheet of `highDensity`. Every upright icon of the sheet is cut at whole device pixels.)
             const r = i.rect, si = s.sprite?.icons[i.name], pr = si?.pixelRatio || 1;
