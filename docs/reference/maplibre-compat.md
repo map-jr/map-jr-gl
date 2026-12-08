@@ -1,6 +1,6 @@
 # The compat entry
 
-The entry `@map-jr/map-jr-gl/maplibre-compat` has the API of MapLibre GL JS 6.20, so that code and plugins for MapLibre
+The entry `@map-jr/map-jr-gl/maplibre-compat` has the API of MapLibre GL JS 6.21, so that code and plugins for MapLibre
 GL JS run with a change of the import. This page lists what the entry exports and every member of its `Map`. See
 [From MapLibre GL JS](../migrate/from-maplibre.md) for the steps to move an application to it.
 

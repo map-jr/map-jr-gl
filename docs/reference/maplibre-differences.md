@@ -24,7 +24,7 @@ The [status table](../../README.md#status) gives the current test results.
 - **This library:** The two names draw the Mercator tiles in the new projection, in both entries, and turn into Mercator between zoom 4 and 8 by default. See [`projection`](description.md#projection).
 - **MapLibre GL JS:** `addProjection` needs `tileMatrixSet`: the tiles of every source must come in the registered projection.
 - **This library:** `addProjection` of both entries also takes a projection with `glsl` and no `tileMatrixSet`, and the map draws the Mercator tiles in it as in `equal-earth`. A call that MapLibre GL JS accepts means the same here. See [A projection of the world without a tile grid](exports.md#a-projection-of-the-world-without-a-tile-grid).
-- **This library:** The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.20 ships neither, and a later MapLibre GL JS may use other names for these projections (the issue 1623 of the repository `maplibre/maplibre-style-spec` is open).
+- **This library:** The names `equal-earth` and `equirectangular` are names of this library. MapLibre GL JS 6.21 ships neither, and a later MapLibre GL JS may use other names for these projections (the issue 1623 of the repository `maplibre/maplibre-style-spec` is open).
 - **This library:** The style's `sky` has no effect in these projections, because the world is a finite shape and the page background shows past its edge. The sky draws again once the map has turned into Mercator. The library does not warn about it.
 - **This library:** The edge of the world is not smoothed: the outline has no antialiasing.
 
@@ -816,7 +816,7 @@ The events differ from MapLibre GL JS in these ways:
 
 ## Types
 
-The entry `@map-jr/map-jr-gl/maplibre-compat` exports types under the names of MapLibre GL JS 6.20 (`src/compat/compat-types.ts`). Each type describes what this library accepts, so a type can have fewer members than the type of MapLibre GL JS. The row "TypeScript types" in [What is different](#what-is-different) describes the event, source and style types.
+The entry `@map-jr/map-jr-gl/maplibre-compat` exports types under the names of MapLibre GL JS 6.21 (`src/compat/compat-types.ts`). Each type describes what this library accepts, so a type can have fewer members than the type of MapLibre GL JS. The row "TypeScript types" in [What is different](#what-is-different) describes the event, source and style types.
 
 These types differ from MapLibre GL JS:
 

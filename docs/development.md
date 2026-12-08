@@ -187,7 +187,7 @@ The run measures the pixels in three ways (`test/conformance/render-compare.mjs`
 The run prints the count of the tests that pass by MapLibre's criterion in a line that starts with
 `By MapLibre's criterion`. With `--list`, each line also has the share by MapLibre's criterion, and the size of the
 solid area when it is 200 pixels or more. A run with
-`--maplibre` draws the same tests with MapLibre GL JS (the version in `node_modules`, 6.20) in the same harness. The
+`--maplibre` draws the same tests with MapLibre GL JS (the version in `node_modules`, 6.21) in the same harness. The
 tests come from the same checkout (MapLibre GL JS 6.17.0, the commit `a5b3ed02` of `maplibre-checkout.mjs`). It runs with the
 map options of MapLibre's harness and the glyph files of the tests, and prints its count by the same criterion. That
 run does not compare with `render-tests.json` and does not write it.
