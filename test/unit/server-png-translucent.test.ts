@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {crc32, deflateSync} from 'node:zlib';
-import {decodePNG, pngTranslucent} from '../../src/server/webp.ts';
+import {decodePNG, pngKey, pngTranslucent} from '../../src/server/webp.ts';
 
 const chunk = (type: string, data: Uint8Array) => {
     const body = Buffer.concat([Buffer.from(type), data]), len = Buffer.alloc(4), crc = Buffer.alloc(4);
@@ -76,4 +76,10 @@ test('pngTranslucent: a tile that is checked again answers from the cache withou
     assert.equal(await pngTranslucent(alpha), true);
     assert.equal(await pngTranslucent(Uint8Array.from(broken)), false, 'the same length and CRCs answer from the cache, without the stream');
     assert.equal(await pngTranslucent(alpha), true);
+});
+
+test('pngKey: the key has a fixed size for a file of many empty chunks, and it differs for files that differ', async () => {
+    const many = Uint8Array.from(Buffer.concat([png(8, 8, () => [1, 2, 3, 255], () => 0).subarray(0, 33), ...Array.from({length: 20000}, (_, i) => chunk('teXt', Buffer.alloc(i % 2)))]));
+    assert.ok(pngKey(many).length < 40, pngKey(many));
+    assert.notEqual(pngKey(png(8, 8, () => [1, 2, 3, 255], () => 0)), pngKey(png(8, 8, () => [1, 2, 4, 255], () => 0)));
 });
