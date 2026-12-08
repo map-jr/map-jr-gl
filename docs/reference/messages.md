@@ -683,6 +683,38 @@ Removed after 0.12.0.
 queryElevation(): the style has no "raster-dem" source. Add a source of type "raster-dem" to the style.
 ```
 
+## E13814
+
+Removed after 0.12.0.
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "fill-extrusion-roof-shape" has no effect on the globe, which cuts each tile to the sphere, so the roofs stay flat. The roof shapes show where the map draws Mercator, from zoom 12. Remove the property, or use the projection "mercator".
+```
+
+## E23814
+
+Removed after 0.12.0.
+
+`Warning` `Server renderer`
+
+```text
+server render: the layer "<layerId>" sets "fill-extrusion-roof-shape", and the server render draws only the flat footprint of a fill-extrusion layer, so it has no roof shape. The map draws the roof shapes in the browser. This warning is written once.
+```
+
+## E33814
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "<property>" is below 0 or above 360, so the map draws the roof as if the direction were not set. Write a bearing from 0 to 360 degrees. MapLibre GL JS rejects the style.
+```
+
+```text
+<layer>: "<property>" is below 0, so the map draws the roof at its default height. Write a height of 0 or more. MapLibre GL JS rejects the style.
+```
+
 ## E415
 
 `Error` `Both entries`
