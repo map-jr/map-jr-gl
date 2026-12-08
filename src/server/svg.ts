@@ -760,10 +760,14 @@ export function svgParts(s: SVGScene): SVGParts {
                     return `<feColorMatrix${src}${a ? '' : out} values="0 0 0 0 ${num(c[0])} 0 0 0 0 ${num(c[1])} 0 0 0 0 ${num(c[2])} 0 0 0 ${num(k)} ${num(0.5 - edge * k)}"/>` +
                         (a ? `<feComponentTransfer${out}><feFuncA type="linear" slope="${num(c[3])}"/></feComponentTransfer>` : '');
                 };
-                const look = hw > 0 && hc[3] > 0
+                // The field goes through a blur of a quarter of a pixel of the image first. A filter of color matrices alone is cut by
+                // WebKit on the pixels of the image and then scaled, so that a magnified icon (`icon-size` 2) had an edge in steps of two
+                // device pixels; with the blur WebKit cuts on the device pixels, as Chromium does (#3252). Near the edge the field is
+                // a ramp, which the blur leaves as it is.
+                const look = '<feGaussianBlur stdDeviation="0.25" result="d"/>' + (hw > 0 && hc[3] > 0
                     ? pass(hc, 0.75 - Math.min(0.7, hw / i.k / 8), g + Math.min(0.99, at(L?.p.iconHaloBlur, ic.haloBlur) * 1.19 / i.k / 8), '', ' result="h"') +
-                        pass(color, 0.75, g, ' in="SourceGraphic"', '') + '<feMerge><feMergeNode in="h"/><feMergeNode/></feMerge>'
-                    : pass(color, 0.75, g, '', '');
+                        pass(color, 0.75, g, ' in="d"', '') + '<feMerge><feMergeNode in="h"/><feMergeNode/></feMerge>'
+                    : pass(color, 0.75, g, '', ''));
                 let id = filters.get(look);
                 if (!id) { filters.set(look, id = 'f' + filters.size); defs.push(`<filter id="${id}" color-interpolation-filters="sRGB">${look}</filter>`); }
                 fx += ` filter="url(#${id})"`;

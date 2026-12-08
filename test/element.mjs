@@ -478,6 +478,39 @@ try {
         await page.close();
     }
 
+    // The edge of a distance-field icon of icon-size 2 from the @2x sheet of highDensity is smooth at a device pixel ratio of 2 (#3252):
+    // WebKit cut the field on the pixels of the image, two device pixels each, and drew the edge in steps. The icon is a black disc of
+    // radius 22 pixels on white. On each row through its middle, the left edge has a gray pixel, and the place where the edge crosses
+    // the middle gray is within 0.2 device pixels of the circle. (WebKit and Safari 27.2 had 14 of 61 rows without a gray pixel, and
+    // places 0.38 pixels from the circle; Chromium has 0.07 with and without the change.)
+    {
+        const {rgbaPNG} = await import('./png.mjs');
+        const disc = rgbaPNG(64, 64, (x, y) => [255, 255, 255, Math.round(255 * Math.min(1, Math.max(0, 0.75 + (22 - Math.hypot(x + 0.5 - 32, y + 0.5 - 32)) / 8)))]);
+        const sdfFetch = async url => String(url).endsWith('.json') ? new Response(JSON.stringify({disc: {x: 0, y: 0, width: 64, height: 64, pixelRatio: 2, sdf: true}}))
+            : String(url).endsWith('.png') ? new Response(disc, {headers: {'content-type': 'image/png'}}) : new Response('', {status: 404});
+        const discStyle = {version: 8, sprite: 'https://example.test/sprite', sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+            layers: [{id: 'bg', type: 'background', paint: {'background-color': '#ffffff'}}, {id: 's', type: 'symbol', source: 'p', layout: {'icon-image': 'disc', 'icon-size': 2}, paint: {'icon-color': '#000000'}}]};
+        pages['/sdf-edge'] = `<div style="position:relative;width:200px;height:200px">${(await renderFirstView({style: discStyle, center: [0, 0], zoom: 2, width: 200, height: 200, attribution: false, inlineImages: true, highDensity: true, fetch: sdfFetch})).html}</div>`;
+        page = await open('/sdf-edge', {javaScriptEnabled: false, deviceScaleFactor: 2});
+        const {at} = pixels(await page.screenshot({clip: {x: 0, y: 0, width: 200, height: 200}}));
+        // (The center and the radius of the disc in device pixels, from its area of dark.)
+        let area = 0, sx = 0, sy = 0;
+        for (let y = 100; y < 300; y++) for (let x = 100; x < 300; x++) { const a = 1 - at(x, y)[0] / 255; area += a; sx += a * (x + 0.5); sy += a * (y + 0.5); }
+        const cx = sx / area, cy = sy / area, r = Math.sqrt(area / Math.PI);
+        let rows = 0, hard = 0, worst = 0;
+        for (let y = Math.ceil(cy - 0.7 * r); y <= cy + 0.7 * r; y++, rows++) {
+            let x = Math.floor(cx - r - 3);
+            while (x < cx && at(x, y)[0] > 128) x++;
+            const a = at(x - 1, y)[0], b = at(x, y)[0];
+            worst = Math.max(worst, Math.abs(x - 0.5 + (a - 128) / (a - b) - (cx - Math.sqrt(r * r - (y + 0.5 - cy) ** 2))));
+            if (![x - 2, x - 1, x, x + 1].some(q => at(q, y)[0] >= 20 && at(q, y)[0] <= 235)) hard++;
+        }
+        check('browser: the edge of a distance-field icon of icon-size 2 is smooth at a device pixel ratio of 2, with no steps of two pixels (#3252)',
+            Math.abs(r - 44) < 1 && rows > 50 && hard === 0 && worst < 0.2 && !page.errors.length, JSON.stringify({r: +r.toFixed(2), rows, hard, worst: +worst.toFixed(2), errors: page.errors}));
+        await page.close();
+        delete pages['/sdf-edge'];
+    }
+
     // The first view of colorScheme 'auto' is one SVG with both schemes: a page with a dark color scheme shows the dark one
     // with no script, and a page with a light one the light one (#1425). The pair of styles has a layer for each scheme.
     {

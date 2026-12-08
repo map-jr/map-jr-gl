@@ -637,7 +637,11 @@ symbol layer has its icons and then its text, so a layer that comes after it in 
 in the map.
 
 The SVG draws each icon with its `icon-opacity`. It draws an SDF icon of the sprite through an SVG filter, in its
-`icon-color` and with the halo of `icon-halo-color`, `icon-halo-width` and `icon-halo-blur`. It draws the halo of text
+`icon-color` and with the halo of `icon-halo-color`, `icon-halo-width` and `icon-halo-blur`. The filter blurs the field
+by a quarter of a pixel of the image before it cuts it, because Safari otherwise cuts it on the pixels of the image and
+draws a magnified icon, such as one of `icon-size` 2, with an edge in steps.
+
+The SVG draws the halo of text
 as a stroke, and with `text-halo-blur` above 0 as a blurred copy of the text under the text.
 
 The SVG shows an icon of the sprite as a part of the PNG of its sheet. With `inlineImages`, the server reads the size of
