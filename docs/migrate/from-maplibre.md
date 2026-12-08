@@ -233,7 +233,9 @@ map.on('load', () => console.log(map.getStyle().layers.map(layer => layer.id)));
 ### The style is not validated
 
 The production build does not validate the style, and fires no `error` event for a mistake that MapLibre GL JS
-reports, such as a value of the wrong type. The development build (the `development` export condition) fires `error`
+reports, such as a value of the wrong type.
+
+The development build (the `development` export condition) fires `error`
 with the text of MapLibre GL JS for a missing required field of a layer or a source, for a paint or layout value or an
 expression of the wrong type, and for an unknown paint or layout property. The map option `validateStyle: false` turns
 off these checks, except the check for an unknown property.
