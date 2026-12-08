@@ -195,6 +195,20 @@ test('precision: an unknown key or a bad value of map-jr:ssr warns in the same w
     assert.ok(warnings.includes('[map-jr-gl] E13711 server render: "precision" in metadata["map-jr:ssr"] of the layer "fill" is 20, so the render ignores it. Write a step in pixels from 0.01 to 10, for example "precision": 0.5.'), warnings.join('\n'));
 });
 
+test('precision: a map-jr:ssr that is no object warns and is ignored, at the root, in a layer and in overrides (#3711)', async () => {
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+        for (const [value, text] of [['precision', 'the string "precision"'], [5, '5'], [null, 'null'], [['a'], 'an array of 1 values'], [true, 'true']] as const) {
+            warnings.length = 0;
+            const s = {...style, metadata: {'map-jr:ssr': value}, layers: [{...style.layers[0], metadata: {'map-jr:ssr': value}}, style.layers[1]]};
+            check((await renderToSVG({...view, style: s, overrides: {line: value as object}})).svg, 0.25, `map-jr:ssr ${text}`);
+            const at = (where: string) => `[map-jr-gl] E23711 server render: ${where} is ${text}, so the render ignores it. Write an object, for example {"precision": 2}.`;
+            assert.deepEqual(warnings, [at('metadata["map-jr:ssr"] of the style'), at('metadata["map-jr:ssr"] of the layer "fill"'), at('overrides["line"]')]);
+        }
+    } finally { console.warn = warn; }
+});
+
 test('precision: the warnings of map-jr:ssr are once for each place and key in a render, at most 20, and short (#3711)', async () => {
     const warnings: string[] = [], warn = console.warn;
     console.warn = (m: string) => { warnings.push(m); };

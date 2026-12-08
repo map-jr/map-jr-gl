@@ -411,9 +411,11 @@ So a page can pass `precision: 2` and keep one layer at 1 pixel with `overrides:
 
 A value of the style that is not a number in the range of its key is ignored with a warning (E13711), and the next
 value in the list applies. A negative `tileZoomOffset` is such a value, because it would multiply the tile requests by
-four for each step. A key that the render does not read warns E3711. In one render, each key warns once at the root,
-once in the layers and once in `overrides`, and the render writes at most 20 of these warnings.
-`overrides: false` ignores the root of the style too.
+four for each step. `overrides: false` ignores the root of the style too.
+
+A key that the render does not read warns E3711, and a `map-jr:ssr` that is not an object warns E23711 and is ignored.
+In one render, each key warns once at the root, once in the layers and once in `overrides`, and the render writes at
+most 20 of these warnings.
 
 This render of OpenFreeMap Liberty rounds the points of all layers to 2 pixels, and those of the water to half a pixel.
 It draws from the tiles of zoom 13:
@@ -476,8 +478,9 @@ A first view that the page shows larger than the render shows the step larger by
 element that is larger than `width` by `height`, and with `bounds`, where the picture fills the element. Pass the size
 that the element has on most screens, or a smaller `precision`, for example `0.5` for an element twice as large.
 
-A view with pitch, 3D terrain and the globe round the points on the screen to the step. A value outside 0.01 to
-10 makes the render reject (E3668).
+A view with pitch, 3D terrain and the globe round the points on the screen to the step. As the option of the render,
+a value outside 0.01 to 10 makes the render reject (E3668). In a layer, in `overrides` and at the root of the style,
+such a value warns (E13711) and is ignored.
 
 A layer sets a step of its own with `precision` in `map-jr:ssr` or in [`overrides`](#overrides), and a style sets the
 step of all its layers at its root ([Defaults of the style](#defaults-of-the-style) has the order). The option of the

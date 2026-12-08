@@ -509,6 +509,14 @@ server render: <where> has the key <key>, which the server render does not read,
 server render: "<k>" in <where> is <x>, so the render ignores it. Write <example>.
 ```
 
+## E23711
+
+`Warning` `Server renderer`
+
+```text
+server render: <where> is <wrongValue>, so the render ignores it. Write an object, for example {"precision": 2}.
+```
+
 ## E12
 
 `Warning` `Main API` `Development build only`

@@ -450,7 +450,12 @@ function ssrKeys(v: unknown, where: string, known: string[], warn: (message: str
         seen.add(id);
         return first;
     };
-    if (!v || typeof v != 'object') return undefined;
+    if (v === undefined) return undefined;
+    if (!v || typeof v != 'object' || Array.isArray(v)) {
+        const wrongValue = v === null ? 'null' : given(v);
+        if (once('')) warn(`[map-jr-gl] E23711 server render: ${where} is ${wrongValue}, so the render ignores it. Write an object, for example {"precision": 2}.`);
+        return undefined;
+    }
     const out: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v)) {
         const range = SSR_NUMBERS[k], key = JSON.stringify(k.slice(0, 40)), keys = known.map(n => `"${n}"`).join(', ');
