@@ -317,7 +317,9 @@ const forms: Record<string, (e: any[], x: Ctx) => N | null> = {
         return node('formatted', kids);
     },
     image(e, x) {
-        if (e.length !== 2) return fail(x, 'Expected two arguments.');
+        // (The option `params` is a feature of this library: it fills the slots of an SVG template.)
+        const o = e[2];
+        if (e.length === 3 ? typeof o !== 'object' || Array.isArray(o) || o === null : e.length !== 2) return fail(x, e.length === 3 ? 'The third argument of "image" must be an object such as {params: {...}}.' : 'Expected two arguments.');
         const name = parse(e[1], at(x, 1, 'string'));
         return name ? node('resolvedImage', [name]) : fail(x, 'No image name provided.');
     },
