@@ -227,7 +227,8 @@ export interface RenderOptionsBase {
     /**
      * The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. A larger step writes
      * fewer bytes, and a point moves by up to half of it. A page that shows a first view larger than `width` by `height` (an
-     * element that is larger, or `bounds`) shows the step larger by the same factor.
+     * element that is larger, or `bounds`) shows the step larger by the same factor. It overrides `precision` of a layer and of the style
+     * in `map-jr:ssr`.
      * @default 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe
      */
     precision?: number;
@@ -431,6 +432,30 @@ function checkOptions(fn: string, o: unknown, known: string[]) {
         console.warn(`[map-jr-gl] E3303 ${fn}(): the option "${field}" is not known and has no effect.${hint} Remove it or write one of the documented options.`);
     }
 }
+// The keys of `map-jr:ssr` of a layer and of `overrides`, and those of `map-jr:ssr` at the root of the style (#3711), and for each
+// key that is a number, the lowest and the highest value and an example.
+const LAYER_SSR = ['hidden', 'filter', 'minzoom', 'maxzoom', 'paint', 'layout', 'simplify', 'minSize', 'precision'], STYLE_SSR = ['precision'];
+const SSR_NUMBERS: Record<string, [number, number, string]> = {precision: [0.01, 10, 'a step in pixels from 0.01 to 10, for example "precision": 0.5'], simplify: [-Infinity, Infinity, 'a number of pixels, for example "simplify": 2'], minSize: [-Infinity, Infinity, 'a number of pixels, for example "minSize": 4']};
+
+/**
+ * The keys of a `map-jr:ssr` object (`where` names it) that the render reads, without a value of the wrong type (#3711). It warns
+ * once for each other key and each such value, in the same words for a layer, for `overrides` and for the root of the style.
+ */
+function ssrKeys(v: unknown, where: string, known: string[], warn: (message: string) => void): Record<string, unknown> | undefined {
+    if (!v || typeof v != 'object') return undefined;
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) {
+        const range = SSR_NUMBERS[k], key = JSON.stringify(k.slice(0, 40)), keys = known.map(n => `"${n}"`).join(', ');
+        if (!known.includes(k)) {
+            const near = known.find(n => editDistance(k.toLowerCase(), n.toLowerCase()) <= 2), nearKey = near ? ` Did you mean "${near}"?` : '';
+            warn(`[map-jr-gl] E3711 server render: ${where} has the key ${key}, which the server render does not read, so it has no effect.${nearKey} Write one of ${keys}.`);
+        } else if (range && x !== undefined && !(Number.isFinite(x) && (x as number) >= range[0] && (x as number) <= range[1])) {
+            const [, , example] = range;
+            warn(`[map-jr-gl] E13711 server render: "${k}" in ${where} is ${given(x)}, so the render ignores it. Write ${example}.`);
+        } else out[k] = x;
+    }
+    return out;
+}
 const meters = (v: unknown) => typeof v == 'number' && v >= 0 && v < Infinity;
 
 /** A short text for a value in a message: the type that was given, and the value when it is short. */
@@ -530,9 +555,15 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         warn(`[map-jr-gl] E10654 server render: the source "${source}": "redFactor", "greenFactor", "blueFactor" and "baseShift" of the encoding "custom" must be finite numbers. The source is read with the encoding "mapbox". Write a number for each one, or leave it out for its default (1, 1, 1 and 0).`);
     }
     const over = o.overrides;
+    // The values of `map-jr:ssr` of each layer, in the order of server.md (#3711): `precision` of the options, the layer in
+    // `overrides`, `map-jr:ssr` of the layer, and `map-jr:ssr` at the root of the style, whose values are defaults for the layers.
+    const root = over === false ? undefined : ssrKeys(full.metadata?.[SSR_KEY], 'metadata["map-jr:ssr"] of the style', STYLE_SSR, warn);
     // (`false` also removes `map-jr:ssr` from the layers, because `compileLayer` reads `simplify` and `minSize` from it (#723).)
     style.layers = over === false ? style.layers.map(l => l.metadata?.[SSR_KEY] ? {...l, metadata: {...l.metadata, [SSR_KEY]: undefined}} : l)
-        : applySSROverrides(over ? style.layers.map(l => over[l.id] ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...(l.metadata?.[SSR_KEY] as object), ...over[l.id]}}} : l) : style.layers);
+        : applySSROverrides(style.layers.map(l => {
+            const own = ssrKeys(l.metadata?.[SSR_KEY], `metadata["map-jr:ssr"] of the layer "${l.id}"`, LAYER_SSR, warn), set = over && ssrKeys(over[l.id], `overrides["${l.id}"]`, LAYER_SSR, warn);
+            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...own, ...set, ...(o.precision && {precision: o.precision})}}} : l;
+        }));
     if (o.layerFilter) style.layers = style.layers.filter(l => o.layerFilter!(l.id));
     // The description's global state over the style's defaults, and the color scheme as `color-scheme`, as the map sets them (#1426).
     const state: Record<string, unknown> = {...style.state};
@@ -942,8 +973,9 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // of more than 90° is not joined (`joinLines` has that rule), because `simplify` drops the tip where a line turns back,
     // and a dashed line is not joined. The line layers of one source, source layer and filter draw the same lines, and two
     // of them share one path where their lines look the same, so each joins as the strictest of them. Filters that differ
-    // only in form are one filter here (`filterForm`, #3680).
-    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], filterForm(l.filter), filterForm(l.metadata?.['map-jr:and-filter'])])])), strictest = new Map<string, number>();
+    // only in form are one filter here (`filterForm`, #3680). Two layers of another `precision` share no path, so each joins as it
+    // allows (#3711).
+    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], filterForm(l.filter), filterForm(l.metadata?.['map-jr:and-filter']), (l.metadata?.[SSR_KEY] as SSROverrides | undefined)?.precision])])), strictest = new Map<string, number>();
     for (const {id, p, visible, minzoom, maxzoom} of layers) {
         const k = lineGroup.get(id), z = tr.zoom;
         // (Only the layers that this render draws: a dashed layer that is hidden or out of its zooms stops no joins.)
@@ -954,7 +986,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     const parts = svgParts({
         tr, layers, items, pictures, views, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
-        rootAttrs, firstView, precision: o.precision ?? (firstView ? 1 : undefined),
+        rootAttrs, firstView, precision: o.precision ?? (root?.precision as number | undefined) ?? (firstView ? 1 : undefined),
         joins: new Map([...lineGroup].map(([id, k]) => [id, strictest.get(k) ?? 2])),
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),

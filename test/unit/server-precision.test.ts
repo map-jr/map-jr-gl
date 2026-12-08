@@ -77,3 +77,86 @@ test('precision: a value outside 0.01 to 10 rejects with E3668 (#3668)', async (
         await assert.rejects(renderToSVG({...view, precision}), /E3668 server render: "precision" is .*Pass a step in pixels from 0\.01 to 10/);
     }
 });
+
+// `precision` of a layer and of the style (#3711): the option of the render, then `overrides`, then `map-jr:ssr` of the layer,
+// then `map-jr:ssr` at the root of the style, then the default of the function.
+const styled = (root?: object, fill?: object, lineSSR?: object) => ({...style, ...(root && {metadata: {'map-jr:ssr': root}}),
+    layers: style.layers.map(l => {
+        const own = l.id === 'fill' ? fill : lineSSR;
+        return own ? {...l, metadata: {'map-jr:ssr': own}} : l;
+    })});
+/** Each group of the layer `id` has the step `step` and whole numbers. */
+const checkLayer = (svg: string, id: string, step: number, what: string) => {
+    const gs = groups(svg, id);
+    assert.ok(gs.length > 0 && gs.every(g => g.numbers.length > 4), `${what}: the layer ${id} has paths`);
+    for (const g of gs) {
+        assert.ok(Math.abs(g.scale - step) < 1e-6, `${what}: a path unit of ${id} is ${step} px, not ${g.scale}`);
+        assert.ok(g.numbers.every(n => /^-?\d+$/.test(n)), `${what}: the path data of ${id} has whole numbers only`);
+    }
+};
+/** The widths in pixels of the clips of the groups of the layer `id` in a view without pitch: the width of the rectangle times the step of the group. */
+const clipWidths = (svg: string, id: string) => {
+    const layer = new RegExp(`<g data-layer="${id}"[^>]*>([\\s\\S]*?)</g></g>`).exec(svg)?.[1] ?? '';
+    return [...layer.matchAll(/<g transform="matrix\(([^ ]+) ([^ ]+) [^)]*\)" clip-path="url\(#([^)]+)\)"/g)].map(m => {
+        const w = +new RegExp(`<clipPath id="${m[3]}"><rect [^>]*width="([^"]+)"`).exec(svg)![1];
+        return w * Math.hypot(+m[1], +m[2]);
+    });
+};
+
+test('precision: a style sets it at its root and for a layer, and the option of the render comes first (#3711)', async () => {
+    const root = {precision: 2};
+    check((await renderToSVG({...view, style: styled(root)})).svg, 2, 'renderToSVG with a root precision of 2');
+    check((await renderFirstView({...view, style: styled(root)})).html, 2, 'renderFirstView with a root precision of 2');
+    // The value of the layer comes before the value of the style, and the other layer keeps the value of the style.
+    let svg = (await renderToSVG({...view, style: styled(root, undefined, {precision: 0.5})})).svg;
+    checkLayer(svg, 'line', 0.5, 'a line of precision 0.5 under a root of 2');
+    checkLayer(svg, 'fill', 2, 'a fill under a root of 2');
+    // The clip of each tile is in the path units of its layer: a tile of zoom 10 at zoom 10.4 is 512 * 2^0.4 pixels wide, and
+    // the clip of an opaque layer reaches one pixel more (`wideClip` of svg.ts).
+    for (const id of ['line', 'fill']) {
+        const ws = clipWidths(svg, id);
+        assert.ok(ws.length > 0 && ws.every(w => Math.abs(w - 512 * 2 ** 0.4 - 1) < 0.01), `the clips of ${id} are ${ws.join(', ')} px wide`);
+    }
+    // Without a root, the other layer has the default of the function.
+    svg = (await renderToSVG({...view, style: styled(undefined, undefined, {precision: 1})})).svg;
+    checkLayer(svg, 'line', 1, 'renderToSVG: a line of precision 1');
+    checkLayer(svg, 'fill', 0.25, 'renderToSVG: a fill without precision');
+    // `overrides` comes before the metadata of the layer.
+    svg = (await renderToSVG({...view, style: styled(root, {precision: 0.5}), overrides: {fill: {precision: 1}}})).svg;
+    checkLayer(svg, 'fill', 1, 'overrides before the metadata');
+    checkLayer(svg, 'line', 2, 'the root without overrides');
+    // The option of the render comes before every value of the style and of `overrides`.
+    check((await renderToSVG({...view, style: styled(root, {precision: 0.5}, {precision: 1}), overrides: {line: {precision: 4}}, precision: 0.125})).svg, 0.125, 'the option of the render');
+    // `overrides: false` ignores the root too.
+    check((await renderToSVG({...view, style: styled(root, {precision: 0.5}), overrides: false})).svg, 0.25, 'overrides: false');
+    // In a view with pitch a layer rounds on the screen to its own step, and the other layer to the default of 0.5.
+    svg = (await renderToSVG({...view, pitch: 40, style: styled(undefined, {precision: 2})})).svg;
+    checkLayer(svg, 'fill', 2, 'a fill of precision 2 with pitch');
+    checkLayer(svg, 'line', 0.5, 'a line without precision with pitch');
+});
+
+test('precision: a line and its casing of another precision share no path (#3711)', async () => {
+    const casing = {id: 'casing', type: 'line', source: 'g', filter: ['==', ['geometry-type'], 'LineString'], paint: {'line-color': '#000000', 'line-width': 3}};
+    const two = (ssr?: object) => ({...style, layers: [style.layers[0], casing, {...style.layers[1], ...(ssr && {metadata: {'map-jr:ssr': ssr}})}]});
+    assert.match((await renderToSVG({...view, style: two()})).svg, /<use href=/, 'a line and its casing of one precision share their path');
+    const svg = (await renderToSVG({...view, style: two({precision: 1})})).svg;
+    assert.doesNotMatch(svg, /<use href=/, 'a line and its casing of another precision share no path');
+    checkLayer(svg, 'casing', 0.25, 'the casing');
+    checkLayer(svg, 'line', 1, 'the line of precision 1');
+});
+
+test('precision: an unknown key or a bad value of map-jr:ssr warns in the same words at the root and in a layer (#3711)', async () => {
+    const warnings: string[] = [], warn = console.warn;
+    console.warn = (m: string) => { warnings.push(m); };
+    try {
+        // The bad values are ignored: the layers have the default of renderToSVG.
+        check((await renderToSVG({...view, style: styled({precison: 2, precision: '2'}, {precison: 1, precision: 20})})).svg, 0.25, 'bad values');
+    } finally { console.warn = warn; }
+    const layerKeys = '"hidden", "filter", "minzoom", "maxzoom", "paint", "layout", "simplify", "minSize", "precision"';
+    for (const [where, keys] of [['metadata["map-jr:ssr"] of the style', '"precision"'], ['metadata["map-jr:ssr"] of the layer "fill"', layerKeys]]) {
+        const text = `[map-jr-gl] E3711 server render: ${where} has the key "precison", which the server render does not read, so it has no effect. Did you mean "precision"? Write one of ${keys}.`;
+        assert.ok(warnings.includes(text), `${where}: ${warnings.join('\n')}`);
+    }
+    assert.ok(warnings.includes('[map-jr-gl] E13711 server render: "precision" in metadata["map-jr:ssr"] of the style is the string "2", so the render ignores it. Write a step in pixels from 0.01 to 10, for example "precision": 0.5.'), warnings.join('\n'));
+    assert.ok(warnings.includes('[map-jr-gl] E13711 server render: "precision" in metadata["map-jr:ssr"] of the layer "fill" is 20, so the render ignores it. Write a step in pixels from 0.01 to 10, for example "precision": 0.5.'), warnings.join('\n'));
+});

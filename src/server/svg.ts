@@ -551,9 +551,9 @@ export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
  */
 export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
-    // The paths of fills and lines have `R` path units for each pixel (#3668). A path unit is `1 / unit(it)` tile units in a flat
-    // view, and in a tilted one `1 / T` of the units of `cut`.
-    const R = 1 / (s.precision ?? (tilt ? 0.5 : 0.25)), T = R / Q, unit = (it: RenderItem<TileIR | TileImage>) => tilt ? T : it.scale * R;
+    // The paths of fills and lines have `R` path units for each pixel (#3668), and those of a layer with a `precision` of its own
+    // `1 / precision` (#3711). A path unit is `1 / unit(it, r)` tile units in a flat view, and in a tilted one `Q / r` of the units of `cut`.
+    const R = 1 / (s.precision ?? (tilt ? 0.5 : 0.25)), unit = (it: RenderItem<TileIR | TileImage>, r = R) => tilt ? r / Q : it.scale * r;
     const defs: string[] = [], body: string[] = [];
     const tiers = new Set<number>();
     // Whether the screen points `q` (the corners of a cell, with the distance from the camera) are all behind the near plane, or all
@@ -583,28 +583,39 @@ export function svgParts(s: SVGScene): SVGParts {
     const clipIds = new Map<RenderItem<TileIR | TileImage>, string>();
     // With 3D terrain, what the ground of the view covers (see `hider`).
     const hide = hider(tr);
+    // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
+    // globe it is also the part in front of the horizon, which can be more than one ring. The clip of a tile of vectors is
+    // in the path units of its fills and lines, and that of an image in those of the image.)
+    const clipDef = (it: RenderItem<TileIR | TileImage>, id: string, u: number, k: number, pad: number) => {
+        const [x0, y0, x1, y1] = it.clip, q = tilt ? cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(r => 'M' + r.map(v => Math.round(v * u)).join(' ') + 'z').join('') : '';
+        return `<clipPath id="${id}">${tilt ? `<path d="${q}"/>` : `<rect x="${+(x0 * k).toFixed(3)}" y="${+(y0 * k).toFixed(3)}" width="${+((x1 - x0) * k + pad).toFixed(3)}" height="${+((y1 - y0) * k + pad).toFixed(3)}"/>`}</clipPath>`;
+    };
     for (const [key, list] of s.items) {
         for (const it of list) {
-            const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, image = 'href' in it.tile, pad = image && !key.startsWith(HILLSHADE) ? padOf(it.matrix) : 0;
+            const id = 'c' + clipIds.size, image = 'href' in it.tile, u = image ? 1 : unit(it);
             clipIds.set(it, id);
-            // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
-            // globe it is also the part in front of the horizon, which can be more than one ring. The clip of a tile of vectors is
-            // in the path units of its fills and lines, and that of an image in those of the image.)
-            const u = image ? 1 : unit(it), k = image ? 1 / Q : u;
-            const q = tilt ? cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(r => 'M' + r.map(v => Math.round(v * u)).join(' ') + 'z').join('') : '';
-            defs.push(`<clipPath id="${id}">${tilt ? `<path d="${q}"/>` : `<rect x="${+(x0 * k).toFixed(3)}" y="${+(y0 * k).toFixed(3)}" width="${+((x1 - x0) * k + pad).toFixed(3)}" height="${+((y1 - y0) * k + pad).toFixed(3)}"/>`}</clipPath>`);
+            defs.push(clipDef(it, id, u, image ? 1 / Q : u, image && !key.startsWith(HILLSHADE) ? padOf(it.matrix) : 0));
         }
     }
+    // The clip of a tile in the path units of a layer whose step `1 / r` is not that of the scene (#3711).
+    const stepIds = new Map<string, string>();
+    const clipOf = (it: RenderItem<TileIR | TileImage>, r: number) => {
+        const c = clipIds.get(it)!, k = c + ' ' + r;
+        if (r === R) return c;
+        let id = stepIds.get(k);
+        if (!id) { stepIds.set(k, id = c + 's' + stepIds.size); defs.push(clipDef(it, id, unit(it, r), unit(it, r), 0)); }
+        return id;
+    };
     // The clip of a tile that reaches one pixel past the tile, for a layer whose paths are opaque in a group with the
     // opacity of the layer (see `wide` below): past its right and bottom edge, or in a tilted view past each edge.
-    const wideIds = new Map<RenderItem<TileIR | TileImage>, string>();
-    const wideClip = (it: RenderItem<TileIR | TileImage>) => {
-        let id = wideIds.get(it);
-        if (id) return id;
-        wideIds.set(it, id = 'w' + clipIds.get(it)!.slice(1));
-        // (In the path units of the fills and lines of the tile, `R` for each pixel.)
-        const [x0, y0, x1, y1] = it.clip, u = unit(it), f = (v: number) => +v.toFixed(3);
-        defs.push(`<clipPath id="${id}">${tilt ? `<path d="${cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(r => 'M' + grow(r.map(v => v * u), 2 * R).map(Math.round).join(' ') + 'z').join('')}"/>` : `<rect x="${f(x0 * u)}" y="${f(y0 * u)}" width="${f((x1 - x0) * u + R)}" height="${f((y1 - y0) * u + R)}"/>`}</clipPath>`);
+    const wideIds = new Set<string>();
+    const wideClip = (it: RenderItem<TileIR | TileImage>, r: number) => {
+        const id = 'w' + clipOf(it, r).slice(1);
+        if (wideIds.has(id)) return id;
+        wideIds.add(id);
+        // (In the path units of the fills and lines of the layer, `r` for each pixel.)
+        const [x0, y0, x1, y1] = it.clip, u = unit(it, r), f = (v: number) => +v.toFixed(3);
+        defs.push(`<clipPath id="${id}">${tilt ? `<path d="${cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(q => 'M' + grow(q.map(v => v * u), 2 * r).map(Math.round).join(' ') + 'z').join('')}"/>` : `<rect x="${f(x0 * u)}" y="${f(y0 * u)}" width="${f((x1 - x0) * u + r)}" height="${f((y1 - y0) * u + r)}"/>`}</clipPath>`);
         return id;
     };
 
@@ -865,6 +876,8 @@ export function svgParts(s: SVGScene): SVGParts {
     // of opacity 1 (a small integer) and then one of 0.5 made the compiled code leave at the first 0.5 (#3402).
     const op = [.5];
     for (const L of s.layers) {
+        // (The path units of the fills and lines of the layer for each pixel: its own `precision`, else that of the scene; #3711.)
+        const r = L.ssr?.precision ? 1 / L.ssr.precision : R;
         marks.push([L.id, body.length]);
         if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
@@ -1188,7 +1201,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 const fill = b.type === 'fill';
                 // A batch of a pattern fills its features with the image (`patternOf`), which ignores the color, at the opacity of each
                 // feature. A batch whose image is missing draws nothing, as in the map.
-                const pu = unit(it), pf = patterned ? patternOf(b.pat ?? p.pattern.eval(zoom), it.id, tilt ? (x, y) => tr.projectTile(it.id, x, y).slice(0, 2).map(v => v * R) : (x, y) => [x * pu, y * pu], L.type === 'fill' ? uniform ?? undefined : undefined) : '';
+                const pu = unit(it, r), pf = patterned ? patternOf(b.pat ?? p.pattern.eval(zoom), it.id, tilt ? (x, y) => tr.projectTile(it.id, x, y).slice(0, 2).map(v => v * r) : (x, y) => [x * pu, y * pu], L.type === 'fill' ? uniform ?? undefined : undefined) : '';
                 if (patterned && !pf) continue;
                 const gap = fill || p.gap.dd ? 0 : p.gap.eval(zoom), dash = fill ? null : b.dash ? (b.dash.length ? b.dash : null) : p.dash.eval(zoom) as number[] | null;
                 const oc = fill && p.outline ? p.outline.eval(zoom) as RGBA : null;
@@ -1201,14 +1214,14 @@ export function svgParts(s: SVGScene): SVGParts {
                 // `line-gap-width` for each feature (#3190): `Batch.feat` has it after the blur, and its change to the next zoom after the offset and blur.
                 const fm = b.featMask ?? 0, fk = [1, 2, 4, 8, 16].filter(k => fm & k).length, gi = fm & 2 ? fm & 1 : -1, gd = fm & 16 ? [1, 2, 4, 8].filter(k => fm & k).length : -1, tg = gd >= 0 ? paintT(p.gap, tz, zoom) : 0;
                 const gapOf = (f: number) => gap + (gi >= 0 ? Math.max(0, b.feat![f * fk + gi] + (gd >= 0 ? b.feat![f * fk + gd] * tg : 0)) : 0);
-                // The viewport in path units (plus a margin for stroke widths), to skip what is off screen. A path unit is 1 / R pixel
+                // The viewport in path units (plus a margin for stroke widths), to skip what is off screen. A path unit is 1 / r pixel
                 // on the screen: in a flat view `1 / pu` units of this tile.
-                const [a, bb, c, dd, e, ff] = it.matrix, det = a * dd - bb * c, unitsPerPx = R, pad = 24 * unitsPerPx;
+                const [a, bb, c, dd, e, ff] = it.matrix, det = a * dd - bb * c, unitsPerPx = r, pad = 24 * unitsPerPx;
                 // (A loop, not `map` and a spread: in optimized code `map` gives an array that V8 counts as holey, and `svgParts`
                 // left its optimized code when it met the packed array of the interpreter, #3372. The same for `pat` and `m` below.)
                 const box = [Infinity, Infinity, -Infinity, -Infinity];
                 for (const [x, y] of [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]]) {
-                    const u = tilt ? x * R : (dd * (x - e) - c * (y - ff)) / det * pu, v = tilt ? y * R : (-bb * (x - e) + a * (y - ff)) / det * pu;
+                    const u = tilt ? x * r : (dd * (x - e) - c * (y - ff)) / det * pu, v = tilt ? y * r : (-bb * (x - e) + a * (y - ff)) / det * pu;
                     box[0] = Math.min(box[0], u); box[1] = Math.min(box[1], v); box[2] = Math.max(box[2], u); box[3] = Math.max(box[3], v);
                 }
                 box[0] -= pad; box[1] -= pad; box[2] += pad; box[3] += pad;
@@ -1335,7 +1348,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 // (A look whose lines are all off the screen or under `minSize` writes nothing, as without the joins.)
                 for (const [key, j] of joins) { const d = groups.get(key)! + pathData({...b, geom: joinLines(b.geom, j, cos => cos >= turn)}, 0, false, box, pu, minSize, tol, undefined, 0, P); if (d) groups.set(key, d); else groups.delete(key); }
                 if (!groups.size && !gp.length) continue;
-                const m = tilt ? [1 / R, 0, 0, 1 / R, 0, 0] : [+(a / pu).toFixed(6), +(bb / pu).toFixed(6), +(c / pu).toFixed(6), +(dd / pu).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
+                const m = tilt ? [1 / r, 0, 0, 1 / r, 0, 0] : [+(a / pu).toFixed(6), +(bb / pu).toFixed(6), +(c / pu).toFixed(6), +(dd / pu).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
                 // fill-translate and line-translate move the group (and its clip) by pixels of the screen.
                 const mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
@@ -1349,7 +1362,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     body.push(`<g filter="url(#${blurId})">`);
                 }
                 tiles.push([body.length, it]);
-                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
+                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipOf(it, r)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (let [attrs, d] of groups) if (attrs[0] == '\0') body.push(d); else if (d && !fill) {
                     attrs = attrs.replace(/ data-gap="([^"]*)"/, (_, g) => { // (A mask does not honor non-scaling-stroke in Chromium, so its width is in path units.)
                         const id = 'm' + masks++, x = box[0], y = box[1], mw = box[2] - x, mh = box[3] - y;
@@ -1366,7 +1379,7 @@ export function svgParts(s: SVGScene): SVGParts {
         if (ground.length) body.push(ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join(''));
         if (wide != null && lineKeys.size < 2 && (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion')) {
             const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide), mark = marks[marks.length - 1];
-            for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipIds.get(it)})`, `url(#${wideClip(it)})`);
+            for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipOf(it, r)})`, `url(#${wideClip(it, r)})`);
             if (at) {
                 // (And the opacity of the groups of translucent lines in pieces, which start with it.)
                 for (let i = wideAt; i < body.length; i++) body[i] = body[i].replace(at, '').replace('<g' + alpha('opacity', +wide), '<g');

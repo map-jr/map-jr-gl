@@ -147,7 +147,7 @@ that get their view later, and for an `interface` that adds members: an `interfa
 | `allowHosts` | `string[]` | | The host names that the render can request, for example `['tiles.openfreemap.org']`, compared with the host of the URL without the port. |
 | `decodeImage` | `ImageDecoder` | | A function that decodes elevation tile images of another format than PNG and lossless WebP, such as lossy WebP. |
 | [`tileZoomOffset`](#tilezoomoffset) | `number` | `0` | The number of zoom levels below the zoom of the render at which the server loads vector tiles, as a whole number. |
-| [`precision`](#precision) | `number` | 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe | The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. |
+| `precision` | `number` | 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe | The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. |
 <!-- ref:RenderOptions:end -->
 
 ### `style`
@@ -324,7 +324,8 @@ ignores this key.
 
 `overrides` sets the same changes by the id of the layer, for a style that you do not write yourself. A key of
 `overrides` overrides the same key of `map-jr:ssr`, and the other keys of `map-jr:ssr` still apply.
-`overrides: false` ignores every `map-jr:ssr` of the style.
+`overrides: false` ignores every `map-jr:ssr` of the style, the one at the root of the style
+([Defaults of the style](#defaults-of-the-style)) included.
 
 <!-- ref:SSROverrides:start -->
 | Name | Type | Default | Description |
@@ -337,6 +338,7 @@ ignores this key.
 | `layout` | `Record<string, unknown>` | | Layout properties for server output; each replaces the property of the same name of the layer, and the others stay. |
 | `simplify` | `number` | | How much of fills and lines to drop, in pixels (default 0.6; in `renderFirstView` 3 for fills, 2 for lines), or the size of a shaded pixel of a `hillshade` layer (default 1; 3 in `renderFirstView`). |
 | `minSize` | `number` | | Drop features smaller than this many pixels (default 0.8; in `renderFirstView` 8 for fill and fill-extrusion layers). |
+| [`precision`](#precision) | `number` | | The step in pixels to which the points of the fills and lines of the layer are rounded, from 0.01 to 10, as `precision` of the render. |
 <!-- ref:SSROverrides:end -->
 
 In `filter`, `["zoom"]` is the zoom of the render rounded down to a whole number. At zoom 13.5,
@@ -366,13 +368,62 @@ also with pitch. Some lines are not joined:
   pixel from that of the two caps that the map draws, so at a slight turn. With butt caps and a width of 4 pixels, that
   is a turn of up to 14°. Where the width depends on the feature, the turn is that of a width of 16 pixels (3.6° with
   butt caps).
-- The line layers of one source, source layer and `filter` are joined as the strictest of them allows, so that a
-  casing and the line above it keep one shared path. When one of them is dashed, none of them is joined. Only the
+- The line layers of one source, source layer, `filter` and [`precision`](#precision) are joined as the strictest of
+  them allows, so that a casing and the line above it keep one shared path. When one of them is dashed, none of them is joined. Only the
   layers that the render draws count: a layer with `visibility: "none"`, one outside its `minzoom` and `maxzoom`, and
   one that `overrides` hides do not.
 - At a point where more than eight lines end, no line is joined.
 - Lines of two tiles are not joined. A road that crosses the edge of a tile is two lines there, and a `minSize` of more
   than a few pixels can leave out a short piece at the edge of a tile.
+
+### Defaults of the style
+
+`metadata["map-jr:ssr"]` at the root of the style sets defaults of the server render for all layers of the style.
+MapLibre GL JS and the map in the browser ignore it.
+
+```json
+{
+  "version": 8,
+  "metadata": {"map-jr:ssr": {"precision": 2}},
+  "sources": {},
+  "layers": []
+}
+```
+
+| Name | Type | Description |
+|---|---|---|
+| `precision` | `number` | The step in pixels of the points of fills and lines, from 0.01 to 10, for each layer that sets no `precision`. See [`precision`](#precision). |
+
+For each layer, the render takes the first value that is set, in this order:
+
+1. The option `precision` of the render.
+2. The key of the layer in `overrides`.
+3. `map-jr:ssr` in the metadata of the layer.
+4. `map-jr:ssr` at the root of the style.
+5. The default of the function: see [`precision`](#precision).
+
+A value of the style that is not a number in the range of its key is ignored, and the next value in the list applies.
+`overrides: false` ignores the root of the style too.
+
+This render of OpenFreeMap Liberty rounds the points of all layers to 2 pixels, and those of the water to half a pixel:
+
+```js
+import {renderToSVG} from '@map-jr/map-jr-gl/server';
+
+const style = await (
+  await fetch('https://tiles.openfreemap.org/styles/liberty')
+).json();
+style.metadata = {...style.metadata, 'map-jr:ssr': {precision: 2}};
+
+const {svg} = await renderToSVG({
+  style,
+  center: [-74.0065, 40.7085],
+  zoom: 14.3,
+  width: 800,
+  height: 500,
+  overrides: {water: {precision: 0.5}},
+});
+```
 
 ### `tileZoomOffset`
 
@@ -410,6 +461,16 @@ that the element has on most screens, or a smaller `precision`, for example `0.5
 
 A view with pitch, 3D terrain and the globe round the points on the screen to the step. A value outside 0.01 to
 10 makes the render reject (E3668).
+
+A layer sets a step of its own with `precision` in `map-jr:ssr` or in [`overrides`](#overrides), and a style sets the
+step of all its layers at its root ([Defaults of the style](#defaults-of-the-style) has the order). The option of the
+render overrides both. Two layers with different steps round the same point to different places, by up to half of
+each step:
+
+- A line and its casing can be up to half of the larger step off center, so the casing shows wider on one side.
+- Two fills that meet along an edge can leave a gap or overlap there, up to half of the larger step wide.
+- The two layers no longer share their paths, so the SVG writes the path data of each, and the line layers of one
+  source, source layer and filter join their lines each as its own `line-cap` and `line-join` allow.
 
 ### `fetch`
 
@@ -1015,9 +1076,8 @@ const {html, tiles, resources} = await renderFirstView({
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 const media = (ratio?: number) => {
   if (!ratio) return '';
-  const query = ratio > 1
-    ? '(min-resolution: 1.01dppx)'
-    : '(max-resolution: 1dppx)';
+  const query =
+    ratio > 1 ? '(min-resolution: 1.01dppx)' : '(max-resolution: 1dppx)';
   return ` media="${query}"`;
 };
 const link = (r: {url: string; pixelRatio?: number}) =>

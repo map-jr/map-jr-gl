@@ -489,6 +489,26 @@ querySource(): "<option>" has an effect only in a query at a point or a position
 setAnisotropicFilterPitch(<pitch>): the pitch is not from 0 to 180. Pass degrees from 0 to 180, or null for the default (20).
 ```
 
+## E3711
+
+`Warning` `Server renderer`
+
+```text
+server render: <where> has the key <key>, which the server render does not read, so it has no effect. Did you mean "<near>"? Write one of <keys>.
+```
+
+```text
+server render: <where> has the key <key>, which the server render does not read, so it has no effect. Write one of <keys>.
+```
+
+## E13711
+
+`Warning` `Server renderer`
+
+```text
+server render: "<k>" in <where> is <x>, so the render ignores it. Write <example>.
+```
+
 ## E12
 
 `Warning` `Main API` `Development build only`
