@@ -50,6 +50,7 @@ texts[13395] = () => '<MapJrImage>: the server render has no registry of images,
 // The methods of the map (`MapInstance`): a template ref of the Vue component has them before the map has loaded.
 type Method = {[K in keyof MapInstance]: MapInstance[K] extends Function ? K : never}[keyof MapInstance];
 const methods = {update: 1, patch: 1, getResolvedDescription: 1, destroy: 1, queryFeatures: 1, querySource: 1, watchFeatures: 1, watchSource: 1, setFeatureState: 1, removeFeatureState: 1, queryElevation: 1, toBlob: 1, clusterExpansionZoom: 1, clusterChildren: 1, clusterLeaves: 1, moveTo: 1, fitBounds: 1, project: 1, unproject: 1, overlay: 1, listen: 1, once: 1} satisfies Record<Method, 1>;
+const roofShapes = /fill-extrusion-roof-shape e([^|]*)/.exec(layoutValues)![1].split(','), shapeNames = roofShapes.join(', ');
 export const earlyMethod = (k: PropertyKey) => Object.hasOwn(methods, k);
 texts[1148] = call => `${call}: the description has both "view" and "initialView.bounds". "view" wins, so the map does not fit "initialView.bounds". Remove "view" to fit the bounds, or remove "bounds" from "initialView".`;
 texts[1144] = () => 'update(): this is the description object that the map already has, so a field that you changed in it has no effect. Write a new object for each change, for example map.update({...description, data: {...description.data, points}}), or call map.patch({...}).';
@@ -91,6 +92,7 @@ texts[214] = call => `${call}: a marker takes "offset" as a pair, [x, y], so a n
 texts[1647] = (option, call) => `${call}: "${option}" is not an option of an overlay, so it has no effect. ${overlayOption(option) ? `Write "${overlayOption(option)}". ` : ''}The options are ${overlayOptions.join(', ')}.`;
 texts[13814] = layer => `${layer}: "fill-extrusion-roof-shape" has no effect on the globe, which cuts each tile to the sphere, so the roofs stay flat. The roof shapes show where the map draws Mercator, from zoom 12. Remove the property, or use the projection "mercator".`;
 texts[33814] = (layer, property) => `${layer}: "${property}" ${property === 'fill-extrusion-roof-direction' ? 'is below 0 or above 360, so the map draws the roof as if the direction were not set. Write a bearing from 0 to 360 degrees' : 'is below 0, so the map draws the roof at its default height. Write a height of 0 or more'}. MapLibre GL JS rejects the style.`;
+texts[43814] = (layer, shape) => `${layer}: "fill-extrusion-roof-shape" is ${shape}, which is not a roof shape, so the map draws a flat roof. Write one of ${shapeNames}.`;
 texts[1139] = (where, near) => `${where}: a layer of this type has no such property in the style specification, so the map ignores it. ${near ? `Write "${near}".` : 'Check the name in the style specification, or remove it.'}`;
 texts[1748] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws what it can, but MapLibre GL JS rejects the style. Correct it as the style specification requires.`;
 texts[2555] = (where, why) => `${where}: ${why}${why.endsWith('.') ? '' : '.'} The map draws the layer, and MapLibre GL JS writes a warning too. Write the whole filter in expression syntax.`;
@@ -547,6 +549,7 @@ export function check(c: Checked, kind: number, a?: any, b?: any) {
             const v = l[g]?.[k];
             if (typeof v === 'number' && bad(v)) warn(33814, `the fill-extrusion layer "${l.id}"`, k);
         }
+        for (const l of Array.isArray(layers) ? layers : []) { const v = l?.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape']; if (typeof v === 'string' && !roofShapes.includes(v)) warn(43814, `the fill-extrusion layer "${l.id}"`, JSON.stringify(v.slice(0, 40))); }
         // (The globe builds each tile cut to the sphere, and that cut keeps a roof flat: #3814.)
         if (projection?.type === 'globe') for (const l of Array.isArray(layers) ? layers : []) { const s = l?.type === 'fill-extrusion' && l.layout?.['fill-extrusion-roof-shape']; if (s && s !== 'flat') warn(13814, `the fill-extrusion layer "${l.id}"`); }
         unknownProperties(layers, (l, g, k, near, right) => right ? warn(1683, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, right) : warn(1139, `the ${l.type} layer "${l.id}", ${g} property "${k}"`, near));

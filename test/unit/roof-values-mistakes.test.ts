@@ -13,6 +13,8 @@ test('fill-extrusion-roof-direction and -roof-height: a value outside the specif
             ext('negative', {'fill-extrusion-roof-direction': -1}, {'fill-extrusion-roof-height': -2}),
             ext('over', {'fill-extrusion-roof-direction': 361}),
             ext('edges', {'fill-extrusion-roof-direction': 360}, {'fill-extrusion-roof-height': 0}),
+            ext('shape', {'fill-extrusion-roof-shape': 'tower'}),
+            ext('known', {'fill-extrusion-roof-shape': 'dome'}),
             ext('zero', {'fill-extrusion-roof-direction': 0}),
             ext('expression', {'fill-extrusion-roof-direction': ['get', 'dir']}, {'fill-extrusion-roof-height': ['get', 'h']}),
         ];
@@ -24,5 +26,8 @@ test('fill-extrusion-roof-direction and -roof-height: a value outside the specif
         assert.match(told[0], /"negative": "fill-extrusion-roof-direction" is below 0 or above 360/);
         assert.match(told[1], /"negative": "fill-extrusion-roof-height" is below 0/);
         assert.match(told[2], /"over": "fill-extrusion-roof-direction" is below 0 or above 360/);
+        const shape = warnings.filter(w => w.includes('E43814'));
+        assert.equal(shape.length, 1, shape.join('\n'));
+        assert.match(shape[0], /"shape": "fill-extrusion-roof-shape" is "tower", which is not a roof shape/);
     } finally { console.warn = warn; }
 });

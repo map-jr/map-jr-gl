@@ -711,6 +711,14 @@ server render: the layer "<layerId>" sets "fill-extrusion-roof-shape", and the s
 <layer>: "<property>" is below 0, so the map draws the roof at its default height. Write a height of 0 or more. MapLibre GL JS rejects the style.
 ```
 
+## E43814
+
+`Warning` `Main API` `Development build only`
+
+```text
+<layer>: "fill-extrusion-roof-shape" is <shape>, which is not a roof shape, so the map draws a flat roof. Write one of <shapeNames>.
+```
+
 ## E415
 
 `Error` `Both entries`
