@@ -1031,11 +1031,12 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             for (const [code, g] of readGlyphs(bytes, true)) if (code >> 8 === f[1]) {
                 if (!((advances[code & 255] = g[7] ?? 0) < 256)) throw Error(`the advance of a glyph is ${g[7]}, more than 255`);
                 // The middle of the ink of each kana and ideograph, by `top` and the height, as the map places the glyph (#3674).
-                if (KANA_IDEOGRAPH.test(String.fromCharCode(code))) middles.push((g[6] ?? 0) - (g[4] ?? 0) / 2);
+                // (A middle more than one em from that of Noto Sans CJK is no font's: the glyph is left out of the median.)
+                const middle = (g[6] ?? 0) - (g[4] ?? 0) / 2;
+                if (KANA_IDEOGRAPH.test(String.fromCharCode(code)) && Math.abs(middle - NOTO_MIDDLE) <= 24) middles.push(middle);
             }
             f[2] = advances;
-            // (The median, of a file with at least 16 of them: the middle of an ideograph is a property of the font.)
-            if (middles.length > 15) shaper.middles.set(f[0], middles.sort((a, b) => a - b)[middles.length >> 1]);
+            shaper.inks.set(f[0], [...shaper.inks.get(f[0]) ?? [], ...middles]);
             return 1;
         } catch (e) {
             // E3689: A glyph file of the style failed: a request that failed or was refused, a limit of the render, or a file that is no
@@ -1046,6 +1047,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             if (!warnedGlyphs.has(host) && warnedGlyphs.size < 100) { warnedGlyphs.add(host); warn(`[map-jr-gl] E3689 server render: the glyph file ${show(url)} was not loaded, so its labels have estimated widths. Check "glyphs" and "allowHosts". The error: ${reason}`); }
         }
     }));
+    // (The median over all the files of a font stack, with at least 16 kana and ideographs: their middle is a property of the font.)
+    for (const [stack, m] of shaper.inks) if (m.length > 15) shaper.middles.set(stack, m.sort((a, b) => a - b)[m.length >> 1]);
     if (got.some(Boolean)) { shaper.reset(); picked.clear(); labels = place(); }
     for (const l of labels) if (l.icon) l.icon.name = picked.get(l.icon.name) ?? l.icon.name;
     // The images of the patterns of fill, fill-extrusion and background layers, of the layer and of each batch (`Batch.pat`):
@@ -1102,10 +1105,14 @@ class NotingShaper extends EstimateShaper {
      * baseline of the files (`top` minus half the height; #3674).
      */
     middles = new Map<string, number>();
+    /** By font stack: the middles of the ink of the kana and ideographs of its glyph files that loaded. */
+    inks = new Map<string, number[]>();
     /**
      * An upright CJK character of a glyph file is drawn by the font of the browser, which places its ink as Noto Sans CJK does
      * (VERTICAL_ORIGIN of svg.ts). The map draws it where its glyph file puts it: lower by the distance from the middle of the
-     * ideographs of Noto Sans CJK (NOTO_MIDDLE) to that of the file's font.
+     * ideographs of Noto Sans CJK (NOTO_MIDDLE) to that of the file's font. This holds for every upright character of the
+     * file, punctuation included: the map places each glyph by its own `top`, and the font places its punctuation with its
+     * ideographs ("。" of "Arial Unicode MS" sits 2 px higher than in Noto Sans CJK at 24 px, as its kana do).
      */
     drop(ch: string, font: string) {
         const middle = UPRIGHT.test(ch) ? this.middles.get(splitFontKey(font)[2]!) : undefined;
