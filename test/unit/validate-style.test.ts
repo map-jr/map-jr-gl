@@ -184,6 +184,19 @@ test('the compat entry fires each error once, with the place and the text, and v
     assert.deepEqual(skipped, []);
 });
 
+test('image accepts the option params of this library and rejects a third argument that is not an object (#3780)', () => {
+    const check = (value: unknown) => {
+        const found: string[] = [];
+        validateStyle({sources: {g: {type: 'geojson', data: fc}}, layers: [{id: 'a', type: 'symbol', source: 'g', layout: {'icon-image': value}}]}, (where, why) => found.push(`${where}: ${why}`));
+        return found;
+    };
+    assert.deepEqual(check(['image', 'pin', {params: {color: ['get', 'color']}}]), []);
+    assert.deepEqual(check(['image', 'pin']), []);
+    assert.equal(check(['image', 'pin', 'x']).length, 1);
+    assert.equal(check(['image', 'pin', {}, {}]).length, 1);
+    assert.equal(check(['image']).length, 1);
+});
+
 test('a legacy filter mixed into an expression is one console warning with the text of MapLibre GL JS, and not an error', (t) => {
     const warned: string[] = [], errors: string[] = [], reported = new Set<string>();
     t.mock.method(console, 'warn', (m: string) => warned.push(m));
