@@ -8,11 +8,12 @@ check that it contains no code of those projects without the notice that their l
 
 | Project | Version | License | Where the source comes from |
 |---|---|---|---|
-| MapLibre GL JS | 6.20.0 | BSD-3-Clause | `node_modules/maplibre-gl/src` after `pnpm install` (test files removed) |
-| supercluster | 8.0.1 | ISC | `npm pack supercluster@8.0.1`, file `index.js` |
-| kdbush | 4.0.2 | ISC | `npm pack kdbush@4.0.2`, file `index.js` (supercluster uses it) |
-| maplibre-contour | 0.1.0 | BSD-3-Clause | `npm pack maplibre-contour@0.1.0`, folder `src` and `dist/index.mjs` |
+| MapLibre GL JS | 6.21.0 | BSD-3-Clause | `node_modules/maplibre-gl/src` after `pnpm install` (test files removed) |
+| supercluster | 9.1.0 | ISC | `npm pack supercluster@9.1.0`, file `index.js` |
+| kdbush | 4.1.0 | ISC | `npm pack kdbush@4.1.0`, file `index.js` (supercluster uses it) |
+| maplibre-contour | 0.2.0 | BSD-3-Clause | `npm pack maplibre-contour@0.2.0`, folder `src` (test files removed) and `dist/index.mjs` |
 | geojson-vt | 5.0.4 | ISC | `npm pack geojson-vt@5.0.4`, folder `src` (`ACKNOWLEDGEMENTS.md` names it) |
+| Draft maplibre/maplibre-gl-js#9213 (roof shapes) | head `d983107d` | BSD-3-Clause | The files `src/**/*.ts` and `*.glsl` that the pull request adds or changes, without tests and benchmarks, from `gh api repos/etnav/maplibre-gl-js/contents/<file>?ref=<head>` |
 
 earcut is not compared, because the built files contain it as a library with its notice in `THIRD-PARTY-LICENSES.md`.
 `@mapbox/point-geometry` is not compared, because only the names and results of some methods follow it.
@@ -25,7 +26,7 @@ Copy the trees into one empty folder outside the repository, so that the paths i
 mkdir scan && cd scan
 cp -r ../map-jr-gl/src ours
 cp -r ../map-jr-gl/node_modules/maplibre-gl/src ml && find ml -name '*.test.ts' -delete
-mkdir oth && for p in supercluster@8.0.1 kdbush@4.0.2 maplibre-contour@0.1.0 geojson-vt@5.0.4; do npm pack -q $p; done
+mkdir oth && for p in supercluster@9.1.0 kdbush@4.1.0 maplibre-contour@0.2.0 geojson-vt@5.0.4; do npm pack -q $p; done
 # unpack each .tgz and copy the files named in the table above into oth/
 ```
 
@@ -58,6 +59,49 @@ them. The table has the version that the last scan used, and the scan for a rele
 project and changes the table. The version of MapLibre GL JS is the one in `package.json` (`maplibre-gl`), which is the
 version that `test/conformance` and the docs compare with. When a project of `ACKNOWLEDGEMENTS.md` is not in the table,
 add it.
+
+## Result of 2026-12-08
+
+The scan ran for the release 0.13.0 on `main` at the commit `5f303361` (the release branch does not change `src/`),
+with 36,061 lines of TypeScript in `src/` and 78,040 lines in the source of MapLibre GL JS 6.21.0 (test files and
+`.d.ts` files left out). The other projects were supercluster 9.1.0, kdbush 4.1.0, maplibre-contour 0.2.0,
+geojson-vt 5.0.4 and the draft maplibre/maplibre-gl-js#9213 at its head `d983107d` (9,117 lines), which the roof
+shapes follow.
+
+- **jscpd** (25 tokens) found 12 clones between `src/` and the other projects, and 6 of them have 50 tokens or more.
+  Eleven are the clones of 2026-12-03 at their new lines (declarations of types and options of the compat entry,
+  `AJAXError`, the `createTileMesh` options, and the `gl.texParameteri` calls of `src/engine/gl.ts:888-893`). The new
+  one has 42 tokens: the types `TransformStyleFunction` and `StyleOptions` (`src/compat/compat-types.ts:391-396`)
+  against `style.ts` of the draft, which declares the same types of the API. The longest has 94 tokens
+  (`compat-types.ts:358-375`, the `StyleImageInterface` type).
+- **`scripts/similarity-scan.mjs`** found 117 runs of at least 40 tokens. The longest run has 212 tokens. The largest
+  runs, and each new run since 2026-12-03, are these:
+
+| Tokens | Map Jr. GL | Other project | Decision |
+|---|---|---|---|
+| 212 | `src/labels/text.ts:113` (`IDEO_BREAK`) | MapLibre `util/unicode_properties.g.ts:31` (`codePointAllowsIdeographicBreaking`) | Copied: the regular expression is the same, range by range (#3083, #3095). Neither `ACKNOWLEDGEMENTS.md` nor `THIRD-PARTY-LICENSES.md` names it. Waits for the owner. |
+| 157, 60, 57 | `src/labels/vertical.ts:6` (`NEUTRAL`), `src/labels/text.ts:102` (`UPRIGHT`), `:114` | MapLibre `util/unicode_properties.g.ts` | Copied and acknowledged: the code point ranges of upright and neutral characters. The notice is in `THIRD-PARTY-LICENSES.md`, which names `src/labels/text.ts`; `NEUTRAL` has moved to `src/labels/vertical.ts`. |
+| 146 | `src/tiles/tile.ts:3` (`CURSIVE`) | MapLibre `util/unicode_properties.g.ts:8` (`codePointIsInCursiveScript`) | Copied: the regular expression is the same, range by range (#3040). Neither `ACKNOWLEDGEMENTS.md` nor `THIRD-PARTY-LICENSES.md` names it. Waits for the owner. |
+| 121 | `src/index.ts:3` | MapLibre `index.ts:283-323` | Unrelated: a list of exported names. |
+| 95 | `src/tiles/geojson.ts:211-217` | geojson-vt `src/simplify.js:59-77` | Copied and acknowledged (#2971): the distance from a point to a segment. |
+| 80 | `src/engine/gl.ts:887-892` | MapLibre `webgl/draw/draw_heatmap.ts:214-219` | Unrelated: the same WebGL calls to set up a texture. |
+| 71, 64, 64, 64, 64 | `src/page/mistakes.ts:155`, `src/element.ts:25`, `src/labels/label-shape.ts:4`, `src/page/map-events.ts:9`, `src/server.ts:419` | MapLibre `util/dom.ts:10-14` | Unrelated: the same DOM calls. |
+| 69, 67, 48 | `src/vue.ts:557-559`, `src/nuxt-image.ts:156-157`, `src/page/map.ts:913` | MapLibre `style/style.ts:1588-1599` | Unrelated: lists of property names. |
+| 67 | `src/engine/engine.ts:261-264` | MapLibre `ui/camera.ts:1589-1592` | Method, acknowledged: the formula of `flyTo` by van Wijk and Nuij, with names changed. |
+| 59 | `src/maplibre-compat.ts:296-301` | MapLibre `data/array_types.g.ts:735` | Unrelated: a list of exported names. |
+| 58, 56, 53, 51, 50, 49, 48, 47 | `src/compat/compat-types.ts`, `src/geo/geo.ts:97-103`, `src/vue.ts:489`, `src/page/host.ts:20`, `src/engine/engine.ts`, `src/page/map.ts`, `src/tiles/tile.ts`, `src/compat/compat-map.ts:950`, `src/style/resolve.ts:241` | MapLibre `style/style_image.ts`, `geo/world_types.ts`, `ui/map.ts`, `render/image_manager.ts`, `source/load_tilejson.ts`, `camera/project_camera.ts` | Unrelated: declarations of types, options and fields with the same names as the API, and chains of short conditions. |
+| 57 | `src/geo/lnglat.ts:14-16` | MapLibre `geo/lng_lat.ts:136-139` | Unrelated: the spherical law of cosines with the mean radius of the Earth. |
+| 52, 52 | `src/geo/globe.ts:202-203`, `src/geo/globe.ts:286-287` | MapLibre `camera/vertical_perspective_camera_solver.ts:255-256`, `camera/vertical_perspective_camera_motions.ts:90-95` | Copied and acknowledged (#2971): the formulas of the globe. |
+| 50 | `src/tiles/round-corners.ts:32-33` | MapLibre `data/bucket/round_polygon_corners.ts:245-246` | Method, acknowledged: the arc of a rounded corner in steps of about 30 degrees, written with other names and other steps. |
+| 48 | `src/tiles/roof-shapes.ts:295-298` | draft #9213 `source/roof_outlines.ts:256-265` | Close translation of the cells that a cut building covers (the same expressions in the same order, with other names). `ACKNOWLEDGEMENTS.md` names the method of `roof_outlines.ts` and says that the code is new. Waits for the owner. |
+
+At 30 tokens, the roof code (`src/tiles/roof-shapes.ts`, `src/tiles/tile.ts`, `src/tiles/tiles.ts`,
+`src/engine/gl.ts`) has no other run against the draft longer than 42 tokens, and those are lists of names and
+imports. The shader of the roofs is written differently from `fill_extrusion.vertex.glsl` of the draft.
+
+Three blocks lack a notice that names them: `CURSIVE`, `IDEO_BREAK` and the cells of `roof-shapes.ts`. The license
+text of MapLibre GL JS (BSD-3-Clause) is in `THIRD-PARTY-LICENSES.md`. The release waits until the owner decides
+whether these blocks get a notice or are rewritten.
 
 ## Result of 2026-12-03
 
