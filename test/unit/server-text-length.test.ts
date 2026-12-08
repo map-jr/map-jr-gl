@@ -88,10 +88,10 @@ test('the text of a label is drawn at 24 px and scaled to its size about its pla
     const warn = console.warn;
     console.warn = () => {};
     try {
+        const sized = (glyphs: boolean) => { const st = style(glyphs); for (const l of st.layers) l.layout['text-size'] = 12; return st; }, small = sized(true);
         for (const glyphs of [true, false]) {
-            const small = style(glyphs);
-            for (const l of small.layers) l.layout['text-size'] = 12;
-            const {html} = await renderFirstView({style: small, ...view});
+            const {html} = await renderFirstView({style: sized(glyphs), ...view});
+            // (Without geometricPrecision, WebKit takes the widths of the size on the screen.)
             assert.match(html, /<g font-family="[^"]*" text-anchor="middle" paint-order="stroke" stroke-linejoin="round" text-rendering="geometricPrecision">/);
             assert.doesNotMatch(html, /font-size="(?!24")/, 'every text and section is at 24 px');
             const tag = texts(html, 'Market Street')[0], m = / x="([\d.]+)" y="([\d.]+)" transform="matrix\(0\.5 0 0 0\.5 ([\d.]+) ([\d.]+)\)"/.exec(tag);
@@ -106,5 +106,9 @@ test('the text of a label is drawn at 24 px and scaled to its size about its pla
             // A label along a line has its places in the same frame.
             assert.match(html, /<text text-anchor="start" xml:space="preserve" x="[^"]*" y="[^"]*" transform="matrix\(0\.5 0 0 0\.5 [^"]*\)" rotate=/);
         }
+        // renderToSVG scales the text too, and keeps the hinting of the text (no `text-rendering`).
+        const {svg} = await renderToSVG({style: small, ...view});
+        assert.match(texts(svg, 'Market Street')[0], /transform="matrix\(0\.5 0 0 0\.5 [^"]*\)" font-size="24"/);
+        assert.doesNotMatch(svg, /text-rendering/);
     } finally { console.warn = warn; }
 });

@@ -339,9 +339,12 @@ A label in a font of other widths is drawn wider or narrower than the server com
 boxes around it.
 
 The map measures and draws each label at 24 px and scales it to its size, and the server render does the same: each
-`<text>` has `font-size="24"` and a `transform` that scales it to the size of the label. A font whose width changes with
-the size, such as San Francisco (the font of `system-ui` on macOS), therefore has the same width in the first view as in the
-map. (Drawn at 12 px, San Francisco is about 9% wider than at 24 px scaled to 12 px.)
+`<text>` has `font-size="24"` and a `transform` that scales it to the size of the label. In the first view the labels
+also have `text-rendering="geometricPrecision"`, without which Safari takes the widths of the size on the screen. A font
+whose width changes with the size, such as San Francisco (the font of `system-ui` on macOS), therefore has the same width
+in the first view as in the map. (Drawn at 12 px, San Francisco is about 9% wider than at 24 px scaled to 12 px.)
+`renderToSVG` and `renderToImage` leave out `text-rendering`, so Safari draws a label of San Francisco in their SVG wider
+than the map does.
 
 A relative URL in `fonts` is left out: write an absolute URL. The first view keeps `http:`, `https:` and `data:` URLs only, and an `http:` or `https:` URL only when its host is in `allowHosts`
 (the server does not load the font). It writes at most 64 rules, leaves out the other fonts and warns once (E3206).

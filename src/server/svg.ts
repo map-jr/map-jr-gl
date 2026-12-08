@@ -782,9 +782,10 @@ export function svgParts(s: SVGScene): SVGParts {
         }
 
         if (labels.some(l => l.shaped)) {
-            // (`text-rendering="geometricPrecision"`: WebKit lays out the text at its `font-size` and scales the shapes, as Chromium does by
-            // itself, and does not take the widths of the size on the screen; #3691.)
-            body.push(`<g font-family="${escapeXML(s.fontFamily)}" text-anchor="middle" paint-order="stroke" stroke-linejoin="round" text-rendering="geometricPrecision">`);
+            // (In the first view, `text-rendering="geometricPrecision"` makes WebKit take the widths of the `font-size` of 24 px and not those of
+            // the size on the screen, as Chromium does without it (#3691). It turns off the hinting of the text, which leaves the text of
+            // Chromium on Linux thinner than the map's, by up to 4 points in the render tests of the server render, so only the first view has it.)
+            body.push(`<g font-family="${escapeXML(s.fontFamily)}" text-anchor="middle" paint-order="stroke" stroke-linejoin="round"${s.firstView ? ' text-rendering="geometricPrecision"' : ''}>`);
             for (const l of labels) {
                 const shaped = l.shaped;
                 if (!shaped) continue;
