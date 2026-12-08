@@ -947,6 +947,8 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // (Images inside `format` text are sized by `find`, and the SVG draws them as it draws icons.)
     // (Vertical text is a part that loads on demand: the server waits for it when a layer can write vertically.)
     const shaper = new NotingShaper(style.glyphs);
+    // The map requests the file 0-255 of the font of each symbol layer of the view at its start (`GlyphAtlas.warm`), also when no text needs it (#3730).
+    for (const l of layers) if (l.type === 'symbol' && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom && !l.p.font.dd && (l.p.field.dd || l.p.field.eval(tr.zoom) !== '')) shaper.note(l.p.font.eval(tr.zoom));
     if (style.layers.some(l => l.type === 'symbol' && JSON.stringify((l.layout as Record<string, unknown> | undefined)?.['text-writing-mode'] ?? '').includes('vertical'))) await loadColumns().catch((err: Error) => { shaper.noColumns = true; warn(err.message); });
     shaper.images = find;
     const place = () => placeLabels(tr, all, layers, shaper, new CollisionGrid(), name => {
@@ -1042,6 +1044,11 @@ class NotingShaper extends EstimateShaper {
             this.files.set(key, f = [stack, code >> 8, undefined, url]);
         }
         return f[2]?.[code & 255];
+    }
+    /** Notes the file 0-255 of a font stack, which the map requests at its start (`GlyphAtlas.warm`). */
+    note(names: unknown) {
+        const stack = Array.isArray(names) ? names.join(',') : String(names);
+        if (!this.files.has(stack + '|0')) this.files.set(stack + '|0', [stack, 0, undefined, this.glyphs?.replace('{fontstack}', encodeURIComponent(stack)).replace('{range}', '0-255')]);
     }
 }
 

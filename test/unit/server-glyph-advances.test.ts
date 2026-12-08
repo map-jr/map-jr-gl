@@ -252,6 +252,12 @@ test('a glyph file is read up to 1 MB of its decoded bytes, and the request is a
     } finally { console.warn = warn; }
 });
 
+test('resources have the glyph file 0-255 of each font of the view, which the map requests at its start, also for Arabic text only (#3730)', async () => {
+    const fetch = (async () => new Response(glyphFile([], () => 10))) as typeof globalThis.fetch;
+    const {resources} = await renderFirstView({style: style('glyphs-warm.test', 'القاهرة'), ...view, fetch});
+    assert.deepEqual(resources.filter(r => r.type === 'Glyphs').map(r => r.url), ['https://glyphs-warm.test/Test%20Sans/0-255.pbf']);
+});
+
 test('a line that the map draws with the canvas (Arabic, Hebrew, Devanagari) lists and requests no glyph file of its range (#3695)', async () => {
     for (const [text, range] of [['القاهرة', '1536-1791'], ['ירושלים', '1280-1535'], ['दिल्ली', '2304-2559'], ['Cairo القاهرة', '1536-1791']]) {
         const urls: string[] = [];
