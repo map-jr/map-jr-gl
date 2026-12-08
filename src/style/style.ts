@@ -27,6 +27,7 @@ export const SPEC: Record<string, Record<string, [string, PropKind, any, string[
         sortKey: ['fill-sort-key', 'number', 0],
         layerOpacity: ['fill-layer-opacity', 'number', 1],
         layerBlend: ['fill-layer-blend', 'string', 'normal'],
+        round: ['fill-rounded-corner-distance', 'number', 0],
     },
     line: {
         color: ['line-color', 'color', '#000'],
