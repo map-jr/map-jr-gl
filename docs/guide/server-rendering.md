@@ -287,7 +287,7 @@ and `attribution` of the description, and no option is needed. With React or Sve
 description is `attribution: false` of the options, and its other `attribution` options are `attributionOptions`).
 Without the helper, pass these fields to `renderFirstView` by hand.
 
-- The scale has the length that it has at the center of the first view. The compass shows the bearing of the view.
+- The scale has the length that it has at the center of the first view. The compass shows the bearing of the view and, as the live control does, the roll (unless `visualizeRoll` is `false`) and, with `visualizePitch: true`, the pitch.
 - A button of the first view does nothing until the map takes over. When the map never takes over (the style does not
   load, or the script does not run), the markup stays, its buttons stay without effect, and the buttons of the map stay
   hidden. The map fires `error` for a style that does not load, and the page can listen for it and remove the markup. A control from `custom()` is left out, because
@@ -450,6 +450,9 @@ style: fill and fill-extrusion layers get `simplify: 3` and `minSize: 8`, and li
 OpenFreeMap Liberty at 1024 by 768 pixels, this makes the first view 27% to 44% smaller after gzip (see
 [Size and speed](size-and-speed.md#download-size)). For more detail in a first view, set `simplify` and `minSize` of
 the layer lower, for example `overrides: {water: {simplify: 0.6, minSize: 0.8}}`.
+
+A style sets `simplify`, `minSize`, `precision` and `tileZoomOffset` for all its layers in `metadata["map-jr:ssr"]` at its root (see
+[Defaults of the style](../reference/server.md#defaults-of-the-style)).
 
 For a style that you do not write yourself, pass the same changes as `overrides`, by the id of the layer. The ids
 and the `map-jr:ssr` entries are in the `layers` of the style JSON, which the URL of the style returns. A value of

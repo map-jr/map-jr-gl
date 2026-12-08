@@ -81,7 +81,7 @@ test('renderFirstView returns the HTML and the URLs of the tiles that renderToSV
 });
 
 test('renderFirstView draws the projection of the description, not that of the style, for identity and Mercator (#3278)', async () => {
-    const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-20, -20], [20, -20], [20, 20], [-20, 20], [-20, -20]]]}};
+    const square = {type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: [[[-10, -10], [10, -10], [10, 10], [-10, 10], [-10, -10]]]}};
     const make = (projection?: object) => ({version: 8, ...(projection ? {projection} : {}), sources: {s: {type: 'geojson', data: square}}, layers: [{id: 'f', type: 'fill', source: 's', paint: {'fill-color': '#f00'}}]});
     const path = async (styleProjection?: object, projection?: object) => ((await renderFirstView({style: make(styleProjection) as any, center: [0, 0], zoom: 3, width: 400, height: 300, projection} as any)).html.match(/<path[^>]* d="([^"]+)"/) ?? [])[1];
     const mercator = await path(), identity = await path({type: 'identity'});

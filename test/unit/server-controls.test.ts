@@ -41,6 +41,18 @@ test('the compass shows the bearing of the view, and a zoom button is disabled a
     assert.doesNotMatch(layer(controlsMarkup(base({controls: [navigation({showCompass: false})]}))), /compass/);
 });
 
+test('the compass of the first view turns with the roll and the pitch as the live control does (#3638)', async () => {
+    // (The transforms of `NavigationControl` in src/controls/controls-more.ts at bearing 20, pitch 40 and roll 30.)
+    const turn = (o: object) => /\.map-jr-ssr-r\w+\{transform:([^}]*)\}/.exec(controlsMarkup(base({controls: [navigation(o)], bearing: 20, pitch: 40, roll: 30})))![1];
+    assert.equal(turn({}), 'rotateX(0deg) rotate(-50deg)');
+    assert.equal(turn({visualizeRoll: false}), 'rotateX(0deg) rotate(-20deg)');
+    assert.equal(turn({visualizePitch: true}), 'rotate(-30deg) rotateX(40deg) rotate(-20deg)');
+    assert.equal(turn({visualizePitch: true, visualizeRoll: false}), 'rotateX(40deg) rotate(-20deg)');
+    // (renderFirstView gives the controls the roll of the view.)
+    const first = await renderFirstView({style: {version: 8, sources: {}, layers: []}, center: [0, 0], zoom: 4, bearing: 20, roll: 30, width: 600, height: 400, controls: [navigation()]} as any);
+    assert.match(first.html, /\{transform:rotateX\(0deg\) rotate\(-50deg\)\}/);
+});
+
 test('the attribution is the lowest control of the bottom right corner, and is escaped', () => {
     const credits = ['<a href="https://example.com/c?a=1&b=2" onclick="x()">Example</a> <script>alert(1)</script>', '<a href="javascript:alert(1)">bad</a>'];
     const html = controlsMarkup(base({controls: [fullscreen()], credits, attribution: {customAttribution: ' Mine '}}));

@@ -227,7 +227,8 @@ export interface RenderOptionsBase {
     /**
      * The step in pixels of the render to which the points of fills and lines are rounded, from 0.01 to 10. A larger step writes
      * fewer bytes, and a point moves by up to half of it. A page that shows a first view larger than `width` by `height` (an
-     * element that is larger, or `bounds`) shows the step larger by the same factor.
+     * element that is larger, or `bounds`) shows the step larger by the same factor. It overrides `precision` in `map-jr:ssr` of a layer
+     * and of the style, and `overrides` of a layer overrides it.
      * @default 1 in `renderFirstView` and `renderElement`; in `renderToSVG` and `renderToImage` 0.25, and 0.5 in a view with pitch, on 3D terrain and on the globe
      */
     precision?: number;
@@ -382,6 +383,17 @@ function pngSize(b: Uint8Array): [number, number] | undefined {
 /** The type of an image by its first bytes: JPEG, WebP, AVIF, or else PNG (the types of the raster tiles of a PMTiles archive). */
 const imageType = (b: Uint8Array) => b[0] === 0xff ? 'image/jpeg' : b[0] === 0x52 ? 'image/webp' : b[4] === 0x66 ? 'image/avif' : 'image/png';
 
+/** Whether the header of a raster tile (PNG or WebP) allows pixels with alpha (#3633). */
+function alphaOf(b: Uint8Array) {
+    const tag = (o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+    if (tag(0) === 'RIFF' && tag(8) === 'WEBP') return tag(12) === 'VP8X' ? !!(b[20] & 0x10) : tag(12) === 'VP8L' && !!(b[24] & 0x10);
+    if (!pngSize(b)) return false;
+    if (b[25] === 4 || b[25] === 6) return true;
+    // (A palette or a gray image has alpha in a chunk tRNS before its pixels.)
+    for (let o = 8; o + 8 <= b.length && tag(o + 4) !== 'IDAT'; o += 12 + new DataView(b.buffer, b.byteOffset + o, 4).getUint32(0)) if (tag(o + 4) === 'tRNS') return true;
+    return false;
+}
+
 // The warning about a `pitch` that is not a number is shown once per process; it holds no state of a map.
 let warnedPitch = false;
 // The warnings about a projection and a layer that the server render does not draw are shown once per process (#3208).
@@ -431,6 +443,45 @@ function checkOptions(fn: string, o: unknown, known: string[]) {
         console.warn(`[map-jr-gl] E3303 ${fn}(): the option "${field}" is not known and has no effect.${hint} Remove it or write one of the documented options.`);
     }
 }
+// The keys of `map-jr:ssr` of a layer and of `overrides`, and those of `map-jr:ssr` at the root of the style (#3711), and for each
+// key that is a number, the lowest and the highest value and an example.
+const LAYER_SSR = ['hidden', 'filter', 'minzoom', 'maxzoom', 'paint', 'layout', 'simplify', 'minSize', 'precision'], STYLE_SSR = ['precision', 'simplify', 'minSize', 'tileZoomOffset'];
+const SSR_NUMBERS: Record<string, [number, number, string]> = {precision: [0.01, 10, 'a step in pixels from 0.01 to 10, for example "precision": 0.5'], simplify: [-Infinity, Infinity, 'a number of pixels, for example "simplify": 2'], minSize: [-Infinity, Infinity, 'a number of pixels, for example "minSize": 4'],
+    // (At the root only, and 0 or more: a style can lower the number of tile requests and never raise it.)
+    tileZoomOffset: [0, Infinity, 'a whole number of zoom levels of 0 or more, for example "tileZoomOffset": 1']};
+
+/**
+ * The keys of a `map-jr:ssr` object (`where` names it) that the render reads, without a value of the wrong type (#3711). It warns
+ * for each other key and each such value, in the same words for a layer, for `overrides` and for the root of the style. `seen`
+ * belongs to one render: it warns once for each kind of place (`where` without the id of a layer) and key, and at most 20 times.
+ */
+function ssrKeys(v: unknown, where: string, known: string[], warn: (message: string) => void, seen: Set<string>): Record<string, unknown> | undefined {
+    const once = (k: string) => {
+        const id = where.replace(/"[^"]*"]?$/, '') + '\0' + k, first = seen.size < 20 && !seen.has(id);
+        seen.add(id);
+        return first;
+    };
+    if (v === undefined) return undefined;
+    if (!v || typeof v != 'object' || Array.isArray(v)) {
+        const wrongValue = v === null ? 'null' : given(v);
+        if (once('')) warn(`[map-jr-gl] E23711 server render: ${where} is ${wrongValue}, so the render ignores it. Write an object, for example {"precision": 2}.`);
+        return undefined;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) {
+        const range = SSR_NUMBERS[k], key = JSON.stringify(k.slice(0, 40)), keys = known.map(n => `"${n}"`).join(', ');
+        if (!known.includes(k)) {
+            if (!once(k.slice(0, 40))) continue;
+            // (A key more than two letters longer than the longest known key is no near miss, and its distance is not computed.)
+            const near = k.length < 17 && known.find(n => editDistance(k.toLowerCase(), n.toLowerCase()) <= 2), nearKey = near ? ` Did you mean "${near}"?` : '';
+            warn(`[map-jr-gl] E3711 server render: ${where} has the key ${key}, which the server render does not read, so it has no effect.${nearKey} Write one of ${keys}.`);
+        } else if (range && x !== undefined && !(Number.isFinite(x) && (x as number) >= range[0] && (x as number) <= range[1] && (k != 'tileZoomOffset' || Number.isInteger(x)))) {
+            const [, , example] = range;
+            if (once('=' + k)) warn(`[map-jr-gl] E13711 server render: "${k}" in ${where} is ${given(x)}, so the render ignores it. Write ${example}.`);
+        } else out[k] = x;
+    }
+    return out;
+}
 const meters = (v: unknown) => typeof v == 'number' && v >= 0 && v < Infinity;
 
 /** A short text for a value in a message: the type that was given, and the value when it is short. */
@@ -470,7 +521,7 @@ const idPrefix = (svg: string) => 'm' + (1296 + parseInt(textKey(svg), 36) % 129
 const MAX_SIZE = 16384;
 // The most bytes of an SVG image that a URL gives, as the map reads an SVG file (`MAX_SVG` of `src/page/map.ts`).
 const MAX_SVG_BYTES = 200_000;
-async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number}; resources: FirstViewResource[]}> {
+async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" style="position:absolute;inset:0;width:100%;height:100%"', warn: (message: string) => void = message => console.warn(message), shared?: Shared, firstView?: boolean): Promise<RenderResult & {fonts: FontSource[]; parts: SVGParts; view: {lat: number; zoom: number; bearing: number; pitch: number; roll: number}; resources: FirstViewResource[]}> {
     // Wrapped, not passed by reference: Cloudflare Workers reject calls to a detached global `fetch`.
     // Without a view, the render would be at an undefined center and zoom, with no message (#1640).
     if (!o.bounds && (o.center == null || o.zoom == null)) throw new Error(`[map-jr-gl] ${o.center == null && o.zoom == null ? 'E1640 server render: the options have no "center" and no "zoom"' : o.center == null ? 'E11640 server render: the options have "zoom" but no "center"' : 'E21640 server render: the options have "center" but no "zoom"'}, and no "bounds". Pass "center" and "zoom", for example center: [-74.0065, 40.7085], zoom: 14, or pass "bounds".`);
@@ -491,8 +542,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         throw new Error(`[map-jr-gl] E1670 server render: "${name}" is ${typeof size === 'string' ? JSON.stringify(size) : String(size)}. Pass the ${name} in CSS pixels as a number greater than 0, for example ${name}: ${name === 'width' ? 800 : 500}.`);
     }
     if (o.precision !== undefined && !(typeof o.precision == 'number' && o.precision >= 0.01 && o.precision <= 10)) throw new Error(`[map-jr-gl] E3668 server render: "precision" is ${typeof o.precision == 'string' ? JSON.stringify(o.precision) : String(o.precision)}. Pass a step in pixels from 0.01 to 10, for example precision: 0.5.`);
-    const dz = o.tileZoomOffset ?? 0;
-    if (!Number.isInteger(dz)) throw new Error(`[map-jr-gl] E985 tileZoomOffset: ${dz} is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.`);
+    if (o.tileZoomOffset !== undefined && !Number.isInteger(o.tileZoomOffset)) throw new Error(`[map-jr-gl] E985 tileZoomOffset: ${o.tileZoomOffset} is not a whole number. Write for example tileZoomOffset: 2 (tiles 2 zooms lower) or -1 (tiles 1 zoom higher), or leave it out for 0.`);
     const limited = limitedFetch(o, o.fetch ?? ((...a) => fetch(...a))), fetchFn = shared ? sharedFetch(limited, shared) : limited;
     // The one rule of the server render for a request that fails, for each kind of request (#3218, the table of "Errors" in
     // docs/reference/server.md). A limit of the options rejects with its own code. A network failure (or a scheme that `fetch`
@@ -530,9 +580,18 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         warn(`[map-jr-gl] E10654 server render: the source "${source}": "redFactor", "greenFactor", "blueFactor" and "baseShift" of the encoding "custom" must be finite numbers. The source is read with the encoding "mapbox". Write a number for each one, or leave it out for its default (1, 1, 1 and 0).`);
     }
     const over = o.overrides;
+    // The values of `map-jr:ssr` of each layer, in the order of server.md (#3711): the layer in `overrides`, `precision` of the
+    // options, `map-jr:ssr` of the layer, and `map-jr:ssr` at the root of the style, whose values are defaults for the layers.
+    const seen = new Set<string>(), root = over === false ? undefined : ssrKeys(full.metadata?.[SSR_KEY], 'metadata["map-jr:ssr"] of the style', STYLE_SSR, warn, seen);
+    // (A `tileZoomOffset` of the root is of 0 or more, so it lowers the zoom of the tiles at most to the `minzoom` of each source.)
+    const dz = o.tileZoomOffset ?? (root?.tileZoomOffset as number | undefined) ?? 0;
     // (`false` also removes `map-jr:ssr` from the layers, because `compileLayer` reads `simplify` and `minSize` from it (#723).)
     style.layers = over === false ? style.layers.map(l => l.metadata?.[SSR_KEY] ? {...l, metadata: {...l.metadata, [SSR_KEY]: undefined}} : l)
-        : applySSROverrides(over ? style.layers.map(l => over[l.id] ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...(l.metadata?.[SSR_KEY] as object), ...over[l.id]}}} : l) : style.layers);
+        : applySSROverrides(style.layers.map(l => {
+            const id = String(l.id).slice(0, 40), own = ssrKeys(l.metadata?.[SSR_KEY], `metadata["map-jr:ssr"] of the layer "${id}"`, LAYER_SSR, warn, seen), set = over && ssrKeys(over[l.id], `overrides["${id}"]`, LAYER_SSR, warn, seen);
+            // (`simplify` of the root is for fills and lines: on a `hillshade` layer it would be the size of a shaded pixel.)
+            return own || set || root ? {...l, metadata: {...l.metadata, [SSR_KEY]: {...root, ...(l.type == 'hillshade' && {simplify: undefined}), ...own, ...(o.precision && {precision: o.precision}), ...set}}} : l;
+        }));
     if (o.layerFilter) style.layers = style.layers.filter(l => o.layerFilter!(l.id));
     // The description's global state over the style's defaults, and the color scheme as `color-scheme`, as the map sets them (#1426).
     const state: Record<string, unknown> = {...style.state};
@@ -623,11 +682,14 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     const items = new Map<string, RenderItem<TileIR | TileImage>[]>(), all: RenderItem<TileIR>[] = [], urls: string[] = [];
     // With `missing`, an image that the server does not have (404) or that is empty (204) gives '', as a vector tile of 404 or
     // 204 is an empty tile: a raster tile draws nothing, and an image source is left out with a warning (#3203).
-    const dataURI = async (kind: string, url: string, missing?: boolean) => {
+    // (`seen` gets the bytes of the image.)
+    const dataURI = async (kind: string, url: string, missing?: boolean, seen?: (b: Uint8Array) => void) => {
         const res = await request(kind, missing)(url);
         if (res.status === 404 || res.status === 204) return '';
         if (!res.ok) throw httpError(kind, show(url), res.status);
-        return base64(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') ?? 'image/png');
+        const b = new Uint8Array(await res.arrayBuffer());
+        seen?.(b);
+        return base64(b, res.headers.get('content-type') ?? 'image/png');
     };
     let req = 0, sprite: Sprite | null = null;
     const pictures: SVGScene['pictures'] = new Map(), views: SVGScene['views'] = new Map();
@@ -722,11 +784,18 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         if (v) for (const id of dz ? cover(source, src.minzoom, src.maxzoom, src.tileSize) : ideal) if (!outside(src, id.z, id.x, id.y)) { const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1); if (!url.startsWith(PM_PREFIX)) urls.push(url); }
         const rasters = new Map<string, Promise<TileImage | ElevationTile | string | 0 | false | null | undefined>>();
         let extra = 0;
+        // (The bytes of the raster tiles whose header allows alpha, for the image of the view below.)
+        const tileBytes = new Map<TileImage, Uint8Array>();
         // An elevation tile of the source of 3D terrain that fails has its warning E3212 and is missing here.
         const rasterTile = async (url: string) => {
             if (src.type === 'raster-dem') return ground ? demTile(url, src.encoding!).catch(() => null) : demTile(url, src.encoding!);
             const pm = url.startsWith(PM_PREFIX) && await fetchTile(url, request('tile', true), undefined, undefined, undefined, undefined, builder.pm);
-            return pm === false ? o.inlineImages ? await dataURI('tile', url, true) : url : pm?.length && base64(pm, imageType(pm));
+            let bytes: Uint8Array | undefined;
+            const href = pm === false ? o.inlineImages ? await dataURI('tile', url, true, b => bytes = b) : url : pm?.length && base64(bytes = pm, imageType(pm));
+            if (!href || !bytes || !alphaOf(bytes)) return href;
+            const t: TileImage = {href, alpha: true};
+            tileBytes.set(t, bytes);
+            return t;
         };
         await Promise.all(ideal.filter((id, i) => ideal.findIndex(o => o.key === id.key) === i && !outside(src, id.z, id.x, id.y)).map(async id => {
             const url = tileURL(src, id.z, id.x, id.y, o.highDensity ? 2 : 1);
@@ -751,6 +820,28 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
             loaded.set(id.key, await builder.loadIR({id: req++, source, url, at: [id.z, id.x, id.y], z: id.z, overscaled: (id.z >= maxzoom || dz < 0) && Math.floor(tr.zoom), maxZoom: v ? tr.maxZoom : undefined}));
         }));
         const list = renderItems(tr, ideal, k => loaded.get(k));
+        // A raster tile reaches a pixel under its neighbors, and in a turned or tilted view, on 3D terrain and on the globe its
+        // cells are triangles whose clips overlap: a tile with alpha drew those parts twice, as dark lines (#3633, #3578). Its
+        // tiles meet edge to edge in a flat view (svg.ts). Elsewhere the server draws the tiles into one image of the view, as
+        // for a hillshade (#3637), when each tile decodes; a tile that does not leaves the layer to the SVG.
+        const warp = src.type === 'raster' && (tr.pitch || tr.heightAt || tr.globeness || list.some(it => it.matrix[1] || it.matrix[2]));
+        // (Most PNG tiles are RGBA without a pixel of alpha: the first tile whose header allows alpha is decoded, and when it has
+        // none, the layer is drawn as opaque. Decoding each tile took twice the time of the render; #3727.)
+        const first = warp ? list.find(it => (it.tile as TileImage).alpha) : undefined;
+        const decode = async (t: TileImage) => builder.decodeImage!(tileBytes.get(t) ?? Uint8Array.from(atob(t.href.slice(t.href.indexOf(',') + 1)), c => c.charCodeAt(0)));
+        const one = first && await Promise.resolve(decode(first.tile as TileImage)).catch(() => undefined);
+        if (first && !(one && one.data.some((v, i) => (i & 3) === 3 && v < 255))) for (const it of list) delete (it.tile as TileImage).alpha;
+        else if (first) {
+            const k = o.highDensity ? 2 : 1, w = Math.round(tr.width * k), h = Math.round(tr.height * k), seen = warpParts(tr, list, w, h), [x0, y0, x1, y1] = seen.rect;
+            const decoded = await Promise.all(list.map(it => it.tile === first.tile ? one! : decode(it.tile as TileImage))).catch(() => undefined);
+            if (decoded) for (const nearest of [false, true]) {
+                const on = layers.filter(l => l.source === source && l.type === 'raster' && ((l.p.resampling?.eval(tr.zoom) ?? l.p.rasterResampling?.eval(tr.zoom)) === 'nearest') === nearest);
+                if (!on.length || x1 <= x0) continue;
+                const px = warpView(tr, list.map((it, n) => ({...it, tile: {...decoded[n], data: decoded[n].data as Uint8Array, cover: [0, 0, 1, 1] as [number, number, number, number]}})), list, w, seen.rect, nearest);
+                const view = {href: base64(await encodePNG(x1 - x0, y1 - y0, px), 'image/png'), rect: [x0 / k, y0 / k, (x1 - x0) / k, (y1 - y0) / k]};
+                for (const L of on) views.set(L.id, view);
+            }
+        }
         // Each `hillshade` layer has its own images, shaded with its paint properties: its tiles are under its id.
         for (const L of src.type === 'raster-dem' ? shades : []) {
             const parts = new Map<object, number[]>(), shown: typeof list = [];
@@ -942,8 +1033,10 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     // of more than 90° is not joined (`joinLines` has that rule), because `simplify` drops the tip where a line turns back,
     // and a dashed line is not joined. The line layers of one source, source layer and filter draw the same lines, and two
     // of them share one path where their lines look the same, so each joins as the strictest of them. Filters that differ
-    // only in form are one filter here (`filterForm`, #3680).
-    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], filterForm(l.filter), filterForm(l.metadata?.['map-jr:and-filter'])])])), strictest = new Map<string, number>();
+    // only in form are one filter here (`filterForm`, #3680). Two layers that draw with another step of `precision` share no path,
+    // so each joins as it allows (#3711). The step of the scene is that of `svgParts`.
+    const step = o.precision ?? (root?.precision as number | undefined) ?? (firstView ? 1 : tr.pitch > 0 || tr.heightAt || tr.globeness > 0 ? 0.5 : 0.25);
+    const lineGroup = new Map(style.layers.filter(l => l.type === 'line').map(l => [l.id, JSON.stringify([l.source, l['source-layer'], filterForm(l.filter), filterForm(l.metadata?.['map-jr:and-filter']), (l.metadata?.[SSR_KEY] as SSROverrides | undefined)?.precision ?? step])])), strictest = new Map<string, number>();
     for (const {id, p, visible, minzoom, maxzoom} of layers) {
         const k = lineGroup.get(id), z = tr.zoom;
         // (Only the layers that this render draws: a dashed layer that is hidden or out of its zooms stops no joins.)
@@ -954,7 +1047,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
     }
     const parts = svgParts({
         tr, layers, items, pictures, views, labels, sky: style.sky as Record<string, unknown> | undefined, light: style.light, sprite, images, fontFamily: o.fontFamily ?? DEFAULT_FONT, label: o.label,
-        rootAttrs, firstView, precision: o.precision ?? (firstView ? 1 : undefined),
+        rootAttrs, firstView, precision: step,
         joins: new Map([...lineGroup].map(([id, k]) => [id, strictest.get(k) ?? 2])),
         // Once for each layer and render: a server renders other styles in other calls, so no list of layers is kept between calls (#2434).
         skipped: (layerId, kind) => warn(`[map-jr-gl] E2434 server render: the layer "${layerId}" is not drawn, because the server render does not draw ${kind}. The map draws it in the browser. To leave it out of the server render without this warning, set overrides: {"${layerId}": {hidden: true}}.`),
@@ -967,7 +1060,7 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         for (const [ext, type] of [['.json', 'SpriteJSON'], ['.png', 'SpriteImage']] as const) resources.push({url: url + (pixelRatio > 1 ? '@2x' : '') + ext, type, pixelRatio});
     }
     // (The credits are those of `getAttributions` of the map: only the sources that a visible layer uses at this zoom, so that they do not change when the map takes over.)
-    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing}};
+    return {svg: joinSVG(parts), parts, fonts: [...(style.fonts ?? []), ...fontFaces(o.fonts)], tiles: urls, resources, attribution: [...new Set(Object.entries(style.sources).filter(([id]) => layers.some(l => l.source === id && l.visible && tr.zoom >= l.minzoom && tr.zoom < l.maxzoom)).map(([, s]) => s.attribution?.trim()).filter((a): a is string => !!a))], view: {lat: tr.lat, zoom: tr.zoom, bearing: tr.bearing, pitch: tr.pitch, roll: tr.roll}};
 }
 
 /**

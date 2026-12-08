@@ -62,7 +62,7 @@ function pathData(b: Batch, f: number, close: boolean, box: number[], u: number,
 function ringPath(pts: number[], close: boolean, box: number[], u: number, minSize: number, tol: number, cap?: Cap, P?: (pts: number[], close: boolean) => number[][]): string {
     if (!P) return ringData(pts, 0, pts.length, u, close, box, minSize, tol, cap);
     let d = '';
-    for (const q of P(pts, close)) d += ringData(q, 0, q.length, u, close, box, minSize, tol, cap);
+    for (const q of P(pts, close)) d += ringData(q, 0, q.length, u, close, box, minSize, tol, cap, false);
     return d;
 }
 
@@ -70,13 +70,21 @@ function ringPath(pts: number[], close: boolean, box: number[], u: number, minSi
 let nx = new Int32Array(0), pv = nx, hv = nx, ar = new Float64Array(0), hk = ar;
 
 /** The path data of the points `q[from..to)` (`x, y` pairs) times `scale`, in path units, as `pathData` describes it. */
-function ringData(q: ArrayLike<number>, from: number, to: number, scale: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap): string {
+function ringData(q: ArrayLike<number>, from: number, to: number, scale: number, close: boolean, box: number[], minSize: number, tol: number, cap?: Cap, clip = true): string {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = from; i < to; i += 2) {
         const x = q[i] * scale, y = q[i + 1] * scale;
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
     if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3] || x1 - x0 < minSize && y1 - y0 < minSize) return '';
+    // In a flat view (`clip`), a closed ring that reaches past the viewport (with its margin) is clipped to it, so that the points off screen add no
+    // bytes: a tile of a lower zoom (`tileZoomOffset`) covers many times the view (#3716). The edges along the box are off screen.
+    if (clip && close && (x0 < box[0] || y0 < box[1] || x1 > box[2] || y1 > box[3])) {
+        const pts: number[] = [];
+        for (let i = from; i < to; i++) pts.push(q[i]);
+        const c = clipBox(pts, box[0] / scale, box[2] / scale, box[1] / scale, box[3] / scale);
+        return c.length ? ringData(c, 0, c.length, scale, close, [-Infinity, -Infinity, Infinity, Infinity], 0, tol, cap) : '';
+    }
     // The method of Visvalingam (#3636): the vertex whose triangle with its neighbors has the smallest area goes, again and again,
     // while that area is under (tol / 2)² (with a `tol` of 0 or less, none goes). A spike or a zigzag is a thin triangle, so it goes before a corner of the outline. The
     // first and the last point stay. `N` links the vertices that are left, and a heap orders them by `A`, twice the area in the
@@ -551,9 +559,9 @@ export function renderSVG(s: SVGScene): string { return joinSVG(svgParts(s)); }
  */
 export function svgParts(s: SVGScene): SVGParts {
     const {tr} = s, zoom = tr.zoom, tilt = tr.pitch > 0 || !!tr.heightAt || tr.globeness > 0, H = tr.globeness ? horizonOf(tr) : undefined;
-    // The paths of fills and lines have `R` path units for each pixel (#3668). A path unit is `1 / unit(it)` tile units in a flat
-    // view, and in a tilted one `1 / T` of the units of `cut`.
-    const R = 1 / (s.precision ?? (tilt ? 0.5 : 0.25)), T = R / Q, unit = (it: RenderItem<TileIR | TileImage>) => tilt ? T : it.scale * R;
+    // The paths of fills and lines have `R` path units for each pixel (#3668), and those of a layer with a `precision` of its own
+    // `1 / precision` (#3711). A path unit is `1 / unit(it, r)` tile units in a flat view, and in a tilted one `Q / r` of the units of `cut`.
+    const R = 1 / (s.precision ?? (tilt ? 0.5 : 0.25)), unit = (it: RenderItem<TileIR | TileImage>, r = R) => tilt ? r / Q : it.scale * r;
     const defs: string[] = [], body: string[] = [];
     const tiers = new Set<number>();
     // Whether the screen points `q` (the corners of a cell, with the distance from the camera) are all behind the near plane, or all
@@ -583,28 +591,41 @@ export function svgParts(s: SVGScene): SVGParts {
     const clipIds = new Map<RenderItem<TileIR | TileImage>, string>();
     // With 3D terrain, what the ground of the view covers (see `hider`).
     const hide = hider(tr);
+    // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
+    // globe it is also the part in front of the horizon, which can be more than one ring. The clip of a tile of vectors is
+    // in the path units of its fills and lines, and that of an image in those of the image.)
+    const clipDef = (it: RenderItem<TileIR | TileImage>, id: string, u: number, k: number, pad: number) => {
+        const [x0, y0, x1, y1] = it.clip, q = tilt ? cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(r => 'M' + r.map(v => Math.round(v * u)).join(' ') + 'z').join('') : '';
+        return `<clipPath id="${id}">${tilt ? `<path d="${q}"/>` : `<rect x="${+(x0 * k).toFixed(3)}" y="${+(y0 * k).toFixed(3)}" width="${+((x1 - x0) * k + pad).toFixed(3)}" height="${+((y1 - y0) * k + pad).toFixed(3)}"/>`}</clipPath>`;
+    };
     for (const [key, list] of s.items) {
+        // (A source whose raster layers each have an image of the view needs no clips; #3633.)
+        if (s.views?.size && s.layers.every(L => L.source !== key || s.views!.has(L.id))) continue;
         for (const it of list) {
-            const id = 'c' + clipIds.size, [x0, y0, x1, y1] = it.clip, image = 'href' in it.tile, pad = image && !key.startsWith(HILLSHADE) ? padOf(it.matrix) : 0;
+            const id = 'c' + clipIds.size, image = 'href' in it.tile, u = image ? 1 : unit(it);
             clipIds.set(it, id);
-            // (In a tilted view the clip is the part of the tile in front of the near plane, on the screen in path units. On the
-            // globe it is also the part in front of the horizon, which can be more than one ring. The clip of a tile of vectors is
-            // in the path units of its fills and lines, and that of an image in those of the image.)
-            const u = image ? 1 : unit(it), k = image ? 1 / Q : u;
-            const q = tilt ? cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(r => 'M' + r.map(v => Math.round(v * u)).join(' ') + 'z').join('') : '';
-            defs.push(`<clipPath id="${id}">${tilt ? `<path d="${q}"/>` : `<rect x="${+(x0 * k).toFixed(3)}" y="${+(y0 * k).toFixed(3)}" width="${+((x1 - x0) * k + pad).toFixed(3)}" height="${+((y1 - y0) * k + pad).toFixed(3)}"/>`}</clipPath>`);
+            defs.push(clipDef(it, id, u, image ? 1 / Q : u, image && !key.startsWith(HILLSHADE) && !(it.tile as TileImage).alpha ? padOf(it.matrix) : 0));
         }
     }
+    // The clip of a tile in the path units of a layer whose step `1 / r` is not that of the scene (#3711).
+    const stepIds = new Map<string, string>();
+    const clipOf = (it: RenderItem<TileIR | TileImage>, r: number) => {
+        const c = clipIds.get(it)!, k = c + ' ' + r;
+        if (r === R) return c;
+        let id = stepIds.get(k);
+        if (!id) { stepIds.set(k, id = c + 's' + stepIds.size); defs.push(clipDef(it, id, unit(it, r), unit(it, r), 0)); }
+        return id;
+    };
     // The clip of a tile that reaches one pixel past the tile, for a layer whose paths are opaque in a group with the
     // opacity of the layer (see `wide` below): past its right and bottom edge, or in a tilted view past each edge.
-    const wideIds = new Map<RenderItem<TileIR | TileImage>, string>();
-    const wideClip = (it: RenderItem<TileIR | TileImage>) => {
-        let id = wideIds.get(it);
-        if (id) return id;
-        wideIds.set(it, id = 'w' + clipIds.get(it)!.slice(1));
-        // (In the path units of the fills and lines of the tile, `R` for each pixel.)
-        const [x0, y0, x1, y1] = it.clip, u = unit(it), f = (v: number) => +v.toFixed(3);
-        defs.push(`<clipPath id="${id}">${tilt ? `<path d="${cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(r => 'M' + grow(r.map(v => v * u), 2 * R).map(Math.round).join(' ') + 'z').join('')}"/>` : `<rect x="${f(x0 * u)}" y="${f(y0 * u)}" width="${f((x1 - x0) * u + R)}" height="${f((y1 - y0) * u + R)}"/>`}</clipPath>`);
+    const wideIds = new Set<string>();
+    const wideClip = (it: RenderItem<TileIR | TileImage>, r: number) => {
+        const id = 'w' + clipOf(it, r).slice(1);
+        if (wideIds.has(id)) return id;
+        wideIds.add(id);
+        // (In the path units of the fills and lines of the layer, `r` for each pixel.)
+        const [x0, y0, x1, y1] = it.clip, u = unit(it, r), f = (v: number) => +v.toFixed(3);
+        defs.push(`<clipPath id="${id}">${tilt ? `<path d="${cut(tr, it.id, [x0, y0, x1, y0, x1, y1, x0, y1], true).map(q => 'M' + grow(q.map(v => v * u), 2 * r).map(Math.round).join(' ') + 'z').join('')}"/>` : `<rect x="${f(x0 * u)}" y="${f(y0 * u)}" width="${f((x1 - x0) * u + r)}" height="${f((y1 - y0) * u + r)}"/>`}</clipPath>`);
         return id;
     };
 
@@ -873,6 +894,8 @@ export function svgParts(s: SVGScene): SVGParts {
     // of opacity 1 (a small integer) and then one of 0.5 made the compiled code leave at the first 0.5 (#3402).
     const op = [.5];
     for (const L of s.layers) {
+        // (The path units of the fills and lines of the layer for each pixel: its own `precision`, else that of the scene; #3711.)
+        const r = L.ssr?.precision ? 1 / L.ssr.precision : R;
         marks.push([L.id, body.length]);
         if (L.type === 'symbol') { symbols(byLayer.get(L.id) ?? [], L); byLayer.delete(L.id); continue; }
         if (!L.visible || zoom < L.minzoom || zoom >= L.maxzoom) continue;
@@ -920,8 +943,9 @@ export function svgParts(s: SVGScene): SVGParts {
             if (lo <= 0) continue;
             marks[marks.length - 1][2] = alpha('opacity', lo) + (BLENDS.has(lb) ? ` style="mix-blend-mode:${lb}"` : '');
         }
-        const view = s.views?.get(L.id);
-        if (view) { const [x, y, w, h] = view.rect; body.push(`<image href="${escapeXML(view.href)}" width="${num(w)}" height="${num(h)}" x="${num(x)}" y="${num(y)}" preserveAspectRatio="none"/>`); continue; }
+        // (The image of the view of a hillshade, or of a raster layer with alpha, which is in the group of its color matrix.)
+        const view = s.views?.get(L.id), viewed = view && `<image href="${escapeXML(view.href)}" width="${num(view.rect[2])}" height="${num(view.rect[3])}" x="${num(view.rect[0])}" y="${num(view.rect[1])}" preserveAspectRatio="none"/>`;
+        if (viewed && L.type !== 'raster') { body.push(viewed); continue; }
         const pixelated = image && (p.resampling.eval(zoom) ?? p.rasterResampling?.eval(zoom)) === 'nearest' ? ' style="image-rendering:pixelated"' : '';
         // `raster-hue-rotate`, `-saturation`, `-contrast` and `-brightness-min`/`-max` are one color matrix, composed in the order of the
         // map's shader (hue, saturation, contrast, brightness). One filter for each look, shared by the layers that have it. It is on one
@@ -943,6 +967,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 tintAt = body.push(`<g${tint}>`);
             }
         }
+        if (viewed) { body.push(viewed); if (tintAt >= 0) body.push('</g>'); continue; }
         // With 3D terrain and on the globe: the triangles of the raster tiles of the layer with their distance from the camera, drawn after the tiles from the farthest.
         const ground: [number, string][] = [];
         // A cell of a raster on 3D terrain or the globe (`a`, `b`, `c`, `d`: its corners on the screen in the order of the corners of
@@ -960,6 +985,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 const t = [px - ox, py - oy, qx - ox, qy - oy, ox, oy];
                 // (The second triangle maps the unit square from its far corner: (1, 1) is `d`.)
                 if (k) { t[0] = -t[0]; t[1] = -t[1]; t[2] = -t[2]; t[3] = -t[3]; t[4] = ox - t[0] - t[2]; t[5] = oy - t[1] - t[3]; }
+                tiers.add(0);
                 ground.push([o[2] + p[2] + q[2], `<g transform="matrix(${t.map(v => +v.toFixed(1)).join(' ')})" clip-path="url(#t${k})">${put}</g>`]);
             }
         };
@@ -967,13 +993,26 @@ export function svgParts(s: SVGScene): SVGParts {
         if (typeof pic === 'string') s.skipped?.(L.id, pic);
         else if (pic?.g) {
             const [x, y, ux, uy, vx, vy] = pic.g, det = ux * vy - uy * vx, all = pic.tiles;
-            tiers.add(0);
             if (!all) {
                 // An image source on the globe is drawn in cells of at most 1/16 of the world on a side, as a raster tile is (#3365).
                 const nx = Math.min(64, Math.ceil(Math.hypot(ux, uy) * 16)) || 1, ny = Math.min(64, Math.ceil(Math.hypot(vx, vy) * 16)) || 1, id = 'r' + defs.length;
                 defs.push(`<image id="${id}" href="${escapeXML(pic.href)}" width="${nx}" height="${ny}" preserveAspectRatio="none"${pixelated}/>`);
                 const at = (i: number, j: number) => onGlobe(tr, {z: 0, x: 0, y: 0, w: 0} as TileID, (x + ux * i / nx + vx * j / ny) * EXTENT, (y + uy * i / nx + vy * j / ny) * EXTENT, H);
-                for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) cell(at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), `<use href="#${id}" x="${-i}" y="${-j}"/>`);
+                // A cell that reaches past the near plane, or whose middle and the middles of its sides are more than `FIT` px from where
+                // its two triangles put them, is cut in four until it fits or is 8 px across or 1/2048 of a cell, at most 1024 times (#3697).
+                // (A part draws the image at the scale `1 / f`, so its place in the image has 5 decimals.)
+                let left = 1024;
+                const part = (i: number, j: number, f: number): void => {
+                    const q = [at(i, j), at(i + f, j), at(i, j + f), at(i + f, j + f)];
+                    if (off(q)) return;
+                    const big = f > 1 / 2048 && left > 0 && Math.max(Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]), Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) >= 8;
+                    if (big && (Math.min(...q.map(e => e[2])) < near || [[0.5, 0], [0, 0.5], [0.5, 0.5], [1, 0.5], [0.5, 1]].some(([a, b]) => {
+                        const e = at(i + a * f, j + b * f), [o, x, y, g, h] = a + b <= 1 ? [q[0], q[1], q[2], a, b] : [q[3], q[2], q[1], 1 - a, 1 - b];
+                        return e[2] >= near && Math.hypot(o[0] + (x[0] - o[0]) * g + (y[0] - o[0]) * h - e[0], o[1] + (x[1] - o[1]) * g + (y[1] - o[1]) * h - e[1]) > FIT;
+                    })) && left--) for (let k = 0; k < 4; k++) part(i + (k & 1) * f / 2, j + (k >> 1) * f / 2, f / 2);
+                    else cell(q[0], q[1], q[2], q[3], `<use href="#${id}"${f < 1 ? ` transform="scale(${1 / f})"` : ''} x="${+(-i).toFixed(5)}" y="${+(-j).toFixed(5)}"/>`);
+                };
+                for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) part(i, j, 1);
             } else {
                 // On 3D terrain and with pitch the image is drawn as a raster source of 512 px would be (#3608): each tile of the view
                 // (`tiles`, less detailed far from the camera) has 8 by 8 cells, as a raster tile on 3D terrain, and each cell that
@@ -1005,8 +1044,8 @@ export function svgParts(s: SVGScene): SVGParts {
             if ('href' in it.tile) {
                 if (image) {
                     // (A raster tile reaches a pixel under its neighbors, so that no hairline shows between them. The images of a hillshade
-                    // have alpha, which would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
-                    const pad = L.type === 'raster' ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
+                    // and a raster tile with alpha (#3633) would be drawn twice along that pixel as a dark line, so they meet edge to edge.)
+                    const pad = L.type === 'raster' && !it.tile.alpha ? padOf(it.matrix) : 0, id = 'r' + defs.length, href = escapeXML(it.tile.href), [ox, oy, cx, cy] = it.tile.cover ?? [0, 0, 1, 1];
                     // The image in the unit `u` by `v` for a tile (the pixels of the path, or with 3D terrain and on the globe a cell, see below).
                     // (`px`, `py`: how far the image reaches past the right and the bottom edge of the tile, `pad` but in a tilted view, see below.)
                     // (`lx`, `ly`: how far it reaches past the left and the top edge, 0 but in a tilted view.)
@@ -1073,7 +1112,7 @@ export function svgParts(s: SVGScene): SVGParts {
                         return deep || d > 1 && s === Infinity ? 0 : (d > 1 ? 0.3 : 1) * (s === Infinity ? pad : Math.min(u / 4, u / 8 / s));
                     });
                     // (On 3D terrain the image in <defs> has the unit of a cell, see below.)
-                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num) : img(px, py, lx, ly));
+                    defs.push(tri ? image(EXTENT / w, EXTENT / h, num, px, py) : img(px, py, lx, ly));
                     const zooms = tr.heightAt && !H ? sideZooms(s.items.get(key)!, it.id) : [];
                     let cells = '';
                     if (!tri) {
@@ -1128,11 +1167,27 @@ export function svgParts(s: SVGScene): SVGParts {
                         }
                     } else {
                         // A cell `f` of the size of a cell of the grid, at `u`, `v` (tile units). (A part of a cell has the image at the scale `1 / f`.)
+                        // A cell of a `deep` tile on 3D terrain is also cut in four until the middle of each side and of the cell is within
+                        // `FIT` px of where its two triangles put it, or it is 8 px across or `fine`, at most 1024 times for a tile (`left`): a cell of
+                        // 1/8 of such a tile spans screens, and one affine map for it put the image tens of px from its place (#3694).
+                        const at = (x: number, y: number) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y));
+                        const bent = (u: number, v: number, f: number, q: number[][]) => {
+                            if (H || !deep || left <= 0 || Math.max(Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]), Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) < 8) return false;
+                            return [[0.5, 0], [0, 0.5], [0.5, 0.5], [1, 0.5], [0.5, 1]].some(([s, t]) => {
+                                const e = at(u + s * w * f, v + t * h * f), [o, x, y, a, b] = s + t <= 1 ? [q[0], q[1], q[2], s, t] : [q[3], q[2], q[1], 1 - s, 1 - t];
+                                return Math.hypot(o[0] + (x[0] - o[0]) * a + (y[0] - o[0]) * b - e[0], o[1] + (x[1] - o[1]) * a + (y[1] - o[1]) * b - e[1]) > FIT;
+                            });
+                        };
+                        let left = 1024;
                         const part = (u: number, v: number, f: number): void => {
-                            const q = [[u, v], [u + w * f, v], [u, v + h * f], [u + w * f, v + h * f]].map(([x, y]) => H ? onGlobe(tr, it.id, x, y, H) : tr.projectTile(it.id, x, y, tr.heightAt && edgeHeight(tr, it.id, zooms, x, y)));
+                            // (A part draws the image at the scale `1 / f`, so its place in the image has 5 decimals instead of 2: a step of 1/100
+                            // of a cell was 5 px on the screen at 16 times the scale of the tile.)
+                            const g = (n: number) => f < 1 ? String(+n.toFixed(5)) : num(n);
+                            const q = [[u, v], [u + w * f, v], [u, v + h * f], [u + w * f, v + h * f]].map(([x, y]) => at(x, y));
                             if (f < 1 && off(q)) return;
-                            if (f > fine && Math.min(...q.map(e => e[2])) < near) for (let k = 0; k < 4; k++) part(u + (k & 1) * w * f / 2, v + (k >> 1) * h * f / 2, f / 2);
-                            else cell(q[0], q[1], q[2], q[3], `<use href="#${id}"${f < 1 ? ` transform="scale(${1 / f})"` : ''} x="${num(-u / w)}" y="${num(-v / h)}"/>`);
+                            const close = Math.min(...q.map(e => e[2])) < near;
+                            if (f > fine && (close || bent(u, v, f, q) && left--)) for (let k = 0; k < 4; k++) part(u + (k & 1) * w * f / 2, v + (k >> 1) * h * f / 2, f / 2);
+                            else cell(q[0], q[1], q[2], q[3], `<use href="#${id}"${f < 1 ? ` transform="scale(${1 / f})"` : ''} x="${g(-u / w)}" y="${g(-v / h)}"/>`);
                         };
                         for (let i = 0; i < N * N; i++) part(x0 + i % N * w, y0 + Math.floor(i / N) * h, 1);
                     }
@@ -1203,7 +1258,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 const fill = b.type === 'fill';
                 // A batch of a pattern fills its features with the image (`patternOf`), which ignores the color, at the opacity of each
                 // feature. A batch whose image is missing draws nothing, as in the map.
-                const pu = unit(it), pf = patterned ? patternOf(b.pat ?? p.pattern.eval(zoom), it.id, tilt ? (x, y) => tr.projectTile(it.id, x, y).slice(0, 2).map(v => v * R) : (x, y) => [x * pu, y * pu], L.type === 'fill' ? uniform ?? undefined : undefined) : '';
+                const pu = unit(it, r), pf = patterned ? patternOf(b.pat ?? p.pattern.eval(zoom), it.id, tilt ? (x, y) => tr.projectTile(it.id, x, y).slice(0, 2).map(v => v * r) : (x, y) => [x * pu, y * pu], L.type === 'fill' ? uniform ?? undefined : undefined) : '';
                 if (patterned && !pf) continue;
                 const gap = fill || p.gap.dd ? 0 : p.gap.eval(zoom), dash = fill ? null : b.dash ? (b.dash.length ? b.dash : null) : p.dash.eval(zoom) as number[] | null;
                 const oc = fill && p.outline ? p.outline.eval(zoom) as RGBA : null;
@@ -1216,14 +1271,14 @@ export function svgParts(s: SVGScene): SVGParts {
                 // `line-gap-width` for each feature (#3190): `Batch.feat` has it after the blur, and its change to the next zoom after the offset and blur.
                 const fm = b.featMask ?? 0, fk = [1, 2, 4, 8, 16].filter(k => fm & k).length, gi = fm & 2 ? fm & 1 : -1, gd = fm & 16 ? [1, 2, 4, 8].filter(k => fm & k).length : -1, tg = gd >= 0 ? paintT(p.gap, tz, zoom) : 0;
                 const gapOf = (f: number) => gap + (gi >= 0 ? Math.max(0, b.feat![f * fk + gi] + (gd >= 0 ? b.feat![f * fk + gd] * tg : 0)) : 0);
-                // The viewport in path units (plus a margin for stroke widths), to skip what is off screen. A path unit is 1 / R pixel
+                // The viewport in path units (plus a margin for stroke widths), to skip what is off screen. A path unit is 1 / r pixel
                 // on the screen: in a flat view `1 / pu` units of this tile.
-                const [a, bb, c, dd, e, ff] = it.matrix, det = a * dd - bb * c, unitsPerPx = R, pad = 24 * unitsPerPx;
+                const [a, bb, c, dd, e, ff] = it.matrix, det = a * dd - bb * c, unitsPerPx = r, pad = 24 * unitsPerPx;
                 // (A loop, not `map` and a spread: in optimized code `map` gives an array that V8 counts as holey, and `svgParts`
                 // left its optimized code when it met the packed array of the interpreter, #3372. The same for `pat` and `m` below.)
                 const box = [Infinity, Infinity, -Infinity, -Infinity];
                 for (const [x, y] of [[0, 0], [tr.width, 0], [0, tr.height], [tr.width, tr.height]]) {
-                    const u = tilt ? x * R : (dd * (x - e) - c * (y - ff)) / det * pu, v = tilt ? y * R : (-bb * (x - e) + a * (y - ff)) / det * pu;
+                    const u = tilt ? x * r : (dd * (x - e) - c * (y - ff)) / det * pu, v = tilt ? y * r : (-bb * (x - e) + a * (y - ff)) / det * pu;
                     box[0] = Math.min(box[0], u); box[1] = Math.min(box[1], v); box[2] = Math.max(box[2], u); box[3] = Math.max(box[3], v);
                 }
                 box[0] -= pad; box[1] -= pad; box[2] += pad; box[3] += pad;
@@ -1350,7 +1405,7 @@ export function svgParts(s: SVGScene): SVGParts {
                 // (A look whose lines are all off the screen or under `minSize` writes nothing, as without the joins.)
                 for (const [key, j] of joins) { const d = groups.get(key)! + pathData({...b, geom: joinLines(b.geom, j, cos => cos >= turn)}, 0, false, box, pu, minSize, tol, undefined, 0, P); if (d) groups.set(key, d); else groups.delete(key); }
                 if (!groups.size && !gp.length) continue;
-                const m = tilt ? [1 / R, 0, 0, 1 / R, 0, 0] : [+(a / pu).toFixed(6), +(bb / pu).toFixed(6), +(c / pu).toFixed(6), +(dd / pu).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
+                const m = tilt ? [1 / r, 0, 0, 1 / r, 0, 0] : [+(a / pu).toFixed(6), +(bb / pu).toFixed(6), +(c / pu).toFixed(6), +(dd / pu).toFixed(6), +e.toFixed(2), +ff.toFixed(2)];
                 // fill-translate and line-translate move the group (and its clip) by pixels of the screen.
                 const mv = screenTranslate(p.translate.eval(zoom), p.translateAnchor.eval(zoom), tr.bearing);
                 m[4] = +(m[4] + mv[0]).toFixed(2); m[5] = +(m[5] + mv[1]).toFixed(2);
@@ -1364,7 +1419,7 @@ export function svgParts(s: SVGScene): SVGParts {
                     body.push(`<g filter="url(#${blurId})">`);
                 }
                 tiles.push([body.length, it]);
-                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipIds.get(it)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
+                body.push(`<g transform="matrix(${m.join(' ')})" clip-path="url(#${clipOf(it, r)})"${fill ? '' : ` fill="none"${b.caps || gp.length ? '' : linecap(b.cap, dash)}${b.join === 'round' || b.join === 'bevel' ? ` stroke-linejoin="${b.join}"` : ` stroke-miterlimit="${num(+(b.miterLimit ?? 2) || 2)}"`}`}${gp.length ? alpha('opacity', opacity) : ''}>`, ...gp);
                 for (let [attrs, d] of groups) if (attrs[0] == '\0') body.push(d); else if (d && !fill) {
                     attrs = attrs.replace(/ data-gap="([^"]*)"/, (_, g) => { // (A mask does not honor non-scaling-stroke in Chromium, so its width is in path units.)
                         const id = 'm' + masks++, x = box[0], y = box[1], mw = box[2] - x, mh = box[3] - y;
@@ -1381,7 +1436,7 @@ export function svgParts(s: SVGScene): SVGParts {
         if (ground.length) body.push(ground.sort((a, b) => b[0] - a[0]).map(g => g[1]).join(''));
         if (wide != null && lineKeys.size < 2 && (L.type === 'fill' || L.type === 'line' || L.type === 'fill-extrusion')) {
             const at = alpha(L.type === 'line' ? 'stroke-opacity' : 'fill-opacity', +wide), mark = marks[marks.length - 1];
-            for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipIds.get(it)})`, `url(#${wideClip(it)})`);
+            for (const [i, it] of tiles) body[i] = body[i].replace(`url(#${clipOf(it, r)})`, `url(#${wideClip(it, r)})`);
             if (at) {
                 // (And the opacity of the groups of translucent lines in pieces, which start with it.)
                 for (let i = wideAt; i < body.length; i++) body[i] = body[i].replace(at, '').replace('<g' + alpha('opacity', +wide), '<g');
@@ -1397,8 +1452,7 @@ export function svgParts(s: SVGScene): SVGParts {
         if (tintAt >= 0) { if (body.length > tintAt) body.push('</g>'); else body.pop(); }
     }
     // The clips of the two triangles of a cell on 3D terrain (see above), 0.03 of the cell larger on their long side.
-    // A raster of a tilted view also has clips that reach farther past a small cell (`EDGES`).
-    if (tr.heightAt || H) tiers.add(0);
+    // A raster of a tilted view also has clips that reach farther past a small cell (`EDGES`). Only the clips that a cell uses are written (#3672).
     for (const k of tiers) {
         const e = EDGES[k], n = k || '';
         defs.push(`<clipPath id="t0${n}"><path d="M${num(-e)} ${num(-e)}H${num(1 + 2 * e)}L${num(-e)} ${num(1 + 2 * e)}z"/></clipPath>`, `<clipPath id="t1${n}"><path d="M${num(1 + e)} ${num(1 + e)}H${num(-2 * e)}L${num(1 + e)} ${num(-2 * e)}z"/></clipPath>`);
