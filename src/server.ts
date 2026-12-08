@@ -25,7 +25,7 @@ import {styleImages, STYLE_IMAGES} from './style/style-images.ts';
 import type {ImageDecoder} from './tiles/exact-pixels.ts';
 import {httpError, requestError} from './tiles/requests.ts';
 import {PM_PREFIX, fetchTile} from './tiles/tile-fetch.ts';
-import {decodeImage, decodePNG, decodeWebPLossless} from './server/webp.ts';
+import {decodeImage, decodePNG, decodeWebPLossless, pngTranslucent} from './server/webp.ts';
 export {decodePNG, decodeWebPLossless, type ImageDecoder};
 // The server has no canvas to ask for the value of a color name: it takes the table (#72).
 useColorNames(NAMED);
@@ -830,12 +830,17 @@ async function renderView(o: RenderOptions, rootAttrs = 'data-map-jr-ssr="" styl
         // A tile that does not decode leaves the layer to the SVG, with the lines of #3731 where its tiles overlap: `decodeImage` reads it.)
         const decode = async (t: TileImage) => builder.decodeImage!(tileBytes.get(t) ?? Uint8Array.from(atob(t.href.slice(t.href.indexOf(',') + 1)), c => c.charCodeAt(0)));
         const decoded = new Map<TileImage, Awaited<ReturnType<typeof decode>>>();
-        let translucent = false;
-        if (warp) for (const t of new Set(list.map(it => it.tile as TileImage).filter(t => t.alpha))) {
+        const candidates = warp ? [...new Set(list.map(it => it.tile as TileImage).filter(t => t.alpha))] : [];
+        // (An RGBA PNG is scanned for its alpha channel only, which is a quarter of the work of a decode, and the scans run together.
+        // One that gives no answer (another kind of image, or a `decodeImage` of the caller) is decoded below.)
+        const scans = await Promise.all(candidates.map(t => !o.decodeImage && tileBytes.has(t) ? pngTranslucent(tileBytes.get(t)!).catch(() => undefined) : undefined));
+        let translucent = scans.includes(true);
+        for (const [n, t] of candidates.entries()) {
+            if (translucent || scans[n] === false) continue;
             const px = await Promise.resolve(decode(t)).catch(() => undefined);
             if (!px) break;
             decoded.set(t, px);
-            if (translucent = px.data.some((v, i) => (i & 3) === 3 && v < 255)) break;
+            translucent = px.data.some((v, i) => (i & 3) === 3 && v < 255);
         }
         if (warp && !translucent) for (const it of list) delete (it.tile as TileImage).alpha;
         else if (warp) {
