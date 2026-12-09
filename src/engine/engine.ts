@@ -27,7 +27,7 @@ export interface EngineOptions extends CameraOptions {
     style: ResolvedStyle; width: number; height: number; dpr: number; fontFamily: string; fonts?: FontSource[];
     minZoom?: number; maxZoom?: number; maxPitch?: number; worldCopies?: boolean; antialias?: boolean;
     /** `loadingGrid` of the description (#3945): `true`, `false` or a CSS color. */
-    grid?: boolean | string;
+    grid?: GridSetting;
     /** The page's rules for requests at the start, so that the first tiles follow them too (#355). */
     requests?: RequestRules;
     /** Answers that the page requested before the engine started, by URL (only for an engine on the page's thread). */
@@ -61,7 +61,7 @@ export type Command =
     /** The debug drawing of the compat entry (`showCollisionBoxes` and the others; #3075). */
     | {type: 'debug'; on: Record<string, boolean>}
     /** `loadingGrid` of the description (#3945): `true`, `false` or a CSS color. */
-    | {type: 'grid'; grid?: boolean | string}
+    | {type: 'grid'; grid?: GridSetting}
     /** The time of `setNow` of the compat entry (ms since 1970: `performance.timeOrigin` plus the time of the page), or `null` when the time runs again: the animations of the map follow it (#3141). */
     | {type: 'now'; at: number | null}
     | {type: 'style'; style: ResolvedStyle; reload: boolean; /** A number for each source that changes when the page changes what its tiles are built from. */ versions?: Record<string, number>;
@@ -335,8 +335,15 @@ function changesLabels(gl: GLTile) {
 const failed = (err: any) => err.status == null ? {} : {status: err.status, url: err.url};
 const tileMessage = (source: string, err: Error, m = String(err.message)) => isPartFailure(m) ? m : m.replace(/^(\[map-jr-gl\] )?/, `[map-jr-gl] E2106 The source "${source}": `);
 
-/** The color of the grid of `loadingGrid` for the renderer (see `GLRenderer.grid`): a color that does not parse takes the color from the background. */
-const gridColor = (g?: boolean | string) => typeof g == 'string' ? parseColor(g) ?? true : !!g;
+/**
+ * `loadingGrid` for the renderer (see `GLRenderer.loadGrid`): a color that does not parse takes the color from the
+ * background. An object `{color, cells, width}` sets the cells and the width of the lines too (for the preview of #3945).
+ */
+type GridSetting = boolean | string | {color?: boolean | string; cells?: number; width?: number};
+const setGrid = (r: GLRenderer, g?: GridSetting) => {
+    if (g && typeof g == 'object') { r.gridCells = g.cells ?? 16; r.gridWidth = g.width ?? 1.5; g = g.color ?? true; }
+    r.loadGrid = typeof g == 'string' ? parseColor(g) ?? true : !!g;
+};
 
 export class Engine {
     tr = new Transform();
@@ -487,7 +494,7 @@ export class Engine {
         this.noSkirt = o.noSkirt;
         this.renderer = new GLRenderer(canvas, o.antialias);
         this.renderer.iconOf = this.icon;
-        this.renderer.loadGrid = gridColor(o.grid);
+        setGrid(this.renderer, o.grid);
         (canvas as EventTarget).addEventListener('webglcontextlost', () => { if (!this.lost) { this.lost = true; this.emit({type: 'contextlost'}); } }); // (not when the map itself freed the context)
         this.atlas = new GlyphAtlas(o.fontFamily);
         this.atlas.images = name => this.icon(name);
@@ -1304,7 +1311,7 @@ export class Engine {
                     this.invalidate();
                 }, (err: Error) => this.emit({type: 'error', message: String(err.message)}));
                 break;
-            case 'grid': this.renderer.loadGrid = gridColor(c.grid); this.invalidate(); break;
+            case 'grid': setGrid(this.renderer, c.grid); this.invalidate(); break;
             case 'lod': for (const id of c.sources) if (c.lod.length) this.lod[id] = c.lod; else delete this.lod[id]; this.viewCovers.clear(); this.invalidate(); break;
             case 'refresh':
                 for (const [key, t] of this.tiles) if (!c.source || key.startsWith(c.source + '|')) this.dropTile(key, t);

@@ -352,7 +352,7 @@ export interface MapDescription extends MapSetup {
      */
     renderWorldCopies?: boolean | null;
     /**
-     * Whether the map draws a faint grid on the edges of the tiles where it has no tile to draw yet, nor a tile of another
+     * Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another
      * zoom level that stands in, so that a movement shows while the tiles load. `true` takes the color of the lines from the
      * background of the style (darker on a light background, lighter on a dark one), a CSS color sets it, and `false`
      * turns the grid off. The grid follows the pitch, the globe and 3D terrain, and a style without a source of tiles has none.

@@ -361,7 +361,7 @@ const MapJrComponent = defineComponent({
          */
         renderWorldCopies: {type: Boolean as PropType<boolean | null>, default: undefined},
         /**
-         * Whether the map draws a faint grid on the edges of the tiles where it has no tile to draw yet, so that a movement shows while the tiles load. A CSS color sets the color of the lines, and `false` turns the grid off.
+         * Whether the map draws a faint grid where it has no tile to draw yet, so that a movement shows while the tiles load. A CSS color sets the color of the lines, and `false` turns the grid off.
          * @default true
          */
         loadingGrid: {type: [Boolean, String] as PropType<boolean | string | null>, default: undefined},

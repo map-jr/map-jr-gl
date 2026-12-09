@@ -102,8 +102,8 @@ The controls of the compat entry keep the look of MapLibre GL JS, except that th
 
 ### A grid while tiles load
 
-Where the view has no tile to draw yet, nor a tile of another zoom level that stands in, the map can draw a faint grid on
-the edges of the tiles, so that a movement shows before the tiles arrive. MapLibre GL JS shows the background there.
+Where the view has no tile to draw yet, nor a tile of another zoom level that stands in, the map can draw a faint grid of
+small squares fixed to the ground, so that a movement shows before the tiles arrive. MapLibre GL JS shows the background there.
 The grid is on by default in `@map-jr/map-jr-gl` ([`loadingGrid`](description.md#loadinggrid) of the description) and
 off in `@map-jr/map-jr-gl/maplibre-compat`, where the option `loadingGrid` of `new Map` or `setLoadingGrid(true)` turns it on.
 

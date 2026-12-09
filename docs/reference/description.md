@@ -47,7 +47,7 @@ const map = createMap('map', {
 | `maxPitch` | `number \| null` | `60` | The largest pitch of the map in degrees, at most 180, where a pitch above 90 looks up. |
 | `centerElevation` | `number \| null` | | The height of the map center in meters above sea level, which keeps the camera above the ground at a pitch above 90 when it is high enough. |
 | [`renderWorldCopies`](#renderworldcopies) | `boolean \| null` | `true` | Whether copies of the world are drawn beside it, as in MapLibre GL JS. |
-| [`loadingGrid`](#loadinggrid) | `boolean \| string \| null` | `true` | Whether the map draws a faint grid on the edges of the tiles where it has no tile to draw yet, nor a tile of another zoom level that stands in, so that a movement shows while the tiles load. |
+| [`loadingGrid`](#loadinggrid) | `boolean \| string \| null` | `true` | Whether the map draws a faint grid where it has no tile to draw yet, nor a tile of another zoom level that stands in, so that a movement shows while the tiles load. |
 | [`maxBounds`](#maxbounds) | `Bounds \| null` | | A box that the view cannot leave, as `[[west, south], [east, north]]` or `[west, south, east, north]`. |
 | `cursor` | `string \| null` | | The CSS cursor over the map in place of the default, which is `pointer` over a feature of `interactiveLayers`. |
 | [`cooperativeGestures`](#cooperativegestures) | `boolean \| null` | `false` | Whether the wheel zooms only with Ctrl (⌘ on a Mac) and a touch pans only with two fingers, for a map in a page that scrolls. |
@@ -827,7 +827,7 @@ in MapLibre GL JS: the next camera change keeps it inside.
 
 ## `loadingGrid`
 
-While the tiles of a place load, the map draws a faint grid on the edges of the tiles there, so that a pan, a zoom or a
+While the tiles of a place load, the map draws a faint grid of small squares there, fixed to the ground, so that a pan, a zoom or a
 flight shows its movement before the tiles arrive.
 
 The grid is drawn only on the tiles of the view where no source has a tile to draw, nor a tile of another zoom level
@@ -840,7 +840,8 @@ the globe and 3D terrain. A map whose style has no source of tiles draws no grid
 | A CSS color, such as `'#c8c4bc'` | Lines in that color. A string that is not a color draws the color of `true`, and the development build warns. |
 | `false` | No grid. |
 
-The lines are one device pixel wide. With `true`, a style without a `background` layer gets the lines of a white background. In `@map-jr/map-jr-gl/maplibre-compat` the grid is off unless the option
+Each tile is divided into 16 by 16 squares, which are 32 to 64 CSS pixels wide without pitch for a
+source of 512-pixel tiles. The lines are 1.5 CSS pixels wide. With `true`, a style without a `background` layer gets the lines of a white background. In `@map-jr/map-jr-gl/maplibre-compat` the grid is off unless the option
 `loadingGrid` of `new Map` or `setLoadingGrid` turns it on.
 
 ## `interactive`

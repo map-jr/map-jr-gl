@@ -189,6 +189,13 @@ void main() {
   if (b <= 0.0) discard;
   o = (b < u_sky.y ? mix(u_skyColor, u_horizonColor, pow(1.0 - b / u_sky.y, 2.0)) : u_skyColor) * a;
 }`],
+    // The grid of `loadingGrid` (#3945) on a tile: lines on the edges of u_grid.x by u_grid.x cells, u_grid.y pixels wide,
+    // which the fragment shader finds from its distance to the nearest edge (fwidth: in pixels).
+    grid: [`${VS_COMMON}
+layout(location=0) in vec2 a_pos; out vec2 v_tile;
+void main() { v_tile = a_pos; gl_Position = toClip(a_pos); }`, `
+uniform vec4 u_color; uniform vec2 u_grid; in vec2 v_tile; out vec4 o;
+void main() { vec2 g = v_tile * u_grid.x / ${EXTENT}.0, d = abs(fract(g + 0.5) - 0.5) / fwidth(g); float a = u_color.a * clamp(u_grid.y * 0.5 + 0.5 - min(d.x, d.y), 0.0, 1.0); o = vec4(u_color.rgb * a, a); }`],
     fill: [`${VS_COMMON}
 layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=12) in vec4 a_color1; uniform vec2 u_ct; out vec4 v_color; out vec2 v_tile;
 void main() { v_tile = unpole(a_pos); v_color = mix(a_color, a_color1, u_ct.xxxy); gl_Position = toClip(a_pos); }`, `
@@ -680,7 +687,7 @@ const nthBatch = (it: RenderItem<GLTile>, id: string, key1: string, k: number): 
 
 interface Program { prog: WebGLProgram; u: Record<string, WebGLUniformLocation>; shaders?: WebGLShader[]; /** The globe variant: the frame whose globe it has. */ frame?: number }
 /** The programs that have a globe variant (see `GLOBE_GLSL`). */
-const GLOBE_PROGRAMS = new Set(['fill', 'pattern', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'terrain']);
+const GLOBE_PROGRAMS = new Set(['grid', 'fill', 'pattern', 'edge', 'line', 'lineStep', 'linePattern', 'circle', 'heat', 'raster', 'hillshade', 'color-relief', 'icon', 'extrusion', 'terrain']);
 /** Floats for one corner of an icon: see `a_v` and `a_d` of the `icon` program. */
 const ICON_VERTEX = 7;
 interface IconBuffers {
@@ -827,11 +834,9 @@ export class GLRenderer {
     debug?: import('./debug-draw.ts').Debug;
     /** `loadingGrid` (#3945): the color of the grid on the tile slots that have nothing to draw (straight RGBA), `true` for a color from the background of the style, or `false` when it is off. */
     loadGrid: number[] | boolean = false;
-    /**
-     * The top and left edges of a tile for the grid, as lines in 16 pieces each (see `drawGrid`), 8 tile units inside the
-     * tile: in the picture of a ground tile of 3D terrain the edges of the tile are the edges of the picture, where a line
-     * draws no pixel. On the screen that moves a line by less than a pixel.
-     */
+    /** The cells of the grid along each side of a tile, and the width of its lines in CSS pixels. */
+    gridCells = 16; gridWidth = 1.5;
+    /** A tile in 16 by 16 squares of two triangles, in tile units, for the grid (see `drawGrid`): the squares follow the globe. */
     private gridVao?: WebGLVertexArrayObject;
     /** The grid that raster, hillshade and background tiles are drawn on with the globe, in tile units: see `globeGrid`. */
     private globeMesh?: {vao: WebGLVertexArrayObject; main: number; side: number; pole: number};
@@ -1964,16 +1969,16 @@ export class GLRenderer {
     }
 
     /**
-     * `loadingGrid` (#3945): lines on the top and left edges of each tile of the view (`gridTiles`) where no source has a tile,
-     * nor a tile of another zoom that stands in, so that the movement of the camera shows before the tiles arrive. They are
-     * drawn with the program `edge` and the matrix of the slot, so they follow the pitch and the globe, and with 3D terrain
-     * they are in the picture of the ground tile. A map without a source of tiles draws none.
+     * `loadingGrid` (#3945): a grid of `gridCells` by `gridCells` cells on each tile of the view (`gridTiles`) where no
+     * source has a tile, nor a tile of another zoom that stands in, so that the movement of the camera shows before the tiles
+     * arrive. It is drawn with the program `grid`, one draw for each tile, with the matrix of the tile, so it follows the
+     * pitch and the globe, and with 3D terrain it is in the picture of the ground tile. A map without a source of tiles draws none.
      */
     private drawGrid(s: Scene, tr: Transform, bySource: Map<string, RenderItem<GLTile>[]>, target: [number, number], pass: string) {
         const gl = this.gl, lists = [...bySource.values()].filter(l => !l[0]?.corners);
-        // (A frame whose program `edge` has not linked yet draws no grid and asks for the next frame. The picture of a ground
+        // (A frame whose program `grid` has not linked yet draws no grid and asks for the next frame. The picture of a ground
         // tile is kept until its tiles change, so it waits for the link.)
-        if (!lists.length || pass !== 'ground' && !this.linked('edge') && (this.fading = true)) return;
+        if (!lists.length || pass !== 'ground' && !this.linked('grid') && (this.fading = true)) return;
         const slots = pass === 'ground' ? [{...this.groundTile!, w: 0}] : s.gridTiles ?? [];
         // (A slot is covered where an item overlaps it, in the units of the tiles of the slot: a stand-in has its part in `clip`.)
         const blank = slots.filter(id => lists.every(l => !l.some(({id: t, clip: c}) => {
@@ -1987,15 +1992,13 @@ export class GLRenderer {
             const B = s.layers.find(L => L.type === 'background' && L.visible && !L.p.color.dd), b = B ? B.p.color.eval(tr.zoom) as number[] : [1, 1, 1];
             c = b.slice(0, 3).map(v => v * 0.75 + 0.12).concat(1);
         }
-        const u = this.use('edge', tr);
+        const u = this.use('grid', tr);
         gl.uniform4fv(u.u_color, c as number[]);
-        gl.uniform2f(u.u_world, target[0], target[1]);
-        gl.uniform1f(u.u_attr, 0);
-        gl.uniformMatrix3fv(u.u_screen, false, NO_SCREEN);
-        gl.uniform4f(u.u_clip, -EXTENT, -EXTENT, 2 * EXTENT, 2 * EXTENT);
+        // (In the picture of a ground tile, a pixel of the picture is about a CSS pixel of the map.)
+        gl.uniform2f(u.u_grid, this.gridCells, this.gridWidth * (pass === 'ground' ? 1 : this.dpr));
         if (!this.gridVao) {
             const v: number[] = [];
-            for (let i = 0; i < EXTENT; i += 256) v.push(i, 8, i + 256, 8, 8, i, 8, i + 256);
+            for (let i = 0; i < 256; i++) for (const k of [0, 1, 16, 16, 1, 17]) v.push((i % 16 + k % 16) * 256, ((i >> 4) + (k >> 4)) * 256);
             gl.bindVertexArray(this.gridVao = gl.createVertexArray()!);
             gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
             gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
@@ -2003,7 +2006,7 @@ export class GLRenderer {
             gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
         }
         gl.bindVertexArray(this.gridVao);
-        for (const id of blank) { this.placeTile(u, id, tr.tileMatrix4(id)); gl.drawArrays(gl.LINES, 0, 64); }
+        for (const id of blank) { this.placeTile(u, id, tr.tileMatrix4(id)); gl.drawArrays(gl.TRIANGLES, 0, 1536); }
     }
 
     /** The grid of the globe (`globeMesh` in globe.ts), made at its first use. */
