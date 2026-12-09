@@ -294,6 +294,40 @@ export default async function requests({page, mode}) {
         check('fonts: on the main renderer, a web font of one map does not draw the labels of another map, and leaves the page when its map is removed (#3798)',
             fonts3798.own === 1 && fonts3798.lower === 1 && fonts3798.other === 0 && fonts3798.left === 0, JSON.stringify(fonts3798));
     }
+    // #3907: a style that changes the `font-faces` of a family takes the old faces out and loads the new ones, and a style that
+    // goes back loads the first ones again. The square font draws "HHHH" at text-size 20 about 88 pixels wide, a font of the
+    // device about 60: a query 38 pixels right of the point finds the label only in the square font. Both renderers.
+    if (mode === 'main') {
+        const {squareFont} = await import('../fixtures/square-font.mjs');
+        await page.route(/\/fonts3907\//, route => route.fulfill({status: 200, contentType: 'font/ttf', body: squareFont()}));
+        const fonts3907 = await page.evaluate(async () => {
+            const mod = await import('/dist/map-jr-gl-maplibre-compat.js'), out = {};
+            const style = faces => ({version: 8, 'font-faces': faces, sources: {p: {type: 'geojson', data: {type: 'Feature', properties: {}, geometry: {type: 'Point', coordinates: [0, 0]}}}},
+                layers: [{id: 'label', type: 'symbol', source: 'p', layout: {'text-field': 'HHHH', 'text-size': 20, 'text-font': ['F3907 Regular']}}]});
+            const square = {'F3907 Regular': '/fonts3907/square.ttf'};
+            for (const renderer of ['main', 'worker']) {
+                const m = new mod.Map({container: document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:absolute;left:-2000px;top:0;width:300px;height:200px'})),
+                    style: style(square), center: [0, 0], zoom: 2, renderer, attributionControl: false, fadeDuration: 0});
+                const at = async () => { const c = m.project([0, 0]); return (await m.queryRenderedFeatures([c.x + 38, c.y], {layers: ['label']})).length; };
+                // (Waits for the wanted result: 1 for the square font, 0 for the font of the device.)
+                const settle = async want => { for (let i = 0; i < 30 && await at() !== want; i++) await new Promise(r => setTimeout(r, 100)); return await at(); };
+                await new Promise(r => m.once('load', r));
+                const first = await settle(1);
+                m.setStyle(style({}));
+                const without = await settle(0), kept = renderer === 'main' ? [...document.fonts].filter(f => f.family.includes('F3907')).length : 0;
+                m.setStyle(style(square));
+                const back = await settle(1);
+                out[renderer] = {first, without, kept, back};
+                const el = m.getContainer(); m.remove(); el.remove();
+            }
+            out.left = [...document.fonts].filter(f => f.family.includes('F3907')).length;
+            return out;
+        });
+        await page.unroute(/\/fonts3907\//);
+        const ok = r => r.first === 1 && r.without === 0 && r.kept === 0 && r.back === 1;
+        check('fonts: a style with other font-faces takes the old faces out, and a style that goes back loads them again, on both renderers (#3907)',
+            ok(fonts3907.main) && ok(fonts3907.worker) && fonts3907.left === 0, JSON.stringify(fonts3907));
+    }
     // map.painter (#205): the development build warns once per map, and the value is undefined; the production build does not warn.
     const painter = await page.evaluate(async () => {
         const out = {}, warn = console.warn;
