@@ -649,7 +649,7 @@ GitLab.com shared runners, or CircleCI cloud, as self-hosted runners are not cur
 | Variable | Moves | Falls back to | Example value |
 |---|---|---|---|
 | `LINUX_RUNNER` | each job of `CI` and `Docs site`, the Linux rows of `Browsers`, and its job `publish` | `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-8x16` |
-| `BROWSER_RUNNER` | the job `browser-interact-main` of `CI`, the longest job (about 21 minutes) | `LINUX_RUNNER`, then `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-4x8` |
+| `BROWSER_RUNNER` | the job `browser-interact-main` of `CI`, the longest job (about 12 minutes since the split of #3115) | `LINUX_RUNNER`, then `ubuntu-latest` | `nscloud-ubuntu-24.04-amd64-4x8` |
 | `MACOS_RUNNER` | the macOS rows of `Browsers` and its job `safari` | `macos-latest` | `nscloud-macos-sequoia-arm64-6x14` |
 | `WINDOWS_RUNNER` | the Windows rows of `Browsers` | `windows-latest` | `nscloud-windows-2022-amd64-4x8` |
 
@@ -664,14 +664,15 @@ Every change goes through a pull request. The workflow `CI` (`.github/workflows/
 | Job | What it runs |
 |---|---|
 | `checks` | `pnpm build` (type check, build, type declarations), `pnpm test:package` (the tarball: `publint`, `arethetypeswrong`, each file that `package.json` names, the source maps, and an application that builds against it), and `pnpm test` (unit tests, expression and API floors, size budgets, examples, consistency of code and documentation) |
-| `browser` | Passes when the four browser jobs below passed, or when all were skipped (always, on a pull request). This is the name of the required check. |
-| `browser-interact-main` | In Chromium: `test/interact.mjs` with `RENDERER=main` (timeout 20 minutes) |
+| `browser` | Passes when the five browser jobs below passed, or when all were skipped (always, on a pull request). This is the name of the required check. |
+| `browser-interact-main` | In Chromium: `test/interact.mjs` with `RENDERER=main`, without the three slow areas of the next row (timeout 30 minutes) |
+| `browser-interact-main-slow` | In Chromium: `test/interact.mjs` with `RENDERER=main` and `--area=compat-camera,camera-events,style-and-errors` (timeout 22 minutes) |
 | `browser-interact-worker` | In Chromium: `test/interact.mjs` with `RENDERER=worker` (timeout 20 minutes) |
 | `browser-host-main` | In Chromium: `test/host.mjs` with `RENDERER=main` (timeout 20 minutes) |
 | `browser-host-worker` | In Chromium: `test/host.mjs` with `RENDERER=worker`, `test/vue.mjs`, `test/react.mjs`, `test/loading.mjs` (timeout 20 minutes) |
 | `render` | `pnpm test:render`: MapLibre's render tests against `test/conformance/render-tests.json`; it fails when a test is worse than its line or fewer tests match than the file has lines `match` |
 
-The four browser jobs run at the same time, and each starts its own demo server. `test/interact.mjs` and
+The five browser jobs run at the same time, and each starts its own demo server. `test/interact.mjs` and
 `test/host.mjs` run the checks of both renderers in a loop. The variable `RENDERER` (`main` or `worker`) makes a suite
 run one of them: `RENDERER=worker` runs only the checks in that loop for the worker renderer, and `RENDERER=main` runs
 the loop for the main renderer and every check after it. Without the variable a suite runs everything, so
@@ -733,7 +734,7 @@ and its name in `areas` or `after`.
 | `pages-terrain.mjs` | After the renderers, on pages of their own: 3D terrain (the camera over a plateau, `getBounds`, buildings on slopes, `idle` and the pictures of the ground) |
 | `pages-restart.mjs` | After the renderers, on pages of their own: a restart after a lost context, `refreshExpiredTiles`, the server-rendered SVG |
 
-The four browser jobs and `render` run only in the merge queue (`merge_group`), not on a pull request (#2902, #3558)
+The five browser jobs and `render` run only in the merge queue (`merge_group`), not on a pull request (#2902, #3558)
 and not on a push to `main` (#3213). A pull request runs `changes`, `checks` and `nuxt`. Run the suites that your
 change touches locally before you push (`node scripts/agents/suite.mjs test/host.mjs`), and the render tests of the
 groups that it touches (`node test/conformance/render.mjs --filter='<regex>'`).
