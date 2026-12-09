@@ -710,7 +710,7 @@ arrived, at most that many milliseconds. `preload` is an option of `moveTo` only
 [`MoveFlyOptions`](../reference/map.md#moveflyoptions).
 
 During an animation, the map requests a tile of the view only when the view still draws it at the time when the tile
-is expected to arrive. Otherwise it requests the nearest tile up to 3 zoom levels coarser that that view draws, or
+is expected to arrive. Otherwise it requests the nearest tile up to 3 zoom levels coarser than that view draws, or
 nothing. A fast flight therefore does not fill the network with tiles that the camera leaves before they arrive.
 
 ## Keep the view in the application
