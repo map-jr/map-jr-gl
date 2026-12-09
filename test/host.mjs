@@ -6881,6 +6881,73 @@ for (const method of ['easeTo', 'flyTo']) {
     } catch (e) { check(`prefetch: the drag test was completed`, false, String(e.message).split('\n')[0]); }
     await page?.close();
 }
+// The coarse tiles of the path of a flight (#3936). `moveTo` with `fly` from zoom 13 to 0.3 degrees east in 20 s, whose
+// top is set by `minZoom`. The view stays above zoom 12 in the first 500 ms, so its own tiles and their overview are of
+// zoom 9 and more there. (1) With `minZoom` 7 the flight zooms out by 6 levels: tiles of zoom 7 and less are requested
+// at its start, at most 20. (2) With `minZoom` 9.5 it zooms out by 3.5 levels: nothing of zoom 8 and less is requested.
+// (3) `fly.preload` holds the camera until the coarse tiles (held back here) have arrived, (4) at most that long, and
+// (5) a newer `moveTo` ends the wait. (6) `preload: true` waits up to 2000 ms.
+const flightPage = async (late = 0) => {
+    const page = await browser.newPage({viewport: {width: 900, height: 600}});
+    const asked = [], released = [];
+    await page.goto(`${origin}/bench`);
+    await page.route(/\/tiles\/\d+\/\d+\/\d+\.pbf/, async route => {
+        const t = new URL(route.request().url()).pathname.split('/').slice(-3).map(v => parseInt(v));
+        asked.push([...t, Date.now()]);
+        if (late && t[0] <= 7) { const at = Date.now(); await new Promise(r => setTimeout(r, late)); released.push([at, Date.now()]); }
+        route.continue().catch(() => {});
+    });
+    await page.evaluate(async from => {
+        const lib = await import('/dist/map-jr-gl.js'), style = await (await fetch('/style.json')).json();
+        const el = document.body.appendChild(Object.assign(document.createElement('div'), {style: 'position:fixed;inset:0;z-index:99;background:#fff'}));
+        window.host = lib.createMap(el, {style, initialView: {center: from, zoom: 13}, renderer: 'main', attribution: false});
+        await new Promise(r => { if (window.host.state.get().idle) r(); else window.host.state.subscribe(s => s.idle, idle => idle && r()); });
+        await new Promise(r => setTimeout(r, 500));
+        // (The time at which the center first leaves the start, as Date.now() of the test.)
+        window.moved = 0;
+        window.host.state.subscribe(s => s.view.center, c => { if (!window.moved && Math.abs(c[0] - from[0]) > 1e-6) window.moved = Date.now(); });
+    }, from);
+    return {page, asked, released};
+};
+for (const [minZoom, path] of [[7, true], [9.5, false]]) {
+    let page;
+    try {
+        const p = await flightPage(); page = p.page;
+        const before = p.asked.length;
+        await page.evaluate(([east, lat, minZoom]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 20000, fly: {minZoom}}), [east, from[1], minZoom]);
+        await page.waitForTimeout(500);
+        const zoom = await page.evaluate(() => window.host.state.get().view.zoom);
+        const coarse = p.asked.slice(before).filter(([z]) => z <= (path ? 7 : 8));
+        await page.evaluate(() => window.host.moveTo({zoom: 13}));
+        check(path ? 'flight path: a flight that zooms out by 6 levels requests at most 20 coarse tiles of its path at its start (#3936)' : 'flight path: a flight that zooms out by 3.5 levels requests no coarse tiles of its path (#3936)',
+            zoom > 12 && (path ? coarse.length > 0 && coarse.length <= 20 : coarse.length === 0), JSON.stringify({zoom, coarse: coarse.length}));
+    } catch (e) { check(`flight path (minZoom ${minZoom}): the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page?.close();
+}
+for (const how of ['waits', 'bounded', 'replaced', 'true']) {
+    let page;
+    try {
+        const p = await flightPage(how === 'waits' ? 1000 : 4000); page = p.page;
+        const before = p.asked.length, t0 = Date.now();
+        await page.evaluate(([east, lat, preload]) => window.host.moveTo({center: [east, lat], zoom: 13, duration: 3000, fly: {minZoom: 7, preload}}), [east, from[1], how === 'bounded' ? 400 : how === 'true' ? true : 10000]);
+        if (how === 'replaced') {
+            await page.waitForTimeout(300);
+            await page.evaluate(lng => window.host.moveTo({center: [lng, 40.7], zoom: 12}), from[0]);
+        }
+        const coarse = () => p.asked.slice(before).filter(([z]) => z <= 7).length;
+        // (Until the camera moves, or until the coarse tiles have been let through and a flight after them could have ended.)
+        for (let i = 0; i < 400 && !(await page.evaluate(() => window.moved)) && !(coarse() && p.released.length >= coarse() && Date.now() - Math.max(...p.released.map(r => r[1])) > 4000); i++) await page.waitForTimeout(50);
+        const moved = await page.evaluate(() => window.moved), view = await page.evaluate(() => window.host.state.get().view);
+        // (`last`: the last of the tiles requested before the camera moved, which are those of the path.)
+        const first = Math.min(...p.released.map(r => r[1])), last = Math.max(...p.released.filter(r => !moved || r[0] < moved).map(r => r[1]));
+        const r = {coarse: coarse(), released: p.released.length, moved: moved && moved - t0, first: first - t0, last: last - t0, view: [+view.center[0].toFixed(4), view.zoom]};
+        if (how === 'waits') check('flight path: fly.preload of moveTo holds the camera until the coarse tiles of the path have arrived (#3936)', r.coarse > 0 && moved >= last, JSON.stringify(r));
+        if (how === 'bounded') check('flight path: fly.preload of moveTo holds the camera at most that long (#3936)', r.coarse > 0 && moved > 0 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'true') check('flight path: fly.preload true of moveTo holds the camera for 2000 ms when the coarse tiles of the path do not arrive (#3936)', r.coarse > 0 && r.moved >= 1900 && (!p.released.length || moved < first), JSON.stringify(r));
+        if (how === 'replaced') check('flight path: a newer moveTo ends the wait of fly.preload, and the flight does not start (#3936)', r.coarse > 0 && !moved && r.view[0] === +from[0].toFixed(4) && r.view[1] === 12, JSON.stringify(r));
+    } catch (e) { check(`flight path, ${how}: the test run was completed`, false, String(e.message).split('\n')[0]); }
+    await page?.close();
+}
 // A layer that takes over the features of another source at a zoom (#3098): `a` draws the water below zoom 13 (its
 // filter), and `b`, whose source and layer start at zoom 13 and whose tiles come 400 ms late, draws it from there. On a
 // zoom from 12.5 across 13, by `easeTo` and by the wheel, the pixel of the Upper Bay at the center never shows the white

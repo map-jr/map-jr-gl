@@ -207,7 +207,7 @@ const map = createMap('map', {
 | `MapPointer` | The argument of [`onClick`](description.md#onclick), of `onHover` in React, of the event `hover` in Vue and of the event `map-hover` of `<map-jr>`. |
 | [`FeaturePlace`](map.md#featureplace) | A point, a position or a box of the screen, for a query. |
 | [`FeatureOptions`](map.md#featureoptions), [`SourceOptions`](map.md#sourceoptions) | The options of the queries. |
-| [`MoveToOptions`](map.md#movetooptions), [`FlyOptions`](map.md#flyoptions) | The argument of `moveTo` and its flight. |
+| [`MoveToOptions`](map.md#movetooptions), [`MoveFlyOptions`](map.md#moveflyoptions), [`FlyOptions`](map.md#flyoptions) | The argument of `moveTo` and its flight. |
 | [`OverlayOptions`](map.md#overlayoptions), [`MapOverlay`](map.md#mapoverlay), `Anchor`, `PopupOffset` | The options and the result of `overlay`. |
 | [`Readable`](state.md#readable), [`Store`](exports.md#createstore) | The stores of `map.state` and of `createStore`. |
 | `ControlSpec` | A control for [`controls`](description.md#controls). |
