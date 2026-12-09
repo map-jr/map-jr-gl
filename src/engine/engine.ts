@@ -53,6 +53,8 @@ export type Command =
     | {type: 'rotate'; delta: number; pitch?: number; roll?: number; x?: number; y?: number}
     | {type: 'fling'; dx: number; dy: number; ms: number; bearing?: number}
     | {type: 'stop'}
+    /** Commands that the page sent in one task, run in one task here, so that no frame comes between them (#3942). */
+    | {type: 'many'; list: Command[]}
     | {type: 'limits'; minZoom: number; maxZoom: number; maxPitch: number; minPitch?: number; maxBounds?: [number, number, number, number] | null; worldCopies?: boolean; keep?: boolean; /** See `Transform.aniso`. */ aniso: number}
     /** Throws away a source's tiles (all sources if none is named) and loads them again. */
     | {type: 'refresh'; source?: string}
@@ -1292,6 +1294,7 @@ export class Engine {
                 break;
             }
             case 'stop': this.stop(); break;
+            case 'many': for (const x of c.list) this.command(x); return;
             case 'limits': Object.assign(tr, {minZoom: c.minZoom, maxZoom: c.maxZoom, maxPitch: c.maxPitch, minPitch: c.minPitch ?? 0, maxBounds: c.maxBounds ?? null, worldCopies: c.worldCopies ?? true, aniso: c.aniso});
                 // (`keep`: setRenderWorldCopies does not move the view, as in MapLibre GL JS; the next camera change does.)
                 if (c.keep) { this.viewCovers.clear(); this.invalidate(); } else tr.set(undefined, tr.zoom, undefined, tr.pitch);
@@ -2532,10 +2535,13 @@ export class Engine {
         // at the center is known the camera cannot be placed, and drawing from sea level would show the wrong view and
         // then jump. Keep what is on screen for a moment instead (but not for long, in case the data never comes).
         // (The same holds while the code of 3D terrain loads, but not while its program links: see `terrainPart`.)
+        // An animation is not held: its frames show the camera moving, and a hold would freeze the map for the first
+        // seconds of a flight that changes the style (#3943). During the animation the center does not wait for its height
+        // (the height eases to that of the destination), and the ground is drawn flat until the code of 3D terrain has loaded.
         const mx0 = tr.mx - Math.floor(tr.mx);
-        const unplaced = !!terrain && !globeness && (this.centreGiven && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainPart && !this.terrainFailed);
+        const unplaced = !!terrain && !globeness && (this.centreGiven && !cameraAnimating && !this.demTile(mx0, tr.my, 30) && !this.demNone(mx0, tr.my) || !this.terrainPart && !this.terrainFailed);
         if (!unplaced) this.unplacedSince = 0; else if (!this.unplacedSince) this.unplacedSince = now;
-        const hold = unplaced && now - this.unplacedSince < 3000;
+        const hold = unplaced && !cameraAnimating && now - this.unplacedSince < 3000;
         // For a moment after the camera stops, a frame is drawn as for a map that moves. One more frame comes after it:
         // the frame for the map at rest (sharp images). The map is not idle before that frame.
         const settling = began - this.cameraMovedAt < 200;

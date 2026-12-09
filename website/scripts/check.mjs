@@ -280,7 +280,7 @@ try {
                 // not report a size until it is scrolled to (seen on Linux in the check of CI).
                 await page.waitForFunction(() => {
                     if ([...document.querySelectorAll('.map-frame')].some(frame => frame.querySelector('iframe') && frame.getBoundingClientRect().top < innerHeight && !frame.hasAttribute('data-frame-sized'))) return false;
-                    const height = document.documentElement.scrollHeight;
+                    const height = document.documentElement.scrollHeight - [...document.querySelectorAll('.map-frame > iframe, .map-frame > div:first-child')].reduce((sum, box) => sum + box.offsetHeight, 0);
                     if (window.__still?.height !== height) window.__still = {height, since: performance.now()};
                     return performance.now() - window.__still.since >= 1000;
                 }, null, {timeout: 30000, polling: 100}).catch(async error => {
@@ -292,7 +292,11 @@ try {
                 const layout = () => ({
                     boxes: [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].map(element => element.getBoundingClientRect())
                         .filter(box => box.height && box.top < innerHeight && box.bottom > 0).map(box => [Math.round(box.top), Math.round(box.height)]),
-                    height: document.documentElement.scrollHeight,
+                    // The height of the document without the live-example frames. A frame outside the first view reports
+                    // its height when its code has run, at any time (#3923), and the fonts do not change that height: the
+                    // frame has a height in pixels. The text around the frames is in this number, so a font that moves
+                    // the page still changes it.
+                    height: document.documentElement.scrollHeight - [...document.querySelectorAll('.map-frame > iframe, .map-frame > div:first-child')].reduce((sum, box) => sum + box.offsetHeight, 0),
                     // The height of each block of text on the page and its start, to name the block that changes.
                     blocks: [...document.querySelectorAll('h1, h2, h3, p, li, pre, td')].map(element => `${element.tagName} ${Math.round(element.getBoundingClientRect().height)} px "${element.textContent.trim().slice(0, 50)}"`),
                     // The status of the faces, not `document.fonts.check()`: WebKit answers true for a face whose block
