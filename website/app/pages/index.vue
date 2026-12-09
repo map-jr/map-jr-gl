@@ -15,7 +15,7 @@ const {start} = await useDocs();
 useSeoMeta({title: site.name, ogTitle: site.name});
 
 const ways = [
-    {title: 'Docs', description: 'How to make a map and change it, with Vue, Nuxt, React, Svelte or plain JavaScript.', to: start.value, icon: 'i-lucide-book-open'},
+    {title: 'Guide', description: 'How to make a map and change it, with Vue, Nuxt, React, Svelte or plain JavaScript.', to: start.value, icon: 'i-lucide-book-open'},
     {title: 'Recipes', description: 'Short answers to single tasks.', to: '/recipes', icon: 'i-lucide-list-checks'},
     {title: 'Reference', description: 'Each field of the description, each event and each method.', to: '/reference', icon: 'i-lucide-braces'},
     {title: 'Play', description: 'An editor with a map that runs your code.', to: '/play', icon: 'i-lucide-play'},
@@ -46,7 +46,7 @@ const instance = () => map.value?.instance() ?? null;
         <h1 class="font-display text-4xl tracking-tight text-highlighted sm:text-[2.75rem] sm:leading-[1.08]">A small, fast map library for the web</h1>
         <p class="mt-3 max-w-md text-lg text-pretty text-toned">Map Jr. GL reads MapLibre styles and draws them in a worker.</p>
         <div class="mt-5 flex flex-wrap items-center gap-3">
-          <UButton :to="start" size="lg" trailing-icon="i-lucide-arrow-right">Read the docs</UButton>
+          <UButton :to="start" size="lg" trailing-icon="i-lucide-arrow-right">Read the guide</UButton>
           <UButton :to="site.repository" target="_blank" size="lg" color="neutral" variant="outline" icon="i-simple-icons-github">GitHub</UButton>
           <span class="figure-text text-muted" data-home-version>v{{ site.version }}</span>
         </div>
